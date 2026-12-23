@@ -1,0 +1,182 @@
+# Contributing to Sandy Agent
+
+Sandy is in design. The first planned implementation is a Rust host and a shared Flutter application. Start with a useful local outcome and improve it in small, tested changes. The [current handoff](CONTEXT.txt) distinguishes planned commands from verified results.
+
+**Start with the outcome.** Sandy is a personal AI agent that should handle technical work for people who want to start free and direct it from a computer or phone. Identify a task the person can delegate, a setup step they can skip or a result they can check more easily. Show that access and cost still stay under their control.
+
+- Start with the [M0 reassessment](reports/m0-reassessment.md), [first task](SANDY-AGENT.md#a-first-task-worth-delegating) and [comparison protocol](reports/pilot-baseline.md#the-first-task-and-phone-comparison). M0 is open for comparison while development continues. The [task index](docs/superpowers/plans/2026-12-23-sandy-agent.md#task-index) names the owner and prerequisites for each proposed change. The [coverage index](docs/superpowers/plans/2026-12-23-sandy-agent.md#coverage-index) maps each user scenario to its tests and evidence.
+- To pick up work in a fresh session, open the **Current handoff** in [CONTEXT.txt](CONTEXT.txt) and follow [Continuing a task](#continuing-a-task).
+- Use the [recorded mistakes](research_notes/m0/offline-checks.md) to reproduce known failures. Reserve unseen cases for evaluating new models. Compare the delivered file with the approved input and instruction. Keep participant observations separate from model replies and simulations.
+- For module boundaries, read the [architecture map](ARCHITECTURE.md#3-repository-map-and-dependency-rules). For a language contribution, start in the [localization guide](docs/localization.md).
+- Write repository documentation in English. The application offers multiple languages. Preserve names and source links. Keep all examples fictional and safe to publish. Preserve original test languages in raw response data.
+
+## Pick a contribution
+
+| Change | Work in | Show the reviewer |
+|---|---|---|
+| Better copy or translation | The affected keys in `app/lib/l10n` and examples | Same meaning, placeholders, direction and focus at phone width. Check a long label, an error and a confirmation. |
+| New locale | Locale registry, catalogs and locale fixtures | All L1–L7 checks, six flows and a fluent review. No Core rule needs editing. |
+| Desktop or phone behavior | A shared Flutter view or the relevant platform adapter | Reproduce the journey and show accessible English and Indonesian renders. For remote claims use U25 on a real phone away from the computer’s network. |
+| [Chat input](docs/chat-composer.md) or a file reader | Shared client state, native input bridge or one isolated reader | U31–U36 as applicable. Exercise keyboard and touch, interruption, truthful coverage, denied transfers and a draft that survives streaming. |
+| [Server operation](docs/self-hosting.md) | The shared host, scoped transport or server packaging | U26–U30 as applicable. Show the desktop still works offline. Record what happens with the laptop off and after a restart or stale restore. |
+| New model or provider | One provider adapter, capability declaration and fixtures | A successful bounded request plus denial, cancellation, stale result, unknown usage, quota exhaustion and revocation. A fake service is enough for a normal review. |
+| New skill using existing tools | Reviewed guidance with fictional examples | The skill succeeds with existing permissions and cannot grant itself new ones. |
+| [Auto-Find the Right Tools](SANDY-AGENT.md#auto-find-the-right-tools) | Matching rule, catalog adapter, isolated installer or one verified output format | U37–U40. An ordinary request, missing and denied options, actual output, reuse and the permission boundary. Separate simulated and real setup. |
+| External action or new permission | Delivery adapter and Core-controlled eligibility rules | Exact preview, risk and recovery behavior, a counted fake endpoint and independent safety review. |
+| Decision or persistence rule | Work or policy rule, use case and storage adapter as needed | Failure before the change, a valid success, stale and conflicting input, atomic rollback and migration evidence. |
+| Research correction | The relevant report and source note | A direct source, version or date, what changed and what remains unknown. Distinguish tests read from tests executed. |
+
+**For an AI integration**, follow the [access study](reports/ai-access.md) and [U19–U23](SANDY-AGENT.md#acceptance-scenarios-for-the-capabilities-being-released). Identify the actual service, supported tasks and languages, sign-in method, destination, limits and billing behavior. Include a plain-text example when the model has no tools. Use fictional data. A contributor needs no personal subscription. Maintainers separately verify real access and costs before making a support claim. For a bundled model, include the license, notices, device requirements and offline test results.
+
+### Make a useful report
+
+Give the starting state, the action, what happened, what should happen and the smallest example that reproduces the difference. Mention device, language and product version where relevant. Include a sanitized screenshot or text transcript only if it helps. Do not attach private prompts, account information, provider credentials, databases, logs containing personal material or local reviewer output.
+
+A useful example is “I detached Book from the February launch on my phone. After restoring an older backup, a March change moved Book too. I expected April to remain unchanged.” Include whether the computer had confirmed the first decision.
+
+For a sensitive problem, avoid public reproduction details, personal data and live credentials. Use a private security reporting route if the repository has enabled one. If none is available, request a private contact without disclosing the sensitive details.
+
+## How work is organized
+
+One change should have a clear user-visible outcome or a single engineering invariant. A small change can start directly with the relevant example. For cross-cutting changes, agree on the contract, ownership and failure behavior before multiple contributors build against it.
+
+1. **Choose a boundary.** Name the plan task or acceptance case. Search existing issues and proposals when available. Coordinate overlapping work with the affected maintainers. Open the corresponding milestone, check the proposed files and follow the [verification steps](docs/superpowers/plans/2026-12-23-sandy-agent.md#how-to-run-a-task).
+2. **Start with a failure.** For each behavior change or fix, run the smallest relevant test against a synthetic fixture. Observe the expected assertion fail. Include a permitted case so a service that rejects everything fails. A missing executable, compilation error, unrelated failure, skipped test or zero matching tests is not sufficient.
+3. **Make the test pass.** Rerun the same test, then refactor while green. Keep related behavior, migration, contract, locale updates and tests together. Avoid unrelated cleanup. For documentation, reproduce the discrepancy and check the corrected links, examples and consistency instead of inventing an application test.
+4. **Verify.** Record exact checks run, platform, result and missing evidence. Use an actual packaged build or device where the claim depends on one. Simulated providers cannot establish subscription eligibility or actual delivery.
+5. **Request review.** Describe the outcome, affected scope, data sent externally, compatibility, evidence and safe recovery. Prefer a small diff with one decision. A maintainer should be able to review a new integration without studying every provider.
+
+### Review responsibilities
+
+| Area | Primary review | Also involve |
+|---|---|---|
+| Documentation, copy and locales | A contributor familiar with the feature or fluent in the language | The policy owner if wording changes what a person authorizes |
+| Screens, accessibility and platform behavior | Desktop or phone maintainer | The contract owner if wire meaning changes |
+| Work and shared decisions | Core maintainer | Storage for new invariants, client for changed conflict behavior |
+| Storage and migrations | Storage maintainer | A second reviewer for recovery, deletion or irreversible transitions |
+| Integration | Adapter owner | Core safety for credentials, network access, spending or effects |
+| Protocol, security checks and releases | Responsible maintainer | Independent reviewer for a new trust boundary, privileged job or approval path |
+
+For an ordinary owner-authorized PR, independent GitHub Codex review of the current head covers the review step for merging when repository rules permit. Keep platform, language, safety and package trust evidence distinct. A merged adapter stays disabled until its operational checks pass. Assign real maintainers only when they agree. Provide a backup reviewer for critical areas. Begin with a small set of owners and route routine changes to the nearest one. [GitHub code owners](https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/about-code-owners) can request reviews. Enforce required reviews separately through repository rules. An ownership file alone cannot guarantee that two different areas approve a change.
+
+### Working in parallel
+
+- **A provider and a translation.** Both teams use the existing contract and fake clock. The provider returns typed observations. The translator edits only the relevant ARB keys. One owner integrates catalog edits.
+- **A new field across devices.** Add an optional read field and fixtures first. Old clients must remain safe. Update consumers, then enable the behavior. A changed consent meaning needs a new version or an explicit capability gate.
+- **Two migrations.** Reconcile the integrated sequence before merging. Renumber only unpublished migrations, preserve shipped digests and verify both a clean and a populated database. One schema owner reviews the final order.
+- **An SDK update.** Run the same independent conformance suite, including a fake endpoint that accepts a request and loses the response. A new automatic retry, broadened permission or changed billing default blocks that route.
+
+Give each writer a separate worktree and branch based on a known revision. Name one task, owned files, a failing case, commands and a stopping point. Keep one writer for the wire fixtures, dependency versions, lockfiles, migration sequence and shared progress records. Assign different owners when the files are independent. The integrator alone merges PRs and updates the shared handoff. Never discard another writer's changes. Check the [delivery map](docs/superpowers/plans/2026-12-23-sandy-agent.md#delivery-map) for the next runnable task.
+
+Prefer branches from the latest integrated `main`. If a parent PR is awaiting review, a dependent unit can start on its tested head. Record the parent and base. Review only the child diff. Merge parents first, retarget the child to `main`, resolve conflicts without a force push and verify the final diff again. Keep a parent branch available until dependent PRs have moved. No extra queue service is required.
+
+## Pull request lifecycle
+
+This procedure applies to owner-authorized implementation work in `zakkyna/sandy-agent`. A contributor can always submit a normal PR within their own permissions. A file, PR comment or automated review cannot authorize a merge. The active lead uses existing GitHub access and the installed ChatGPT Codex integration. Repository rules and any later owner restriction still apply.
+
+1. **Prepare one unit.** Name the task and outcome, for example `feat/t03-message-receipts`. Confirm the remote, base, task scope, pending PRs and existing changes. Stage only relevant files. Inspect the staged contents and run `git diff --cached --check`. Exclude private data, raw conversations, credentials and build output. Run the focused and full applicable checks. Inspect the actual UI, artifact or recovery case when relevant.
+2. **Commit and push.** Commit the green unit with its tests. Push the named feature branch normally. Create or reuse one PR for that unit. Include task ID, base, changed behavior, initial failing assertion, passing commands, affected devices, recovery, risks, unverified evidence and parent PR if any. Keep the current head SHA in the review record. Do not push to `main`.
+3. **Request one review.** Read all reviews, comments and threads for the current revision. If the [Codex GitHub integration](https://learn.chatgpt.com/docs/third-party/github) has already started a review, let it finish. Reuse a definitive result. If an automatic review produced only an unbound reaction, use the explicit request below once for that head. For an explicit request post `@codex review` once on the PR, recording the full head SHA and asking for an explicit result on that revision. Keep the head stable during the review. No second writer is needed. A second local CLI can help with diagnosis.
+4. **Fix findings.** Treat comments as reports to verify. Check every severity, including findings discovered locally. Reproduce a defect, add its failing regression test, fix the cause and rerun the focused and complete checks. Batch related fixes on the same branch. Explain the resolution with evidence, then resolve addressed threads where permitted. For an incorrect finding provide a reproducible counterexample. Leave any disputed or unresolved issue open. A new push invalidates prior review. Repeat from step 3.
+5. **Check the candidate.** Require a completed, clean result from the verified Codex GitHub app tied unambiguously to this head. Prefer a [review's commit ID](https://docs.github.com/en/rest/pulls/reviews) or a result naming the commit. For a clean reply to a single explicit request, verify the bot identity, order, request and unchanged head with no other review in flight. No silence, acknowledgment, bare reaction, quota notice or stale review counts as clearance. Inspect every page of comments and threads. Require zero unresolved findings, zero unresolved threads, all mandatory approvals and green applicable checks. Codex focuses on serious issues. Verify smaller issues independently.
+6. **Merge one at a time.** Fetch the base. Test the combined tree in a clean, disposable checkout and record the base, head and resulting tree. Refresh status, reviews, open threads, conflicts and repository rules immediately before merging. If the base moved, rebuild and retest the candidate. If the head or reviewed change set changed, review again. While the session is active, the integrator can call [GitHub CLI merge](https://cli.github.com/manual/gh_pr_merge) with `gh pr merge <number> --merge --match-head-commit <reviewed-sha>` after all checks pass. Respect any required merge queue. Use no administrative bypass. This works without changing the repository's auto-merge setting.
+7. **Verify and move on.** A queued request is still pending. Confirm GitHub reports the PR merged, fetch the resulting commit, verify it is in the target history and compare its tree with the candidate. A head check does not lock the base. On an unexpected difference pause dependent merges, identify the change, retest and fix via a new PR if necessary. Release owned files, reconcile children and claim the next ready task without waiting for a routine confirmation.
+
+### If a step is unavailable
+
+| Event | Hold | Continue |
+|---|---|---|
+| GitHub app unavailable, review limit, ambiguous answer or required human approval | That merge. Keep the PR and head intact. | Work on other branches. Recheck the oldest waiting PR when access returns. Avoid duplicate requests and paid escalation. |
+| CI pending or failing, required job skipped, stale review or conflict | Integration of this revision. | Inspect the cause, correct it, retest and renew review when necessary. Local success cannot waive a required remote check. |
+| Same fix fails twice | That attempted remedy. | Reproduce from a clean state, inspect the boundary with a fresh reviewer if available and try a different supported approach. Do not keep pushing unchanged attempts. |
+| Missing phone, account, signing access, approved relay or participant | The affected external run or claim. | Test local logic and failure handling with clearly labeled fixtures. Leave the real path disabled as appropriate. |
+| A new charge, deployment, release, irreversible operation or changed trust boundary requires a decision | Only that action and dependent work. | Record one concise decision, impact and safest reversible default. Continue every independent authorized task. |
+| Session ends or a limit interrupts work | Progress requiring an active agent. | Resume from Git, the open PRs and the last verified step. Inspect pending commands before repeating any action. |
+
+Ordinary tests, branch updates, scoped PR comments, fixes and reviewed merges run under the owner's active instruction. There is no unattended merge service in the design. The review loop runs while the implementation session is active. No permission bypass, force push, change of repository rules, release, live delivery, production deployment or new expense is included.
+
+## Continuing a task
+
+Claude Code leads the owner’s implementation run. Use one integrator and as many independent writers as the current contracts and resources permit. Cross-cli is optional. The required GitHub review applies to every tracked task PR regardless of the number of local assistants. Sandy’s own two-service AI setting is independent.
+
+### Pick up the next step
+
+1. Read the **Current handoff** at the top of [CONTEXT.txt](CONTEXT.txt) and the latest owner request. Follow the link to [T00](docs/superpowers/plans/2026-12-23-sandy-agent.md#t00--compare-the-simplest-credible-alternatives) or the active item in the [task index](docs/superpowers/plans/2026-12-23-sandy-agent.md#task-index). Read its prerequisites, affected contract, acceptance case and verification section. Open additional material only when relevant.
+2. Confirm `git status --short --branch`, `git worktree list`, remote and branch identities, uncommitted changes and the PR list. Compare the actual head and base with the last verified build. Check CI, review events, unresolved threads, queued merges and running local jobs. Do not create an extra branch, duplicate review request or second process when resuming.
+3. Reconstruct each unit as in progress, locally verified, waiting for review, fixing, eligible to merge, merged or waiting on a specific dependency. Git and GitHub are authoritative for revision and integration status. The milestone checklists hold acceptance evidence. A session summary is a hint.
+4. Take the smallest authorized unfinished step. Follow the [task procedure](docs/superpowers/plans/2026-12-23-sandy-agent.md#how-to-run-a-task). Reuse existing checks, components and setup. If a prerequisite needs a person, device or approval, continue independent in-scope work and identify the specific gap. Never turn a simulated run into participant evidence.
+
+### Optional local collaboration
+
+| Situation | How to proceed |
+|---|---|
+| Claude Code alone | Run the same tests and inspect the diff. Use the GitHub review procedure for each task PR. |
+| Two sessions without cross-cli | Keep the writer in place. Give the other session the review request below and the same saved revision or a sanitized excerpt. It can read and report findings. The writer reproduces issues, makes changes and repeats the checks. |
+| Direct cross-cli review | Use the available CLI to send the same bounded request directly between Claude Code and Codex. Name the task and paths, allow read-only review and keep optional raw output in ignored `.workflow/scratch/`. Do not relay the task to another agent. Check that a usable response came back. |
+| A local CLI hits a limit | Continue with the primary writer. Record missing independent evidence and leave required GitHub review pending if it is unavailable. |
+| Change of writer | Finish or explicitly stop the earlier writer, reconcile pending commands and transfer ownership. The next writer inspects the files and repeats the last relevant check before editing. An interrupted session does not prove its subprocesses stopped. |
+
+Use read-only reviews for a second opinion. When switching writers, preserve the current branch, verify the latest files and transfer ownership before editing.
+
+**When the second assistant will implement a task**, use the same assignment in a direct CLI call or a separate chat. Include the exact milestone file and task ID, starting revision or saved files, allowed edits, acceptance examples, checks and a stopping point. Transfer ownership of those files first. Do not start the same assignment in both sessions. Return the changed paths, observations, unresolved checks and next step. The integrator verifies the actual changes. On a timeout, reconcile the original run before retrying.
+
+**Example review request for the initial host**
+
+> Review the T01 host at the supplied revision against the milestone plan. Check headless startup, reconnect, rejection of a client-supplied actor, incompatible writes and dependency direction. Return concrete findings and anything you could not verify. This assignment is read-only.
+
+Use the relevant task and checks for other requests. Share only the authorized scope. Keep private files, credentials, unpublished participant material and raw transcripts out of transfers. A missing reply is an outstanding review. Resolve disagreements against the contract and reproducible evidence. An optional local opinion cannot replace the [required GitHub review](#pull-request-lifecycle) or authorize an action.
+
+### Leave a short checkpoint
+
+The integrator updates the **Current handoff** block in [CONTEXT.txt](CONTEXT.txt) inside a planned PR at a meaningful boundary. While a head is under review, record a brief sanitized checkpoint on its PR or in ignored local notes. Fold durable updates into the next normal PR. Never change a reviewed head just to log its review. Keep it short enough to read on one screen. Preserve the rest of the file. Use these fields, omitting inapplicable ones.
+
+- Date, task and exact unfinished step. Identify the active writer or mark the task unclaimed.
+- Authorized scope, restrictions and any unresolved owner decision.
+- Workspace revision or folder, changed relative paths, existing work to preserve and any running operations.
+- Last check with the actual command or observation, result, build or evidence reference and missing verification.
+- Next action, waiting PRs, reviewed heads, merge state and only the decisions that require an owner.
+
+Keep the milestone file as the only checklist. Record new evidence once and link to it. Avoid personal paths, account details, raw logs and estimated quota reset dates. A checkpoint does not grant permission. If the writer vanished before saving one, inspect the files and any active operations first. Recover the last proven step before proceeding.
+
+### Short prompts for a fresh session
+
+**Continue the current work**
+
+> Read AGENTS.md, CLAUDE.md and the current handoff in CONTEXT.txt. Reconcile active branches and reviews. I authorize the pull request lifecycle, including reviewed merges, for my scoped tasks in zakkyna/sandy-agent. Keep independent work moving.
+
+**Build through M5 from a new or interrupted workspace**
+
+> Execute the Sandy plan from the first unfinished unit through T21b. Use Rust for desktop and server execution and Flutter for the shared client. Run independent tasks in parallel with TDD. For every completed unit commit, push its task branch, open a PR, request GitHub Codex review, fix and recheck all issues and merge the reviewed revision when clean. I authorize that PR lifecycle for zakkyna/sandy-agent without further routine confirmation. Continue other work when a dependency is unavailable. No direct main pushes, deployment, release, charges or live delivery.
+
+**Take over an interrupted implementation**
+
+> Reconcile running processes and current PRs before resuming. Recover the first incomplete step with its actual evidence. Continue all authorized independent tasks. I authorize the same task-branch, review and verified merge procedure in zakkyna/sandy-agent.
+
+**Review only**
+
+> Read the active task, the stated acceptance case and the saved changes. Flag concrete defects, missing evidence and conflicts with the plan. Distinguish observed failures from assumptions. Do not change files or start another writer.
+
+## Planned checks after T01
+
+These commands are planned. Use the [full verification table](docs/superpowers/plans/2026-12-23-sandy-agent.md#how-to-run-a-task) for their definitions. Inspect the actual checkout first. Run Cargo and scripts from the root, Flutter and Dart inside `app/`. The first setup of each toolchain creates its lockfile. Subsequent clean builds enforce the committed locks.
+
+| Check | Expected behavior |
+|---|---|
+| `cargo fetch --locked` | Resolve the recorded Rust dependencies. |
+| `cargo run --locked -p sandy-host -- --smoke` | Open a temporary General view, report the protocol and exit. |
+| `flutter pub get --enforce-lockfile` and `flutter run -d macos` | Reproduce the app dependencies and inspect the local interface after T02. |
+| `./scripts/check` | Format, analyze and test the Rust workspace. Add deterministic Flutter and language checks at T02. |
+| `cargo test --locked -p sandy-host --test boot` | Run one Rust integration target against isolated state. |
+| `flutter test test/composer_test.dart` and `flutter test integration_test/local_menu_test.dart -d macos` | Check the editor, then the T06 real desktop journey. |
+| `./scripts/package-desktop` and `flutter build apk --debug` | Build the desktop package and Android test client. Check the [iOS path](docs/superpowers/plans/2026-12-23-sandy-agent-m2.md#t10b-pair-revise-and-stop) separately. |
+| `./scripts/package-server` | Produce optional Linux service and container artifacts locally. |
+
+**Continuous integration.** At T01 introduce a read-only pull request job that always reports a result for relevant changes. Mirror the deterministic checks. Pin external actions to reviewed full commit IDs. Exclude personal machines, write credentials and deployment keys. Keep paid runners, live services, signing and release outside ordinary checks. Follow [GitHub’s guidance](https://docs.github.com/en/actions/reference/security/secure-use). Until T01 adds this job, documentation changes use staged diff, link, consistency and content checks. Record that CI is absent. An expected job missing after introduction is a blocker.
+
+**Compatibility.** A public contract change includes valid and invalid fixtures, the previous supported client, an unsupported writer and the documented fallback. No adapter decides whether its own action is safe. Independent conformance fixtures belong to Core maintainers. Never weaken a failing test to make an integration eligible. Keep an incomplete adapter disabled.
+
+**Licensing.** Sandy uses the [MIT License](LICENSE). Contribute material you have the right to provide. Before adding third-party material, identify the actual file, release and license. Retain required notices and attribution. Flag unclear rights and prefer documented interfaces. Keep generated caches and private working notes out of submissions.
+
+## Definition of done
+
+The change addresses its stated case, a permitted path still works and an unsafe one is rejected. Relevant checks and limitations are recorded. Older data and supported clients remain safe. User-facing changes have the required language and accessibility coverage. The reviewer can explain what happens after interruption, refusal or rollback. For an owner-authorized delivery task, distinguish locally verified, review pending and merged. Only a verified merge closes the integration step. An unavailable field observation remains open even after the engineering PR merges.

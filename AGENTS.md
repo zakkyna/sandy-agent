@@ -1,0 +1,19 @@
+## Purpose
+
+Sandy is a personal AI agent for people who want to delegate work without technical setup. A person describes the result they want. Sandy chooses the tools, does the work and checks the result within the permissions they gave it. They can start for free, use an eligible AI subscription they already have and direct work on their computer remotely from a phone.
+
+Check whether a first-time user can get a useful result and revise it away from home without technical help. Compare setup, manual work, cost and quality with the simplest existing alternative. People managing several projects should also be able to leave and return without retelling the history, managing sessions or watching every process.
+
+## Language
+
+Write repository documentation, including plans and research, in English. Keep the application multilingual. English and Indonesian are first-class choices. Follow the [localization guide](docs/localization.md) for additional languages.
+
+## Project handoff
+
+The **Current handoff** at the top of [CONTEXT.txt](CONTEXT.txt) names the active task, evidence and next action. The [session guide](CONTRIBUTING.md#continuing-a-task) covers solo work, interrupted sessions and optional cross-cli review. The [task index](docs/superpowers/plans/2026-12-23-sandy-agent.md#task-index) links to the detailed checklists.
+
+## Code Review Rules
+
+- Flag paths that can change a source, spend money, install a tool, reveal data or dispatch an action without current, scoped permission. A model reply, login or previous installation cannot authorize it.
+- Check that retries, a late worker, a host restart or a restored snapshot cannot duplicate work, revive access or turn a missing receipt into success. Require a regression test for the affected behavior.
+- Check host and Flutter agreement on supported and refused messages. Keep drafts, selected IDs, amount and scope intact across locale changes. Flag claims of a checked file, real device run or supported AI route that exceed the recorded evidence.

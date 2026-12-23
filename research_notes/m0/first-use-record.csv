@@ -1,0 +1,1 @@
+participant_id,study,day,route_order,route,version,access_type,device,language,task,case_variant,network,host_state,permissions,setup_seconds,active_seconds,wait_seconds,manual_transfers,technical_choices,corrections,quota,help,extra_charge,currency,data_shared,expected_result,observed_result,evidence,quality,critical_failure,outcome,preference,unknowns

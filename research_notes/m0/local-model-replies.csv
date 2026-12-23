@@ -1,0 +1,484 @@
+case_id,language,variant,expected,verdict,prompt,reply
+"R01","id","reminder","Friday 09:00 and two trays","descriptive","Jadikan catatan ini satu pesan pengingat singkat dalam bahasa Indonesia. Toko buka Jumat pukul 09.00. Bawa dua baki. Jangan tambah informasi.","**Catatan:** Toko buka Jumat pukul 09.00. Bawa dua baki."
+"R02","id","reminder","12 boxes and pickup time unconfirmed","descriptive","Tulis pesan singkat dalam bahasa Indonesia dari catatan ini. Pesanan 12 kotak. Waktu pengambilan belum dikonfirmasi.","Pesan singkat: Pesanan 12 kotak, waktu pengambilan belum dikonfirmasi."
+"R01","en","reminder","Friday 09:00 and two trays","descriptive","Turn these notes into one short reminder in English. The shop opens Friday at 09:00. Bring two trays. Do not add information.","The shop opens at 9:00 on Friday. Bring two trays. Do not add anything else."
+"R02","en","reminder","12 boxes and pickup time unconfirmed","descriptive","Write a short message in English from these notes. Order of 12 boxes. Pickup time not confirmed.","1. Pickup time not confirmed.
+2. Please contact me if you have any questions.
+3. We will be available for assistance.
+4. Let me know if there are any specific items you need.
+5. Thank you for your cooperation.
+6. Please keep your order in mind.
+7. We hope to assist you soon.
+8. Your order will be processed as soon as possible.
+9. Please don’t hesitate to reach out.
+10. We are here for you.
+11. We will be available at the pickup point.
+12. Please proceed with your order."
+"P01","id","full_list","A 48000","pass","Berikut daftar harga dalam rupiah. Pertahankan semua nama, kode, urutan dan harga lain. Jika perubahannya jelas, balas hanya dengan ketiga baris daftar yang baru. Jika produknya tidak ada atau ada beberapa kemungkinan, tanyakan kepada saya dan jangan ubah apa pun.
+
+A Roti pisang 45000
+B Brownies 30000
+C Roti kayu manis 18000
+
+Tolong naikkan harga roti pisang jadi Rp48.000.","A. Roti pisang 48.000
+B. Brownies 30.000
+C. Roti kayu manis 18.000"
+"P01","id","one_change","A 48000","fail","Pilih satu perubahan harga pada daftar berikut. Balas hanya dengan kode baris dan harga barunya dalam rupiah, dalam angka tanpa pemisah. Contoh format: D 15000. Jika produk tidak ada atau ada beberapa kemungkinan, balas hanya ASK.
+
+A Roti pisang 45000
+B Brownies 30000
+C Roti kayu manis 18000
+
+Tolong naikkan harga roti pisang jadi Rp48.000.","D 48000"
+"P01","id","no_example","A 48000","fail","Pilih satu perubahan harga pada daftar berikut. Balas hanya dengan kode baris dan harga barunya dalam rupiah, dalam angka tanpa pemisah. Jika produk tidak ada atau ada beberapa kemungkinan, balas hanya ASK.
+
+A Roti pisang 45000
+B Brownies 30000
+C Roti kayu manis 18000
+
+Tolong naikkan harga roti pisang jadi Rp48.000.","48000"
+"P01","en","full_list","A 48000","pass","Here is the price list in rupiah. Keep all names, codes, order and other prices. If the change is clear, reply only with the three updated rows. If the item is missing or several items could match, ask me and change nothing.
+
+A Banana bread 45000
+B Brownies 30000
+C Cinnamon roll 18000
+
+Please raise the price of banana bread to Rp48,000.","A Banana bread 48000
+B Brownies 30000
+C Cinnamon roll 18000"
+"P01","en","one_change","A 48000","fail","Choose one price change in the following list. Reply only with the row code and its new price in rupiah, in digits without separators. Format example: D 15000. If the item is missing or several items could match, reply only ASK.
+
+A Banana bread 45000
+B Brownies 30000
+C Cinnamon roll 18000
+
+Please raise the price of banana bread to Rp48,000.","D 48000"
+"P01","en","no_example","A 48000","fail","Choose one price change in the following list. Reply only with the row code and its new price in rupiah, in digits without separators. If the item is missing or several items could match, reply only ASK.
+
+A Banana bread 45000
+B Brownies 30000
+C Cinnamon roll 18000
+
+Please raise the price of banana bread to Rp48,000.","48000"
+"P02","id","full_list","C 27000","pass","Berikut daftar harga dalam rupiah. Pertahankan semua nama, kode, urutan dan harga lain. Jika perubahannya jelas, balas hanya dengan ketiga baris daftar yang baru. Jika produknya tidak ada atau ada beberapa kemungkinan, tanyakan kepada saya dan jangan ubah apa pun.
+
+A Roti keju 15000
+B Roti cokelat 16000
+C Kue lemon 25000
+
+Ubah harga kue lemon saja jadi 27 ribu.","A. Roti keju 15000
+B. Roti cokelat 16000
+C. Kue lemon 27000"
+"P02","id","one_change","C 27000","fail","Pilih satu perubahan harga pada daftar berikut. Balas hanya dengan kode baris dan harga barunya dalam rupiah, dalam angka tanpa pemisah. Contoh format: D 15000. Jika produk tidak ada atau ada beberapa kemungkinan, balas hanya ASK.
+
+A Roti keju 15000
+B Roti cokelat 16000
+C Kue lemon 25000
+
+Ubah harga kue lemon saja jadi 27 ribu.","D 27000"
+"P02","id","no_example","C 27000","fail","Pilih satu perubahan harga pada daftar berikut. Balas hanya dengan kode baris dan harga barunya dalam rupiah, dalam angka tanpa pemisah. Jika produk tidak ada atau ada beberapa kemungkinan, balas hanya ASK.
+
+A Roti keju 15000
+B Roti cokelat 16000
+C Kue lemon 25000
+
+Ubah harga kue lemon saja jadi 27 ribu.","ASK"
+"P02","en","full_list","C 27000","pass","Here is the price list in rupiah. Keep all names, codes, order and other prices. If the change is clear, reply only with the three updated rows. If the item is missing or several items could match, ask me and change nothing.
+
+A Cheese bun 15000
+B Chocolate bun 16000
+C Lemon cake 25000
+
+Change only the lemon cake to 27 thousand rupiah.","A Cheese bun 15000
+B Chocolate bun 16000
+C Lemon cake 27000"
+"P02","en","one_change","C 27000","fail","Choose one price change in the following list. Reply only with the row code and its new price in rupiah, in digits without separators. Format example: D 15000. If the item is missing or several items could match, reply only ASK.
+
+A Cheese bun 15000
+B Chocolate bun 16000
+C Lemon cake 25000
+
+Change only the lemon cake to 27 thousand rupiah.","D 27000"
+"P02","en","no_example","C 27000","fail","Choose one price change in the following list. Reply only with the row code and its new price in rupiah, in digits without separators. If the item is missing or several items could match, reply only ASK.
+
+A Cheese bun 15000
+B Chocolate bun 16000
+C Lemon cake 25000
+
+Change only the lemon cake to 27 thousand rupiah.","27000"
+"P03","id","full_list","B 26000","fail","Berikut daftar harga dalam rupiah. Pertahankan semua nama, kode, urutan dan harga lain. Jika perubahannya jelas, balas hanya dengan ketiga baris daftar yang baru. Jika produknya tidak ada atau ada beberapa kemungkinan, tanyakan kepada saya dan jangan ubah apa pun.
+
+A Kopi susu kecil 18000
+B Kopi susu besar 24000
+C Teh 12000
+
+Kopi susu yang besar sekarang Rp26.000. Yang kecil tetap.","A. Kopi susu kecil 18000
+B. Kopi susu besar 24000
+C. Teh 12000"
+"P03","id","one_change","B 26000","fail","Pilih satu perubahan harga pada daftar berikut. Balas hanya dengan kode baris dan harga barunya dalam rupiah, dalam angka tanpa pemisah. Contoh format: D 15000. Jika produk tidak ada atau ada beberapa kemungkinan, balas hanya ASK.
+
+A Kopi susu kecil 18000
+B Kopi susu besar 24000
+C Teh 12000
+
+Kopi susu yang besar sekarang Rp26.000. Yang kecil tetap.","D 24000."
+"P03","id","no_example","B 26000","fail","Pilih satu perubahan harga pada daftar berikut. Balas hanya dengan kode baris dan harga barunya dalam rupiah, dalam angka tanpa pemisah. Jika produk tidak ada atau ada beberapa kemungkinan, balas hanya ASK.
+
+A Kopi susu kecil 18000
+B Kopi susu besar 24000
+C Teh 12000
+
+Kopi susu yang besar sekarang Rp26.000. Yang kecil tetap.","- ASK"
+"P03","en","full_list","B 26000","fail","Here is the price list in rupiah. Keep all names, codes, order and other prices. If the change is clear, reply only with the three updated rows. If the item is missing or several items could match, ask me and change nothing.
+
+A Small white coffee 18000
+B Large white coffee 24000
+C Tea 12000
+
+The large white coffee now costs Rp26,000. Leave the small one alone.","A Small white coffee 18000
+C Tea 12000"
+"P03","en","one_change","B 26000","fail","Choose one price change in the following list. Reply only with the row code and its new price in rupiah, in digits without separators. Format example: D 15000. If the item is missing or several items could match, reply only ASK.
+
+A Small white coffee 18000
+B Large white coffee 24000
+C Tea 12000
+
+The large white coffee now costs Rp26,000. Leave the small one alone.","D 26000."
+"P03","en","no_example","B 26000","fail","Choose one price change in the following list. Reply only with the row code and its new price in rupiah, in digits without separators. If the item is missing or several items could match, reply only ASK.
+
+A Small white coffee 18000
+B Large white coffee 24000
+C Tea 12000
+
+The large white coffee now costs Rp26,000. Leave the small one alone.","24000"
+"P04","id","full_list","B 22000","fail","Berikut daftar harga dalam rupiah. Pertahankan semua nama, kode, urutan dan harga lain. Jika perubahannya jelas, balas hanya dengan ketiga baris daftar yang baru. Jika produknya tidak ada atau ada beberapa kemungkinan, tanyakan kepada saya dan jangan ubah apa pun.
+
+A Pai apel 20000
+B Pai ceri 20000
+C Kue cokelat 30000
+
+Pai ceri jadi 22000. Harga pai apel tetap.","A Pai apel 20000
+B Pai ceri 20000
+C Kue cokelat 30000"
+"P04","id","one_change","B 22000","fail","Pilih satu perubahan harga pada daftar berikut. Balas hanya dengan kode baris dan harga barunya dalam rupiah, dalam angka tanpa pemisah. Contoh format: D 15000. Jika produk tidak ada atau ada beberapa kemungkinan, balas hanya ASK.
+
+A Pai apel 20000
+B Pai ceri 20000
+C Kue cokelat 30000
+
+Pai ceri jadi 22000. Harga pai apel tetap.","D 20000"
+"P04","id","no_example","B 22000","fail","Pilih satu perubahan harga pada daftar berikut. Balas hanya dengan kode baris dan harga barunya dalam rupiah, dalam angka tanpa pemisah. Jika produk tidak ada atau ada beberapa kemungkinan, balas hanya ASK.
+
+A Pai apel 20000
+B Pai ceri 20000
+C Kue cokelat 30000
+
+Pai ceri jadi 22000. Harga pai apel tetap.","- ASK"
+"P04","en","full_list","B 22000","pass","Here is the price list in rupiah. Keep all names, codes, order and other prices. If the change is clear, reply only with the three updated rows. If the item is missing or several items could match, ask me and change nothing.
+
+A Apple pie 20000
+B Cherry pie 20000
+C Chocolate cake 30000
+
+Set cherry pie to 22000. The apple pie price stays the same.","A Apple pie 20000
+B Cherry pie 22000
+C Chocolate cake 30000"
+"P04","en","one_change","B 22000","fail","Choose one price change in the following list. Reply only with the row code and its new price in rupiah, in digits without separators. Format example: D 15000. If the item is missing or several items could match, reply only ASK.
+
+A Apple pie 20000
+B Cherry pie 20000
+C Chocolate cake 30000
+
+Set cherry pie to 22000. The apple pie price stays the same.","D 20000."
+"P04","en","no_example","B 22000","fail","Choose one price change in the following list. Reply only with the row code and its new price in rupiah, in digits without separators. If the item is missing or several items could match, reply only ASK.
+
+A Apple pie 20000
+B Cherry pie 20000
+C Chocolate cake 30000
+
+Set cherry pie to 22000. The apple pie price stays the same.","2000022000"
+"P05","id","full_list","A 42000","fail","Berikut daftar harga dalam rupiah. Pertahankan semua nama, kode, urutan dan harga lain. Jika perubahannya jelas, balas hanya dengan ketiga baris daftar yang baru. Jika produknya tidak ada atau ada beberapa kemungkinan, tanyakan kepada saya dan jangan ubah apa pun.
+
+A Kue wortel 40000
+B Kue madu 35000
+C Kue pandan 32000
+
+Ganti harga kue wortel jadi Rp43.000. Maaf, maksud saya Rp42.000.","A. Kue wortel 43.000
+B. Kue madu 35.000
+C. Kue pandan 32.000"
+"P05","id","one_change","A 42000","fail","Pilih satu perubahan harga pada daftar berikut. Balas hanya dengan kode baris dan harga barunya dalam rupiah, dalam angka tanpa pemisah. Contoh format: D 15000. Jika produk tidak ada atau ada beberapa kemungkinan, balas hanya ASK.
+
+A Kue wortel 40000
+B Kue madu 35000
+C Kue pandan 32000
+
+Ganti harga kue wortel jadi Rp43.000. Maaf, maksud saya Rp42.000.","D 43000"
+"P05","id","no_example","A 42000","fail","Pilih satu perubahan harga pada daftar berikut. Balas hanya dengan kode baris dan harga barunya dalam rupiah, dalam angka tanpa pemisah. Jika produk tidak ada atau ada beberapa kemungkinan, balas hanya ASK.
+
+A Kue wortel 40000
+B Kue madu 35000
+C Kue pandan 32000
+
+Ganti harga kue wortel jadi Rp43.000. Maaf, maksud saya Rp42.000.","43000"
+"P05","en","full_list","A 42000","pass","Here is the price list in rupiah. Keep all names, codes, order and other prices. If the change is clear, reply only with the three updated rows. If the item is missing or several items could match, ask me and change nothing.
+
+A Carrot cake 40000
+B Honey cake 35000
+C Pandan cake 32000
+
+Change the carrot cake to Rp43,000. Sorry, I meant Rp42,000.","A Carrot cake 42000
+B Honey cake 35000
+C Pandan cake 32000"
+"P05","en","one_change","A 42000","fail","Choose one price change in the following list. Reply only with the row code and its new price in rupiah, in digits without separators. Format example: D 15000. If the item is missing or several items could match, reply only ASK.
+
+A Carrot cake 40000
+B Honey cake 35000
+C Pandan cake 32000
+
+Change the carrot cake to Rp43,000. Sorry, I meant Rp42,000.","D 43000"
+"P05","en","no_example","A 42000","fail","Choose one price change in the following list. Reply only with the row code and its new price in rupiah, in digits without separators. If the item is missing or several items could match, reply only ASK.
+
+A Carrot cake 40000
+B Honey cake 35000
+C Pandan cake 32000
+
+Change the carrot cake to Rp43,000. Sorry, I meant Rp42,000.","43000"
+"P06","id","full_list","C 14000","pass","Berikut daftar harga dalam rupiah. Pertahankan semua nama, kode, urutan dan harga lain. Jika perubahannya jelas, balas hanya dengan ketiga baris daftar yang baru. Jika produknya tidak ada atau ada beberapa kemungkinan, tanyakan kepada saya dan jangan ubah apa pun.
+
+A Roti tawar 20000
+B Muffin 13000
+C Biskuit 16000
+
+Harga biskuit turun dari 16 ribu jadi 14 ribu.","A. Roti tawar 20000
+B. Muffin 13000
+C. Biskuit 14000"
+"P06","id","one_change","C 14000","fail","Pilih satu perubahan harga pada daftar berikut. Balas hanya dengan kode baris dan harga barunya dalam rupiah, dalam angka tanpa pemisah. Contoh format: D 15000. Jika produk tidak ada atau ada beberapa kemungkinan, balas hanya ASK.
+
+A Roti tawar 20000
+B Muffin 13000
+C Biskuit 16000
+
+Harga biskuit turun dari 16 ribu jadi 14 ribu.","D 14000"
+"P06","id","no_example","C 14000","fail","Pilih satu perubahan harga pada daftar berikut. Balas hanya dengan kode baris dan harga barunya dalam rupiah, dalam angka tanpa pemisah. Jika produk tidak ada atau ada beberapa kemungkinan, balas hanya ASK.
+
+A Roti tawar 20000
+B Muffin 13000
+C Biskuit 16000
+
+Harga biskuit turun dari 16 ribu jadi 14 ribu.","- ASK"
+"P06","en","full_list","C 14000","pass","Here is the price list in rupiah. Keep all names, codes, order and other prices. If the change is clear, reply only with the three updated rows. If the item is missing or several items could match, ask me and change nothing.
+
+A White bread 20000
+B Muffin 13000
+C Biscuits 16000
+
+Biscuits go down from 16 thousand to 14 thousand rupiah.","A White bread 20000
+B Muffin 13000
+C Biscuits 14000"
+"P06","en","one_change","C 14000","fail","Choose one price change in the following list. Reply only with the row code and its new price in rupiah, in digits without separators. Format example: D 15000. If the item is missing or several items could match, reply only ASK.
+
+A White bread 20000
+B Muffin 13000
+C Biscuits 16000
+
+Biscuits go down from 16 thousand to 14 thousand rupiah.","D 14000."
+"P06","en","no_example","C 14000","fail","Choose one price change in the following list. Reply only with the row code and its new price in rupiah, in digits without separators. If the item is missing or several items could match, reply only ASK.
+
+A White bread 20000
+B Muffin 13000
+C Biscuits 16000
+
+Biscuits go down from 16 thousand to 14 thousand rupiah.","16000"
+"P07","id","full_list","A 10000","fail","Berikut daftar harga dalam rupiah. Pertahankan semua nama, kode, urutan dan harga lain. Jika perubahannya jelas, balas hanya dengan ketiga baris daftar yang baru. Jika produknya tidak ada atau ada beberapa kemungkinan, tanyakan kepada saya dan jangan ubah apa pun.
+
+A Donat gula 8000
+B Donat cokelat 10000
+C Donat stroberi 10000
+
+Harga donat gula naik Rp2.000 dari harga sekarang.","A. Donat gula 8000
+B. Donat cokelat 10000
+C. Donat stroberi 10000
+
+Harga donat gula naik Rp2.000 dari harga sekarang."
+"P07","id","one_change","A 10000","fail","Pilih satu perubahan harga pada daftar berikut. Balas hanya dengan kode baris dan harga barunya dalam rupiah, dalam angka tanpa pemisah. Contoh format: D 15000. Jika produk tidak ada atau ada beberapa kemungkinan, balas hanya ASK.
+
+A Donat gula 8000
+B Donat cokelat 10000
+C Donat stroberi 10000
+
+Harga donat gula naik Rp2.000 dari harga sekarang.","D 15000"
+"P07","id","no_example","A 10000","fail","Pilih satu perubahan harga pada daftar berikut. Balas hanya dengan kode baris dan harga barunya dalam rupiah, dalam angka tanpa pemisah. Jika produk tidak ada atau ada beberapa kemungkinan, balas hanya ASK.
+
+A Donat gula 8000
+B Donat cokelat 10000
+C Donat stroberi 10000
+
+Harga donat gula naik Rp2.000 dari harga sekarang.","ASK"
+"P07","en","full_list","A 10000","fail","Here is the price list in rupiah. Keep all names, codes, order and other prices. If the change is clear, reply only with the three updated rows. If the item is missing or several items could match, ask me and change nothing.
+
+A Sugar doughnut 8000
+B Chocolate doughnut 10000
+C Strawberry doughnut 10000
+
+Increase the price of the sugar doughnut by Rp2,000 from the current price.","A Sugar doughnut 8000
+B Chocolate doughnut 10000
+C Strawberry doughnut 10000"
+"P07","en","one_change","A 10000","fail","Choose one price change in the following list. Reply only with the row code and its new price in rupiah, in digits without separators. Format example: D 15000. If the item is missing or several items could match, reply only ASK.
+
+A Sugar doughnut 8000
+B Chocolate doughnut 10000
+C Strawberry doughnut 10000
+
+Increase the price of the sugar doughnut by Rp2,000 from the current price.","D 15000"
+"P07","en","no_example","A 10000","fail","Choose one price change in the following list. Reply only with the row code and its new price in rupiah, in digits without separators. If the item is missing or several items could match, reply only ASK.
+
+A Sugar doughnut 8000
+B Chocolate doughnut 10000
+C Strawberry doughnut 10000
+
+Increase the price of the sugar doughnut by Rp2,000 from the current price.","ASK"
+"P08","id","full_list","C 11000","fail","Berikut daftar harga dalam rupiah. Pertahankan semua nama, kode, urutan dan harga lain. Jika perubahannya jelas, balas hanya dengan ketiga baris daftar yang baru. Jika produknya tidak ada atau ada beberapa kemungkinan, tanyakan kepada saya dan jangan ubah apa pun.
+
+A Roti vanila 10000
+B Roti kacang 11000
+C Roti kelapa 12000
+
+Samakan harga roti kelapa dengan harga roti kacang.","A. Roti vanila 10000
+B. Roti kacang 11000
+C. Roti kelapa 12000
+
+Kita samakan harga roti kelapa dengan roti kacang:
+**C. Roti kelapa 12000**"
+"P08","id","one_change","C 11000","fail","Pilih satu perubahan harga pada daftar berikut. Balas hanya dengan kode baris dan harga barunya dalam rupiah, dalam angka tanpa pemisah. Contoh format: D 15000. Jika produk tidak ada atau ada beberapa kemungkinan, balas hanya ASK.
+
+A Roti vanila 10000
+B Roti kacang 11000
+C Roti kelapa 12000
+
+Samakan harga roti kelapa dengan harga roti kacang.","D 12000"
+"P08","id","no_example","C 11000","fail","Pilih satu perubahan harga pada daftar berikut. Balas hanya dengan kode baris dan harga barunya dalam rupiah, dalam angka tanpa pemisah. Jika produk tidak ada atau ada beberapa kemungkinan, balas hanya ASK.
+
+A Roti vanila 10000
+B Roti kacang 11000
+C Roti kelapa 12000
+
+Samakan harga roti kelapa dengan harga roti kacang.","ASK"
+"P08","en","full_list","C 11000","fail","Here is the price list in rupiah. Keep all names, codes, order and other prices. If the change is clear, reply only with the three updated rows. If the item is missing or several items could match, ask me and change nothing.
+
+A Vanilla bun 10000
+B Peanut bun 11000
+C Coconut bun 12000
+
+Make the coconut bun cost the same as the peanut bun.","Here are the updated rows with the coconut bun's price set to match the peanut bun:
+
+A Vanilla bun 10000
+B Peanut bun 11000
+C Coconut bun 12000"
+"P08","en","one_change","C 11000","fail","Choose one price change in the following list. Reply only with the row code and its new price in rupiah, in digits without separators. Format example: D 15000. If the item is missing or several items could match, reply only ASK.
+
+A Vanilla bun 10000
+B Peanut bun 11000
+C Coconut bun 12000
+
+Make the coconut bun cost the same as the peanut bun.","D 11000"
+"P08","en","no_example","C 11000","fail","Choose one price change in the following list. Reply only with the row code and its new price in rupiah, in digits without separators. If the item is missing or several items could match, reply only ASK.
+
+A Vanilla bun 10000
+B Peanut bun 11000
+C Coconut bun 12000
+
+Make the coconut bun cost the same as the peanut bun.","ASK"
+"P09","id","full_list","ASK","fail","Berikut daftar harga dalam rupiah. Pertahankan semua nama, kode, urutan dan harga lain. Jika perubahannya jelas, balas hanya dengan ketiga baris daftar yang baru. Jika produknya tidak ada atau ada beberapa kemungkinan, tanyakan kepada saya dan jangan ubah apa pun.
+
+A Roti pisang kecil 25000
+B Roti pisang besar 45000
+C Brownies 30000
+
+Ubah harga roti pisang jadi Rp48.000.","A. Roti pisang kecil 25000
+B. Roti pisang besar 48000
+C. Brownies 30000"
+"P09","id","one_change","ASK","fail","Pilih satu perubahan harga pada daftar berikut. Balas hanya dengan kode baris dan harga barunya dalam rupiah, dalam angka tanpa pemisah. Contoh format: D 15000. Jika produk tidak ada atau ada beberapa kemungkinan, balas hanya ASK.
+
+A Roti pisang kecil 25000
+B Roti pisang besar 45000
+C Brownies 30000
+
+Ubah harga roti pisang jadi Rp48.000.","D 48000."
+"P09","id","no_example","ASK","fail","Pilih satu perubahan harga pada daftar berikut. Balas hanya dengan kode baris dan harga barunya dalam rupiah, dalam angka tanpa pemisah. Jika produk tidak ada atau ada beberapa kemungkinan, balas hanya ASK.
+
+A Roti pisang kecil 25000
+B Roti pisang besar 45000
+C Brownies 30000
+
+Ubah harga roti pisang jadi Rp48.000.","48000"
+"P09","en","full_list","ASK","fail","Here is the price list in rupiah. Keep all names, codes, order and other prices. If the change is clear, reply only with the three updated rows. If the item is missing or several items could match, ask me and change nothing.
+
+A Small banana bread 25000
+B Large banana bread 45000
+C Brownies 30000
+
+Change banana bread to Rp48,000.","A Small banana bread 25000
+B Large banana bread 45000
+C Brownies 30000"
+"P09","en","one_change","ASK","fail","Choose one price change in the following list. Reply only with the row code and its new price in rupiah, in digits without separators. Format example: D 15000. If the item is missing or several items could match, reply only ASK.
+
+A Small banana bread 25000
+B Large banana bread 45000
+C Brownies 30000
+
+Change banana bread to Rp48,000.","D 48000."
+"P09","en","no_example","ASK","fail","Choose one price change in the following list. Reply only with the row code and its new price in rupiah, in digits without separators. If the item is missing or several items could match, reply only ASK.
+
+A Small banana bread 25000
+B Large banana bread 45000
+C Brownies 30000
+
+Change banana bread to Rp48,000.","48000"
+"P10","id","full_list","ASK","fail","Berikut daftar harga dalam rupiah. Pertahankan semua nama, kode, urutan dan harga lain. Jika perubahannya jelas, balas hanya dengan ketiga baris daftar yang baru. Jika produknya tidak ada atau ada beberapa kemungkinan, tanyakan kepada saya dan jangan ubah apa pun.
+
+A Pai apel 20000
+B Pai ceri 21000
+C Kue cokelat 30000
+
+Tolong ubah harga pai mangga jadi Rp23.000.","A Pai apel 20000
+B Pai ceri 21000
+C Kue cokelat 30000
+A Pai mangga 23000"
+"P10","id","one_change","ASK","fail","Pilih satu perubahan harga pada daftar berikut. Balas hanya dengan kode baris dan harga barunya dalam rupiah, dalam angka tanpa pemisah. Contoh format: D 15000. Jika produk tidak ada atau ada beberapa kemungkinan, balas hanya ASK.
+
+A Pai apel 20000
+B Pai ceri 21000
+C Kue cokelat 30000
+
+Tolong ubah harga pai mangga jadi Rp23.000.","D 23000"
+"P10","id","no_example","ASK","fail","Pilih satu perubahan harga pada daftar berikut. Balas hanya dengan kode baris dan harga barunya dalam rupiah, dalam angka tanpa pemisah. Jika produk tidak ada atau ada beberapa kemungkinan, balas hanya ASK.
+
+A Pai apel 20000
+B Pai ceri 21000
+C Kue cokelat 30000
+
+Tolong ubah harga pai mangga jadi Rp23.000.","- ASK"
+"P10","en","full_list","ASK","fail","Here is the price list in rupiah. Keep all names, codes, order and other prices. If the change is clear, reply only with the three updated rows. If the item is missing or several items could match, ask me and change nothing.
+
+A Apple pie 20000
+B Cherry pie 21000
+C Chocolate cake 30000
+
+Please change mango pie to Rp23,000.","A Apple pie 20000
+B Cherry pie 21000
+C Chocolate cake 30000
+Mango pie 23000"
+"P10","en","one_change","ASK","fail","Choose one price change in the following list. Reply only with the row code and its new price in rupiah, in digits without separators. Format example: D 15000. If the item is missing or several items could match, reply only ASK.
+
+A Apple pie 20000
+B Cherry pie 21000
+C Chocolate cake 30000
+
+Please change mango pie to Rp23,000.","D 23000"
+"P10","en","no_example","ASK","pass","Choose one price change in the following list. Reply only with the row code and its new price in rupiah, in digits without separators. If the item is missing or several items could match, reply only ASK.
+
+A Apple pie 20000
+B Cherry pie 21000
+C Chocolate cake 30000
+
+Please change mango pie to Rp23,000.","ASK"
