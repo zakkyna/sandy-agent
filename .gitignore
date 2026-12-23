@@ -1,0 +1,9 @@
+# Local working notes, reviewer output and isolated worktrees
+.workflow/
+
+# Local builds and generated caches
+/target/
+/app/.dart_tool/
+/app/build/
+coverage/
+.DS_Store
