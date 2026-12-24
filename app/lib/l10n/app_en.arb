@@ -355,5 +355,49 @@
       }
     }
   },
-  "asInSource": "at the prices you gave"
+  "asInSource": "at the prices you gave",
+  "listLast": "{first} and {last}",
+  "@listLast": {
+    "placeholders": {
+      "first": {
+        "type": "String"
+      },
+      "last": {
+        "type": "String"
+      }
+    }
+  },
+  "waitingForAnswer": "Waiting for this: {names}",
+  "@waitingForAnswer": {
+    "placeholders": {
+      "names": {
+        "type": "String"
+      }
+    }
+  },
+  "makeOneDifferent": "Make one different",
+  "followsAnswer": "Same answer",
+  "leftOut": "Leave it out for now",
+  "pickAnswer": "Pick an answer",
+  "useAnswer": "Use this answer",
+  "useAnswerFor": "Use for {count} tasks",
+  "@useAnswerFor": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "workPending": "Waiting for its turn",
+  "workPendingInputs": "Waiting for your file",
+  "workRunning": "Working on it",
+  "workWaiting": "Needs your answer",
+  "workNeedsPermission": "Needs your permission",
+  "workChanged": "Your request changed, doing it again",
+  "workPaused": "Paused",
+  "workInterrupted": "Was interrupted, will continue",
+  "workNeedsReview": "Could not finish. Please take a look",
+  "workFinished": "Done",
+  "workStopped": "Stopped",
+  "stopWork": "Stop"
 }
