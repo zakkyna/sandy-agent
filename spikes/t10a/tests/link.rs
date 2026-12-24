@@ -230,3 +230,31 @@ async fn a_lost_reply_returns_the_same_receipt() {
         committed
     );
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_torn_receipt_is_never_returned() {
+    let (dir, host_key, phone) = (
+        scratch("torn"),
+        SecretKey::generate(),
+        SecretKey::generate(),
+    );
+    // The host stopped while it was writing the second record.
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("receipts.log"), "c1 stop applied-1\nc2 st").unwrap();
+    let host = spawn(&dir, &host_key, &phone);
+    let mut client = Client::connect(phone, host_key.public(), host.at)
+        .await
+        .unwrap();
+    for (id, receipt) in [
+        ("c2", "c2 stop applied-2"),
+        ("c3", "c3 stop applied-3"),
+        ("c1", "c1 stop applied-1"),
+        ("c2", "c2 stop applied-2"),
+    ] {
+        assert_eq!(client.command(id, "stop").await.unwrap(), receipt);
+    }
+    assert_eq!(
+        std::fs::read_to_string(dir.join("receipts.log")).unwrap(),
+        "c1 stop applied-1\nc2 stop applied-2\nc3 stop applied-3\n"
+    );
+}

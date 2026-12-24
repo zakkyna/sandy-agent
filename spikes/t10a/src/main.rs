@@ -5,7 +5,7 @@ use anyhow::{Context, Result, ensure};
 use iroh::endpoint::{Connection, RecvStream, SendStream};
 use iroh::{PublicKey, SecretKey};
 use std::fs::{self, File, OpenOptions};
-use std::io::Write;
+use std::io::{Read, Write};
 use std::os::unix::fs::FileExt;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -49,14 +49,30 @@ async fn main() -> Result<()> {
 /// Returns the stored receipt for `id`, or commits a new one. One line per applied command.
 fn commit(dir: &Path, lock: &Mutex<()>, id: &str, verb: &str) -> Result<String> {
     let _guard = lock.lock().unwrap();
-    let path = dir.join("receipts.log");
-    let log = fs::read_to_string(&path).unwrap_or_default();
-    if let Some(line) = log.lines().find(|l| l.split(' ').next() == Some(id)) {
-        return Ok(line.to_string());
+    let mut file = OpenOptions::new()
+        .create(true)
+        .read(true)
+        .append(true)
+        .open(dir.join("receipts.log"))?;
+    let mut log = Vec::new();
+    file.read_to_end(&mut log)?;
+    // A stop during a write leaves a line without its end. Nobody was told about it, so drop it.
+    log.truncate(
+        log.iter()
+            .rposition(|b| *b == b'\n')
+            .map_or(0, |end| end + 1),
+    );
+    file.set_len(log.len() as u64)?;
+    let log = String::from_utf8(log)?;
+    let known = log.lines().find(|l| l.split(' ').next() == Some(id));
+    let line = known.map_or_else(
+        || format!("{id} {verb} applied-{}", log.lines().count() + 1),
+        str::to_string,
+    );
+    if known.is_none() {
+        writeln!(file, "{line}")?;
     }
-    let line = format!("{id} {verb} applied-{}", log.lines().count() + 1);
-    let mut file = OpenOptions::new().create(true).append(true).open(path)?;
-    writeln!(file, "{line}")?;
+    // A record found after a restart may have missed its own sync.
     file.sync_all()?;
     Ok(line)
 }

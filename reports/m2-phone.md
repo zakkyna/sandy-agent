@@ -43,7 +43,7 @@ Two processes ran on this Mac: `t10a-host` and the test process acting as the ph
 
 ```sh
 cd spikes/t10a
-cargo test --release -- --nocapture --test-threads=1   # 4 passed
+cargo test --release -- --nocapture --test-threads=1   # 5 passed
 cargo clippy --release --all-targets -- -D warnings    # clean
 ```
 
@@ -56,8 +56,9 @@ cargo clippy --release --all-targets -- -D warnings    # clean
 | Connection closed halfway through a chunk | Resumed at byte 6,553,600, the last verified offset. |
 | Host process killed halfway through a chunk, then restarted | Resumed at byte 19,660,800. The final file matched the source byte for byte. |
 | Command committed, reply lost, host restarted | The same command ID returned the same receipt twice. The receipt log did not change. |
+| Host stopped while writing a receipt, then restarted | The torn record was dropped and never returned. The retried command got a complete receipt and later records stayed intact. |
 
-Two checks were also run with the protection removed: the unpaired-phone test and the lost-reply test each failed, as they should.
+Three checks were also run with the protection removed: the unpaired-phone, lost-reply and torn-receipt tests each failed, as they should.
 
 Flutter side:
 
