@@ -1,10 +1,11 @@
 use crate::work::checks::{Evidence, evidence};
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Rupiah(pub u64);
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SourceVersion {
     pub source_id: String,
     pub version: String,
@@ -1032,13 +1033,13 @@ mod tests {
 
 pub const MENU_PURPOSE: &str = "menu_matches_source";
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProposedChange {
     pub position: u32,
     pub amount: Rupiah,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Proposal {
     pub source: SourceVersion,
     pub changes: Vec<ProposedChange>,

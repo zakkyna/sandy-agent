@@ -235,9 +235,18 @@ fn advance_work(
     )?;
     write(
         tx,
-        "UPDATE work SET revision=?2,state='changed' WHERE id=?1",
+        "UPDATE work SET revision=?2,state='changed',reason=NULL WHERE id=?1",
         params![work, revision],
     )?;
+    db_error(tx.execute("UPDATE attempts SET state='superseded' WHERE work_id=?1 AND state IN ('leased','released')", [work]))?;
+    db_error(tx.execute(
+        "UPDATE work_jobs SET failures=0,lane='interactive' WHERE work_id=?1",
+        [work],
+    ))?;
+    db_error(tx.execute(
+        "UPDATE clarifications SET answered=1 WHERE work_id=?1 AND answered=0",
+        [work],
+    ))?;
     db_error(tx.execute(
         "UPDATE previews SET state='invalidated' WHERE work_id=?1 AND state='active'",
         [work],

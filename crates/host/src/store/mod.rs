@@ -1,3 +1,4 @@
+pub(crate) mod attempts;
 mod decisions;
 mod migrate;
 mod queue;
@@ -215,12 +216,14 @@ impl Store {
             [&view_ref], |r| r.get(0),
         ).map_err(|_| RefusalCode::StorageUnavailable)?;
         let mut work_stmt = db
-            .prepare("SELECT id,message_id,state,revision,channel_id FROM work ORDER BY rowid")
+            .prepare(
+                "SELECT id,message_id,state,revision,channel_id,reason FROM work ORDER BY rowid",
+            )
             .map_err(|_| RefusalCode::StorageUnavailable)?;
         // General brings together the work of every channel this device may use.
-        let mut work: Vec<serde_json::Value> = work_stmt.query_map([], |r| { let state: String = r.get(2)?; Ok((serde_json::json!({"workId":r.get::<_,String>(0)?,"messageId":r.get::<_,String>(1)?,"state":sandy_core::work::state::WorkState::parse(&state).unwrap_or(sandy_core::work::state::WorkState::NeedsReview).as_str(),"revision":r.get::<_,String>(3)?}),r.get::<_,String>(4)?)) }).map_err(|_| RefusalCode::StorageUnavailable)?.collect::<Result<Vec<_>,_>>().map_err(|_| RefusalCode::StorageUnavailable)?.into_iter().filter(|(_,channel)| session.grants.contains(channel)).map(|(item,_)| item).collect();
-        let mut question_stmt = db.prepare("SELECT c.id,c.work_id,w.message_id,c.body FROM clarifications c JOIN work w ON w.id=c.work_id WHERE w.channel_id=?1 AND c.answered=0 ORDER BY c.rowid").map_err(|_| RefusalCode::StorageUnavailable)?;
-        let mut questions: Vec<serde_json::Value> = question_stmt.query_map([&view_ref], |r| Ok(serde_json::json!({"questionId":r.get::<_,String>(0)?,"workId":r.get::<_,String>(1)?,"messageId":r.get::<_,String>(2)?,"body":r.get::<_,String>(3)?}))).map_err(|_| RefusalCode::StorageUnavailable)?.collect::<Result<Vec<_>,_>>().map_err(|_| RefusalCode::StorageUnavailable)?;
+        let mut work: Vec<serde_json::Value> = work_stmt.query_map([], |r| { let state: String = r.get(2)?; let mut item=serde_json::json!({"workId":r.get::<_,String>(0)?,"messageId":r.get::<_,String>(1)?,"state":sandy_core::work::state::WorkState::parse(&state).unwrap_or(sandy_core::work::state::WorkState::NeedsReview).as_str(),"revision":r.get::<_,String>(3)?}); if let Some(reason)=r.get::<_,Option<String>>(5)? { item["reason"]=serde_json::json!(reason); } Ok((item,r.get::<_,String>(4)?)) }).map_err(|_| RefusalCode::StorageUnavailable)?.collect::<Result<Vec<_>,_>>().map_err(|_| RefusalCode::StorageUnavailable)?.into_iter().filter(|(_,channel)| session.grants.contains(channel)).map(|(item,_)| item).collect();
+        let mut question_stmt = db.prepare("SELECT c.id,c.work_id,w.message_id,c.body,c.detail,w.channel_id FROM clarifications c JOIN work w ON w.id=c.work_id WHERE c.answered=0 ORDER BY c.rowid").map_err(|_| RefusalCode::StorageUnavailable)?;
+        let mut questions: Vec<serde_json::Value> = question_stmt.query_map([], |r| Ok((serde_json::json!({"questionId":r.get::<_,String>(0)?,"workId":r.get::<_,String>(1)?,"messageId":r.get::<_,String>(2)?,"body":r.get::<_,String>(3)?}),r.get::<_,Option<String>>(4)?,r.get::<_,String>(5)?))).map_err(|_| RefusalCode::StorageUnavailable)?.collect::<Result<Vec<_>,_>>().map_err(|_| RefusalCode::StorageUnavailable)?.into_iter().filter(|(_,_,channel)| session.grants.contains(channel)).map(|(mut item,detail,_)| { if let Some(detail)=detail { item["detail"]=serde_json::from_str(&detail).map_err(|_| RefusalCode::StorageUnavailable)?; } Ok(item) }).collect::<Result<Vec<_>,RefusalCode>>()?;
         questions.extend(decisions::questions(&db, session, now, "asked")?);
         let decisions = decisions::questions(&db, session, now, "settled")?;
         decisions::direction_scopes(&db, session, now, &mut work)?;
@@ -719,7 +722,6 @@ impl Store {
         files: &crate::files::artifacts::Files,
         change: String,
     ) -> Result<(), RefusalCode> {
-        use sandy_core::ports::Artifacts;
         let mut db = self
             .db
             .lock()
@@ -727,7 +729,23 @@ impl Store {
         let tx = db
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(|_| RefusalCode::StorageUnavailable)?;
-        let authority = ReadTx(&tx)
+        self.publish_in(&tx, session, result, artifact, files, (&change, None))?;
+        self.hook("before_publish_commit");
+        tx.commit().map_err(|_| RefusalCode::StorageUnavailable)?;
+        Ok(())
+    }
+    fn publish_in(
+        &self,
+        tx: &Transaction<'_>,
+        session: &Session,
+        result: &PublishResult,
+        artifact: &sandy_core::ports::Artifact,
+        files: &crate::files::artifacts::Files,
+        publication: (&str, Option<&str>),
+    ) -> Result<(), RefusalCode> {
+        let (change, attempt) = publication;
+        use sandy_core::ports::Artifacts;
+        let authority = ReadTx(tx)
             .authority()
             .map_err(|_| RefusalCode::StorageUnavailable)?;
         submit_message::authorize(session, &authority)?;
@@ -745,6 +763,12 @@ impl Store {
         }
         if revision != result.direction_revision {
             return Err(RefusalCode::Conflict);
+        }
+        if attempt.is_none() {
+            let blocked: bool = tx.query_row("SELECT state='stopped' OR EXISTS(SELECT 1 FROM attempts WHERE work_id=?1 AND state='leased') FROM work WHERE id=?1", [&result.outcome_id], |r| r.get(0)).map_err(|_| RefusalCode::StorageUnavailable)?;
+            if blocked {
+                return Err(RefusalCode::Conflict);
+            }
         }
         let current: Option<(String, String)> = tx
             .query_row(
@@ -807,7 +831,7 @@ impl Store {
             Verdict::Incomplete => "incomplete",
             Verdict::Draft => "draft",
         };
-        tx.execute("INSERT INTO results(id,version,message_id,work_id,source_id,source_version,direction_revision,language,artifact_ref,media_type,purpose,size,digest,status) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?9,?13)", params![result.result_id,result.version,result.message_id,result.outcome_id,result.source_id,result.source_version,result.direction_revision,result.language,artifact.digest,result.media_type,result.purpose,artifact.size as i64,status]).map_err(|_| RefusalCode::Conflict)?;
+        tx.execute("INSERT INTO results(id,version,message_id,work_id,source_id,source_version,direction_revision,language,artifact_ref,media_type,purpose,size,digest,status,attempt_id) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?9,?13,?14)", params![result.result_id,result.version,result.message_id,result.outcome_id,result.source_id,result.source_version,result.direction_revision,result.language,artifact.digest,result.media_type,result.purpose,artifact.size as i64,status,attempt]).map_err(|_| RefusalCode::Conflict)?;
         for (i, check) in result.checks.iter().enumerate() {
             let outcome = match check.outcome {
                 CheckOutcome::Pass => "pass",
@@ -830,15 +854,25 @@ impl Store {
         }
         if matches!(result.verdict, Verdict::Checked) {
             tx.execute("UPDATE results SET status='historical' WHERE (id,version) IN (SELECT result_id,result_version FROM current_results WHERE work_id=?1)", [&result.outcome_id]).map_err(|_| RefusalCode::StorageUnavailable)?;
-            tx.execute("INSERT INTO current_results(work_id,result_id,result_version) VALUES(?1,?2,?3) ON CONFLICT(work_id) DO UPDATE SET result_id=excluded.result_id,result_version=excluded.result_version", params![result.outcome_id,result.result_id,result.version]).map_err(|_| RefusalCode::StorageUnavailable)?;
+            tx.execute("INSERT INTO current_results(work_id,result_id,result_version) VALUES(?1,?2,?3) ON CONFLICT(work_id) DO UPDATE SET result_id=excluded.result_id,result_version=excluded.result_version,standing='valid'", params![result.outcome_id,result.result_id,result.version]).map_err(|_| RefusalCode::StorageUnavailable)?;
         }
-        write(
-            &tx,
-            "INSERT INTO changes(change_id,channel_id) VALUES(?1,?2)",
-            params![change, channel],
-        )?;
-        self.hook("before_publish_commit");
-        tx.commit().map_err(|_| RefusalCode::StorageUnavailable)?;
+        if attempt.is_some() {
+            let channels: std::collections::BTreeSet<_> =
+                [channel.as_str(), "general"].into_iter().collect();
+            for (i, channel) in channels.iter().enumerate() {
+                write(
+                    tx,
+                    "INSERT INTO changes(change_id,channel_id) VALUES(?1,?2)",
+                    params![format!("{change}_c{i}"), channel],
+                )?;
+            }
+        } else {
+            write(
+                tx,
+                "INSERT INTO changes(change_id,channel_id) VALUES(?1,?2)",
+                params![change, channel],
+            )?;
+        }
         Ok(())
     }
     pub fn result(
@@ -962,7 +996,7 @@ impl Store {
                 let Some(name) = name.to_str() else {
                     continue;
                 };
-                let referenced: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM results WHERE digest=?1) OR EXISTS(SELECT 1 FROM artifact_holds WHERE digest=?1)", [name], |r| r.get(0)).map_err(|_| RefusalCode::StorageUnavailable)?;
+                let referenced: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM results WHERE digest=?1) OR EXISTS(SELECT 1 FROM artifact_holds WHERE digest=?1) OR EXISTS(SELECT 1 FROM attempts WHERE artifact_digest=?1 AND state IN ('leased','released'))", [name], |r| r.get(0)).map_err(|_| RefusalCode::StorageUnavailable)?;
                 if referenced {
                     continue;
                 }

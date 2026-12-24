@@ -1,0 +1,10 @@
+CREATE TABLE work_jobs (work_id TEXT PRIMARY KEY REFERENCES work(id), operation TEXT NOT NULL CHECK(operation='menu_pdf'), title TEXT NOT NULL, language TEXT NOT NULL, lane TEXT NOT NULL CHECK(lane IN ('interactive','background')), failures INTEGER NOT NULL DEFAULT 0 CHECK(failures>=0)) STRICT;
+CREATE TABLE work_inputs (work_id TEXT NOT NULL REFERENCES work(id), kind TEXT NOT NULL CHECK(kind IN ('source','direction','decision')), reference TEXT NOT NULL, purpose TEXT NOT NULL CHECK(purpose IN ('basis','mention')), PRIMARY KEY(work_id,kind,reference)) STRICT;
+CREATE TABLE attempts (id TEXT PRIMARY KEY, work_id TEXT NOT NULL REFERENCES work(id), direction_revision TEXT NOT NULL, instruction_ref TEXT NOT NULL, lane TEXT NOT NULL CHECK(lane IN ('interactive','background')), generation INTEGER NOT NULL CHECK(generation>0), lease_order INTEGER NOT NULL UNIQUE, lease_expires INTEGER NOT NULL, state TEXT NOT NULL CHECK(state IN ('leased','released','accepted','rejected','failed','expired','asked','superseded','stopped')), proposal TEXT, artifact_digest TEXT, artifact_size INTEGER, CHECK((proposal IS NULL)=(artifact_digest IS NULL) AND (proposal IS NULL)=(artifact_size IS NULL))) STRICT;
+CREATE UNIQUE INDEX one_open_attempt ON attempts(work_id) WHERE state IN ('leased','released');
+CREATE TABLE attempt_inputs (attempt_id TEXT NOT NULL REFERENCES attempts(id), kind TEXT NOT NULL CHECK(kind IN ('source','direction','decision')), reference TEXT NOT NULL, purpose TEXT NOT NULL CHECK(purpose IN ('basis','mention')), revision TEXT NOT NULL, PRIMARY KEY(attempt_id,kind,reference)) STRICT;
+CREATE TABLE source_state (source_id TEXT PRIMARY KEY, digest TEXT) STRICT;
+ALTER TABLE work ADD COLUMN reason TEXT CHECK(reason IS NULL OR reason IN ('input_changed','input_hidden','wording_check','checks_failed','worker_failed'));
+ALTER TABLE results ADD COLUMN attempt_id TEXT REFERENCES attempts(id);
+ALTER TABLE current_results ADD COLUMN standing TEXT NOT NULL DEFAULT 'valid' CHECK(standing IN ('valid','redo','review'));
+ALTER TABLE clarifications ADD COLUMN detail TEXT;

@@ -28,12 +28,12 @@ impl IdSource for RandomIds {
 
 pub struct Workspace {
     opened_at: UnixMillis,
-    clock: Box<dyn Clock + Send + Sync>,
-    ids: Box<dyn IdSource>,
-    closed: AtomicBool,
-    store: Store,
-    files: Files,
-    artifact_lock: Mutex<()>,
+    pub(crate) clock: Box<dyn Clock + Send + Sync>,
+    pub(crate) ids: Box<dyn IdSource>,
+    pub(crate) closed: AtomicBool,
+    pub(crate) store: Store,
+    pub(crate) files: Files,
+    pub(crate) artifact_lock: Mutex<()>,
     _lock: WorkspaceLock,
 }
 
@@ -367,6 +367,8 @@ impl Workspace {
     pub fn set_test_flush_failure(&self, fail: bool) {
         self.files.fail_flush(fail);
     }
+    #[doc(hidden)]
+    /// Injects a verdict for storage tests.
     pub fn publish_result(
         &self,
         session: &Session,
@@ -430,5 +432,20 @@ impl Workspace {
             .map_err(|_| RefusalCode::StorageUnavailable)?;
         self.store
             .collect_orphans(&[&self.files.staging, &self.files.objects], now, grace)
+    }
+}
+
+pub use crate::store::attempts::{Lane, MenuJob};
+impl Workspace {
+    pub fn add_menu_job(
+        &self,
+        session: &Session,
+        work_id: &str,
+        job: &MenuJob,
+    ) -> Result<(), RefusalCode> {
+        if self.closed.load(Ordering::SeqCst) {
+            return Err(RefusalCode::Unavailable);
+        }
+        self.store.add_menu_job(session, work_id, job)
     }
 }
