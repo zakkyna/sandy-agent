@@ -42,13 +42,13 @@ By default, your computer runs the work and needs to stay awake and connected fo
 
 ## Keep Sandy running 24/7
 
-Want tomorrow’s menu ready before you open your laptop? The [optional server mode](docs/self-hosting.md) lets Sandy work on a Linux server you control. Give it the price list and access to a suitable AI, then check the result on your phone in the morning. A task that needs a file kept only on your laptop will wait for it. Hosting, power and AI usage may have separate costs.
+Want tomorrow’s menu ready before you open your laptop? The [optional server mode](docs/self-hosting.md) lets Sandy work on a Linux server you control. Give it the price list and access to a suitable AI, then check the result on your phone in the morning. Hosting, power and AI usage may have separate costs.
 
 ## What Sandy can help with
 
 - **Handle the technical steps.** Ask for a finished document or a comparison. Sandy chooses suitable tools, checks the result and explains any missing information.
-- **Remember project decisions.** Start in General or create a channel for each project. If the app launch moves to March and the book stays in April, Sandy remembers which plans to update.
-- **Coordinate parallel work.** Give Sandy several goals in one message. When they depend on the same decision, Sandy asks once.
+- **Remember what you tell it.** Correct it or ask Sandy to forget it.
+- **Keep working while you type.** Write the next request or press Stop at any time.
 - **Review results.** Open the Library to compare drafts, check sources, and see which tests passed.
 - **Set up routines.** Ask Sandy to draft a project update every Friday. Change or pause the routine in chat.
 - **Manage AI usage.** Sandy picks a model for each task and uses local tools when possible. Turn on Token Saver to reduce unnecessary AI calls.

@@ -4,15 +4,15 @@
 
 Applies to General and every project on desktop, iPhone and Android, whether the work runs on the computer or a [personal server](self-hosting.md). No implementation, device trial or parity result exists yet.
 
-Writing to Sandy should feel as fluid and capable as writing in ChatGPT and Claude. A first-time user can simply ask. Someone doing repeat work can pick a skill, bring in several sources, dictate the last sentence and steer a running job without leaving the conversation. A plain multiline text field alone fails this requirement.
+Writing to Sandy should feel as fluid and capable as writing in ChatGPT and Claude (U36). A first-time user can simply ask. The plus button and plain words must be enough. Shortcuts stay optional. A person can bring in several files, dictate the last sentence and steer a running job without leaving the conversation. A plain multiline text field alone fails this requirement.
 
 **Implementation choice.** Use one adaptive Flutter editor on desktop, Android and iOS. [T02](superpowers/plans/2026-12-23-sandy-agent-m1.md#choose-one-editor-for-the-client) starts with Flutter editing controls and compares a rich editor only where needed. Keep the editable draft on the device. Submit a frozen sequence of text, formatting and selected references to the Rust host. Typing and selection run independently of AI streaming. Test actual keyboards, pasted content and assistive technology on each platform.
 
-## One request, two ways to write it
+## One request, in plain words
 
-A bakery owner drops a spreadsheet and a photo into General. They type “Make tomorrow’s menu like last Friday’s.” Sandy can offer the previous menu and ask which one if several fit. The same owner can type `/create`, select **PDF**, type `@`, pick **Menu layout** under **Skills**, then choose Friday’s exact PDF under **Results**. They can reference the sheet by name in the sentence and remove the photo before sending. Both routes use the same file permissions and checks.
+A person adds a price list and a photo. They type “Make the PDF like the one from last Friday.” Sandy offers the earlier file and asks which one if several fit (U01, U24). The **+** menu adds files and picks earlier results. Shortcuts, where they exist, choose the same things with the same file permissions and checks.
 
-On a phone, the owner can share the spreadsheet from Files, choose the project, photograph a price tag, dictate the correction and edit the amount before sending. The phone shows which computer or server will receive it. A fresh attachment does not give Sandy access to the rest of the folder.
+On a phone, the person can share the file from Files, photograph a price tag, dictate the correction and edit the amount before sending (U35). The phone shows which computer or server will receive it. A new attachment does not give Sandy access to the rest of the folder.
 
 ## What the person can do
 
@@ -35,6 +35,8 @@ Keep the first view quiet. At a 360 CSS pixel width leave room for typing, with 
 **Suggestions.** Offer optional next-message suggestions using only allowed conversation context. Keep them separate from the person's words until accepted by touch or a documented shortcut. Typing dismisses them, and Tab still supports keyboard navigation. Accepting creates editable text and never sends. Provide a way to turn suggestions off. No draft leaves the device and no extra paid call runs to predict input.
 
 ### Slash commands and mentions
+
+Optional. Few people type them. Nothing here is a release condition. What exists may stay.
 
 - Offer actions such as `/search`, `/research`, `/create` (document, canvas or image), `/analyze`, `/review`, `/schedule` and `/skills`. Route the choice through Sandy's actual tools. For example, `/schedule` drafts a schedule for review. The picker never installs a skill or starts a task. Keep disabled actions out of quick choices and explain missing capabilities in the full menu.
 - `@` opens suggestions at the caret. `@skill` narrows to Skills. Searching the skill name directly works too. Show an inline, removable label and retain the surrounding sentence. Support several explicit selections, including a skill and two conflicting file versions. Let users inspect or remove each selection with touch or keyboard. A renamed skill retains its identity. A removed or changed one needs review. Never silently switch to another skill with the same name.
@@ -71,7 +73,7 @@ On Send, freeze one version of the request. New typing belongs to a new draft im
 
 ## How to prove it feels right
 
-These are proposed gates. No performance results have been collected. Run scripted checks on each supported baseline, then compare the real interactions with ChatGPT and Claude. The [plan](superpowers/plans/2026-12-23-sandy-agent.md#coverage-index) tracks U31–U36.
+These are proposed gates. No performance results have been collected. Run scripted checks on each supported baseline, then compare the real interactions with ChatGPT and Claude. The [plan](superpowers/plans/2026-12-23-sandy-agent.md#coverage-index) tracks U31 and U33–U36.
 
 | Check | Pass condition |
 |---|---|
@@ -89,7 +91,7 @@ These are documented examples to check in the actual apps. Controls can differ b
 
 | Reference behavior | Sandy acceptance case |
 |---|---|
-| [ChatGPT app mentions](https://help.openai.com/en/articles/11487775-connected-apps-in-chatgpt) and [Claude’s plus and slash menu](https://support.claude.com/en/articles/11176164-use-connectors-to-extend-claude-s-capabilities) | U32. Discover a tool by touch, then select it by keyboard. Include skills as named choices alongside apps and files. |
+| [ChatGPT app mentions](https://help.openai.com/en/articles/11487775-connected-apps-in-chatgpt) and [Claude’s plus and slash menu](https://support.claude.com/en/articles/11176164-use-connectors-to-extend-claude-s-capabilities) | U36. Add a file or pick a tool by touch with the plus button. |
 | [ChatGPT release notes](https://help.openai.com/en/articles/6825453-chatgpt-release-notes) cover formatted paste, long text attachments, Library reuse and suggested replies. | U31 and U33. Move a paste back to the editor, reuse a result without retransmission and dismiss or edit a suggestion. |
 | [ChatGPT file handling](https://help.openai.com/en/articles/8555545-uploading-files-audio-and-videos-to-chatgpt) and [Claude attachments](https://support.claude.com/en/articles/8241126-upload-files-to-claude) describe supported input types and limits. | U33. Attach a mixed batch and explain the actual coverage of each reader independently of upload support. |
 | [Claude model, effort and thinking controls](https://support.claude.com/en/articles/8664678-change-the-model-effort-and-thinking-settings) | U35. Keep Auto as the starting point. Select an eligible override without losing the draft or changing future requests. |
