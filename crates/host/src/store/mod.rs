@@ -79,6 +79,22 @@ impl Fingerprint for Sha256Fingerprint {
     }
 }
 
+/// A device compares revisions to see whether its view changed. Taken from what
+/// is shown, one cannot tell it about anything hidden. Scope references are left
+/// out because the clock alone renews them.
+fn shown_revision(parts: [&Vec<serde_json::Value>; 7]) -> Result<String, RefusalCode> {
+    if parts.iter().all(|part| part.is_empty()) {
+        return Ok("0".into());
+    }
+    let mut shown = parts.map(Clone::clone);
+    for item in shown.iter_mut().flatten() {
+        if let Some(item) = item.as_object_mut() {
+            item.remove("scopeRef");
+        }
+    }
+    Sha256Fingerprint.fingerprint(&serde_json::json!(shown))
+}
+
 fn affected(count: usize) -> Result<(), RefusalCode> {
     if count == 1 {
         Ok(())
@@ -251,13 +267,6 @@ impl Store {
         if view_ref != "general" || !session.grants.contains(&view_ref) {
             return Err(RefusalCode::Unavailable);
         }
-        // General shows the work of every granted channel, so each of them moves it.
-        let grants =
-            serde_json::to_string(&session.grants).map_err(|_| RefusalCode::StorageUnavailable)?;
-        let revision: String = db.query_row(
-            "SELECT COALESCE((SELECT change_id FROM changes WHERE channel_id IN (SELECT value FROM json_each(?1)) ORDER BY sequence DESC LIMIT 1),'0')",
-            [&grants], |r| r.get(0),
-        ).map_err(|_| RefusalCode::StorageUnavailable)?;
         let mut work_stmt = db
             .prepare("SELECT id,message_id,state,token,channel_id,reason FROM work ORDER BY rowid")
             .map_err(|_| RefusalCode::StorageUnavailable)?;
@@ -281,6 +290,9 @@ impl Store {
         let mut stmt = db.prepare("SELECT m.id,COALESCE((SELECT s.parts FROM queued_messages q JOIN queue_snapshots s ON s.queue_id=q.id AND s.revision=q.revision WHERE q.message_id=m.id),json_extract(m.body,'$.parts')) FROM messages m WHERE m.channel_id=?1 ORDER BY m.rowid").map_err(|_| RefusalCode::StorageUnavailable)?;
         let messages = stmt.query_map([&view_ref], |r| Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?))).map_err(|_| RefusalCode::StorageUnavailable)?.map(|row| { let (id,body)=row.map_err(|_| RefusalCode::StorageUnavailable)?; let missing=queue::missing(&db,&id,&body)?; let inputs=queue::input_states(&db,&id,&body)?; let parts: serde_json::Value=serde_json::from_str(&body).map_err(|_| RefusalCode::StorageUnavailable)?; Ok(serde_json::json!({"messageId":id,"parts":parts,"inputState":if missing {"pending"} else {"available"},"inputs":inputs})) }).collect::<Result<Vec<_>,RefusalCode>>()?;
         let replies = interpret::replies(&db, &view_ref)?;
+        let revision = shown_revision([
+            &results, &questions, &decisions, &work, &queue, &messages, &replies,
+        ])?;
         Ok(View {
             queue,
             messages,
@@ -599,10 +611,7 @@ impl Store {
                     return Err(RefusalCode::Conflict);
                 }
                 Some((_, direction, state))
-                    if matches!(
-                        state.as_str(),
-                        "stopped" | "waiting" | "needs_permission" | "changed"
-                    ) =>
+                    if matches!(state.as_str(), "stopped" | "waiting" | "needs_permission") =>
                 {
                     (direction, "held")
                 }
@@ -963,17 +972,11 @@ impl Store {
             tx.execute("UPDATE results SET status='historical' WHERE (id,version) IN (SELECT result_id,result_version FROM current_results WHERE work_id=?1)", [&result.outcome_id]).map_err(|_| RefusalCode::StorageUnavailable)?;
             tx.execute("INSERT INTO current_results(work_id,result_id,result_version) VALUES(?1,?2,?3) ON CONFLICT(work_id) DO UPDATE SET result_id=excluded.result_id,result_version=excluded.result_version,standing='valid'", params![result.outcome_id,result.result_id,result.version]).map_err(|_| RefusalCode::StorageUnavailable)?;
         }
-        if attempt.is_some() {
-            let channels = attempts::audience(tx, &result.outcome_id, &channel)?;
-            attempts::changes_in(tx, &channels, change)?;
-        } else {
-            write(
-                tx,
-                "INSERT INTO changes(change_id,channel_id) VALUES(?1,?2)",
-                params![change, channel],
-            )?;
-        }
-        Ok(())
+        write(
+            tx,
+            "INSERT INTO changes(change_id,channel_id) VALUES(?1,?2)",
+            params![change, channel],
+        )
     }
     pub fn result(
         &self,
@@ -1024,12 +1027,16 @@ impl Store {
             standing,
             facts,
         ) = row.ok_or(RefusalCode::Unavailable)?;
-        if !session.grants.contains(&channel) || status == "unavailable" || size < 0 {
+        // Any version may carry something learned from an input, so reading one
+        // needs them all.
+        if !session.grants.contains(&channel)
+            || status == "unavailable"
+            || size < 0
+            || !attempts::reads_dependencies(&db, session, &outcome)?
+        {
             return Err(RefusalCode::Unavailable);
         }
-        let reads = attempts::reads_dependencies(&db, session, &outcome)?;
         let (status, current) = match standing.as_deref() {
-            _ if !reads => ("incomplete".into(), false),
             Some("valid") => (status, true),
             Some("redo") => ("historical".into(), false),
             Some("review") | Some(_) => ("incomplete".into(), false),
@@ -1066,9 +1073,7 @@ impl Store {
             digest: digest.clone(),
             size: size as u64,
         };
-        let state = if !reads {
-            "incomplete"
-        } else if standing.as_deref() == Some("redo") {
+        let state = if standing.as_deref() == Some("redo") {
             "outdated"
         } else if status == "incomplete" || status == "draft" {
             "incomplete"
