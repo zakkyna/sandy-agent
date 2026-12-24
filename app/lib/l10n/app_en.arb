@@ -267,5 +267,274 @@
   "@itemChanged": {"placeholders": {"name": {"type": "String"}}},
   "useNew": "Use the new one",
   "itemGone": "{name} is no longer available",
-  "@itemGone": {"placeholders": {"name": {"type": "String"}}}
+  "@itemGone": {"placeholders": {"name": {"type": "String"}}},
+  "general": "Chat",
+  "openFile": "Open file",
+  "saveCopy": "Save",
+  "changeAgain": "Ask for a change",
+  "makeAgain": "Make it again",
+  "openChecked": "Open the checked version",
+  "pageLoading": "Getting the page",
+  "pageUnavailable": "The picture of this page is not available. The file still opens",
+  "pagePicture": "Picture of the first page of {title}",
+  "@pagePicture": {
+    "placeholders": {
+      "title": {
+        "type": "String"
+      }
+    }
+  },
+  "versionNumber": "Version {version}",
+  "@versionNumber": {
+    "placeholders": {
+      "version": {
+        "type": "int"
+      }
+    }
+  },
+  "versionFrom": "Version {version}, made from {source}",
+  "@versionFrom": {
+    "placeholders": {
+      "version": {
+        "type": "int"
+      },
+      "source": {
+        "type": "String"
+      }
+    }
+  },
+  "olderVersion": "See version {version}",
+  "@olderVersion": {
+    "placeholders": {
+      "version": {
+        "type": "int"
+      }
+    }
+  },
+  "itemsInList": "{count, plural, one{{count} item on the list} other{{count} items on the list}}",
+  "@itemsInList": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "wasAmount": "was {amount}",
+  "@wasAmount": {
+    "placeholders": {
+      "amount": {
+        "type": "String"
+      }
+    }
+  },
+  "moreChanges": "{count, plural, one{{count} more change} other{{count} more changes}}",
+  "@moreChanges": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "notAllChecked": "Not everything could be checked",
+  "resultOutdated": "Your request changed after this file was made",
+  "resultChangedOutside": "This file was changed outside Sandy",
+  "checkRequest": "Changed as you asked",
+  "checkSamePrices": "Prices match your list",
+  "checkOthers": "Other prices stayed the same",
+  "checkComplete": "Every item is there",
+  "checkReadable": "The file opens and reads well",
+  "checkOriginal": "Your own list was not touched",
+  "checkMore": "Other checks",
+  "countOf": "{found} of {expected}",
+  "@countOf": {
+    "placeholders": {
+      "found": {
+        "type": "String"
+      },
+      "expected": {
+        "type": "String"
+      }
+    }
+  },
+  "checkNotRun": "not checked",
+  "checkFailed": "does not match",
+  "checkMismatch": "should be {expected}, is {found}",
+  "@checkMismatch": {
+    "placeholders": {
+      "expected": {
+        "type": "String"
+      },
+      "found": {
+        "type": "String"
+      }
+    }
+  },
+  "listLast": "{first} and {last}",
+  "@listLast": {
+    "placeholders": {
+      "first": {
+        "type": "String"
+      },
+      "last": {
+        "type": "String"
+      }
+    }
+  },
+  "waitingForAnswer": "Waiting for this: {names}",
+  "@waitingForAnswer": {
+    "placeholders": {
+      "names": {
+        "type": "String"
+      }
+    }
+  },
+  "makeOneDifferent": "Make one different",
+  "followsAnswer": "Same answer",
+  "leftOut": "Leave it out for now",
+  "pickAnswer": "Pick an answer",
+  "useAnswer": "Use this answer",
+  "useAnswerFor": "Use for {count} tasks",
+  "@useAnswerFor": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "workPending": "Waiting for its turn",
+  "workPendingInputs": "Waiting for your file",
+  "workRunning": "Working on it",
+  "workWaiting": "Needs your answer",
+  "workNeedsPermission": "Needs your permission",
+  "workChanged": "Your request changed, doing it again",
+  "workPaused": "Paused",
+  "workInterrupted": "Was interrupted, will continue",
+  "workNeedsReview": "Could not finish. Please take a look",
+  "workFinished": "Done",
+  "workStopped": "Stopped",
+  "stopWork": "Stop",
+  "needsYou": "Waiting for you",
+  "showMore": "{count} more",
+  "@showMore": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "showLess": "Show less",
+  "newSince": "New",
+  "look": "Look",
+  "notNow": "Not now",
+  "library": "My files",
+  "libraryEmpty": "No files yet",
+  "libraryEmptyHint": "Every file Sandy makes for you appears here",
+  "allTopics": "All",
+  "resultChecked": "Checked",
+  "newTopic": "New topic",
+  "topics": "Topics",
+  "latest": "Newest",
+  "versions": "Versions",
+  "stillUnknown": "Still unknown",
+  "askSupplier": "Write a question to send",
+  "offerCheaper": "{name} saves you",
+  "@offerCheaper": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "offersSame": "Both cost the same",
+  "offerWinsBelow": "{name} is cheaper if {missing} stays under",
+  "@offerWinsBelow": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      },
+      "missing": {
+        "type": "String"
+      }
+    }
+  },
+  "offerTieAt": "At exactly {amount} both cost the same",
+  "@offerTieAt": {
+    "placeholders": {
+      "amount": {
+        "type": "String"
+      }
+    }
+  },
+  "offersOpen": "These cannot be compared yet",
+  "notStated": "not stated",
+  "free": "free",
+  "writtenIn": "Written in {file}",
+  "@writtenIn": {
+    "placeholders": {
+      "file": {
+        "type": "String"
+      }
+    }
+  },
+  "pressFigure": "Press a figure to see where it was written",
+  "whileAway": "News about your work",
+  "answerIt": "Answer",
+  "checkedShort": "Sandy checked this file",
+  "checkedAgainst": "The numbers match {source}",
+  "@checkedAgainst": {
+    "placeholders": {
+      "source": {
+        "type": "String"
+      }
+    }
+  },
+  "othersMatch": "Every other number still matches {source}",
+  "@othersMatch": {
+    "placeholders": {
+      "source": {
+        "type": "String"
+      }
+    }
+  },
+  "resultAnswer": "Done. {label} {value}",
+  "@resultAnswer": {
+    "placeholders": {
+      "label": {
+        "type": "String"
+      },
+      "value": {
+        "type": "String"
+      }
+    }
+  },
+  "resultOne": "{name} is now {after}, was {before}",
+  "@resultOne": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      },
+      "after": {
+        "type": "String"
+      },
+      "before": {
+        "type": "String"
+      }
+    }
+  },
+  "resultMany": "{count, plural, one{{count} number changed} other{{count} numbers changed}}",
+  "@resultMany": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "resultItems": "Done. {count, plural, one{{count} item} other{{count} items}}, at the prices you gave",
+  "@resultItems": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  }
 }
