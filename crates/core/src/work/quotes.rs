@@ -1,4 +1,6 @@
 use super::menu::{Rupiah, SourceVersion};
+mod terms;
+pub use terms::Day;
 mod read;
 pub use read::{read_need, read_offer};
 mod compare;
@@ -79,6 +81,10 @@ pub enum OpenKind {
     AmountTooLarge,
     DeliveryUnknown,
     ConflictingDelivery,
+    MinimumOrder,
+    PriceExpired,
+    ValidityUnclear,
+    OtherTerm,
 }
 impl OpenKind {
     pub fn code(self) -> &'static str {
@@ -99,10 +105,22 @@ impl OpenKind {
             Self::AmountTooLarge => "amount_too_large",
             Self::DeliveryUnknown => "delivery_unknown",
             Self::ConflictingDelivery => "conflicting_delivery",
+            Self::MinimumOrder => "minimum_order",
+            Self::PriceExpired => "price_expired",
+            Self::ValidityUnclear => "validity_unclear",
+            Self::OtherTerm => "other_term",
         }
     }
     pub fn blocks(self) -> bool {
-        !matches!(self, Self::DeliveryUnknown | Self::ConflictingDelivery)
+        !matches!(
+            self,
+            Self::DeliveryUnknown
+                | Self::ConflictingDelivery
+                | Self::MinimumOrder
+                | Self::PriceExpired
+                | Self::ValidityUnclear
+                | Self::OtherTerm
+        )
     }
 }
 #[derive(Clone, Debug, PartialEq, Eq)]

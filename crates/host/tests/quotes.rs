@@ -740,9 +740,23 @@ fn a_large_file_is_read_in_reasonable_time() {
 
 use sandy_core::work::menu::{Rupiah, VerificationStatus};
 use sandy_core::work::quotes::{
-    ComparisonProposal, FactKind, Figures, Outcome, ProposedFact, QUOTES_PURPOSE, QuoteJob,
+    ComparisonProposal, Day, FactKind, Figures, Outcome, ProposedFact, QUOTES_PURPOSE, QuoteJob,
     QuoteProposal, QuoteText, compare,
 };
+
+const TODAY: Day = Day {
+    year: 2026,
+    month: 12,
+    day: 24,
+};
+
+fn parse_day(value: &Value) -> Day {
+    Day {
+        year: value[0].as_u64().unwrap() as u16,
+        month: value[1].as_u64().unwrap() as u8,
+        day: value[2].as_u64().unwrap() as u8,
+    }
+}
 
 fn key_cases() -> Vec<Value> {
     let key: Value =
@@ -804,6 +818,7 @@ fn compares_whole_packs_including_delivery() {
         request: case["request"].as_str().unwrap(),
         pinned: [&quotes[0].source, &quotes[1].source],
         quotes: [&quotes[0], &quotes[1]],
+        today: TODAY,
     };
     let result = compare(&job, &proposal);
     assert_eq!(
@@ -980,6 +995,7 @@ fn answers_every_key_case_in_both_languages() {
             request,
             pinned: [&quotes[0].source, &quotes[1].source],
             quotes: [&quotes[0], &quotes[1]],
+            today: TODAY,
         };
         let result = compare(&job, &proposal);
         let expected_figures = [
@@ -1018,6 +1034,7 @@ fn answers_every_key_case_in_both_languages() {
             request,
             pinned: [&quotes[1].source, &quotes[0].source],
             quotes: [&quotes[1], &quotes[0]],
+            today: TODAY,
         };
         let swapped = compare(&swapped_job, &swapped_proposal);
         assert_eq!(
@@ -1051,6 +1068,7 @@ fn names_the_break_even_when_delivery_is_hidden() {
         request,
         pinned: [&quotes[0].source, &quotes[1].source],
         quotes: [&quotes[0], &quotes[1]],
+        today: TODAY,
     };
     let result = compare(&job, &proposal);
     assert_eq!(
@@ -1097,6 +1115,7 @@ fn names_the_break_even_when_delivery_is_hidden() {
             request,
             pinned: [&quotes[0].source, &b.source],
             quotes: [&quotes[0], &b],
+            today: TODAY,
         };
         let modified = compare(&modified_job, &modified_proposal);
         assert_eq!(modified.outcome, expected_outcome, "{name} ({line})");
@@ -1141,6 +1160,7 @@ fn every_gap_is_named_in_the_answer() {
                 request,
                 pinned: [&quotes[0].source, &quotes[1].source],
                 quotes: [&quotes[0], &quotes[1]],
+                today: TODAY,
             };
             let result = compare(&job, &proposal);
             let expected_open = case["open"].as_array().unwrap();
@@ -1171,6 +1191,7 @@ fn a_worker_cannot_change_the_answer() {
         request,
         pinned: [&quotes[0].source, &quotes[1].source],
         quotes: [&quotes[0], &quotes[1]],
+        today: TODAY,
     };
 
     let assert_rejected =
@@ -1362,6 +1383,7 @@ fn a_guess_about_a_gap_is_ignored() {
         request,
         pinned: [&quotes[0].source, &quotes[1].source],
         quotes: [&quotes[0], &quotes[1]],
+        today: TODAY,
     };
     let result = compare(&job, &proposal);
     assert_eq!(
@@ -1396,6 +1418,7 @@ fn a_changed_quote_needs_a_new_reading() {
         request,
         pinned: [&quotes[0].source, &quotes[1].source],
         quotes: [&quotes[0], &new_b],
+        today: TODAY,
     };
     let changed = compare(&changed_job, &old_proposal);
     assert_eq!(changed.status, VerificationStatus::Rejected, "changed file");
@@ -1415,6 +1438,7 @@ fn a_changed_quote_needs_a_new_reading() {
         request,
         pinned: [&quotes[0].source, &new_b.source],
         quotes: [&quotes[0], &new_b],
+        today: TODAY,
     };
     let stale = compare(&stale_job, &old_proposal);
     assert_eq!(stale.status, VerificationStatus::Rejected, "stale proposal");
@@ -1476,6 +1500,7 @@ fn every_check_shows_what_was_expected_and_found() {
         request: case["request"].as_str().unwrap(),
         pinned: [&quotes[0].source, &quotes[1].source],
         quotes: [&quotes[0], &quotes[1]],
+        today: TODAY,
     };
     let result = compare(&job, &proposal);
     assert_eq!(result, compare(&job, &proposal), "{name}: determinism");
@@ -1561,4 +1586,192 @@ fn every_check_shows_what_was_expected_and_found() {
         ("nothing_open", None, CheckState::Pass, "0", "0"),
     ];
     assert_eq!(actual, expected, "{name}");
+}
+
+#[test]
+fn names_conditions_without_hiding_the_figures() {
+    let fixture: Value =
+        serde_json::from_str(include_str!("../../../tests/fixtures/quotes/open.json")).unwrap();
+    let default_request = fixture["request"].as_str().unwrap();
+    let default_first = fixture["first"].as_str().unwrap();
+    let default_today = parse_day(&fixture["today"]);
+    assert_eq!(default_today, TODAY);
+    let cases = fixture["terms"].as_array().unwrap();
+    assert_eq!(cases.len(), 19);
+    for case in cases {
+        let name = case["name"].as_str().unwrap();
+        let request = case["request"].as_str().unwrap_or(default_request);
+        let first_text = case["first"].as_str().unwrap_or(default_first);
+        let second_text = case["second"].as_str().unwrap();
+        let today = case.get("today").map_or(default_today, parse_day);
+        let quotes = [
+            read_quote(first_text.as_bytes(), "first.txt", "1").unwrap(),
+            read_quote(second_text.as_bytes(), "second.txt", "1").unwrap(),
+        ];
+        let proposal = auto_proposal(request, &quotes);
+        let job = QuoteJob {
+            request,
+            pinned: [&quotes[0].source, &quotes[1].source],
+            quotes: [&quotes[0], &quotes[1]],
+            today,
+        };
+        let result = compare(&job, &proposal);
+        let expected_open = case["open"].as_array().unwrap();
+        assert_open(&result.open, expected_open, name);
+        assert_eq!(
+            result.outcome,
+            parse_outcome(&case["outcome"]),
+            "{name}: outcome"
+        );
+        let expected_status = if expected_open.is_empty() {
+            VerificationStatus::Checked {
+                purpose: QUOTES_PURPOSE.into(),
+            }
+        } else {
+            VerificationStatus::Incomplete
+        };
+        assert_eq!(result.status, expected_status, "{name}: status");
+    }
+}
+
+fn compare_texts(first: &str, second: &str) -> sandy_core::work::quotes::Comparison {
+    let request = "We need at least 110 boxes.";
+    let quotes = [
+        read_quote(first.as_bytes(), "first.txt", "1").unwrap(),
+        read_quote(second.as_bytes(), "second.txt", "1").unwrap(),
+    ];
+    let proposal = auto_proposal(request, &quotes);
+    let job = QuoteJob {
+        request,
+        pinned: [&quotes[0].source, &quotes[1].source],
+        quotes: [&quotes[0], &quotes[1]],
+        today: TODAY,
+    };
+    compare(&job, &proposal)
+}
+
+#[test]
+fn reads_dates_in_both_languages() {
+    let first = "Packs of 24 boxes.\nRp60,000 per pack.\nDelivery Rp40,000 per order.\n";
+    let base_second = "Packs of 30 boxes.\nRp78,000 per pack.\nDelivery Rp12,000 per order.\n";
+    let second_wins = Outcome::Cheaper {
+        side: Side::Second,
+        saving: Rupiah(16_000),
+    };
+    for date in [
+        "31 January 2027",
+        "Jan 31 2027",
+        "January 31, 2027",
+        "31 Januari 2027",
+        "31 Agu 2027",
+        "1 Mei 2027",
+        "2027-01-31",
+        "31/01/2027",
+        "31.01.2027",
+        "29 February 2028",
+    ] {
+        let result = compare_texts(first, &format!("{base_second}Valid until {date}.\n"));
+        assert!(result.open.is_empty(), "{date}: {:?}", result.open);
+        assert_eq!(result.outcome, second_wins, "{date}");
+        assert_eq!(
+            result.status,
+            VerificationStatus::Checked {
+                purpose: QUOTES_PURPOSE.into(),
+            },
+            "{date}"
+        );
+    }
+    for date in ["29 February 2027", "31/04/2027", "31/01/27", "31 January"] {
+        let result = compare_texts(first, &format!("{base_second}Valid until {date}.\n"));
+        assert_open(
+            &result.open,
+            &[serde_json::json!(["second", "validity_unclear", [4]])],
+            date,
+        );
+        assert_eq!(result.outcome, second_wins, "{date}");
+        assert_eq!(result.status, VerificationStatus::Incomplete, "{date}");
+    }
+    for date in ["23 December 2026", "23 Des 2026", "23/12/2026"] {
+        let result = compare_texts(first, &format!("{base_second}Valid until {date}.\n"));
+        assert_open(
+            &result.open,
+            &[serde_json::json!(["second", "price_expired", [4]])],
+            date,
+        );
+        assert_eq!(result.outcome, second_wins, "{date}");
+        assert_eq!(result.status, VerificationStatus::Incomplete, "{date}");
+    }
+}
+
+#[test]
+fn a_date_is_never_a_price() {
+    let first = "Packs of 24 boxes.\nRp60,000 per pack.\nDelivery Rp40,000 per order.\n";
+    let base_second = "Packs of 30 boxes.\nRp78,000 per pack.\nDelivery Rp12,000 per order.\n";
+    let baseline = compare_texts(first, base_second);
+    for extra in [
+        "Prices valid until 30 November 2027.\n",
+        "Harga per 01.02.2027\n",
+    ] {
+        let result = compare_texts(first, &format!("{base_second}{extra}"));
+        assert_eq!(
+            result.offers[1].offer.facts, baseline.offers[1].offer.facts,
+            "{extra}"
+        );
+        assert_eq!(
+            result.offers[1].figures, baseline.offers[1].figures,
+            "{extra}"
+        );
+        assert_eq!(result.outcome, baseline.outcome, "{extra}");
+        assert!(result.open.is_empty(), "{extra}: {:?}", result.open);
+        assert_eq!(
+            result.status,
+            VerificationStatus::Checked {
+                purpose: QUOTES_PURPOSE.into(),
+            },
+            "{extra}"
+        );
+    }
+    let combined = compare_texts(
+        first,
+        "Packs of 30 boxes.\nRp78,000 per pack valid until 30 November 2026\nDelivery Rp12,000 per order.\n",
+    );
+    assert_eq!(combined.offers[1].offer.pack_price, Some(Rupiah(78_000)));
+    assert_eq!(combined.offers[1].figures, baseline.offers[1].figures);
+    assert_eq!(combined.outcome, baseline.outcome);
+    assert_open(
+        &combined.open,
+        &[serde_json::json!(["second", "price_expired", [2]])],
+        "price with expired validity",
+    );
+    assert_eq!(combined.status, VerificationStatus::Incomplete);
+}
+
+#[test]
+fn a_known_extra_charge_blocks_the_answer() {
+    let first = "Packs of 24 boxes.\nRp60,000 per pack.\nDelivery Rp40,000 per order.\n";
+    let base_second = "Packs of 30 boxes.\nRp78,000 per pack.\nDelivery Rp12,000 per order.\n";
+    for line in ["PPN Rp5.000\n", "Handling Rp5,000 per order.\n"] {
+        let result = compare_texts(first, &format!("{base_second}{line}"));
+        assert_open(
+            &result.open,
+            &[serde_json::json!(["second", "other_amount", [4]])],
+            line,
+        );
+        assert_eq!(result.outcome, Outcome::Unknown, "{line}");
+        assert_eq!(result.status, VerificationStatus::Incomplete, "{line}");
+    }
+    let vat_pct = compare_texts(first, &format!("{base_second}PPN 11%\n"));
+    assert_open(
+        &vat_pct.open,
+        &[serde_json::json!(["second", "other_term", [4]])],
+        "PPN 11%",
+    );
+    assert_eq!(
+        vat_pct.outcome,
+        Outcome::Cheaper {
+            side: Side::Second,
+            saving: Rupiah(16_000),
+        }
+    );
+    assert_eq!(vat_pct.status, VerificationStatus::Incomplete);
 }

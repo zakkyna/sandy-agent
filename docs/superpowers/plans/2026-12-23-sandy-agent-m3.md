@@ -31,6 +31,8 @@
 
 **Verify** with `cargo test --locked -p sandy-host --test quotes` and an offline packaged run on the T08 reference machine. Preserve short-answer, menu and supplier results separately by language and task. A later paid success cannot rescue the required free path.
 
+**Partial, 24 December 2026.** Core reads two plain-text quotes and the requested quantity, checks a scripted worker's facts against the pinned text and does the arithmetic itself. The public example gives Rp324,000 against Rp340,000. With B's delivery hidden the break-even is Rp28,000. The hand-written key in `tests/fixtures/quotes` covers other winners, a tie, exact multiples, both languages, a changed source and a quote that contains an instruction. `compares_whole_packs_including_delivery` first failed because no comparison existed. Sandy understands only the wordings those files show and asks about the rest. Open: the run with the real included model in each language, the packaged offline run on the reference machine, grants and storage, the approved menu with a missing order receipt, and the natural-language repeat of T04.
+
 ### T12b Select a route and reserve its cost
 
 - [ ] Write `twelve branches share one allowance`. Provide fake workers for a quota-only service, one with unknown extra charges, an exhausted primary and a metered fallback. Detect any transfer before authorization or reservation and any double settlement.

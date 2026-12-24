@@ -27,6 +27,7 @@ pub struct QuoteJob<'a> {
     pub request: &'a str,
     pub pinned: [&'a SourceVersion; 2],
     pub quotes: [&'a QuoteText; 2],
+    pub today: Day,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -112,10 +113,15 @@ fn contains(outer: &std::ops::Range<usize>, inner: &std::ops::Range<usize>) -> b
 }
 
 fn gap_line(offer: &Offer, line: u32) -> bool {
-    offer
-        .open
-        .iter()
-        .any(|o| o.places.iter().any(|p| p.line == line))
+    offer.open.iter().any(|o| {
+        !matches!(
+            o.kind,
+            OpenKind::MinimumOrder
+                | OpenKind::PriceExpired
+                | OpenKind::ValidityUnclear
+                | OpenKind::OtherTerm
+        ) && o.places.iter().any(|p| p.line == line)
+    })
 }
 
 fn occurrence_gap(text: &str, range: &std::ops::Range<usize>, offer: &Offer) -> bool {
@@ -144,7 +150,7 @@ pub fn compare(job: &QuoteJob, proposal: &ComparisonProposal) -> Comparison {
     let mut offers = std::array::from_fn(|i| ComparedOffer {
         offer: need.as_ref().map_or_else(
             || empty_offer(job.quotes[i]),
-            |n| read_offer(job.quotes[i], &n.item, sides[i]),
+            |n| read::read_offer_on(job.quotes[i], &n.item, sides[i], Some(job.today)),
         ),
         figures: None,
     });
@@ -366,8 +372,18 @@ pub fn compare(job: &QuoteJob, proposal: &ComparisonProposal) -> Comparison {
         open.extend(o.offer.open.clone());
     }
     open.sort_by_key(|g| {
+        let tier = if g.kind.blocks() {
+            0
+        } else if matches!(
+            g.kind,
+            OpenKind::DeliveryUnknown | OpenKind::ConflictingDelivery
+        ) {
+            1
+        } else {
+            2
+        };
         (
-            !g.kind.blocks(),
+            tier,
             match g.side {
                 None => 0,
                 Some(Side::First) => 1,

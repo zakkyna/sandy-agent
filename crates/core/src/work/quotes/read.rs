@@ -199,7 +199,7 @@ fn number_word(word: &str) -> bool {
     digits.starts_with(|c: char| c.is_numeric())
         && ["", "k", "rb", "jt"].contains(&digits.trim_start_matches(char::is_numeric))
 }
-fn priced_line_understood(s: &str, item: &str) -> bool {
+fn priced_line_understood(s: &str, item: &str, allow_validity: bool) -> bool {
     let w = words(s);
     w.iter().enumerate().all(|(i, word)| {
         KNOWN.contains(word)
@@ -208,6 +208,7 @@ fn priced_line_understood(s: &str, item: &str) -> bool {
             || GROUPS.contains(word)
             || MEASURES.contains(word)
             || item_word(word, item)
+            || (allow_validity && terms::is_validity_word(word))
             // A description of the counted thing, as in "of 36 paper cups".
             || (i >= 2
                 && ["of", "isi"].contains(&w[i - 2])
@@ -313,7 +314,21 @@ fn phrase_ranges(text: &str, phrase: &str) -> Vec<std::ops::Range<usize>> {
         })
         .collect()
 }
-fn clauses(text: &str) -> Vec<Clause> {
+fn mask_dates(lower: &str, clause_start: usize, clause_dates: &[&terms::DateSpan]) -> String {
+    if clause_dates.is_empty() {
+        return lower.to_string();
+    }
+    let mut bytes = lower.as_bytes().to_vec();
+    for d in clause_dates {
+        let start = d.range.start.saturating_sub(clause_start);
+        let end = d.range.end.saturating_sub(clause_start).min(bytes.len());
+        if start < end {
+            bytes[start..end].fill(b' ');
+        }
+    }
+    String::from_utf8(bytes).unwrap_or_else(|_| lower.to_string())
+}
+fn clauses(text: &str, dates: &[terms::DateSpan]) -> Vec<Clause> {
     let mut out = Vec::new();
     let mut offset = 0;
     for (i, line) in text.split_inclusive('\n').enumerate() {
@@ -325,6 +340,14 @@ fn clauses(text: &str) -> Vec<Clause> {
         let mut j = 0;
         while j < bytes.len() {
             if !line.is_char_boundary(j) {
+                j += 1;
+                continue;
+            }
+            let abs = offset + j;
+            if dates
+                .iter()
+                .any(|d| d.range.start <= abs && abs < d.range.end)
+            {
                 j += 1;
                 continue;
             }
@@ -710,7 +733,16 @@ fn fact(
     });
 }
 pub fn read_offer(quote: &QuoteText, item: &str, side: Side) -> Offer {
-    let cs = clauses(&quote.text);
+    read_offer_on(quote, item, side, None)
+}
+pub(crate) fn read_offer_on(
+    quote: &QuoteText,
+    item: &str,
+    side: Side,
+    today: Option<Day>,
+) -> Offer {
+    let dates = terms::find_dates(&quote.text);
+    let cs = clauses(&quote.text, &dates);
     let item = item.to_lowercase();
     let mut facts = Vec::new();
     let mut open = Vec::new();
@@ -736,7 +768,12 @@ pub fn read_offer(quote: &QuoteText, item: &str, side: Side) -> Offer {
         .collect();
     for c in &cs {
         let s = c.text.to_ascii_lowercase();
-        let mut ns = numbers(&s, &item);
+        let clause_dates: Vec<&terms::DateSpan> = dates
+            .iter()
+            .filter(|d| d.range.start >= c.start && d.range.end <= c.start + c.text.len())
+            .collect();
+        let masked = mask_dates(&s, c.start, &clause_dates);
+        let mut ns = numbers(&masked, &item);
         let whole_line = quote
             .text
             .lines()
@@ -775,7 +812,7 @@ pub fn read_offer(quote: &QuoteText, item: &str, side: Side) -> Offer {
         if reference {
             ns.retain(|n| n.mark);
         }
-        if let Some((start, _)) = s
+        if let Some((start, _)) = masked
             .char_indices()
             .find(|(_, ch)| ch.is_numeric() && !ch.is_ascii_digit())
         {
@@ -783,12 +820,12 @@ pub fn read_offer(quote: &QuoteText, item: &str, side: Side) -> Offer {
                 n.value = None;
             }
             if ns.is_empty() && !reference {
-                let end = s[start..]
+                let end = masked[start..]
                     .char_indices()
                     .find(|(_, ch)| !ch.is_numeric() && !matches!(ch, '.' | ','))
-                    .map_or(s.len(), |(i, _)| start + i);
-                let before = s[..start].trim_end();
-                let after = s[end..].trim_start();
+                    .map_or(masked.len(), |(i, _)| start + i);
+                let before = masked[..start].trim_end();
+                let after = masked[end..].trim_start();
                 let mark = before.ends_with("rp")
                     || before.ends_with("rp.")
                     || before.ends_with("idr")
@@ -797,8 +834,11 @@ pub fn read_offer(quote: &QuoteText, item: &str, side: Side) -> Offer {
                 let count_word = PACK.contains(&direct) || item_word(direct, &item);
                 let amount = mark
                     || (!count_word
-                        && (has(&s, PACK)
-                            || has(&s, &["price", "harga", "delivery", "shipping", "ongkir"])));
+                        && (has(&masked, PACK)
+                            || has(
+                                &masked,
+                                &["price", "harga", "delivery", "shipping", "ongkir"],
+                            )));
                 ns.push(Num {
                     start,
                     end,
@@ -812,9 +852,6 @@ pub fn read_offer(quote: &QuoteText, item: &str, side: Side) -> Offer {
             }
         }
         let amounts: Vec<_> = ns.iter().filter(|n| n.amount).collect();
-        if !amounts.is_empty() {
-            amount_places.push(c.place());
-        }
         if has(&s, FOREIGN)
             || words(&s).iter().any(|word| {
                 FOREIGN.iter().any(|code| {
@@ -824,10 +861,42 @@ pub fn read_offer(quote: &QuoteText, item: &str, side: Side) -> Offer {
             })
             || s.contains(['$', '€', '£', '¥', '₹'])
         {
+            if !amounts.is_empty() {
+                amount_places.push(c.place());
+            }
             foreign.push(c.place());
             continue;
         }
         let delivery = has(&s, DELIVERY);
+        let allow_validity = terms::is_validity_clause(&s);
+        if let Some(day) = today
+            && let Some(kind) = terms::check_validity(&s, &clause_dates, day)
+        {
+            add_open(&mut open, kind, side, vec![c.place()]);
+        }
+        if !delivery && terms::is_minimum_order(&s) {
+            add_open(&mut open, OpenKind::MinimumOrder, side, vec![c.place()]);
+            continue;
+        }
+        if !delivery && terms::is_other_term(&s) {
+            let lead = if ["include", "includes", "including", "termasuk"].contains(&first_word(&s))
+            {
+                words_before_include(&quote.text[..c.start], &item)
+            } else {
+                Vec::new()
+            };
+            let negative = has(&s, NEGATORS) || lead.iter().any(|w| NEGATORS.contains(&w.as_str()));
+            if !amounts.is_empty() {
+                amount_places.push(c.place());
+                add_open(&mut open, OpenKind::OtherAmount, side, vec![c.place()]);
+            } else if !terms::is_tax_included(&s, negative) {
+                add_open(&mut open, OpenKind::OtherTerm, side, vec![c.place()]);
+            }
+            continue;
+        }
+        if !amounts.is_empty() {
+            amount_places.push(c.place());
+        }
         let pack = has(&s, PACK);
         let condition = has(
             &whole_line,
@@ -920,7 +989,7 @@ pub fn read_offer(quote: &QuoteText, item: &str, side: Side) -> Offer {
                 .contains(w)
             });
             // A basis such as "per pack" may stand after a comma or in brackets.
-            let bad_basis = bad_delivery_basis(&s)
+            let bad_basis = bad_delivery_basis(&masked)
                 || cs.iter().any(|other| {
                     let text = other.text.to_ascii_lowercase();
                     other.line == c.line
@@ -945,9 +1014,11 @@ pub fn read_offer(quote: &QuoteText, item: &str, side: Side) -> Offer {
                     && amounts[0].firm
                     && !condition
                     && !bad_basis
-                    && words(&s)
-                        .iter()
-                        .all(|w| KNOWN.contains(w) || number_word(w))
+                    && words(&masked).iter().all(|w| {
+                        KNOWN.contains(w)
+                            || number_word(w)
+                            || (allow_validity && terms::is_validity_word(w))
+                    })
                     && amounts[0].value.is_some_and(|v| v == 0 || v >= 1000)
                 {
                     let n = amounts[0];
@@ -988,7 +1059,7 @@ pub fn read_offer(quote: &QuoteText, item: &str, side: Side) -> Offer {
                     container |= item_word(pair[1], &item) && !item_matches(pair[1], &item);
                 }
             }
-            for part in s.split('/').skip(1) {
+            for part in masked.split('/').skip(1) {
                 let word = first_word(part);
                 pack_basis |= PACK.contains(&word);
                 unit_basis |= item_matches(word, &item);
@@ -1010,16 +1081,19 @@ pub fn read_offer(quote: &QuoteText, item: &str, side: Side) -> Offer {
             };
             let multiple_packs = ns
                 .iter()
-                .any(|n| PACK.contains(&first_word(&s[n.end..])) && n.value != Some(1));
+                .any(|n| PACK.contains(&first_word(&masked[n.end..])) && n.value != Some(1));
             let range = ns.windows(2).any(|pair| {
-                if !s[pair[0].end..pair[1].start].trim().ends_with(['-', '–']) {
+                if !masked[pair[0].end..pair[1].start]
+                    .trim()
+                    .ends_with(['-', '–'])
+                {
                     return false;
                 }
                 if pair[0].marked == pair[1].marked {
                     return true;
                 }
                 let other = if pair[0].marked { &pair[1] } else { &pair[0] };
-                let direct = first_word(&s[other.end..]);
+                let direct = first_word(&masked[other.end..]);
                 !(other.count && (PACK.contains(&direct) || item_word(direct, &item)))
             });
             // A unit price next to a quantity other than one may be the price of that quantity.
@@ -1034,7 +1108,7 @@ pub fn read_offer(quote: &QuoteText, item: &str, side: Side) -> Offer {
                 && !multiple_packs
                 && !several_units
                 && basis.is_some()
-                && priced_line_understood(&s, &item)
+                && priced_line_understood(&masked, &item, allow_validity)
                 && n.value.is_some_and(|v| {
                     v >= if basis == Some(FactKind::PackPrice) {
                         1000
@@ -1066,10 +1140,10 @@ pub fn read_offer(quote: &QuoteText, item: &str, side: Side) -> Offer {
         }
         // "a carton of 10 packs": which pack the price buys is a question.
         let nested = ns.iter().any(|n| {
-            let counted = first_word(&s[n.end..]);
+            let counted = first_word(&masked[n.end..]);
             PACK.contains(&counted)
                 && n.value != Some(1)
-                && words(&s).iter().any(|w| {
+                && words(&masked).iter().any(|w| {
                     PACK.contains(w) && w.trim_end_matches('s') != counted.trim_end_matches('s')
                 })
         });
@@ -1086,7 +1160,7 @@ pub fn read_offer(quote: &QuoteText, item: &str, side: Side) -> Offer {
         {
             let counts: Vec<_> = ns
                 .iter()
-                .filter(|n| n.count && !PACK.contains(&first_word(&s[n.end..])))
+                .filter(|n| n.count && !PACK.contains(&first_word(&masked[n.end..])))
                 .collect();
             if counts.len() == 1 && counts[0].firm && counts[0].value.is_some_and(|v| v > 0) {
                 let n = counts[0];
@@ -1097,7 +1171,7 @@ pub fn read_offer(quote: &QuoteText, item: &str, side: Side) -> Offer {
                     c,
                     n.start..n.end,
                 );
-                let rest = &s[n.end..];
+                let rest = &masked[n.end..];
                 let end = rest
                     .char_indices()
                     .find(|(_, ch)| ch.is_ascii_digit() || matches!(ch, '/' | '=' | '|'))
@@ -1297,11 +1371,20 @@ const FORBIDDEN_NEED: &[&str] = &[
 ];
 
 pub fn read_need(request: &str) -> Result<Need, OpenFact> {
-    let cs = clauses(request);
+    let dates = terms::find_dates(request);
+    let cs = clauses(request, &dates);
     let mut all = Vec::new();
     let mut candidates = Vec::new();
     for clause in &cs {
-        for n in numbers(&clause.text, "") {
+        let lower = clause.text.to_ascii_lowercase();
+        let clause_dates: Vec<&terms::DateSpan> = dates
+            .iter()
+            .filter(|d| {
+                d.range.start >= clause.start && d.range.end <= clause.start + clause.text.len()
+            })
+            .collect();
+        let masked = mask_dates(&lower, clause.start, &clause_dates);
+        for n in numbers(&masked, "") {
             let after = &clause.text[n.end..];
             let next = words(after);
             let item = next.iter().take(3).find(|w| {
