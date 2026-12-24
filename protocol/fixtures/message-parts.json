@@ -91,7 +91,7 @@
       "kind": "text",
       "text": "total = 3 * 12\n",
       "marks": [
-        "codeBlock"
+        "code_block"
       ]
     },
     {

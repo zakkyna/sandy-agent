@@ -326,6 +326,41 @@ void main() {
     expect(state.composer.refs.single.state, 'attached');
   }, variant: macOS);
 
+  testWidgets('a file cut while it copies can be pasted and sent', (
+    tester,
+  ) async {
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      SystemChannels.platform,
+      (_) async => null,
+    );
+    final clipboard = FixtureClipboard();
+    transfer.outcomes = {'NOTES': const FixtureOutcome.stuck()};
+    final state = await open(tester, clipboard: clipboard);
+    picker.drop([batch[2]]);
+    await tester.enterText(field, 'Use  today');
+    state.composer.placeFile(state.composer.files.single.id, 4, 4);
+    await tester.pumpAndSettle();
+    await tester.tap(sendButton);
+    await copy(tester);
+    final id = state.composer.refs.single.id;
+    state.composer.selection = const TextSelection(
+      baseOffset: 4,
+      extentOffset: 5,
+    );
+    await state.composer.copy(cut: true);
+    await tester.pumpAndSettle();
+    expect(transfer.cancelled, [id]);
+    clipboard.data = const PasteData(text: 'NOTES');
+    await state.composer.paste();
+    await tester.pumpAndSettle();
+    expect(state.composer.refs.single.id, id);
+    expect(state.composer.refs.single.state, 'attached');
+    transfer.outcomes = {};
+    await tester.tap(sendButton);
+    await copy(tester);
+    expect(sent, hasLength(1));
+  }, variant: macOS);
+
   testWidgets('files reorder by drag and by keyboard', (tester) async {
     final state = await open(tester);
     picker.drop(batch.sublist(2, 5));

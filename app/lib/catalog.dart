@@ -238,7 +238,7 @@ bool opensPicker(Content content, int offset) {
   }
   if (content.marks.any(
     (m) =>
-        const {'code', 'codeBlock', 'quote'}.contains(m.name) &&
+        const {'code', 'code_block', 'quote'}.contains(m.name) &&
         m.start < offset &&
         offset <= m.end,
   )) {

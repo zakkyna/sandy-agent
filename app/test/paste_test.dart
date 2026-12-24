@@ -39,7 +39,7 @@ void main() {
     expect(marked('italic').keys, ['warm']);
     expect(marked('link'), {'the page': 'https://example.com/menu'});
     expect(marked('bullet').keys, ['Sourdough', 'Rye & seeds']);
-    expect(marked('codeBlock').keys, ['total = 3 * 12\n  tax  = 0']);
+    expect(marked('code_block').keys, ['total = 3 * 12\n  tax  = 0']);
   });
 
   testWidgets('paste keeps format; plain paste drops it', (tester) async {

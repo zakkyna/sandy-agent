@@ -1911,7 +1911,7 @@ class GeneralScreenState extends State<GeneralScreen>
               mark('italic', Icons.format_italic, t.italic, '$command+I'),
               mark('code', Icons.code, t.code, '$command+E'),
               mark(
-                'codeBlock',
+                'code_block',
                 Icons.data_object,
                 t.codeBlock,
                 '$command+Shift+C',

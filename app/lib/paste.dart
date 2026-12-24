@@ -76,7 +76,7 @@ const _formats = {
   'i': 'italic',
   'em': 'italic',
   'code': 'code',
-  'pre': 'codeBlock',
+  'pre': 'code_block',
   'blockquote': 'quote',
   'li': 'bullet',
   'h1': 'heading',

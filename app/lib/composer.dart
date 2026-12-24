@@ -15,7 +15,7 @@ import 'ports.dart';
 import 'theme.dart';
 
 /// Formats that belong to whole lines.
-const lineMarks = {'heading', 'bullet', 'quote', 'codeBlock'};
+const lineMarks = {'heading', 'bullet', 'quote', 'code_block'};
 
 /// A choice the host currently permits.
 class CatalogEntry {
@@ -412,8 +412,8 @@ class ComposerController extends TextEditingController {
     notifyListeners();
   }
 
-  /// News about a file from the transfer. It is remembered in undo history too,
-  /// and does not make a new revision.
+  /// News about a file from the transfer. Undo history and what was copied or
+  /// cut remember it too. It does not make a new revision.
   void updateItem(String id, Ref Function(Ref) change) {
     Ref map(Ref ref) => ref.id == id ? change(ref) : ref;
     for (final stack in [_undo, _redo]) {
@@ -423,6 +423,14 @@ class ComposerController extends TextEditingController {
     }
     _refs = [for (final ref in _refs) map(ref)];
     _files = [for (final file in _files) map(file)];
+    if (_fragment case (final plain, final copied)) {
+      _fragment = (
+        plain,
+        Content(copied.text, copied.marks, [
+          for (final ref in copied.refs) map(ref),
+        ]),
+      );
+    }
     _news++;
     notifyListeners();
   }
@@ -713,7 +721,7 @@ class ComposerController extends TextEditingController {
         for (final m in _marks)
           if (m.start <= start && start < m.end) m.name,
       };
-      final code = names.contains('code') || names.contains('codeBlock');
+      final code = names.contains('code') || names.contains('code_block');
       final quote = names.contains('quote');
       final underline =
           names.contains('link') ||
@@ -959,7 +967,7 @@ class Composer extends StatelessWidget {
       LogicalKeyboardKey.keyB when !shift => mark('bold'),
       LogicalKeyboardKey.keyI when !shift => mark('italic'),
       LogicalKeyboardKey.keyE when !shift => mark('code'),
-      LogicalKeyboardKey.keyC when shift => mark('codeBlock'),
+      LogicalKeyboardKey.keyC when shift => mark('code_block'),
       LogicalKeyboardKey.keyH when shift => mark('heading'),
       // Shift changes what a digit key is called on some layouts.
       LogicalKeyboardKey.digit8 ||

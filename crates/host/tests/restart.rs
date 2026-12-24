@@ -145,6 +145,28 @@ fn keeps_the_message_when_the_disk_is_full() {
 }
 
 #[test]
+fn keeps_every_part_and_mark_the_app_can_send() {
+    let temp = tempfile::tempdir().unwrap();
+    let workspace = open_workspace(temp.path(), FixedClock).unwrap();
+    let fixture: Value =
+        serde_json::from_str(include_str!("../../../protocol/fixtures/first-split.json")).unwrap();
+    let app: Value = serde_json::from_str(include_str!(
+        "../../../protocol/fixtures/message-parts.json"
+    ))
+    .unwrap();
+    let mut request = fixture["frozenRequest"].clone();
+    request["parts"] = app["parts"].clone();
+    let session = Session::owner();
+    let reply =
+        serde_json::to_value(workspace.submit(&session, &serde_json::to_vec(&request).unwrap()))
+            .unwrap();
+    assert_eq!(reply["status"], "ok", "{reply}");
+    let id = reply["receipt"]["message"]["messageId"].as_str().unwrap();
+    let stored = serde_json::to_value(workspace.read_message(&session, id).unwrap()).unwrap();
+    assert_eq!(stored, app["parts"]);
+}
+
+#[test]
 fn twenty_contenders_leave_one_writer() {
     use std::time::{Duration, Instant};
     if let Ok(root) = std::env::var("SANDY_LOCK_WORKSPACE") {

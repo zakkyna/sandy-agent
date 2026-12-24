@@ -44,7 +44,7 @@ void main() {
     expect(marksAt(state, 0), {'bullet', 'quote'});
     await chord(tester, LogicalKeyboardKey.keyH, shift: true);
     await chord(tester, LogicalKeyboardKey.keyC, shift: true);
-    expect(marksAt(state, 0), {'bullet', 'quote', 'heading', 'codeBlock'});
+    expect(marksAt(state, 0), {'bullet', 'quote', 'heading', 'code_block'});
     expect(state.composer.text, 'one two\nthree', reason: 'marks only');
   }, variant: macOS);
 
