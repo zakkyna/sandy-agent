@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 fn db_error<T>(r: rusqlite::Result<T>) -> Result<T, RefusalCode> {
     r.map_err(|_| RefusalCode::StorageUnavailable)
 }
-fn members(db: &Connection, decision: &str) -> Result<Vec<String>, RefusalCode> {
+pub(super) fn members(db: &Connection, decision: &str) -> Result<Vec<String>, RefusalCode> {
     let mut stmt = db_error(db.prepare("SELECT work_id FROM decision_memberships WHERE decision_id=?1 AND end_revision IS NULL ORDER BY work_id"))?;
     db_error(db_error(stmt.query_map([decision], |r| r.get(0)))?.collect())
 }
@@ -482,14 +482,8 @@ impl Store {
             "UPDATE decisions SET current_revision=?2,state='settled' WHERE id=?1 AND current_revision=?3",
             params![request.decision_id, change, request.expected_revision],
         )?;
-        channels.insert("general".into());
-        for (i, channel) in channels.iter().enumerate() {
-            write(
-                &tx,
-                "INSERT INTO changes(change_id,channel_id) VALUES(?1,?2)",
-                params![format!("{change}_c{i}"), channel],
-            )?;
-        }
+        channels.extend(attempts::recheck(&tx, None)?);
+        attempts::changes_in(&tx, &channels, &change)?;
         let receipt = finish(
             &tx,
             session,
@@ -612,14 +606,8 @@ impl Store {
                 &request.change,
             )?);
         }
-        channels.insert("general".into());
-        for (i, channel) in channels.iter().enumerate() {
-            write(
-                &tx,
-                "INSERT INTO changes(change_id,channel_id) VALUES(?1,?2)",
-                params![format!("{change}_c{i}"), channel],
-            )?;
-        }
+        channels.extend(attempts::recheck(&tx, None)?);
+        attempts::changes_in(&tx, &channels, &change)?;
         let receipt = finish(
             &tx,
             session,

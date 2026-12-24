@@ -934,9 +934,9 @@ impl Store {
             i64,
             String,
             String,
-            bool,
+            Option<String>,
         );
-        let row: Option<ResultRow> = db.query_row("SELECT r.work_id,r.message_id,r.status,r.language,r.source_id,r.source_version,s.digest,r.direction_revision,r.media_type,r.digest,r.size,r.purpose,w.channel_id,EXISTS(SELECT 1 FROM current_results c WHERE c.work_id=r.work_id AND c.result_id=r.id AND c.result_version=r.version) FROM results r JOIN work w ON w.id=r.work_id JOIN sources s ON s.id=r.source_id AND s.version=r.source_version WHERE r.id=?1 AND r.version=?2", params![id,version], |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?,r.get(5)?,r.get(6)?,r.get(7)?,r.get(8)?,r.get(9)?,r.get(10)?,r.get(11)?,r.get(12)?,r.get(13)?))).optional().map_err(|_| RefusalCode::StorageUnavailable)?;
+        let row: Option<ResultRow> = db.query_row("SELECT r.work_id,r.message_id,r.status,r.language,r.source_id,r.source_version,s.digest,r.direction_revision,r.media_type,r.digest,r.size,r.purpose,w.channel_id,c.standing FROM results r JOIN work w ON w.id=r.work_id JOIN sources s ON s.id=r.source_id AND s.version=r.source_version LEFT JOIN current_results c ON c.work_id=r.work_id AND c.result_id=r.id AND c.result_version=r.version WHERE r.id=?1 AND r.version=?2", params![id,version], |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?,r.get(5)?,r.get(6)?,r.get(7)?,r.get(8)?,r.get(9)?,r.get(10)?,r.get(11)?,r.get(12)?,r.get(13)?))).optional().map_err(|_| RefusalCode::StorageUnavailable)?;
         let (
             outcome,
             message,
@@ -951,11 +951,17 @@ impl Store {
             size,
             purpose,
             channel,
-            current,
+            standing,
         ) = row.ok_or(RefusalCode::Unavailable)?;
         if !session.grants.contains(&channel) || status == "unavailable" || size < 0 {
             return Err(RefusalCode::Unavailable);
         }
+        let (status, current) = match standing.as_deref() {
+            Some("valid") => (status, true),
+            Some("redo") => ("historical".into(), false),
+            Some("review") | Some(_) => ("incomplete".into(), false),
+            None => (status, false),
+        };
         let mut stmt = db
             .prepare(
                 "SELECT body FROM checks WHERE result_id=?1 AND result_version=?2 ORDER BY rowid",

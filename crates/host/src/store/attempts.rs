@@ -1,7 +1,8 @@
 use super::*;
 use sandy_core::ports::Artifact;
+use sandy_core::work::impact::{self, Impact, InputKind, Observed, Purpose};
 use sandy_core::work::menu::{Approved, Earlier, Proposal};
-use sandy_core::work::state::WorkState;
+use sandy_core::work::state::{Reason, WorkState};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub const SLOTS: u32 = 2;
@@ -26,11 +27,18 @@ impl Lane {
         }
     }
 }
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Use {
+    pub kind: sandy_core::work::impact::InputKind,
+    pub reference: String,
+    pub purpose: sandy_core::work::impact::Purpose,
+}
 pub struct MenuJob {
     pub source_id: String,
     pub title: String,
     pub language: String,
     pub lane: Lane,
+    pub uses: Vec<Use>,
 }
 pub(crate) struct Leased {
     pub work_id: String,
@@ -82,7 +90,7 @@ pub(super) fn change_id(change: &str, channel: &str) -> String {
 fn changes(tx: &Transaction<'_>, channel: &str, change: &str) -> Result<(), RefusalCode> {
     changes_in(tx, &BTreeSet::from([channel.to_string()]), change)
 }
-fn changes_in(
+pub(super) fn changes_in(
     tx: &Transaction<'_>,
     channels: &BTreeSet<String>,
     change: &str,
@@ -104,6 +112,279 @@ fn changes_in(
 fn observed(tx: &Transaction<'_>, source: &str, digest: Option<&str>) -> Result<(), RefusalCode> {
     err(tx.execute("INSERT INTO source_state(source_id,digest) VALUES(?1,?2) ON CONFLICT(source_id) DO UPDATE SET digest=excluded.digest WHERE source_state.digest IS NOT excluded.digest", params![source,digest]))?;
     Ok(())
+}
+fn current_input_revision(
+    tx: &Connection,
+    session: Option<&Session>,
+    kind: InputKind,
+    reference: &str,
+) -> Result<Option<String>, RefusalCode> {
+    match kind {
+        InputKind::Source => {
+            let row: Option<Option<String>> = err(tx
+                .query_row(
+                    "SELECT digest FROM source_state WHERE source_id=?1",
+                    [reference],
+                    |r| r.get(0),
+                )
+                .optional())?;
+            Ok(row.flatten())
+        }
+        InputKind::Direction => {
+            let row: Option<(String, String)> = err(tx
+                .query_row(
+                    "SELECT channel_id,revision FROM work WHERE id=?1",
+                    [reference],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+                .optional())?;
+            match row {
+                Some((channel, revision))
+                    if session.is_none_or(|s| s.grants.contains(&channel)) =>
+                {
+                    Ok(Some(revision))
+                }
+                _ => Ok(None),
+            }
+        }
+        InputKind::Decision => {
+            let revision: Option<String> = err(tx
+                .query_row(
+                    "SELECT current_revision FROM decisions WHERE id=?1",
+                    [reference],
+                    |r| r.get(0),
+                )
+                .optional())?;
+            let Some(revision) = revision else {
+                return Ok(None);
+            };
+            if let Some(session) = session {
+                let active = decisions::members(tx, reference)?;
+                if !decisions::grants_cover(tx, session, &active)? {
+                    return Ok(None);
+                }
+            }
+            Ok(Some(revision))
+        }
+    }
+}
+fn observe_input(
+    tx: &Connection,
+    session: Option<&Session>,
+    kind: InputKind,
+    reference: &str,
+    pinned: &str,
+) -> Result<Observed, RefusalCode> {
+    match current_input_revision(tx, session, kind, reference)? {
+        None => Ok(Observed::Hidden),
+        Some(current) if current == pinned => Ok(Observed::Same),
+        Some(_) => Ok(Observed::Changed),
+    }
+}
+fn attempt_dep_inputs(
+    tx: &Connection,
+    attempt_id: &str,
+) -> Result<Vec<(InputKind, String, Purpose, String)>, RefusalCode> {
+    let mut stmt = err(tx.prepare(
+        "SELECT kind,reference,purpose,revision FROM attempt_inputs WHERE attempt_id=?1 ORDER BY kind,reference",
+    ))?;
+    let rows = err(err(stmt.query_map([attempt_id], |r| {
+        Ok((
+            r.get::<_, String>(0)?,
+            r.get::<_, String>(1)?,
+            r.get::<_, String>(2)?,
+            r.get::<_, String>(3)?,
+        ))
+    }))?
+    .collect::<rusqlite::Result<Vec<_>>>())?;
+    let mut out = Vec::new();
+    for (kind, reference, purpose, revision) in rows {
+        let Some(kind) = InputKind::parse(&kind) else {
+            continue;
+        };
+        let purpose = Purpose::parse(&purpose).ok_or(RefusalCode::StorageUnavailable)?;
+        out.push((kind, reference, purpose, revision));
+    }
+    Ok(out)
+}
+pub(super) fn recheck(
+    tx: &Transaction<'_>,
+    session: Option<&Session>,
+) -> Result<BTreeSet<String>, RefusalCode> {
+    let mut touched = BTreeSet::new();
+    let rows = {
+        let mut stmt = err(tx.prepare(
+            "SELECT c.work_id,w.channel_id,w.state,w.reason,w.revision,r.direction_revision,r.attempt_id,c.standing FROM current_results c JOIN results r ON r.id=c.result_id AND r.version=c.result_version JOIN work w ON w.id=c.work_id WHERE r.attempt_id IS NOT NULL ORDER BY w.rowid",
+        ))?;
+        err(err(stmt.query_map([], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, Option<String>>(3)?,
+                r.get::<_, String>(4)?,
+                r.get::<_, String>(5)?,
+                r.get::<_, String>(6)?,
+                r.get::<_, String>(7)?,
+            ))
+        }))?
+        .collect::<rusqlite::Result<Vec<_>>>())?
+    };
+    for (work_id, channel, state_str, reason_opt, work_rev, result_dir_rev, attempt_id, standing) in
+        rows
+    {
+        if let Some(session) = session
+            && !session.grants.contains(&channel)
+        {
+            continue;
+        }
+        if session.is_none() && standing != "valid" {
+            continue;
+        }
+        let inputs = attempt_dep_inputs(tx, &attempt_id)?;
+        let mut observations = Vec::with_capacity(inputs.len());
+        for (kind, reference, purpose, pinned) in inputs {
+            let observed = observe_input(tx, session, kind, &reference, &pinned)?;
+            observations.push((purpose, observed));
+        }
+        let impact = impact::classify(&observations);
+        let any_hidden = observations.iter().any(|&(_, obs)| obs == Observed::Hidden);
+        if session.is_none() && impact == Impact::Unaffected {
+            continue;
+        }
+        let new_standing = match impact {
+            Impact::Unaffected => "valid",
+            Impact::Invalidated => "redo",
+            Impact::Uncertain => "review",
+        };
+        let mut moved = false;
+        if new_standing != standing {
+            write(
+                tx,
+                "UPDATE current_results SET standing=?2 WHERE work_id=?1",
+                params![work_id, new_standing],
+            )?;
+            moved = true;
+        }
+        let state = WorkState::parse(&state_str);
+        let reason = reason_opt.as_deref().and_then(Reason::parse);
+        let target: Option<(WorkState, Option<Reason>, bool)> = match impact {
+            Impact::Unaffected => {
+                if matches!(state, Some(WorkState::Changed | WorkState::NeedsReview))
+                    && matches!(
+                        reason,
+                        Some(Reason::InputChanged | Reason::InputHidden | Reason::WordingCheck)
+                    )
+                {
+                    if result_dir_rev == work_rev {
+                        Some((WorkState::Finished, None, false))
+                    } else if reason == Some(Reason::InputHidden) {
+                        Some((WorkState::Changed, None, false))
+                    } else {
+                        None
+                    }
+                } else {
+                    None
+                }
+            }
+            Impact::Invalidated => {
+                if state == Some(WorkState::Finished)
+                    || (state == Some(WorkState::NeedsReview)
+                        && matches!(reason, Some(Reason::InputHidden | Reason::WordingCheck)))
+                {
+                    Some((WorkState::Changed, Some(Reason::InputChanged), true))
+                } else {
+                    None
+                }
+            }
+            Impact::Uncertain => {
+                if state == Some(WorkState::Finished)
+                    || (state == Some(WorkState::Changed) && reason == Some(Reason::InputChanged))
+                    || (state == Some(WorkState::NeedsReview)
+                        && matches!(reason, Some(Reason::InputHidden | Reason::WordingCheck)))
+                {
+                    let next_reason = if any_hidden {
+                        Reason::InputHidden
+                    } else {
+                        Reason::WordingCheck
+                    };
+                    Some((WorkState::NeedsReview, Some(next_reason), false))
+                } else {
+                    None
+                }
+            }
+        };
+        if let Some((next_state, next_reason, set_bg)) = target
+            && (state != Some(next_state) || reason != next_reason)
+        {
+            write(
+                tx,
+                "UPDATE work SET state=?2,reason=?3 WHERE id=?1",
+                params![
+                    work_id,
+                    next_state.as_str(),
+                    next_reason.map(Reason::as_str)
+                ],
+            )?;
+            if set_bg {
+                err(tx.execute(
+                    "UPDATE work_jobs SET lane='background' WHERE work_id=?1 AND lane!='background'",
+                    [&work_id],
+                ))?;
+            }
+            moved = true;
+        }
+        if moved {
+            touched.insert(channel);
+        }
+    }
+    if let Some(session) = session {
+        let missing = {
+            let mut stmt = err(tx.prepare(
+                "SELECT w.id,w.channel_id FROM work w LEFT JOIN current_results c ON c.work_id=w.id WHERE c.work_id IS NULL AND w.state='needs_review' AND w.reason='input_hidden' ORDER BY w.rowid",
+            ))?;
+            err(
+                err(stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))))?
+                    .collect::<rusqlite::Result<Vec<_>>>(),
+            )?
+        };
+        for (work_id, channel) in missing {
+            if !session.grants.contains(&channel) {
+                continue;
+            }
+            let inputs = {
+                let mut stmt =
+                    err(tx.prepare("SELECT kind,reference FROM work_inputs WHERE work_id=?1"))?;
+                err(err(stmt.query_map([&work_id], |r| {
+                    Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+                }))?
+                .collect::<rusqlite::Result<Vec<_>>>())?
+            };
+            if inputs.is_empty() {
+                continue;
+            }
+            let mut all_visible = true;
+            for (kind, reference) in inputs {
+                let Some(kind) = InputKind::parse(&kind) else {
+                    all_visible = false;
+                    break;
+                };
+                if current_input_revision(tx, Some(session), kind, &reference)?.is_none() {
+                    all_visible = false;
+                    break;
+                }
+            }
+            if all_visible {
+                write(
+                    tx,
+                    "UPDATE work SET state='changed',reason=NULL WHERE id=?1",
+                    [&work_id],
+                )?;
+                touched.insert(channel);
+            }
+        }
+    }
+    Ok(touched)
 }
 fn guard(
     tx: &Transaction<'_>,
@@ -172,6 +453,20 @@ impl Store {
         if exists || !matches!(state.as_str(), "pending" | "changed") {
             return Err(RefusalCode::Conflict);
         }
+        let mut seen = BTreeSet::new();
+        for u in &job.uses {
+            if u.kind == InputKind::Source
+                || (u.kind == InputKind::Direction && u.reference == work)
+                || !seen.insert((u.kind, u.reference.as_str()))
+            {
+                return Err(RefusalCode::InvalidRequest);
+            }
+        }
+        for u in &job.uses {
+            if current_input_revision(&tx, Some(session), u.kind, &u.reference)?.is_none() {
+                return Err(RefusalCode::Unavailable);
+            }
+        }
         write(
             &tx,
             "INSERT INTO work_jobs(work_id,operation,title,language,lane) VALUES(?1,'menu_pdf',?2,?3,?4)",
@@ -182,6 +477,13 @@ impl Store {
             "INSERT INTO work_inputs VALUES(?1,'source',?2,'basis')",
             params![work, job.source_id],
         )?;
+        for u in &job.uses {
+            write(
+                &tx,
+                "INSERT INTO work_inputs VALUES(?1,?2,?3,?4)",
+                params![work, u.kind.as_str(), u.reference, u.purpose.as_str()],
+            )?;
+        }
         err(tx.commit())?;
         Ok(())
     }
@@ -252,6 +554,7 @@ impl Store {
         for (source, digest) in seen {
             observed(&tx, source, digest.as_deref())?;
         }
+        touched.extend(recheck(&tx, Some(session))?);
         // A question about a file is asked again once the file changes.
         let answered_by_file = {
             let mut stmt = err(tx.prepare("SELECT w.id,w.channel_id,a.reference,a.revision FROM work w JOIN (SELECT t.work_id,i.reference,i.revision FROM attempts t JOIN attempt_inputs i ON i.attempt_id=t.id AND i.kind='source' WHERE t.state='asked' AND t.lease_order=(SELECT max(lease_order) FROM attempts WHERE work_id=t.work_id)) a ON a.work_id=w.id WHERE w.state='waiting' AND EXISTS(SELECT 1 FROM clarifications c WHERE c.work_id=w.id AND c.answered=0) AND NOT EXISTS(SELECT 1 FROM decision_memberships m JOIN decisions d ON d.id=m.decision_id WHERE m.work_id=w.id AND m.end_revision IS NULL AND d.state='asked')"))?;
@@ -327,8 +630,80 @@ impl Store {
             if !session.grants.contains(&channel) {
                 continue;
             }
-            let Some(digest) = seen.get(&source) else {
+            if !seen.contains_key(&source) {
                 continue;
+            }
+            let current_result: Option<(Option<String>, String, String)> = err(tx
+                .query_row(
+                    "SELECT r.attempt_id,r.direction_revision,c.standing FROM current_results c JOIN results r ON r.id=c.result_id AND r.version=c.result_version WHERE c.work_id=?1",
+                    [&work],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                )
+                .optional())?;
+            if let Some((Some(att_id), dir_rev, standing)) = current_result
+                && standing == "valid"
+                && dir_rev == revision
+            {
+                let dep_inputs = attempt_dep_inputs(&tx, &att_id)?;
+                let mut all_same = true;
+                for (kind, reference, _, pinned_rev) in dep_inputs {
+                    if observe_input(&tx, Some(session), kind, &reference, &pinned_rev)?
+                        != Observed::Same
+                    {
+                        all_same = false;
+                        break;
+                    }
+                }
+                if all_same {
+                    err(tx.execute(
+                        "UPDATE attempts SET state='superseded' WHERE work_id=?1 AND state='released'",
+                        [&work],
+                    ))?;
+                    err(tx.execute("DELETE FROM pending_work WHERE work_id=?1", [&work]))?;
+                    write(
+                        &tx,
+                        "UPDATE work SET state='finished',reason=NULL WHERE id=?1",
+                        [&work],
+                    )?;
+                    touched.insert(channel);
+                    continue;
+                }
+            }
+            let work_inputs = {
+                let mut stmt = err(tx.prepare(
+                    "SELECT kind,reference,purpose FROM work_inputs WHERE work_id=?1 ORDER BY kind,reference",
+                ))?;
+                err(err(stmt.query_map([&work], |r| {
+                    Ok((
+                        r.get::<_, String>(0)?,
+                        r.get::<_, String>(1)?,
+                        r.get::<_, String>(2)?,
+                    ))
+                }))?
+                .collect::<rusqlite::Result<Vec<_>>>())?
+            };
+            let mut pinned = Vec::with_capacity(work_inputs.len());
+            let mut hidden = false;
+            for (kind, reference, purpose) in work_inputs {
+                let kind = InputKind::parse(&kind).ok_or(RefusalCode::StorageUnavailable)?;
+                let purpose = Purpose::parse(&purpose).ok_or(RefusalCode::StorageUnavailable)?;
+                match current_input_revision(&tx, Some(session), kind, &reference)? {
+                    Some(rev) => pinned.push((kind, reference, purpose, rev)),
+                    None => {
+                        hidden = true;
+                        break;
+                    }
+                }
+            }
+            let digest = if hidden {
+                None
+            } else {
+                pinned
+                    .iter()
+                    .find(|(kind, reference, _, _)| {
+                        *kind == InputKind::Source && *reference == source
+                    })
+                    .map(|(_, _, _, rev)| rev.clone())
             };
             let Some(digest) = digest else {
                 write(
@@ -339,6 +714,7 @@ impl Store {
                 touched.insert(channel);
                 continue;
             };
+            let digest = &digest;
             let frozen: Option<String>=err(tx.query_row("SELECT s.parts FROM queued_messages q JOIN queue_snapshots s ON s.queue_id=q.id AND s.revision=q.revision WHERE q.claimed_work_id=?1 AND q.state='claimed'",[&work],|r|r.get(0)).optional())?;
             let parts: Vec<MessagePart> = if let Some(body) = frozen {
                 serde_json::from_str(&body).map_err(|_| RefusalCode::StorageUnavailable)?
@@ -431,7 +807,31 @@ impl Store {
                 instruction: current_text,
                 same_source: first.as_ref().is_none_or(|d| d == digest),
             };
-            let reusable: Option<SavedRow>=err(tx.query_row("SELECT a.id,a.generation,a.proposal,a.artifact_digest,a.artifact_size FROM attempts a JOIN attempt_inputs i ON i.attempt_id=a.id AND i.kind='source' WHERE a.work_id=?1 AND a.state='released' AND a.direction_revision=?2 AND i.revision=?3",params![work,revision,digest],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?))).optional())?;
+            let released: Option<SavedRow> = err(tx
+                .query_row(
+                    "SELECT id,generation,proposal,artifact_digest,artifact_size FROM attempts WHERE work_id=?1 AND state='released' AND direction_revision=?2",
+                    params![work, revision],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+                )
+                .optional())?;
+            let reusable = match released {
+                Some(row) => {
+                    let dep_inputs = attempt_dep_inputs(&tx, &row.0)?;
+                    let mut same = dep_inputs.len() == pinned.len();
+                    if same {
+                        for (kind, reference, _, pinned_rev) in dep_inputs {
+                            if observe_input(&tx, Some(session), kind, &reference, &pinned_rev)?
+                                != Observed::Same
+                            {
+                                same = false;
+                                break;
+                            }
+                        }
+                    }
+                    if same { Some(row) } else { None }
+                }
+                None => None,
+            };
             err(tx.execute("UPDATE attempts SET state='superseded' WHERE work_id=?1 AND state='released' AND id!=?2",params![work,reusable.as_ref().map(|x|x.0.as_str()).unwrap_or("")]))?;
             let deadline = now.0.saturating_add(crate::run_work::LEASE_MS);
             let order: i64 = err(tx.query_row(
@@ -470,11 +870,19 @@ impl Store {
                         deadline as i64
                     ],
                 )?;
-                write(
-                    &tx,
-                    "INSERT INTO attempt_inputs VALUES(?1,'source',?2,'basis',?3)",
-                    params![attempt_id, source, digest],
-                )?;
+                for (kind, reference, purpose, pinned_rev) in &pinned {
+                    write(
+                        &tx,
+                        "INSERT INTO attempt_inputs VALUES(?1,?2,?3,?4,?5)",
+                        params![
+                            attempt_id,
+                            kind.as_str(),
+                            reference,
+                            purpose.as_str(),
+                            pinned_rev
+                        ],
+                    )?;
+                }
                 (attempt_id.to_string(), 1, None)
             };
             write(
@@ -647,7 +1055,33 @@ impl Store {
         observed(&tx, &lease.source_id, source)?;
         let (work, _channel, message, revision) =
             guard(&tx, session, &lease.attempt_id, lease.generation, now)?;
-        let accepted = source == Some(lease.digest.as_str()) && passed;
+        let dep_inputs = attempt_dep_inputs(&tx, &lease.attempt_id)?;
+        let mut dep_obs = Vec::new();
+        for (kind, reference, purpose, pinned_rev) in dep_inputs {
+            if matches!(kind, InputKind::Direction | InputKind::Decision) {
+                let observed = observe_input(&tx, Some(session), kind, &reference, &pinned_rev)?;
+                dep_obs.push((purpose, observed));
+            }
+        }
+        let dep_impact = impact::classify(&dep_obs);
+        let dep_hidden = dep_obs.iter().any(|&(_, obs)| obs == Observed::Hidden);
+        if dep_impact != Impact::Unaffected {
+            checks.push(Check {
+                name: "inputs_unchanged".into(),
+                outcome: if dep_hidden {
+                    CheckOutcome::Missing
+                } else {
+                    CheckOutcome::Fail
+                },
+                evidence: sandy_core::work::checks::evidence(
+                    None,
+                    "unchanged",
+                    if dep_hidden { "unreadable" } else { "changed" },
+                ),
+            });
+        }
+        let source_ok = source == Some(lease.digest.as_str());
+        let accepted = source_ok && passed && dep_impact == Impact::Unaffected;
         let latest: Option<String> = err(tx
             .query_row(
                 "SELECT id FROM results WHERE work_id=?1 ORDER BY rowid DESC LIMIT 1",
@@ -727,27 +1161,41 @@ impl Store {
                 "UPDATE attempts SET state='rejected' WHERE id=?1",
                 [&lease.attempt_id],
             )?;
-            write(
-                &tx,
-                "UPDATE work_jobs SET failures=failures+1 WHERE work_id=?1",
-                [&work],
-            )?;
-            let reason = if source.is_none() {
-                "input_hidden"
-            } else if source != Some(lease.digest.as_str()) {
-                "input_changed"
+            if source.is_none() || dep_hidden {
+                write(
+                    &tx,
+                    "UPDATE work SET state='needs_review',reason='input_hidden' WHERE id=?1",
+                    [&work],
+                )?;
+            } else if !source_ok || dep_impact == Impact::Invalidated {
+                write(
+                    &tx,
+                    "UPDATE work_jobs SET failures=failures+1 WHERE work_id=?1",
+                    [&work],
+                )?;
+                write(
+                    &tx,
+                    "UPDATE work SET state=CASE WHEN (SELECT failures FROM work_jobs WHERE work_id=?1)>=?2 THEN 'needs_review' ELSE 'changed' END,reason='input_changed' WHERE id=?1",
+                    params![work, sandy_core::use_cases::accept_result::MAX_FAILURES],
+                )?;
+            } else if dep_impact == Impact::Uncertain {
+                write(
+                    &tx,
+                    "UPDATE work SET state='needs_review',reason='wording_check' WHERE id=?1",
+                    [&work],
+                )?;
             } else {
-                "checks_failed"
-            };
-            write(
-                &tx,
-                "UPDATE work SET state=CASE WHEN ?2='input_hidden' OR (SELECT failures FROM work_jobs WHERE work_id=?1)>=?3 THEN 'needs_review' ELSE 'changed' END,reason=?2 WHERE id=?1",
-                params![
-                    work,
-                    reason,
-                    sandy_core::use_cases::accept_result::MAX_FAILURES
-                ],
-            )?;
+                write(
+                    &tx,
+                    "UPDATE work_jobs SET failures=failures+1 WHERE work_id=?1",
+                    [&work],
+                )?;
+                write(
+                    &tx,
+                    "UPDATE work SET state=CASE WHEN (SELECT failures FROM work_jobs WHERE work_id=?1)>=?2 THEN 'needs_review' ELSE 'changed' END,reason='checks_failed' WHERE id=?1",
+                    params![work, sandy_core::use_cases::accept_result::MAX_FAILURES],
+                )?;
+            }
         }
         self.hook("before_publish_commit");
         err(tx.commit())?;

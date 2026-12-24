@@ -90,6 +90,7 @@ impl Desk {
                     title: "Menu".into(),
                     language: "en".into(),
                     lane: Lane::Interactive,
+                    uses: vec![],
                 },
             )
             .unwrap();
@@ -1906,6 +1907,7 @@ fn a_job_needs_the_work_channel() {
                 title: "Menu".into(),
                 language: "en".into(),
                 lane: Lane::Interactive,
+                uses: vec![],
             },
         ),
         Err(RefusalCode::Unavailable)
@@ -1962,4 +1964,1167 @@ fn a_job_this_host_does_not_know_is_left_alone() {
     let worker = FakeWorker::new();
     assert_eq!(d.run(&worker), Ok(Step::Idle));
     assert_eq!(worker.runs.get(), 0);
+}
+
+fn decode_base64(input: &str) -> Vec<u8> {
+    let val = |b: u8| -> u8 {
+        match b {
+            b'A'..=b'Z' => b - b'A',
+            b'a'..=b'z' => b - b'a' + 26,
+            b'0'..=b'9' => b - b'0' + 52,
+            b'+' => 62,
+            b'/' => 63,
+            _ => panic!("bad base64 byte {b}"),
+        }
+    };
+    let mut out = Vec::new();
+    let bytes = input.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        let a = val(bytes[i]);
+        let b = val(bytes[i + 1]);
+        out.push((a << 2) | (b >> 4));
+        if bytes[i + 2] != b'=' {
+            let c = val(bytes[i + 2]);
+            out.push((b << 4) | (c >> 2));
+            if bytes[i + 3] != b'=' {
+                let d = val(bytes[i + 3]);
+                out.push((c << 6) | d);
+            }
+        }
+        i += 4;
+    }
+    out
+}
+
+fn add_work_job(
+    workspace: &Workspace,
+    session: &Session,
+    channel: &str,
+    tag: &str,
+    text: &str,
+    job: &MenuJob,
+) -> String {
+    let req = json!({
+        "protocol": {"major": 1, "minor": 0},
+        "operation": "SubmitMessage",
+        "commandId": format!("cmd-{tag}"),
+        "authorityGeneration": "1",
+        "channelId": channel,
+        "clientMessageId": format!("msg-{tag}"),
+        "draft": {"draftId": format!("d-{tag}"), "revision": "1"},
+        "parts": [{"kind": "text", "text": text, "marks": []}],
+    });
+    let reply = serde_json::to_value(workspace.submit(session, &serde_json::to_vec(&req).unwrap()))
+        .unwrap();
+    assert_eq!(reply["status"], "ok", "{reply}");
+    let message_id = reply["receipt"]["message"]["messageId"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    workspace
+        .attach_work(&message_id, Interpretation::Outcomes(vec![None]))
+        .unwrap();
+    let view = serde_json::to_value(workspace.query(
+        session,
+        Query::GetOverview {
+            view_ref: "general".into(),
+        },
+    ))
+    .unwrap();
+    let work_id = view["view"]["work"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|w| w["messageId"] == message_id)
+        .unwrap()["workId"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    workspace.add_menu_job(session, &work_id, job).unwrap();
+    work_id
+}
+
+fn work_item(workspace: &Workspace, session: &Session, work_id: &str) -> Value {
+    let view = serde_json::to_value(workspace.query(
+        session,
+        Query::GetOverview {
+            view_ref: "general".into(),
+        },
+    ))
+    .unwrap();
+    view["view"]["work"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|w| w["workId"] == work_id)
+        .unwrap()
+        .clone()
+}
+
+fn work_result_versions(db: &rusqlite::Connection, work_id: &str) -> Vec<(String, String)> {
+    let mut stmt = db
+        .prepare("SELECT id, version FROM results WHERE work_id=?1 ORDER BY rowid")
+        .unwrap();
+    stmt.query_map([work_id], |r| Ok((r.get(0)?, r.get(1)?)))
+        .unwrap()
+        .map(Result::unwrap)
+        .collect()
+}
+
+fn open_work_result(
+    workspace: &Workspace,
+    session: &Session,
+    result_id: &str,
+    version: &str,
+) -> (Value, Vec<u8>) {
+    let reply = serde_json::to_value(workspace.query(
+        session,
+        Query::OpenResult {
+            result_id: result_id.into(),
+            version: version.into(),
+        },
+    ))
+    .unwrap();
+    assert_eq!(reply["status"], "ok", "{reply}");
+    let size = reply["result"]["artifact"]["size"].as_u64().unwrap();
+    let mut bytes = Vec::with_capacity(size as usize);
+    let mut offset = 0u64;
+    while offset < size {
+        let length = (size - offset).min(32768);
+        let chunk = serde_json::to_value(workspace.query(
+            session,
+            Query::ReadArtifact {
+                result_id: result_id.into(),
+                version: version.into(),
+                offset,
+                length,
+            },
+        ))
+        .unwrap();
+        assert_eq!(chunk["status"], "ok", "{chunk}");
+        let decoded = decode_base64(chunk["data"].as_str().unwrap());
+        offset += decoded.len() as u64;
+        bytes.extend_from_slice(&decoded);
+    }
+    (reply["result"].clone(), bytes)
+}
+
+fn run_until_idle(
+    workspace: &Workspace,
+    session: &dyn Fn() -> Session,
+    worker: &FakeWorker<'_>,
+    docs: &Folder,
+) -> Vec<Step> {
+    let mut steps = Vec::new();
+    loop {
+        match run_next(workspace, session, worker, docs).unwrap() {
+            Step::Idle => return steps,
+            step => steps.push(step),
+        }
+    }
+}
+
+fn write_bakery_copy(docs: &Folder, name: &str) {
+    std::fs::write(
+        docs.0.join(name),
+        include_bytes!("../../../tests/fixtures/menu/bakery.csv"),
+    )
+    .unwrap();
+}
+
+fn snapshot_work(
+    db: &rusqlite::Connection,
+    ids: &[&str],
+) -> Vec<(String, String, String, Option<String>)> {
+    ids.iter()
+        .map(|id| {
+            let (state, rev, reason): (String, String, Option<String>) = db
+                .query_row(
+                    "SELECT state, revision, reason FROM work WHERE id=?1",
+                    [id],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                )
+                .unwrap();
+            (id.to_string(), state, rev, reason)
+        })
+        .collect()
+}
+
+fn assert_no_duplicate_results(db: &rusqlite::Connection) {
+    let mut stmt = db
+        .prepare("SELECT work_id, direction_revision, attempt_id FROM results WHERE attempt_id IS NOT NULL")
+        .unwrap();
+    let rows: Vec<(String, String, String)> = stmt
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+        .unwrap()
+        .map(Result::unwrap)
+        .collect();
+    let mut seen = std::collections::BTreeSet::new();
+    for (work_id, dir_rev, attempt_id) in rows {
+        let mut inp = db
+            .prepare("SELECT kind, reference, revision FROM attempt_inputs WHERE attempt_id=?1 AND kind IN ('source','direction','decision') ORDER BY kind, reference")
+            .unwrap();
+        let inputs: Vec<(String, String, String)> = inp
+            .query_map([&attempt_id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect();
+        assert!(
+            seen.insert((work_id.clone(), dir_rev.clone(), inputs)),
+            "duplicate result for {work_id} at direction {dir_rev}"
+        );
+    }
+}
+
+#[test]
+fn keeps_the_cover_and_rejects_the_old_schedule() {
+    use sandy_core::work::impact::{InputKind, Purpose};
+    use sandy_host::workspace::Use;
+
+    let launch = launch::Launch::new(true);
+    let temp = launch.temp;
+    let clock = launch.clock;
+    let docs = Folder(temp.path().join("documents"));
+    std::fs::create_dir(&docs.0).unwrap();
+    for name in [
+        "cover.csv",
+        "chapter.csv",
+        "menu.csv",
+        "flyer.csv",
+        "schedule.csv",
+    ] {
+        write_bakery_copy(&docs, name);
+    }
+    let flyer_original = std::fs::read(docs.0.join("flyer.csv")).unwrap();
+
+    let full = launch::owner();
+    let cover = add_work_job(
+        &launch.workspace,
+        &full,
+        "book",
+        "cover",
+        "Change banana bread to 48,000",
+        &MenuJob {
+            source_id: "cover.csv".into(),
+            title: "Cover".into(),
+            language: "en".into(),
+            lane: Lane::Interactive,
+            uses: vec![],
+        },
+    );
+    let chapter = add_work_job(
+        &launch.workspace,
+        &full,
+        "book",
+        "chapter",
+        "Change brownies to 31,000",
+        &MenuJob {
+            source_id: "chapter.csv".into(),
+            title: "Chapter".into(),
+            language: "en".into(),
+            lane: Lane::Interactive,
+            uses: vec![Use {
+                kind: InputKind::Decision,
+                reference: "launch".into(),
+                purpose: Purpose::Mention,
+            }],
+        },
+    );
+    let menu = add_work_job(
+        &launch.workspace,
+        &full,
+        "general",
+        "menu",
+        "Make the menu",
+        &MenuJob {
+            source_id: "menu.csv".into(),
+            title: "Menu".into(),
+            language: "en".into(),
+            lane: Lane::Interactive,
+            uses: vec![],
+        },
+    );
+    let flyer = add_work_job(
+        &launch.workspace,
+        &full,
+        "general",
+        "flyer",
+        "Make the menu",
+        &MenuJob {
+            source_id: "flyer.csv".into(),
+            title: "Flyer".into(),
+            language: "en".into(),
+            lane: Lane::Interactive,
+            uses: vec![],
+        },
+    );
+
+    let first_worker = FakeWorker::new();
+    let steps = run_until_idle(&launch.workspace, &launch::owner, &first_worker, &docs);
+    assert_eq!(steps.len(), 4);
+    assert_eq!(first_worker.runs.get(), 4);
+    for id in [&cover, &chapter, &menu, &flyer] {
+        assert_eq!(work_item(&launch.workspace, &full, id)["state"], "finished");
+    }
+
+    let db_path = temp.path().join("workspace/state/workspace.db");
+    let db = rusqlite::Connection::open(&db_path).unwrap();
+    let cover_v1_ref = work_result_versions(&db, &cover)[0].clone();
+    let (_, cover_v1_bytes) = open_work_result(&launch.workspace, &full, &cover_v1_ref.0, "1");
+
+    let schedule = add_work_job(
+        &launch.workspace,
+        &full,
+        "book",
+        "schedule",
+        "Make the menu",
+        &MenuJob {
+            source_id: "schedule.csv".into(),
+            title: "Schedule".into(),
+            language: "en".into(),
+            lane: Lane::Interactive,
+            uses: vec![Use {
+                kind: InputKind::Direction,
+                reference: "book".into(),
+                purpose: Purpose::Basis,
+            }],
+        },
+    );
+
+    let lost_app = std::cell::Cell::new(false);
+    let session = || {
+        if lost_app.get() {
+            launch::granted(&["general", "store", "book", "home"])
+        } else {
+            launch::owner()
+        }
+    };
+    let overview = serde_json::to_value(launch.workspace.query(
+        &full,
+        Query::GetOverview {
+            view_ref: "general".into(),
+        },
+    ))
+    .unwrap();
+    let scope = overview["view"]["questions"][0]["scopeRef"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let answer = json!({
+        "protocol": {"major": 1, "minor": 0},
+        "operation": "AnswerDecision",
+        "commandId": "split-launch",
+        "authorityGeneration": "1",
+        "decisionId": "launch",
+        "expectedRevision": "1",
+        "scopeRef": scope,
+        "choiceId": "feb-26",
+        "value": launch::date(26),
+        "included": ["store", "app"],
+        "exceptions": [{"kind": "detach", "workRef": "book", "value": {"kind": "month", "year": 2027, "month": 4}}],
+    });
+    let ws_ref = &launch.workspace;
+    let docs_path = docs.0.clone();
+    let clock_ref = &clock;
+    let lost_app_ref = &lost_app;
+    let full_ref = &full;
+    first_worker.push(move |_| {
+        let reply =
+            serde_json::to_value(ws_ref.submit(full_ref, &serde_json::to_vec(&answer).unwrap()))
+                .unwrap();
+        assert_eq!(reply["status"], "ok", "{reply}");
+        clock_ref
+            .0
+            .fetch_add(90 * 24 * 60 * 60 * 1000, Ordering::SeqCst);
+        let menu_path = docs_path.join("menu.csv");
+        let updated = std::fs::read_to_string(&menu_path)
+            .unwrap()
+            .replace("18000", "21000");
+        std::fs::write(menu_path, updated).unwrap();
+        std::fs::remove_file(docs_path.join("flyer.csv")).unwrap();
+        lost_app_ref.set(true);
+        None
+    });
+    let late = run_next(&launch.workspace, &session, &first_worker, &docs).unwrap();
+    assert_eq!(late, Step::Late(schedule.clone()));
+    assert!(work_result_versions(&db, &schedule).is_empty());
+    let first_runs = first_worker.runs.get();
+    drop(first_worker);
+    drop(launch.workspace);
+
+    let reopened = open_workspace_with_ids(
+        &temp.path().join("workspace"),
+        clock.clone(),
+        Ids(AtomicU64::new(1), "reopened_"),
+    )
+    .unwrap();
+    let before_recheck = snapshot_work(&db, &["store", "app", "home"]);
+    let narrow = launch::granted(&["general", "store", "book", "home"]);
+    let second_worker = FakeWorker::new();
+    let _ = run_until_idle(&reopened, &|| narrow.clone(), &second_worker, &docs);
+
+    // First RED assertion: before piece 5, chapter stays finished after the split.
+    assert_eq!(
+        work_item(&reopened, &narrow, &chapter)["state"],
+        "needs_review"
+    );
+    let chapter_v1_ref = work_result_versions(&db, &chapter)[0].clone();
+    let (chapter_v1, chapter_v1_bytes) =
+        open_work_result(&reopened, &narrow, &chapter_v1_ref.0, "1");
+    assert_eq!(chapter_v1["status"], "incomplete");
+    assert_eq!(chapter_v1["current"], false);
+    assert!(!chapter_v1_bytes.is_empty());
+
+    // Cover stays finished, version 1, current, exact same bytes.
+    assert_eq!(work_item(&reopened, &narrow, &cover)["state"], "finished");
+    assert_eq!(work_result_versions(&db, &cover).len(), 1);
+    let (cover_now, cover_now_bytes) = open_work_result(&reopened, &narrow, &cover_v1_ref.0, "1");
+    assert_eq!(cover_now["status"], "checked");
+    assert_eq!(cover_now["current"], true);
+    assert_eq!(cover_now_bytes, cover_v1_bytes);
+    let cover_attempts: i64 = db
+        .query_row(
+            "SELECT count(*) FROM attempts WHERE work_id=?1",
+            [&cover],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(cover_attempts, 1);
+
+    // Schedule made once for Book's new direction revision, current.
+    assert_eq!(
+        work_item(&reopened, &narrow, &schedule)["state"],
+        "finished"
+    );
+    let schedule_versions = work_result_versions(&db, &schedule);
+    assert_eq!(schedule_versions.len(), 1);
+    let (sched_v1, _) = open_work_result(&reopened, &narrow, &schedule_versions[0].0, "1");
+    assert_eq!(sched_v1["status"], "checked");
+    assert_eq!(sched_v1["current"], true);
+    let book_rev: String = db
+        .query_row("SELECT revision FROM work WHERE id='book'", [], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    let sched_dir_rev: String = db
+        .query_row(
+            "SELECT i.revision FROM results r JOIN attempt_inputs i ON i.attempt_id=r.attempt_id AND i.kind='direction' AND i.reference='book' WHERE r.work_id=?1",
+            [&schedule],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(sched_dir_rev, book_rev);
+
+    // Menu version 2 has the new price, version 1 historical.
+    assert_eq!(work_item(&reopened, &narrow, &menu)["state"], "finished");
+    let menu_versions = work_result_versions(&db, &menu);
+    assert_eq!(menu_versions.len(), 2);
+    let (menu_v1, _) = open_work_result(&reopened, &narrow, &menu_versions[0].0, "1");
+    let (menu_v2, menu_v2_bytes) = open_work_result(&reopened, &narrow, &menu_versions[1].0, "2");
+    assert_eq!(menu_v1["status"], "historical");
+    assert_eq!(menu_v1["current"], false);
+    assert_eq!(menu_v2["status"], "checked");
+    assert_eq!(menu_v2["current"], true);
+    assert_eq!(
+        sandy_host::files::inspect_pdf::inspect_pdf(&menu_v2_bytes)
+            .unwrap()
+            .rows[2]
+            .amount,
+        "Rp21.000"
+    );
+
+    // Flyer needs review with input_hidden.
+    let flyer_item = work_item(&reopened, &narrow, &flyer);
+    assert_eq!(flyer_item["state"], "needs_review");
+    assert_eq!(flyer_item["reason"], "input_hidden");
+
+    // Store, App and Home are untouched by the recheck.
+    assert_eq!(
+        snapshot_work(&db, &["store", "app", "home"]),
+        before_recheck
+    );
+
+    // Total worker runs = 7 (4 initial + 1 late schedule + 1 new schedule + 1 new menu).
+    assert_eq!(first_runs + second_worker.runs.get(), 7);
+    assert_no_duplicate_results(&db);
+
+    // Restore the flyer file and channel app (returning launch visibility).
+    std::fs::write(docs.0.join("flyer.csv"), flyer_original).unwrap();
+    let third_worker = FakeWorker::new();
+    let restored_steps = run_until_idle(&reopened, &launch::owner, &third_worker, &docs);
+    assert!(restored_steps.is_empty());
+    assert_eq!(third_worker.runs.get(), 0);
+    let flyer_after = work_item(&reopened, &full, &flyer);
+    assert_eq!(flyer_after["state"], "finished");
+    assert!(flyer_after.get("reason").is_none());
+    let chapter_after = work_item(&reopened, &full, &chapter);
+    assert_eq!(chapter_after["state"], "needs_review");
+    assert_eq!(chapter_after["reason"], "wording_check");
+
+    // Owner resumes chapter: one more run, finished and current.
+    let resume = json!({
+        "protocol": {"major": 1, "minor": 0},
+        "operation": "ControlWork",
+        "commandId": "resume-chapter",
+        "authorityGeneration": "1",
+        "workId": chapter,
+        "expectedRevision": chapter_after["revision"],
+        "control": "resume",
+    });
+    let resume_reply =
+        serde_json::to_value(reopened.submit(&full, &serde_json::to_vec(&resume).unwrap()))
+            .unwrap();
+    assert_eq!(resume_reply["status"], "ok", "{resume_reply}");
+    let after_resume = run_until_idle(&reopened, &launch::owner, &third_worker, &docs);
+    assert_eq!(after_resume, vec![Step::Finished(chapter.clone())]);
+    assert_eq!(third_worker.runs.get(), 1);
+    assert_eq!(work_item(&reopened, &full, &chapter)["state"], "finished");
+    let chapter_v2_ref = work_result_versions(&db, &chapter)[1].clone();
+    let (chapter_v2, _) = open_work_result(&reopened, &full, &chapter_v2_ref.0, "2");
+    assert_eq!(chapter_v2["status"], "checked");
+    assert_eq!(chapter_v2["current"], true);
+}
+
+#[test]
+fn a_split_does_not_tell_how_many_channels_it_touched() {
+    let general_revision = |three_channels: bool| {
+        let f = launch::Launch::new(true);
+        let owner = launch::owner();
+        if !three_channels {
+            f.db()
+                .execute(
+                    "DELETE FROM decision_memberships WHERE decision_id='launch' AND work_id IN ('app','book')",
+                    [],
+                )
+                .unwrap();
+        }
+        let overview = f.overview(&owner);
+        let scope = overview["view"]["questions"][0]["scopeRef"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        let answer = if three_channels {
+            f.answer(&owner, &scope, "split")
+        } else {
+            json!({
+                "protocol": {"major": 1, "minor": 0},
+                "operation": "AnswerDecision",
+                "commandId": "split",
+                "authorityGeneration": "1",
+                "decisionId": "launch",
+                "expectedRevision": "1",
+                "scopeRef": scope,
+                "choiceId": "feb-26",
+                "value": launch::date(26),
+                "included": ["store"],
+                "exceptions": [],
+            })
+        };
+        assert_eq!(f.send(&owner, &answer)["status"], "ok");
+        f.overview(&launch::granted(&["general"]))["view"]["revision"].clone()
+    };
+    assert_eq!(general_revision(false), general_revision(true));
+}
+
+#[test]
+fn a_second_change_leaves_book_alone() {
+    use sandy_core::work::impact::{InputKind, Purpose};
+    use sandy_host::workspace::Use;
+
+    let f = launch::Launch::new(true);
+    let owner = launch::owner();
+    let docs = Folder(f.temp.path().join("documents"));
+    std::fs::create_dir(&docs.0).unwrap();
+    write_bakery_copy(&docs, "cover.csv");
+    write_bakery_copy(&docs, "schedule.csv");
+
+    let view = f.overview(&owner);
+    let scope = view["view"]["questions"][0]["scopeRef"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert_eq!(
+        f.send(&owner, &f.answer(&owner, &scope, "split"))["status"],
+        "ok"
+    );
+
+    let cover = add_work_job(
+        &f.workspace,
+        &owner,
+        "book",
+        "cover",
+        "Make the menu",
+        &MenuJob {
+            source_id: "cover.csv".into(),
+            title: "Cover".into(),
+            language: "en".into(),
+            lane: Lane::Interactive,
+            uses: vec![],
+        },
+    );
+    let schedule = add_work_job(
+        &f.workspace,
+        &owner,
+        "book",
+        "schedule",
+        "Make the menu",
+        &MenuJob {
+            source_id: "schedule.csv".into(),
+            title: "Schedule".into(),
+            language: "en".into(),
+            lane: Lane::Interactive,
+            uses: vec![Use {
+                kind: InputKind::Direction,
+                reference: "book".into(),
+                purpose: Purpose::Basis,
+            }],
+        },
+    );
+    let worker = FakeWorker::new();
+    assert_eq!(
+        run_until_idle(&f.workspace, &launch::owner, &worker, &docs).len(),
+        2
+    );
+    assert_eq!(worker.runs.get(), 2);
+
+    let after_split = f.overview(&owner);
+    let launch_decision = after_split["view"]["decisions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|d| d["decisionId"] == "launch")
+        .unwrap();
+    let store_rev: String = f
+        .db()
+        .query_row("SELECT revision FROM work WHERE id='store'", [], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    let revise = json!({
+        "protocol": {"major": 1, "minor": 0},
+        "operation": "ReviseDirection",
+        "commandId": "march-5",
+        "authorityGeneration": "1",
+        "directionRef": "store",
+        "expectedRevision": store_rev,
+        "scopeRef": launch_decision["scopeRef"],
+        "change": launch::march(5),
+    });
+    assert_eq!(f.send(&owner, &revise)["status"], "ok");
+
+    assert_eq!(f.value("store"), launch::march(5));
+    assert_eq!(f.value("app"), launch::march(5));
+    assert_eq!(
+        f.value("book"),
+        json!({"kind": "month", "year": 2027, "month": 4})
+    );
+    let active_book: i64 = f
+        .db()
+        .query_row(
+            "SELECT count(*) FROM decision_memberships WHERE decision_id='launch' AND work_id='book' AND end_revision IS NULL",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(active_book, 0);
+
+    let second = FakeWorker::new();
+    assert!(run_until_idle(&f.workspace, &launch::owner, &second, &docs).is_empty());
+    assert_eq!(second.runs.get(), 0);
+    let db = f.db();
+    for id in [&cover, &schedule] {
+        assert_eq!(work_item(&f.workspace, &owner, id)["state"], "finished");
+        let res_ref = work_result_versions(&db, id)[0].clone();
+        let (res, _) = open_work_result(&f.workspace, &owner, &res_ref.0, "1");
+        assert_eq!(res["status"], "checked");
+        assert_eq!(res["current"], true);
+    }
+}
+
+#[test]
+fn a_dependency_changed_during_the_run_keeps_the_candidate_aside() {
+    use sandy_core::work::impact::{InputKind, Purpose};
+    use sandy_host::workspace::Use;
+
+    let f = launch::Launch::new(true);
+    let owner = launch::owner();
+    let docs = Folder(f.temp.path().join("documents"));
+    std::fs::create_dir(&docs.0).unwrap();
+    write_bakery_copy(&docs, "schedule.csv");
+
+    let schedule = add_work_job(
+        &f.workspace,
+        &owner,
+        "book",
+        "schedule",
+        "Make the menu",
+        &MenuJob {
+            source_id: "schedule.csv".into(),
+            title: "Schedule".into(),
+            language: "en".into(),
+            lane: Lane::Interactive,
+            uses: vec![Use {
+                kind: InputKind::Direction,
+                reference: "book".into(),
+                purpose: Purpose::Basis,
+            }],
+        },
+    );
+
+    let view = f.overview(&owner);
+    let scope = view["view"]["questions"][0]["scopeRef"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let answer = f.answer(&owner, &scope, "split-in-time");
+    let worker = FakeWorker::new();
+    let ws_ref = &f.workspace;
+    let owner_ref = &owner;
+    worker.push(move |_| {
+        let reply =
+            serde_json::to_value(ws_ref.submit(owner_ref, &serde_json::to_vec(&answer).unwrap()))
+                .unwrap();
+        assert_eq!(reply["status"], "ok", "{reply}");
+        None
+    });
+    assert_eq!(
+        run_next(&f.workspace, &launch::owner, &worker, &docs),
+        Ok(Step::Unfinished(schedule.clone()))
+    );
+
+    let db = f.db();
+    let versions = work_result_versions(&db, &schedule);
+    assert_eq!(versions.len(), 1);
+    let (candidate, candidate_bytes) = open_work_result(&f.workspace, &owner, &versions[0].0, "1");
+    assert_eq!(candidate["status"], "incomplete");
+    assert_eq!(candidate["current"], false);
+    assert!(!candidate_bytes.is_empty());
+    let check = candidate["checks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["name"] == "inputs_unchanged")
+        .unwrap();
+    assert_eq!(check["outcome"], "fail");
+    assert_eq!(check["evidence"]["expected"], "unchanged");
+    assert_eq!(check["evidence"]["found"], "changed");
+    let current_count: i64 = db
+        .query_row(
+            "SELECT count(*) FROM current_results WHERE work_id=?1",
+            [&schedule],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(current_count, 0);
+
+    assert_eq!(
+        run_next(&f.workspace, &launch::owner, &worker, &docs),
+        Ok(Step::Finished(schedule.clone()))
+    );
+    let new_versions = work_result_versions(&db, &schedule);
+    assert_eq!(new_versions.len(), 2);
+    let (final_res, _) = open_work_result(&f.workspace, &owner, &new_versions[1].0, "2");
+    assert_eq!(final_res["status"], "checked");
+    assert_eq!(final_res["current"], true);
+}
+
+#[test]
+fn a_restored_file_needs_no_new_run() {
+    let d = Desk::new("Make the menu");
+    let worker = FakeWorker::new();
+    assert_eq!(d.run(&worker), Ok(Step::Finished(d.work.clone())));
+    assert_eq!(worker.runs.get(), 1);
+
+    let path = d.docs.0.join("bakery");
+    let original = std::fs::read(&path).unwrap();
+    let altered = std::fs::read_to_string(&path)
+        .unwrap()
+        .replace("18000", "21000");
+
+    // Hold the background slot busy with a second job while editing and restoring bakery.
+    std::fs::write(d.docs.0.join("blocker.csv"), &original).unwrap();
+    let blocker = add_work_job(
+        &d.workspace,
+        &Session::owner(),
+        "general",
+        "blocker",
+        "Make the menu",
+        &MenuJob {
+            source_id: "blocker.csv".into(),
+            title: "Blocker".into(),
+            language: "en".into(),
+            lane: Lane::Background,
+            uses: vec![],
+        },
+    );
+
+    let nested = FakeWorker::new();
+    let blocker_worker = FakeWorker::new();
+    let desk_ref = &d;
+    let path_ref = &path;
+    let original_ref = &original;
+    blocker_worker.push(move |_| {
+        std::fs::write(path_ref, altered).unwrap();
+        assert_eq!(desk_ref.run(&nested), Ok(Step::Idle));
+        assert_eq!(desk_ref.item()["state"], "changed");
+        assert_eq!(desk_ref.item()["reason"], "input_changed");
+        let (stale, _) = desk_ref.result("1");
+        assert_eq!(stale["status"], "historical");
+        assert_eq!(stale["current"], false);
+
+        std::fs::write(path_ref, original_ref).unwrap();
+        assert_eq!(desk_ref.run(&nested), Ok(Step::Idle));
+        assert_eq!(nested.runs.get(), 0);
+        assert_eq!(desk_ref.item()["state"], "finished");
+        let (restored, _) = desk_ref.result("1");
+        assert_eq!(restored["status"], "checked");
+        assert_eq!(restored["current"], true);
+        None
+    });
+    assert_eq!(d.run(&blocker_worker), Ok(Step::Finished(blocker)));
+    assert_eq!(d.run(&worker), Ok(Step::Idle));
+    assert_eq!(worker.runs.get(), 1);
+    assert_eq!(d.item()["state"], "finished");
+    assert!(d.item().get("reason").is_none());
+}
+
+#[test]
+fn a_paused_or_stopped_result_stays_put() {
+    for control in ["pause", "stop"] {
+        let d = Desk::new("Make the menu");
+        assert_eq!(
+            d.run(&FakeWorker::new()),
+            Ok(Step::Finished(d.work.clone()))
+        );
+        d.revise("Change banana bread to 48,000");
+        let expected_state = if control == "pause" {
+            "paused"
+        } else {
+            "stopped"
+        };
+        assert_eq!(
+            d.control(control, control)["receipt"]["work"][0]["state"],
+            expected_state
+        );
+        d.edit_source("18000", "21000");
+        let worker = FakeWorker::new();
+        assert_eq!(d.run(&worker), Ok(Step::Idle));
+        assert_eq!(worker.runs.get(), 0);
+        assert_eq!(d.item()["state"], expected_state);
+        let standing: String = d
+            .db()
+            .query_row(
+                "SELECT standing FROM current_results WHERE work_id=?1",
+                [&d.work],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(standing, "redo");
+        let (res, bytes) = d.result("1");
+        assert_eq!(res["status"], "historical");
+        assert_eq!(res["current"], false);
+        assert!(!bytes.is_empty());
+    }
+}
+
+#[test]
+fn a_job_can_only_use_what_the_session_sees() {
+    use sandy_core::work::impact::{InputKind, Purpose};
+    use sandy_host::workspace::Use;
+
+    let f = launch::Launch::new(true);
+    let owner = launch::owner();
+    let narrow = launch::granted(&["general", "book"]);
+
+    let msg = json!({
+        "protocol": {"major": 1, "minor": 0},
+        "operation": "SubmitMessage",
+        "commandId": "job-msg",
+        "authorityGeneration": "1",
+        "channelId": "book",
+        "clientMessageId": "job-msg-1",
+        "draft": {"draftId": "d-job", "revision": "1"},
+        "parts": [{"kind": "text", "text": "Make the menu", "marks": []}],
+    });
+    let reply = f.send(&owner, &msg);
+    let message_id = reply["receipt"]["message"]["messageId"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    f.workspace
+        .attach_work(&message_id, Interpretation::Outcomes(vec![None]))
+        .unwrap();
+    let work_id = f.overview(&owner)["view"]["work"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|w| w["messageId"] == message_id)
+        .unwrap()["workId"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    let job = |uses: Vec<Use>| MenuJob {
+        source_id: "bakery".into(),
+        title: "Menu".into(),
+        language: "en".into(),
+        lane: Lane::Interactive,
+        uses,
+    };
+
+    let hidden = f.workspace.add_menu_job(
+        &narrow,
+        &work_id,
+        &job(vec![Use {
+            kind: InputKind::Decision,
+            reference: "launch".into(),
+            purpose: Purpose::Mention,
+        }]),
+    );
+    let unknown = f.workspace.add_menu_job(
+        &narrow,
+        &work_id,
+        &job(vec![Use {
+            kind: InputKind::Decision,
+            reference: "does_not_exist".into(),
+            purpose: Purpose::Mention,
+        }]),
+    );
+    assert_eq!(hidden, Err(RefusalCode::Unavailable));
+    assert_eq!(hidden, unknown);
+
+    let own = f.workspace.add_menu_job(
+        &owner,
+        &work_id,
+        &job(vec![Use {
+            kind: InputKind::Direction,
+            reference: work_id.clone(),
+            purpose: Purpose::Basis,
+        }]),
+    );
+    assert_eq!(own, Err(RefusalCode::InvalidRequest));
+
+    let repeated = f.workspace.add_menu_job(
+        &owner,
+        &work_id,
+        &job(vec![
+            Use {
+                kind: InputKind::Decision,
+                reference: "launch".into(),
+                purpose: Purpose::Basis,
+            },
+            Use {
+                kind: InputKind::Decision,
+                reference: "launch".into(),
+                purpose: Purpose::Mention,
+            },
+        ]),
+    );
+    assert_eq!(repeated, Err(RefusalCode::InvalidRequest));
+
+    let source_in_uses = f.workspace.add_menu_job(
+        &owner,
+        &work_id,
+        &job(vec![Use {
+            kind: InputKind::Source,
+            reference: "other".into(),
+            purpose: Purpose::Basis,
+        }]),
+    );
+    assert_eq!(source_in_uses, Err(RefusalCode::InvalidRequest));
+
+    assert_eq!(f.count("work_jobs"), 0);
+    assert_eq!(f.count("work_inputs"), 0);
+}
+
+#[test]
+fn a_quiet_recheck_writes_nothing() {
+    use sandy_core::work::impact::{InputKind, Purpose};
+    use sandy_host::workspace::Use;
+
+    let f = launch::Launch::new(true);
+    let owner = launch::owner();
+    let docs = Folder(f.temp.path().join("documents"));
+    std::fs::create_dir(&docs.0).unwrap();
+    write_bakery_copy(&docs, "schedule.csv");
+    write_bakery_copy(&docs, "chapter.csv");
+
+    let _schedule = add_work_job(
+        &f.workspace,
+        &owner,
+        "book",
+        "schedule",
+        "Make the menu",
+        &MenuJob {
+            source_id: "schedule.csv".into(),
+            title: "Schedule".into(),
+            language: "en".into(),
+            lane: Lane::Interactive,
+            uses: vec![Use {
+                kind: InputKind::Direction,
+                reference: "book".into(),
+                purpose: Purpose::Basis,
+            }],
+        },
+    );
+    let _chapter = add_work_job(
+        &f.workspace,
+        &owner,
+        "book",
+        "chapter",
+        "Make the menu",
+        &MenuJob {
+            source_id: "chapter.csv".into(),
+            title: "Chapter".into(),
+            language: "en".into(),
+            lane: Lane::Interactive,
+            uses: vec![Use {
+                kind: InputKind::Decision,
+                reference: "launch".into(),
+                purpose: Purpose::Mention,
+            }],
+        },
+    );
+    let worker = FakeWorker::new();
+    assert_eq!(
+        run_until_idle(&f.workspace, &launch::owner, &worker, &docs).len(),
+        2
+    );
+
+    let db = f.db();
+    let before: i64 = db
+        .pragma_query_value(None, "data_version", |r| r.get(0))
+        .unwrap();
+    for _ in 0..20 {
+        assert_eq!(
+            run_next(&f.workspace, &launch::owner, &worker, &docs),
+            Ok(Step::Idle)
+        );
+    }
+    let after: i64 = db
+        .pragma_query_value(None, "data_version", |r| r.get(0))
+        .unwrap();
+    assert_eq!(before, after);
+}
+
+#[test]
+fn a_failed_answer_moves_no_dependent() {
+    use sandy_core::work::impact::{InputKind, Purpose};
+    use sandy_host::workspace::Use;
+
+    let f = launch::Launch::new(true);
+    let owner = launch::owner();
+    let docs = Folder(f.temp.path().join("documents"));
+    std::fs::create_dir(&docs.0).unwrap();
+    write_bakery_copy(&docs, "cover.csv");
+    write_bakery_copy(&docs, "schedule.csv");
+    write_bakery_copy(&docs, "chapter.csv");
+
+    let cover = add_work_job(
+        &f.workspace,
+        &owner,
+        "book",
+        "cover",
+        "Make the menu",
+        &MenuJob {
+            source_id: "cover.csv".into(),
+            title: "Cover".into(),
+            language: "en".into(),
+            lane: Lane::Interactive,
+            uses: vec![],
+        },
+    );
+    let schedule = add_work_job(
+        &f.workspace,
+        &owner,
+        "book",
+        "schedule",
+        "Make the menu",
+        &MenuJob {
+            source_id: "schedule.csv".into(),
+            title: "Schedule".into(),
+            language: "en".into(),
+            lane: Lane::Interactive,
+            uses: vec![Use {
+                kind: InputKind::Direction,
+                reference: "book".into(),
+                purpose: Purpose::Basis,
+            }],
+        },
+    );
+    let chapter = add_work_job(
+        &f.workspace,
+        &owner,
+        "book",
+        "chapter",
+        "Make the menu",
+        &MenuJob {
+            source_id: "chapter.csv".into(),
+            title: "Chapter".into(),
+            language: "en".into(),
+            lane: Lane::Interactive,
+            uses: vec![Use {
+                kind: InputKind::Decision,
+                reference: "launch".into(),
+                purpose: Purpose::Mention,
+            }],
+        },
+    );
+    let worker = FakeWorker::new();
+    assert_eq!(
+        run_until_idle(&f.workspace, &launch::owner, &worker, &docs).len(),
+        3
+    );
+
+    let db = f.db();
+    let standing = |id: &str| -> String {
+        db.query_row(
+            "SELECT standing FROM current_results WHERE work_id=?1",
+            [id],
+            |r| r.get(0),
+        )
+        .unwrap()
+    };
+    let deps_state = || {
+        snapshot_work(&db, &[&cover, &schedule, &chapter])
+            .into_iter()
+            .map(|(id, state, rev, reason)| {
+                let s = standing(&id);
+                (id, state, rev, reason, s)
+            })
+            .collect::<Vec<_>>()
+    };
+    let before = deps_state();
+
+    db.execute_batch(
+        "CREATE TRIGGER fail_book BEFORE INSERT ON directions WHEN NEW.work_id='book' BEGIN SELECT RAISE(ABORT, 'injected failure'); END;",
+    )
+    .unwrap();
+    let scope = f.overview(&owner)["view"]["questions"][0]["scopeRef"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let answer = f.answer(&owner, &scope, "split-retry");
+    assert_eq!(f.send(&owner, &answer)["code"], "storage_unavailable");
+    assert_eq!(deps_state(), before);
+
+    db.execute_batch("DROP TRIGGER fail_book").unwrap();
+    let reply = f.send(&owner, &answer);
+    assert_eq!(reply["status"], "ok", "{reply}");
+    assert_eq!(reply["receipt"]["applied"], json!(["store", "app"]));
+    assert_eq!(reply["receipt"]["held"], json!(["book"]));
+
+    assert_eq!(standing(&cover), "valid");
+    assert_eq!(work_item(&f.workspace, &owner, &cover)["state"], "finished");
+
+    assert_eq!(standing(&schedule), "redo");
+    let sched_item = work_item(&f.workspace, &owner, &schedule);
+    assert_eq!(sched_item["state"], "changed");
+    assert_eq!(sched_item["reason"], "input_changed");
+
+    assert_eq!(standing(&chapter), "review");
+    let chap_item = work_item(&f.workspace, &owner, &chapter);
+    assert_eq!(chap_item["state"], "needs_review");
+    assert_eq!(chap_item["reason"], "wording_check");
 }

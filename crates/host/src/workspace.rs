@@ -461,7 +461,7 @@ impl Workspace {
     }
 }
 
-pub use crate::store::attempts::{Lane, MenuJob};
+pub use crate::store::attempts::{Lane, MenuJob, Use};
 impl Workspace {
     pub fn add_menu_job(
         &self,
