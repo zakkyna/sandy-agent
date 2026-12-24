@@ -30,13 +30,13 @@ abstract interface class FileSource {
 /// News about one file on its way to the computer.
 class TransferUpdate {
   const TransferUpdate(
-    this.itemId,
+    this.attempt,
     this.state, {
     this.progress = 0,
     this.digest,
     this.detail,
   });
-  final String itemId;
+  final String attempt;
 
   /// transferring, available, readable or failed.
   final String state;
@@ -53,8 +53,8 @@ abstract interface class Transfer {
   /// The computer that receives the files.
   String get computer;
   Stream<TransferUpdate> get updates;
-  void start(String itemId, IncomingFile file);
-  void cancel(String itemId);
+  void start(String attempt, IncomingFile file);
+  void cancel(String attempt);
 }
 
 /// What the device clipboard holds.

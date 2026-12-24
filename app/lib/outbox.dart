@@ -1,0 +1,389 @@
+import 'dart:async';
+
+import 'package:flutter/foundation.dart';
+
+import 'client.dart';
+import 'draft.dart';
+import 'ports.dart';
+
+typedef SendHandler = Future<HostReply?> Function(Map<String, Object?> frozen);
+
+enum CopyState { ready, copying, stopped, failed, unavailable }
+
+enum RequestStatus {
+  needsYou,
+  refused,
+  updateNeeded,
+  stopped,
+  copying,
+  behind,
+  saved,
+}
+
+class FileCopy {
+  const FileCopy(this.state, {this.progress = 0, this.reason});
+  final CopyState state;
+  final double progress;
+  final String? reason;
+}
+
+class SavedRequest {
+  SavedRequest(this.json) : key = newId(), content = parse(json);
+  final String key;
+  Map<String, Object?> json;
+  Content? content;
+  bool wanted = false;
+  bool sending = false;
+  HostReply? answer;
+  static Content? parse(Map<String, Object?> json) {
+    try {
+      final local = json['local'];
+      return local is Map
+          ? Content.fromParts(local['parts'] as List, local['files'] as List?)
+          : Content.fromParts(json['parts'] as List);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  String? get id => json['clientMessageId'] as String?;
+  String get channel => json['channelId'] as String? ?? 'general';
+  Object? get replyTo => json['replyTo'];
+  List<Ref> get files => [
+    if (content != null) ...content!.refs.where((r) => r.kind == 'attachment'),
+    if (content != null) ...content!.files.where((r) => r.kind == 'attachment'),
+  ];
+  Map<String, Object?> get frozen => {...json}..remove('local');
+}
+
+class RemovedRequest {
+  RemovedRequest(this.request, this.index);
+  final SavedRequest request;
+  final int index;
+}
+
+class _Copy {
+  _Copy(this.attempt, this.value);
+  final String attempt;
+  FileCopy value;
+}
+
+class Outbox extends ChangeNotifier {
+  Outbox(this.store, {this.transfer, this.onSend, this.onReply}) {
+    requests.addAll(store.outbox().map(SavedRequest.new));
+    _subscription = transfer?.updates.listen(_news);
+  }
+  final DraftStore store;
+  final Transfer? transfer;
+  final SendHandler? onSend;
+  final void Function(HostReply)? onReply;
+  final requests = <SavedRequest>[];
+  final _copies = <(String, String), _Copy>{};
+  StreamSubscription<TransferUpdate>? _subscription;
+  RemovedRequest? removed;
+  bool _disposed = false;
+  bool _starting = false;
+  Map<String, Object?> _content(Map<String, Object?> json, Content c) => {
+    ...json,
+    'parts': c.parts(forHost: true),
+    'local': {
+      'parts': c.parts(),
+      'files': [for (final f in c.files) f.toPart()],
+    },
+  };
+  bool _write(
+    List<SavedRequest> list, {
+    SavedRequest? changed,
+    Map<String, Object?>? json,
+  }) => store.saveOutbox([
+    for (final r in list) identical(r, changed) ? json! : r.json,
+  ]);
+  SavedRequest? _find(String key) {
+    for (final r in requests) {
+      if (r.key == key) return r;
+    }
+    return null;
+  }
+
+  FileCopy copyOf(SavedRequest r, Ref f) => f.unavailable
+      ? const FileCopy(CopyState.unavailable)
+      : !f.needsCopy
+      ? const FileCopy(CopyState.ready)
+      : _copies[(r.key, f.id)]?.value ?? const FileCopy(CopyState.stopped);
+  bool add(Map<String, Object?> frozen, Content content, {bool send = true}) {
+    final r = SavedRequest(_content(frozen, content));
+    if (!_write([...requests, r])) return false;
+    requests.add(r);
+    r.wanted = send;
+    _starting = true;
+    if (send) {
+      for (final f in r.files) {
+        if (f.needsCopy) _start(r, f);
+      }
+    }
+    _starting = false;
+    _changed();
+    return true;
+  }
+
+  void _start(SavedRequest r, Ref f) {
+    final key = (r.key, f.id);
+    if (_copies[key]?.value.state == CopyState.copying) return;
+    final copy = _Copy(newId(), const FileCopy(CopyState.copying));
+    _copies[key] = copy;
+    if (transfer == null || f.handle == null) {
+      copy.value = FileCopy(
+        CopyState.failed,
+        reason: transfer == null ? 'interrupted' : 'missing',
+      );
+    } else {
+      transfer!.start(
+        copy.attempt,
+        IncomingFile(f.label, f.size ?? 0, f.handle!),
+      );
+    }
+  }
+
+  void _cancel(String key, String id) {
+    final c = _copies.remove((key, id));
+    if (c?.value.state == CopyState.copying) transfer?.cancel(c!.attempt);
+  }
+
+  void _news(TransferUpdate u) {
+    if (_disposed) return;
+    for (final e in _copies.entries.toList()) {
+      final c = e.value;
+      if (c.attempt != u.attempt || c.value.state != CopyState.copying) {
+        continue;
+      }
+      final r = _find(e.key.$1);
+      if (r == null || r.content == null) return;
+      if (u.state == 'transferring') {
+        c.value = FileCopy(CopyState.copying, progress: u.progress.clamp(0, 1));
+      } else if ((u.state == 'available' || u.state == 'readable') &&
+          u.digest != null) {
+        final content = r.content!.mapped(
+          (f) => f.id == e.key.$2
+              ? f.moved(u.state, digest: u.digest, detail: u.detail)
+              : f,
+        );
+        final json = _content(r.json, content);
+        if (_write(requests, changed: r, json: json)) {
+          r.json = json;
+          r.content = content;
+          _copies.remove(e.key);
+        } else {
+          c.value = const FileCopy(CopyState.failed, reason: 'interrupted');
+        }
+      } else {
+        c.value = FileCopy(CopyState.failed, reason: u.detail ?? 'interrupted');
+      }
+      _changed();
+      return;
+    }
+  }
+
+  bool stop(String key, String id) {
+    final r = _find(key);
+    if (r == null ||
+        r.sending ||
+        _copies[(key, id)]?.value.state != CopyState.copying ||
+        !_write(requests)) {
+      return false;
+    }
+    _cancel(key, id);
+    _changed();
+    return true;
+  }
+
+  bool resume(String key) {
+    final r = _find(key);
+    if (r == null || r.sending) return false;
+    final files = r.files
+        .where((f) => copyOf(r, f).state == CopyState.stopped)
+        .toList();
+    if (files.isEmpty || !_write(requests)) return false;
+    r.wanted = true;
+    _starting = true;
+    for (final f in files) {
+      _start(r, f);
+    }
+    _starting = false;
+    _changed();
+    return true;
+  }
+
+  bool retry(String key, String id) {
+    final r = _find(key);
+    if (r == null || r.sending) return false;
+    final files = r.files.where(
+      (f) => f.id == id && copyOf(r, f).state == CopyState.failed,
+    );
+    if (files.isEmpty || !_write(requests)) return false;
+    r.wanted = true;
+    _start(r, files.first);
+    _changed();
+    return true;
+  }
+
+  bool replaceFile(String key, String id, Ref next) => _edit(key, id, next);
+  bool removeFile(String key, String id) => _edit(key, id, null);
+  bool _edit(String key, String id, Ref? next) {
+    final r = _find(key);
+    if (r == null ||
+        r.sending ||
+        r.content == null ||
+        ![...r.content!.refs, ...r.content!.files].any((f) => f.id == id)) {
+      return false;
+    }
+    final c = next == null
+        ? r.content!.without(id)
+        : r.content!.swapped(id, next);
+    if (c.isEmpty) return remove(key);
+    final json = _content({
+      ...r.json,
+      'commandId': newId(),
+      'clientMessageId': newId(),
+    }, c);
+    if (!_write(requests, changed: r, json: json)) return false;
+    r.json = json;
+    r.content = c;
+    r.answer = null;
+    _cancel(key, id);
+    if (next != null && next.needsCopy && r.wanted) _start(r, next);
+    _changed();
+    return true;
+  }
+
+  bool remove(String key, {bool offerUndo = true}) {
+    final r = _find(key);
+    if (r == null || r.sending) return false;
+    final index = requests.indexOf(r);
+    final all = [...requests]..removeAt(index);
+    if (!_write(all)) return false;
+    requests.removeAt(index);
+    for (final f in r.files) {
+      _cancel(key, f.id);
+    }
+    if (offerUndo) removed = RemovedRequest(r, index);
+    _changed();
+    return true;
+  }
+
+  bool undoRemove() {
+    final old = removed;
+    if (old == null) return false;
+    final all = [...requests]
+      ..insert(old.index.clamp(0, requests.length), old.request);
+    if (!_write(all)) return false;
+    old.request.wanted = false;
+    old.request.answer = null;
+    requests
+      ..clear()
+      ..addAll(all);
+    removed = null;
+    _changed();
+    return true;
+  }
+
+  void revoke(String id, String version) {
+    for (final r in [...requests, if (removed != null) removed!.request]) {
+      final c = r.content;
+      if (c == null ||
+          ![
+            ...c.refs,
+            ...c.files,
+          ].any((f) => f.id == id && f.version == version)) {
+        continue;
+      }
+      r.content = c.mapped(
+        (f) => f.id == id && f.version == version ? f.revoked() : f,
+      );
+      r.json = _content(r.json, r.content!);
+      _cancel(r.key, id);
+    }
+    _write(requests);
+    _changed();
+  }
+
+  int needsYouCount(SavedRequest r) =>
+      [
+            if (r.content != null) ...r.content!.refs,
+            if (r.content != null) ...r.content!.files,
+          ]
+          .where(
+            (f) =>
+                f.unavailable ||
+                (f.kind == 'attachment' &&
+                    copyOf(r, f).state == CopyState.failed),
+          )
+          .length;
+  RequestStatus statusOf(SavedRequest r) {
+    if (needsYouCount(r) > 0) return RequestStatus.needsYou;
+    if (r.answer is RefusedReply) return RequestStatus.refused;
+    if (r.answer is UpdateNeededReply) return RequestStatus.updateNeeded;
+    if (r.files.any((f) => copyOf(r, f).state == CopyState.stopped)) {
+      return RequestStatus.stopped;
+    }
+    if (r.files.any((f) => copyOf(r, f).state == CopyState.copying)) {
+      return RequestStatus.copying;
+    }
+    return r.wanted ? RequestStatus.behind : RequestStatus.saved;
+  }
+
+  void _changed() {
+    if (!_disposed) {
+      notifyListeners();
+      _dispatch();
+    }
+  }
+
+  void _dispatch() {
+    if (_starting) return;
+    final blocked = <String>{};
+    for (final r in requests.toList()) {
+      if (blocked.contains(r.channel) || r.content == null) continue;
+      final s = statusOf(r);
+      if (r.sending ||
+          s == RequestStatus.needsYou ||
+          s == RequestStatus.refused ||
+          s == RequestStatus.updateNeeded ||
+          s == RequestStatus.stopped ||
+          s == RequestStatus.copying) {
+        blocked.add(r.channel);
+        continue;
+      }
+      if (r.wanted) {
+        blocked.add(r.channel);
+        r.wanted = false;
+        r.sending = true;
+        _send(r);
+      }
+    }
+  }
+
+  Future<void> _send(SavedRequest r) async {
+    HostReply? reply;
+    try {
+      reply = await onSend?.call(r.frozen);
+    } catch (_) {
+      reply = null;
+    }
+    if (_disposed) return;
+    r.sending = false;
+    if (reply is RefusedReply || reply is UpdateNeededReply) r.answer = reply;
+    if (reply != null) onReply?.call(reply);
+    _changed();
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    _subscription?.cancel();
+    for (final c in _copies.values) {
+      if (c.value.state == CopyState.copying) transfer?.cancel(c.attempt);
+    }
+    _copies.clear();
+    super.dispose();
+  }
+}

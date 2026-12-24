@@ -16,14 +16,14 @@ import 'composer.dart';
 import 'draft.dart';
 import 'files.dart';
 import 'l10n/app_localizations.dart';
+import 'outbox.dart';
 import 'paste.dart';
 import 'picker.dart';
 import 'ports.dart';
 import 'theme.dart';
 import 'welcome.dart';
 
-/// Hands over a frozen request. A null reply means no host took it.
-typedef SendHandler = Future<HostReply?> Function(Map<String, Object?> frozen);
+export 'outbox.dart' show SendHandler;
 
 /// Longest wait between a keystroke and its save.
 const saveDelay = Duration(milliseconds: 400);
@@ -648,8 +648,8 @@ class GeneralScreenState extends State<GeneralScreen>
 
   void _transferred(TransferUpdate update) {
     // Late news about a copy that was stopped.
-    if (!_copying.contains(update.itemId)) return;
-    if (update.state != 'transferring') _copying.remove(update.itemId);
+    if (!_copying.contains(update.attempt)) return;
+    if (update.state != 'transferring') _copying.remove(update.attempt);
     composer.transferred(update);
     if (_held == composer.version && _waiting.isEmpty) {
       setState(() => _held = null);

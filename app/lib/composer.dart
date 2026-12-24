@@ -435,7 +435,7 @@ class ComposerController extends TextEditingController {
 
   /// News about the copy of a file. It does not make a new revision.
   void transferred(TransferUpdate update) {
-    _transfers[update.itemId] = update;
+    _transfers[update.attempt] = update;
     _news++;
     notifyListeners();
   }

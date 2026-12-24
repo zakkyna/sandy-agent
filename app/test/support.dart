@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -103,4 +104,25 @@ Future<void> typeValue(WidgetTester tester, TextEditingValue value) async {
   await tester.showKeyboard(find.byKey(const Key('composer')));
   tester.testTextInput.updateEditingValue(value);
   await tester.pump();
+}
+
+class ManualTransfer implements Transfer {
+  ManualTransfer({this.onStart});
+  final void Function()? onStart;
+  final started = <(String, IncomingFile)>[];
+  final cancelled = <String>[];
+  final _updates = StreamController<TransferUpdate>.broadcast(sync: true);
+  @override
+  String get computer => 'Test computer';
+  @override
+  Stream<TransferUpdate> get updates => _updates.stream;
+  @override
+  void start(String attempt, IncomingFile file) {
+    started.add((attempt, file));
+    onStart?.call();
+  }
+
+  @override
+  void cancel(String attempt) => cancelled.add(attempt);
+  void tell(TransferUpdate update) => _updates.add(update);
 }

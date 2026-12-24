@@ -85,6 +85,7 @@ class FixtureTransfer implements Transfer {
   final String computer;
   final Duration step;
   final started = <String>[];
+  final attempts = <String>[];
   final cancelled = <String>[];
   final _timers = <String, Timer>{};
   final _updates = StreamController<TransferUpdate>.broadcast(sync: true);
@@ -93,17 +94,18 @@ class FixtureTransfer implements Transfer {
   Stream<TransferUpdate> get updates => _updates.stream;
 
   @override
-  void start(String itemId, IncomingFile file) {
+  void start(String attempt, IncomingFile file) {
     started.add(file.name);
+    attempts.add(attempt);
     final outcome = outcomes[file.name] ?? const FixtureOutcome.readable();
     var tick = 0;
-    _timers[itemId]?.cancel();
-    _updates.add(TransferUpdate(itemId, 'transferring'));
-    _timers[itemId] = Timer.periodic(step, (timer) {
+    _timers[attempt]?.cancel();
+    _updates.add(TransferUpdate(attempt, 'transferring'));
+    _timers[attempt] = Timer.periodic(step, (timer) {
       tick++;
       if (tick < 3) {
         _updates.add(
-          TransferUpdate(itemId, 'transferring', progress: tick * .3),
+          TransferUpdate(attempt, 'transferring', progress: tick * .3),
         );
         return;
       }
@@ -111,11 +113,11 @@ class FixtureTransfer implements Transfer {
       if (outcome.state == 'transferring') return;
       _updates.add(
         TransferUpdate(
-          itemId,
+          attempt,
           outcome.state,
           digest: outcome.state == 'failed'
               ? null
-              : 'sha256:${itemId.padRight(64, '0')}',
+              : 'sha256:${attempt.padRight(64, '0')}',
           detail: outcome.detail,
         ),
       );
@@ -123,9 +125,9 @@ class FixtureTransfer implements Transfer {
   }
 
   @override
-  void cancel(String itemId) {
-    cancelled.add(itemId);
-    _timers.remove(itemId)?.cancel();
+  void cancel(String attempt) {
+    cancelled.add(attempt);
+    _timers.remove(attempt)?.cancel();
   }
 
   /// News that arrives after all, as from a slow connection.

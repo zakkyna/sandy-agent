@@ -91,6 +91,7 @@ class Ref {
   final Map<String, Object?> extra;
 
   bool get unavailable => state == 'unavailable';
+  bool get needsCopy => kind == 'attachment' && !unavailable && digest == null;
 
   /// The computer has the file, so it can be part of a request.
   bool get ready => state == 'available' || state == 'readable';
@@ -302,6 +303,39 @@ class Content {
   final List<Ref> files;
 
   bool get isEmpty => text.trim().isEmpty && files.isEmpty;
+
+  Content mapped(Ref Function(Ref) f) =>
+      Content(text, marks, refs.map(f).toList(), files.map(f).toList());
+
+  Content swapped(String id, Ref next) => mapped((r) => r.id == id ? next : r);
+
+  Content without(String id) {
+    var index = 0;
+    final removed = <int>[];
+    for (var i = 0; i < text.length; i++) {
+      if (text[i] == placeholder && index < refs.length) {
+        if (refs[index].id == id) removed.add(i);
+        index++;
+      }
+    }
+    int shift(int position) =>
+        position - removed.where((i) => i < position).length;
+    return Content(
+      String.fromCharCodes([
+        for (var i = 0; i < text.length; i++)
+          if (!removed.contains(i)) text.codeUnitAt(i),
+      ]),
+      mergeMarks([for (final m in marks) m.at(shift(m.start), shift(m.end))]),
+      [
+        for (final r in refs)
+          if (r.id != id) r,
+      ],
+      [
+        for (final r in files)
+          if (r.id != id) r,
+      ],
+    );
+  }
 
   /// This, then [more] on a line below it.
   Content followedBy(Content more) {
@@ -592,6 +626,8 @@ class DraftStore {
         ],
       ).$1 ??
       [];
+
+  bool saveOutbox(List<Map<String, Object?>> all) => _write(_outbox, all);
 
   bool addToOutbox(Map<String, Object?> frozen) =>
       _write(_outbox, [...outbox(), frozen]);
