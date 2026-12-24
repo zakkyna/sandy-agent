@@ -91,7 +91,7 @@
 
 **Verify** with `cargo test --locked -p sandy-host --test collaboration --test restore` and `./scripts/check`. Record U13 and actual call counts in `reports/m3-services.md`. Verify refusal, withdrawal, data flow and shared limits on each proposed live pair before enabling it. Join T15a before [T20a and T21a](2026-12-23-sandy-agent-m5.md#two-assessments). Keep the free path available even if every optional integration is unavailable.
 
-## T14 Measure when a second opinion helps
+## T14 Keep claims about a second opinion honest
 
 Revised 25 December 2026: the scoring study is no longer needed, see [real cases](../../real-cases.md). What people do complain about is an agent that claims more than it did. T14 keeps the check for that.
 

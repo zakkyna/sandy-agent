@@ -17,7 +17,7 @@ Record a local decision even when field, platform or service evidence is missing
 
 T20a fixtures can start at T03. The complete pilot rehearsal needs T13’s deterministic checks and T15a. Run T20a and T21a even if a required observation is missing. Report the narrower verified scope and withhold the unsupported recommendation. A real pair is optional. Assess the actual editor, safe files, Auto-Find and supported device combination at T21a. Keep T08d, T10c, T12d, T15b and T16–T19 independent. At T20b and T21b recheck the expanded build with the [composer comparison](../../chat-composer.md#how-to-prove-it-feels-right) and a [separate server assessment](../../self-hosting.md#evidence-for-a-supported-configuration). Full coverage requires both phone platforms. Name missing features and verify that unsafe or unproven routes remain disabled.
 
-## T18 Verify additional languages and accessibility
+## T18 Verify both languages and accessibility
 
 Revised 25 December 2026: M1 to M5 ship English and Indonesian, see [real cases](../../real-cases.md). Further languages stay in the [localization guide](../../localization.md#planned-coverage) and get the same checks when they ship.
 
