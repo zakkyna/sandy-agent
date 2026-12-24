@@ -1,0 +1,166 @@
+{
+  "draft": {
+    "formatVersion": 1,
+    "draftId": "d1",
+    "revision": "3",
+    "channelId": "general",
+    "replyTo": null,
+    "outputLanguage": null,
+    "parts": [
+      {
+        "kind": "text",
+        "text": "Please review 📎",
+        "marks": [
+          "bold"
+        ]
+      },
+      {
+        "kind": "attachment",
+        "itemId": "a1",
+        "name": "prices.xlsx",
+        "version": "1",
+        "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      {
+        "kind": "text",
+        "text": "Tolong periksa harga ini.",
+        "marks": []
+      },
+      {
+        "kind": "attachment",
+        "itemId": "a2",
+        "name": "prices.xlsx",
+        "version": "1",
+        "digest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      }
+    ]
+  },
+  "frozenRequest": {
+    "protocol": {
+      "major": 1,
+      "minor": 0
+    },
+    "operation": "SubmitMessage",
+    "commandId": "c1",
+    "authorityGeneration": "1",
+    "channelId": "general",
+    "clientMessageId": "m1",
+    "draft": {
+      "draftId": "d1",
+      "revision": "3"
+    },
+    "parts": [
+      {
+        "kind": "text",
+        "text": "Please review 📎",
+        "marks": [
+          "bold"
+        ]
+      },
+      {
+        "kind": "attachment",
+        "itemId": "a1",
+        "name": "prices.xlsx",
+        "version": "1",
+        "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      {
+        "kind": "text",
+        "text": "Tolong periksa harga ini.",
+        "marks": []
+      },
+      {
+        "kind": "attachment",
+        "itemId": "a2",
+        "name": "prices.xlsx",
+        "version": "1",
+        "digest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      }
+    ]
+  },
+  "changedReferenceRequest": {
+    "protocol": {
+      "major": 1,
+      "minor": 0
+    },
+    "operation": "SubmitMessage",
+    "commandId": "c1",
+    "authorityGeneration": "1",
+    "channelId": "general",
+    "clientMessageId": "m1",
+    "draft": {
+      "draftId": "d1",
+      "revision": "3"
+    },
+    "parts": [
+      {
+        "kind": "text",
+        "text": "Please review 📎",
+        "marks": [
+          "bold"
+        ]
+      },
+      {
+        "kind": "attachment",
+        "itemId": "a1",
+        "name": "prices.xlsx",
+        "version": "1",
+        "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      {
+        "kind": "text",
+        "text": "Tolong periksa harga ini.",
+        "marks": []
+      },
+      {
+        "kind": "attachment",
+        "itemId": "a2",
+        "name": "prices.xlsx",
+        "version": "2",
+        "digest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      }
+    ]
+  },
+  "changedReferenceCode": "conflict",
+  "successorDraft": {
+    "formatVersion": 1,
+    "draftId": "d1",
+    "revision": "4",
+    "channelId": "general",
+    "replyTo": null,
+    "outputLanguage": null,
+    "parts": [
+      {
+        "kind": "text",
+        "text": "Please review 📎",
+        "marks": [
+          "bold"
+        ]
+      },
+      {
+        "kind": "attachment",
+        "itemId": "a1",
+        "name": "prices.xlsx",
+        "version": "1",
+        "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      {
+        "kind": "text",
+        "text": "Tolong periksa harga ini.",
+        "marks": []
+      },
+      {
+        "kind": "attachment",
+        "itemId": "a2",
+        "name": "prices.xlsx",
+        "version": "1",
+        "digest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      },
+      {
+        "kind": "text",
+        "text": " More typing.",
+        "marks": []
+      }
+    ]
+  }
+}
