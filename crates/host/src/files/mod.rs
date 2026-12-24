@@ -1,4 +1,3 @@
-pub mod artifacts;
 pub mod price_list;
 
 pub mod inspect_pdf;
@@ -108,3 +107,4 @@ pub fn prepare_menu(
         }
     }
 }
+pub mod artifacts;

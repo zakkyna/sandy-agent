@@ -7,7 +7,7 @@ use sandy_core::protocol::{RefusalCode, Reply};
 #[test]
 fn commits_the_split_once() {
     let fixture = Launch::new(true);
-    let session = Session::owner();
+    let session = launch::owner();
     let overview = fixture.overview(&session);
     let scope = overview["view"]["questions"][0]["scopeRef"]
         .as_str()
@@ -74,7 +74,7 @@ fn scope(view: &serde_json::Value) -> &str {
 #[test]
 fn a_failure_after_one_member_changes_nothing() {
     let fixture = Launch::new(true);
-    let owner = Session::owner();
+    let owner = launch::owner();
     let overview = fixture.overview(&owner);
     let answer = fixture.answer(&owner, scope(&overview), "fault");
     let db = fixture.db();
@@ -115,7 +115,7 @@ fn a_failure_after_one_member_changes_nothing() {
 #[test]
 fn applies_the_second_change_to_the_remaining_group() {
     let fixture = Launch::new(true);
-    let owner = Session::owner();
+    let owner = launch::owner();
     let before = fixture.overview(&owner);
     let answer = fixture.answer(&owner, scope(&before), "first");
     assert_eq!(fixture.send(&owner, &answer)["status"], "ok");
@@ -161,7 +161,7 @@ fn applies_the_second_change_to_the_remaining_group() {
 #[test]
 fn equal_dates_do_not_link() {
     let fixture = Launch::new(true);
-    let owner = Session::owner();
+    let owner = launch::owner();
     let view = fixture.overview(&owner);
     assert_eq!(
         fixture.send(&owner, &fixture.answer(&owner, scope(&view), "first"))["status"],
@@ -182,7 +182,7 @@ fn equal_dates_do_not_link() {
 #[test]
 fn a_restricted_viewer_cannot_authorize_or_learn_the_hidden_scope() {
     let worlds = [Launch::new(true), Launch::new(false)];
-    let mut restricted = Session::owner();
+    let mut restricted = launch::owner();
     restricted.actor = "viewer".into();
     restricted.grants = vec!["general".into(), "summary".into(), "store".into()];
     let views: Vec<_> = worlds.iter().map(|f| f.overview(&restricted)).collect();
@@ -198,7 +198,7 @@ fn a_restricted_viewer_cannot_authorize_or_learn_the_hidden_scope() {
     let replies: Vec<_> = worlds
         .iter()
         .map(|f| {
-            let view = f.overview(&Session::owner());
+            let view = f.overview(&launch::owner());
             let answer = f.answer(&restricted, scope(&view), "unauthorized");
             f.send(&restricted, &answer)
         })
@@ -211,7 +211,7 @@ fn a_restricted_viewer_cannot_authorize_or_learn_the_hidden_scope() {
     let stale_replies: Vec<_> = worlds
         .iter()
         .map(|f| {
-            let view = f.overview(&Session::owner());
+            let view = f.overview(&launch::owner());
             let mut answer = f.answer(&restricted, scope(&view), "stale-restricted");
             answer["expectedRevision"] = serde_json::json!("old");
             f.send(&restricted, &answer)
@@ -232,7 +232,7 @@ fn a_restricted_viewer_cannot_authorize_or_learn_the_hidden_scope() {
 #[test]
 fn refuses_a_date_without_a_year_and_a_month_with_a_day() {
     let fixture = Launch::new(true);
-    let owner = Session::owner();
+    let owner = launch::owner();
     let view = fixture.overview(&owner);
     let mut answer = fixture.answer(&owner, scope(&view), "invalid-date");
     answer["value"].as_object_mut().unwrap().remove("year");
@@ -251,7 +251,7 @@ fn exactly_one_valid_answer_wins() {
         for worker in 0..8u64 {
             threads.spawn(move || {
                 let fixture=Launch::new(true);
-                let desktop=Session::owner();
+                let desktop=launch::owner();
                 let mut phone=desktop.clone(); phone.device="phone".into();
                 for iteration in 0..125u64 {
                     let seed=worker*125+iteration;
@@ -308,7 +308,7 @@ fn exactly_one_valid_answer_wins() {
 #[test]
 fn refuses_stale_changed_and_incomplete_scopes() {
     let fixture = Launch::new(true);
-    let owner = Session::owner();
+    let owner = launch::owner();
     let first = fixture.overview(&owner);
     let mut request = fixture.answer(&owner, scope(&first), "missing");
     request["included"] = serde_json::json!(["store"]);
@@ -336,7 +336,7 @@ fn refuses_stale_changed_and_incomplete_scopes() {
 #[test]
 fn revises_one_direction_without_changing_the_group() {
     let fixture = Launch::new(true);
-    let owner = Session::owner();
+    let owner = launch::owner();
     let view = fixture.overview(&owner);
     let work = view["view"]["work"]
         .as_array()
@@ -356,7 +356,7 @@ fn revises_one_direction_without_changing_the_group() {
 #[test]
 fn a_value_exception_stays_out_of_later_group_changes() {
     let fixture = Launch::new(true);
-    let owner = Session::owner();
+    let owner = launch::owner();
     let view = fixture.overview(&owner);
     let mut answer = fixture.answer(&owner, scope(&view), "value-exception");
     answer["exceptions"][0]["kind"] = serde_json::json!("value");
@@ -383,7 +383,7 @@ fn a_value_exception_stays_out_of_later_group_changes() {
 #[test]
 fn a_scope_expires_when_a_member_direction_changes() {
     let fixture = Launch::new(true);
-    let owner = Session::owner();
+    let owner = launch::owner();
     let before = fixture.overview(&owner);
     let store = before["view"]["work"]
         .as_array()
@@ -407,7 +407,7 @@ fn a_scope_expires_when_a_member_direction_changes() {
 #[test]
 fn a_summary_needs_explicit_decision_sharing() {
     let fixture = Launch::new(true);
-    let mut viewer = Session::owner();
+    let mut viewer = launch::owner();
     viewer.actor = "viewer".into();
     viewer.grants = vec!["general".into(), "summary".into(), "store".into()];
     assert_eq!(
@@ -435,7 +435,7 @@ fn a_summary_needs_explicit_decision_sharing() {
 #[test]
 fn reading_the_overview_writes_nothing() {
     let fixture = Launch::new(true);
-    let owner = Session::owner();
+    let owner = launch::owner();
     let db = fixture.db();
     let version = || {
         db.query_row("PRAGMA data_version", [], |r| r.get::<_, i64>(0))
@@ -474,7 +474,7 @@ fn reading_the_overview_writes_nothing() {
 #[test]
 fn an_answered_question_leaves_the_list() {
     let f = Launch::new(true);
-    let owner = Session::owner();
+    let owner = launch::owner();
     let before = f.overview(&owner);
     assert_eq!(
         f.send(&owner, &f.answer(&owner, scope(&before), "answer"))["status"],
@@ -502,7 +502,7 @@ fn an_answered_question_leaves_the_list() {
 #[test]
 fn answering_a_settled_decision_is_refused() {
     let f = Launch::new(true);
-    let owner = Session::owner();
+    let owner = launch::owner();
     let before = f.overview(&owner);
     assert_eq!(
         f.send(&owner, &f.answer(&owner, scope(&before), "answer"))["status"],
@@ -520,7 +520,7 @@ fn answering_a_settled_decision_is_refused() {
 fn a_scope_from_before_any_member_change_is_refused() {
     for change in ["direction", "membership", "device", "authority"] {
         let f = Launch::new(true);
-        let owner = Session::owner();
+        let owner = launch::owner();
         let view = f.overview(&owner);
         let mut session = owner.clone();
         match change {
@@ -546,7 +546,7 @@ fn a_scope_from_before_any_member_change_is_refused() {
 fn a_direction_without_any_decision_has_a_scope() {
     let f = Launch::new(true);
     f.db().execute_batch("DELETE FROM decision_shares; DELETE FROM decision_memberships; DELETE FROM decision_choices; DELETE FROM decision_revisions; DELETE FROM decisions;").unwrap();
-    let view = f.overview(&Session::owner());
+    let view = f.overview(&launch::owner());
     let home = view["view"]["work"]
         .as_array()
         .unwrap()
@@ -562,7 +562,7 @@ fn a_direction_without_any_decision_has_a_scope() {
 #[test]
 fn restricted_viewers_see_only_their_settled_decisions() {
     let f = Launch::new(true);
-    let owner = Session::owner();
+    let owner = launch::owner();
     let before = f.overview(&owner);
     assert_eq!(
         f.send(&owner, &f.answer(&owner, scope(&before), "settle"))["status"],
@@ -583,7 +583,7 @@ fn restricted_viewers_see_only_their_settled_decisions() {
 fn a_scope_that_outlives_any_read_is_refused() {
     use std::sync::atomic::Ordering;
     let fixture = Launch::new(true);
-    let owner = Session::owner();
+    let owner = launch::owner();
     fixture.clock.0.store(3_600_000, Ordering::SeqCst);
     let read = fixture.overview(&owner);
     let request = fixture.answer(&owner, scope(&read), "too-long");
@@ -593,4 +593,88 @@ fn a_scope_that_outlives_any_read_is_refused() {
     assert_eq!(fixture.count("decision_answers"), 0);
     fixture.clock.0.store(3_600_000, Ordering::SeqCst);
     assert!(fixture.send(&owner, &request)["receipt"].is_object());
+}
+
+fn receipt_of(fixture: &Launch, session: &Session, command: &str) -> serde_json::Value {
+    fixture.send(session, &serde_json::json!({"protocol":{"major":1,"minor":0},"operation":"GetReceipt","commandId":command}))
+}
+
+#[test]
+fn a_device_sees_only_the_channels_it_was_given() {
+    let fixture = Launch::new(true);
+    let narrow = launch::granted(&["general", "store"]);
+    let view = fixture.overview(&narrow);
+    let text = view.to_string();
+    for hidden in ["\"app\"", "\"book\"", "\"home\""] {
+        assert!(!text.contains(hidden), "{hidden} in {text}");
+    }
+    let work: Vec<_> = view["view"]["work"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|w| w["workId"].as_str().unwrap())
+        .collect();
+    assert!(work.contains(&"store") && work.contains(&"ready1"));
+    // The shared date stays useful, but this device cannot answer for the rest.
+    let shared = question(&view, "launch");
+    assert_eq!(shared["members"], serde_json::json!(["store"]));
+    assert!(shared.get("scopeRef").is_none() && shared.get("choices").is_none());
+}
+
+#[test]
+fn a_channel_removed_after_reading_refuses_the_change() {
+    let fixture = Launch::new(true);
+    let before = fixture.overview(&launch::owner());
+    let answer = fixture.answer(&launch::owner(), scope(&before), "late-answer");
+    let direction = |command: &str, work: &str, scope: &serde_json::Value| serde_json::json!({"protocol":{"major":1,"minor":0},"operation":"ReviseDirection","commandId":command,"authorityGeneration":"1","directionRef":work,"expectedRevision":"1","scopeRef":scope,"change":launch::march(5)});
+    let group = direction(
+        "late-group",
+        "store",
+        &question(&before, "launch")["scopeRef"],
+    );
+    let home = before["view"]["work"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|w| w["workId"] == "home")
+        .unwrap();
+    let single = direction("late-home", "home", &home["scopeRef"]);
+    let narrow = launch::granted(&["general", "store", "app"]);
+    for request in [&answer, &group, &single] {
+        let reply = fixture.send(&narrow, request);
+        assert_eq!(reply["code"], "unavailable", "{reply}");
+        assert!(reply.get("difference").is_none(), "{reply}");
+    }
+    // An unknown reference looks the same as a hidden one.
+    let mut unknown = answer.clone();
+    unknown["decisionId"] = serde_json::json!("nothing");
+    assert_eq!(
+        fixture.send(&narrow, &unknown),
+        fixture.send(&narrow, &answer)
+    );
+    assert_eq!(fixture.count("decision_answers"), 0);
+    assert_eq!(fixture.count("pending_work"), 0);
+    assert_eq!(fixture.count("receipts"), 0);
+    assert!(fixture.send(&launch::owner(), &answer)["receipt"].is_object());
+}
+
+#[test]
+fn a_receipt_names_nothing_the_device_may_not_use() {
+    let fixture = Launch::new(true);
+    let owner = launch::owner();
+    let view = fixture.overview(&owner);
+    let answer = fixture.answer(&owner, scope(&view), "split");
+    let accepted = fixture.send(&owner, &answer);
+    assert!(accepted["receipt"].is_object());
+    let narrow = launch::granted(&["general", "store", "app"]);
+    assert_eq!(fixture.send(&narrow, &answer)["code"], "unavailable");
+    assert_eq!(
+        receipt_of(&fixture, &narrow, "split")["code"],
+        "unavailable"
+    );
+    assert_eq!(fixture.send(&owner, &answer), accepted);
+    assert_eq!(
+        receipt_of(&fixture, &owner, "split")["receipt"],
+        accepted["receipt"]
+    );
 }

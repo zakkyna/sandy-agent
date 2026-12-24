@@ -429,11 +429,12 @@ pub struct Receipt {
 }
 
 impl Receipt {
+    /// The channel of the stored message. A decision has none: its work may
+    /// belong to several channels.
     pub fn channel_id(&self) -> Option<&str> {
         self.message
             .as_ref()
             .map(|message| message.channel_id.as_str())
-            .or_else(|| (self.interpretation == "applied").then_some("general"))
     }
 }
 

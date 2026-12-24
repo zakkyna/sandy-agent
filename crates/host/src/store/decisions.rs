@@ -11,6 +11,36 @@ fn members(db: &Connection, decision: &str) -> Result<Vec<String>, RefusalCode> 
     let mut stmt = db_error(db.prepare("SELECT work_id FROM decision_memberships WHERE decision_id=?1 AND end_revision IS NULL ORDER BY work_id"))?;
     db_error(db_error(stmt.query_map([decision], |r| r.get(0)))?.collect())
 }
+/// Whether this session may use the channel of every listed work item now.
+/// Unknown work counts as not granted.
+fn grants_cover(db: &Connection, session: &Session, work: &[String]) -> Result<bool, RefusalCode> {
+    for id in work {
+        let channel: Option<String> = db_error(
+            db.query_row("SELECT channel_id FROM work WHERE id=?1", [id], |r| {
+                r.get(0)
+            })
+            .optional(),
+        )?;
+        if !channel.is_some_and(|channel| session.grants.contains(&channel)) {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+/// A receipt names the work it changed, so reading it needs the same channels.
+fn readable(db: &Connection, session: &Session, receipt: Receipt) -> Result<Receipt, RefusalCode> {
+    let named: Vec<String> = [&receipt.applied, &receipt.held]
+        .into_iter()
+        .flatten()
+        .flatten()
+        .cloned()
+        .collect();
+    if grants_cover(db, session, &named)? {
+        Ok(receipt)
+    } else {
+        Err(RefusalCode::Unavailable)
+    }
+}
 fn value_json(value: &DecisionValue) -> Result<String, RefusalCode> {
     serde_json::to_string(value).map_err(|_| RefusalCode::InvalidRequest)
 }
@@ -51,6 +81,10 @@ pub(super) fn questions(
     let mut result = Vec::new();
     for (decision, revision, question, value) in rows {
         let membership = members(db, &decision)?;
+        if !grants_cover(db, session, &membership)? {
+            result.extend(summary(db, session, &decision, &question, &value)?);
+            continue;
+        }
         let mut choices = db_error(db.prepare("SELECT id,label,value FROM decision_choices WHERE decision_id=?1 AND revision=?2 ORDER BY id"))?;
         let choices = db_error(db_error(choices.query_map(params![decision,revision], |r| Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,String>(2)?))))?.collect::<Result<Vec<_>,_>>())?.into_iter().map(|(id,label,value)| Ok(json!({"choiceId":id,"labelKey":label,"value":serde_json::from_str::<Value>(&value).map_err(|_|RefusalCode::StorageUnavailable)?}))).collect::<Result<Vec<_>,RefusalCode>>()?;
         let scope = scope_ref(
@@ -143,6 +177,11 @@ fn checked_scope(
         )
         .optional(),
     )?;
+    let members = members(tx, decision)?;
+    // Unknown and hidden look the same.
+    if current.is_none() || !grants_cover(tx, session, &members)? {
+        return Err(RefusalCode::Unavailable);
+    }
     if current.as_deref() != Some(expected)
         || !matches_scope(
             tx,
@@ -156,7 +195,7 @@ fn checked_scope(
     {
         return Err(RefusalCode::Conflict);
     }
-    members(tx, decision)
+    Ok(members)
 }
 
 fn replay(
@@ -169,7 +208,9 @@ fn replay(
         .receipt(&session.authority_generation, &session.actor, command)
         .map_err(|_| RefusalCode::StorageUnavailable)?;
     match receipt {
-        Some((previous, receipt)) if previous == fingerprint => Ok(Some(receipt)),
+        Some((previous, receipt)) if previous == fingerprint => {
+            readable(tx, session, receipt).map(Some)
+        }
         Some(_) => Err(RefusalCode::Conflict),
         None => Ok(None),
     }
@@ -476,6 +517,9 @@ impl Store {
             )
             .optional(),
         )?;
+        if !grants_cover(&tx, session, std::slice::from_ref(&request.direction_ref))? {
+            return Err(RefusalCode::Unavailable);
+        }
         if current.as_deref() != Some(&request.expected_revision) {
             return Err(RefusalCode::Conflict);
         }
@@ -600,6 +644,14 @@ impl Store {
         let db = self.db.lock().ok()?;
         let authority = ReadTx(&db).authority().ok()?;
         permitted(session, &authority).ok()?;
+        let affected = if decision {
+            members(&db, id).ok()?
+        } else {
+            vec![id.to_owned()]
+        };
+        if !grants_cover(&db, session, &affected).ok()? {
+            return None;
+        }
         if decision {
             let revision: String = db
                 .query_row(
@@ -608,12 +660,12 @@ impl Store {
                     |r| r.get(0),
                 )
                 .ok()?;
-            return Some(json!({"revision":revision,"members":members(&db,id).ok()?}));
+            return Some(json!({"revision":revision,"members":affected}));
         }
         let revision: String = db
             .query_row("SELECT revision FROM work WHERE id=?1", [id], |r| r.get(0))
             .ok()?;
-        Some(json!({"revision":revision,"members":[id]}))
+        Some(json!({"revision":revision,"members":affected}))
     }
 }
 
@@ -633,7 +685,37 @@ pub(super) fn receipt(
     if receipt.interpretation != "applied" {
         return Err(RefusalCode::Unavailable);
     }
-    Ok(receipt)
+    readable(db, session, receipt)
+}
+
+/// What a session that cannot use every member may still know: the shared value
+/// and the members it can use, with nothing to answer.
+fn summary(
+    db: &Connection,
+    session: &Session,
+    decision: &str,
+    question: &str,
+    value: &str,
+) -> Result<Option<Value>, RefusalCode> {
+    let mut stmt = db_error(db.prepare("SELECT m.work_id,w.channel_id FROM decision_memberships m JOIN work w ON w.id=m.work_id JOIN decision_shares s ON s.decision_id=m.decision_id AND s.channel_id=w.channel_id AND s.access='summary' WHERE m.decision_id=?1 AND m.end_revision IS NULL ORDER BY m.work_id"))?;
+    let visible: Vec<String> = db_error(
+        db_error(stmt.query_map([decision], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+        }))?
+        .collect::<Result<Vec<_>, _>>(),
+    )?
+    .into_iter()
+    .filter(|(_, channel)| session.grants.contains(channel))
+    .map(|(work, _)| work)
+    .collect();
+    if visible.is_empty() {
+        return Ok(None);
+    }
+    let value: Value = serde_json::from_str(value).map_err(|_| RefusalCode::StorageUnavailable)?;
+    let mut entry =
+        json!({"decisionId":decision,"question":question,"value":value,"members":visible});
+    entry["revision"] = json!(Sha256Fingerprint.fingerprint(&entry)?);
+    Ok(Some(entry))
 }
 
 pub(super) fn restricted_questions(
@@ -654,28 +736,7 @@ pub(super) fn restricted_questions(
     )?;
     let mut questions = Vec::new();
     for (id, question, value) in rows {
-        let mut members_stmt = db_error(db.prepare("SELECT m.work_id,w.channel_id FROM decision_memberships m JOIN work w ON w.id=m.work_id JOIN decision_shares s ON s.decision_id=m.decision_id AND s.channel_id=w.channel_id AND s.access='summary' WHERE m.decision_id=?1 AND m.end_revision IS NULL ORDER BY m.work_id"))?;
-        let visible: Vec<String> = db_error(
-            db_error(members_stmt.query_map([&id], |r| {
-                Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
-            }))?
-            .collect::<Result<Vec<_>, _>>(),
-        )?
-        .into_iter()
-        .filter(|(_, channel)| session.grants.contains(channel))
-        .map(|(work, _)| work)
-        .collect();
-        if visible.is_empty() {
-            continue;
-        }
-        let value: Value =
-            serde_json::from_str(&value).map_err(|_| RefusalCode::StorageUnavailable)?;
-        let projection =
-            json!({"decisionId":id,"question":question,"value":value,"members":visible});
-        let revision = Sha256Fingerprint.fingerprint(&projection)?;
-        let mut projection = projection;
-        projection["revision"] = json!(revision);
-        questions.push(projection);
+        questions.extend(summary(db, session, &id, &question, &value)?);
     }
     Ok(questions)
 }
