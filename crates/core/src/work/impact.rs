@@ -70,15 +70,16 @@ pub fn classify(inputs: &[(Purpose, Observed)]) -> Impact {
     }
     if inputs
         .iter()
-        .any(|&(purpose, observed)| purpose == Purpose::Basis && observed == Observed::Changed)
-    {
-        return Impact::Invalidated;
-    }
-    if inputs
-        .iter()
         .any(|&(purpose, observed)| purpose == Purpose::Mention && observed == Observed::Changed)
     {
         return Impact::Uncertain;
+    }
+    // Asked last, so that a redo never settles a question about the wording.
+    if inputs
+        .iter()
+        .any(|&(purpose, observed)| purpose == Purpose::Basis && observed == Observed::Changed)
+    {
+        return Impact::Invalidated;
     }
     Impact::Unaffected
 }
@@ -126,7 +127,7 @@ mod tests {
                 (Purpose::Basis, Observed::Changed),
                 (Purpose::Mention, Observed::Changed),
             ]),
-            Impact::Invalidated
+            Impact::Uncertain
         );
 
         for kind in [InputKind::Source, InputKind::Direction, InputKind::Decision] {

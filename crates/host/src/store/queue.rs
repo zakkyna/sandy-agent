@@ -40,7 +40,7 @@ pub(super) fn overview_queue(db: &Connection, channel: &str) -> Result<Vec<Value
             ))
         })
         .map_err(|_| RefusalCode::StorageUnavailable)?;
-    rows.map(|r| { let (id,revision,state,message,target,target_revision,current_revision,target_state,parts,claimed)=r.map_err(|_| RefusalCode::StorageUnavailable)?; let parts: Value=serde_json::from_str(&parts).map_err(|_| RefusalCode::StorageUnavailable)?; let state = if state=="waiting" && (target_revision!=current_revision || matches!(target_state.as_str(),"stopped"|"waiting"|"needs_permission"|"changed")) { "held" } else { &state }; Ok(json!({"queueEntryId":id,"revision":revision,"state":state,"messageId":message,"targetWorkId":target,"parts":parts,"workId":claimed})) }).collect()
+    rows.map(|r| { let (id,revision,state,message,target,target_revision,current_revision,target_state,parts,claimed)=r.map_err(|_| RefusalCode::StorageUnavailable)?; let parts: Value=serde_json::from_str(&parts).map_err(|_| RefusalCode::StorageUnavailable)?; let state = if state=="waiting" && (target_revision!=current_revision || matches!(target_state.as_str(),"stopped"|"waiting"|"needs_permission")) { "held" } else { &state }; Ok(json!({"queueEntryId":id,"revision":revision,"state":state,"messageId":message,"targetWorkId":target,"parts":parts,"workId":claimed})) }).collect()
 }
 pub(super) fn input_states(
     db: &Connection,
@@ -113,7 +113,7 @@ impl Store {
             .optional()
             .map_err(|_| RefusalCode::StorageUnavailable)?;
         let (state, revision, channel) = work.ok_or(RefusalCode::Unavailable)?;
-        tx.execute("UPDATE queued_messages SET state='held' WHERE work_id=?1 AND state='waiting' AND (target_revision!=?2 OR ?3 IN ('stopped','waiting','needs_permission','changed'))",params![target,revision,state]).map_err(|_|RefusalCode::StorageUnavailable)?;
+        tx.execute("UPDATE queued_messages SET state='held' WHERE work_id=?1 AND state='waiting' AND (target_revision!=?2 OR ?3 IN ('stopped','waiting','needs_permission'))",params![target,revision,state]).map_err(|_|RefusalCode::StorageUnavailable)?;
         if state != "finished" {
             tx.commit().map_err(|_| RefusalCode::StorageUnavailable)?;
             return Ok(None);

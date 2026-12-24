@@ -31,6 +31,27 @@ pub(super) fn grants_cover(
     }
     Ok(true)
 }
+/// The work a decision is about. One that everyone left keeps the channels of
+/// those who were in it.
+pub(super) fn scope(db: &Connection, decision: &str) -> Result<Vec<String>, RefusalCode> {
+    let active = members(db, decision)?;
+    if !active.is_empty() {
+        return Ok(active);
+    }
+    let mut stmt = db_error(db.prepare(
+        "SELECT DISTINCT work_id FROM decision_memberships WHERE decision_id=?1 ORDER BY work_id",
+    ))?;
+    db_error(db_error(stmt.query_map([decision], |r| r.get(0)))?.collect())
+}
+/// Unknown decisions have no scope, so they look like hidden ones.
+pub(super) fn covers(
+    db: &Connection,
+    session: &Session,
+    decision: &str,
+) -> Result<bool, RefusalCode> {
+    let work = scope(db, decision)?;
+    Ok(!work.is_empty() && grants_cover(db, session, &work)?)
+}
 /// A receipt names the work it changed, so reading it needs the same channels.
 fn readable(db: &Connection, session: &Session, receipt: Receipt) -> Result<Receipt, RefusalCode> {
     let named: Vec<String> = [&receipt.applied, &receipt.held]
@@ -181,11 +202,11 @@ fn checked_scope(
         )
         .optional(),
     )?;
-    let members = members(tx, decision)?;
     // Unknown and hidden look the same.
-    if current.is_none() || !grants_cover(tx, session, &members)? {
+    if current.is_none() || !covers(tx, session, decision)? {
         return Err(RefusalCode::Unavailable);
     }
+    let members = members(tx, decision)?;
     if current.as_deref() != Some(expected)
         || !matches_scope(
             tx,
@@ -653,7 +674,12 @@ impl Store {
         } else {
             vec![id.to_owned()]
         };
-        if !grants_cover(&db, session, &affected).ok()? {
+        let covered = if decision {
+            covers(&db, session, id)
+        } else {
+            grants_cover(&db, session, &affected)
+        };
+        if !covered.ok()? {
             return None;
         }
         if decision {

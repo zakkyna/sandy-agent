@@ -10,3 +10,9 @@ ALTER TABLE current_results ADD COLUMN standing TEXT NOT NULL DEFAULT 'valid' CH
 ALTER TABLE clarifications ADD COLUMN detail TEXT;
 ALTER TABLE work ADD COLUMN controls INTEGER NOT NULL DEFAULT 0 CHECK(controls>=0);
 ALTER TABLE work ADD COLUMN token TEXT GENERATED ALWAYS AS (CASE controls WHEN 0 THEN revision ELSE revision || '+' || controls END) VIRTUAL;
+-- A retry or redo that Sandy starts is not a new target, so follow-ups keep
+-- waiting. A new direction still holds them through the revision.
+DROP TRIGGER hold_queued_on_work_change;
+CREATE TRIGGER hold_queued_on_work_change AFTER UPDATE OF state,revision ON work WHEN NEW.revision != OLD.revision OR NEW.state IN ('stopped','waiting','needs_permission') BEGIN
+    UPDATE queued_messages SET state='held' WHERE work_id=NEW.id AND state='waiting';
+END;

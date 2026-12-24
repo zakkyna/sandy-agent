@@ -2707,8 +2707,8 @@ fn a_dependency_changed_during_the_run_keeps_the_candidate_aside() {
         .find(|c| c["name"] == "inputs_unchanged")
         .unwrap();
     assert_eq!(check["outcome"], "fail");
-    assert_eq!(check["evidence"]["expected"], "unchanged");
-    assert_eq!(check["evidence"]["found"], "changed");
+    assert_eq!(check["evidence"]["expected"], "0");
+    assert_eq!(check["evidence"]["found"], "1");
     let current_count: i64 = db
         .query_row(
             "SELECT count(*) FROM current_results WHERE work_id=?1",
@@ -3127,4 +3127,375 @@ fn a_failed_answer_moves_no_dependent() {
     let chap_item = work_item(&f.workspace, &owner, &chapter);
     assert_eq!(chap_item["state"], "needs_review");
     assert_eq!(chap_item["reason"], "wording_check");
+}
+
+fn edit_price(docs: &Folder, name: &str, from: &str, to: &str) {
+    let path = docs.0.join(name);
+    let text = std::fs::read_to_string(&path).unwrap();
+    assert!(text.contains(from));
+    std::fs::write(path, text.replace(from, to)).unwrap();
+}
+
+/// Lets something happen after the host has read a file and before it uses it.
+struct ReadThen<'a> {
+    docs: &'a Folder,
+    then: std::cell::RefCell<Option<Box<dyn FnOnce() + 'a>>>,
+}
+impl sandy_core::ports::Documents for ReadThen<'_> {
+    fn read(&self, source_id: &str) -> Option<Vec<u8>> {
+        let bytes = self.docs.read(source_id);
+        let then = self.then.borrow_mut().take();
+        if let Some(then) = then {
+            then();
+        }
+        bytes
+    }
+}
+
+#[test]
+fn an_older_look_does_not_overrule_a_newer_one() {
+    let d = Desk::new("Change banana bread to 48,000");
+    let worker = FakeWorker::new();
+    assert_eq!(d.run(&worker), Ok(Step::Finished(d.work.clone())));
+    let older = ReadThen {
+        docs: &d.docs,
+        then: std::cell::RefCell::new(Some(Box::new(|| {
+            edit_price(&d.docs, "bakery", "18000", "21000");
+            assert_eq!(d.run(&worker), Ok(Step::Finished(d.work.clone())));
+        }))),
+    };
+    assert_eq!(
+        run_next(&d.workspace, &Session::owner, &worker, &older),
+        Ok(Step::Idle)
+    );
+    assert_eq!(worker.runs.get(), 2);
+    assert_eq!(d.counts().0, 2);
+    assert_eq!(d.item()["state"], "finished");
+    assert_eq!(d.result("2").0["current"], true);
+}
+
+/// Work in another channel that a menu can depend on.
+fn add_other_work(d: &Desk, channel: &str, purpose: &str) {
+    let db = d.db();
+    db.execute(
+        "INSERT OR IGNORE INTO channels SELECT ?1,id,?1 FROM workspace",
+        [channel],
+    )
+    .unwrap();
+    db.execute("INSERT INTO work(id,message_id,channel_id,state,revision) SELECT 'other',message_id,?1,'pending',revision FROM work WHERE id=?2", [channel, &d.work]).unwrap();
+    db.execute(
+        "INSERT INTO work_inputs VALUES(?1,'direction','other',?2)",
+        [&d.work, purpose],
+    )
+    .unwrap();
+}
+fn change_other_work(d: &Desk) {
+    d.db()
+        .execute("UPDATE work SET revision='later' WHERE id='other'", [])
+        .unwrap();
+}
+
+#[test]
+fn a_file_edit_keeps_the_question_about_the_wording() {
+    let d = Desk::new("Change banana bread to 48,000");
+    add_other_work(&d, "general", "mention");
+    let worker = FakeWorker::new();
+    assert_eq!(d.run(&worker), Ok(Step::Finished(d.work.clone())));
+    change_other_work(&d);
+    assert_eq!(d.run(&worker), Ok(Step::Idle));
+    assert_eq!(d.item()["reason"], "wording_check");
+
+    edit_price(&d.docs, "bakery", "18000", "21000");
+    assert_eq!(d.run(&worker), Ok(Step::Idle));
+    assert_eq!(d.item()["state"], "needs_review");
+    assert_eq!(d.item()["reason"], "wording_check");
+    assert_eq!(d.result("1").0["current"], false);
+
+    assert_eq!(d.control("resume", "resume")["status"], "ok");
+    assert_eq!(d.run(&worker), Ok(Step::Finished(d.work.clone())));
+    assert_eq!(d.amounts("2"), vec!["Rp48.000", "Rp30.000", "Rp21.000"]);
+}
+
+#[test]
+fn a_correction_is_not_held_because_an_input_was_hidden_for_a_while() {
+    let d = Desk::new("Change banana bread to 48,000");
+    add_other_work(&d, "private", "mention");
+    let worker = FakeWorker::new();
+    let all = || launch::granted(&["general", "private"]);
+    let look =
+        |session: &dyn Fn() -> Session| run_next(&d.workspace, session, &worker, &d.docs).unwrap();
+    assert_eq!(look(&all), Step::Finished(d.work.clone()));
+    change_other_work(&d);
+    d.revise("Change banana bread to 42,000");
+    assert_eq!(look(&Session::owner), Step::Idle);
+    assert_eq!(look(&all), Step::Finished(d.work.clone()));
+    assert_eq!(d.amounts("2"), vec!["Rp42.000", "Rp30.000", "Rp18.000"]);
+}
+
+/// A menu in General that depends on the direction of the work at home.
+fn launch_menu(f: &launch::Launch, purpose: sandy_core::work::impact::Purpose) -> (Folder, String) {
+    use sandy_core::work::impact::InputKind;
+    let docs = Folder(f.temp.path().join("documents"));
+    std::fs::create_dir(&docs.0).unwrap();
+    write_bakery_copy(&docs, "menu.csv");
+    let work = add_work_job(
+        &f.workspace,
+        &launch::owner(),
+        "general",
+        "menu",
+        "Make the menu",
+        &MenuJob {
+            source_id: "menu.csv".into(),
+            title: "Menu".into(),
+            language: "en".into(),
+            lane: Lane::Interactive,
+            uses: vec![sandy_host::workspace::Use {
+                kind: InputKind::Direction,
+                reference: "home".into(),
+                purpose,
+            }],
+        },
+    );
+    (docs, work)
+}
+fn revise_home(f: &launch::Launch) {
+    let owner = launch::owner();
+    let item = work_item(&f.workspace, &owner, "home");
+    let reply = f.send(
+        &owner,
+        &json!({"protocol":{"major":1,"minor":0},"operation":"ReviseDirection","commandId":"home-later","authorityGeneration":"1","directionRef":"home","expectedRevision":item["revision"],"scopeRef":item["scopeRef"],"change":launch::march(5)}),
+    );
+    assert_eq!(reply["status"], "ok", "{reply}");
+}
+
+#[test]
+fn a_device_without_the_channel_does_not_see_that_hidden_work_changed() {
+    use sandy_core::work::impact::Purpose;
+    for purpose in [Purpose::Basis, Purpose::Mention] {
+        let f = launch::Launch::new(true);
+        let (docs, work) = launch_menu(&f, purpose);
+        let worker = FakeWorker::new();
+        run_until_idle(&f.workspace, &launch::owner, &worker, &docs);
+        let narrow = launch::granted(&["general"]);
+        let id = work_result_versions(&f.db(), &work)[0].0.clone();
+        let seen = || {
+            let view = f.overview(&narrow)["view"].clone();
+            let result = open_work_result(&f.workspace, &narrow, &id, "1").0;
+            (
+                view["revision"].clone(),
+                work_item(&f.workspace, &narrow, &work),
+                view["results"].clone(),
+                (result["status"].clone(), result["current"].clone()),
+            )
+        };
+        let mut before = seen();
+        before.1.as_object_mut().unwrap().remove("scopeRef");
+        let full = f.overview(&launch::owner())["view"]["revision"].clone();
+        let unchanged = |step: &str| {
+            let mut now = seen();
+            now.1.as_object_mut().unwrap().remove("scopeRef");
+            assert_eq!(now, before, "{step}");
+        };
+
+        revise_home(&f);
+        unchanged("after the hidden change");
+        assert_ne!(f.overview(&launch::owner())["view"]["revision"], full);
+        run_until_idle(&f.workspace, &launch::owner, &worker, &docs);
+        unchanged("after the full device worked on it");
+        assert_eq!(before.1["reason"], "input_hidden");
+    }
+}
+
+#[test]
+fn the_general_revision_ignores_changes_a_device_cannot_see() {
+    let f = launch::Launch::new(true);
+    let narrow = launch::granted(&["general"]);
+    let before = f.overview(&narrow)["view"]["revision"].clone();
+    let full = f.overview(&launch::owner())["view"]["revision"].clone();
+    revise_home(&f);
+    assert_eq!(f.overview(&narrow)["view"]["revision"], before);
+    assert_ne!(f.overview(&launch::owner())["view"]["revision"], full);
+}
+
+#[test]
+fn a_decision_without_members_stays_hidden() {
+    use sandy_core::work::impact::{InputKind, Purpose};
+    let f = launch::Launch::new(true);
+    let owner = launch::owner();
+    let scope = f.overview(&owner)["view"]["questions"][0]["scopeRef"].clone();
+    let exceptions: Vec<Value> = ["store", "app", "book"]
+        .iter()
+        .map(|work| json!({"kind":"detach","workRef":work,"value":launch::date(20)}))
+        .collect();
+    let answer = |command: &str, decision: &str, scope: &Value| json!({"protocol":{"major":1,"minor":0},"operation":"AnswerDecision","commandId":command,"authorityGeneration":"1","decisionId":decision,"expectedRevision":"1","scopeRef":scope,"choiceId":"feb-26","value":launch::date(26),"included":[],"exceptions":exceptions});
+    let reply = f.send(&owner, &answer("all-leave", "launch", &scope));
+    assert_eq!(reply["status"], "ok", "{reply}");
+
+    f.db()
+        .execute("UPDATE work SET state='pending' WHERE id='recover'", [])
+        .unwrap();
+    let narrow = launch::granted(&["general"]);
+    let job = |decision: &str| MenuJob {
+        source_id: "menu.csv".into(),
+        title: "Menu".into(),
+        language: "en".into(),
+        lane: Lane::Interactive,
+        uses: vec![sandy_host::workspace::Use {
+            kind: InputKind::Decision,
+            reference: decision.into(),
+            purpose: Purpose::Mention,
+        }],
+    };
+    let unknown = f
+        .workspace
+        .add_menu_job(&narrow, "recover", &job("nothing"));
+    let hidden = f.workspace.add_menu_job(&narrow, "recover", &job("launch"));
+    assert_eq!(unknown, Err(RefusalCode::Unavailable));
+    assert_eq!(hidden, unknown);
+    assert_eq!(
+        f.send(&narrow, &answer("probe-hidden", "launch", &scope)),
+        f.send(&narrow, &answer("probe-unknown", "nothing", &scope))
+    );
+}
+
+#[test]
+fn a_retry_sandy_starts_itself_keeps_the_follow_up() {
+    for edit_after_finish in [false, true] {
+        let d = Desk::new("Change banana bread to 48,000");
+        let queue = || {
+            let item = d.item();
+            let request = json!({"protocol":{"major":1,"minor":0},"operation":"SubmitMessage","commandId":"then","authorityGeneration":"1","channelId":"general","clientMessageId":"then","draft":{"draftId":"then","revision":"1"},"parts":[{"kind":"text","text":"Then make it blue","marks":[]}],"timing":{"kind":"queue_next","targetWorkId":d.work,"targetRevision":item["revision"]}});
+            let reply = serde_json::to_value(
+                d.workspace
+                    .submit(&Session::owner(), &serde_json::to_vec(&request).unwrap()),
+            )
+            .unwrap();
+            assert_eq!(reply["status"], "ok", "{reply}");
+        };
+        let worker = FakeWorker::new();
+        if edit_after_finish {
+            assert_eq!(d.run(&worker), Ok(Step::Finished(d.work.clone())));
+            queue();
+            edit_price(&d.docs, "bakery", "18000", "21000");
+        } else {
+            worker.push(|assignment| {
+                queue();
+                let WorkerReply::Proposal(mut wrong) = fake_worker::honest(assignment) else {
+                    unreachable!()
+                };
+                wrong.proposal.operation = "something else".into();
+                Some(WorkerReply::Proposal(wrong))
+            });
+            assert_eq!(d.run(&worker), Ok(Step::Unfinished(d.work.clone())));
+        }
+        assert_eq!(d.run(&worker), Ok(Step::Finished(d.work.clone())));
+        let view = serde_json::to_value(d.workspace.query(
+            &Session::owner(),
+            Query::GetOverview {
+                view_ref: "general".into(),
+            },
+        ))
+        .unwrap();
+        assert_eq!(view["view"]["queue"][0]["state"], "waiting");
+        assert!(d.workspace.claim_next_queued(&d.work).unwrap().is_some());
+    }
+}
+
+#[test]
+fn a_restored_file_forgets_the_failed_redo() {
+    for failures in [1, 2] {
+        let d = Desk::new("Change banana bread to 48,000");
+        let worker = FakeWorker::new();
+        assert_eq!(d.run(&worker), Ok(Step::Finished(d.work.clone())));
+        edit_price(&d.docs, "bakery", "18000", "21000");
+        for _ in 0..failures {
+            worker.push(|_| Some(WorkerReply::Failed));
+            assert_eq!(d.run(&worker), Ok(Step::Unfinished(d.work.clone())));
+        }
+        edit_price(&d.docs, "bakery", "21000", "18000");
+        assert_eq!(d.run(&worker), Ok(Step::Idle));
+        assert_eq!(d.item()["state"], "finished", "after {failures} failures");
+        edit_price(&d.docs, "bakery", "18000", "22000");
+        worker.push(|_| Some(WorkerReply::Failed));
+        assert_eq!(d.run(&worker), Ok(Step::Unfinished(d.work.clone())));
+        assert_eq!(
+            d.item()["state"],
+            "interrupted",
+            "after {failures} failures"
+        );
+    }
+}
+
+#[test]
+fn a_direction_needs_its_channel() {
+    use sandy_core::work::impact::Purpose;
+    let f = launch::Launch::new(true);
+    let (docs, work) = launch_menu(&f, Purpose::Basis);
+    let worker = FakeWorker::new();
+    let narrow = || launch::granted(&["general"]);
+    assert_eq!(
+        run_until_idle(&f.workspace, &narrow, &worker, &docs),
+        vec![]
+    );
+    assert_eq!(
+        work_item(&f.workspace, &launch::owner(), &work)["reason"],
+        "input_hidden"
+    );
+}
+
+#[test]
+fn a_dependency_hidden_during_the_run_publishes_nothing_current() {
+    use sandy_core::work::impact::Purpose;
+    let f = launch::Launch::new(true);
+    let (docs, work) = launch_menu(&f, Purpose::Basis);
+    let lost = std::cell::Cell::new(false);
+    let worker = FakeWorker::new();
+    worker.push(|_| {
+        lost.set(true);
+        None
+    });
+    let session = || {
+        if lost.get() {
+            launch::granted(&["general"])
+        } else {
+            launch::owner()
+        }
+    };
+    assert_eq!(
+        run_next(&f.workspace, &session, &worker, &docs),
+        Ok(Step::Unfinished(work.clone()))
+    );
+    assert_eq!(
+        work_item(&f.workspace, &launch::owner(), &work)["reason"],
+        "input_hidden"
+    );
+}
+
+#[test]
+fn a_restored_file_keeps_a_newer_request() {
+    let d = Desk::new("Change banana bread to 48,000");
+    let worker = FakeWorker::new();
+    assert_eq!(d.run(&worker), Ok(Step::Finished(d.work.clone())));
+    d.revise("Change banana bread to 42,000");
+    worker.push(|_| {
+        edit_price(&d.docs, "bakery", "18000", "21000");
+        None
+    });
+    assert_eq!(d.run(&worker), Ok(Step::Unfinished(d.work.clone())));
+    edit_price(&d.docs, "bakery", "21000", "18000");
+    assert_eq!(d.run(&worker), Ok(Step::Finished(d.work.clone())));
+    assert_eq!(d.amounts("3"), vec!["Rp42.000", "Rp30.000", "Rp18.000"]);
+}
+
+#[test]
+fn a_revision_holds_its_dependent_at_once() {
+    use sandy_core::work::impact::Purpose;
+    let f = launch::Launch::new(true);
+    let (docs, work) = launch_menu(&f, Purpose::Basis);
+    run_until_idle(&f.workspace, &launch::owner, &FakeWorker::new(), &docs);
+    revise_home(&f);
+    assert_eq!(
+        work_item(&f.workspace, &launch::owner(), &work)["state"],
+        "changed"
+    );
 }

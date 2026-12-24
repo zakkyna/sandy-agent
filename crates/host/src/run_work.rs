@@ -1,4 +1,4 @@
-use crate::store::attempts::{Acceptance, Leased};
+use crate::store::attempts::{Acceptance, Leased, Next};
 use crate::store::{Check, CheckOutcome};
 use crate::workspace::Workspace;
 use sandy_core::ports::{
@@ -137,27 +137,32 @@ pub fn run_next(
         return Err(RefusalCode::Unavailable);
     }
     release_orphans(workspace);
-    let sources = workspace.store.watched_sources(&session())?;
-    let bytes: BTreeMap<_, _> = sources
-        .into_iter()
-        .map(|s| {
-            let b = documents.read(&s);
-            (s, b)
-        })
-        .collect();
-    let observed = bytes
-        .iter()
-        .map(|(s, b)| (s.clone(), b.as_ref().map(|b| hash(b))))
-        .collect();
-    let Some(lease) = workspace.store.next_lease(
-        &session(),
-        &observed,
-        workspace.clock.now(),
-        &id(workspace, "att_")?,
-        &id(workspace, "chg_")?,
-    )?
-    else {
-        return Ok(Step::Idle);
+    let (bytes, lease) = loop {
+        let look = workspace.store.looks();
+        let sources = workspace.store.watched_sources(&session())?;
+        let bytes: BTreeMap<_, _> = sources
+            .into_iter()
+            .map(|s| {
+                let b = documents.read(&s);
+                (s, b)
+            })
+            .collect();
+        let observed = bytes
+            .iter()
+            .map(|(s, b)| (s.clone(), b.as_ref().map(|b| hash(b))))
+            .collect();
+        match workspace.store.next_lease(
+            &session(),
+            look,
+            &observed,
+            workspace.clock.now(),
+            &id(workspace, "att_")?,
+            &id(workspace, "chg_")?,
+        )? {
+            Next::Stale => {}
+            Next::Idle => return Ok(Step::Idle),
+            Next::Leased(lease) => break (bytes, *lease),
+        }
     };
     workspace.store.hook("after_lease");
     let attempt = (lease.attempt_id.clone(), lease.generation);
