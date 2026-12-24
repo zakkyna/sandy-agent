@@ -24,8 +24,8 @@ class _FailingStore extends DraftStore {
       !failing && super.save(scope, draft);
 
   @override
-  bool addToOutbox(Map<String, Object?> frozen) {
-    final added = super.addToOutbox(frozen);
+  bool saveOutbox(List<Map<String, Object?>> all) {
+    final added = super.saveOutbox(all);
     failing = failing || failAfterOutbox;
     return added;
   }
@@ -75,7 +75,7 @@ void main() {
     expect(identities(state.composer.content), ['attachment:a1@1']);
     expect(state.snapshot().replyTo, {'kind': 'reply', 'id': 'm7'});
     expect(find.textContaining('Friday menu'), findsOneWidget);
-    expect(find.text('Umum'), findsWidgets);
+    expect(find.text('Asisten AI Anda'), findsWidgets);
     expect(sent, isEmpty);
   });
 
@@ -149,7 +149,7 @@ void main() {
     await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
     await expectLater(tester, meetsGuideline(androidTapTargetGuideline));
     expect(find.text('Add files'), findsOneWidget, reason: 'a visible word');
-    expect(find.byTooltip('Language'), findsOneWidget);
+    expect(find.text('Language'), findsOneWidget, reason: 'a visible word');
     expect(find.bySemanticsLabel(RegExp('Your request')), findsWidgets);
     semantics.dispose();
   }, variant: TargetPlatformVariant.only(TargetPlatform.android));
@@ -173,10 +173,10 @@ void main() {
     final saved = File(state.widget.store.fileFor(state.scope).path)
         .readAsStringSync();
     expect(saved, isNot(contains(digestB)));
-    expect(
-      tester.widget<ButtonStyleButton>(find.byKey(const Key('send'))).enabled,
-      isFalse,
-    );
+    await tester.tap(find.byKey(const Key('send')));
+    await tester.pumpAndSettle();
+    expect(state.composer.text, content.text);
+    expect(state.outbox.requests, isEmpty);
   });
 
   testWidgets('an older draft format is preserved byte for byte', (
@@ -315,7 +315,7 @@ void main() {
       DraftStore(tempDir()),
       onSend: (frozen) async {
         sent.add(frozen);
-        return null;
+        return const OverviewReply('view', '1');
       },
     );
     Future<void> enter({LogicalKeyboardKey? with_}) async {
@@ -392,7 +392,10 @@ void main() {
     await tester.tap(find.byKey(const Key('send')));
     await tester.pumpAndSettle();
     expect((sent.single['parts']! as List).single['text'], 'latest');
-    expect(find.text('Saved here, not sent'), findsOneWidget);
+    expect(
+      find.text('Sent, but no answer. It may have arrived'),
+      findsOneWidget,
+    );
     final field = tester.widget<TextField>(find.byKey(const Key('composer')));
     expect(field.controller!.text, '');
   }, variant: TargetPlatformVariant.only(TargetPlatform.android));
@@ -406,7 +409,7 @@ void main() {
     await tester.pumpAndSettle();
     await restart(tester, dir);
     expect(find.text('Price list'), findsOneWidget);
-    expect(find.text('Saved here, not sent'), findsOneWidget);
+    expect(find.textContaining('Not sent yet'), findsOneWidget);
   });
 
   testWidgets('a failed save keeps the text and says so', (tester) async {
@@ -441,7 +444,7 @@ void main() {
 
     var state = await restart(tester, dir);
     expect(state.composer.text, isEmpty);
-    expect(find.text('Saved here, not sent'), findsOneWidget);
+    expect(find.textContaining('Not sent yet'), findsOneWidget);
     await tester.tap(find.byKey(const Key('send')), warnIfMissed: false);
     await tester.pumpAndSettle();
     expect(DraftStore(dir).outbox(), hasLength(1));
@@ -463,10 +466,12 @@ void main() {
       content: const Content('Price list, please'),
     );
     store
-      ..addToOutbox({
-        'draft': {'draftId': 'd1', 'revision': '9'},
-        'parts': <Object?>[],
-      })
+      ..saveOutbox([
+        {
+          'draft': {'draftId': 'd1', 'revision': '9'},
+          'parts': <Object?>[],
+        },
+      ])
       ..save(const DraftScope(), draft);
     final state = await pumpApp(tester, store);
     expect(state.composer.text, 'Price list, please');

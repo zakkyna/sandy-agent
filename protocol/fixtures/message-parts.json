@@ -1,0 +1,177 @@
+{
+  "parts": [
+    {
+      "kind": "text",
+      "text": "Friday menu\n",
+      "marks": [
+        "heading"
+      ]
+    },
+    {
+      "kind": "text",
+      "text": "Use ",
+      "marks": []
+    },
+    {
+      "kind": "text",
+      "text": "bold",
+      "marks": [
+        "bold"
+      ]
+    },
+    {
+      "kind": "text",
+      "text": " and ",
+      "marks": []
+    },
+    {
+      "kind": "text",
+      "text": "italic",
+      "marks": [
+        "italic"
+      ]
+    },
+    {
+      "kind": "text",
+      "text": " with ",
+      "marks": []
+    },
+    {
+      "kind": "text",
+      "text": "price",
+      "marks": [
+        "code"
+      ]
+    },
+    {
+      "kind": "text",
+      "text": " from ",
+      "marks": []
+    },
+    {
+      "kind": "text",
+      "text": "this page",
+      "marks": [
+        {
+          "kind": "link",
+          "url": "https://example.com/menu"
+        }
+      ]
+    },
+    {
+      "kind": "text",
+      "text": "\n",
+      "marks": []
+    },
+    {
+      "kind": "text",
+      "text": "Bread",
+      "marks": [
+        "bullet"
+      ]
+    },
+    {
+      "kind": "text",
+      "text": "\n",
+      "marks": []
+    },
+    {
+      "kind": "text",
+      "text": "Last week's note",
+      "marks": [
+        "quote"
+      ]
+    },
+    {
+      "kind": "text",
+      "text": "\n",
+      "marks": []
+    },
+    {
+      "kind": "text",
+      "text": "total = 3 * 12\n",
+      "marks": [
+        "code_block"
+      ]
+    },
+    {
+      "kind": "attachment",
+      "itemId": "a1",
+      "name": "prices.xlsx",
+      "version": "1",
+      "digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    {
+      "kind": "reference",
+      "target": "skill",
+      "id": "skill-1",
+      "version": "1"
+    },
+    {
+      "kind": "text",
+      "text": " ",
+      "marks": []
+    },
+    {
+      "kind": "reference",
+      "target": "result",
+      "id": "result-1",
+      "version": "1"
+    },
+    {
+      "kind": "text",
+      "text": " ",
+      "marks": []
+    },
+    {
+      "kind": "reference",
+      "target": "source",
+      "id": "source-1",
+      "version": "1"
+    },
+    {
+      "kind": "text",
+      "text": " ",
+      "marks": []
+    },
+    {
+      "kind": "reference",
+      "target": "project",
+      "id": "project-1",
+      "version": "1"
+    },
+    {
+      "kind": "text",
+      "text": " ",
+      "marks": []
+    },
+    {
+      "kind": "reference",
+      "target": "conversation",
+      "id": "conversation-1",
+      "version": "1"
+    },
+    {
+      "kind": "text",
+      "text": " ",
+      "marks": []
+    },
+    {
+      "kind": "reference",
+      "target": "app",
+      "id": "app-1",
+      "version": "1"
+    },
+    {
+      "kind": "text",
+      "text": " ",
+      "marks": []
+    },
+    {
+      "kind": "reference",
+      "target": "tool",
+      "id": "tool-1",
+      "version": "1"
+    }
+  ]
+}

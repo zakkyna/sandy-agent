@@ -2,27 +2,45 @@
 library;
 
 import 'dart:async';
+import 'dart:convert';
 import 'dart:math' as math;
 import 'dart:ui';
 
+import 'package:flutter/rendering.dart';
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'catalog.dart';
 import 'client.dart';
 import 'composer.dart';
 import 'draft.dart';
+import 'files.dart';
 import 'l10n/app_localizations.dart';
+import 'outbox.dart';
+import 'paste.dart';
+import 'picker.dart';
+import 'ports.dart';
+import 'saved.dart';
 import 'theme.dart';
 import 'welcome.dart';
 
-/// Hands over a frozen request. A null reply means no host took it.
-typedef SendHandler = Future<HostReply?> Function(Map<String, Object?> frozen);
+export 'outbox.dart' show SendHandler;
 
 /// Longest wait between a keystroke and its save.
 const saveDelay = Duration(milliseconds: 400);
 
-enum _Notice { preserved, updateNeeded, refused, attachUnavailable }
+enum _Notice { preserved, updateNeeded, refused }
+
+/// A step that puts a problem right: its key, its word and what it does.
+typedef _Fix = (String, String, VoidCallback);
+
+/// What keeps a draft from being sent.
+typedef _Problem = ({String words, List<_Fix> steps});
 
 const _wideAt = 900.0;
+
+/// Where the composer's text starts inside its box: the border and padding.
+const _textInset = 17.5;
 
 class GeneralScreen extends StatefulWidget {
   const GeneralScreen({
@@ -32,7 +50,9 @@ class GeneralScreen extends StatefulWidget {
     required this.onLanguage,
     this.host,
     this.onSend,
+    this.ports = const Ports(),
   });
+  final Ports ports;
   final DraftStore store;
   final Settings settings;
 
@@ -52,30 +72,124 @@ class GeneralScreenState extends State<GeneralScreen>
   final _scroll = ScrollController();
   final _composerKey = GlobalKey();
   final _menu = MenuController();
-  StreamSubscription<HostReply>? _updates;
+  final _plus = MenuController();
+  final _format = MenuController();
+  final _portal = OverlayPortalController();
+  final _transcript = TextEditingController();
+  final _subscriptions = <StreamSubscription<Object?>>[];
+
+  /// Nodes of the controls the keyboard is moved to, by name.
+  final _nodes = <String, FocusNode>{};
+  bool _fileMenuFromEditor = false;
+
+  /// The editor got the keyboard from a control that left, or another draft was
+  /// put under the cursor, so the next Enter is not a Send.
+  bool _holdEnter = false;
+
+  /// The last control that held the keyboard. A scope is not one.
+  FocusNode? _held;
   Timer? _timer;
+
+  final picker = Picker();
+  CatalogSnapshot? _catalog;
+
+  /// What the draft of this version would be to the host.
+  ({int version, int parts, int text, int line})? _measured;
+
+  /// The caret's place on screen, for the suggestion list.
+  Rect? _anchor;
+
+  /// A long paste that could be folded, valid for one draft version.
+  ({int start, int end, int version})? _offer;
+  ({Ref file, int index})? _removedFile;
+  final _selected = <String, String>{};
+  CaptureState? _capture;
+  bool _suggestionDismissed = false;
+
+  bool _expanded = false;
 
   late DraftScope scope;
   late ComposerDraft _draft;
-  List<Map<String, Object?>> _pending = [];
+
+  /// Requests that left the composer and wait here.
+  late final Outbox outbox;
   int _seenVersion = 0;
   bool _opening = false;
   TextSelection _seenSelection = const TextSelection.collapsed(offset: -1);
   bool _dirty = false;
   bool _saveFailed = false;
-  bool _sending = false;
   _Notice? _notice;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    final reply = widget.settings.replies['general'] as Map?;
-    _open(DraftScope(replyId: reply?['id'] as String?));
-    _pending = widget.store.outbox();
-    composer.addListener(_changed);
-    _scroll.addListener(_touch);
-    _updates = widget.host?.updates.listen(receive);
+    outbox = Outbox(
+      widget.store,
+      transfer: widget.ports.transfer,
+      onSend: widget.onSend,
+      onReply: receive,
+    )..addListener(_redraw);
+    final editing = widget.settings.editing['general'] as String?;
+    editing == null ? _open(_usualScope('general')) : _resumeEdit(editing);
+    composer
+      ..clipboard = widget.ports.clipboard
+      ..onPastedFiles = ingest
+      ..onPasted = _offerFold
+      ..addListener(_changed);
+    _scroll.addListener(_scrolled);
+    _focus.addListener(_focused);
+    FocusManager.instance.addListener(_focusMoved);
+    final ports = widget.ports;
+    _subscriptions.addAll([
+      ?widget.host?.updates.listen(receive),
+      ?ports.catalog?.watch().listen((snapshot) {
+        setState(() => _catalog = snapshot);
+        _syncPicker();
+        _rename();
+      }),
+      ?ports.files?.drops.listen(ingest),
+      ?ports.capture?.states.listen(_captured),
+    ]);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _rename();
+  }
+
+  /// Gives chosen items the names they are listed under now. A name the list
+  /// has in another language stays. It waits for the screen to know its
+  /// language.
+  void _rename() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final entries = <CatalogEntry>[];
+      for (final ref in composer.refs) {
+        final (:current, :listed) = standing(ref, _catalog);
+        if (!current ||
+            listed == null ||
+            listed.names.values.contains(ref.label)) {
+          continue;
+        }
+        entries.add(
+          CatalogEntry(
+            ref.kind,
+            ref.id,
+            ref.version,
+            listed.name(_language),
+            target: ref.target,
+          ),
+        );
+      }
+      composer.applyCatalog(entries);
+    });
+    WidgetsBinding.instance.scheduleFrame();
+  }
+
+  void _redraw() {
+    if (mounted) setState(() {});
   }
 
   void _open(DraftScope next) {
@@ -109,6 +223,48 @@ class GeneralScreenState extends State<GeneralScreen>
     binding.scheduleFrame();
   }
 
+  /// The draft of the channel itself, or of the reply being written in it.
+  DraftScope _usualScope(String channel) => DraftScope(
+    channel: channel,
+    replyId: (widget.settings.replies[channel] as Map?)?['id'] as String?,
+  );
+
+  /// A change that was open when the app closed. Nothing is copied or sent.
+  void _resumeEdit(String id) {
+    final editScope = DraftScope(editId: id);
+    final loaded = widget.store.load(editScope);
+    final draft = loaded.draft;
+    final request = outbox.requests.where((r) => r.id == id).firstOrNull;
+    if (draft != null && request != null && outbox.beginEdit(request.key)) {
+      return _open(editScope);
+    }
+    // A file that could not be read stays where it was put aside.
+    if (loaded.preserved != null) {
+      _notice = _Notice.preserved;
+    } else if (draft != null &&
+        request == null &&
+        !draft.content.isEmpty &&
+        !widget.store.alreadySent(draft) &&
+        // The words are nowhere else, so they go back to the list.
+        !outbox.add(
+          draft.freeze(
+            commandId: newId(),
+            authorityGeneration: '0',
+            clientMessageId: newId(),
+          ),
+          draft.content,
+          send: false,
+        )) {
+      // Both stay for the next start.
+      return _open(_usualScope(editScope.channel));
+    } else {
+      widget.store.delete(editScope);
+    }
+    widget.settings.editing.remove(editScope.channel);
+    widget.store.saveSettings(widget.settings);
+    _open(_usualScope(editScope.channel));
+  }
+
   /// Shows a stored or empty draft, which is not an edit.
   void _load(Content content, {int? base, int? extent}) {
     _opening = true;
@@ -116,6 +272,12 @@ class GeneralScreenState extends State<GeneralScreen>
     _opening = false;
     _seenVersion = composer.version;
     _seenSelection = composer.selection;
+    // What belonged to the previous draft goes with it.
+    _offer = null;
+    _removedFile = null;
+    _suggestionDismissed = false;
+    picker.close();
+    _rename();
   }
 
   ComposerDraft _newDraft() => ComposerDraft(
@@ -146,12 +308,41 @@ class GeneralScreenState extends State<GeneralScreen>
     _seenSelection = composer.selection;
     if (edited) {
       _seenVersion = composer.version;
+      _holdEnter = false;
       _draft.revision = '${int.parse(_draft.revision) + 1}';
-      setState(() {
-        if (_notice == _Notice.attachUnavailable) _notice = null;
-      });
+      if (_offer?.version != composer.version) _offer = null;
+      if (_item(_removedFile?.file.id) != null) _removedFile = null;
+      if (composer.text.isNotEmpty) _suggestionDismissed = true;
     }
+    // A selection alone decides whether Format shows.
+    setState(() {});
+    _syncPicker();
     _touch();
+  }
+
+  void _scrolled() {
+    if (picker.isOpen) _placePicker();
+    _touch();
+  }
+
+  /// A button that is used up or goes on news hands the keyboard back to the
+  /// editor, where an Enter meant for it would send.
+  void _focusMoved() {
+    final now = FocusManager.instance.primaryFocus;
+    if (now == null || now is FocusScopeNode || now == _held) return;
+    final from = _held;
+    _held = now;
+    if (now != _focus || from == null) return;
+    // Asked once the screen shows the change, when the button is gone.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (from.context?.mounted != true) _holdEnter = true;
+    });
+    WidgetsBinding.instance.scheduleFrame();
+  }
+
+  void _focused() {
+    if (!_focus.hasFocus) _holdEnter = false;
+    if (!_focus.hasFocus && picker.isOpen) _closePicker();
   }
 
   void _touch() {
@@ -162,6 +353,7 @@ class GeneralScreenState extends State<GeneralScreen>
 
   /// Writes the draft now if it changed.
   void flush() {
+    widget.store.retry();
     final saved = _save();
     if (saved != null && saved == _saveFailed && mounted) {
       setState(() => _saveFailed = !saved);
@@ -183,6 +375,7 @@ class GeneralScreenState extends State<GeneralScreen>
   /// Stays here when the current draft cannot be saved: the screen would hold
   /// its only copy.
   void setReplyTarget(String? id, [String excerpt = '']) {
+    if (outbox.editing != null) return;
     flush();
     if (_dirty) return;
     final replies = widget.settings.replies;
@@ -193,6 +386,50 @@ class GeneralScreenState extends State<GeneralScreen>
     }
     widget.store.saveSettings(widget.settings);
     setState(() => _open(DraftScope(replyId: id)));
+    _holdEnter = true;
+  }
+
+  /// The item may no longer be used. Its name leaves the screen and the disk.
+  void revoke(String id, String version) {
+    // What was selected to quote may name it.
+    _selected.clear();
+    composer.revoke(id, version);
+    if (!outbox.revoke(id, version)) setState(() => _saveFailed = true);
+    final removed = _removedFile?.file;
+    if (removed?.id == id && removed?.version == version) {
+      setState(() => _removedFile = null);
+    }
+  }
+
+  // Keyboard focus. A control that leaves the screen would hand it to an
+  // earlier one, often Send.
+
+  FocusNode _node(String name) => _nodes[name] ??= FocusNode(debugLabel: name);
+
+  /// Whether the person acted while writing, so focus stays where it is.
+  bool get _typing => _focus.hasPrimaryFocus || _fileMenuFromEditor;
+
+  void _fileMenu(bool open) =>
+      _fileMenuFromEditor = open && _focus.hasPrimaryFocus;
+
+  /// Moves focus to [name] once the change is on screen, else to [otherwise],
+  /// else to the editor.
+  void _moveFocus(String name, [String? otherwise]) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final node = [name, otherwise]
+          .map((n) => _nodes[n])
+          .where((n) => n?.context?.mounted ?? false)
+          .firstOrNull;
+      // A node that only stands around a control hands focus to it.
+      (node == null
+              ? _focus
+              : node.canRequestFocus
+              ? node
+              : node.traversalDescendants.firstOrNull ?? _focus)
+          .requestFocus();
+    });
+    WidgetsBinding.instance.scheduleFrame();
   }
 
   /// Takes a host update. It never touches what is being written.
@@ -208,45 +445,675 @@ class GeneralScreenState extends State<GeneralScreen>
     if (notice != null && mounted) setState(() => _notice = notice);
   }
 
-  bool get _canSend =>
-      !_sending &&
-      !composer.content.isEmpty &&
-      !composer.content.refs.any((ref) => ref.unavailable);
+  /// Nothing written and nothing attached.
+  bool get _blank =>
+      composer.content.isEmpty &&
+      composer.text.isEmpty &&
+      composer.files.isEmpty;
 
-  Future<void> send() async {
-    if (!_canSend) return;
+  bool get _canSend =>
+      !composer.content.isEmpty && !_unavailable && _stale == null && _fits;
+
+  @visibleForTesting
+  bool get canSend => _canSend;
+
+  bool get _unavailable =>
+      [...composer.refs, ...composer.files].any((ref) => ref.unavailable);
+
+  /// The first chosen item in the sentence that changed or is gone.
+  Ref? get _stale => composer.refs
+      .where((ref) => !standing(ref, _catalog).current)
+      .firstOrNull;
+
+  ({int version, int parts, int text, int line}) get _size {
+    final known = _measured;
+    if (known != null && known.version == composer.version) return known;
+    final (:parts, :text, :line) = composer.content.measure();
+    return _measured = (
+      version: composer.version,
+      parts: parts,
+      text: text,
+      line: line,
+    );
+  }
+
+  bool get _fits =>
+      _size.parts <= maxParts &&
+      _size.text <= maxTextBytes &&
+      _size.line <= maxPartsBytes;
+
+  /// Shows the biggest folded paste as text, in the full editor. Nothing is
+  /// removed.
+  void _shorten() {
+    final folded = composer.refs.where((r) => r.fold != null).toList()
+      ..sort((a, b) => (b.size ?? 0) - (a.size ?? 0));
+    if (folded.isNotEmpty) composer.unfold(folded.first.id);
+    setState(() => _expanded = true);
+    _focus.requestFocus();
+  }
+
+  /// The one thing that keeps this draft from being sent, with what to do.
+  _Problem? _problem() {
+    final t = AppLocalizations.of(context);
+    _Problem line(String words, [List<_Fix> steps = const []]) =>
+        (words: words, steps: steps);
+    if (_unavailable) return line(t.removeUnavailable);
+    if (!_fits) {
+      // Rounded up, so a little too long never reads as exactly the limit.
+      String over(int bytes) =>
+          formatSize(((bytes / 102.4).ceil() * 102.4).ceil(), _language);
+      final size = _size;
+      return line(
+        size.text > maxTextBytes
+            ? t.tooLong(over(size.text), formatSize(maxTextBytes, _language))
+            : size.parts > maxParts
+            ? t.tooManyParts(size.parts, maxParts)
+            : t.tooLong(over(size.line), formatSize(maxPartsBytes, _language)),
+        [('shorten', t.shorten, _shorten)],
+      );
+    }
+    final ref = _stale;
+    if (ref == null) return null;
+    void then(VoidCallback change) {
+      change();
+      _focus.requestFocus();
+    }
+
+    final listed = standing(ref, _catalog).listed;
+    final remove = (
+      'remove-item',
+      t.remove,
+      () => then(() => composer.removeReference(ref)),
+    );
+    if (listed == null) return line(t.itemGone(ref.label), [remove]);
+    return line(t.itemChanged(ref.label), [
+      (
+        'use-new',
+        t.useNew,
+        () => then(
+          () => composer.swapReference(
+            ref,
+            Ref.reference(
+              listed.target,
+              listed.id,
+              listed.version,
+              listed.name(_language),
+            ),
+          ),
+        ),
+      ),
+      remove,
+    ]);
+  }
+
+  Widget _problemLine(BuildContext context, _Problem problem) {
+    final c = SandyColors.of(context);
+    return Semantics(
+      liveRegion: true,
+      child: Wrap(
+        crossAxisAlignment: WrapCrossAlignment.center,
+        spacing: 8,
+        children: [
+          Text(
+            problem.words,
+            style: Theme.of(context).textTheme.bodySmall!
+                .copyWith(color: c.attention),
+          ),
+          for (final (key, label, run) in problem.steps)
+            TextButton(key: Key(key), onPressed: run, child: Text(label)),
+        ],
+      ),
+    );
+  }
+
+  /// The request leaves the composer at once. Its files follow it.
+  void send() {
+    if (!_canSend) return _stay();
+    _closePicker();
+    _focus.requestFocus();
     final frozen = snapshot().freeze(
       commandId: newId(),
       // No host has granted any authority yet.
       authorityGeneration: '0',
       clientMessageId: newId(),
     );
-    final sentVersion = composer.version;
-    final sentScope = scope.key;
+    // On disk first, so a stopped process cannot lose the words.
     _touch();
     flush();
-    setState(() => _sending = true);
-    final reply = await widget.onSend?.call(frozen);
-    if (!mounted) return;
-    setState(() => _sending = false);
-    if (reply case RefusedReply() || UpdateNeededReply()) {
-      receive(reply!);
-      return;
-    }
-    if (!widget.store.addToOutbox(frozen)) {
-      // The draft is the only copy left, so it stays.
+    final editId = scope.editId;
+    final kept = editId == null
+        ? outbox.add(frozen, composer.content)
+        : outbox.replace(editId, frozen, composer.content);
+    if (!kept) {
+      // The draft is the only copy, so it stays.
       setState(() => _saveFailed = true);
       return;
     }
+    if (editId != null) return _finishEdit();
     setState(() {
-      _pending = widget.store.outbox();
-      if (composer.version == sentVersion && scope.key == sentScope) {
-        _draft = _newDraft();
-        _load(const Content());
-        _touch();
-      }
+      _draft = _newDraft();
+      _load(const Content());
+      _touch();
     });
     flush();
+  }
+
+  /// Nothing leaves. The cursor goes to the box, with the keyboard on a phone,
+  /// and the line that says why is read again.
+  void _stay() {
+    final editable = _focus.context
+        ?.findAncestorStateOfType<EditableTextState>();
+    editable == null ? _focus.requestFocus() : editable.requestKeyboard();
+    final problem = _problem();
+    if (problem == null) return;
+    SemanticsService.sendAnnouncement(
+      View.of(context),
+      problem.words,
+      Directionality.of(context),
+    );
+  }
+
+  // Pickers.
+
+  String get _language => Localizations.localeOf(context).languageCode;
+
+  void _syncPicker() {
+    final typed = composer.typedTrigger;
+    composer.typedTrigger = null;
+    if (typed != null &&
+        composer.selection.isCollapsed &&
+        composer.selection.end == typed + 1 &&
+        opensPicker(composer.content, typed)) {
+      picker.open(typed, composer.text[typed]);
+    }
+    if (!picker.isOpen) {
+      if (_portal.isShowing) _closePicker();
+      return;
+    }
+    final query = picker.query(composer.text, composer.selection);
+    // Without an index or a file there is nothing to suggest.
+    if (query == null ||
+        (widget.ports.catalog == null && composer.files.isEmpty)) {
+      return _closePicker();
+    }
+    picker.show(
+      picker.results(
+        query,
+        _catalog ?? const CatalogSnapshot(),
+        composer.files,
+        _language,
+      ),
+    );
+    if (picker.items.isEmpty && query.contains(' ') && _catalog != null) {
+      return _closePicker();
+    }
+    setState(() {});
+    WidgetsBinding.instance.addPostFrameCallback((_) => _placePicker());
+    WidgetsBinding.instance.scheduleFrame();
+  }
+
+  void _closePicker() {
+    picker.close();
+    if (_portal.isShowing) _portal.hide();
+    _anchor = null;
+  }
+
+  static RenderEditable? _editableIn(RenderObject? from) {
+    if (from is RenderEditable) return from;
+    RenderEditable? found;
+    from?.visitChildren((child) => found ??= _editableIn(child));
+    return found;
+  }
+
+  void _placePicker() {
+    if (!mounted || !picker.isOpen) return;
+    final editable = _editableIn(
+      _composerKey.currentContext?.findRenderObject(),
+    );
+    if (editable == null || picker.start! > composer.text.length) return;
+    final caret = editable.getLocalRectForCaret(
+      TextPosition(offset: picker.start!),
+    );
+    final anchor = editable.localToGlobal(caret.topLeft) & caret.size;
+    if (!_portal.isShowing) _portal.show();
+    if (anchor != _anchor) setState(() => _anchor = anchor);
+  }
+
+  KeyEventResult _pickerKey(KeyEvent event) {
+    if (_holdEnter && event is KeyDownEvent) {
+      _holdEnter = false;
+      if (event.logicalKey == LogicalKeyboardKey.enter ||
+          event.logicalKey == LogicalKeyboardKey.numpadEnter) {
+        return KeyEventResult.handled;
+      }
+    }
+    // A menu opened from the toolbar leaves focus here, so Escape arrives here.
+    if (event.logicalKey == LogicalKeyboardKey.escape) {
+      for (final menu in [_plus, _format, _menu]) {
+        if (!menu.isOpen) continue;
+        if (event is KeyDownEvent) menu.close();
+        return KeyEventResult.handled;
+      }
+      if (_expanded && !picker.isOpen) {
+        if (event is KeyDownEvent) _toggleExpanded();
+        return KeyEventResult.handled;
+      }
+    }
+    if (!picker.isOpen || event is KeyUpEvent) return KeyEventResult.ignored;
+    final key = event.logicalKey;
+    if (key == LogicalKeyboardKey.arrowDown ||
+        key == LogicalKeyboardKey.arrowUp) {
+      setState(() => picker.move(key == LogicalKeyboardKey.arrowDown ? 1 : -1));
+    } else if (key == LogicalKeyboardKey.escape) {
+      setState(_closePicker);
+    } else if (key == LogicalKeyboardKey.tab) {
+      setState(_closePicker);
+      return KeyEventResult.ignored;
+    } else if ((key == LogicalKeyboardKey.enter ||
+            key == LogicalKeyboardKey.numpadEnter) &&
+        picker.highlighted != null) {
+      // Accepting never sends, and a held key does nothing more.
+      if (event is KeyDownEvent) _choose(picker.highlighted!);
+    } else {
+      return KeyEventResult.ignored;
+    }
+    return KeyEventResult.handled;
+  }
+
+  void _choose(CatalogItem item) {
+    final start = picker.start!;
+    final end = composer.selection.end;
+    if (item.command == 'skills' || item.children.isNotEmpty) {
+      picker.within = item.command == 'skills' ? 'skill' : item.id;
+      if (end > start + 1) {
+        composer.replaceRange(start + 1, end, const Content());
+      }
+      _syncPicker();
+      return;
+    }
+    setState(_closePicker);
+    _insert(item, start, end);
+    _focus.requestFocus();
+  }
+
+  /// The one way a choice enters the request, typed or touched.
+  void _insert(CatalogItem item, int start, int end) {
+    if (item.target == 'file') {
+      composer.placeFile(item.id, start, end);
+      return;
+    }
+    var label = item.name(_language);
+    for (final action in actions) {
+      if (action.children.any((c) => c.key == item.key)) {
+        label = '${action.name(_language)} $label';
+      }
+    }
+    composer.replaceRange(
+      start,
+      end,
+      Content(placeholder, const [], [
+        Ref.reference(item.target, item.id, item.version, label),
+      ]),
+    );
+  }
+
+  List<MenuAction> _menuCommands(VoidCallback close) {
+    final t = AppLocalizations.of(context);
+    final capture = widget.ports.capture;
+    MenuAction command(
+      String id,
+      IconData icon,
+      String label,
+      VoidCallback? run, [
+      String? detail,
+    ]) => MenuAction(
+      id,
+      icon,
+      label,
+      run == null
+          ? null
+          : () {
+              close();
+              run();
+            },
+      detail: detail,
+    );
+
+    final files = widget.ports.files;
+    return [
+      command(
+        'files',
+        Icons.attach_file,
+        t.chooseFiles,
+        files == null ? null : browse,
+        files == null ? t.attachUnavailable : null,
+      ),
+      if (capture != null) ...[
+        command(
+          'dictate',
+          Icons.mic_none,
+          t.dictate,
+          () => capture.start(CaptureKind.dictation),
+        ),
+        command(
+          'voice',
+          Icons.graphic_eq,
+          t.liveVoice,
+          () => capture.start(CaptureKind.voice),
+        ),
+        command(
+          'screen',
+          Icons.screenshot_monitor_outlined,
+          t.screenCapture,
+          () => capture.start(CaptureKind.screen),
+        ),
+      ],
+    ];
+  }
+
+  Widget _choiceMenu(VoidCallback close) => ChoiceMenu(
+    snapshot: _catalog ?? const CatalogSnapshot(),
+    files: composer.files,
+    language: _language,
+    commands: _menuCommands(close),
+    onChoose: (item) {
+      close();
+      final at = composer.selection.isValid
+          ? composer.selection
+          : TextSelection.collapsed(offset: composer.text.length);
+      _insert(item, at.start, at.end);
+      _focus.requestFocus();
+    },
+  );
+
+  Future<void> _openSheet() async {
+    final c = SandyColors.of(context);
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      constraints: BoxConstraints(
+        maxHeight: MediaQuery.sizeOf(context).height * .8,
+      ),
+      backgroundColor: c.raised,
+      showDragHandle: true,
+      sheetAnimationStyle: MediaQuery.disableAnimationsOf(context)
+          ? AnimationStyle.noAnimation
+          : null,
+      builder: (sheet) => Padding(
+        padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(sheet).bottom),
+        child: _choiceMenu(() => Navigator.of(sheet).pop()),
+      ),
+    );
+    // The caret was never moved, so typing continues where it was.
+    if (mounted) _focus.requestFocus();
+  }
+
+  // Files.
+
+  Ref _ref(IncomingFile file) => Ref(
+    kind: 'attachment',
+    id: newId(),
+    version: '1',
+    label: file.name,
+    size: file.size,
+    handle: file.handle,
+  );
+
+  /// The one way files arrive, from a picker, a drop, a paste or a capture.
+  void ingest(List<IncomingFile> files) {
+    final seen = <String>{};
+    composer.addFiles([
+      for (final file in files)
+        if (seen.add(file.handle)) _ref(file),
+    ]);
+  }
+
+  Future<void> browse() async {
+    final files = await widget.ports.files?.browse();
+    if (files != null && mounted) ingest(files);
+    if (mounted) _focus.requestFocus();
+  }
+
+  /// The attached file [id], beside the text or in it.
+  Ref? _item(String? id) => [
+    ...composer.files,
+    ...composer.refs,
+  ].where((ref) => ref.id == id).firstOrNull;
+
+  void _removeFile(String id) {
+    final file = _item(id);
+    if (file == null) return;
+    final typing = _typing;
+    final index = composer.files.indexWhere((f) => f.id == id);
+    composer.removeFile(id);
+    setState(() => _removedFile = (file: file, index: index));
+    if (typing) return;
+    // The row that takes its place, else the one before it.
+    final left = composer.files;
+    if (index < 0 || left.isEmpty) return _moveFocus('composer');
+    _moveFocus('file ${left[math.min(index, left.length - 1)].id}');
+  }
+
+  void _restoreFile() {
+    final removed = _removedFile;
+    if (removed == null) return;
+    final typing = _typing;
+    composer.addFiles([removed.file]);
+    // One that stood in the sentence comes back beside it.
+    if (removed.index >= 0) composer.moveFile(removed.file.id, removed.index);
+    if (!typing) _moveFocus('file ${removed.file.id}');
+  }
+
+  Future<void> _replaceFile(String id) async {
+    final typing = _typing;
+    final picked = await widget.ports.files?.browse();
+    if (picked == null || picked.isEmpty || !mounted) return;
+    // The request it belonged to may have been sent meanwhile.
+    if (_item(id) == null) return ingest(picked);
+    final next = _ref(picked.first);
+    composer.replaceFile(id, next);
+    if (!typing) _moveFocus('file ${next.id}');
+  }
+
+  Future<void> _replaceSavedFile(SavedRequest request, String id) async {
+    final typing = _typing;
+    final picked = await widget.ports.files?.browse();
+    if (picked == null || picked.isEmpty || !mounted) return;
+    final next = _ref(picked.first);
+    if (!outbox.replaceFile(request.key, id, next)) return ingest(picked);
+    if (!typing) _moveFocus('saved ${next.id}');
+  }
+
+  void _moveFile(String id, int to) {
+    composer.moveFile(id, to);
+    // Focus follows the row it was on.
+    _moveFocus('file $id');
+  }
+
+  // Paste, capture, suggestion.
+
+  void _offerFold(int start, int end) {
+    final pasted = composer.text.substring(start, end);
+    if (!isLongPaste(pasted) || pasted.contains(placeholder)) return;
+    setState(
+      () => _offer = (start: start, end: end, version: composer.version),
+    );
+  }
+
+  void _captured(CaptureState state) {
+    if (state.files.isNotEmpty) ingest(state.files);
+    _transcript.text = state.transcript;
+    setState(() {
+      _capture =
+          state.phase == CapturePhase.idle ||
+              (state.phase == CapturePhase.finished && state.transcript.isEmpty)
+          ? null
+          : state;
+    });
+  }
+
+  String? get _suggestion =>
+      widget.settings.suggestions &&
+          !_suggestionDismissed &&
+          composer.text.isEmpty &&
+          composer.files.isEmpty
+      ? widget.ports.suggester?.suggest(_language)
+      : null;
+
+  void _takeSuggestion() {
+    final suggestion = _suggestion;
+    if (suggestion == null) return;
+    composer.insertText(suggestion);
+    _focus.requestFocus();
+  }
+
+  // Formatting.
+
+  Future<void> _editLink() async {
+    final at = composer.selection.isValid
+        ? composer.selection
+        : TextSelection.collapsed(offset: composer.text.length);
+    final url = await showDialog<String>(
+      context: context,
+      builder: (context) => const _LinkDialog(),
+    );
+    if (!mounted) return;
+    if (url != null) {
+      // The text may have changed while the dialog was open.
+      final length = composer.text.length;
+      composer.setLink(at.start.clamp(0, length), at.end.clamp(0, length), url);
+    }
+    _focus.requestFocus();
+  }
+
+  void _toggleExpanded() {
+    setState(() => _expanded = !_expanded);
+    _focus.requestFocus();
+  }
+
+  // Requests saved here.
+
+  /// Runs a change to a saved request and says when it could not be written.
+  /// A request that is being handed over is left alone.
+  void _change(SavedRequest request, bool Function() change) {
+    if (!request.sending && !change()) setState(() => _saveFailed = true);
+  }
+
+  void _removeRequest(SavedRequest request) {
+    // A draft that was just sent must not come back once its request is gone.
+    flush();
+    if (_dirty) return setState(() => _saveFailed = true);
+    final typing = _typing;
+    _change(request, () => outbox.remove(request.key));
+    if (!typing && !outbox.requests.contains(request)) {
+      _moveFocus('undo-request');
+    }
+  }
+
+  void _restoreRequest() {
+    final typing = _typing;
+    final key = outbox.removed?.request.key;
+    if (!outbox.undoRemove()) return setState(() => _saveFailed = true);
+    // Edit is in the menu when Continue took its place.
+    if (!typing) _moveFocus('edit $key', 'more $key');
+  }
+
+  void _removeSavedFile(SavedRequest request, String id) {
+    final typing = _typing;
+    final index = request.files.indexWhere((f) => f.id == id);
+    _change(request, () => outbox.removeFile(request.key, id));
+    if (typing) return;
+    if (!outbox.requests.contains(request)) return _moveFocus('undo-request');
+    final left = request.files;
+    if (left.any((f) => f.id == id)) return;
+    _moveFocus(
+      left.isEmpty
+          ? 'edit ${request.key}'
+          : 'saved ${left[math.min(math.max(index, 0), left.length - 1)].id}',
+    );
+  }
+
+  /// Opens a saved request in a draft of its own. The open draft stays in its
+  /// file until the change is sent or cancelled.
+  void _editRequest(SavedRequest request) {
+    final content = request.content;
+    final id = request.id;
+    if (outbox.editing != null ||
+        request.sending ||
+        content == null ||
+        id == null) {
+      return;
+    }
+    flush();
+    if (_dirty) return setState(() => _saveFailed = true);
+    final editScope = DraftScope(channel: request.channel, editId: id);
+    final draft = ComposerDraft(
+      draftId: newId(),
+      device: widget.settings.deviceId,
+      workspace: editScope.workspace,
+      channelId: request.channel,
+      replyTo: request.replyTo == null
+          ? null
+          : {'kind': 'reply', 'id': request.replyTo},
+      content: content,
+      outputLanguage: request.json['outputLanguage'] as String?,
+      selectionBase: content.text.length,
+      selectionExtent: content.text.length,
+    );
+    if (!widget.store.save(editScope, draft)) {
+      return setState(() => _saveFailed = true);
+    }
+    widget.settings.editing[request.channel] = id;
+    if (!widget.store.saveSettings(widget.settings)) {
+      widget.settings.editing.remove(request.channel);
+      widget.store.delete(editScope);
+      return setState(() => _saveFailed = true);
+    }
+    outbox.beginEdit(request.key);
+    setState(() => _open(editScope));
+    _focus.requestFocus();
+  }
+
+  /// Ends a change, sent or cancelled, and brings the other draft back.
+  void _finishEdit() {
+    // Nothing may write the file of the change again.
+    _timer?.cancel();
+    _timer = null;
+    _dirty = false;
+    final channel = scope.channel;
+    widget.store.delete(scope);
+    widget.settings.editing.remove(channel);
+    widget.store.saveSettings(widget.settings);
+    outbox.endEdit();
+    setState(() => _open(_usualScope(channel)));
+    _holdEnter = true;
+    _focus.requestFocus();
+  }
+
+  void _quote(SavedRequest request) {
+    final selected = _selected[request.key] ?? '';
+    final unavailable = AppLocalizations.of(context).unavailableItem;
+    final quoted =
+        (selected.isNotEmpty
+                ? selected
+                : requestContent(request)
+                      .spelled((ref) => ref.plain(unavailable))
+                      .text)
+            .trim();
+    if (quoted.isEmpty) return;
+    final gap = composer.text.isEmpty || composer.text.endsWith('\n')
+        ? ''
+        : '\n';
+    final at = composer.text.length;
+    composer.replaceRange(
+      at,
+      at,
+      Content('$gap$quoted\n', [
+        Mark('quote', gap.length, gap.length + quoted.length),
+      ]),
+    );
+    _focus.requestFocus();
   }
 
   @override
@@ -270,8 +1137,16 @@ class GeneralScreenState extends State<GeneralScreen>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    FocusManager.instance.removeListener(_focusMoved);
     _timer?.cancel();
-    _updates?.cancel();
+    for (final subscription in _subscriptions) {
+      subscription.cancel();
+    }
+    for (final node in _nodes.values) {
+      node.dispose();
+    }
+    _transcript.dispose();
+    outbox.dispose();
     composer.dispose();
     _focus.dispose();
     _scroll.dispose();
@@ -285,18 +1160,34 @@ class GeneralScreenState extends State<GeneralScreen>
     final theme = Theme.of(context);
     composer
       ..unavailableLabel = t.unavailableItem
-      ..refBuilder = (ref, selected) => RefChip(
-        ref,
-        label: ref.unavailable ? t.unavailableItem : ref.label,
-        selected: selected,
-      );
+      ..refBuilder = (ref, selected) {
+        final (:current, :listed) = standing(ref, _catalog);
+        return RefChip(
+          ref,
+          attention: !current,
+          label: ref.unavailable
+              ? t.unavailableItem
+              : current
+              ? ref.label
+              : listed == null
+              ? t.labelGone(ref.label)
+              : t.labelChanged(ref.label),
+          icon: ref.kind == 'paste'
+              ? Icons.notes
+              : ref.kind == 'reference'
+              ? targetIcon(ref.target)
+              : Icons.description_outlined,
+          selected: selected,
+        );
+      };
 
     return Scaffold(
       body: SafeArea(
         child: LayoutBuilder(
           builder: (context, constraints) {
             final wide = constraints.maxWidth >= _wideAt;
-            final main = _pending.isEmpty
+            final main =
+                outbox.requests.isEmpty && outbox.removed == null && !_expanded
                 ? LayoutBuilder(builder: _welcome)
                 : Padding(
                     padding: EdgeInsets.fromLTRB(
@@ -313,15 +1204,7 @@ class GeneralScreenState extends State<GeneralScreen>
                       ),
                     ),
                   );
-            if (wide) {
-              return Row(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  _rail(context),
-                  Expanded(child: main),
-                ],
-              );
-            }
+            // One chat needs no list of places beside it.
             return Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
@@ -329,32 +1212,36 @@ class GeneralScreenState extends State<GeneralScreen>
                 MediaQuery.withClampedTextScaling(
                   maxScaleFactor: 1.4,
                   child: Container(
-                    padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+                    padding: const EdgeInsets.fromLTRB(16, 8, 8, 8),
                     decoration: BoxDecoration(
+                      color: c.surface,
                       border: Border(bottom: BorderSide(color: c.line)),
                     ),
                     child: Row(
                       children: [
                         Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Semantics(
-                                header: true,
-                                child: Text(
-                                  t.general,
-                                  style: theme.textTheme.titleMedium,
-                                ),
-                              ),
-                              // Gives its room to the editor under a keyboard.
-                              if (constraints.maxHeight > 500)
-                                Text(
-                                  t.hostNotConnected,
-                                  style: theme.textTheme.bodySmall!.copyWith(
-                                    color: c.muted,
+                          // A saved request says itself that it waits.
+                          child: MergeSemantics(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Semantics(
+                                  header: true,
+                                  child: Text(
+                                    t.appName,
+                                    style: theme.textTheme.titleLarge!.copyWith(
+                                      height: 1.2,
+                                    ),
                                   ),
                                 ),
-                            ],
+                                Text(
+                                  t.tagline,
+                                  style: theme.textTheme.bodySmall!.copyWith(
+                                    color: c.ink2,
+                                  ),
+                                ),
+                              ],
+                            ),
                           ),
                         ),
                         _languageMenu(context),
@@ -371,78 +1258,54 @@ class GeneralScreenState extends State<GeneralScreen>
     );
   }
 
-  Widget _rail(BuildContext context) {
-    final t = AppLocalizations.of(context);
-    final c = SandyColors.of(context);
-    final text = Theme.of(context).textTheme;
-    return Container(
-      width: 240,
-      decoration: BoxDecoration(
-        color: c.surface,
-        border: BorderDirectional(end: BorderSide(color: c.line)),
-      ),
-      padding: const EdgeInsets.all(12),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(12, 8, 12, 16),
-            child: Text(t.appName, style: text.titleMedium),
-          ),
-          Semantics(
-            selected: true,
-            header: true,
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-              decoration: BoxDecoration(
-                color: c.docket,
-                borderRadius: BorderRadius.circular(10),
-              ),
-              child: Row(
-                children: [
-                  Icon(Icons.chat_bubble_outline, size: 20, color: c.ink2),
-                  const SizedBox(width: 10),
-                  Expanded(child: Text(t.general, style: text.labelLarge)),
-                ],
-              ),
-            ),
-          ),
-          const Spacer(),
-          Align(
-            alignment: AlignmentDirectional.centerStart,
-            child: _languageMenu(context, labelled: true),
-          ),
-          Padding(
-            padding: const EdgeInsets.all(12),
-            child: Text(
-              t.hostNotConnected,
-              style: text.bodySmall!.copyWith(color: c.muted),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
   Widget _conversation(BuildContext context, BoxConstraints constraints) {
     final notice = _noticeView(context);
 
     final scale = MediaQuery.textScalerOf(context);
     final composerBox = _composerBox(context, constraints);
+    final extras = _extras(context);
+    Widget scrolling(List<Widget> slivers, {bool shrink = false}) =>
+        CustomScrollView(
+          key: const Key('extras'),
+          shrinkWrap: shrink,
+          slivers: slivers,
+        );
+    Widget box(Widget child) => SliverToBoxAdapter(child: child);
 
+    if (_expanded) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          ?notice,
+          const SizedBox(height: 12),
+          if (extras.isNotEmpty)
+            ConstrainedBox(
+              constraints: BoxConstraints(
+                maxHeight: constraints.maxHeight * .3,
+              ),
+              child: scrolling(extras, shrink: true),
+            ),
+          Expanded(child: composerBox),
+        ],
+      );
+    }
+
+    final history = [
+      ?notice,
+      if (outbox.removed != null) _removedLine(context),
+    ];
     if (constraints.maxHeight < scale.scale(320)) {
       // Too short to dock: everything scrolls, starting at the editor.
-      return SingleChildScrollView(
+      return CustomScrollView(
         reverse: true,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            ?notice,
-            for (final request in _pending) _pendingView(context, request),
-            const SizedBox(height: 12),
-            composerBox,
-          ],
-        ),
+        slivers: [
+          box(composerBox),
+          const SliverToBoxAdapter(child: SizedBox(height: 12)),
+          ...extras.reversed,
+          for (var i = outbox.requests.length - 1; i >= 0; i--)
+            box(_savedView(i)),
+          for (final line in history) box(line),
+        ],
       );
     }
 
@@ -455,14 +1318,317 @@ class GeneralScreenState extends State<GeneralScreen>
             reverse: true,
             padding: const EdgeInsets.symmetric(vertical: 12),
             children: [
-              ?notice,
-              for (final request in _pending.reversed)
-                _pendingView(context, request),
+              ...history,
+              for (var i = outbox.requests.length - 1; i >= 0; i--)
+                _savedView(i),
             ],
           ),
         ),
+        if (extras.isNotEmpty || _suggestion != null)
+          ConstrainedBox(
+            constraints: BoxConstraints(maxHeight: constraints.maxHeight * .4),
+            child: scrolling([
+              ...extras,
+              if (_suggestion case final suggestion?)
+                box(_suggestionView(context, suggestion)),
+            ], shrink: true),
+          ),
         composerBox,
       ],
+    );
+  }
+
+  /// What stands beside the editor: a long paste, capture and the attached
+  /// files. Each is a sliver.
+  List<Widget> _extras(BuildContext context) {
+    final t = AppLocalizations.of(context);
+    final c = SandyColors.of(context);
+    final text = Theme.of(context).textTheme;
+    final files = composer.files;
+    final transfer = widget.ports.transfer;
+    final computer = transfer?.computer ?? '';
+    final muted = text.bodySmall!.copyWith(color: c.muted);
+
+    Widget line(Widget label, List<Widget> actions, {Key? key}) => Padding(
+      key: key,
+      padding: const EdgeInsetsDirectional.fromSTEB(_textInset, 4, 4, 4),
+      child: Wrap(
+        alignment: WrapAlignment.spaceBetween,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        spacing: 8,
+        children: [
+          label,
+          Wrap(children: actions),
+        ],
+      ),
+    );
+    Widget action(String key, String label, VoidCallback run) =>
+        TextButton(key: Key(key), onPressed: run, child: Text(label));
+
+    final offer = _offer;
+    final removed = _removedFile;
+    final folded = [
+      for (final ref in composer.refs)
+        if (ref.fold != null) ref,
+    ];
+    final widgets = <Widget>[
+      if (offer != null)
+        line(
+          Text(
+            t.longPaste(
+              formatSize(
+                utf8
+                    .encode(composer.text.substring(offer.start, offer.end))
+                    .length,
+                _language,
+              ),
+              _firstLine(composer.text.substring(offer.start, offer.end)),
+            ),
+            style: text.bodyMedium,
+          ),
+          [
+            action('fold', t.attachAsText, () {
+              composer.fold(offer.start, offer.end);
+              _focus.requestFocus();
+            }),
+            action('keep-text', t.keepAsText, () {
+              setState(() => _offer = null);
+              _focus.requestFocus();
+            }),
+          ],
+          key: const Key('long-paste'),
+        ),
+      for (final ref in folded)
+        line(
+          Text(
+            '${ref.label}, ${formatSize(ref.size ?? 0, _language)}',
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: text.bodyMedium,
+          ),
+          [
+            action('unfold-${ref.id}', t.showAsText, () {
+              composer.unfold(ref.id);
+              _focus.requestFocus();
+            }),
+          ],
+        ),
+      if (_capture != null) _captureView(context),
+      if (files.isNotEmpty)
+        Padding(
+          padding: const EdgeInsetsDirectional.fromSTEB(_textInset, 8, 4, 4),
+          child: Text(
+            [
+              t.fileCount(files.length),
+              if (transfer != null) t.filesGoTo(computer),
+            ].join('. '),
+            style: muted,
+          ),
+        ),
+    ];
+
+    return [
+      for (final widget in widgets) SliverToBoxAdapter(child: widget),
+      if (files.isNotEmpty)
+        SliverReorderableList(
+          itemCount: files.length,
+          onReorderItem: (from, to) => _moveFile(files[from].id, to),
+          itemBuilder: (context, i) {
+            final file = files[i];
+            return FileRow(
+              key: ValueKey(file.id),
+              file: file,
+              index: i,
+              count: files.length,
+              computer: computer,
+              focusNode: _node('file ${file.id}'),
+              onMenu: _fileMenu,
+              onMove: (to) => _moveFile(file.id, to),
+              onRemove: () => _removeFile(file.id),
+              onReplace: widget.ports.files == null
+                  ? null
+                  : () => _replaceFile(file.id),
+            );
+          },
+        ),
+      if (removed != null)
+        SliverToBoxAdapter(
+          child: line(Text(t.removedFile(removed.file.label), style: muted), [
+            action('undo-remove', t.undo, _restoreFile),
+          ]),
+        ),
+    ];
+  }
+
+  static String _firstLine(String text) => text
+      .split('\n')
+      .map((l) => l.replaceAll(placeholder, '').trim())
+      .firstWhere((l) => l.isNotEmpty, orElse: () => '')
+      .characters
+      .take(60)
+      .toString();
+
+  Widget _captureView(BuildContext context) {
+    final t = AppLocalizations.of(context);
+    final c = SandyColors.of(context);
+    final text = Theme.of(context).textTheme;
+    final state = _capture!;
+    final capture = widget.ports.capture!;
+    final kind = switch (state.kind) {
+      CaptureKind.dictation => t.dictate,
+      CaptureKind.voice => t.liveVoice,
+      CaptureKind.screen => t.screenCapture,
+    };
+    Widget action(String key, String label, VoidCallback run) =>
+        TextButton(key: Key(key), onPressed: run, child: Text(label));
+    void dismiss() {
+      setState(() => _capture = null);
+      _focus.requestFocus();
+    }
+
+    final (String status, List<Widget> actions) = switch (state.phase) {
+      CapturePhase.recording => (
+        '$kind: ${t.recording}',
+        [
+          action('capture-pause', t.pause, capture.pause),
+          action('capture-finish', t.finish, capture.finish),
+          action('capture-cancel', t.cancel, capture.cancel),
+        ],
+      ),
+      CapturePhase.paused => (
+        '$kind: ${t.paused}',
+        [
+          action('capture-resume', t.resume, capture.resume),
+          action('capture-finish', t.finish, capture.finish),
+          action('capture-cancel', t.cancel, capture.cancel),
+        ],
+      ),
+      CapturePhase.cancelled => (
+        t.captureCancelled,
+        [action('capture-dismiss', t.dismiss, dismiss)],
+      ),
+      CapturePhase.denied => (
+        state.kind == CaptureKind.screen ? t.screenDenied : t.microphoneDenied,
+        [action('capture-dismiss', t.dismiss, dismiss)],
+      ),
+      CapturePhase.finished => (
+        t.transcript,
+        [
+          action('capture-insert', t.insert, () {
+            composer.insertText(_transcript.text);
+            dismiss();
+          }),
+          action('capture-discard', t.discard, dismiss),
+        ],
+      ),
+      CapturePhase.idle => ('', const <Widget>[]),
+    };
+
+    return Padding(
+      key: const Key('capture'),
+      padding: const EdgeInsetsDirectional.fromSTEB(_textInset, 8, 4, 4),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Semantics(
+            liveRegion: true,
+            child: Text(
+              status,
+              style: text.bodyMedium!.copyWith(color: c.ink2),
+            ),
+          ),
+          if (state.phase == CapturePhase.finished)
+            TextField(
+              key: const Key('transcript'),
+              controller: _transcript,
+              maxLines: null,
+              style: text.bodyLarge,
+            ),
+          Wrap(spacing: 4, children: actions),
+        ],
+      ),
+    );
+  }
+
+  Widget _suggestionView(BuildContext context, String suggestion) {
+    final t = AppLocalizations.of(context);
+    final c = SandyColors.of(context);
+    final text = Theme.of(context).textTheme;
+    final platform = Theme.of(context).platform;
+    return Padding(
+      key: const Key('suggestion'),
+      padding: const EdgeInsetsDirectional.fromSTEB(0, 4, 0, 4),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Padding(
+            padding: const EdgeInsetsDirectional.only(start: _textInset),
+            child: Text(
+              [
+                t.suggestion,
+                if (isDesktop(platform))
+                  t.suggestionKey(
+                    platform == TargetPlatform.macOS ? 'Cmd+J' : 'Ctrl+J',
+                  ),
+              ].join('. '),
+              style: text.bodySmall!.copyWith(color: c.muted),
+            ),
+          ),
+          TextButton(
+            key: const Key('take-suggestion'),
+            onPressed: _takeSuggestion,
+            style: TextButton.styleFrom(
+              foregroundColor: c.ink2,
+              alignment: AlignmentDirectional.centerStart,
+              padding: const EdgeInsetsDirectional.fromSTEB(
+                _textInset,
+                8,
+                8,
+                8,
+              ),
+              visualDensity: VisualDensity.standard,
+            ),
+            child: Text(suggestion),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _suggestionList(BuildContext context) {
+    final anchor = _anchor;
+    final overlay = Overlay.of(context).context.findRenderObject();
+    if (anchor == null || overlay is! RenderBox || !picker.isOpen) {
+      return const SizedBox.shrink();
+    }
+    final media = MediaQuery.of(context);
+    final caret = overlay.globalToLocal(anchor.topLeft) & anchor.size;
+    final bottom = overlay.size.height - media.viewInsets.bottom;
+    final below = bottom - caret.bottom - 12;
+    final above = caret.top - media.padding.top - 12;
+    final down = below >= 240 || below >= above;
+    final width = math.min(340.0, overlay.size.width - 16);
+    return Positioned(
+      left: math.max(
+        8,
+        math.min(caret.left - 16, overlay.size.width - width - 8),
+      ),
+      top: down ? caret.bottom + 4 : null,
+      bottom: down ? null : overlay.size.height - caret.top + 4,
+      width: width,
+      child: TextFieldTapRegion(
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+            maxHeight: math.max(96, math.min(320, down ? below : above)),
+          ),
+          child: SuggestionPanel(
+            picker: picker,
+            loading: _catalog == null && widget.ports.catalog != null,
+            language: _language,
+            onChoose: _choose,
+          ),
+        ),
+      ),
     );
   }
 
@@ -478,7 +1644,14 @@ class GeneralScreenState extends State<GeneralScreen>
         : 16.0;
     final width = math.min(720.0, constraints.maxWidth - inset * 2);
     final notice = _noticeView(context);
-    const overlap = 40.0;
+    final beside = [
+      ..._extras(context),
+      if (_suggestion case final suggestion?)
+        SliverToBoxAdapter(child: _suggestionView(context, suggestion)),
+    ];
+    // A keyboard and large text leave no room for a heading and Send together.
+    final cramped =
+        constraints.maxHeight < MediaQuery.textScalerOf(context).scale(260);
     return CustomScrollView(
       slivers: [
         SliverToBoxAdapter(
@@ -488,44 +1661,62 @@ class GeneralScreenState extends State<GeneralScreen>
               width: width + inset * 2,
               padding: EdgeInsets.fromLTRB(
                 inset,
-                (constraints.maxHeight * .11).clamp(16, 96),
+                cramped ? 8 : (constraints.maxHeight * .11).clamp(16, 96),
                 inset,
                 0,
               ),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  // Already large, so it need not double as well.
-                  MediaQuery.withClampedTextScaling(
-                    maxScaleFactor: 1.4,
-                    child: Semantics(
-                      header: true,
-                      child: Text(
-                        t.emptyPrompt,
-                        style: wide ? text.displaySmall : text.headlineMedium,
+                  if (!cramped) ...[
+                    // Already large, so it need not double as well.
+                    MediaQuery.withClampedTextScaling(
+                      maxScaleFactor: 1.4,
+                      child: Semantics(
+                        header: true,
+                        child: Text(
+                          t.emptyPrompt,
+                          style: wide ? text.displaySmall : text.headlineMedium,
+                        ),
                       ),
                     ),
-                  ),
-                  const SizedBox(height: 8),
-                  Text(
-                    t.emptyHelp,
-                    style: (wide ? text.titleMedium! : text.bodyLarge!)
-                        .copyWith(color: c.ink2, fontWeight: FontWeight.w400),
-                  ),
+                    const SizedBox(height: 8),
+                    Text(
+                      t.emptyHelp,
+                      style: (wide ? text.titleMedium! : text.bodyLarge!)
+                          .copyWith(color: c.ink2, fontWeight: FontWeight.w400),
+                    ),
+                  ],
                   ?notice,
-                  SizedBox(height: wide ? 28 : 20),
-                  _composerBox(context, constraints),
+                  if (!cramped) SizedBox(height: wide ? 28 : 20),
+                  _composerBox(
+                    context,
+                    constraints,
+                    margin: 24,
+                    // What follows a long text stays in view.
+                    share: beside.isEmpty ? .6 : .45,
+                  ),
                 ],
               ),
             ),
           ),
         ),
+        for (final sliver in beside)
+          SliverPadding(
+            padding: EdgeInsets.only(
+              left: inset,
+              right: constraints.maxWidth - width - inset,
+            ),
+            sliver: sliver,
+          ),
         SliverFillRemaining(
           hasScrollBody: false,
           child: Counter(
             inset: inset,
-            overlap: overlap,
-            writing: !composer.content.isEmpty,
+            insetEnd: constraints.maxWidth - width - inset,
+            // The composer lies across the edge unless something follows it.
+            overlap: beside.isEmpty ? 40 : -16,
+            writing: !_blank,
             onExample: (example) {
               composer.insertText(example);
               _focus.requestFocus();
@@ -538,20 +1729,39 @@ class GeneralScreenState extends State<GeneralScreen>
 
   /// The editor with its save warning. It keeps its place in the tree while its
   /// surroundings change.
-  Widget _composerBox(BuildContext context, BoxConstraints constraints) {
+  Widget _composerBox(
+    BuildContext context,
+    BoxConstraints constraints, {
+    double share = .7,
+    double margin = 8,
+  }) {
     final t = AppLocalizations.of(context);
     final c = SandyColors.of(context);
     final scale = MediaQuery.textScalerOf(context);
     return Column(
       key: _composerKey,
+      mainAxisSize: _expanded ? MainAxisSize.max : MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        ConstrainedBox(
-          // Its own buttons must still fit when large text meets a keyboard.
-          constraints: BoxConstraints(
-            maxHeight: math.max(constraints.maxHeight * .7, scale.scale(220)),
+        // One tree in every mode, so growing keeps an active composition.
+        Flexible(
+          fit: _expanded ? FlexFit.tight : FlexFit.loose,
+          child: ConstrainedBox(
+            // Its own buttons must still fit when large text meets a keyboard.
+            constraints: BoxConstraints(
+              maxHeight: _expanded
+                  ? double.infinity
+                  : math.min(
+                      math.max(constraints.maxHeight * share, scale.scale(220)),
+                      math.max(0, constraints.maxHeight - margin),
+                    ),
+            ),
+            child: OverlayPortal(
+              controller: _portal,
+              overlayChildBuilder: _suggestionList,
+              child: _composerView(context),
+            ),
           ),
-          child: _composerView(context),
         ),
         if (_saveFailed)
           Container(
@@ -574,14 +1784,58 @@ class GeneralScreenState extends State<GeneralScreen>
     );
   }
 
+  /// A composer control: with its word on a wide layout, named for reading and
+  /// on long press on a phone.
+  Widget _tool(
+    BuildContext context,
+    String key,
+    IconData icon,
+    String word,
+    VoidCallback onPressed, {
+    String? tooltip,
+    bool alwaysNamed = false,
+  }) {
+    if (MediaQuery.sizeOf(context).width < _wideAt && !alwaysNamed) {
+      return IconButton(
+        key: Key(key),
+        tooltip: tooltip ?? word,
+        icon: Icon(icon),
+        onPressed: onPressed,
+      );
+    }
+    return TextButton.icon(
+      key: Key(key),
+      style: TextButton.styleFrom(
+        foregroundColor: SandyColors.of(context).ink2,
+        minimumSize: Size(40, isDesktop(Theme.of(context).platform) ? 40 : 48),
+        padding: const EdgeInsets.symmetric(horizontal: 8),
+        visualDensity: VisualDensity.standard,
+        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+      ),
+      icon: Icon(icon, size: 20),
+      label: Text(word),
+      onPressed: onPressed,
+    );
+  }
+
   Widget _composerView(BuildContext context) {
     final t = AppLocalizations.of(context);
     final c = SandyColors.of(context);
     final text = Theme.of(context).textTheme;
     final reply = widget.settings.replies[scope.channel] as Map?;
-    final blocked = composer.content.refs.any((ref) => ref.unavailable);
+    final problem = _problem();
     final quiet = text.bodySmall!.copyWith(color: c.ink2);
-    void attach() => setState(() => _notice = _Notice.attachUnavailable);
+    final desktop = isDesktop(Theme.of(context).platform);
+    final capture = widget.ports.capture;
+    final idle = composer.content.isEmpty && composer.text.isEmpty;
+    final long =
+        composer.text.contains('\n') || composer.text.length > 80 || _expanded;
+    // A phone has room for Format only when there is something to format.
+    final formats =
+        composer.text.isNotEmpty &&
+        (MediaQuery.sizeOf(context).width >= _wideAt ||
+            !composer.selection.isCollapsed ||
+            composer.marks.isNotEmpty);
 
     return Composer(
       controller: composer,
@@ -590,52 +1844,215 @@ class GeneralScreenState extends State<GeneralScreen>
       label: t.composerLabel,
       hint: t.composerHint,
       sendLabel: t.send,
-      onSend: _canSend ? send : null,
+      onSend: send,
       enterAddsLine: widget.settings.enterAddsLine,
-      header: scope.replyId == null && !blocked
+      expanded: _expanded,
+      intercept: _pickerKey,
+      onLink: _editLink,
+      onExpand: _toggleExpanded,
+      onAttach: widget.ports.files == null ? null : browse,
+      onSuggestion: _takeSuggestion,
+      header: scope.replyId == null && scope.editId == null && problem == null
           ? null
           : Padding(
-              padding: const EdgeInsets.fromLTRB(16, 10, 16, 0),
+              padding: const EdgeInsets.fromLTRB(16, 8, 8, 0),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
+                  if (scope.editId != null)
+                    Row(
+                      children: [
+                        Expanded(child: Text(t.changingRequest, style: quiet)),
+                        _tool(
+                          context,
+                          'cancel-edit',
+                          Icons.close,
+                          t.cancel,
+                          _finishEdit,
+                          tooltip: t.cancelChange,
+                        ),
+                      ],
+                    ),
                   if (scope.replyId != null)
-                    Text(
-                      t.replyingTo('${reply?['excerpt'] ?? ''}'),
-                      style: quiet,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            t.replyingTo('${reply?['excerpt'] ?? ''}'),
+                            style: quiet,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                        _tool(
+                          context,
+                          'cancel-reply',
+                          Icons.close,
+                          t.cancel,
+                          () {
+                            setReplyTarget(null);
+                            _focus.requestFocus();
+                          },
+                          tooltip: t.cancelReply,
+                        ),
+                      ],
                     ),
-                  if (blocked)
-                    Text(
-                      t.removeUnavailable,
-                      style: quiet.copyWith(color: c.attention),
-                    ),
+                  if (problem != null) _problemLine(context, problem),
                 ],
               ),
             ),
       tools: [
-        // The word goes when large text needs its room for Send.
-        if (MediaQuery.textScalerOf(context).scale(1) <= 1.3)
-          TextButton.icon(
-            key: const Key('add'),
-            style: TextButton.styleFrom(foregroundColor: c.ink2),
-            icon: const Icon(Icons.add, size: 20),
-            label: Text(t.attach),
-            onPressed: attach,
-          )
-        else
-          IconButton(
-            key: const Key('add'),
-            tooltip: t.attach,
-            icon: const Icon(Icons.add),
-            onPressed: attach,
+        _plusButton(context, desktop),
+        if (capture != null && idle)
+          _tool(
+            context,
+            'mic',
+            Icons.mic_none,
+            t.dictate,
+            () => capture.start(CaptureKind.dictation),
+          ),
+        if (formats) _formatButton(context),
+        if (long)
+          _tool(
+            context,
+            'expand',
+            _expanded ? Icons.close_fullscreen : Icons.open_in_full,
+            _expanded ? t.smallEditor : t.fullEditor,
+            _toggleExpanded,
           ),
       ],
     );
   }
 
-  Widget _languageMenu(BuildContext context, {bool labelled = false}) {
+  Widget _plusButton(BuildContext context, bool desktop) {
+    final t = AppLocalizations.of(context);
+    Widget button(VoidCallback onPressed) => _tool(
+      context,
+      'add',
+      Icons.add,
+      t.addShort,
+      onPressed,
+      tooltip: t.attach,
+      alwaysNamed: true,
+    );
+    if (!desktop) return button(_openSheet);
+    return RawMenuAnchor(
+      controller: _plus,
+      onClose: () {
+        if (mounted) _focus.requestFocus();
+      },
+      overlayBuilder: (context, info) => _menuPanel(
+        context,
+        info,
+        CallbackShortcuts(
+          bindings: {
+            const SingleActivator(LogicalKeyboardKey.escape): _plus.close,
+          },
+          child: _choiceMenu(_plus.close),
+        ),
+      ),
+      child: TextFieldTapRegion(
+        child: button(() => _plus.isOpen ? _plus.close() : _plus.open()),
+      ),
+    );
+  }
+
+  Widget _formatButton(BuildContext context) {
+    final t = AppLocalizations.of(context);
+    final c = SandyColors.of(context);
+    final platform = Theme.of(context).platform;
+    final command = platform == TargetPlatform.macOS ? 'Cmd' : 'Ctrl';
+    Widget item(
+      String key,
+      IconData icon,
+      String label,
+      String shortcut,
+      VoidCallback run, [
+      bool on = false,
+    ]) => MenuItemButton(
+      key: Key('format-$key'),
+      requestFocusOnHover: false,
+      leadingIcon: Icon(icon, size: 20),
+      trailingIcon: Icon(
+        Icons.check,
+        size: 20,
+        color: on ? null : Colors.transparent,
+      ),
+      onPressed: () {
+        _format.close();
+        run();
+      },
+      child: SizedBox(
+        width: 160,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(label),
+            if (isDesktop(platform))
+              Text(
+                shortcut,
+                style: Theme.of(context).textTheme.bodySmall!
+                    .copyWith(color: c.muted),
+              ),
+          ],
+        ),
+      ),
+    );
+    Widget mark(String name, IconData icon, String label, String shortcut) =>
+        item(
+          name,
+          icon,
+          label,
+          shortcut,
+          () => composer.toggleMark(name),
+          composer.hasMark(name),
+        );
+
+    return RawMenuAnchor(
+      controller: _format,
+      overlayBuilder: (context, info) => _menuPanel(
+        context,
+        info,
+        SingleChildScrollView(
+          padding: const EdgeInsets.symmetric(vertical: 4),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              mark('bold', Icons.format_bold, t.bold, '$command+B'),
+              mark('italic', Icons.format_italic, t.italic, '$command+I'),
+              mark('code', Icons.code, t.code, '$command+E'),
+              mark(
+                'code_block',
+                Icons.data_object,
+                t.codeBlock,
+                '$command+Shift+C',
+              ),
+              mark('quote', Icons.format_quote, t.quote, '$command+Shift+9'),
+              mark('heading', Icons.title, t.heading, '$command+Shift+H'),
+              mark(
+                'bullet',
+                Icons.format_list_bulleted,
+                t.list,
+                '$command+Shift+8',
+              ),
+              item('link', Icons.link, t.link, '$command+K', _editLink),
+            ],
+          ),
+        ),
+      ),
+      child: TextFieldTapRegion(
+        child: _tool(
+          context,
+          'format',
+          Icons.text_format,
+          t.format,
+          () => _format.isOpen ? _format.close() : _format.open(),
+        ),
+      ),
+    );
+  }
+
+  Widget _languageMenu(BuildContext context) {
     final t = AppLocalizations.of(context);
     final platform = Theme.of(context).platform;
     final chosen = widget.settings.language;
@@ -666,6 +2083,17 @@ class GeneralScreenState extends State<GeneralScreen>
       // Each language is named in itself.
       item('lang-en', 'en', 'English'),
       item('lang-id', 'id', 'Bahasa Indonesia'),
+      if (widget.ports.suggester != null)
+        CheckboxMenuButton(
+          key: const Key('lang-suggestions'),
+          value: widget.settings.suggestions,
+          onChanged: (value) {
+            _menu.close();
+            setState(() => widget.settings.suggestions = value!);
+            widget.store.saveSettings(widget.settings);
+          },
+          child: wrapping(Text(t.suggestions)),
+        ),
       if (isDesktop(platform)) ...[
         const Divider(),
         CheckboxMenuButton(
@@ -702,24 +2130,27 @@ class GeneralScreenState extends State<GeneralScreen>
     // end an active composition just to change the language of the controls.
     return RawMenuAnchor(
       controller: _menu,
-      overlayBuilder: (context, info) => _menuPanel(context, info, menu),
+      overlayBuilder: (context, info) => _menuPanel(
+        context,
+        info,
+        SingleChildScrollView(
+          padding: const EdgeInsets.symmetric(vertical: 4),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: menu,
+          ),
+        ),
+      ),
       child: TextFieldTapRegion(
-        child: labelled
-            ? TextButton.icon(
-                key: const Key('language'),
-                style: TextButton.styleFrom(
-                  foregroundColor: SandyColors.of(context).ink2,
-                ),
-                icon: const Icon(Icons.language, size: 20),
-                label: Text(t.language),
-                onPressed: toggle,
-              )
-            : IconButton(
-                key: const Key('language'),
-                tooltip: t.language,
-                icon: const Icon(Icons.language),
-                onPressed: toggle,
-              ),
+        child: TextButton.icon(
+          key: const Key('language'),
+          style: TextButton.styleFrom(
+            foregroundColor: SandyColors.of(context).ink2,
+          ),
+          icon: const Icon(Icons.language, size: 20),
+          label: Text(t.language),
+          onPressed: toggle,
+        ),
       ),
     );
   }
@@ -728,7 +2159,7 @@ class GeneralScreenState extends State<GeneralScreen>
   Widget _menuPanel(
     BuildContext context,
     RawMenuOverlayInfo info,
-    List<Widget> items,
+    Widget content,
   ) {
     final c = SandyColors.of(context);
     final width = math.min(300.0, info.overlaySize.width - 16);
@@ -748,7 +2179,9 @@ class GeneralScreenState extends State<GeneralScreen>
         groupId: info.tapRegionGroupId,
         child: TextFieldTapRegion(
           child: ConstrainedBox(
-            constraints: BoxConstraints(maxHeight: math.max(48, room - 12)),
+            constraints: BoxConstraints(
+              maxHeight: math.max(48, math.min(520, room - 12)),
+            ),
             child: Material(
               color: c.raised,
               elevation: 2,
@@ -756,13 +2189,7 @@ class GeneralScreenState extends State<GeneralScreen>
                 borderRadius: BorderRadius.circular(10),
                 side: BorderSide(color: c.line),
               ),
-              child: SingleChildScrollView(
-                padding: const EdgeInsets.symmetric(vertical: 4),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: items,
-                ),
-              ),
+              child: content,
             ),
           ),
         ),
@@ -779,7 +2206,6 @@ class GeneralScreenState extends State<GeneralScreen>
       _Notice.preserved => t.preservedDraft,
       _Notice.updateNeeded => t.updateNeeded,
       _Notice.refused => t.refused,
-      _Notice.attachUnavailable => t.attachUnavailable,
     };
     return Semantics(
       liveRegion: true,
@@ -815,45 +2241,113 @@ class GeneralScreenState extends State<GeneralScreen>
     );
   }
 
-  Widget _pendingView(BuildContext context, Map<String, Object?> request) {
+  Widget _removedLine(BuildContext context) {
     final t = AppLocalizations.of(context);
     final c = SandyColors.of(context);
-    final text = Theme.of(context).textTheme;
-    final preview = [
-      for (final part in request['parts'] as List? ?? const [])
-        if (part case {'kind': 'text', 'text': final String run})
-          run
-        else if (part case {'name': final String name})
-          name
-        else if (part case {'label': final String label})
-          label,
-    ].join();
-    return Align(
-      alignment: AlignmentDirectional.centerEnd,
-      child: Padding(
-        padding: const EdgeInsets.only(top: 12),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.end,
-          children: [
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-              decoration: BoxDecoration(
-                color: c.surface,
-                border: Border.all(color: c.line),
-                borderRadius: BorderRadius.circular(10),
-              ),
-              child: Text(preview, style: text.bodyLarge),
-            ),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(4, 4, 4, 0),
-              child: Text(
-                t.savedNotSent,
-                style: text.bodySmall!.copyWith(color: c.muted),
-              ),
-            ),
-          ],
+    return Padding(
+      padding: const EdgeInsets.only(top: 4),
+      child: Wrap(
+        alignment: WrapAlignment.end,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          Text(
+            t.removedRequest,
+            style: Theme.of(context).textTheme.bodySmall!
+                .copyWith(color: c.muted),
+          ),
+          TextButton(
+            key: const Key('undo-request'),
+            focusNode: _node('undo-request'),
+            onPressed: _restoreRequest,
+            child: Text(t.undo),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _savedView(int index) {
+    final request = outbox.requests[index];
+    return SavedRequestView(
+      key: ValueKey(request.key),
+      outbox: outbox,
+      request: request,
+      index: index,
+      selected: (_selected[request.key] ?? '').isNotEmpty,
+      onSelected: (text) {
+        final had = (_selected[request.key] ?? '').isNotEmpty;
+        _selected[request.key] = text;
+        // It decides whether there is a menu at all.
+        if (had != text.isNotEmpty) setState(() {});
+      },
+      onEdit: () => _editRequest(request),
+      onRemove: () => _removeRequest(request),
+      node: _node,
+      onMenu: _fileMenu,
+      onQuote: () => _quote(request),
+      onContinue: () => _change(request, () => outbox.resume(request.key)),
+      onStop: (id) => _change(request, () => outbox.stop(request.key, id)),
+      onRetry: (id) => _change(request, () => outbox.retry(request.key, id)),
+      onReplace: widget.ports.files == null
+          ? null
+          : (id) => _replaceSavedFile(request, id),
+      onRemoveFile: (id) => _removeSavedFile(request, id),
+    );
+  }
+}
+
+/// Asks for the address of a link.
+class _LinkDialog extends StatefulWidget {
+  const _LinkDialog();
+
+  @override
+  State<_LinkDialog> createState() => _LinkDialogState();
+}
+
+class _LinkDialogState extends State<_LinkDialog> {
+  final _url = TextEditingController();
+  bool _bad = false;
+
+  @override
+  void dispose() {
+    _url.dispose();
+    super.dispose();
+  }
+
+  void _submit() {
+    if (safeUrl(_url.text) == null) {
+      setState(() => _bad = true);
+    } else {
+      Navigator.of(context).pop(_url.text);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = AppLocalizations.of(context);
+    return AlertDialog(
+      content: TextField(
+        key: const Key('link-url'),
+        controller: _url,
+        autofocus: true,
+        keyboardType: TextInputType.url,
+        onSubmitted: (_) => _submit(),
+        decoration: InputDecoration(
+          labelText: t.linkAddress,
+          errorText: _bad ? t.badLink : null,
         ),
       ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: Text(t.cancel),
+        ),
+        TextButton(
+          key: const Key('link-add'),
+          onPressed: _submit,
+          child: Text(t.addLink),
+        ),
+      ],
     );
   }
 }

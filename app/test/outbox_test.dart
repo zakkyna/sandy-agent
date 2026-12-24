@@ -1,0 +1,509 @@
+import 'dart:async';
+import 'dart:io';
+
+import 'package:sandy/client.dart';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:sandy/draft.dart';
+import 'package:sandy/outbox.dart';
+import 'package:sandy/ports.dart';
+
+import 'support.dart';
+
+const file = Ref(
+  kind: 'attachment',
+  id: 'file',
+  version: '1',
+  label: 'a',
+  handle: '/a',
+);
+const content = Content('', [], [], [file]);
+const request = {'commandId': 'c', 'clientMessageId': 'm'};
+
+class FailingStore extends DraftStore {
+  FailingStore(super.directory);
+  bool fail = true;
+  @override
+  bool saveOutbox(List<Map<String, Object?>> all) =>
+      !fail && super.saveOutbox(all);
+}
+
+void main() {
+  test('a request is on disk before anything leaves this device', () async {
+    final store = DraftStore(tempDir());
+    var savedAtSend = false;
+    final transfer = ManualTransfer(
+      onStart: () => expect(store.outbox(), hasLength(1)),
+    );
+    final box = Outbox(
+      store,
+      transfer: transfer,
+      onSend: (frozen) async {
+        savedAtSend = store.outbox().length == 1;
+        return null;
+      },
+    );
+    addTearDown(box.dispose);
+    expect(box.add(request, content), isTrue);
+    expect(store.outbox(), hasLength(1));
+    expect(transfer.started, hasLength(1));
+    transfer.tell(
+      TransferUpdate(transfer.started.single.$1, 'available', digest: digestA),
+    );
+    await Future<void>.delayed(Duration.zero);
+    expect(savedAtSend, isTrue);
+  });
+
+  test('a copy that has not reported yet can be stopped', () {
+    final transfer = ManualTransfer();
+    final box = Outbox(DraftStore(tempDir()), transfer: transfer);
+    addTearDown(box.dispose);
+    box.add(request, content);
+    final r = box.requests.single;
+    final attempt = transfer.started.single.$1;
+    expect(box.stop(r.key, file.id), isTrue);
+    transfer.tell(TransferUpdate(attempt, 'transferring', progress: .7));
+    transfer.tell(TransferUpdate(attempt, 'available', digest: digestA));
+    expect(transfer.cancelled, [attempt]);
+    expect(box.copyOf(r, file).state, CopyState.stopped);
+  });
+
+  test('news of an earlier attempt changes nothing', () async {
+    final transfer = ManualTransfer();
+    final sent = <Map<String, Object?>>[];
+    final box = Outbox(
+      DraftStore(tempDir()),
+      transfer: transfer,
+      onSend: (f) async {
+        sent.add(f);
+        return null;
+      },
+    );
+    addTearDown(box.dispose);
+    box.add(request, content);
+    final r = box.requests.single;
+    final first = transfer.started.single.$1;
+    box.stop(r.key, file.id);
+    box.resume(r.key);
+    final second = transfer.started.last.$1;
+    transfer.tell(TransferUpdate(first, 'failed'));
+    transfer.tell(TransferUpdate(first, 'available', digest: digestA));
+    expect(box.copyOf(r, file).state, CopyState.copying);
+    transfer.tell(TransferUpdate(second, 'available', digest: digestB));
+    await Future<void>.delayed(Duration.zero);
+    expect(sent, hasLength(1));
+    expect((sent.single['parts'] as List).single['digest'], digestB);
+  });
+
+  test('a request waits for the one above it', () async {
+    final transfer = ManualTransfer();
+    final pending = Completer<void>();
+    final sent = <String>[];
+    final box = Outbox(
+      DraftStore(tempDir()),
+      transfer: transfer,
+      onSend: (f) async {
+        sent.add(f['clientMessageId'] as String);
+        if (f['clientMessageId'] == 'm') await pending.future;
+        return const OverviewReply('view', '1');
+      },
+    );
+    addTearDown(box.dispose);
+    box.add(request, content);
+    box.add({'clientMessageId': 'b'}, const Content('B'));
+    box.add({'clientMessageId': 'c', 'channelId': 'other'}, const Content('C'));
+    expect(sent, ['c']);
+    expect(box.statusOf(box.requests[1]), RequestStatus.behind);
+    final firstAttempt = transfer.started.single.$1;
+    transfer.tell(
+      TransferUpdate(firstAttempt, 'failed', detail: 'interrupted'),
+    );
+    expect(sent, ['c']);
+    expect(box.retry(box.requests.first.key, file.id), isTrue);
+    expect(transfer.started.last.$1, isNot(firstAttempt));
+    expect(box.stop(box.requests.first.key, file.id), isTrue);
+    expect(sent, ['c']);
+    expect(box.resume(box.requests.first.key), isTrue);
+    transfer.tell(
+      TransferUpdate(transfer.started.last.$1, 'available', digest: digestA),
+    );
+    expect(sent, ['c', 'm']);
+    pending.complete();
+    await Future<void>.delayed(Duration.zero);
+    expect(sent, ['c', 'm', 'b']);
+  });
+
+  test('a finished copy is written down and not made again', () {
+    final dir = tempDir();
+    final transfer = ManualTransfer();
+    final first = Outbox(DraftStore(dir), transfer: transfer);
+    const other = Ref(
+      kind: 'attachment',
+      id: 'other',
+      version: '1',
+      label: 'b',
+      handle: '/b',
+    );
+    first.add(request, const Content('', [], [], [file, other]));
+    transfer.tell(
+      TransferUpdate(transfer.started.first.$1, 'available', digest: digestA),
+    );
+    first.dispose();
+    final resumed = ManualTransfer();
+    final box = Outbox(DraftStore(dir), transfer: resumed);
+    addTearDown(box.dispose);
+    final r = box.requests.single;
+    expect(box.copyOf(r, r.files.first).state, CopyState.ready);
+    expect(box.copyOf(r, r.files.last).state, CopyState.stopped);
+    expect(resumed.started, isEmpty);
+    expect(box.resume(r.key), isTrue);
+    expect(resumed.started.single.$2.name, 'b');
+  });
+
+  test('removing the last file of a request without words removes the request, with Undo', () {
+    final box = Outbox(DraftStore(tempDir()));
+    addTearDown(box.dispose);
+    box.add(request, content, send: false);
+    final key = box.requests.single.key;
+    expect(box.removeFile(key, file.id), isTrue);
+    expect(box.requests, isEmpty);
+    expect(box.undoRemove(), isTrue);
+    expect(box.requests.single.key, key);
+    expect(box.copyOf(box.requests.single, file).state, CopyState.stopped);
+  });
+
+  test('a revoked file stops, loses its name and holds its request', () {
+    final store = DraftStore(tempDir());
+    final transfer = ManualTransfer();
+    final box = Outbox(store, transfer: transfer);
+    addTearDown(box.dispose);
+    box.add(request, content);
+    final r = box.requests.single;
+    final attempt = transfer.started.single.$1;
+    box.revoke(file.id, file.version);
+    expect(transfer.cancelled, [attempt]);
+    expect(r.files.single.unavailable, isTrue);
+    expect((store.outbox().single['parts'] as List).single['name'], isNull);
+    expect(box.statusOf(r), RequestStatus.needsYou);
+  });
+
+  test('an unreadable entry is kept through an add and a remove', () {
+    final store = DraftStore(tempDir());
+    final unknown = {
+      'parts': [
+        {'kind': 'future'},
+      ],
+      'extra': 'keep',
+    };
+    expect(store.saveOutbox([unknown]), isTrue);
+    final box = Outbox(store);
+    addTearDown(box.dispose);
+    expect(box.requests.single.content, isNull);
+    box.add(request, const Content('hello'), send: false);
+    box.remove(box.requests.last.key);
+    expect(store.outbox().single, unknown);
+  });
+
+  test('a copy that cannot be written down is not sent', () async {
+    final store = FailingStore(tempDir())..fail = false;
+    final transfer = ManualTransfer();
+    final sent = <Map<String, Object?>>[];
+    final box = Outbox(
+      store,
+      transfer: transfer,
+      onSend: (f) async {
+        sent.add(f);
+        return null;
+      },
+    );
+    addTearDown(box.dispose);
+    box.add(request, content);
+    final r = box.requests.single;
+    store.fail = true;
+    transfer.tell(
+      TransferUpdate(transfer.started.single.$1, 'available', digest: digestA),
+    );
+    expect(box.copyOf(r, file).reason, 'interrupted');
+    expect(sent, isEmpty);
+    store.fail = false;
+    expect(box.retry(r.key, file.id), isTrue);
+    transfer.tell(
+      TransferUpdate(transfer.started.last.$1, 'available', digest: digestB),
+    );
+    await Future<void>.delayed(Duration.zero);
+    expect(sent, hasLength(1));
+  });
+
+  test('a failed save starts and sends nothing', () {
+    final store = FailingStore(tempDir());
+    final transfer = ManualTransfer();
+    var sent = 0;
+    final box = Outbox(
+      store,
+      transfer: transfer,
+      onSend: (_) async {
+        sent++;
+        return null;
+      },
+    );
+    addTearDown(box.dispose);
+    expect(box.add(request, content), isFalse);
+    expect(box.requests, isEmpty);
+    expect(transfer.started, isEmpty);
+    expect(sent, 0);
+  });
+
+  test('a refusal holds later requests until it is removed', () async {
+    final sent = <String>[];
+    final box = Outbox(
+      DraftStore(tempDir()),
+      onSend: (f) async {
+        final id = f['clientMessageId'] as String;
+        sent.add(id);
+        if (id == 'a') return const RefusedReply('unavailable');
+        throw const FileSystemException('lost');
+      },
+    );
+    addTearDown(box.dispose);
+    box.add({'clientMessageId': 'a'}, const Content('a'));
+    box.add({'clientMessageId': 'b'}, const Content('b'));
+    await Future<void>.delayed(Duration.zero);
+    expect(sent, ['a']);
+    expect(box.statusOf(box.requests.first), RequestStatus.refused);
+    box.remove(box.requests.first.key);
+    await Future<void>.delayed(Duration.zero);
+    expect(sent, ['a', 'b']);
+    expect(box.requests.single.answer, isNull);
+  });
+
+  test('a file starts only once while it is copying', () {
+    final transfer = ManualTransfer();
+    final box = Outbox(DraftStore(tempDir()), transfer: transfer);
+    addTearDown(box.dispose);
+    box.add(request, content);
+    final r = box.requests.single;
+    expect(box.resume(r.key), isFalse);
+    expect(box.retry(r.key, file.id), isFalse);
+    expect(transfer.started, hasLength(1));
+  });
+
+  test('remove and Undo bring a request back at rest', () async {
+    final transfer = ManualTransfer();
+    final sent = <String>[];
+    final box = Outbox(
+      DraftStore(tempDir()),
+      transfer: transfer,
+      onSend: (f) async {
+        sent.add(f['clientMessageId'] as String);
+        return null;
+      },
+    );
+    addTearDown(box.dispose);
+    box.add(request, content);
+    box.add({'clientMessageId': 'b'}, const Content('waiting'));
+    final waiting = box.requests.last;
+    expect(box.remove(waiting.key), isTrue);
+    expect(box.undoRemove(), isTrue);
+    expect(box.requests.last.id, 'b');
+    final first = box.requests.first;
+    expect(box.remove(first.key), isTrue);
+    expect(transfer.cancelled, hasLength(1));
+    expect(box.undoRemove(), isTrue);
+    expect(box.requests.first.id, 'm');
+    expect(box.copyOf(first, file).state, CopyState.stopped);
+    await Future<void>.delayed(Duration.zero);
+    expect(sent, isEmpty);
+  });
+
+  test('revocation survives undo of a removed request', () {
+    final store = DraftStore(tempDir());
+    final box = Outbox(store);
+    addTearDown(box.dispose);
+    box.add(request, content, send: false);
+    final r = box.requests.single;
+    box.remove(r.key);
+    box.revoke(file.id, file.version);
+    box.undoRemove();
+    expect(box.requests.single.files.single.unavailable, isTrue);
+    expect(box.statusOf(box.requests.single), RequestStatus.needsYou);
+  });
+
+  test('failed files can be replaced or removed with new identities', () {
+    final transfer = ManualTransfer();
+    final box = Outbox(DraftStore(tempDir()), transfer: transfer);
+    addTearDown(box.dispose);
+    box.add(request, const Content('words', [], [], [file]));
+    final r = box.requests.single;
+    transfer.tell(
+      TransferUpdate(transfer.started.single.$1, 'failed', detail: 'missing'),
+    );
+    expect(box.statusOf(r), RequestStatus.needsYou);
+    const replacement = Ref(
+      kind: 'attachment',
+      id: 'replacement',
+      version: '2',
+      label: 'new',
+      handle: '/new',
+    );
+    expect(box.replaceFile(r.key, file.id, replacement), isTrue);
+    expect(r.id, isNot('m'));
+    final replacedId = r.id;
+    expect(box.removeFile(r.key, replacement.id), isTrue);
+    expect(r.id, isNot(replacedId));
+    expect(transfer.cancelled, hasLength(1));
+  });
+
+  test('an update notice holds its channel and is delivered once', () async {
+    final replies = <HostReply>[];
+    final sent = <String>[];
+    final box = Outbox(
+      DraftStore(tempDir()),
+      onSend: (f) async {
+        sent.add(f['clientMessageId'] as String);
+        return const UpdateNeededReply();
+      },
+      onReply: replies.add,
+    );
+    addTearDown(box.dispose);
+    box.add({'clientMessageId': 'a'}, const Content('a'));
+    box.add({'clientMessageId': 'b'}, const Content('b'));
+    await Future<void>.delayed(Duration.zero);
+    expect(sent, ['a']);
+    expect(replies.single, isA<UpdateNeededReply>());
+    expect(box.statusOf(box.requests.first), RequestStatus.updateNeeded);
+    expect(box.requests, hasLength(2));
+  });
+
+  test('a missing handle and unavailable items are never sent', () async {
+    final transfer = ManualTransfer();
+    final sent = <Map<String, Object?>>[];
+    final box = Outbox(
+      DraftStore(tempDir()),
+      transfer: transfer,
+      onSend: (f) async {
+        sent.add(f);
+        return null;
+      },
+    );
+    addTearDown(box.dispose);
+    const missing = Ref(
+      kind: 'attachment',
+      id: 'missing',
+      version: '1',
+      label: 'gone',
+    );
+    box.add(request, const Content('words', [], [], [missing]));
+    final r = box.requests.single;
+    expect(box.copyOf(r, missing).reason, 'missing');
+    expect(box.needsYouCount(r), 1);
+    expect(transfer.started, isEmpty);
+    expect(sent, isEmpty);
+    expect(box.removeFile(r.key, missing.id), isTrue);
+    await Future<void>.delayed(Duration.zero);
+    expect(sent, hasLength(1));
+  });
+
+  test('failed writes change no request, and Stop still stops', () {
+    final store = FailingStore(tempDir())..fail = false;
+    final transfer = ManualTransfer();
+    final box = Outbox(store, transfer: transfer);
+    addTearDown(box.dispose);
+    box.add(request, content);
+    final r = box.requests.single;
+    store.fail = true;
+    expect(box.remove(r.key), isFalse);
+    expect(box.replaceFile(r.key, file.id, file), isFalse);
+    expect(box.removeFile(r.key, file.id), isFalse);
+    expect(transfer.cancelled, isEmpty);
+    expect(box.copyOf(r, file).state, CopyState.copying);
+    expect(box.stop(r.key, file.id), isTrue);
+    expect(transfer.cancelled, hasLength(1));
+    expect(box.requests.single.id, 'm');
+  });
+
+  test('disposing cancels copies and ignores a late host reply', () async {
+    final transfer = ManualTransfer();
+    final pending = Completer<HostReply?>();
+    final replies = <HostReply>[];
+    final box = Outbox(
+      DraftStore(tempDir()),
+      transfer: transfer,
+      onSend: (_) => pending.future,
+      onReply: replies.add,
+    );
+    box.add({'clientMessageId': 'text'}, const Content('text'));
+    box.add({'clientMessageId': 'file', 'channelId': 'other'}, content);
+    final attempt = transfer.started.single.$1;
+    box.dispose();
+    pending.complete(const UpdateNeededReply());
+    await Future<void>.delayed(Duration.zero);
+    expect(transfer.cancelled, [attempt]);
+    expect(replies, isEmpty);
+  });
+
+  test('content removes a sentence item and shifts formatting', () {
+    const mention = Ref.reference('skill', 'id', '1', 'name');
+    const c = Content('a${placeholder}bc', [Mark('bold', 2, 4)], [mention]);
+    final next = c.without('id');
+    expect(next.text, 'abc');
+    expect(next.marks, [const Mark('bold', 1, 3)]);
+    expect(next.refs, isEmpty);
+    expect(c.refs, hasLength(1));
+  });
+
+  test('an in-flight handover rejects changes and is not retried', () async {
+    final pending = Completer<HostReply?>();
+    var count = 0;
+    final box = Outbox(
+      DraftStore(tempDir()),
+      onSend: (_) {
+        count++;
+        return pending.future;
+      },
+    );
+    addTearDown(box.dispose);
+    box.add(request, const Content('words'));
+    final r = box.requests.single;
+    expect(box.remove(r.key), isFalse);
+    expect(box.resume(r.key), isFalse);
+    expect(box.retry(r.key, file.id), isFalse);
+    pending.complete(null);
+    await Future<void>.delayed(Duration.zero);
+    expect(box.statusOf(r), RequestStatus.unknown);
+    expect(box.resume(r.key), isFalse);
+    expect(count, 1);
+    expect(box.requests, hasLength(1));
+  });
+
+  test('copy progress is clamped and a digest is required', () {
+    final transfer = ManualTransfer();
+    final box = Outbox(DraftStore(tempDir()), transfer: transfer);
+    addTearDown(box.dispose);
+    box.add(request, content);
+    final r = box.requests.single;
+    final attempt = transfer.started.single.$1;
+    transfer.tell(TransferUpdate(attempt, 'transferring', progress: 2));
+    expect(box.copyOf(r, file).progress, 1);
+    transfer.tell(TransferUpdate(attempt, 'available'));
+    expect(box.copyOf(r, file).state, CopyState.failed);
+    expect(box.copyOf(r, file).reason, 'interrupted');
+  });
+
+  test('a failed revocation write is stored by the next successful write', () {
+    final store = FailingStore(tempDir())..fail = false;
+    final transfer = ManualTransfer();
+    final box = Outbox(store, transfer: transfer);
+    addTearDown(box.dispose);
+    box.add(request, content);
+    final r = box.requests.single;
+    store.fail = true;
+    box.revoke(file.id, file.version);
+    expect(r.files.single.unavailable, isTrue);
+    expect(transfer.cancelled, hasLength(1));
+    store.fail = false;
+    box.add({'clientMessageId': 'other'}, const Content('text'), send: false);
+    final part = (store.outbox().first['parts'] as List).single as Map;
+    expect(part['name'], isNull);
+    expect(part['digest'], isNull);
+  });
+}

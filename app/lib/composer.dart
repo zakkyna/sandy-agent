@@ -1,18 +1,32 @@
 /// The one editor: plain text with marks and atomic references beside it.
 library;
 
+import 'dart:convert';
 import 'dart:math' as math;
 
-import 'package:flutter/foundation.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'draft.dart';
+import 'l10n/app_localizations.dart';
+import 'paste.dart';
+import 'ports.dart';
 import 'theme.dart';
+
+/// Formats that belong to whole lines.
+const lineMarks = {'heading', 'bullet', 'quote', 'code_block'};
 
 /// A choice the host currently permits.
 class CatalogEntry {
-  const CatalogEntry(this.kind, this.id, this.version, this.label);
+  const CatalogEntry(
+    this.kind,
+    this.id,
+    this.version,
+    this.label, {
+    this.target,
+  });
+  final String? target;
   final String kind;
   final String id;
   final String version;
@@ -22,13 +36,18 @@ class CatalogEntry {
 typedef RefBuilder = Widget Function(Ref ref, bool selected);
 
 class _Snapshot {
-  const _Snapshot(this.value, this.marks, this.refs);
+  const _Snapshot(this.value, this.marks, this.refs, this.files);
   final TextEditingValue value;
   final List<Mark> marks;
   final List<Ref> refs;
+  final List<Ref> files;
 
-  _Snapshot mapRefs(Ref Function(Ref) map) =>
-      _Snapshot(value, marks, [for (final ref in refs) map(ref)]);
+  _Snapshot mapRefs(Ref Function(Ref) map) => _Snapshot(
+    value,
+    marks,
+    [for (final ref in refs) map(ref)],
+    [for (final file in files) map(file)],
+  );
 }
 
 enum _Edit { typing, deleting, other }
@@ -49,29 +68,51 @@ class ComposerController extends TextEditingController {
   /// Stands for a revoked item in copied text.
   String unavailableLabel = '';
 
+  ClipboardPort clipboard = const SystemClipboard();
+
+  /// Files found on the clipboard go here.
+  void Function(List<IncomingFile> files)? onPastedFiles;
+
+  /// The text that a paste put at `[start, end)`.
+  void Function(int start, int end)? onPasted;
+
+  /// Where a `/` or `@` was just typed, outside composition. Pasted and
+  /// inserted text never sets it.
+  int? typedTrigger;
+
   List<Mark> _marks = const [];
   List<Ref> _refs = const [];
+  List<Ref> _files = const [];
+
+  /// Line formats chosen on an empty line, for what is typed next.
+  final _pending = <String>{};
   final _undo = <_Snapshot>[];
   final _redo = <_Snapshot>[];
   _Edit _lastEdit = _Edit.other;
   int _lastOffset = 0;
   DateTime _lastTime = DateTime(0);
 
-  /// Counts changes to text, marks or references, not to the selection.
+  /// Counts changes to text, marks, references or files, not to the selection.
   int get version => _version;
   int _version = 0;
 
-  /// The last copy made in this app, so pasting it keeps identity.
-  static (String, Content)? _fragment;
+  /// The last copy made in this app. After a cut, the first paste is a move
+  /// and keeps identity.
+  static (String, Content, {bool cut})? _fragment;
 
-  Content get content =>
-      Content(text, List.unmodifiable(_marks), List.unmodifiable(_refs));
+  Content get content => Content(text, List.unmodifiable(_marks), refs, files);
 
-  _Snapshot get _snapshot => _Snapshot(value, _marks, _refs);
+  List<Ref> get files => List.unmodifiable(_files);
+  List<Ref> get refs => List.unmodifiable(_refs);
+  List<Mark> get marks => _marks;
+
+  _Snapshot get _snapshot => _Snapshot(value, _marks, _refs, _files);
 
   @override
   set value(TextEditingValue next) {
+    typedTrigger = null;
     if (next.text == value.text) {
+      if (next.selection != value.selection) _pending.clear();
       super.value = next;
     } else {
       _userEdit(next);
@@ -80,9 +121,15 @@ class ComposerController extends TextEditingController {
 
   /// Replaces everything, as when a stored draft is opened.
   void load(Content content, {int? base, int? extent}) {
-    _marks = [...content.marks];
-    _refs = [...content.refs];
     _undo.clear();
+    _put(content, base: base, extent: extent);
+  }
+
+  void _put(Content content, {int? base, int? extent}) {
+    _marks = mergeMarks(content.marks);
+    _refs = [...content.refs];
+    _files = [...content.files];
+    _pending.clear();
     _redo.clear();
     _lastEdit = _Edit.other;
     final length = content.text.length;
@@ -176,7 +223,21 @@ class ComposerController extends TextEditingController {
       final first = _count(before.substring(0, start));
       _refs = [..._refs]..removeRange(first + has, first + had);
     }
+    if (_pending.isNotEmpty && inserted.isNotEmpty) {
+      _marks = mergeMarks([
+        ..._marks,
+        for (final name in _pending) Mark(name, start, start + inserted.length),
+      ]);
+      _pending.clear();
+    }
     _version++;
+    final composing = next.composing;
+    if ((inserted == '/' || inserted == '@') &&
+        (composing.isCollapsed ||
+            composing.start > start ||
+            composing.end <= start)) {
+      typedTrigger = start;
+    }
     super.value = next;
   }
 
@@ -268,6 +329,8 @@ class ComposerController extends TextEditingController {
       text: text.replaceRange(start, end, fragment.text),
       selection: TextSelection.collapsed(offset: start + fragment.text.length),
     );
+    // One item in the place of another leaves the text as it was.
+    notifyListeners();
   }
 
   TextSelection get _caret => selection.isValid
@@ -279,6 +342,187 @@ class ComposerController extends TextEditingController {
 
   void insertReference(Ref ref) =>
       _replace(_caret.start, _caret.end, Content(placeholder, const [], [ref]));
+
+  /// Replaces `[start, end)` as one undo step.
+  void replaceRange(int start, int end, Content fragment) =>
+      _replace(start, end, fragment);
+
+  /// One undo step that changes only marks or files.
+  void _change(void Function() apply) {
+    _undo.add(_snapshot);
+    _redo.clear();
+    _lastEdit = _Edit.other;
+    apply();
+    _version++;
+    notifyListeners();
+  }
+
+  void addFiles(List<Ref> added) {
+    if (added.isNotEmpty) _change(() => _files = [..._files, ...added]);
+  }
+
+  /// Where the item [id] stands in the sentence, if it does.
+  int? _placeOf(String id) {
+    final index = _refs.indexWhere((r) => r.id == id);
+    return index < 0
+        ? null
+        : placeholder.allMatches(text).elementAt(index).start;
+  }
+
+  /// Takes the file [id] away, from the list or from the sentence.
+  void removeFile(String id) {
+    final at = _placeOf(id);
+    if (at != null) return _replace(at, at + 1, const Content());
+    _change(
+      () => _files = [
+        for (final f in _files)
+          if (f.id != id) f,
+      ],
+    );
+  }
+
+  /// Puts [next] in the place of the file [id].
+  void replaceFile(String id, Ref next) {
+    final at = _placeOf(id);
+    if (at != null) {
+      return _replace(at, at + 1, Content(placeholder, const [], [next]));
+    }
+    _change(() => _files = [for (final f in _files) f.id == id ? next : f]);
+  }
+
+  /// Moves a file so that it ends up at [index].
+  void moveFile(String id, int index) {
+    final from = _files.indexWhere((f) => f.id == id);
+    final to = index.clamp(0, _files.length - 1);
+    if (from < 0 || from == to) return;
+    _change(() {
+      final next = [..._files];
+      next.insert(to, next.removeAt(from));
+      _files = next;
+    });
+  }
+
+  /// Names an attached file at `[start, end)` of the sentence instead of beside
+  /// it, so it is still sent exactly once.
+  void placeFile(String id, int start, int end) {
+    final file = _files.where((f) => f.id == id).firstOrNull;
+    if (file == null) return;
+    _replace(start, end, Content(placeholder, const [], [file]));
+    _files = [
+      for (final f in _files)
+        if (f.id != id) f,
+    ];
+    notifyListeners();
+  }
+
+  /// Folds `[start, end)` into one label that keeps the exact text and marks.
+  /// Only for words: a file must stay where the person can see it.
+  void fold(int start, int end) {
+    final fragment = _slice(start, end);
+    final line = fragment.text
+        .split('\n')
+        .map((l) => l.replaceAll(placeholder, '').trim())
+        .firstWhere((l) => l.isNotEmpty, orElse: () => '');
+    final ref = Ref(
+      kind: 'paste',
+      id: newId(),
+      version: '1',
+      label: line.characters.take(60).toString(),
+      size: utf8.encode(fragment.text).length,
+      fold: fragment,
+    );
+    _replace(start, end, Content(placeholder, const [], [ref]));
+  }
+
+  /// Puts a folded paste back as text, where its label stands.
+  void unfold(String id) {
+    final matches = placeholder.allMatches(text).toList();
+    for (var i = 0; i < _refs.length; i++) {
+      final fragment = _refs[i].id == id ? _refs[i].fold : null;
+      if (fragment == null) continue;
+      _replace(matches[i].start, matches[i].end, fragment);
+      return;
+    }
+  }
+
+  /// The whole lines that the selection touches, without the last line break.
+  (int, int) get _lines {
+    final range = _caret;
+    final start = range.start == 0
+        ? 0
+        : text.lastIndexOf('\n', range.start - 1) + 1;
+    final from = range.end > range.start ? range.end - 1 : range.end;
+    final next = text.indexOf('\n', math.max(from, start));
+    return (start, next < 0 ? text.length : next);
+  }
+
+  bool hasMark(String name) {
+    final (start, end) = lineMarks.contains(name)
+        ? _lines
+        : (_caret.start, _caret.end);
+    return _pending.contains(name) ||
+        (end > start &&
+            _marks.any(
+              (m) => m.name == name && m.start <= start && m.end >= end,
+            ));
+  }
+
+  /// Turns a format on or off for the selection, or for its lines.
+  void toggleMark(String name) {
+    final (start, end) = lineMarks.contains(name)
+        ? _lines
+        : (_caret.start, _caret.end);
+    if (start >= end) {
+      if (lineMarks.contains(name)) {
+        if (!_pending.remove(name)) _pending.add(name);
+        notifyListeners();
+      }
+      return;
+    }
+    final covered = _marks.any(
+      (m) => m.name == name && m.start <= start && m.end >= end,
+    );
+    _change(
+      () => _marks = mergeMarks([
+        for (final m in _marks)
+          if (covered && m.name == name) ...[
+            m.at(m.start, math.min(m.end, start)),
+            m.at(math.max(m.start, end), m.end),
+          ] else
+            m,
+        if (!covered) Mark(name, start, end),
+      ]),
+    );
+  }
+
+  /// Links the selection, or inserts the address when nothing is selected.
+  /// Returns false for an address that is not a web or mail link.
+  bool setLink(int start, int end, String url) {
+    final safe = safeUrl(url);
+    if (safe == null) return false;
+    if (start == end) {
+      _replace(
+        start,
+        end,
+        Content(safe, [
+          Mark('link', 0, safe.length, {'url': safe}),
+        ]),
+      );
+    } else {
+      _change(
+        () => _marks = mergeMarks([
+          for (final m in _marks)
+            if (m.name == 'link') ...[
+              m.at(m.start, math.min(m.end, start)),
+              m.at(math.max(m.start, end), m.end),
+            ] else
+              m,
+          Mark('link', start, end, {'url': safe}),
+        ]),
+      );
+    }
+    return true;
+  }
 
   Content _slice(int start, int end) {
     final first = _count(text.substring(0, start));
@@ -301,36 +545,37 @@ class ComposerController extends TextEditingController {
     _undo.length = group;
   }
 
-  void toggleMark(String name) {
-    final range = _caret;
-    if (range.isCollapsed) return;
-    final start = range.start;
-    final end = range.end;
-    final covered = _marks.any(
-      (m) => m.name == name && m.start <= start && m.end >= end,
-    );
-    _undo.add(_snapshot);
-    _redo.clear();
-    _lastEdit = _Edit.other;
-    _marks = mergeMarks([
-      for (final m in _marks)
-        if (covered && m.name == name) ...[
-          m.at(m.start, math.min(m.end, start)),
-          m.at(math.max(m.start, end), m.end),
-        ] else
-          m,
-      if (!covered) Mark(name, start, end),
-    ]);
-    _version++;
-    notifyListeners();
+  static bool _same(Ref a, Ref b) =>
+      a.kind == b.kind &&
+      a.target == b.target &&
+      a.id == b.id &&
+      a.version == b.version;
+
+  /// Puts [next] in the place of every reference with the identity of [old].
+  void swapReference(Ref old, Ref next) =>
+      _change(() => _refs = [for (final r in _refs) _same(r, old) ? next : r]);
+
+  /// Takes every reference with the identity of [ref] out of the sentence, as
+  /// one undo step.
+  void removeReference(Ref ref) {
+    final places = [
+      for (final (i, match) in placeholder.allMatches(text).indexed)
+        if (_same(_refs[i], ref)) match.start,
+    ];
+    final group = _undo.length + 1;
+    for (final at in places.reversed) {
+      _replace(at, at + 1, const Content());
+    }
+    if (places.isNotEmpty) _undo.length = group;
   }
 
   /// Applies permitted choices. They match by identity, never by name, and an
   /// absent or empty list changes nothing.
   void applyCatalog(Iterable<CatalogEntry> entries) {
-    _mapRefs((ref) {
+    _mapEverywhere((ref) {
       for (final e in entries) {
         if (e.kind == ref.kind &&
+            (e.target == null || e.target == ref.target) &&
             e.id == ref.id &&
             e.version == ref.version &&
             !ref.unavailable) {
@@ -344,27 +589,34 @@ class ComposerController extends TextEditingController {
   /// Marks an item unavailable and forgets its details everywhere, undo and
   /// clipboard included.
   void revoke(String id, String version) {
-    Ref map(Ref ref) =>
-        ref.id == id && ref.version == version ? ref.revoked() : ref;
+    _fragment = null;
+    _mapEverywhere(
+      (ref) => ref.id == id && ref.version == version ? ref.revoked() : ref,
+    );
+  }
+
+  /// Changes items in the draft and in every step that could bring them back.
+  void _mapEverywhere(Ref Function(Ref) map) {
     for (final stack in [_undo, _redo]) {
       for (var i = 0; i < stack.length; i++) {
         stack[i] = stack[i].mapRefs(map);
       }
     }
-    _fragment = null;
-    _mapRefs(map);
-  }
-
-  void _mapRefs(Ref Function(Ref) map) {
-    final refs = [for (final ref in _refs) map(ref)];
-    if (listEquals(refs, _refs)) return;
     var changed = false;
-    for (var i = 0; i < refs.length; i++) {
-      changed |=
-          refs[i].label != _refs[i].label || refs[i].state != _refs[i].state;
+    List<Ref> apply(List<Ref> from) {
+      final next = [for (final ref in from) map(ref)];
+      for (var i = 0; i < next.length; i++) {
+        changed |=
+            next[i].label != from[i].label || next[i].state != from[i].state;
+      }
+      return next;
     }
+
+    final refs = apply(_refs);
+    final files = apply(_files);
     if (!changed) return;
     _refs = refs;
+    _files = files;
     _version++;
     notifyListeners();
   }
@@ -372,9 +624,12 @@ class ComposerController extends TextEditingController {
   void _restore(_Snapshot snapshot, TextEditingValue value) {
     _marks = snapshot.marks;
     _refs = snapshot.refs;
+    _files = snapshot.files;
     _lastEdit = _Edit.other;
     _version++;
     super.value = value;
+    // Items may differ even when the text does not.
+    notifyListeners();
   }
 
   void _step(List<_Snapshot> from, List<_Snapshot> to) {
@@ -392,30 +647,59 @@ class ComposerController extends TextEditingController {
     final range = selection;
     if (!range.isValid || range.isCollapsed) return;
     final fragment = _slice(range.start, range.end);
-    var ref = 0;
-    final plain = fragment.text.replaceAllMapped(placeholder, (_) {
-      final item = fragment.refs[ref++];
-      return item.unavailable ? unavailableLabel : item.label;
-    });
-    _fragment = (plain, fragment);
+    final plain = fragment.spelled((item) => item.plain(unavailableLabel)).text;
+    _fragment = (plain, fragment, cut: false);
     await Clipboard.setData(ClipboardData(text: plain));
     if (cut && selection == range) {
       _replace(range.start, range.end, const Content());
+      _fragment = (plain, fragment, cut: true);
     }
   }
 
-  Future<void> paste() async {
-    final data = await Clipboard.getData(Clipboard.kTextPlain);
-    final plain = data?.text;
-    if (plain == null) return;
+  /// A pasted file or folded text is an item of its own. One being [moved]
+  /// keeps its identity, unless the request already has it.
+  Content _distinct(Content pasted, {required bool moved}) {
+    final from = _count(text.substring(0, _caret.start));
+    final to = _count(text.substring(0, _caret.end));
+    final here = {
+      for (final ref in [..._files, ..._refs.take(from), ..._refs.skip(to)])
+        ref.id,
+    };
+    return Content(pasted.text, pasted.marks, [
+      for (final ref in pasted.refs)
+        (ref.handle != null || ref.fold != null) && !(moved && here.add(ref.id))
+            ? ref.again()
+            : ref,
+    ]);
+  }
+
+  /// [plain] drops the formatting of what was copied elsewhere.
+  Future<void> paste({bool plain = false}) async {
+    final data = await clipboard.read();
+    if (data == null) return;
+    if (data.files.isNotEmpty) onPastedFiles?.call(data.files);
+    final html = plain ? null : data.html;
+    final text = data.text;
     final own = _fragment;
-    _replace(
-      _caret.start,
-      _caret.end,
-      own != null && own.$1 == plain
-          ? own.$2
-          : Content(plain.replaceAll(placeholder, '')),
-    );
+    final Content fragment;
+    var moved = false;
+    if (!plain && own != null && own.$1 == text) {
+      fragment = own.$2;
+      moved = own.cut;
+      _fragment = (own.$1, own.$2, cut: false);
+    } else if (html != null) {
+      fragment = htmlToContent(html);
+    } else if (text != null) {
+      fragment = Content(
+        text.replaceAll('\r\n', '\n').replaceAll(placeholder, ''),
+      );
+    } else {
+      return;
+    }
+    if (fragment.text.isEmpty) return;
+    final start = _caret.start;
+    _replace(start, _caret.end, _distinct(fragment, moved: moved));
+    onPasted?.call(start, start + fragment.text.length);
   }
 
   @override
@@ -424,68 +708,191 @@ class ComposerController extends TextEditingController {
     TextStyle? style,
     required bool withComposing,
   }) {
-    final c = SandyColors.of(context);
-    final composing = withComposing && value.isComposingRangeValid
-        ? value.composing
-        : TextRange.empty;
-    final cuts = <int>{
-      0,
-      text.length,
-      if (composing.isValid) ...[composing.start, composing.end],
-      for (final m in _marks) ...[m.start, m.end],
-      for (final m in placeholder.allMatches(text)) ...[m.start, m.end],
-    }.where((i) => i >= 0 && i <= text.length).toList()..sort();
-
-    final spans = <InlineSpan>[];
-    var ref = 0;
-    for (var i = 0; i + 1 < cuts.length; i++) {
-      final start = cuts[i];
-      final run = text.substring(start, cuts[i + 1]);
-      if (run == placeholder && ref < _refs.length) {
+    return markedText(
+      text,
+      _marks,
+      SandyColors.of(context),
+      style: style,
+      composing: withComposing && value.isComposingRangeValid
+          ? value.composing
+          : TextRange.empty,
+      itemAt: (index, start) {
+        if (index >= _refs.length) return null;
         final selected =
             selection.isValid &&
             selection.start <= start &&
             selection.end > start;
-        spans.add(
-          WidgetSpan(
-            alignment: PlaceholderAlignment.middle,
-            child:
-                refBuilder?.call(_refs[ref], selected) ??
-                Text(_refs[ref].label),
-          ),
+        return WidgetSpan(
+          alignment: PlaceholderAlignment.middle,
+          child:
+              refBuilder?.call(_refs[index], selected) ??
+              Text(_refs[index].label),
         );
+      },
+    );
+  }
+}
+
+/// How text with marks looks, in the editor and in a saved request. [itemAt]
+/// draws the nth placeholder, which stands at `start`.
+TextSpan markedText(
+  String text,
+  List<Mark> marks,
+  SandyColors c, {
+  TextStyle? style,
+  TextRange composing = TextRange.empty,
+  InlineSpan? Function(int index, int start)? itemAt,
+}) {
+  final cuts = <int>{
+    0,
+    text.length,
+    if (composing.isValid) ...[composing.start, composing.end],
+    for (final m in marks) ...[m.start, m.end],
+    for (final m in placeholder.allMatches(text)) ...[m.start, m.end],
+  }.where((i) => i >= 0 && i <= text.length).toList()..sort();
+
+  final spans = <InlineSpan>[];
+  var ref = 0;
+  for (var i = 0; i + 1 < cuts.length; i++) {
+    final start = cuts[i];
+    final run = text.substring(start, cuts[i + 1]);
+    if (run == placeholder) {
+      final item = itemAt?.call(ref, start);
+      if (item != null) {
+        spans.add(item);
         ref++;
         continue;
       }
-      final names = {
-        for (final m in _marks)
-          if (m.start <= start && start < m.end) m.name,
-      };
-      final code = names.contains('code') || names.contains('codeBlock');
-      final underline =
-          names.contains('link') ||
-          (composing.isValid &&
-              start >= composing.start &&
-              start < composing.end);
-      spans.add(
-        TextSpan(
-          text: run,
-          style: TextStyle(
-            fontWeight: names.contains('bold') || names.contains('heading')
-                ? FontWeight.w600
-                : null,
-            fontStyle: names.contains('italic') ? FontStyle.italic : null,
-            fontSize: names.contains('heading') ? 17 : null,
-            fontFamily: code ? monoFamily : null,
-            backgroundColor: code ? c.docket : null,
-            color: names.contains('link') ? c.accent : null,
-            decoration: underline ? TextDecoration.underline : null,
-          ),
-        ),
-      );
     }
-    return TextSpan(style: style, children: spans);
+    final here = [
+      for (final m in marks)
+        if (m.start <= start && start < m.end) m,
+    ];
+    final names = {for (final m in here) m.name};
+    final code = names.contains('code') || names.contains('code_block');
+    final quote = names.contains('quote');
+    final label = names.contains('item');
+    final gone = here.any((m) => m.extra['unavailable'] == true);
+    final underline =
+        names.contains('link') ||
+        (composing.isValid &&
+            start >= composing.start &&
+            start < composing.end);
+    spans.add(
+      TextSpan(
+        text: run,
+        style: TextStyle(
+          fontWeight: names.contains('bold') || names.contains('heading')
+              ? FontWeight.w600
+              : label
+              ? FontWeight.w500
+              : null,
+          fontStyle: names.contains('italic') ? FontStyle.italic : null,
+          fontSize: names.contains('heading') ? 17 : null,
+          fontFamily: code ? monoFamily : null,
+          backgroundColor: gone
+              ? c.attentionGround
+              : code || label
+              ? c.docket
+              : null,
+          color: gone
+              ? c.attention
+              : names.contains('link')
+              ? c.accent
+              : quote
+              ? c.ink2
+              : null,
+          decoration: underline ? TextDecoration.underline : null,
+        ),
+      ),
+    );
   }
+  return TextSpan(style: style, children: spans);
+}
+
+/// Draws the bullets and quote bars of [content] beside the text in [child].
+class Gutter extends StatelessWidget {
+  const Gutter({
+    super.key,
+    required this.content,
+    this.repaint,
+    required this.child,
+  });
+  final Content Function() content;
+
+  /// Tells when to draw again between builds.
+  final Listenable? repaint;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => Builder(
+    builder: (field) => CustomPaint(
+      foregroundPainter: _Gutter(
+        content,
+        field,
+        SandyColors.of(context).ink2,
+        repaint,
+      ),
+      child: child,
+    ),
+  );
+}
+
+/// Draws what belongs beside a line: its bullet or its quote bar.
+class _Gutter extends CustomPainter {
+  _Gutter(this.content, this.field, this.color, Listenable? repaint)
+    : super(repaint: repaint);
+  final Content Function() content;
+  final BuildContext field;
+  final Color color;
+
+  static RenderEditable? _find(RenderObject? from) {
+    if (from is RenderEditable) return from;
+    RenderEditable? found;
+    from?.visitChildren((child) => found ??= _find(child));
+    return found;
+  }
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final drawn = content();
+    final marks = [
+      for (final m in drawn.marks)
+        if (m.name == 'bullet' || m.name == 'quote') m,
+    ];
+    if (marks.isEmpty) return;
+    final box = field.findRenderObject();
+    final editable = _find(box);
+    if (box is! RenderBox || editable == null) return;
+    final text = drawn.text;
+    final paint = Paint()..color = color;
+    canvas.clipRect(Offset.zero & size);
+    var line = 0;
+    while (line <= text.length) {
+      for (final m in marks) {
+        if (m.start <= line && line < m.end) {
+          final caret = editable.getLocalRectForCaret(
+            TextPosition(offset: line),
+          );
+          final at = box.globalToLocal(editable.localToGlobal(caret.topLeft));
+          if (m.name == 'bullet') {
+            canvas.drawCircle(at + Offset(-7, caret.height / 2), 2.5, paint);
+          } else {
+            canvas.drawRect(
+              Rect.fromLTWH(at.dx - 9, at.dy, 2, caret.height),
+              paint,
+            );
+          }
+        }
+      }
+      final next = text.indexOf('\n', line);
+      if (next < 0) break;
+      line = next + 1;
+    }
+  }
+
+  @override
+  bool shouldRepaint(_Gutter old) => true;
 }
 
 bool isDesktop(TargetPlatform platform) => const {
@@ -501,7 +908,13 @@ class RefChip extends StatelessWidget {
     super.key,
     required this.label,
     this.selected = false,
+    this.icon,
+    this.attention = false,
   });
+  final IconData? icon;
+
+  /// The person has to decide about it.
+  final bool attention;
   final Ref item;
   final String label;
   final bool selected;
@@ -509,14 +922,15 @@ class RefChip extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = SandyColors.of(context);
-    final color = item.unavailable ? c.attention : c.ink;
+    final marked = attention || item.unavailable;
+    final color = marked ? c.attention : c.ink;
     // The editor already scales inline widgets with the text.
     return Container(
       constraints: const BoxConstraints(maxWidth: 220),
       margin: const EdgeInsets.symmetric(horizontal: 2),
       padding: const EdgeInsets.symmetric(horizontal: 6),
       decoration: BoxDecoration(
-        color: item.unavailable ? c.attentionGround : c.docket,
+        color: marked ? c.attentionGround : c.docket,
         borderRadius: BorderRadius.circular(4),
         border: Border.all(
           color: selected ? c.accent : Colors.transparent,
@@ -529,9 +943,7 @@ class RefChip extends StatelessWidget {
           Icon(
             item.unavailable
                 ? Icons.block_outlined
-                : item.kind == 'attachment'
-                ? Icons.description_outlined
-                : Icons.bookmark_outline,
+                : icon ?? Icons.description_outlined,
             size: 14,
             color: color,
           ),
@@ -569,7 +981,25 @@ class Composer extends StatelessWidget {
     required this.enterAddsLine,
     this.header,
     this.tools = const [],
+    this.expanded = false,
+    this.intercept,
+    this.onLink,
+    this.onExpand,
+    this.onAttach,
+    this.onSuggestion,
   });
+
+  /// Fills the height it is given.
+  final bool expanded;
+
+  /// Sees keys first, for an open suggestion list.
+  final KeyEventResult Function(KeyEvent event)? intercept;
+  final VoidCallback? onLink;
+  final VoidCallback? onExpand;
+  final VoidCallback? onAttach;
+
+  /// Takes the suggestion, if one is shown.
+  final VoidCallback? onSuggestion;
 
   final ComposerController controller;
   final FocusNode focusNode;
@@ -578,8 +1008,8 @@ class Composer extends StatelessWidget {
   final String hint;
   final String sendLabel;
 
-  /// Null while there is nothing that can be sent.
-  final VoidCallback? onSend;
+  /// Always there to press: it says itself why nothing left.
+  final VoidCallback onSend;
   final bool enterAddsLine;
   final Widget? header;
   final List<Widget> tools;
@@ -588,16 +1018,13 @@ class Composer extends StatelessWidget {
     final keys = HardwareKeyboard.instance;
     final desktop = isDesktop(Theme.of(context).platform);
     final command = keys.isMetaPressed || keys.isControlPressed;
-    if (event is KeyDownEvent && command) {
-      final mark = switch (event.logicalKey) {
-        LogicalKeyboardKey.keyB => 'bold',
-        LogicalKeyboardKey.keyI => 'italic',
-        _ => null,
-      };
-      if (mark != null) {
-        controller.toggleMark(mark);
-        return KeyEventResult.handled;
-      }
+    // While composing, keys belong to the input method.
+    if (controller.value.composing.isCollapsed) {
+      final taken = intercept?.call(event);
+      if (taken == KeyEventResult.handled) return taken!;
+    }
+    if (event is KeyDownEvent && command && _shortcut(event.logicalKey)) {
+      return KeyEventResult.handled;
     }
     final enter =
         event.logicalKey == LogicalKeyboardKey.enter ||
@@ -614,9 +1041,35 @@ class Composer extends StatelessWidget {
     if (newline) {
       controller.insertText('\n');
     } else if (event is KeyDownEvent) {
-      onSend?.call();
+      onSend();
     }
     return KeyEventResult.handled;
+  }
+
+  bool _shortcut(LogicalKeyboardKey key) {
+    final shift = HardwareKeyboard.instance.isShiftPressed;
+    void Function()? mark(String name) =>
+        () => controller.toggleMark(name);
+    final run = switch (key) {
+      LogicalKeyboardKey.keyB when !shift => mark('bold'),
+      LogicalKeyboardKey.keyI when !shift => mark('italic'),
+      LogicalKeyboardKey.keyE when !shift => mark('code'),
+      LogicalKeyboardKey.keyC when shift => mark('code_block'),
+      LogicalKeyboardKey.keyH when shift => mark('heading'),
+      // Shift changes what a digit key is called on some layouts.
+      LogicalKeyboardKey.digit8 ||
+      LogicalKeyboardKey.asterisk when shift => mark('bullet'),
+      LogicalKeyboardKey.digit9 ||
+      LogicalKeyboardKey.parenthesisLeft when shift => mark('quote'),
+      LogicalKeyboardKey.keyK when !shift => onLink,
+      LogicalKeyboardKey.keyE when shift => onExpand,
+      LogicalKeyboardKey.keyA when shift => onAttach,
+      LogicalKeyboardKey.keyV when shift => () => controller.paste(plain: true),
+      LogicalKeyboardKey.keyJ when !shift => onSuggestion,
+      _ => null,
+    };
+    run?.call();
+    return run != null;
   }
 
   Widget _contextMenu(BuildContext context, EditableTextState editable) {
@@ -634,11 +1087,20 @@ class Composer extends StatelessWidget {
       };
     }
 
+    final t = AppLocalizations.of(context);
+    final items = editable.contextMenuButtonItems;
     return AdaptiveTextSelectionToolbar.buttonItems(
       anchors: editable.contextMenuAnchors,
       buttonItems: [
-        for (final item in editable.contextMenuButtonItems)
-          item.copyWith(onPressed: own(item)),
+        for (final item in items) item.copyWith(onPressed: own(item)),
+        if (items.any((i) => i.type == ContextMenuButtonType.paste))
+          ContextMenuButtonItem(
+            label: t.pastePlain,
+            onPressed: () {
+              editable.hideToolbar();
+              controller.paste(plain: true);
+            },
+          ),
       ],
     );
   }
@@ -677,8 +1139,10 @@ class Composer extends StatelessWidget {
             scrollController: scrollController,
             autofocus: true,
             selectAllOnFocus: false,
-            minLines: 2,
+            expands: expanded,
+            minLines: expanded ? null : 2,
             maxLines: null,
+            textAlignVertical: TextAlignVertical.top,
             keyboardType: TextInputType.multiline,
             textInputAction: TextInputAction.newline,
             textCapitalization: TextCapitalization.sentences,
@@ -697,7 +1161,15 @@ class Composer extends StatelessWidget {
       ),
     );
 
-    return ListenableBuilder(
+    // Bullets and quote bars are drawn in the margin, beside the text.
+    final decorated = Gutter(
+      content: () => controller.content,
+      repaint: Listenable.merge([controller, scrollController]),
+      child: field,
+    );
+
+    // Its own buttons are part of the editor: tapping one keeps focus.
+    final box = ListenableBuilder(
       listenable: focusNode,
       builder: (context, child) => AnimatedContainer(
         duration: MediaQuery.disableAnimationsOf(context)
@@ -715,37 +1187,72 @@ class Composer extends StatelessWidget {
         child: child,
       ),
       child: Column(
-        mainAxisSize: MainAxisSize.min,
+        mainAxisSize: expanded ? MainAxisSize.max : MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          ?header,
-          Flexible(child: field),
+          // The buttons are laid out first, on one line or two. What explains
+          // then gives way before the text does.
+          Flexible(
+            fit: expanded ? FlexFit.tight : FlexFit.loose,
+            child: LayoutBuilder(
+              builder: (context, room) => Column(
+                mainAxisSize: expanded ? MainAxisSize.max : MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  if (header case final header?)
+                    ConstrainedBox(
+                      constraints: BoxConstraints(
+                        maxHeight: math.max(
+                          0,
+                          room.maxHeight -
+                              MediaQuery.textScalerOf(context).scale(48),
+                        ),
+                      ),
+                      child: SingleChildScrollView(child: header),
+                    ),
+                  Flexible(
+                    fit: expanded ? FlexFit.tight : FlexFit.loose,
+                    child: decorated,
+                  ),
+                ],
+              ),
+            ),
+          ),
           Padding(
             padding: const EdgeInsets.all(8),
-            child: Row(
-              children: [
-                ...tools,
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Align(
-                    alignment: AlignmentDirectional.centerEnd,
-                    child: FilledButton(
-                      key: const Key('send'),
-                      style: FilledButton.styleFrom(
-                        minimumSize: Size(64, target),
-                        disabledBackgroundColor: c.docket,
-                        disabledForegroundColor: c.muted,
-                      ),
-                      onPressed: onSend,
-                      child: Text(sendLabel),
-                    ),
-                  ),
+            child: IconButtonTheme(
+              data: IconButtonThemeData(
+                style: theme.iconButtonTheme.style!.copyWith(
+                  minimumSize: WidgetStatePropertyAll(Size.square(target)),
+                  visualDensity: VisualDensity.standard,
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                 ),
-              ],
+              ),
+              // Send takes its own line when the tools leave it no room.
+              child: OverflowBar(
+                key: const Key('toolbar'),
+                alignment: MainAxisAlignment.spaceBetween,
+                overflowAlignment: OverflowBarAlignment.end,
+                spacing: 8,
+                children: [
+                  Wrap(spacing: 4, children: tools),
+                  FilledButton(
+                    key: const Key('send'),
+                    style: FilledButton.styleFrom(
+                      minimumSize: Size(64, target),
+                      visualDensity: VisualDensity.standard,
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    ),
+                    onPressed: onSend,
+                    child: Text(sendLabel),
+                  ),
+                ],
+              ),
             ),
           ),
         ],
       ),
     );
+    return TextFieldTapRegion(child: box);
   }
 }

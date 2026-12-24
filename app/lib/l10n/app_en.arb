@@ -1,29 +1,11 @@
 {
   "@@locale": "en",
   "appName": "Sandy",
-  "general": "General",
   "emptyPrompt": "What do you need done?",
-  "emptyHelp": "Write it the way you would ask a person. Sandy does the work and checks the result.",
-  "examplesLabel": "Or start from an example",
-  "exampleExpenses": "Tidy up this month's expenses from my file",
-  "exampleCompare": "Compare these two quotes",
-  "exampleInvite": "Write an invitation for Sunday's family lunch",
-  "sampleExpenses": "December expenses",
-  "sampleGroceries": "Groceries",
-  "samplePower": "Electricity",
-  "sampleInternet": "Internet",
-  "sampleFuel": "Fuel",
-  "sampleCheaper": "Quote B saves you",
-  "samplePrice": "Price",
-  "sampleDelivery": "Delivery",
-  "sampleTotal": "Total",
-  "sampleInvite": "Family lunch this Sunday at 11 at Mum's house. Please bring one dish to share.",
-  "afterSend": "What happens after Send",
-  "stepWork": "Sandy does the work on your computer",
-  "stepCheck": "The result is checked before you see it",
-  "stepOpen": "You open it here and can ask for changes",
+  "emptyHelp": "Write it like a normal message. Your computer is not connected yet, so your request is kept here for now.",
+  "examplesLabel": "Or try one of these",
   "composerLabel": "Your request",
-  "composerHint": "Describe the result you want",
+  "composerHint": "Write your request",
   "attach": "Add files",
   "attachUnavailable": "Adding files is not available yet.",
   "language": "Language",
@@ -38,12 +20,13 @@
     }
   },
   "send": "Send",
-  "hostNotConnected": "Not connected to your computer yet",
-  "savedNotSent": "Saved here, not sent",
+  "statusSending": "Sending",
+  "statusUnknown": "Sent, but no answer. It may have arrived",
+  "savedNotSent": "Not sent yet. Your computer is not connected",
   "notSaved": "Not saved yet",
   "updateNeeded": "Update Sandy to send this. Your request is kept on this device.",
-  "refused": "Your computer did not accept this. Your request is kept on this device.",
-  "preservedDraft": "An earlier draft could not be opened. It is kept unchanged on this device.",
+  "refused": "Your computer did not accept this request. It is kept here. Press Edit to check it, then Send",
+  "preservedDraft": "Something you wrote earlier could not be opened. It is kept unchanged on this device.",
   "dismiss": "Dismiss",
   "replyingTo": "Replying to {target}",
   "@replyingTo": {
@@ -54,5 +37,235 @@
     }
   },
   "unavailableItem": "Unavailable item",
-  "removeUnavailable": "Remove the unavailable item to send."
+  "removeUnavailable": "Remove the unavailable item to send.",
+  "groupAction": "Actions",
+  "groupSkill": "Skills",
+  "groupFile": "Attached files",
+  "groupResult": "Library results",
+  "groupSource": "Sources",
+  "groupProject": "Projects",
+  "groupConversation": "Conversations",
+  "groupApp": "Apps",
+  "groupTool": "Tools",
+  "noMatches": "No matches",
+  "searching": "Looking…",
+  "optionPosition": "{name}, {group}, {index} of {count}",
+  "@optionPosition": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      },
+      "group": {
+        "type": "String"
+      },
+      "index": {
+        "type": "String"
+      },
+      "count": {
+        "type": "String"
+      }
+    }
+  },
+  "versionLabel": "version {version}",
+  "@versionLabel": {
+    "placeholders": {
+      "version": {
+        "type": "String"
+      }
+    }
+  },
+  "search": "Search",
+  "whenConnected": "When your computer is connected",
+  "needsComputer": "Needs your computer connected",
+  "chooseFiles": "Choose files",
+  "dictate": "Dictate",
+  "liveVoice": "Live voice",
+  "screenCapture": "Capture screen",
+  "filesGoTo": "These go to {computer} when you send",
+  "@filesGoTo": {
+    "placeholders": {
+      "computer": {
+        "type": "String"
+      }
+    }
+  },
+  "fileCount": "{count, plural, one{{count} file} other{{count} files}}",
+  "@fileCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "stateAttached": "Attached here",
+  "stateCopying": "Copying to {computer}, {percent}%",
+  "@stateCopying": {
+    "placeholders": {
+      "computer": {
+        "type": "String"
+      },
+      "percent": {
+        "type": "String"
+      }
+    }
+  },
+  "stateAvailable": "On {computer}",
+  "@stateAvailable": {
+    "placeholders": {
+      "computer": {
+        "type": "String"
+      }
+    }
+  },
+  "coverageAll": "Read all of it",
+  "coverageSheets": "Read all {count} sheets",
+  "@coverageSheets": {
+    "placeholders": {
+      "count": {
+        "type": "String"
+      }
+    }
+  },
+  "coverageTextOnly": "Text only, charts skipped",
+  "coverageNoReader": "Kept, no reader available",
+  "failInterrupted": "Copy stopped",
+  "failTooLarge": "Too large to copy",
+  "failDamaged": "Damaged file",
+  "failLocked": "Password protected",
+  "failMissing": "No longer on this device",
+  "retry": "Try again",
+  "replace": "Replace",
+  "remove": "Remove",
+  "moveUp": "Move up",
+  "moveDown": "Move down",
+  "dragToReorder": "Drag to reorder",
+  "fileOptions": "Options for {name}",
+  "@fileOptions": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "removedFile": "Removed {name}",
+  "@removedFile": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "undo": "Undo",
+  "cancel": "Cancel",
+  "longPaste": "Long paste, {size}: {line}",
+  "@longPaste": {
+    "placeholders": {
+      "size": {
+        "type": "String"
+      },
+      "line": {
+        "type": "String"
+      }
+    }
+  },
+  "attachAsText": "Attach as text file",
+  "keepAsText": "Keep as text",
+  "showAsText": "Show as text",
+  "pastePlain": "Paste as plain text",
+  "format": "Format",
+  "bold": "Bold",
+  "italic": "Italic",
+  "code": "Code",
+  "codeBlock": "Code block",
+  "quote": "Quote",
+  "heading": "Heading",
+  "list": "List",
+  "link": "Link",
+  "linkAddress": "Web or mail address",
+  "addLink": "Add link",
+  "badLink": "Use a web or mail address",
+  "fullEditor": "Full editor",
+  "smallEditor": "Smaller editor",
+  "suggestion": "Suggestion",
+  "suggestionKey": "{shortcut} to use it",
+  "@suggestionKey": {
+    "placeholders": {
+      "shortcut": {
+        "type": "String"
+      }
+    }
+  },
+  "suggestions": "Suggestions",
+  "reply": "Reply",
+  "quoteMessage": "Quote",
+  "edit": "Edit",
+  "removedRequest": "Request removed",
+  "cancelReply": "Cancel reply",
+  "recording": "Recording",
+  "paused": "Paused",
+  "pause": "Pause",
+  "resume": "Resume",
+  "finish": "Finish",
+  "captureCancelled": "Cancelled. Nothing was kept",
+  "microphoneDenied": "Microphone access was not allowed. Allow it in system settings",
+  "screenDenied": "Screen access was not allowed. Allow it in system settings",
+  "transcript": "Transcript",
+  "insert": "Insert",
+  "discard": "Discard",
+  "addShort": "Add files",
+  "more": "More",
+  "move": "Move",
+  "exampleExpenses": "Tidy up my expense notes",
+  "exampleCompare": "Compare two price quotes",
+  "exampleInvite": "Write a family lunch invitation",
+  "tryIt": "Try it",
+  "tagline": "Your AI assistant",
+  "statusNeedsYou": "Not sent. {count, plural, one{{count} file needs you} other{{count} files need you}}",
+  "@statusNeedsYou": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "statusRefused": "Not sent. Your computer did not accept it",
+  "statusUpdate": "Not sent. Sandy needs an update first",
+  "statusStopped": "Not sent. Copying stopped",
+  "continueCopy": "Continue",
+  "statusCopying": "Goes when the files are on {computer}",
+  "@statusCopying": {
+    "placeholders": {
+      "computer": {
+        "type": "String"
+      }
+    }
+  },
+  "statusBehind": "Goes after the request above",
+  "stopCopy": "Stop",
+  "stopCopyOf": "Stop copying {name}",
+  "@stopCopyOf": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "stateStopped": "Not copied yet",
+  "changingRequest": "Changing your request",
+  "cancelChange": "Cancel the change",
+  "statusChanging": "You are changing this",
+  "tooLong": "This is {size} long. One request can hold {limit}",
+  "@tooLong": {"placeholders": {"size": {"type": "String"}, "limit": {"type": "String"}}},
+  "tooManyParts": "This has {count} separate pieces. One request can hold {limit}. Fewer files or less formatting helps",
+  "@tooManyParts": {"placeholders": {"count": {"type": "int"}, "limit": {"type": "int"}}},
+  "shorten": "Shorten it",
+  "labelChanged": "Changed: {name}",
+  "@labelChanged": {"placeholders": {"name": {"type": "String"}}},
+  "labelGone": "Not available: {name}",
+  "@labelGone": {"placeholders": {"name": {"type": "String"}}},
+  "itemChanged": "{name} has changed since you chose it",
+  "@itemChanged": {"placeholders": {"name": {"type": "String"}}},
+  "useNew": "Use the new one",
+  "itemGone": "{name} is no longer available",
+  "@itemGone": {"placeholders": {"name": {"type": "String"}}}
 }
