@@ -1,4 +1,4 @@
-use sandy_core::ports::{Clock, UnixMillis};
+use sandy_core::ports::{Clock, Session, UnixMillis};
 use sandy_core::protocol::{Query, RefusalCode, Reply};
 use sandy_host::workspace::{Workspace, open_workspace};
 use serde_json::{Value, json};
@@ -30,7 +30,7 @@ fn request(view: &str) -> Vec<u8> {
 #[test]
 fn opens_general_offline() {
     let (temp, workspace) = workspace();
-    let reply = serde_json::to_value(workspace.query(general())).unwrap();
+    let reply = serde_json::to_value(workspace.query(&Session::owner(), general())).unwrap();
     assert_eq!(reply["view"]["viewRef"], "general");
     assert_eq!(
         reply["view"],
@@ -63,7 +63,7 @@ fn rejects_a_claimed_actor_or_role() {
         let mut value: Value = serde_json::from_slice(&request("general")).unwrap();
         value[field] = json!("admin");
         assert_eq!(
-            workspace.submit(&serde_json::to_vec(&value).unwrap()),
+            workspace.submit(&Session::owner(), &serde_json::to_vec(&value).unwrap()),
             Reply::refused(RefusalCode::InvalidRequest)
         );
     }
@@ -71,35 +71,41 @@ fn rejects_a_claimed_actor_or_role() {
 #[test]
 fn refuses_an_incompatible_write_without_changing_state() {
     let (_temp, workspace) = workspace();
-    let before = workspace.query(general());
+    let before = workspace.query(&Session::owner(), general());
     assert_eq!(
-        workspace.submit(br#"{"protocol":{"major":2,"minor":0},"operation":"SubmitMessage"}"#),
+        workspace.submit(
+            &Session::owner(),
+            br#"{"protocol":{"major":2,"minor":0},"operation":"SubmitMessage"}"#
+        ),
         Reply::refused(RefusalCode::UpgradeRequired)
     );
-    assert_eq!(before, workspace.query(general()));
+    assert_eq!(before, workspace.query(&Session::owner(), general()));
 }
 #[test]
 fn refuses_calls_after_close() {
     let (_temp, workspace) = workspace();
-    assert!(matches!(workspace.query(general()), Reply::Ok { .. }));
+    assert!(matches!(
+        workspace.query(&Session::owner(), general()),
+        Reply::Ok { .. }
+    ));
     workspace.close();
     assert_eq!(
-        workspace.query(general()),
+        workspace.query(&Session::owner(), general()),
         Reply::refused(RefusalCode::Unavailable)
     );
     assert_eq!(
-        workspace.submit(&request("general")),
+        workspace.submit(&Session::owner(), &request("general")),
         Reply::refused(RefusalCode::Unavailable)
     );
     assert_eq!(
-        workspace.submit(b"invalid"),
+        workspace.submit(&Session::owner(), b"invalid"),
         Reply::refused(RefusalCode::Unavailable)
     );
 }
 #[test]
 fn hides_unavailable_views_without_counts() {
     let (_temp, workspace) = workspace();
-    let reply = workspace.submit(&request("private"));
+    let reply = workspace.submit(&Session::owner(), &request("private"));
     assert_eq!(
         serde_json::to_string(&reply).unwrap(),
         r#"{"status":"refused","protocol":{"major":1,"minor":0},"code":"unavailable"}"#
@@ -147,7 +153,7 @@ fn matches_every_shared_exchange() {
         assert_eq!(fixture_reply, case["reply"]);
         let expected = compact(&segment[..stream.byte_offset()]);
         assert_eq!(
-            serde_json::to_string(&workspace.submit(&input)).unwrap(),
+            serde_json::to_string(&workspace.submit(&Session::owner(), &input)).unwrap(),
             expected,
             "{}",
             case["name"]
@@ -181,8 +187,28 @@ fn keeps_the_frozen_draft_example_consistent() {
     assert_eq!(fixture["changedReferenceCode"], "conflict");
     assert_eq!(fixture["successorDraft"]["revision"], "4");
     assert_ne!(fixture["successorDraft"]["parts"], frozen["parts"]);
+    let accepted = workspace.submit(&Session::owner(), &serde_json::to_vec(frozen).unwrap());
+    assert!(matches!(accepted, Reply::Accepted { .. }));
     assert_eq!(
-        workspace.submit(&serde_json::to_vec(frozen).unwrap()),
-        Reply::refused(RefusalCode::UnsupportedOperation)
+        workspace.submit(&Session::owner(), &serde_json::to_vec(frozen).unwrap()),
+        accepted
     );
+    assert_eq!(
+        workspace.submit(
+            &Session::owner(),
+            &serde_json::to_vec(&fixture["changedReferenceRequest"]).unwrap()
+        ),
+        Reply::refused(RefusalCode::Conflict)
+    );
+    let receipt_request =
+        json!({"protocol":{"major":1,"minor":0},"operation":"GetReceipt","commandId":"c1"});
+    assert_eq!(
+        workspace.submit(
+            &Session::owner(),
+            &serde_json::to_vec(&receipt_request).unwrap()
+        ),
+        accepted
+    );
+    let view = serde_json::to_value(workspace.query(&Session::owner(), general())).unwrap();
+    assert_ne!(view["view"]["revision"], "0");
 }

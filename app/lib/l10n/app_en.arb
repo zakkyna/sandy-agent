@@ -1,0 +1,471 @@
+{
+  "@@locale": "en",
+  "appName": "Sandy",
+  "general": "General",
+  "emptyPrompt": "What do you need done?",
+  "emptyHelp": "Write it the way you would ask a person. Sandy does the work and checks the result.",
+  "examplesLabel": "Or start from an example",
+  "exampleList": "Make a price list from my file",
+  "exampleChange": "Raise the brownie price by 10%",
+  "exampleReminder": "Write a reminder for Friday's stock count",
+  "sampleMenu": "Menu",
+  "sampleNote": "Stock count this Friday at 7 pm in the back room. Bring a pen.",
+  "afterSend": "What happens after Send",
+  "stepWork": "Sandy does the work on your computer",
+  "stepCheck": "The result is checked before you see it",
+  "stepOpen": "You open it here and can ask for changes",
+  "composerLabel": "Your request",
+  "composerHint": "Describe the result you want",
+  "attach": "Add files",
+  "attachUnavailable": "Adding files is not available yet.",
+  "language": "Language",
+  "useDeviceLanguage": "Use device language",
+  "enterAddsLine": "Enter adds a new line",
+  "enterAddsLineHint": "Send with {shortcut}",
+  "@enterAddsLineHint": {
+    "placeholders": {
+      "shortcut": {
+        "type": "String"
+      }
+    }
+  },
+  "send": "Send",
+  "hostNotConnected": "Not connected to your computer yet",
+  "savedNotSent": "Saved here, not sent",
+  "notSaved": "Not saved yet",
+  "updateNeeded": "Update Sandy to send this. Your request is kept on this device.",
+  "refused": "Your computer did not accept this. Your request is kept on this device. Check it, then press Send again",
+  "preservedDraft": "Something you wrote earlier could not be opened. It is kept unchanged on this device.",
+  "dismiss": "Dismiss",
+  "replyingTo": "Replying to {target}",
+  "@replyingTo": {
+    "placeholders": {
+      "target": {
+        "type": "String"
+      }
+    }
+  },
+  "unavailableItem": "Unavailable item",
+  "removeUnavailable": "Remove the unavailable item to send.",
+  "groupAction": "Actions",
+  "groupSkill": "Skills",
+  "groupFile": "Attached files",
+  "groupResult": "Library results",
+  "groupSource": "Sources",
+  "groupProject": "Projects",
+  "groupConversation": "Conversations",
+  "groupApp": "Apps",
+  "groupTool": "Tools",
+  "noMatches": "No matches",
+  "searching": "Looking…",
+  "optionPosition": "{name}, {group}, {index} of {count}",
+  "@optionPosition": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      },
+      "group": {
+        "type": "String"
+      },
+      "index": {
+        "type": "String"
+      },
+      "count": {
+        "type": "String"
+      }
+    }
+  },
+  "versionLabel": "version {version}",
+  "@versionLabel": {
+    "placeholders": {
+      "version": {
+        "type": "String"
+      }
+    }
+  },
+  "search": "Search",
+  "whenConnected": "When your computer is connected",
+  "needsComputer": "Needs your computer connected",
+  "chooseFiles": "Choose files",
+  "dictate": "Dictate",
+  "liveVoice": "Live voice",
+  "screenCapture": "Capture screen",
+  "filesGoTo": "These go to {computer} when you send",
+  "@filesGoTo": {
+    "placeholders": {
+      "computer": {
+        "type": "String"
+      }
+    }
+  },
+  "fileCount": "{count, plural, one{{count} file} other{{count} files}}",
+  "@fileCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "stateAttached": "Attached here",
+  "stateCopying": "Copying to {computer}, {percent}%",
+  "@stateCopying": {
+    "placeholders": {
+      "computer": {
+        "type": "String"
+      },
+      "percent": {
+        "type": "String"
+      }
+    }
+  },
+  "stateAvailable": "On {computer}",
+  "@stateAvailable": {
+    "placeholders": {
+      "computer": {
+        "type": "String"
+      }
+    }
+  },
+  "coverageAll": "Read all of it",
+  "coverageSheets": "Read all {count} sheets",
+  "@coverageSheets": {
+    "placeholders": {
+      "count": {
+        "type": "String"
+      }
+    }
+  },
+  "coverageTextOnly": "Text only, charts skipped",
+  "coverageNoReader": "Kept, no reader available",
+  "failInterrupted": "Copy stopped",
+  "failTooLarge": "Too large to copy",
+  "failDamaged": "Damaged file",
+  "failLocked": "Password protected",
+  "failMissing": "No longer on this device",
+  "retry": "Retry",
+  "replace": "Replace",
+  "remove": "Remove",
+  "moveUp": "Move up",
+  "moveDown": "Move down",
+  "dragToReorder": "Drag to reorder",
+  "fileOptions": "Options for {name}",
+  "@fileOptions": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "removedFile": "Removed {name}",
+  "@removedFile": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "undo": "Undo",
+  "heldTitle": "Not sent yet",
+  "heldWaiting": "Waiting for {names}",
+  "@heldWaiting": {
+    "placeholders": {
+      "names": {
+        "type": "String"
+      }
+    }
+  },
+  "heldHint": "Sends when the files are ready. Changing the request cancels that",
+  "heldFailed": "{name}: {reason}",
+  "@heldFailed": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      },
+      "reason": {
+        "type": "String"
+      }
+    }
+  },
+  "cancel": "Cancel",
+  "longPaste": "Long paste, {size}: {line}",
+  "@longPaste": {
+    "placeholders": {
+      "size": {
+        "type": "String"
+      },
+      "line": {
+        "type": "String"
+      }
+    }
+  },
+  "attachAsText": "Attach as text file",
+  "keepAsText": "Keep as text",
+  "showAsText": "Show as text",
+  "pastePlain": "Paste as plain text",
+  "format": "Format",
+  "bold": "Bold",
+  "italic": "Italic",
+  "code": "Code",
+  "codeBlock": "Code block",
+  "quote": "Quote",
+  "heading": "Heading",
+  "list": "List",
+  "link": "Link",
+  "linkAddress": "Web or mail address",
+  "addLink": "Add link",
+  "badLink": "Use a web or mail address",
+  "fullEditor": "Full editor",
+  "smallEditor": "Smaller editor",
+  "suggestion": "Suggestion",
+  "suggestionKey": "{shortcut} to use it",
+  "@suggestionKey": {
+    "placeholders": {
+      "shortcut": {
+        "type": "String"
+      }
+    }
+  },
+  "suggestions": "Suggestions",
+  "reply": "Reply",
+  "quoteMessage": "Quote",
+  "edit": "Edit",
+  "removedRequest": "Request removed",
+  "cancelReply": "Cancel reply",
+  "recording": "Recording",
+  "paused": "Paused",
+  "pause": "Pause",
+  "resume": "Resume",
+  "finish": "Finish",
+  "captureCancelled": "Cancelled. Nothing was kept",
+  "microphoneDenied": "Microphone access was not allowed. Allow it in system settings",
+  "screenDenied": "Screen access was not allowed. Allow it in system settings",
+  "transcript": "Transcript",
+  "insert": "Insert",
+  "discard": "Discard",
+  "addShort": "Add",
+  "more": "More",
+  "move": "Move",
+  "heldPressRetry": "Press Retry to copy the file again",
+  "heldPressReplace": "Replace or remove the file, then press Send",
+  "heldMore": "{count, plural, one{{count} more is marked in the list below} other{{count} more are marked in the list below}}",
+  "@heldMore": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "openFile": "Open file",
+  "saveCopy": "Save",
+  "changeAgain": "Change it again",
+  "makeAgain": "Make it again",
+  "openChecked": "Open the checked version",
+  "pageLoading": "Getting the page",
+  "pageUnavailable": "The picture of this page is not available. The file still opens",
+  "pagePicture": "Picture of the first page of {title}",
+  "@pagePicture": {
+    "placeholders": {
+      "title": {
+        "type": "String"
+      }
+    }
+  },
+  "versionNumber": "Version {version}",
+  "@versionNumber": {
+    "placeholders": {
+      "version": {
+        "type": "int"
+      }
+    }
+  },
+  "versionFrom": "Version {version}, made from {source}",
+  "@versionFrom": {
+    "placeholders": {
+      "version": {
+        "type": "int"
+      },
+      "source": {
+        "type": "String"
+      }
+    }
+  },
+  "olderVersion": "See version {version}",
+  "@olderVersion": {
+    "placeholders": {
+      "version": {
+        "type": "int"
+      }
+    }
+  },
+  "itemsInList": "{count, plural, one{{count} item on the list} other{{count} items on the list}}",
+  "@itemsInList": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "wasAmount": "was {amount}",
+  "@wasAmount": {
+    "placeholders": {
+      "amount": {
+        "type": "String"
+      }
+    }
+  },
+  "moreChanges": "{count, plural, one{{count} more change} other{{count} more changes}}",
+  "@moreChanges": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "notAllChecked": "Not everything could be checked",
+  "resultOutdated": "Your request changed after this file was made",
+  "resultChangedOutside": "This file was changed outside Sandy",
+  "checkRequest": "Changed as you asked",
+  "checkSamePrices": "Prices match your list",
+  "checkOthers": "Other prices stayed the same",
+  "checkComplete": "Every item is there",
+  "checkReadable": "The file opens and reads well",
+  "checkOriginal": "Your own list was not touched",
+  "checkMore": "Other checks",
+  "countOf": "{found} of {expected}",
+  "@countOf": {
+    "placeholders": {
+      "found": {
+        "type": "String"
+      },
+      "expected": {
+        "type": "String"
+      }
+    }
+  },
+  "checkNotRun": "not checked",
+  "checkFailed": "does not match",
+  "checkMismatch": "should be {expected}, is {found}",
+  "@checkMismatch": {
+    "placeholders": {
+      "expected": {
+        "type": "String"
+      },
+      "found": {
+        "type": "String"
+      }
+    }
+  },
+  "asInSource": "at the prices you gave",
+  "listLast": "{first} and {last}",
+  "@listLast": {
+    "placeholders": {
+      "first": {
+        "type": "String"
+      },
+      "last": {
+        "type": "String"
+      }
+    }
+  },
+  "waitingForAnswer": "Waiting for this: {names}",
+  "@waitingForAnswer": {
+    "placeholders": {
+      "names": {
+        "type": "String"
+      }
+    }
+  },
+  "makeOneDifferent": "Make one different",
+  "followsAnswer": "Same answer",
+  "leftOut": "Leave it out for now",
+  "pickAnswer": "Pick an answer",
+  "useAnswer": "Use this answer",
+  "useAnswerFor": "Use for {count} tasks",
+  "@useAnswerFor": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "workPending": "Waiting for its turn",
+  "workPendingInputs": "Waiting for your file",
+  "workRunning": "Working on it",
+  "workWaiting": "Needs your answer",
+  "workNeedsPermission": "Needs your permission",
+  "workChanged": "Your request changed, doing it again",
+  "workPaused": "Paused",
+  "workInterrupted": "Was interrupted, will continue",
+  "workNeedsReview": "Could not finish. Please take a look",
+  "workFinished": "Done",
+  "workStopped": "Stopped",
+  "stopWork": "Stop",
+  "needsYou": "Waiting for you",
+  "ready": "Ready",
+  "underWay": "Under way",
+  "nothingWaiting": "Nothing is waiting for you",
+  "nothingHere": "Nothing here now",
+  "showMore": "{count} more",
+  "@showMore": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "showLess": "Show less",
+  "newSince": "New",
+  "look": "Look",
+  "notNow": "Not now",
+  "library": "Library",
+  "libraryEmpty": "No files yet",
+  "libraryEmptyHint": "Every file Sandy makes for you appears here",
+  "allTopics": "All",
+  "resultChecked": "Checked",
+  "newTopic": "New topic",
+  "topics": "Topics",
+  "latest": "Newest",
+  "versions": "Versions",
+  "stillUnknown": "Still unknown",
+  "askSupplier": "Write a question to send",
+  "offerCheaper": "{name} saves you",
+  "@offerCheaper": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "offersSame": "Both cost the same",
+  "offerWinsBelow": "{name} is cheaper if {missing} stays under",
+  "@offerWinsBelow": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      },
+      "missing": {
+        "type": "String"
+      }
+    }
+  },
+  "offerTieAt": "At exactly {amount} both cost the same",
+  "@offerTieAt": {
+    "placeholders": {
+      "amount": {
+        "type": "String"
+      }
+    }
+  },
+  "offersOpen": "These cannot be compared yet",
+  "notStated": "not stated",
+  "free": "free",
+  "writtenIn": "Written in {file}",
+  "@writtenIn": {
+    "placeholders": {
+      "file": {
+        "type": "String"
+      }
+    }
+  },
+  "pressFigure": "Press a figure to see where it was written"
+}

@@ -1,0 +1,676 @@
+/// The private draft on this device: its model and where it is kept.
+library;
+
+import 'dart:convert';
+import 'dart:io';
+import 'dart:math';
+
+/// Stands in the draft text for one attachment or reference, so the caret can
+/// never be inside it.
+const placeholder = '\uFFFC';
+
+/// Version of the stored draft, independent of the editor widget.
+const draftFormatVersion = 1;
+
+final _random = Random.secure();
+
+String newId() => List.generate(
+  16,
+  (_) => _random.nextInt(256).toRadixString(16).padLeft(2, '0'),
+).join();
+
+/// An attached file, a deliberately picked skill, result or other source, or a
+/// long paste folded into one label. Identity is [kind], [id] and [version],
+/// never the visible label.
+class Ref {
+  const Ref({
+    required this.kind,
+    required this.id,
+    required this.version,
+    this.label = '',
+    this.target,
+    this.digest,
+    this.state = 'attached',
+    this.size,
+    this.detail,
+    this.handle,
+    this.progress = 0,
+    this.fold,
+    this.extra = const {},
+  });
+  const Ref.attachment(
+    String itemId,
+    String name,
+    String version,
+    String digest,
+  ) : this(
+        kind: 'attachment',
+        id: itemId,
+        label: name,
+        version: version,
+        digest: digest,
+      );
+  const Ref.reference(String target, String id, String version, String label)
+    : this(
+        kind: 'reference',
+        target: target,
+        id: id,
+        version: version,
+        label: label,
+      );
+
+  /// `attachment`, `reference` or `paste`.
+  final String kind;
+
+  /// For a reference: skill, result, source, project, conversation, app or tool.
+  final String? target;
+  final String id;
+  final String version;
+  final String label;
+  final String? digest;
+
+  /// attached, transferring, available, readable, failed or unavailable.
+  final String state;
+
+  /// Size in bytes, of a file or a folded paste.
+  final int? size;
+
+  /// What could be read, or why it failed, as a code from the transfer.
+  final String? detail;
+
+  /// Where this device finds the bytes of a file.
+  final String? handle;
+
+  /// Share copied so far. It is not stored.
+  final double progress;
+
+  /// The exact text and formatting of a folded paste.
+  final Content? fold;
+
+  /// Fields from a newer client, kept aside.
+  final Map<String, Object?> extra;
+
+  bool get unavailable => state == 'unavailable';
+
+  /// The computer has the file, so it can be part of a request.
+  bool get ready => state == 'available' || state == 'readable';
+
+  Ref renamed(String label) => Ref(
+    kind: kind,
+    id: id,
+    version: version,
+    label: label,
+    target: target,
+    digest: digest,
+    state: state,
+    size: size,
+    detail: detail,
+    handle: handle,
+    progress: progress,
+    fold: fold,
+    extra: extra,
+  );
+
+  /// The same item after news from the transfer.
+  Ref moved(
+    String state, {
+    double progress = 0,
+    String? digest,
+    String? detail,
+  }) => Ref(
+    kind: kind,
+    id: id,
+    version: version,
+    label: label,
+    target: target,
+    digest: digest ?? this.digest,
+    state: state,
+    size: size,
+    detail: detail,
+    handle: handle,
+    progress: progress,
+    fold: fold,
+    extra: extra,
+  );
+
+  /// The same file or folded text, added a second time as an item of its own.
+  Ref again() => Ref(
+    kind: kind,
+    id: newId(),
+    version: version,
+    label: label,
+    size: size,
+    handle: handle,
+    fold: fold,
+    extra: extra,
+  );
+
+  /// Keeps identity only. A revoked source's name and digest are forgotten.
+  Ref revoked() => Ref(
+    kind: kind,
+    id: id,
+    version: version,
+    target: target,
+    state: 'unavailable',
+  );
+
+  factory Ref.fromPart(Map<String, Object?> part) {
+    final rest = {...part};
+    final kind = rest.remove('kind')! as String;
+    final attachment = kind == 'attachment';
+    final state = rest.remove('state') as String? ?? 'attached';
+    final fold = rest.remove('parts') as List?;
+    // Drafts saved before the host named this field.
+    final older = rest.remove('refKind');
+    return Ref(
+      kind: kind,
+      id: rest.remove(attachment ? 'itemId' : 'id')! as String,
+      version: rest.remove('version')! as String,
+      label: rest.remove(attachment ? 'name' : 'label') as String? ?? '',
+      target: kind == 'reference'
+          ? (rest.remove('target') ?? older)! as String
+          : null,
+      digest: rest.remove('digest') as String?,
+      // A copy does not survive the app closing.
+      state: state == 'transferring' ? 'attached' : state,
+      size: rest.remove('size') as int?,
+      detail: rest.remove('detail') as String?,
+      handle: rest.remove('handle') as String?,
+      fold: fold == null ? null : Content.fromParts(fold),
+      extra: rest,
+    );
+  }
+
+  Map<String, Object?> toPart({bool forHost = false}) {
+    final attachment = kind == 'attachment';
+    return {
+      if (!forHost) ...extra,
+      'kind': kind,
+      'target': ?target,
+      attachment ? 'itemId' : 'id': id,
+      // A reference's label is private to this device.
+      if (!unavailable && !(forHost && kind == 'reference'))
+        attachment ? 'name' : 'label': label,
+      'version': version,
+      'digest': ?digest,
+      if (!forHost) ...{
+        if (state != 'attached') 'state': state,
+        'size': ?size,
+        'detail': ?detail,
+        'handle': ?handle,
+        'parts': ?fold?.parts(),
+      },
+    };
+  }
+}
+
+/// A formatted range. [extra] carries mark fields such as a link's `url`; an
+/// empty [name] holds run fields from a newer client.
+class Mark {
+  const Mark(this.name, this.start, this.end, [this.extra = const {}]);
+  final String name;
+  final int start;
+  final int end;
+  final Map<String, Object?> extra;
+
+  Mark at(int start, int end) => Mark(name, start, end, extra);
+
+  @override
+  bool operator ==(Object other) =>
+      other is Mark &&
+      other.name == name &&
+      other.start == start &&
+      other.end == end;
+  @override
+  int get hashCode => Object.hash(name, start, end);
+  @override
+  String toString() => '$name[$start,$end)';
+}
+
+/// Joins touching or overlapping ranges of the same format and drops empty ones.
+List<Mark> mergeMarks(Iterable<Mark> marks) {
+  final merged = <Mark>[];
+  final sorted = marks.where((m) => m.end > m.start).toList()
+    ..sort((a, b) => a.start - b.start);
+  for (final mark in sorted) {
+    final i = merged.indexWhere(
+      (m) =>
+          m.name == mark.name &&
+          jsonEncode(m.extra) == jsonEncode(mark.extra) &&
+          mark.start <= m.end,
+    );
+    if (i < 0) {
+      merged.add(mark);
+    } else if (mark.end > merged[i].end) {
+      merged[i] = merged[i].at(merged[i].start, mark.end);
+    }
+  }
+  return merged;
+}
+
+/// Plain UTF-16 text with marks beside it. The nth [placeholder] in [text] is
+/// `refs[n]`. [files] are attached beside the text, in the order they are sent.
+class Content {
+  const Content([
+    this.text = '',
+    this.marks = const [],
+    this.refs = const [],
+    this.files = const [],
+  ]);
+
+  factory Content.fromParts(List<Object?> parts, [List<Object?>? files]) {
+    final text = StringBuffer();
+    final marks = <Mark>[];
+    final refs = <Ref>[];
+    for (final part in parts) {
+      final map = (part! as Map).cast<String, Object?>();
+      switch (map['kind']) {
+        case 'text':
+          final run = (map['text']! as String).replaceAll(placeholder, '');
+          final start = text.length;
+          final end = start + run.length;
+          final extra = {...map}
+            ..remove('kind')
+            ..remove('text')
+            ..remove('marks');
+          for (final mark in map['marks']! as List) {
+            if (mark is Map) {
+              final fields = {...mark.cast<String, Object?>()};
+              final name = fields.remove('kind')! as String;
+              marks.add(Mark(name, start, end, fields));
+            } else {
+              marks.add(Mark(mark as String, start, end));
+            }
+          }
+          if (extra.isNotEmpty) marks.add(Mark('', start, end, extra));
+          text.write(run);
+        case 'attachment' || 'reference' || 'paste':
+          refs.add(Ref.fromPart(map));
+          text.write(placeholder);
+        default:
+          throw FormatException('Unknown part ${map['kind']}');
+      }
+    }
+    return Content(text.toString(), mergeMarks(marks), refs, [
+      for (final file in files ?? const []) Ref.fromPart((file! as Map).cast()),
+    ]);
+  }
+
+  final String text;
+  final List<Mark> marks;
+  final List<Ref> refs;
+  final List<Ref> files;
+
+  bool get isEmpty => text.trim().isEmpty && files.isEmpty;
+
+  /// This, then [more] on a line below it.
+  Content followedBy(Content more) {
+    final gap = text.isEmpty ? '' : '\n';
+    final at = text.length + gap.length;
+    return Content(
+      '$text$gap${more.text}',
+      [...marks, for (final m in more.marks) m.at(m.start + at, m.end + at)],
+      [...refs, ...more.refs],
+      [...files, ...more.files],
+    );
+  }
+
+  /// Ordered text runs and items, in the protocol's shape. [forHost] leaves out
+  /// everything the host does not accept, opens folded pastes and adds [files].
+  List<Map<String, Object?>> parts({bool forHost = false}) {
+    final cuts = <int>{
+      0,
+      text.length,
+      for (final m in marks) ...[m.start, m.end],
+      for (var i = 0; i < text.length; i++)
+        if (text[i] == placeholder) ...[i, i + 1],
+    }.where((c) => c >= 0 && c <= text.length).toList()..sort();
+
+    final parts = <Map<String, Object?>>[];
+    var ref = 0;
+    String? previous;
+    // Neighbouring runs that look the same are one run.
+    void add(Map<String, Object?> part) {
+      if (part['kind'] != 'text') {
+        parts.add(part);
+        previous = null;
+        return;
+      }
+      final style = jsonEncode({...part}..remove('text'));
+      if (style == previous) {
+        parts.last['text'] = '${parts.last['text']}${part['text']}';
+      } else {
+        parts.add({...part});
+      }
+      previous = style;
+    }
+
+    for (var i = 0; i + 1 < cuts.length; i++) {
+      final start = cuts[i];
+      final run = text.substring(start, cuts[i + 1]);
+      if (run == placeholder) {
+        if (ref < refs.length) {
+          final item = refs[ref++];
+          final fold = item.fold;
+          if (forHost && fold != null) {
+            fold.parts(forHost: true).forEach(add);
+          } else {
+            add(item.toPart(forHost: forHost));
+          }
+        }
+        continue;
+      }
+      final names = <String>[];
+      final detailed = <Map<String, Object?>>[];
+      final extra = <String, Object?>{};
+      for (final m in marks) {
+        if (m.start > start || start >= m.end) continue;
+        if (m.name.isEmpty) {
+          if (!forHost) extra.addAll(m.extra);
+        } else if (m.extra.isEmpty) {
+          names.add(m.name);
+        } else {
+          detailed.add(
+            forHost
+                ? {'kind': m.name, 'url': ?m.extra['url']}
+                : {...m.extra, 'kind': m.name},
+          );
+        }
+      }
+      add({
+        ...extra,
+        'kind': 'text',
+        'text': run,
+        'marks': [...names..sort(), ...detailed],
+      });
+    }
+    if (forHost) {
+      for (final file in files) {
+        add(file.toPart(forHost: true));
+      }
+    }
+    return parts;
+  }
+}
+
+/// Everything about one unsent request.
+class ComposerDraft {
+  ComposerDraft({
+    required this.draftId,
+    this.revision = '0',
+    this.device = '',
+    this.workspace = 'local',
+    this.channelId = 'general',
+    this.replyTo,
+    this.content = const Content(),
+    this.tool,
+    this.aiChoice,
+    this.outputLanguage,
+    this.replyLanguage,
+    this.selectionBase = 0,
+    this.selectionExtent = 0,
+    this.scrollOffset = 0,
+    this.saveStatus = 'saved',
+    this.extra = const {},
+  });
+
+  factory ComposerDraft.fromJson(Map<String, Object?> json) {
+    final rest = {...json};
+    final version = rest.remove('formatVersion');
+    if (version != draftFormatVersion) {
+      throw FormatException('Draft format $version');
+    }
+    try {
+      final selection = rest.remove('selection') as Map?;
+      return ComposerDraft(
+        draftId: rest.remove('draftId')! as String,
+        revision: rest.remove('revision')! as String,
+        device: rest.remove('device') as String? ?? '',
+        workspace: rest.remove('workspace') as String? ?? 'local',
+        channelId: rest.remove('channelId')! as String,
+        replyTo: (rest.remove('replyTo') as Map?)?.cast(),
+        content: Content.fromParts(
+          rest.remove('parts')! as List,
+          rest.remove('files') as List?,
+        ),
+        tool: rest.remove('tool') as String?,
+        aiChoice: rest.remove('aiChoice') as String?,
+        outputLanguage: rest.remove('outputLanguage') as String?,
+        replyLanguage: rest.remove('replyLanguage') as String?,
+        selectionBase: selection?['base'] as int? ?? 0,
+        selectionExtent: selection?['extent'] as int? ?? 0,
+        scrollOffset: (rest.remove('scrollOffset') as num? ?? 0).toDouble(),
+        saveStatus: rest.remove('saveStatus') as String? ?? 'saved',
+        extra: rest,
+      );
+    } on TypeError catch (error) {
+      throw FormatException('Unreadable draft: $error');
+    }
+  }
+
+  final String draftId;
+  String revision;
+  String device;
+  String workspace;
+  String channelId;
+
+  /// `{kind: reply|branch, id}`.
+  Map<String, Object?>? replyTo;
+  Content content;
+  String? tool;
+  String? aiChoice;
+
+  /// Language of the result, separate from the interface language.
+  String? outputLanguage;
+
+  /// Language of Sandy's replies, separate from both.
+  String? replyLanguage;
+  int selectionBase;
+  int selectionExtent;
+  double scrollOffset;
+  String saveStatus;
+  final Map<String, Object?> extra;
+
+  Map<String, Object?> toJson() => {
+    ...extra,
+    'formatVersion': draftFormatVersion,
+    'draftId': draftId,
+    'revision': revision,
+    'device': device,
+    'workspace': workspace,
+    'channelId': channelId,
+    'replyTo': replyTo,
+    'tool': tool,
+    'aiChoice': aiChoice,
+    'outputLanguage': outputLanguage,
+    'replyLanguage': replyLanguage,
+    'selection': {'base': selectionBase, 'extent': selectionExtent},
+    'scrollOffset': scrollOffset,
+    'saveStatus': saveStatus,
+    'parts': content.parts(),
+    if (content.files.isNotEmpty)
+      'files': [for (final file in content.files) file.toPart()],
+  };
+
+  /// A copy of this revision as a request; later typing cannot change it.
+  Map<String, Object?> freeze({
+    required String commandId,
+    required String authorityGeneration,
+    required String clientMessageId,
+  }) => {
+    'protocol': {'major': 1, 'minor': 0},
+    'operation': 'SubmitMessage',
+    'commandId': commandId,
+    'authorityGeneration': authorityGeneration,
+    'channelId': channelId,
+    'clientMessageId': clientMessageId,
+    'draft': {'draftId': draftId, 'revision': revision},
+    'replyTo': ?replyTo?['id'],
+    'outputLanguage': ?outputLanguage,
+    'parts': content.parts(forHost: true),
+  };
+}
+
+/// One draft exists per scope.
+class DraftScope {
+  const DraftScope({
+    this.workspace = 'local',
+    this.channel = 'general',
+    this.replyId,
+  });
+  final String workspace;
+  final String channel;
+  final String? replyId;
+
+  String get key =>
+      base64Url.encode(utf8.encode(jsonEncode([workspace, channel, replyId])));
+}
+
+class LoadedDraft {
+  const LoadedDraft(this.draft, {this.preserved});
+  final ComposerDraft? draft;
+
+  /// Set when a stored file could not be read and was kept aside unchanged.
+  final File? preserved;
+}
+
+/// Device preferences. The interface language never travels with a draft.
+class Settings {
+  Settings({
+    this.language,
+    this.enterAddsLine = false,
+    this.suggestions = true,
+    String? deviceId,
+    Map<String, Object?>? replies,
+  }) : deviceId = deviceId ?? newId(),
+       replies = replies ?? {};
+
+  /// Null follows the device.
+  String? language;
+  bool enterAddsLine;
+  bool suggestions;
+  final String deviceId;
+
+  /// Channel to the reply target being written: `{id, excerpt}`.
+  final Map<String, Object?> replies;
+}
+
+/// Private files in one directory, each replaced atomically.
+// Writes are synchronous: drafts are small and this rules out two writes of one
+// file racing each other.
+class DraftStore {
+  DraftStore(this.directory);
+  final Directory directory;
+
+  /// Files that could be neither read nor moved aside are never overwritten.
+  final _locked = <String>{};
+
+  File fileFor(DraftScope scope) =>
+      File('${directory.path}/draft-${scope.key}.json');
+  File get _settings => File('${directory.path}/settings.json');
+  File get _outbox => File('${directory.path}/outbox.json');
+
+  LoadedDraft load(DraftScope scope) {
+    final (draft, preserved) = _read(
+      fileFor(scope),
+      (json) => ComposerDraft.fromJson((json! as Map).cast()),
+    );
+    return LoadedDraft(draft, preserved: preserved);
+  }
+
+  bool save(DraftScope scope, ComposerDraft draft) =>
+      _write(fileFor(scope), draft.toJson());
+
+  /// Requests saved here that no host has accepted. Beside the frozen request,
+  /// `local` keeps what stays on the device: its parts with labels.
+  List<Map<String, Object?>> outbox() =>
+      _read(
+        _outbox,
+        (json) => [
+          for (final item in json! as List)
+            (item as Map).cast<String, Object?>(),
+        ],
+      ).$1 ??
+      [];
+
+  bool addToOutbox(Map<String, Object?> frozen) =>
+      _write(_outbox, [...outbox(), frozen]);
+
+  /// Takes one request off the list.
+  bool removeFromOutbox(int index) =>
+      _write(_outbox, outbox()..removeAt(index));
+
+  /// Puts a removed request back where it stood.
+  bool returnToOutbox(Map<String, Object?> request, int index) {
+    final all = outbox();
+    all.insert(index.clamp(0, all.length), request);
+    return _write(_outbox, all);
+  }
+
+  /// Whether this stored revision was already sent. A crash can leave the draft
+  /// file behind after its request reached the outbox. Later edits are new work.
+  bool alreadySent(ComposerDraft draft) => outbox().any((request) {
+    final sent = request['draft'];
+    if (sent is! Map || sent['draftId'] != draft.draftId) return false;
+    final revision = int.tryParse('${sent['revision']}');
+    final stored = int.tryParse(draft.revision);
+    return revision != null && stored != null && stored <= revision;
+  });
+
+  Settings settings() =>
+      _read(_settings, (json) {
+        final map = json! as Map;
+        return Settings(
+          language: map['language'] as String?,
+          enterAddsLine: map['enterAddsLine'] as bool? ?? false,
+          suggestions: map['suggestions'] as bool? ?? true,
+          deviceId: map['deviceId'] as String?,
+          replies: (map['replies'] as Map?)?.cast(),
+        );
+      }).$1 ??
+      Settings();
+
+  bool saveSettings(Settings settings) => _write(_settings, {
+    'language': settings.language,
+    'enterAddsLine': settings.enterAddsLine,
+    'suggestions': settings.suggestions,
+    'deviceId': settings.deviceId,
+    'replies': settings.replies,
+  });
+
+  (T?, File?) _read<T>(File file, T Function(Object?) decode) {
+    if (!file.existsSync()) return (null, null);
+    try {
+      return (decode(jsonDecode(utf8.decode(file.readAsBytesSync()))), null);
+    } catch (_) {
+      // Any failure to convert keeps the original bytes under a new name.
+      return (null, _preserve(file));
+    }
+  }
+
+  File? _preserve(File file) {
+    var n = 1;
+    while (File('${file.path}.preserved-$n').existsSync()) {
+      n++;
+    }
+    try {
+      return file.renameSync('${file.path}.preserved-$n');
+    } on FileSystemException {
+      _locked.add(file.path);
+      return file;
+    }
+  }
+
+  bool _write(File file, Object? json) {
+    if (_locked.contains(file.path)) return false;
+    try {
+      directory.createSync(recursive: true);
+      final temp = File('${file.path}.tmp')
+        ..writeAsStringSync(jsonEncode(json), flush: true);
+      temp.renameSync(file.path);
+      return true;
+    } on FileSystemException {
+      return false;
+    }
+  }
+}

@@ -162,5 +162,9 @@
         "marks": []
       }
     ]
+  },
+  "lateReceiptDraft": {
+    "draftId": "d1",
+    "revision": "3"
   }
 }

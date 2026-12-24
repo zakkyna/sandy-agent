@@ -1,0 +1,103 @@
+import 'dart:io';
+
+import 'package:material_ui/material_ui.dart';
+import 'package:path_provider/path_provider.dart';
+
+import 'client.dart';
+import 'draft.dart';
+import 'general.dart';
+import 'l10n/app_localizations.dart';
+import 'locale.dart';
+import 'ports.dart';
+import 'theme.dart';
+
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  final support = await getApplicationSupportDirectory();
+  runSandy(Directory('${support.path}/drafts'));
+}
+
+/// Runs the app over one private directory. No network code exists.
+void runSandy(Directory drafts) => runApp(SandyApp(store: DraftStore(drafts)));
+
+class SandyApp extends StatefulWidget {
+  const SandyApp({
+    super.key,
+    required this.store,
+    this.host,
+    this.onSend,
+    this.deviceLanguages,
+    this.themeMode = ThemeMode.system,
+    this.ports = const Ports(),
+  });
+  final Ports ports;
+  final DraftStore store;
+  final HostClient? host;
+  final SendHandler? onSend;
+
+  /// Replaces the device's preference list in tests.
+  final List<String>? deviceLanguages;
+  final ThemeMode themeMode;
+
+  @override
+  State<SandyApp> createState() => _SandyAppState();
+}
+
+class _SandyAppState extends State<SandyApp> with WidgetsBindingObserver {
+  late final Settings _settings;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _settings = widget.store.settings();
+    // Keeps the device id stable from the first launch.
+    widget.store.saveSettings(_settings);
+  }
+
+  @override
+  void didChangeLocales(List<Locale>? locales) => setState(() {});
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final device =
+        widget.deviceLanguages ??
+        [
+          for (final locale
+              in WidgetsBinding.instance.platformDispatcher.locales)
+            locale.toLanguageTag(),
+        ];
+    return MaterialApp(
+      title: 'Sandy',
+      debugShowCheckedModeBanner: false,
+      locale: Locale(
+        resolveLocale(_settings.language, device, supportedLanguages),
+      ),
+      supportedLocales: [for (final l in supportedLanguages) Locale(l)],
+      localizationsDelegates: const [
+        AppLocalizations.delegate,
+        ...GlobalMaterialLocalizations.delegates,
+      ],
+      theme: sandyTheme(Brightness.light),
+      darkTheme: sandyTheme(Brightness.dark),
+      themeMode: widget.themeMode,
+      home: GeneralScreen(
+        store: widget.store,
+        settings: _settings,
+        host: widget.host,
+        onSend: widget.onSend,
+        ports: widget.ports,
+        onLanguage: (language) {
+          setState(() => _settings.language = language);
+          widget.store.saveSettings(_settings);
+        },
+      ),
+    );
+  }
+}

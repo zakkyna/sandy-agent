@@ -1,0 +1,195 @@
+/// Fictional stand-ins for tests and renders. Nothing here touches a disk, a
+/// network, a microphone or a screen, and the running app uses none of it.
+library;
+
+import 'dart:async';
+
+import 'catalog.dart';
+import 'ports.dart';
+
+/// Answers with [current], after [delay] when one is given.
+class FixtureCatalog implements Catalog {
+  FixtureCatalog(this.current, {this.delay});
+  CatalogSnapshot current;
+  final Duration? delay;
+  final _changes = StreamController<CatalogSnapshot>.broadcast(sync: true);
+
+  @override
+  Stream<CatalogSnapshot> watch() {
+    late final StreamController<CatalogSnapshot> out;
+    Timer? timer;
+    StreamSubscription<CatalogSnapshot>? sub;
+    out = StreamController<CatalogSnapshot>(
+      sync: true,
+      onListen: () {
+        sub = _changes.stream.listen(out.add);
+        final wait = delay;
+        if (wait == null) {
+          out.add(current);
+        } else {
+          timer = Timer(wait, () => out.add(current));
+        }
+      },
+      onCancel: () {
+        timer?.cancel();
+        return sub?.cancel();
+      },
+    );
+    return out.stream;
+  }
+
+  void push(CatalogSnapshot next) {
+    current = next;
+    _changes.add(next);
+  }
+}
+
+class FixtureFiles implements FileSource {
+  FixtureFiles([this.next = const []]);
+  List<IncomingFile> next;
+  final _drops = StreamController<List<IncomingFile>>.broadcast(sync: true);
+
+  @override
+  Future<List<IncomingFile>> browse() async => next;
+
+  @override
+  Stream<List<IncomingFile>> get drops => _drops.stream;
+
+  void drop(List<IncomingFile> files) => _drops.add(files);
+}
+
+/// How one fixture file ends.
+class FixtureOutcome {
+  const FixtureOutcome.readable([this.detail = 'all']) : state = 'readable';
+  const FixtureOutcome.available() : state = 'available', detail = null;
+  const FixtureOutcome.failed(String this.detail) : state = 'failed';
+
+  /// Stays part way through.
+  const FixtureOutcome.stuck() : state = 'transferring', detail = null;
+  final String state;
+  final String? detail;
+}
+
+/// Moves through its states on timers, so a test drives it with its fake clock.
+class FixtureTransfer implements Transfer {
+  FixtureTransfer({
+    this.outcomes = const {},
+    this.computer = 'Studio Mac (example)',
+    this.step = const Duration(milliseconds: 100),
+  });
+
+  /// By file name. Anything else becomes readable.
+  Map<String, FixtureOutcome> outcomes;
+
+  @override
+  final String computer;
+  final Duration step;
+  final started = <String>[];
+  final cancelled = <String>[];
+  final _timers = <String, Timer>{};
+  final _updates = StreamController<TransferUpdate>.broadcast(sync: true);
+
+  @override
+  Stream<TransferUpdate> get updates => _updates.stream;
+
+  @override
+  void start(String itemId, IncomingFile file) {
+    started.add(file.name);
+    final outcome = outcomes[file.name] ?? const FixtureOutcome.readable();
+    var tick = 0;
+    _timers[itemId]?.cancel();
+    _updates.add(TransferUpdate(itemId, 'transferring'));
+    _timers[itemId] = Timer.periodic(step, (timer) {
+      tick++;
+      if (tick < 3) {
+        _updates.add(
+          TransferUpdate(itemId, 'transferring', progress: tick * .3),
+        );
+        return;
+      }
+      timer.cancel();
+      if (outcome.state == 'transferring') return;
+      _updates.add(
+        TransferUpdate(
+          itemId,
+          outcome.state,
+          digest: outcome.state == 'failed'
+              ? null
+              : 'sha256:${itemId.padRight(64, '0')}',
+          detail: outcome.detail,
+        ),
+      );
+    });
+  }
+
+  @override
+  void cancel(String itemId) {
+    cancelled.add(itemId);
+    _timers.remove(itemId)?.cancel();
+  }
+
+  /// News that arrives after all, as from a slow connection.
+  void late(TransferUpdate update) => _updates.add(update);
+
+  void dispose() {
+    for (final timer in _timers.values) {
+      timer.cancel();
+    }
+  }
+}
+
+class FixtureClipboard implements ClipboardPort {
+  FixtureClipboard([this.data]);
+  PasteData? data;
+
+  @override
+  Future<PasteData?> read() async => data;
+}
+
+class FixtureCapture implements Capture {
+  FixtureCapture({
+    this.deny = false,
+    this.transcript = '',
+    this.files = const [],
+  });
+  bool deny;
+  final String transcript;
+  final List<IncomingFile> files;
+  CaptureKind _kind = CaptureKind.dictation;
+  final _states = StreamController<CaptureState>.broadcast(sync: true);
+
+  @override
+  Stream<CaptureState> get states => _states.stream;
+
+  void _emit(CapturePhase phase) => _states.add(
+    CaptureState(
+      _kind,
+      phase,
+      transcript: phase == CapturePhase.finished ? transcript : '',
+      files: phase == CapturePhase.finished ? files : const [],
+    ),
+  );
+
+  @override
+  void start(CaptureKind kind) {
+    _kind = kind;
+    _emit(deny ? CapturePhase.denied : CapturePhase.recording);
+  }
+
+  @override
+  void pause() => _emit(CapturePhase.paused);
+  @override
+  void resume() => _emit(CapturePhase.recording);
+  @override
+  void finish() => _emit(CapturePhase.finished);
+  @override
+  void cancel() => _emit(CapturePhase.cancelled);
+}
+
+class FixtureSuggester implements Suggester {
+  FixtureSuggester(this.byLanguage);
+  final Map<String, String> byLanguage;
+
+  @override
+  String? suggest(String language) => byLanguage[language];
+}
