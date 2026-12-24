@@ -101,10 +101,9 @@ class Counter extends StatelessWidget {
             ),
           ),
         ),
-        Positioned(
-          left: inset,
-          right: inset,
-          top: 28,
+        // Both states count towards the height, so large text can be scrolled.
+        Padding(
+          padding: EdgeInsets.fromLTRB(inset, 28, inset, 28),
           child: IgnorePointer(
             child: ExcludeSemantics(
               excluding: !writing,

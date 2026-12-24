@@ -41,7 +41,7 @@ void main() {
   ) async {
     final handle = tester.ensureSemantics();
     await pumpApp(tester, DraftStore(tempDir()));
-    final example = find.semantics.byLabel('Raise the brownies by 10%');
+    final example = find.semantics.byLabel('Raise the brownie price by 10%');
     final step = find.semantics.byLabel(
       'The result is checked before you see it',
     );
@@ -71,6 +71,47 @@ void main() {
       await expectLater(tester, meetsGuideline(androidTapTargetGuideline));
       await expectLater(tester, meetsGuideline(textContrastGuideline));
       handle.dispose();
+    }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+  }
+
+  for (final size in const [Size(360, 780), Size(320, 480)]) {
+    testWidgets('large text can be scrolled to its last line at $size', (
+      tester,
+    ) async {
+      for (final (language, example, last) in [
+        (
+          'en-US',
+          "Write a reminder for Friday's stock count",
+          'You open it here and can ask for changes',
+        ),
+        (
+          'id-ID',
+          'Tulis pengingat stok opname hari Jumat',
+          'Anda membukanya di sini dan bisa minta diubah',
+        ),
+      ]) {
+        tester.platformDispatcher.textScaleFactorTestValue = 2;
+        addTearDown(tester.platformDispatcher.clearAllTestValues);
+        final state = await pumpApp(
+          tester,
+          DraftStore(tempDir()),
+          languages: [language],
+          size: size,
+        );
+        Future<double> endOf(String text) async {
+          await tester.drag(
+            find.byType(CustomScrollView),
+            const Offset(0, -5000),
+          );
+          await tester.pumpAndSettle();
+          return tester.getRect(find.text(text)).bottom;
+        }
+
+        expect(await endOf(example), lessThan(size.height), reason: example);
+        state.composer.insertText('x');
+        await tester.pumpAndSettle();
+        expect(await endOf(last), lessThan(size.height), reason: last);
+      }
     }, variant: TargetPlatformVariant.only(TargetPlatform.android));
   }
 
