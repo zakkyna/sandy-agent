@@ -60,22 +60,22 @@ impl Launch {
             ("app", "app", "waiting"),
             ("book", "book", "waiting"),
             ("home", "home", "running"),
-            ("ready1", "general", "ready"),
-            ("ready2", "general", "ready"),
+            ("ready1", "general", "finished"),
+            ("ready2", "general", "finished"),
             ("run1", "general", "running"),
             ("run2", "general", "running"),
             ("run3", "general", "running"),
             ("run4", "general", "running"),
             ("run5", "general", "running"),
             ("run6", "general", "running"),
-            ("recover", "general", "recovering"),
+            ("recover", "general", "interrupted"),
         ] {
             if id == "book" && !book_member {
                 continue;
             }
             db.execute("INSERT INTO messages SELECT ?1,id,?2,'owner',?1,'fixture','{\"parts\":[]}',NULL,0,0 FROM workspace",rusqlite::params![format!("m-{id}"),channel]).unwrap();
             db.execute(
-                "INSERT INTO work VALUES(?1,?2,?3,?4,'1')",
+                "INSERT INTO work(id,message_id,channel_id,state,revision) VALUES(?1,?2,?3,?4,'1')",
                 rusqlite::params![id, format!("m-{id}"), channel, state],
             )
             .unwrap();

@@ -1274,6 +1274,28 @@ fn result_exchange_fixtures_match() {
 }
 
 #[test]
+fn old_evidence_stays_readable() {
+    let temp = tempfile::tempdir().unwrap();
+    let workspace = open_workspace(temp.path(), FixedClock).unwrap();
+    let result = result_fixture(&workspace);
+    workspace.publish_result(&Session::owner(), result).unwrap();
+    let db = rusqlite::Connection::open(temp.path().join("state/workspace.db")).unwrap();
+    let old = r#"{"name":"content","outcome":"pass","evidence":"matched"}"#;
+    db.execute("UPDATE checks SET body=?1", [old]).unwrap();
+    drop(db);
+    let opened = query_result(&workspace, &Session::owner(), "1");
+    assert_eq!(
+        opened["result"]["checks"][0]["evidence"],
+        json!({"found":"matched"})
+    );
+    let db = rusqlite::Connection::open(temp.path().join("state/workspace.db")).unwrap();
+    let stored: String = db
+        .query_row("SELECT body FROM checks", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(stored, old);
+}
+
+#[test]
 fn queues_the_next_request_once_and_in_order() {
     use sandy_host::workspace::Interpretation;
     let temp = tempfile::tempdir().unwrap();

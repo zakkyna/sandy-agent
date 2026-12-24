@@ -189,7 +189,7 @@ impl Store {
                 .map_err(|_| RefusalCode::StorageUnavailable)?
                 .collect::<Result<Vec<_>, _>>()
                 .map_err(|_| RefusalCode::StorageUnavailable)?;
-            let work: Vec<_> = rows.into_iter().filter(|(_,_,_,_,channel)| session.grants.contains(channel)).map(|(id,message,state,revision,_)| serde_json::json!({"workId":id,"messageId":message,"state":state,"revision":revision})).collect();
+            let work: Vec<_> = rows.into_iter().filter(|(_,_,_,_,channel)| session.grants.contains(channel)).map(|(id,message,state,revision,_)| serde_json::json!({"workId":id,"messageId":message,"state":sandy_core::work::state::WorkState::parse(&state).unwrap_or(sandy_core::work::state::WorkState::NeedsReview).as_str(),"revision":revision})).collect();
             let questions = decisions::restricted_questions(&db, session, "asked")?;
             let decisions = decisions::restricted_questions(&db, session, "settled")?;
             let revision = Sha256Fingerprint.fingerprint(
@@ -218,7 +218,7 @@ impl Store {
             .prepare("SELECT id,message_id,state,revision,channel_id FROM work ORDER BY rowid")
             .map_err(|_| RefusalCode::StorageUnavailable)?;
         // General brings together the work of every channel this device may use.
-        let mut work: Vec<serde_json::Value> = work_stmt.query_map([], |r| Ok((serde_json::json!({"workId":r.get::<_,String>(0)?,"messageId":r.get::<_,String>(1)?,"state":r.get::<_,String>(2)?,"revision":r.get::<_,String>(3)?}),r.get::<_,String>(4)?))).map_err(|_| RefusalCode::StorageUnavailable)?.collect::<Result<Vec<_>,_>>().map_err(|_| RefusalCode::StorageUnavailable)?.into_iter().filter(|(_,channel)| session.grants.contains(channel)).map(|(item,_)| item).collect();
+        let mut work: Vec<serde_json::Value> = work_stmt.query_map([], |r| { let state: String = r.get(2)?; Ok((serde_json::json!({"workId":r.get::<_,String>(0)?,"messageId":r.get::<_,String>(1)?,"state":sandy_core::work::state::WorkState::parse(&state).unwrap_or(sandy_core::work::state::WorkState::NeedsReview).as_str(),"revision":r.get::<_,String>(3)?}),r.get::<_,String>(4)?)) }).map_err(|_| RefusalCode::StorageUnavailable)?.collect::<Result<Vec<_>,_>>().map_err(|_| RefusalCode::StorageUnavailable)?.into_iter().filter(|(_,channel)| session.grants.contains(channel)).map(|(item,_)| item).collect();
         let mut question_stmt = db.prepare("SELECT c.id,c.work_id,w.message_id,c.body FROM clarifications c JOIN work w ON w.id=c.work_id WHERE w.channel_id=?1 AND c.answered=0 ORDER BY c.rowid").map_err(|_| RefusalCode::StorageUnavailable)?;
         let mut questions: Vec<serde_json::Value> = question_stmt.query_map([&view_ref], |r| Ok(serde_json::json!({"questionId":r.get::<_,String>(0)?,"workId":r.get::<_,String>(1)?,"messageId":r.get::<_,String>(2)?,"body":r.get::<_,String>(3)?}))).map_err(|_| RefusalCode::StorageUnavailable)?.collect::<Result<Vec<_>,_>>().map_err(|_| RefusalCode::StorageUnavailable)?;
         questions.extend(decisions::questions(&db, session, now, "asked")?);
@@ -663,7 +663,7 @@ pub struct PublishResult {
 pub struct Check {
     pub name: String,
     pub outcome: CheckOutcome,
-    pub evidence: String,
+    pub evidence: sandy_core::work::checks::Evidence,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CheckOutcome {
@@ -907,9 +907,16 @@ impl Store {
                     })
             })
             .collect::<Result<Vec<_>, _>>()?;
+        for check in &mut checks {
+            if check["evidence"].is_string() {
+                let found = check["evidence"].as_str().unwrap_or_default().to_owned();
+                check["evidence"] =
+                    serde_json::json!({"found":sandy_core::work::checks::limited(&found)});
+            }
+        }
         if status == "checked" || status == "historical" {
             checks
-                .push(serde_json::json!({"name":"purpose","outcome":"stated","evidence":purpose}));
+                .push(serde_json::json!({"name":"purpose","outcome":"stated","evidence":{"found":sandy_core::work::checks::limited(&purpose)}}));
         }
         let artifact = sandy_core::ports::Artifact {
             digest: digest.clone(),
