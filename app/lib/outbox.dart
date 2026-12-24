@@ -17,13 +17,20 @@ enum RequestStatus {
   updateNeeded,
   stopped,
   copying,
+  sending,
+  unknown,
   behind,
   saved,
 }
 
 extension on Ref {
-  /// The same item, now on the computer.
-  Ref onComputer(String state, String digest, String? detail) => Ref(
+  /// The same item, now on [computer].
+  Ref onComputer(
+    String computer,
+    String state,
+    String digest,
+    String? detail,
+  ) => Ref(
     kind: kind,
     id: id,
     version: version,
@@ -35,7 +42,7 @@ extension on Ref {
     detail: detail,
     handle: handle,
     fold: fold,
-    extra: extra,
+    extra: {...extra, 'computer': computer},
   );
 }
 
@@ -54,6 +61,9 @@ class SavedRequest {
   bool wanted = false;
   bool sending = false;
   HostReply? answer;
+
+  /// The host answered and did not turn it down.
+  bool delivered = false;
   static Content? parse(Map<String, Object?> json) {
     try {
       final local = json['local'];
@@ -73,6 +83,11 @@ class SavedRequest {
     if (content != null) ...content!.files.where((r) => r.kind == 'attachment'),
   ];
   Map<String, Object?> get frozen => {...json}..remove('local');
+
+  Map<Object?, Object?> get _local => json['local'] as Map? ?? const {};
+
+  /// It left for the host, which may or may not have it.
+  bool get handed => _local['handed'] == true;
 }
 
 class RemovedRequest {
@@ -110,10 +125,35 @@ class Outbox extends ChangeNotifier {
     ...json,
     'parts': c.parts(forHost: true),
     'local': {
+      ...?(json['local'] as Map?)?.cast<String, Object?>(),
       'parts': c.parts(),
       'files': [for (final f in c.files) f.toPart()],
     },
   };
+
+  /// [r] with or without the note that it left for the host.
+  Map<String, Object?> _marked(SavedRequest r, bool handed) {
+    final json = _content(r.json, r.content!);
+    final local = json['local']! as Map<String, Object?>;
+    handed ? local['handed'] = true : local.remove('handed');
+    return json;
+  }
+
+  /// [json] as a new request. It keeps the IDs that [old] may already have
+  /// reached the host under.
+  Map<String, Object?> _successor(
+    SavedRequest? old,
+    Map<String, Object?> json,
+  ) {
+    final replaces = [
+      ...?(old?._local['replaces'] as List?),
+      if (old != null && old.handed) old.id,
+    ];
+    final local = {...json['local']! as Map<String, Object?>}..remove('handed');
+    if (replaces.isNotEmpty) local['replaces'] = replaces;
+    return {...json, 'local': local};
+  }
+
   bool _write(
     List<SavedRequest> list, {
     SavedRequest? changed,
@@ -128,9 +168,12 @@ class Outbox extends ChangeNotifier {
     return null;
   }
 
+  /// Its bytes are not on the computer that would do the work.
+  bool _missing(Ref f) =>
+      f.needsCopy || (!f.unavailable && f.elsewhere(transfer?.computer ?? ''));
   FileCopy copyOf(SavedRequest r, Ref f) => f.unavailable
       ? const FileCopy(CopyState.unavailable)
-      : !f.needsCopy
+      : !_missing(f)
       ? const FileCopy(CopyState.ready)
       : _copies[(r.key, f.id)]?.value ?? const FileCopy(CopyState.stopped);
   bool add(Map<String, Object?> frozen, Content content, {bool send = true}) {
@@ -141,7 +184,7 @@ class Outbox extends ChangeNotifier {
     _starting = true;
     if (send) {
       for (final f in r.files) {
-        if (f.needsCopy) _start(r, f);
+        if (_missing(f)) _start(r, f);
       }
     }
     _starting = false;
@@ -186,8 +229,9 @@ class Outbox extends ChangeNotifier {
       } else if ((u.state == 'available' || u.state == 'readable') &&
           u.digest != null) {
         final content = r.content!.mapped(
-          (f) =>
-              f.id == e.key.$2 ? f.onComputer(u.state, u.digest!, u.detail) : f,
+          (f) => f.id == e.key.$2
+              ? f.onComputer(transfer!.computer, u.state, u.digest!, u.detail)
+              : f,
         );
         final json = _content(r.json, content);
         if (_write(requests, changed: r, json: json)) {
@@ -233,6 +277,7 @@ class Outbox extends ChangeNotifier {
   bool replace(String id, Map<String, Object?> frozen, Content content) {
     final next = SavedRequest(_content(frozen, content))..wanted = true;
     final index = requests.indexWhere((r) => r.id == id);
+    next.json = _successor(index < 0 ? null : requests[index], next.json);
     final all = [...requests];
     index < 0 ? all.add(next) : all[index] = next;
     if (!_write(all)) return false;
@@ -242,7 +287,7 @@ class Outbox extends ChangeNotifier {
     _editing = null;
     _starting = true;
     for (final f in next.files) {
-      if (f.needsCopy) _start(next, f);
+      if (_missing(f)) _start(next, f);
     }
     _starting = false;
     _changed();
@@ -253,8 +298,7 @@ class Outbox extends ChangeNotifier {
     final r = _find(key);
     if (r == null ||
         _locked(r) ||
-        _copies[(key, id)]?.value.state != CopyState.copying ||
-        !_write(requests)) {
+        _copies[(key, id)]?.value.state != CopyState.copying) {
       return false;
     }
     _cancel(key, id);
@@ -305,16 +349,20 @@ class Outbox extends ChangeNotifier {
     final c = next == null
         ? r.content!.without(id)
         : r.content!.swapped(id, next);
-    if (c.isEmpty) return _take(r);
-    final json = _content({
-      ...r.json,
-      'commandId': newId(),
-      'clientMessageId': newId(),
-    }, c);
+    if (c.isEmpty) return _editing == null && _take(r);
+    final json = _successor(
+      r,
+      _content({
+        ...r.json,
+        'commandId': newId(),
+        'clientMessageId': newId(),
+      }, c),
+    );
     if (!_write(requests, changed: r, json: json)) return false;
     r.json = json;
     r.content = c;
     r.answer = null;
+    r.delivered = false;
     _cancel(key, id);
     if (next != null && next.needsCopy && r.wanted) _start(r, next);
     _changed();
@@ -392,6 +440,7 @@ class Outbox extends ChangeNotifier {
           .length;
   RequestStatus statusOf(SavedRequest r) {
     if (_editing != null && r.id == _editing) return RequestStatus.changing;
+    if (r.sending) return RequestStatus.sending;
     if (needsYouCount(r) > 0) return RequestStatus.needsYou;
     switch (r.answer) {
       case UpdateNeededReply() || RefusedReply(code: 'upgrade_required'):
@@ -406,6 +455,7 @@ class Outbox extends ChangeNotifier {
     if (r.files.any((f) => copyOf(r, f).state == CopyState.copying)) {
       return RequestStatus.copying;
     }
+    if (r.handed && !r.delivered) return RequestStatus.unknown;
     return r.wanted ? RequestStatus.behind : RequestStatus.saved;
   }
 
@@ -418,39 +468,46 @@ class Outbox extends ChangeNotifier {
 
   void _dispatch() {
     if (_starting) return;
-    final blocked = <String>{};
+    final channels = <String>{};
     for (final r in requests.toList()) {
-      if (blocked.contains(r.channel) || r.content == null) continue;
-      final s = statusOf(r);
-      if (r.sending ||
-          s == RequestStatus.changing ||
-          s == RequestStatus.needsYou ||
-          s == RequestStatus.refused ||
-          s == RequestStatus.updateNeeded ||
-          s == RequestStatus.stopped ||
-          s == RequestStatus.copying) {
-        blocked.add(r.channel);
-        continue;
-      }
-      if (r.wanted) {
-        blocked.add(r.channel);
+      if (r.delivered || r.content == null) continue;
+      // Only the first one of a channel that nobody has received may go.
+      final first = channels.add(r.channel);
+      if (statusOf(r) != RequestStatus.behind) continue;
+      if (onSend == null) {
         r.wanted = false;
-        r.sending = true;
-        _send(r);
+      } else if (first) {
+        _handOver(r);
       }
     }
+  }
+
+  void _handOver(SavedRequest r) {
+    r.wanted = false;
+    // On disk before it leaves, so a lost answer is never read as not sent.
+    final json = _marked(r, true);
+    if (!_write(requests, changed: r, json: json)) return;
+    r.json = json;
+    r.sending = true;
+    _send(r);
   }
 
   Future<void> _send(SavedRequest r) async {
     HostReply? reply;
     try {
-      reply = await onSend?.call(r.frozen);
+      reply = await onSend!(r.frozen);
     } catch (_) {
       reply = null;
     }
     if (_disposed) return;
     r.sending = false;
-    if (reply is RefusedReply || reply is UpdateNeededReply) r.answer = reply;
+    if (reply is RefusedReply || reply is UpdateNeededReply) {
+      r.answer = reply;
+      r.json = _marked(r, false);
+      _write(requests);
+    } else if (reply != null) {
+      r.delivered = true;
+    }
     if (reply != null) onReply?.call(reply);
     _changed();
   }

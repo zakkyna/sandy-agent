@@ -315,7 +315,7 @@ void main() {
       DraftStore(tempDir()),
       onSend: (frozen) async {
         sent.add(frozen);
-        return null;
+        return const OverviewReply('view', '1');
       },
     );
     Future<void> enter({LogicalKeyboardKey? with_}) async {
@@ -392,7 +392,10 @@ void main() {
     await tester.tap(find.byKey(const Key('send')));
     await tester.pumpAndSettle();
     expect((sent.single['parts']! as List).single['text'], 'latest');
-    expect(find.text('Saved here, not sent'), findsOneWidget);
+    expect(
+      find.text('Sent, but no answer. It may have arrived'),
+      findsOneWidget,
+    );
     final field = tester.widget<TextField>(find.byKey(const Key('composer')));
     expect(field.controller!.text, '');
   }, variant: TargetPlatformVariant.only(TargetPlatform.android));

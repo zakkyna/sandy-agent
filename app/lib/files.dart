@@ -32,7 +32,7 @@ String failureReason(AppLocalizations t, String? detail) => switch (detail) {
 /// Where an item of a draft, or one already on the computer, stands in words.
 String itemState(AppLocalizations t, Ref file, String computer) {
   final detail = file.detail ?? '';
-  return switch (file.state) {
+  return switch (file.elsewhere(computer) ? 'attached' : file.state) {
     'available' => t.stateAvailable(computer),
     'readable' when detail.startsWith('sheets:') => t.coverageSheets(
       detail.substring(7),

@@ -21,6 +21,8 @@
   },
   "send": "Send",
   "savedNotSent": "Saved here, not sent",
+  "statusSending": "Sending",
+  "statusUnknown": "Sent, but no answer. It may have arrived",
   "notSaved": "Not saved yet",
   "updateNeeded": "Update Sandy to send this. Your request is kept on this device.",
   "refused": "Your computer did not accept this request. It is kept here. Press Edit to check it, then Send",

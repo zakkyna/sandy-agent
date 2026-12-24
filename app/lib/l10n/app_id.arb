@@ -13,6 +13,8 @@
   "enterAddsLine": "Enter untuk baris baru",
   "enterAddsLineHint": "Kirim dengan {shortcut}",
   "send": "Kirim",
+  "statusSending": "Sedang dikirim",
+  "statusUnknown": "Sudah dikirim, belum ada jawaban. Mungkin sudah sampai",
   "savedNotSent": "Tersimpan di sini, belum terkirim",
   "notSaved": "Belum tersimpan",
   "updateNeeded": "Perbarui Sandy untuk mengirim ini. Permintaan Anda tetap tersimpan di perangkat ini.",

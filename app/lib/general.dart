@@ -116,7 +116,7 @@ class GeneralScreenState extends State<GeneralScreen>
     outbox = Outbox(
       widget.store,
       transfer: widget.ports.transfer,
-      onSend: (frozen) async => widget.onSend?.call(frozen),
+      onSend: widget.onSend,
       onReply: receive,
     )..addListener(_redraw);
     final editing = widget.settings.editing['general'] as String?;

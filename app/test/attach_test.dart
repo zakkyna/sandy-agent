@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:sandy/client.dart';
 import 'package:sandy/draft.dart';
 import 'package:sandy/fixtures.dart';
 import 'package:sandy/general.dart';
@@ -92,7 +93,7 @@ void main() {
       ),
       onSend: (frozen) async {
         sent.add(frozen);
-        return null;
+        return const OverviewReply('view', '1');
       },
     );
   }

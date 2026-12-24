@@ -161,7 +161,7 @@ class SavedRequestView extends StatelessWidget {
                       node('quote ${request.key}'),
                     ),
                   // One change at a time.
-                  if (outbox.editing == null) ...[
+                  if (outbox.editing == null && !request.sending) ...[
                     action('edit', t.edit, onEdit, node('edit ${request.key}')),
                     action('remove', t.remove, onRemove),
                   ],
@@ -191,6 +191,8 @@ class SavedRequestView extends StatelessWidget {
         t.statusCopying(outbox.transfer?.computer ?? ''),
         false,
       ),
+      RequestStatus.sending => (t.statusSending, false),
+      RequestStatus.unknown => (t.statusUnknown, true),
       RequestStatus.behind => (t.statusBehind, false),
       RequestStatus.saved => (t.savedNotSent, false),
     };
@@ -321,11 +323,15 @@ class SavedRequestView extends StatelessWidget {
       ),
     );
     final remove = ('remove-file', t.remove, () => onRemoveFile(ref.id));
+    // While one request is changed, no other leaves through its last file.
+    final removable =
+        outbox.editing == null ||
+        !(request.content?.without(ref.id).isEmpty ?? false);
     switch (copy.state) {
       case CopyState.ready || CopyState.stopped:
         return const [];
       case CopyState.unavailable:
-        return [button(remove.$1, Text(remove.$2), remove.$3)];
+        return [if (removable) button(remove.$1, Text(remove.$2), remove.$3)];
       case CopyState.copying:
         return [
           button(
@@ -339,12 +345,13 @@ class SavedRequestView extends StatelessWidget {
         final steps = [
           ('retry', t.retry, () => onRetry(ref.id)),
           if (replace != null) ('replace', t.replace, () => replace(ref.id)),
-          remove,
+          if (removable) remove,
         ];
         // Trying again helps only when the copy itself stopped.
-        final next = steps.firstWhere(
-          (s) => s.$1 != 'retry' || copy.reason == 'interrupted',
-        );
+        final next = steps
+            .where((s) => s.$1 != 'retry' || copy.reason == 'interrupted')
+            .firstOrNull;
+        if (next == null) return const [];
         return [
           button(next.$1, Text(next.$2), next.$3),
           PopupMenuButton<VoidCallback>(

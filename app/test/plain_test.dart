@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:sandy/client.dart';
 import 'package:sandy/draft.dart';
 import 'package:sandy/fixtures.dart';
 import 'package:sandy/outbox.dart';
@@ -185,7 +186,7 @@ void main() {
         DraftStore(tempDir()),
         languages: [language],
         ports: Ports(files: files, transfer: transfer),
-        onSend: (_) async => null,
+        onSend: (_) async => const OverviewReply('view', '1'),
       );
       Future<void> send(String words, [IncomingFile? file]) async {
         await tester.enterText(find.byKey(const Key('composer')), words);

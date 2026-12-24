@@ -105,7 +105,7 @@ void main() {
       onSend: (f) async {
         sent.add(f['clientMessageId'] as String);
         if (f['clientMessageId'] == 'm') await pending.future;
-        return null;
+        return const OverviewReply('view', '1');
       },
     );
     addTearDown(box.dispose);
@@ -253,7 +253,7 @@ void main() {
     expect(sent, 0);
   });
 
-  test('a refusal holds later requests and a lost answer does not', () async {
+  test('a refusal holds later requests until it is removed', () async {
     final sent = <String>[];
     final box = Outbox(
       DraftStore(tempDir()),
@@ -403,7 +403,7 @@ void main() {
     expect(sent, hasLength(1));
   });
 
-  test('failed writes do not cancel a copy or change the request', () {
+  test('failed writes change no request, and Stop still stops', () {
     final store = FailingStore(tempDir())..fail = false;
     final transfer = ManualTransfer();
     final box = Outbox(store, transfer: transfer);
@@ -411,12 +411,13 @@ void main() {
     box.add(request, content);
     final r = box.requests.single;
     store.fail = true;
-    expect(box.stop(r.key, file.id), isFalse);
     expect(box.remove(r.key), isFalse);
     expect(box.replaceFile(r.key, file.id, file), isFalse);
     expect(box.removeFile(r.key, file.id), isFalse);
     expect(transfer.cancelled, isEmpty);
     expect(box.copyOf(r, file).state, CopyState.copying);
+    expect(box.stop(r.key, file.id), isTrue);
+    expect(transfer.cancelled, hasLength(1));
     expect(box.requests.single.id, 'm');
   });
 
@@ -468,7 +469,7 @@ void main() {
     expect(box.retry(r.key, file.id), isFalse);
     pending.complete(null);
     await Future<void>.delayed(Duration.zero);
-    expect(box.statusOf(r), RequestStatus.saved);
+    expect(box.statusOf(r), RequestStatus.unknown);
     expect(box.resume(r.key), isFalse);
     expect(count, 1);
     expect(box.requests, hasLength(1));

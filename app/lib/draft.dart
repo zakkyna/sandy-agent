@@ -97,6 +97,13 @@ class Ref {
   final Map<String, Object?> extra;
 
   bool get unavailable => state == 'unavailable';
+
+  /// A finished copy that lies on another computer than [computer].
+  bool elsewhere(String computer) =>
+      digest != null &&
+      extra['computer'] != null &&
+      computer.isNotEmpty &&
+      extra['computer'] != computer;
   bool get needsCopy => kind == 'attachment' && !unavailable && digest == null;
 
   /// The words that stand for it in plain text.
@@ -673,7 +680,19 @@ class DraftStore {
 
   /// Requests saved here that no host has accepted. Beside the frozen request,
   /// `local` keeps what stays on the device: its parts with labels.
-  List<Map<String, Object?>> outbox() =>
+  List<Map<String, Object?>> outbox() {
+    final all = _requests();
+    _seen = (text: _listed);
+    return all;
+  }
+
+  /// The list as this store last knew it. Null before it was ever read.
+  ({String? text})? _seen;
+
+  String? get _listed =>
+      _outbox.existsSync() ? _outbox.readAsStringSync() : null;
+
+  List<Map<String, Object?>> _requests() =>
       _read(
         _outbox,
         (json) => [
@@ -683,11 +702,23 @@ class DraftStore {
       ).$1 ??
       [];
 
-  bool saveOutbox(List<Map<String, Object?>> all) => _write(_outbox, all);
+  /// False also when another copy of the app changed the list since it was
+  /// read, so that neither erases what the other saved.
+  bool saveOutbox(List<Map<String, Object?>> all) {
+    try {
+      final seen = _seen;
+      if (seen != null && seen.text != _listed) return false;
+      if (!_write(_outbox, all)) return false;
+      _seen = (text: _listed);
+      return true;
+    } on FileSystemException {
+      return false;
+    }
+  }
 
   /// Whether this stored revision was already sent. A crash can leave the draft
   /// file behind after its request reached the outbox. Later edits are new work.
-  bool alreadySent(ComposerDraft draft) => outbox().any((request) {
+  bool alreadySent(ComposerDraft draft) => _requests().any((request) {
     final sent = request['draft'];
     if (sent is! Map || sent['draftId'] != draft.draftId) return false;
     final revision = int.tryParse('${sent['revision']}');
@@ -751,7 +782,13 @@ class DraftStore {
         if (!file.existsSync()) continue;
         final text = file.readAsStringSync();
         final next = jsonEncode(_forget(jsonDecode(text)));
-        if (next != text && !write(file, next)) done = false;
+        if (next == text) continue;
+        final known = file.path == _outbox.path && _seen?.text == text;
+        if (!write(file, next)) {
+          done = false;
+        } else if (known) {
+          _seen = (text: next);
+        }
       } on FormatException {
         // Set aside unchanged when it is next opened.
       } on FileSystemException {
