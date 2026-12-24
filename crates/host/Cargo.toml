@@ -1,0 +1,16 @@
+[package]
+name = "sandy-host"
+description = "Sandy's local host for desktop and Linux"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+nix = { version = "0.32.0", features = ["fs", "socket", "user"] }
+sandy-core.workspace = true
+serde_json.workspace = true
+signal-hook = "0.4.6"
+tempfile = "3.27.0"

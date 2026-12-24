@@ -1,0 +1,176 @@
+[
+  {
+    "name": "read general",
+    "request": {
+      "protocol": {
+        "major": 1,
+        "minor": 0
+      },
+      "operation": "GetOverview",
+      "viewRef": "general"
+    },
+    "reply": {
+      "status": "ok",
+      "protocol": {
+        "major": 1,
+        "minor": 0
+      },
+      "view": {
+        "viewRef": "general",
+        "revision": "0",
+        "results": [],
+        "questions": [],
+        "work": []
+      }
+    }
+  },
+  {
+    "name": "actor claimed",
+    "request": {
+      "protocol": {
+        "major": 1,
+        "minor": 0
+      },
+      "operation": "GetOverview",
+      "viewRef": "general",
+      "actor": "other"
+    },
+    "reply": {
+      "status": "refused",
+      "protocol": {
+        "major": 1,
+        "minor": 0
+      },
+      "code": "invalid_request"
+    }
+  },
+  {
+    "name": "role claimed",
+    "request": {
+      "protocol": {
+        "major": 1,
+        "minor": 0
+      },
+      "operation": "GetOverview",
+      "viewRef": "general",
+      "role": "admin"
+    },
+    "reply": {
+      "status": "refused",
+      "protocol": {
+        "major": 1,
+        "minor": 0
+      },
+      "code": "invalid_request"
+    }
+  },
+  {
+    "name": "incompatible write",
+    "request": {
+      "protocol": {
+        "major": 2,
+        "minor": 0
+      },
+      "operation": "SubmitMessage"
+    },
+    "reply": {
+      "status": "refused",
+      "protocol": {
+        "major": 1,
+        "minor": 0
+      },
+      "code": "upgrade_required"
+    }
+  },
+  {
+    "name": "unknown operation",
+    "request": {
+      "protocol": {
+        "major": 1,
+        "minor": 0
+      },
+      "operation": "Unknown"
+    },
+    "reply": {
+      "status": "refused",
+      "protocol": {
+        "major": 1,
+        "minor": 0
+      },
+      "code": "unsupported_operation"
+    }
+  },
+  {
+    "name": "unavailable view",
+    "request": {
+      "protocol": {
+        "major": 1,
+        "minor": 0
+      },
+      "operation": "GetOverview",
+      "viewRef": "private"
+    },
+    "reply": {
+      "status": "refused",
+      "protocol": {
+        "major": 1,
+        "minor": 0
+      },
+      "code": "unavailable"
+    }
+  },
+  {
+    "name": "missing viewRef",
+    "request": {
+      "protocol": {
+        "major": 1,
+        "minor": 0
+      },
+      "operation": "GetOverview"
+    },
+    "reply": {
+      "status": "refused",
+      "protocol": {
+        "major": 1,
+        "minor": 0
+      },
+      "code": "invalid_request"
+    }
+  },
+  {
+    "name": "array instead of object",
+    "request": [],
+    "reply": {
+      "status": "refused",
+      "protocol": {
+        "major": 1,
+        "minor": 0
+      },
+      "code": "invalid_request"
+    }
+  },
+  {
+    "name": "malformed JSON",
+    "rawRequest": "{\"protocol\":",
+    "reply": {
+      "status": "refused",
+      "protocol": {
+        "major": 1,
+        "minor": 0
+      },
+      "code": "invalid_request"
+    }
+  },
+  {
+    "name": "duplicate key",
+    "rawRequest": "{\"protocol\":{\"major\":1,\"minor\":0},\"operation\":\"GetOverview\",\"viewRef\":\"general\",\"viewRef\":\"private\"}",
+    "reply": {
+      "status": "refused",
+      "protocol": {
+        "major": 1,
+        "minor": 0
+      },
+      "code": "invalid_request"
+    }
+  }
+]
