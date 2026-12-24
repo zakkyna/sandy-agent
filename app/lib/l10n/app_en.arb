@@ -2,7 +2,7 @@
   "@@locale": "en",
   "appName": "Sandy",
   "emptyPrompt": "What do you need done?",
-  "emptyHelp": "Write it like a normal message. Sandy cannot do the work yet, so it only saves your request.",
+  "emptyHelp": "Write it like a normal message. Your computer is not connected yet, so your request is kept here for now.",
   "examplesLabel": "Or try one of these",
   "exampleExpenses": "Tidy up my expense notes",
   "exampleCompare": "Compare two price quotes",
@@ -23,7 +23,7 @@
     }
   },
   "send": "Send",
-  "savedNotSent": "Saved here, not sent. Sandy cannot do the work yet",
+  "savedNotSent": "Not sent yet. Waiting for your computer to connect",
   "notSaved": "Not saved yet",
   "updateNeeded": "Update Sandy to send this. Your request is kept on this device.",
   "refused": "Your computer did not accept this. Your request is kept on this device.",

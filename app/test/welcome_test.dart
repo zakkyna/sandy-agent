@@ -73,21 +73,20 @@ void main() {
     handle.dispose();
   });
 
-  testWidgets('the screen says that Sandy cannot do the work yet', (
+  testWidgets('the screen says that nothing reaches the computer yet', (
     tester,
   ) async {
-    for (final (language, line) in [
-      ('en-US', 'cannot do the work yet'),
-      ('id-ID', 'belum bisa mengerjakannya'),
+    for (final (language, before, after) in [
+      ('en-US', 'computer is not connected yet', 'Not sent yet'),
+      ('id-ID', 'Komputer Anda belum tersambung', 'Belum terkirim'),
     ]) {
       await pumpApp(tester, DraftStore(tempDir()), languages: [language]);
-      final says = find.textContaining(RegExp(line, caseSensitive: false));
-      expect(says, findsOneWidget, reason: '$language before Send');
+      expect(find.textContaining(before), findsOneWidget);
       await tester.enterText(find.byKey(const Key('composer')), 'Hello');
       await tester.pump();
       await tester.tap(find.byKey(const Key('send')));
       await tester.pumpAndSettle();
-      expect(says, findsOneWidget, reason: '$language after Send');
+      expect(find.textContaining(after), findsOneWidget);
     }
   });
 
