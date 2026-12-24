@@ -80,6 +80,9 @@ class GeneralScreenState extends State<GeneralScreen>
   final picker = Picker();
   CatalogSnapshot? _catalog;
 
+  /// What the draft of this version would be to the host.
+  ({int version, int parts, int text, int line})? _measured;
+
   /// The caret's place on screen, for the suggestion list.
   Rect? _anchor;
 
@@ -131,10 +134,46 @@ class GeneralScreenState extends State<GeneralScreen>
       ?ports.catalog?.watch().listen((snapshot) {
         setState(() => _catalog = snapshot);
         _syncPicker();
+        _rename();
       }),
       ?ports.files?.drops.listen(ingest),
       ?ports.capture?.states.listen(_captured),
     ]);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _rename();
+  }
+
+  /// Gives chosen items the names they are listed under now. A name the list
+  /// has in another language stays. It waits for the screen to know its
+  /// language.
+  void _rename() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final entries = <CatalogEntry>[];
+      for (final ref in composer.refs) {
+        final (:current, :listed) = standing(ref, _catalog);
+        if (!current ||
+            listed == null ||
+            listed.names.values.contains(ref.label)) {
+          continue;
+        }
+        entries.add(
+          CatalogEntry(
+            ref.kind,
+            ref.id,
+            ref.version,
+            listed.name(_language),
+            target: ref.target,
+          ),
+        );
+      }
+      composer.applyCatalog(entries);
+    });
+    WidgetsBinding.instance.scheduleFrame();
   }
 
   void _redraw() {
@@ -226,6 +265,7 @@ class GeneralScreenState extends State<GeneralScreen>
     _removedFile = null;
     _suggestionDismissed = false;
     picker.close();
+    _rename();
   }
 
   ComposerDraft _newDraft() => ComposerDraft(
@@ -366,10 +406,113 @@ class GeneralScreenState extends State<GeneralScreen>
       composer.text.isEmpty &&
       composer.files.isEmpty;
 
-  bool get _canSend => !composer.content.isEmpty && !_blocked;
+  bool get _canSend =>
+      !composer.content.isEmpty && !_unavailable && _stale == null && _fits;
 
-  bool get _blocked =>
+  bool get _unavailable =>
       [...composer.refs, ...composer.files].any((ref) => ref.unavailable);
+
+  /// The first chosen item in the sentence that changed or is gone.
+  Ref? get _stale => composer.refs
+      .where((ref) => !standing(ref, _catalog).current)
+      .firstOrNull;
+
+  ({int version, int parts, int text, int line}) get _size {
+    final known = _measured;
+    if (known != null && known.version == composer.version) return known;
+    final (:parts, :text, :line) = composer.content.measure();
+    return _measured = (
+      version: composer.version,
+      parts: parts,
+      text: text,
+      line: line,
+    );
+  }
+
+  bool get _fits =>
+      _size.parts <= maxParts &&
+      _size.text <= maxTextBytes &&
+      _size.line <= maxPartsBytes;
+
+  /// Shows the biggest folded paste as text, in the full editor. Nothing is
+  /// removed.
+  void _shorten() {
+    final folded = composer.refs.where((r) => r.fold != null).toList()
+      ..sort((a, b) => (b.size ?? 0) - (a.size ?? 0));
+    if (folded.isNotEmpty) composer.unfold(folded.first.id);
+    setState(() => _expanded = true);
+    _focus.requestFocus();
+  }
+
+  /// The one thing that keeps this draft from being sent, with what to do.
+  Widget? _problem(BuildContext context) {
+    final t = AppLocalizations.of(context);
+    final c = SandyColors.of(context);
+    final style = Theme.of(context).textTheme.bodySmall!
+        .copyWith(color: c.attention);
+    Widget line(
+      String words, [
+      List<(String, String, VoidCallback)> steps = const [],
+    ]) => Semantics(
+      liveRegion: true,
+      child: Wrap(
+        crossAxisAlignment: WrapCrossAlignment.center,
+        spacing: 8,
+        children: [
+          Text(words, style: style),
+          for (final (key, label, run) in steps)
+            TextButton(key: Key(key), onPressed: run, child: Text(label)),
+        ],
+      ),
+    );
+    if (_unavailable) return line(t.removeUnavailable);
+    if (!_fits) {
+      // Rounded up, so a little too long never reads as exactly the limit.
+      String over(int bytes) =>
+          formatSize(((bytes / 102.4).ceil() * 102.4).ceil(), _language);
+      final size = _size;
+      return line(
+        size.text > maxTextBytes
+            ? t.tooLong(over(size.text), formatSize(maxTextBytes, _language))
+            : size.parts > maxParts
+            ? t.tooManyParts(size.parts, maxParts)
+            : t.tooLong(over(size.line), formatSize(maxPartsBytes, _language)),
+        [('shorten', t.shorten, _shorten)],
+      );
+    }
+    final ref = _stale;
+    if (ref == null) return null;
+    void then(VoidCallback change) {
+      change();
+      _focus.requestFocus();
+    }
+
+    final listed = standing(ref, _catalog).listed;
+    final remove = (
+      'remove-item',
+      t.remove,
+      () => then(() => composer.removeReference(ref)),
+    );
+    if (listed == null) return line(t.itemGone(ref.label), [remove]);
+    return line(t.itemChanged(ref.label), [
+      (
+        'use-new',
+        t.useNew,
+        () => then(
+          () => composer.swapReference(
+            ref,
+            Ref.reference(
+              listed.target,
+              listed.id,
+              listed.version,
+              listed.name(_language),
+            ),
+          ),
+        ),
+      ),
+      remove,
+    ]);
+  }
 
   /// The request leaves the composer at once. Its files follow it.
   void send() {
@@ -939,16 +1082,26 @@ class GeneralScreenState extends State<GeneralScreen>
     final theme = Theme.of(context);
     composer
       ..unavailableLabel = t.unavailableItem
-      ..refBuilder = (ref, selected) => RefChip(
-        ref,
-        label: ref.unavailable ? t.unavailableItem : ref.label,
-        icon: ref.kind == 'paste'
-            ? Icons.notes
-            : ref.kind == 'reference'
-            ? targetIcon(ref.target)
-            : Icons.description_outlined,
-        selected: selected,
-      );
+      ..refBuilder = (ref, selected) {
+        final (:current, :listed) = standing(ref, _catalog);
+        return RefChip(
+          ref,
+          attention: !current,
+          label: ref.unavailable
+              ? t.unavailableItem
+              : current
+              ? ref.label
+              : listed == null
+              ? t.labelGone(ref.label)
+              : t.labelChanged(ref.label),
+          icon: ref.kind == 'paste'
+              ? Icons.notes
+              : ref.kind == 'reference'
+              ? targetIcon(ref.target)
+              : Icons.description_outlined,
+          selected: selected,
+        );
+      };
 
     return Scaffold(
       body: SafeArea(
@@ -1597,7 +1750,7 @@ class GeneralScreenState extends State<GeneralScreen>
     final c = SandyColors.of(context);
     final text = Theme.of(context).textTheme;
     final reply = widget.settings.replies[scope.channel] as Map?;
-    final blocked = _blocked;
+    final problem = _problem(context);
     final quiet = text.bodySmall!.copyWith(color: c.ink2);
     final desktop = isDesktop(Theme.of(context).platform);
     final capture = widget.ports.capture;
@@ -1645,7 +1798,7 @@ class GeneralScreenState extends State<GeneralScreen>
               label: Text(t.liveVoice),
               onPressed: () => capture.start(CaptureKind.voice),
             ),
-      header: scope.replyId == null && scope.editId == null && !blocked
+      header: scope.replyId == null && scope.editId == null && problem == null
           ? null
           : Padding(
               padding: const EdgeInsets.fromLTRB(16, 8, 8, 0),
@@ -1690,11 +1843,7 @@ class GeneralScreenState extends State<GeneralScreen>
                         ),
                       ],
                     ),
-                  if (blocked)
-                    Text(
-                      t.removeUnavailable,
-                      style: quiet.copyWith(color: c.attention),
-                    ),
+                  ?problem,
                 ],
               ),
             ),

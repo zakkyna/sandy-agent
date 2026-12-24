@@ -12,6 +12,13 @@ const placeholder = '\uFFFC';
 /// Version of the stored draft, independent of the editor widget.
 const draftFormatVersion = 1;
 
+/// What one request can hold: `valid_parts` in crates/core/src/protocol.rs and
+/// the 65536 byte line in crates/host/src/frames.rs, of which 1 KiB is kept for
+/// the other fields of a request.
+const maxParts = 200;
+const maxTextBytes = 48 * 1024;
+const maxPartsBytes = 63 * 1024;
+
 final _random = Random.secure();
 
 String newId() => List.generate(
@@ -312,6 +319,21 @@ class Content {
         for (final m in marks) m.at(moved[m.start], moved[m.end]),
         ...items,
       ]),
+    );
+  }
+
+  /// What the host would have to take: parts, bytes of text, and bytes of the
+  /// parts as one line, with room for the digest a copy adds to a file.
+  ({int parts, int text, int line}) measure() {
+    final sent = parts(forHost: true);
+    final uncopied = [...refs, ...files].where((r) => r.needsCopy).length;
+    return (
+      parts: sent.length,
+      text: sent.fold(0, (sum, part) {
+        final run = part['text'];
+        return run is String ? sum + utf8.encode(run).length : sum;
+      }),
+      line: utf8.encode(jsonEncode(sent)).length + 85 * uncopied,
     );
   }
 

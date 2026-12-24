@@ -204,7 +204,7 @@ void main() {
       tester.platformDispatcher.textScaleFactorTestValue = 2;
       addTearDown(tester.platformDispatcher.clearAllTestValues);
       for (final language in ['en-US', 'id-ID']) {
-        await pumpApp(
+        final state = await pumpApp(
           tester,
           DraftStore(tempDir()),
           languages: [language],
@@ -212,13 +212,21 @@ void main() {
         );
         await tester.enterText(find.byKey(const Key('composer')), 'Price list');
         await tester.pumpAndSettle();
+        await tester.ensureVisible(find.byKey(const Key('send')));
+        await tester.pumpAndSettle();
         await tester.tap(find.byKey(const Key('send')));
         await tester.pumpAndSettle();
+        expect(state.outbox.requests, hasLength(1), reason: language);
         await cramped(tester);
         await tester.enterText(find.byKey(const Key('composer')), long);
         await tester.pumpAndSettle();
         expect(tester.takeException(), isNull, reason: language);
         expect(sendBottom(tester), lessThanOrEqualTo(460), reason: language);
+        expect(
+          tester.getRect(find.byKey(const Key('composer'))).top,
+          greaterThan(tester.getRect(find.text('Sandy')).bottom),
+          reason: 'the whole editor, $language',
+        );
         tester.view.resetViewInsets();
       }
     },

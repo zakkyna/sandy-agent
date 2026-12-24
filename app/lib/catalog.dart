@@ -167,6 +167,34 @@ abstract interface class Catalog {
   Stream<CatalogSnapshot> watch();
 }
 
+/// Whether [ref] is still what [snapshot] lists, and the listed item with its
+/// target and ID, the same version first. A catalog with nothing in it judges
+/// nothing.
+({bool current, CatalogItem? listed}) standing(
+  Ref ref,
+  CatalogSnapshot? snapshot,
+) {
+  if (snapshot == null ||
+      (snapshot.items.isEmpty && snapshot.actions.isEmpty) ||
+      ref.kind != 'reference' ||
+      ref.unavailable) {
+    return (current: true, listed: null);
+  }
+  for (final action in actions) {
+    if (ref.target == action.target &&
+        [action, ...action.children].any((a) => a.id == ref.id)) {
+      return (current: snapshot.actions.contains(action.id), listed: null);
+    }
+  }
+  CatalogItem? other;
+  for (final item in snapshot.items) {
+    if (item.target != ref.target || item.id != ref.id) continue;
+    if (item.version == ref.version) return (current: true, listed: item);
+    other ??= item;
+  }
+  return (current: false, listed: other);
+}
+
 /// Lower is closer. Null does not match.
 int? _score(CatalogItem item, String query, String language) {
   if (query.isEmpty) return 0;

@@ -19,7 +19,14 @@ const lineMarks = {'heading', 'bullet', 'quote', 'code_block'};
 
 /// A choice the host currently permits.
 class CatalogEntry {
-  const CatalogEntry(this.kind, this.id, this.version, this.label);
+  const CatalogEntry(
+    this.kind,
+    this.id,
+    this.version,
+    this.label, {
+    this.target,
+  });
+  final String? target;
   final String kind;
   final String id;
   final String version;
@@ -538,12 +545,37 @@ class ComposerController extends TextEditingController {
     _undo.length = group;
   }
 
+  static bool _same(Ref a, Ref b) =>
+      a.kind == b.kind &&
+      a.target == b.target &&
+      a.id == b.id &&
+      a.version == b.version;
+
+  /// Puts [next] in the place of every reference with the identity of [old].
+  void swapReference(Ref old, Ref next) =>
+      _change(() => _refs = [for (final r in _refs) _same(r, old) ? next : r]);
+
+  /// Takes every reference with the identity of [ref] out of the sentence, as
+  /// one undo step.
+  void removeReference(Ref ref) {
+    final places = [
+      for (final (i, match) in placeholder.allMatches(text).indexed)
+        if (_same(_refs[i], ref)) match.start,
+    ];
+    final group = _undo.length + 1;
+    for (final at in places.reversed) {
+      _replace(at, at + 1, const Content());
+    }
+    if (places.isNotEmpty) _undo.length = group;
+  }
+
   /// Applies permitted choices. They match by identity, never by name, and an
   /// absent or empty list changes nothing.
   void applyCatalog(Iterable<CatalogEntry> entries) {
-    _mapRefs((ref) {
+    _mapEverywhere((ref) {
       for (final e in entries) {
         if (e.kind == ref.kind &&
+            (e.target == null || e.target == ref.target) &&
             e.id == ref.id &&
             e.version == ref.version &&
             !ref.unavailable) {
@@ -557,18 +589,19 @@ class ComposerController extends TextEditingController {
   /// Marks an item unavailable and forgets its details everywhere, undo and
   /// clipboard included.
   void revoke(String id, String version) {
-    Ref map(Ref ref) =>
-        ref.id == id && ref.version == version ? ref.revoked() : ref;
+    _fragment = null;
+    _mapEverywhere(
+      (ref) => ref.id == id && ref.version == version ? ref.revoked() : ref,
+    );
+  }
+
+  /// Changes items in the draft and in every step that could bring them back.
+  void _mapEverywhere(Ref Function(Ref) map) {
     for (final stack in [_undo, _redo]) {
       for (var i = 0; i < stack.length; i++) {
         stack[i] = stack[i].mapRefs(map);
       }
     }
-    _fragment = null;
-    _mapRefs(map);
-  }
-
-  void _mapRefs(Ref Function(Ref) map) {
     var changed = false;
     List<Ref> apply(List<Ref> from) {
       final next = [for (final ref in from) map(ref)];
@@ -876,8 +909,12 @@ class RefChip extends StatelessWidget {
     required this.label,
     this.selected = false,
     this.icon,
+    this.attention = false,
   });
   final IconData? icon;
+
+  /// The person has to decide about it.
+  final bool attention;
   final Ref item;
   final String label;
   final bool selected;
@@ -885,14 +922,15 @@ class RefChip extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = SandyColors.of(context);
-    final color = item.unavailable ? c.attention : c.ink;
+    final marked = attention || item.unavailable;
+    final color = marked ? c.attention : c.ink;
     // The editor already scales inline widgets with the text.
     return Container(
       constraints: const BoxConstraints(maxWidth: 220),
       margin: const EdgeInsets.symmetric(horizontal: 2),
       padding: const EdgeInsets.symmetric(horizontal: 6),
       decoration: BoxDecoration(
-        color: item.unavailable ? c.attentionGround : c.docket,
+        color: marked ? c.attentionGround : c.docket,
         borderRadius: BorderRadius.circular(4),
         border: Border.all(
           color: selected ? c.accent : Colors.transparent,
@@ -1152,57 +1190,71 @@ class Composer extends StatelessWidget {
         ),
         child: child,
       ),
-      child: Column(
-        mainAxisSize: expanded ? MainAxisSize.max : MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          ?header,
-          Flexible(
-            fit: expanded ? FlexFit.tight : FlexFit.loose,
-            child: decorated,
-          ),
-          Padding(
-            padding: const EdgeInsets.all(8),
-            child: IconButtonTheme(
-              data: IconButtonThemeData(
-                style: theme.iconButtonTheme.style!.copyWith(
-                  minimumSize: WidgetStatePropertyAll(Size.square(target)),
-                  visualDensity: VisualDensity.standard,
-                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+      child: LayoutBuilder(
+        builder: (context, room) => Column(
+          mainAxisSize: expanded ? MainAxisSize.max : MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            // What explains gives way before the text and the buttons do.
+            if (header case final header?)
+              ConstrainedBox(
+                constraints: BoxConstraints(
+                  maxHeight: math.max(
+                    0,
+                    room.maxHeight -
+                        (target + 16) -
+                        MediaQuery.textScalerOf(context).scale(48),
+                  ),
+                ),
+                child: SingleChildScrollView(child: header),
+              ),
+            Flexible(
+              fit: expanded ? FlexFit.tight : FlexFit.loose,
+              child: decorated,
+            ),
+            Padding(
+              padding: const EdgeInsets.all(8),
+              child: IconButtonTheme(
+                data: IconButtonThemeData(
+                  style: theme.iconButtonTheme.style!.copyWith(
+                    minimumSize: WidgetStatePropertyAll(Size.square(target)),
+                    visualDensity: VisualDensity.standard,
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  ),
+                ),
+                child: Row(
+                  key: const Key('toolbar'),
+                  children: [
+                    // Labelled tools wrap rather than push Send off.
+                    Expanded(child: Wrap(spacing: 4, children: tools)),
+                    const SizedBox(width: 8),
+                    ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 200),
+                      child: Align(
+                        alignment: AlignmentDirectional.centerEnd,
+                        widthFactor: 1,
+                        child:
+                            primary ??
+                            FilledButton(
+                              key: const Key('send'),
+                              style: FilledButton.styleFrom(
+                                minimumSize: Size(64, target),
+                                visualDensity: VisualDensity.standard,
+                                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                disabledBackgroundColor: c.docket,
+                                disabledForegroundColor: c.muted,
+                              ),
+                              onPressed: onSend,
+                              child: Text(sendLabel),
+                            ),
+                      ),
+                    ),
+                  ],
                 ),
               ),
-              child: Row(
-                key: const Key('toolbar'),
-                children: [
-                  // Labelled tools wrap rather than push Send off.
-                  Expanded(child: Wrap(spacing: 4, children: tools)),
-                  const SizedBox(width: 8),
-                  ConstrainedBox(
-                    constraints: const BoxConstraints(maxWidth: 200),
-                    child: Align(
-                      alignment: AlignmentDirectional.centerEnd,
-                      widthFactor: 1,
-                      child:
-                          primary ??
-                          FilledButton(
-                            key: const Key('send'),
-                            style: FilledButton.styleFrom(
-                              minimumSize: Size(64, target),
-                              visualDensity: VisualDensity.standard,
-                              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                              disabledBackgroundColor: c.docket,
-                              disabledForegroundColor: c.muted,
-                            ),
-                            onPressed: onSend,
-                            child: Text(sendLabel),
-                          ),
-                    ),
-                  ),
-                ],
-              ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
     return TextFieldTapRegion(child: box);

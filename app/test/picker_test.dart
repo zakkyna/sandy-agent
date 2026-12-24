@@ -351,4 +351,187 @@ void main() {
     expect(tester.widget<TextField>(field).focusNode!.hasFocus, isTrue);
     expect(state.composer.text, isEmpty);
   }, variant: macOS);
+
+  // What was chosen stands against what the host lists now.
+
+  Ref menu(String version) =>
+      Ref.reference('skill', 'skill-menu', version, 'Menu layout');
+  Content using(Ref ref) => Content('Use $placeholder now', const [], [ref]);
+  CatalogSnapshot listing(List<CatalogItem> items) =>
+      CatalogSnapshot(items: items, actions: bakerySnapshot.actions);
+  bool canSend(WidgetTester tester) =>
+      tester.widget<FilledButton>(find.byKey(const Key('send'))).onPressed !=
+      null;
+  Future<void> tap(WidgetTester tester, String key) async {
+    await tester.tap(find.byKey(Key(key)));
+    await tester.pumpAndSettle();
+  }
+
+  testWidgets(
+    'a removed skill is marked and blocks Send, also after a restart',
+    (tester) async {
+      final dir = tempDir();
+      Future<GeneralScreenState> start() =>
+          pumpApp(tester, DraftStore(dir), ports: Ports(catalog: catalog));
+      var state = await start();
+      state.composer.load(using(menu('2')));
+      await tester.pumpAndSettle();
+      expect(canSend(tester), isTrue);
+
+      catalog.current = listing(bakery.sublist(1));
+      catalog.push(catalog.current);
+      await tester.pumpAndSettle();
+      for (var run = 0; run < 2; run++) {
+        expect(find.text('Not available: Menu layout'), findsOneWidget);
+        expect(find.text('Menu layout is no longer available'), findsOneWidget);
+        expect(find.byKey(const Key('use-new')), findsNothing);
+        expect(canSend(tester), isFalse);
+        state.flush();
+        await tester.pumpWidget(const SizedBox());
+        state = await start();
+      }
+      expect(identities(state.composer.content), ['reference:skill-menu@2']);
+      await tap(tester, 'remove-item');
+      expect(state.composer.text, 'Use  now');
+      expect(canSend(tester), isTrue);
+    },
+  );
+
+  testWidgets('a changed skill is sent only in the version the person keeps', (
+    tester,
+  ) async {
+    final sent = <Map<String, Object?>>[];
+    final state = await pumpApp(
+      tester,
+      DraftStore(tempDir()),
+      ports: Ports(catalog: catalog),
+      onSend: (frozen) async {
+        sent.add(frozen);
+        return null;
+      },
+    );
+    state.composer.load(
+      Content('$placeholder and $placeholder', const [], [
+        menu('1'),
+        menu('1'),
+      ]),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Changed: Menu layout'), findsNWidgets(2));
+    expect(
+      find.text('Menu layout has changed since you chose it'),
+      findsOneWidget,
+    );
+    expect(canSend(tester), isFalse);
+    state.send();
+    expect(sent, isEmpty);
+
+    await tap(tester, 'use-new');
+    expect(identities(state.composer.content), [
+      'reference:skill-menu@2',
+      'reference:skill-menu@2',
+    ]);
+    expect(find.textContaining('Changed'), findsNothing);
+    state.composer.undo();
+    await tester.pumpAndSettle();
+    expect(find.text('Changed: Menu layout'), findsNWidgets(2));
+
+    await tap(tester, 'remove-item');
+    expect(state.composer.text, ' and ');
+    state.composer.undo();
+    await tester.pumpAndSettle();
+    expect(state.composer.refs, hasLength(2), reason: 'one undo');
+
+    await tap(tester, 'use-new');
+    await tap(tester, 'send');
+    expect(
+      [
+        for (final part in sent.single['parts']! as List)
+          if ((part as Map)['kind'] == 'reference') part['version'],
+      ],
+      ['2', '2'],
+    );
+  });
+
+  testWidgets('a renamed item keeps its identity and shows the new name', (
+    tester,
+  ) async {
+    final state = await open(tester);
+    state.composer.load(using(menu('2')));
+    await tester.pumpAndSettle();
+    await typeKeys(tester, state, '.');
+
+    catalog.push(
+      listing(const [
+        CatalogItem('skill', 'skill-menu', {
+          'en': 'Menu design',
+          'id': 'Desain menu',
+        }, version: '2'),
+      ]),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Menu design'), findsOneWidget);
+    expect(identities(state.composer.content), ['reference:skill-menu@2']);
+    state.composer.undo();
+    await tester.pumpAndSettle();
+    expect(state.composer.refs.single.label, 'Menu design');
+    expect(canSend(tester), isTrue);
+
+    await chooseLanguage(tester, 'id');
+    expect(state.composer.refs.single.label, 'Menu design');
+  });
+
+  testWidgets('an empty catalog judges nothing', (tester) async {
+    final state = await open(tester);
+    catalog.push(const CatalogSnapshot());
+    state.composer.load(using(menu('7')));
+    await tester.pumpAndSettle();
+    expect(find.text('Menu layout'), findsOneWidget);
+    expect(canSend(tester), isTrue);
+  });
+
+  testWidgets('one line at a time in the header, in both languages', (
+    tester,
+  ) async {
+    for (final (language, unavailable, length, changed) in [
+      (
+        'en-US',
+        'Remove the unavailable item to send.',
+        'One request can hold',
+        'Menu layout has changed since you chose it',
+      ),
+      (
+        'id-ID',
+        'Hapus item yang tidak tersedia agar bisa mengirim.',
+        'Satu permintaan muat',
+        'Menu layout sudah berubah sejak Anda pilih',
+      ),
+    ]) {
+      final state = await open(tester, languages: [language]);
+      final long = 'a' * (maxTextBytes + 1);
+      state.composer.load(
+        Content('$placeholder $placeholder $long', const [], [
+          menu('1'),
+          const Ref.reference('skill', 'skill-stock', '1', 'Stock count'),
+        ]),
+      );
+      state.revoke('skill-stock', '1');
+      await tester.pumpAndSettle();
+      expect(find.text(unavailable), findsOneWidget);
+      expect(find.textContaining(length), findsNothing);
+      expect(find.text(changed), findsNothing);
+
+      state.composer.removeReference(state.composer.refs.last);
+      await tester.pumpAndSettle();
+      expect(find.text(unavailable), findsNothing);
+      expect(find.textContaining(length), findsOneWidget);
+      expect(find.text(changed), findsNothing);
+
+      final at = state.composer.text.length - long.length;
+      state.composer.replaceRange(at, at + long.length, const Content('ok'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining(length), findsNothing);
+      expect(find.text(changed), findsOneWidget);
+    }
+  });
 }

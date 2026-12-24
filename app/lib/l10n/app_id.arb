@@ -124,5 +124,13 @@
   "stateStopped": "Belum disalin",
   "changingRequest": "Mengubah permintaan Anda",
   "cancelChange": "Batalkan perubahan",
-  "statusChanging": "Sedang Anda ubah"
+  "statusChanging": "Sedang Anda ubah",
+  "tooLong": "Panjangnya {size}. Satu permintaan muat {limit}",
+  "tooManyParts": "Ini terdiri dari {count} bagian. Satu permintaan muat {limit}. Kurangi file atau format",
+  "shorten": "Pendekkan",
+  "labelChanged": "Berubah: {name}",
+  "labelGone": "Tidak tersedia: {name}",
+  "itemChanged": "{name} sudah berubah sejak Anda pilih",
+  "useNew": "Pakai yang baru",
+  "itemGone": "{name} sudah tidak tersedia"
 }

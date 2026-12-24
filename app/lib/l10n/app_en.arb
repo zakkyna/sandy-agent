@@ -251,5 +251,19 @@
   "stateStopped": "Not copied yet",
   "changingRequest": "Changing your request",
   "cancelChange": "Cancel the change",
-  "statusChanging": "You are changing this"
+  "statusChanging": "You are changing this",
+  "tooLong": "This is {size} long. One request can hold {limit}",
+  "@tooLong": {"placeholders": {"size": {"type": "String"}, "limit": {"type": "String"}}},
+  "tooManyParts": "This has {count} separate pieces. One request can hold {limit}. Fewer files or less formatting helps",
+  "@tooManyParts": {"placeholders": {"count": {"type": "int"}, "limit": {"type": "int"}}},
+  "shorten": "Shorten it",
+  "labelChanged": "Changed: {name}",
+  "@labelChanged": {"placeholders": {"name": {"type": "String"}}},
+  "labelGone": "Not available: {name}",
+  "@labelGone": {"placeholders": {"name": {"type": "String"}}},
+  "itemChanged": "{name} has changed since you chose it",
+  "@itemChanged": {"placeholders": {"name": {"type": "String"}}},
+  "useNew": "Use the new one",
+  "itemGone": "{name} is no longer available",
+  "@itemGone": {"placeholders": {"name": {"type": "String"}}}
 }
