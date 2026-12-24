@@ -13,17 +13,237 @@
   "useDeviceLanguage": "Use device language",
   "enterAddsLine": "Enter adds a new line",
   "enterAddsLineHint": "Send with {shortcut}",
-  "@enterAddsLineHint": {"placeholders": {"shortcut": {"type": "String"}}},
+  "@enterAddsLineHint": {
+    "placeholders": {
+      "shortcut": {
+        "type": "String"
+      }
+    }
+  },
   "send": "Send",
   "hostNotConnected": "Not connected to your computer yet",
   "savedNotSent": "Saved here, not sent",
   "notSaved": "Not saved yet",
   "updateNeeded": "Update Sandy to send this. Your request is kept on this device.",
-  "refused": "Your computer did not accept this. Your request is kept on this device.",
-  "preservedDraft": "An earlier draft could not be opened. It is kept unchanged on this device.",
+  "refused": "Your computer did not accept this. Your request is kept on this device. Check it, then press Send again",
+  "preservedDraft": "Something you wrote earlier could not be opened. It is kept unchanged on this device.",
   "dismiss": "Dismiss",
   "replyingTo": "Replying to {target}",
-  "@replyingTo": {"placeholders": {"target": {"type": "String"}}},
+  "@replyingTo": {
+    "placeholders": {
+      "target": {
+        "type": "String"
+      }
+    }
+  },
   "unavailableItem": "Unavailable item",
-  "removeUnavailable": "Remove the unavailable item to send."
+  "removeUnavailable": "Remove the unavailable item to send.",
+  "groupAction": "Actions",
+  "groupSkill": "Skills",
+  "groupFile": "Attached files",
+  "groupResult": "Library results",
+  "groupSource": "Sources",
+  "groupProject": "Projects",
+  "groupConversation": "Conversations",
+  "groupApp": "Apps",
+  "groupTool": "Tools",
+  "noMatches": "No matches",
+  "searching": "Looking…",
+  "optionPosition": "{name}, {group}, {index} of {count}",
+  "@optionPosition": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      },
+      "group": {
+        "type": "String"
+      },
+      "index": {
+        "type": "String"
+      },
+      "count": {
+        "type": "String"
+      }
+    }
+  },
+  "versionLabel": "version {version}",
+  "@versionLabel": {
+    "placeholders": {
+      "version": {
+        "type": "String"
+      }
+    }
+  },
+  "search": "Search",
+  "notAvailableNow": "Not available now",
+  "needsComputer": "Needs your computer connected",
+  "chooseFiles": "Choose files",
+  "dictate": "Dictate",
+  "liveVoice": "Live voice",
+  "screenCapture": "Capture screen",
+  "filesGoTo": "These go to {computer} when you send",
+  "@filesGoTo": {
+    "placeholders": {
+      "computer": {
+        "type": "String"
+      }
+    }
+  },
+  "fileCount": "{count, plural, one{{count} file} other{{count} files}}",
+  "@fileCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "stateAttached": "Attached here",
+  "stateCopying": "Copying to {computer}, {percent}%",
+  "@stateCopying": {
+    "placeholders": {
+      "computer": {
+        "type": "String"
+      },
+      "percent": {
+        "type": "String"
+      }
+    }
+  },
+  "stateAvailable": "On {computer}",
+  "@stateAvailable": {
+    "placeholders": {
+      "computer": {
+        "type": "String"
+      }
+    }
+  },
+  "coverageAll": "Read all of it",
+  "coverageSheets": "Read all {count} sheets",
+  "@coverageSheets": {
+    "placeholders": {
+      "count": {
+        "type": "String"
+      }
+    }
+  },
+  "coverageTextOnly": "Text only, charts skipped",
+  "coverageNoReader": "Kept, no reader available",
+  "failInterrupted": "Copy stopped",
+  "failTooLarge": "Too large to copy",
+  "failDamaged": "Damaged file",
+  "failLocked": "Password protected",
+  "failMissing": "No longer on this device",
+  "retry": "Retry",
+  "replace": "Replace",
+  "remove": "Remove",
+  "moveUp": "Move up",
+  "moveDown": "Move down",
+  "dragToReorder": "Drag to reorder",
+  "fileOptions": "Options for {name}",
+  "@fileOptions": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "removedFile": "Removed {name}",
+  "@removedFile": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "undo": "Undo",
+  "heldTitle": "Not sent yet",
+  "heldWaiting": "Waiting for {names}",
+  "@heldWaiting": {
+    "placeholders": {
+      "names": {
+        "type": "String"
+      }
+    }
+  },
+  "heldHint": "Sends when the files are ready. Changing the request cancels that",
+  "heldFailed": "{name}: {reason}",
+  "@heldFailed": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      },
+      "reason": {
+        "type": "String"
+      }
+    }
+  },
+  "cancel": "Cancel",
+  "longPaste": "Long paste, {size}: {line}",
+  "@longPaste": {
+    "placeholders": {
+      "size": {
+        "type": "String"
+      },
+      "line": {
+        "type": "String"
+      }
+    }
+  },
+  "attachAsText": "Attach as text file",
+  "keepAsText": "Keep as text",
+  "showAsText": "Show as text",
+  "pastePlain": "Paste as plain text",
+  "format": "Format",
+  "bold": "Bold",
+  "italic": "Italic",
+  "code": "Code",
+  "codeBlock": "Code block",
+  "quote": "Quote",
+  "heading": "Heading",
+  "list": "List",
+  "link": "Link",
+  "linkAddress": "Web or mail address",
+  "addLink": "Add link",
+  "badLink": "Use a web or mail address",
+  "fullEditor": "Full editor",
+  "smallEditor": "Smaller editor",
+  "suggestion": "Suggestion",
+  "suggestionKey": "{shortcut} to use it",
+  "@suggestionKey": {
+    "placeholders": {
+      "shortcut": {
+        "type": "String"
+      }
+    }
+  },
+  "suggestions": "Suggestions",
+  "reply": "Reply",
+  "quoteMessage": "Quote",
+  "edit": "Edit",
+  "removedRequest": "Request removed",
+  "cancelReply": "Cancel reply",
+  "recording": "Recording",
+  "paused": "Paused",
+  "pause": "Pause",
+  "resume": "Resume",
+  "finish": "Finish",
+  "captureCancelled": "Cancelled. Nothing was kept",
+  "microphoneDenied": "Microphone access was not allowed. Allow it in system settings",
+  "screenDenied": "Screen access was not allowed. Allow it in system settings",
+  "transcript": "Transcript",
+  "insert": "Insert",
+  "discard": "Discard",
+  "addShort": "Add",
+  "more": "More",
+  "move": "Move",
+  "heldPressRetry": "Press Retry to copy the file again",
+  "heldPressReplace": "Replace or remove the file, then press Send",
+  "heldMore": "{count, plural, one{{count} more is marked in the list below} other{{count} more are marked in the list below}}",
+  "@heldMore": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  }
 }

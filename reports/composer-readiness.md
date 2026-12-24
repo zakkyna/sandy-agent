@@ -1,0 +1,77 @@
+# Composer readiness
+
+24 December 2026. Unit T02, second part. This records what was exercised. It makes no parity claim with ChatGPT or Claude and no claim that a file, recording or transcription ever left the device. No real host, picker, drop target, microphone or screen capture exists yet.
+
+## Versions
+
+Flutter 3.50.3 (framework 493b58a7f9, engine 9512202666), Dart 3.14.3, material_ui 1.14.0, macOS 27.3.1 (26C91) on an Apple M1 Pro with 16 GB.
+
+## Editor decision
+
+The app keeps the plain Flutter `TextField` with formatting and chosen items held as ranges beside the text. Stored drafts and frozen requests do not depend on the widget.
+
+It passed, in widget tests: the formatted round trip with two files both named `prices.xlsx`, restored offline and then offered choices in reverse order; atomic labels through backspace, undo, redo, cut and paste; composition left untouched during a language change, delayed results and Enter; headings, emphasis, code, code blocks, quotes, lists and links; a full-height editor that keeps the caret. It passed the latency targets below in a profile build.
+
+Flutter Quill and Super Editor were not compared. The plan asks for that only when the first control has a measured blocker, and none appeared.
+
+Known limits of this choice: bullets and quote bars are painted in the margin and do not indent the text; a heading or list chosen on an empty draft shows only after the first character; composition was simulated, so no real input method has been tried.
+
+## Size and start
+
+Release build for macOS, universal (Apple silicon and Intel). Sandy is 43,584 KB on disk. An empty app from `flutter create` built the same way is 37,828 KB. The difference, 5,756 KB, is mostly the compiled code in `App.framework` (12,508 KB against 7,120 KB).
+
+Three launches of a profile build with `flutter run --profile --trace-startup`: first frame built after 413, 511 and 390 ms; first frame on screen after 548, 1,519 and 823 ms. The second launch was slow to reach the screen and was not investigated. A release launch was not timed.
+
+## Dependency notices
+
+Direct: flutter and flutter_localizations (BSD-3), intl 0.20.3 (BSD-3), material_ui 1.14.0 (BSD-3), path_provider 2.1.7 (BSD-3). Development only: flutter_lints 6.0.0, flutter_test and integration_test. No package was added in this unit. Among the locked transitive packages, clock, fake_async, material_color_utilities and webdriver are Apache-2.0, yaml is MIT and the other hosted packages are BSD-3. Atkinson Hyperlegible Next and Mono are bundled under the SIL Open Font License, with the license files registered in the app.
+
+## U31 to U36
+
+| Gate | Exercised | On what | Not exercised |
+|---|---|---|---|
+| U31 long draft and recovery | Restart, older format kept, offline restore, long paste folded and unfolded byte for byte, undo | Widget tests; one integration test on macOS | Forced termination cycles, editor upgrade, real keyboards |
+| U32 slash, mention, touch | Same IDs from typing and from the plus menu; literals in addresses, paths, code, quotes and pasted text; aliases in both languages; equal names told apart | Fixture catalog | Restricted or hidden names (there is no permission filter yet), real screen readers |
+| U33 mixed files | 12 items with duplicate names, order, drag and keyboard reorder, independent failures, held Send, never a partial request | Fixture picker and fixture transfer with a fake clock | Real drop, picker, image paste, bytes, coverage or digests |
+| U34 queue, steer, Stop | Only a held Send, cancel, and editing or removing a saved request | Widget tests | Queue next, steer, Stop, branching, retry, races |
+| U35 voice and capture | Idle, recording, paused, cancelled, finished with an editable transcript, permission refused | Fixture capture only. The running app shows no microphone or capture control | Any real recording, transcription, route or choice of AI or effort |
+| U36 speed and reference apps | Latency below | Profile build on macOS | Phones, reference apps |
+
+Zero network: a widget test uses the composer's suggestion, rich paste with a link and a remote image, drop, plus menu, picker, dictation fixture, Send and edit back while every socket and HTTP client is refused.
+
+## Latency
+
+`flutter drive --driver=test_driver/integration_test.dart --target=integration_test/latency_test.dart -d macos --profile`, one run. Draft of 10,000 characters, 12 ready files, 1,000 permitted items, a text answer updating every 30 ms beside the app. Time from the input to the end of rasterizing the first frame that shows it. It leaves out the display's own delay.
+
+| Interaction | Samples | p50 | p95 | max | Target p95 |
+|---|---|---|---|---|---|
+| Key to painted edit | 100 | 10.5 ms | 13.3 ms | 14.1 ms | 50 ms |
+| `@` to suggestions | 100 | 22.7 ms | 23.8 ms | 30.9 ms | 100 ms |
+| Send to visible pending | 100 | 10.8 ms | 29.5 ms | 51.9 ms | 100 ms |
+
+No character was lost, the caret stayed where expected and focus stayed in the editor. While typing 40 characters before the end, the scroll position was allowed to move by up to 4 points to keep the caret in view; a move of 1.25 points was seen and none near a reset. Keys came from the test's own text input, not from the system keyboard. The window could not be brought to the front (`open returned 1`), so the numbers may differ with the window in front. The send samples used an outbox cleared before each one.
+
+## Behaviour worth knowing
+
+- Attaching copies nothing. Send is the permission to copy; the request is held until every file is on the computer, then goes if it was not changed in between. It does not keep a second editable draft while held: changing the text releases the hold and Send must be pressed again.
+- A folded long paste is sent as its full text.
+- A file named with `@` moves into the sentence, so it is sent once.
+- A reply keeps its own draft. Text already typed stays with the draft it was typed in.
+- Suggestions come from a local fixture and the running app has none.
+
+## Known failures and weak points
+
+- At 320 points wide with doubled text, the held notice and the paste offer are reachable only by scrolling, and with the keyboard open Send is too.
+- On a phone, a 12-file batch shows about three rows below the held notice.
+- A held notice lists at most two failed files on a wide window and one on a phone; the rest are marked in the list.
+- A copy that was running when the app closed returns as "Attached here". A file whose location is gone is reported only when a copy is tried.
+- Pasting with the system keyboard's own paste button may skip formatting and the long-paste offer.
+- Rich HTML reading handles the elements listed in the paste module; tables become lines of text and numbered lists show bullets.
+
+## Device gaps
+
+No Android device is attached. An iPhone and an iPad are known to this Mac over wireless and were not used. No VoiceOver, TalkBack or desktop screen reader run was made; screen reader text was checked only in widget tests. No real input method composition was tried.
+
+## Reference app inventory
+
+Unverified. Neither ChatGPT nor Claude was opened or compared, on any version, device or plan. The table in [the composer document](../docs/chat-composer.md#reference-coverage) lists documented examples only.

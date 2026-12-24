@@ -7,6 +7,7 @@ import 'package:sandy/composer.dart';
 import 'package:sandy/draft.dart';
 import 'package:sandy/general.dart';
 import 'package:sandy/main.dart';
+import 'package:sandy/ports.dart';
 
 const digestA =
     'sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
@@ -28,6 +29,7 @@ Future<GeneralScreenState> pumpApp(
   List<String> languages = const ['en-US'],
   SendHandler? onSend,
   Size size = const Size(1280, 800),
+  Ports ports = const Ports(),
 }) async {
   tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1;
@@ -38,6 +40,7 @@ Future<GeneralScreenState> pumpApp(
       store: store,
       deviceLanguages: languages,
       onSend: onSend,
+      ports: ports,
     ),
   );
   await tester.pumpAndSettle();
