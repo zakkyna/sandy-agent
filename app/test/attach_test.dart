@@ -361,6 +361,108 @@ void main() {
     expect(sent, hasLength(1));
   }, variant: macOS);
 
+  testWidgets('keyboard undo and the notice bring a removed file back once', (
+    tester,
+  ) async {
+    final state = await open(tester);
+    picker.drop(batch.sublist(2, 4));
+    await tester.pumpAndSettle();
+    final id = state.composer.files.first.id;
+    await tester.tap(find.byKey(Key('options-$id')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('remove')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('undo-remove')), findsOneWidget);
+    state.composer.undo();
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('undo-remove')), findsNothing);
+    expect(names(state), ['NOTES', 'oven.bin']);
+  }, variant: macOS);
+
+  /// Puts one file in a long sentence, selects all of it and copies it.
+  Future<(GeneralScreenState, String)> longCopy(
+    WidgetTester tester, {
+    required bool cut,
+  }) async {
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      SystemChannels.platform,
+      (_) async => null,
+    );
+    final clipboard = FixtureClipboard();
+    final state = await open(tester, clipboard: clipboard);
+    picker.drop([batch[2]]);
+    final words = 'price \n' * 60;
+    await tester.enterText(field, words);
+    final id = state.composer.files.single.id;
+    state.composer.placeFile(id, 6, 6);
+    await tester.pumpAndSettle();
+    state.composer.selection = TextSelection(
+      baseOffset: 0,
+      extentOffset: state.composer.text.length,
+    );
+    await state.composer.copy(cut: cut);
+    await tester.pumpAndSettle();
+    clipboard.data = PasteData(text: words.replaceRange(6, 6, 'NOTES'));
+    if (!cut) {
+      state.composer.selection = TextSelection.collapsed(
+        offset: state.composer.text.length,
+      );
+    }
+    await state.composer.paste();
+    await tester.pumpAndSettle();
+    return (state, id);
+  }
+
+  testWidgets('a long paste with a file in it is not folded out of sight', (
+    tester,
+  ) async {
+    final (state, id) = await longCopy(tester, cut: true);
+    expect(state.composer.refs.single.id, id);
+    expect(find.byKey(const Key('fold')), findsNothing);
+    await tester.tap(sendButton);
+    await copy(tester);
+    final files = [
+      for (final part in sent.single['parts']! as List)
+        if ((part as Map)['kind'] == 'attachment') part,
+    ];
+    expect(files.single['digest'], isNotNull);
+  }, variant: macOS);
+
+  testWidgets('a file pasted a second time is a file of its own', (
+    tester,
+  ) async {
+    final (state, id) = await longCopy(tester, cut: false);
+    expect(state.composer.refs.first.id, id);
+    expect(state.composer.refs.last.id, isNot(id));
+    await tester.tap(sendButton);
+    await copy(tester);
+    final files = {
+      for (final part in sent.single['parts']! as List)
+        if ((part as Map)['kind'] == 'attachment') part['itemId'],
+    };
+    expect(files, hasLength(2));
+  }, variant: macOS);
+
+  testWidgets('late news about a stopped copy changes nothing', (tester) async {
+    transfer.outcomes = {'NOTES': const FixtureOutcome.stuck()};
+    final state = await open(tester);
+    picker.drop([batch[2]]);
+    await tester.enterText(field, 'Use this');
+    await tester.tap(sendButton);
+    await copy(tester);
+    final id = state.composer.files.single.id;
+    state.composer.removeFile(id);
+    await tester.pumpAndSettle();
+    state.composer.undo();
+    transfer.late(TransferUpdate(id, 'transferring', progress: .9));
+    await tester.pumpAndSettle();
+    expect(state.composer.files.single.state, 'attached');
+    transfer.outcomes = {};
+    await tester.tap(sendButton);
+    await copy(tester);
+    expect(sent, hasLength(1));
+  }, variant: macOS);
+
   testWidgets('files reorder by drag and by keyboard', (tester) async {
     final state = await open(tester);
     picker.drop(batch.sublist(2, 5));

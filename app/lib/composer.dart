@@ -96,15 +96,26 @@ class ComposerController extends TextEditingController {
   /// The last copy made in this app, so pasting it keeps identity.
   static (String, Content)? _fragment;
 
-  Content get content => Content(
-    text,
-    List.unmodifiable(_marks),
-    List.unmodifiable(_refs),
-    List.unmodifiable(_files),
-  );
+  /// How far the copy of each file got, kept once. The sentence, the list, undo
+  /// and the clipboard only name a file, so none of them can be out of date.
+  final _transfers = <String, TransferUpdate>{};
 
-  List<Ref> get files => _files;
-  List<Ref> get refs => _refs;
+  Ref _now(Ref ref) {
+    final news = ref.unavailable ? null : _transfers[ref.id];
+    return news == null
+        ? ref
+        : ref.moved(
+            news.state,
+            progress: news.progress,
+            digest: news.digest,
+            detail: news.detail,
+          );
+  }
+
+  Content get content => Content(text, List.unmodifiable(_marks), refs, files);
+
+  List<Ref> get files => List.unmodifiable(_files.map(_now));
+  List<Ref> get refs => List.unmodifiable(_refs.map(_now));
   List<Mark> get marks => _marks;
 
   _Snapshot get _snapshot => _Snapshot(value, _marks, _refs, _files);
@@ -122,11 +133,21 @@ class ComposerController extends TextEditingController {
 
   /// Replaces everything, as when a stored draft is opened.
   void load(Content content, {int? base, int? extent}) {
-    _marks = [...content.marks];
+    _undo.clear();
+    _put(content, base: base, extent: extent);
+  }
+
+  /// Adds [more] below everything, as one undo step.
+  void append(Content more) {
+    _undo.add(_snapshot);
+    _put(Content(text, _marks, _refs, _files).followedBy(more));
+  }
+
+  void _put(Content content, {int? base, int? extent}) {
+    _marks = mergeMarks(content.marks);
     _refs = [...content.refs];
     _files = [...content.files];
     _pending.clear();
-    _undo.clear();
     _redo.clear();
     _lastEdit = _Edit.other;
     final length = content.text.length;
@@ -412,30 +433,22 @@ class ComposerController extends TextEditingController {
     notifyListeners();
   }
 
-  /// News about a file from the transfer. Undo history and what was copied or
-  /// cut remember it too. It does not make a new revision.
-  void updateItem(String id, Ref Function(Ref) change) {
-    Ref map(Ref ref) => ref.id == id ? change(ref) : ref;
-    for (final stack in [_undo, _redo]) {
-      for (var i = 0; i < stack.length; i++) {
-        stack[i] = stack[i].mapRefs(map);
-      }
-    }
-    _refs = [for (final ref in _refs) map(ref)];
-    _files = [for (final file in _files) map(file)];
-    if (_fragment case (final plain, final copied)) {
-      _fragment = (
-        plain,
-        Content(copied.text, copied.marks, [
-          for (final ref in copied.refs) map(ref),
-        ]),
-      );
-    }
+  /// News about the copy of a file. It does not make a new revision.
+  void transferred(TransferUpdate update) {
+    _transfers[update.itemId] = update;
     _news++;
     notifyListeners();
   }
 
+  /// A copy that was stopped halfway has to start over.
+  void stopped(String id) {
+    if (_transfers[id]?.state == 'transferring') {
+      transferred(TransferUpdate(id, 'attached'));
+    }
+  }
+
   /// Folds `[start, end)` into one label that keeps the exact text and marks.
+  /// Only for words: a file must stay where the person can see it.
   void fold(int start, int end) {
     final fragment = _slice(start, end);
     final line = fragment.text
@@ -652,6 +665,23 @@ class ComposerController extends TextEditingController {
     }
   }
 
+  /// A file or folded text that is still in the request comes in again as an
+  /// item of its own, so that no two share an identity.
+  Content _distinct(Content pasted) {
+    final from = _count(text.substring(0, _caret.start));
+    final to = _count(text.substring(0, _caret.end));
+    final here = {
+      for (final ref in [..._files, ..._refs.take(from), ..._refs.skip(to)])
+        ref.id,
+    };
+    return Content(pasted.text, pasted.marks, [
+      for (final ref in pasted.refs)
+        (ref.handle != null || ref.fold != null) && !here.add(ref.id)
+            ? ref.again()
+            : ref,
+    ]);
+  }
+
   /// [plain] drops the formatting of what was copied elsewhere.
   Future<void> paste({bool plain = false}) async {
     final data = await clipboard.read();
@@ -674,7 +704,7 @@ class ComposerController extends TextEditingController {
     }
     if (fragment.text.isEmpty) return;
     final start = _caret.start;
-    _replace(start, _caret.end, fragment);
+    _replace(start, _caret.end, _distinct(fragment));
     onPasted?.call(start, start + fragment.text.length);
   }
 
@@ -710,7 +740,7 @@ class ComposerController extends TextEditingController {
           WidgetSpan(
             alignment: PlaceholderAlignment.middle,
             child:
-                refBuilder?.call(_refs[ref], selected) ??
+                refBuilder?.call(_now(_refs[ref]), selected) ??
                 Text(_refs[ref].label),
           ),
         );

@@ -218,6 +218,7 @@ class GeneralScreenState extends State<GeneralScreen>
       // A changed request is not the one that was sent.
       _held = null;
       if (_offer?.version != composer.version) _offer = null;
+      if (_item(_removedFile?.file.id) != null) _removedFile = null;
       if (composer.text.isNotEmpty) _suggestionDismissed = true;
     }
     if (edited || news) setState(() {});
@@ -617,6 +618,12 @@ class GeneralScreenState extends State<GeneralScreen>
     if (mounted) _focus.requestFocus();
   }
 
+  /// The attached file [id], beside the text or in it.
+  Ref? _item(String? id) => [
+    ...composer.files,
+    ...composer.refs,
+  ].where((ref) => ref.id == id).firstOrNull;
+
   void _start(Ref ref) {
     _copying.add(ref.id);
     widget.ports.transfer?.start(
@@ -628,11 +635,7 @@ class GeneralScreenState extends State<GeneralScreen>
   void _stopCopy(String id) {
     _copying.remove(id);
     widget.ports.transfer?.cancel(id);
-    // Undo history too: a file that comes back still has to be copied.
-    composer.updateItem(
-      id,
-      (ref) => ref.state == 'transferring' ? ref.moved('attached') : ref,
-    );
+    composer.stopped(id);
   }
 
   /// A file that left the request stops copying, however it was removed.
@@ -644,16 +647,10 @@ class GeneralScreenState extends State<GeneralScreen>
   }
 
   void _transferred(TransferUpdate update) {
+    // Late news about a copy that was stopped.
+    if (!_copying.contains(update.itemId)) return;
     if (update.state != 'transferring') _copying.remove(update.itemId);
-    composer.updateItem(
-      update.itemId,
-      (ref) => ref.moved(
-        update.state,
-        progress: update.progress,
-        digest: update.digest,
-        detail: update.detail,
-      ),
-    );
+    composer.transferred(update);
     if (_held == composer.version && _waiting.isEmpty) {
       setState(() => _held = null);
       send();
@@ -661,12 +658,9 @@ class GeneralScreenState extends State<GeneralScreen>
   }
 
   void _removeFile(String id) {
-    final file = [
-      ...composer.files,
-      ...composer.refs,
-    ].where((f) => f.id == id).firstOrNull;
+    final file = _item(id);
     if (file == null) return;
-    final index = composer.files.indexOf(file);
+    final index = composer.files.indexWhere((f) => f.id == id);
     composer.removeFile(id);
     setState(() => _removedFile = (file: file, index: index));
   }
@@ -674,14 +668,9 @@ class GeneralScreenState extends State<GeneralScreen>
   void _restoreFile() {
     final removed = _removedFile;
     if (removed == null) return;
-    _removedFile = null;
-    // A copy that was cancelled starts over.
-    final file = removed.file.state == 'transferring'
-        ? removed.file.moved('attached')
-        : removed.file;
-    composer.addFiles([file]);
+    composer.addFiles([removed.file]);
     // One that stood in the sentence comes back beside it.
-    if (removed.index >= 0) composer.moveFile(file.id, removed.index);
+    if (removed.index >= 0) composer.moveFile(removed.file.id, removed.index);
   }
 
   Future<void> _replaceFile(String id) async {
@@ -702,7 +691,8 @@ class GeneralScreenState extends State<GeneralScreen>
   // Paste, capture, suggestion.
 
   void _offerFold(int start, int end) {
-    if (!isLongPaste(composer.text.substring(start, end))) return;
+    final pasted = composer.text.substring(start, end);
+    if (!isLongPaste(pasted) || pasted.contains(placeholder)) return;
     setState(
       () => _offer = (start: start, end: end, version: composer.version),
     );
@@ -798,8 +788,7 @@ class GeneralScreenState extends State<GeneralScreen>
     });
   }
 
-  /// Puts a saved request back into the editor, after what is already there.
-  /// It leaves the list only once the draft holding it is saved.
+  /// Moves a saved request back into the editor, after what is already there.
   void _editRequest(int index) {
     final request = _pending[index];
     final local = request['local'] as Map?;
@@ -812,23 +801,21 @@ class GeneralScreenState extends State<GeneralScreen>
     } catch (_) {
       return;
     }
-    final gap = composer.text.isEmpty ? '' : '\n';
-    final at = composer.text.length;
-    composer.replaceRange(
-      at,
-      at,
-      Content('$gap${content.text}', [
-        for (final m in content.marks)
-          m.at(m.start + gap.length, m.end + gap.length),
-      ], content.refs),
-    );
-    composer.addFiles(content.files);
-    _touch();
-    flush();
-    if (!_dirty) {
-      _removeRequest(index);
-      setState(() => _removedRequest = null);
+    final draft = snapshot()..saveStatus = 'saved';
+    draft.content = draft.content.followedBy(content);
+    if (!widget.store.save(scope, draft) ||
+        !widget.store.removeFromOutbox(index)) {
+      // Nothing moved here, so Edit can be tried again. The next save writes
+      // the text as it is on screen.
+      _touch();
+      setState(() => _saveFailed = true);
+      return;
     }
+    setState(() {
+      _pending = widget.store.outbox();
+      _removedRequest = null;
+    });
+    composer.append(content);
     _focus.requestFocus();
   }
 

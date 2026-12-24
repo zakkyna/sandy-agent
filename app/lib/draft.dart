@@ -133,6 +133,18 @@ class Ref {
     extra: extra,
   );
 
+  /// The same file or folded text, added a second time as an item of its own.
+  Ref again() => Ref(
+    kind: kind,
+    id: newId(),
+    version: version,
+    label: label,
+    size: size,
+    handle: handle,
+    fold: fold,
+    extra: extra,
+  );
+
   /// Keeps identity only. A revoked source's name and digest are forgotten.
   Ref revoked() => Ref(
     kind: kind,
@@ -290,6 +302,18 @@ class Content {
   final List<Ref> files;
 
   bool get isEmpty => text.trim().isEmpty && files.isEmpty;
+
+  /// This, then [more] on a line below it.
+  Content followedBy(Content more) {
+    final gap = text.isEmpty ? '' : '\n';
+    final at = text.length + gap.length;
+    return Content(
+      '$text$gap${more.text}',
+      [...marks, for (final m in more.marks) m.at(m.start + at, m.end + at)],
+      [...refs, ...more.refs],
+      [...files, ...more.files],
+    );
+  }
 
   /// Ordered text runs and items, in the protocol's shape. [forHost] leaves out
   /// everything the host does not accept, opens folded pastes and adds [files].

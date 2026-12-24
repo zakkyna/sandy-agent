@@ -128,6 +128,9 @@ class FixtureTransfer implements Transfer {
     _timers.remove(itemId)?.cancel();
   }
 
+  /// News that arrives after all, as from a slow connection.
+  void late(TransferUpdate update) => _updates.add(update);
+
   void dispose() {
     for (final timer in _timers.values) {
       timer.cancel();
