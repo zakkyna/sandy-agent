@@ -691,6 +691,9 @@ fn relates_three_outcomes_to_one_message() {
         before["revision"], first["receipt"]["change"],
         "overview revision must be the opaque visible change ID"
     );
+    for item in ["a1", "a2"] {
+        workspace.verify_test_input(id, item).unwrap();
+    }
     workspace
         .attach_work(
             id,
@@ -724,6 +727,9 @@ fn relates_three_outcomes_to_one_message() {
     let chat_id = chat_reply["receipt"]["message"]["messageId"]
         .as_str()
         .unwrap();
+    for item in ["a1", "a2"] {
+        workspace.verify_test_input(chat_id, item).unwrap();
+    }
     workspace
         .attach_work(chat_id, Interpretation::None)
         .unwrap();
@@ -795,6 +801,9 @@ fn result_fixture(
         .as_str()
         .unwrap()
         .to_owned();
+    for item in ["a1", "a2"] {
+        workspace.verify_test_input(&message, item).unwrap();
+    }
     workspace
         .attach_work(&message, Interpretation::Outcomes(vec![None]))
         .unwrap();
@@ -1247,5 +1256,537 @@ fn result_exchange_fixtures_match() {
         assert_eq!(actual, expected, "{}", case["name"]);
         let decoded: sandy_core::protocol::Reply = serde_json::from_value(actual.clone()).unwrap();
         assert_eq!(serde_json::to_value(decoded).unwrap(), actual);
+    }
+}
+
+#[test]
+fn queues_the_next_request_once_and_in_order() {
+    use sandy_host::workspace::Interpretation;
+    let temp = tempfile::tempdir().unwrap();
+    let workspace = open_workspace(temp.path(), FixedClock).unwrap();
+    let fixture: Value =
+        serde_json::from_str(include_str!("../../../protocol/fixtures/first-split.json")).unwrap();
+    let mut request = fixture["frozenRequest"].clone();
+    let submit = |request: &Value| {
+        serde_json::to_value(
+            workspace.submit(&Session::owner(), &serde_json::to_vec(request).unwrap()),
+        )
+        .unwrap()
+    };
+    let first = submit(&request);
+    let id = first["receipt"]["message"]["messageId"].as_str().unwrap();
+    for item in ["a1", "a2"] {
+        workspace.verify_test_input(id, item).unwrap();
+    }
+    workspace
+        .attach_work(id, Interpretation::Outcomes(vec![None]))
+        .unwrap();
+    let overview = submit(
+        &json!({"protocol":{"major":1,"minor":0},"operation":"GetOverview","viewRef":"general"}),
+    );
+    let target = &overview["view"]["work"][0];
+    request["commandId"] = json!("queue-command");
+    request["clientMessageId"] = json!("queue-message");
+    request["timing"] = json!({"kind":"queue_next","targetWorkId":target["workId"],"targetRevision":target["revision"]});
+    let original_request = request.clone();
+    let queued = submit(&request);
+    assert_eq!(queued["status"], "ok", "queue submission must be accepted");
+    assert_eq!(submit(&request), queued);
+    assert_eq!(queued["receipt"]["queue"].as_array().unwrap().len(), 1);
+    let first_id = queued["receipt"]["queue"][0]["queueEntryId"]
+        .as_str()
+        .unwrap();
+    request["commandId"] = json!("queue-command-2");
+    request["clientMessageId"] = json!("queue-message-2");
+    let second = submit(&request);
+    let second_id = second["receipt"]["queue"][0]["queueEntryId"]
+        .as_str()
+        .unwrap();
+    assert_ne!(first_id, second_id);
+    assert_eq!(
+        workspace
+            .claim_next_queued(target["workId"].as_str().unwrap())
+            .unwrap(),
+        None
+    );
+    let db = rusqlite::Connection::open(temp.path().join("state/workspace.db")).unwrap();
+    db.execute(
+        "UPDATE work SET state='finished' WHERE id=?1",
+        [target["workId"].as_str().unwrap()],
+    )
+    .unwrap();
+    let view = submit(
+        &json!({"protocol":{"major":1,"minor":0},"operation":"GetOverview","viewRef":"general"}),
+    );
+    assert_eq!(view["view"]["queue"][0]["queueEntryId"], first_id);
+    assert_eq!(view["view"]["queue"][1]["queueEntryId"], second_id);
+    assert_eq!(
+        workspace
+            .claim_next_queued(target["workId"].as_str().unwrap())
+            .unwrap()
+            .as_deref(),
+        Some(first_id)
+    );
+    assert_eq!(
+        workspace
+            .claim_next_queued(target["workId"].as_str().unwrap())
+            .unwrap()
+            .as_deref(),
+        Some(second_id)
+    );
+    assert_eq!(
+        workspace
+            .claim_next_queued(target["workId"].as_str().unwrap())
+            .unwrap(),
+        None
+    );
+    request["commandId"] = json!("stale");
+    request["clientMessageId"] = json!("stale-message");
+    request["timing"]["targetRevision"] = json!("old");
+    assert_eq!(submit(&request)["code"], "conflict");
+    drop(db);
+    drop(workspace);
+    let reopened = open_workspace(temp.path(), FixedClock).unwrap();
+    let replay = serde_json::to_value(reopened.submit(
+        &Session::owner(),
+        &serde_json::to_vec(&original_request).unwrap(),
+    ))
+    .unwrap();
+    assert_eq!(replay, queued);
+    assert_eq!(
+        reopened
+            .claim_next_queued(target["workId"].as_str().unwrap())
+            .unwrap(),
+        None
+    );
+}
+
+#[test]
+fn waits_for_missing_inputs_without_losing_the_message() {
+    use sandy_host::workspace::Interpretation;
+    let temp = tempfile::tempdir().unwrap();
+    let workspace = open_workspace(temp.path(), FixedClock).unwrap();
+    let fixture: Value =
+        serde_json::from_str(include_str!("../../../protocol/fixtures/first-split.json")).unwrap();
+    let mut pending_request = fixture["frozenRequest"].clone();
+    pending_request["parts"][1]["transferState"] = json!("transferring");
+    let request = serde_json::to_vec(&pending_request).unwrap();
+    let reply = serde_json::to_value(workspace.submit(&Session::owner(), &request)).unwrap();
+    assert_eq!(
+        reply["status"], "ok",
+        "a transferring input must be accepted as pending"
+    );
+    let id = reply["receipt"]["message"]["messageId"].as_str().unwrap();
+    assert!(
+        workspace
+            .attach_work(id, Interpretation::Outcomes(vec![None]))
+            .is_err(),
+        "interpretation must wait for missing inputs"
+    );
+    let initial = serde_json::to_value(workspace.query(
+        &Session::owner(),
+        sandy_core::protocol::Query::GetOverview {
+            view_ref: "general".into(),
+        },
+    ))
+    .unwrap();
+    assert_eq!(
+        initial["view"]["messages"][0]["inputs"],
+        json!([{"itemId":"a1","state":"pending"},{"itemId":"a2","state":"pending"}]),
+        "each input must report its own state"
+    );
+    assert_eq!(
+        workspace.read_message(&Session::owner(), id).unwrap().len(),
+        4
+    );
+    for item in ["a1", "a2"] {
+        workspace.verify_test_input(id, item).unwrap();
+    }
+    workspace
+        .attach_work(id, Interpretation::Outcomes(vec![None]))
+        .unwrap();
+    let send = |v: &Value| {
+        serde_json::to_value(workspace.submit(&Session::owner(), &serde_json::to_vec(v).unwrap()))
+            .unwrap()
+    };
+    let overview = || {
+        send(
+            &json!({"protocol":{"major":1,"minor":0},"operation":"GetOverview","viewRef":"general"}),
+        )
+    };
+    let target = overview()["view"]["work"][0].clone();
+    let mut follow = fixture["frozenRequest"].clone();
+    follow["commandId"] = json!("follow");
+    follow["clientMessageId"] = json!("follow-msg");
+    follow["timing"] = json!({"kind":"queue_next","targetWorkId":target["workId"],"targetRevision":target["revision"]});
+    let queued = send(&follow);
+    let q = &queued["receipt"]["queue"][0];
+    let mut parts = follow["parts"].as_array().unwrap().clone();
+    parts.pop();
+    let edit = json!({"protocol":{"major":1,"minor":0},"operation":"EditQueued","commandId":"remove-input","authorityGeneration":"1","queueEntryId":q["queueEntryId"],"expectedRevision":q["revision"],"change":{"kind":"replace_parts","parts":parts}});
+    let edited = send(&edit);
+    assert_eq!(edited["status"], "ok");
+    let now = json!({"protocol":{"major":1,"minor":0},"operation":"EditQueued","commandId":"now","authorityGeneration":"1","queueEntryId":q["queueEntryId"],"expectedRevision":edited["receipt"]["queue"][0]["revision"],"change":{"kind":"send_now"}});
+    let started = send(&now);
+    let follow_id = queued["receipt"]["message"]["messageId"].as_str().unwrap();
+    assert_eq!(overview()["view"]["work"][1]["state"], "pending_inputs");
+    assert!(
+        workspace
+            .attach_work(follow_id, Interpretation::None)
+            .is_err()
+    );
+    let before_revision = overview()["view"]["revision"].clone();
+    workspace.verify_test_input(follow_id, "a1").unwrap();
+    assert_ne!(
+        overview()["view"]["revision"],
+        before_revision,
+        "input verification must advance the visible revision"
+    );
+    assert_eq!(
+        overview()["view"]["work"][1]["state"],
+        "pending",
+        "verified inputs must release pending work"
+    );
+    let message = overview()["view"]["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m["messageId"] == follow_id)
+        .unwrap()
+        .clone();
+    assert_eq!(
+        message["inputState"], "available",
+        "removed input must not remain pending"
+    );
+    assert_eq!(message["parts"], edit["change"]["parts"]);
+    assert_eq!(started["status"], "ok");
+    workspace
+        .attach_work(follow_id, Interpretation::None)
+        .unwrap();
+}
+
+#[test]
+fn a_late_receipt_cannot_change_a_newer_draft() {
+    let temp = tempfile::tempdir().unwrap();
+    let workspace = open_workspace(temp.path(), FixedClock).unwrap();
+    let fixture: Value =
+        serde_json::from_str(include_str!("../../../protocol/fixtures/first-split.json")).unwrap();
+    let reply = serde_json::to_value(workspace.submit(
+        &Session::owner(),
+        &serde_json::to_vec(&fixture["frozenRequest"]).unwrap(),
+    ))
+    .unwrap();
+    assert_eq!(reply["receipt"]["draft"], fixture["lateReceiptDraft"]);
+    assert_eq!(reply["receipt"]["draft"], fixture["frozenRequest"]["draft"]);
+    assert_ne!(
+        reply["receipt"]["draft"]["revision"],
+        fixture["successorDraft"]["revision"]
+    );
+}
+
+#[test]
+fn edits_and_removals_win_only_before_dispatch() {
+    use sandy_host::workspace::Interpretation;
+    let temp = tempfile::tempdir().unwrap();
+    let workspace = open_workspace(temp.path(), FixedClock).unwrap();
+    let fixture: Value =
+        serde_json::from_str(include_str!("../../../protocol/fixtures/first-split.json")).unwrap();
+    let mut request = fixture["frozenRequest"].clone();
+    request["parts"] = json!([{"kind":"text","text":"start","marks":[]}]);
+    let send = |v: &Value| {
+        serde_json::to_value(workspace.submit(&Session::owner(), &serde_json::to_vec(v).unwrap()))
+            .unwrap()
+    };
+    let first = send(&request);
+    workspace
+        .attach_work(
+            first["receipt"]["message"]["messageId"].as_str().unwrap(),
+            Interpretation::Outcomes(vec![None]),
+        )
+        .unwrap();
+    let overview = send(
+        &json!({"protocol":{"major":1,"minor":0},"operation":"GetOverview","viewRef":"general"}),
+    );
+    let target = &overview["view"]["work"][0];
+    request["commandId"] = json!("q");
+    request["clientMessageId"] = json!("qm");
+    request["timing"] = json!({"kind":"queue_next","targetWorkId":target["workId"],"targetRevision":target["revision"]});
+    let queued = send(&request);
+    let q = &queued["receipt"]["queue"][0];
+    let edit = json!({"protocol":{"major":1,"minor":0},"operation":"EditQueued","commandId":"edit","authorityGeneration":"1","queueEntryId":q["queueEntryId"],"expectedRevision":q["revision"],"change":{"kind":"replace_parts","parts":[{"kind":"text","text":"revised","marks":[]}]}});
+    let edited = send(&edit);
+    assert_eq!(
+        edited["status"], "ok",
+        "waiting queue entry must be editable"
+    );
+    assert_eq!(send(&edit), edited);
+    assert_eq!(queued["receipt"]["queue"][0]["parts"], request["parts"]);
+    assert_eq!(
+        edited["receipt"]["queue"][0]["parts"],
+        edit["change"]["parts"]
+    );
+    let mut altered = edit.clone();
+    altered["change"]["parts"][0]["text"] = json!("different");
+    assert_eq!(send(&altered)["code"], "conflict");
+    request["commandId"] = json!("q2");
+    request["clientMessageId"] = json!("qm2");
+    let second = send(&request);
+    let q2 = &second["receipt"]["queue"][0];
+    let make = |command: &str, id: &Value, revision: &Value, change: Value| json!({"protocol":{"major":1,"minor":0},"operation":"EditQueued","commandId":command,"authorityGeneration":"1","queueEntryId":id,"expectedRevision":revision,"change":change});
+    let moved = send(&make(
+        "move",
+        &q2["queueEntryId"],
+        &q2["revision"],
+        json!({"kind":"move_before","queueEntryId":q["queueEntryId"]}),
+    ));
+    assert_eq!(moved["status"], "ok");
+    let view = send(
+        &json!({"protocol":{"major":1,"minor":0},"operation":"GetOverview","viewRef":"general"}),
+    );
+    assert_eq!(view["view"]["queue"][0]["queueEntryId"], q2["queueEntryId"]);
+    let back = send(&make(
+        "back",
+        &q2["queueEntryId"],
+        &moved["receipt"]["queue"][0]["revision"],
+        json!({"kind":"move_to_end"}),
+    ));
+    assert_eq!(back["status"], "ok");
+    let removed = send(&make(
+        "remove",
+        &q2["queueEntryId"],
+        &back["receipt"]["queue"][0]["revision"],
+        json!({"kind":"remove"}),
+    ));
+    assert_eq!(removed["status"], "ok");
+    let now = make(
+        "send-now",
+        &q["queueEntryId"],
+        &edited["receipt"]["queue"][0]["revision"],
+        json!({"kind":"send_now"}),
+    );
+    let started = send(&now);
+    assert_eq!(started["status"], "ok");
+    assert_eq!(send(&now), started);
+    let id = queued["receipt"]["message"]["messageId"].as_str().unwrap();
+    assert_eq!(
+        serde_json::to_value(workspace.read_message(&Session::owner(), id).unwrap()).unwrap(),
+        edit["change"]["parts"],
+        "dispatch must see the edited frozen body"
+    );
+    for (index, change) in [
+        json!({"kind":"replace_parts","parts":[]}),
+        json!({"kind":"move_to_end"}),
+        json!({"kind":"move_before","queueEntryId":q2["queueEntryId"]}),
+        json!({"kind":"remove"}),
+        json!({"kind":"send_now"}),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let refused = send(&make(
+            &format!("late-{index}"),
+            &q["queueEntryId"],
+            &edited["receipt"]["queue"][0]["revision"],
+            change,
+        ));
+        assert_eq!(refused["code"], "conflict");
+        assert_eq!(refused["started"], true);
+        assert_eq!(refused["work"], started["receipt"]["work"][0]);
+        let decoded: sandy_core::protocol::Reply = serde_json::from_value(refused.clone()).unwrap();
+        assert_eq!(serde_json::to_value(decoded).unwrap(), refused);
+    }
+}
+
+#[test]
+fn holds_followers_when_the_target_stops() {
+    use sandy_host::workspace::Interpretation;
+    let temp = tempfile::tempdir().unwrap();
+    let workspace = open_workspace(temp.path(), FixedClock).unwrap();
+    let fixture: Value =
+        serde_json::from_str(include_str!("../../../protocol/fixtures/first-split.json")).unwrap();
+    let mut request = fixture["frozenRequest"].clone();
+    request["parts"] = json!([{"kind":"text","text":"start","marks":[]}]);
+    let send = |v: &Value| {
+        serde_json::to_value(workspace.submit(&Session::owner(), &serde_json::to_vec(v).unwrap()))
+            .unwrap()
+    };
+    let first = send(&request);
+    workspace
+        .attach_work(
+            first["receipt"]["message"]["messageId"].as_str().unwrap(),
+            Interpretation::Outcomes(vec![None]),
+        )
+        .unwrap();
+    let overview = || {
+        send(
+            &json!({"protocol":{"major":1,"minor":0},"operation":"GetOverview","viewRef":"general"}),
+        )
+    };
+    let target = overview()["view"]["work"][0].clone();
+    request["commandId"] = json!("q");
+    request["clientMessageId"] = json!("qm");
+    request["timing"] = json!({"kind":"queue_next","targetWorkId":target["workId"],"targetRevision":target["revision"]});
+    assert_eq!(send(&request)["status"], "ok");
+    let db = rusqlite::Connection::open(temp.path().join("state/workspace.db")).unwrap();
+    db.execute(
+        "UPDATE work SET state='stopped' WHERE id=?1",
+        [target["workId"].as_str().unwrap()],
+    )
+    .unwrap();
+    db.execute(
+        "UPDATE work SET state='finished' WHERE id=?1",
+        [target["workId"].as_str().unwrap()],
+    )
+    .unwrap();
+    assert_eq!(
+        overview()["view"]["queue"][0]["state"],
+        "held",
+        "a stopped follower must remain held for review"
+    );
+    let held = overview()["view"]["queue"][0].clone();
+    let now = json!({"protocol":{"major":1,"minor":0},"operation":"EditQueued","commandId":"held-now","authorityGeneration":"1","queueEntryId":held["queueEntryId"],"expectedRevision":held["revision"],"change":{"kind":"send_now"}});
+    assert_eq!(
+        send(&now)["code"],
+        "conflict",
+        "held work requires review before it can start"
+    );
+    assert_eq!(
+        workspace
+            .claim_next_queued(target["workId"].as_str().unwrap())
+            .unwrap(),
+        None
+    );
+    db.execute(
+        "UPDATE work SET state='needs_permission' WHERE id=?1",
+        [target["workId"].as_str().unwrap()],
+    )
+    .unwrap();
+    request["commandId"] = json!("q2");
+    request["clientMessageId"] = json!("qm2");
+    assert_eq!(send(&request)["status"], "ok");
+    db.execute(
+        "UPDATE work SET state='finished' WHERE id=?1",
+        [target["workId"].as_str().unwrap()],
+    )
+    .unwrap();
+    assert_eq!(
+        overview()["view"]["queue"][1]["state"],
+        "held",
+        "a follower accepted during permission review must remain held"
+    );
+    request["commandId"] = json!("q3");
+    request["clientMessageId"] = json!("qm3");
+    assert_eq!(send(&request)["status"], "ok");
+    assert_eq!(
+        workspace
+            .claim_next_queued(target["workId"].as_str().unwrap())
+            .unwrap(),
+        None,
+        "later requests cannot overtake held followers"
+    );
+    db.execute(
+        "UPDATE work SET revision='new-direction' WHERE id=?1",
+        [target["workId"].as_str().unwrap()],
+    )
+    .unwrap();
+    db.execute(
+        "UPDATE work SET revision=?2 WHERE id=?1",
+        rusqlite::params![
+            target["workId"].as_str().unwrap(),
+            target["revision"].as_str().unwrap()
+        ],
+    )
+    .unwrap();
+    assert_eq!(
+        overview()["view"]["queue"][2]["state"],
+        "held",
+        "changed targets require review even if reverted"
+    );
+}
+
+#[test]
+fn races_never_start_a_removed_entry() {
+    use sandy_host::workspace::Interpretation;
+    use std::sync::{Arc, Barrier};
+    for seed in 0..200 {
+        let temp = tempfile::tempdir().unwrap();
+        let workspace = Arc::new(open_workspace(temp.path(), FixedClock).unwrap());
+        let fixture: Value =
+            serde_json::from_str(include_str!("../../../protocol/fixtures/first-split.json"))
+                .unwrap();
+        let mut request = fixture["frozenRequest"].clone();
+        request["parts"] = json!([{"kind":"text","text":"start","marks":[]}]);
+        let send = |v: &Value| {
+            serde_json::to_value(
+                workspace.submit(&Session::owner(), &serde_json::to_vec(v).unwrap()),
+            )
+            .unwrap()
+        };
+        let first = send(&request);
+        workspace
+            .attach_work(
+                first["receipt"]["message"]["messageId"].as_str().unwrap(),
+                Interpretation::Outcomes(vec![None]),
+            )
+            .unwrap();
+        let view = send(
+            &json!({"protocol":{"major":1,"minor":0},"operation":"GetOverview","viewRef":"general"}),
+        );
+        let target = view["view"]["work"][0].clone();
+        request["commandId"] = json!("q");
+        request["clientMessageId"] = json!("qm");
+        request["timing"] = json!({"kind":"queue_next","targetWorkId":target["workId"],"targetRevision":target["revision"]});
+        let queued = send(&request);
+        let q = queued["receipt"]["queue"][0].clone();
+        assert_eq!(
+            q["parts"], request["parts"],
+            "seed {seed}: receipt must preserve the frozen queue body"
+        );
+        let db = rusqlite::Connection::open(temp.path().join("state/workspace.db")).unwrap();
+        db.execute(
+            "UPDATE work SET state='finished' WHERE id=?1",
+            [target["workId"].as_str().unwrap()],
+        )
+        .unwrap();
+        let barrier = Arc::new(Barrier::new(4));
+        let mut threads = Vec::new();
+        for index in 0..3 {
+            let workspace = Arc::clone(&workspace);
+            let barrier = Arc::clone(&barrier);
+            let q = q.clone();
+            let target = target.clone();
+            threads.push(std::thread::spawn(move || {
+                barrier.wait();
+                let mut random = (seed as u64 + 1).wrapping_mul(0x9e3779b97f4a7c15) ^ ((index as u64 + 1).wrapping_mul(0xbf58476d1ce4e5b9));
+                random ^= random >> 30;
+                random = random.wrapping_mul(0x94d049bb133111eb);
+                for _ in 0..(random % 32) { std::thread::yield_now(); }
+                if index==0 { return json!({"claimed":workspace.claim_next_queued(target["workId"].as_str().unwrap()).unwrap()}); }
+                let change=if index==1 {json!({"kind":"remove"})} else {json!({"kind":"replace_parts","parts":[{"kind":"text","text":"edit","marks":[]}]})};
+                let cmd=json!({"protocol":{"major":1,"minor":0},"operation":"EditQueued","commandId":format!("edit-{index}"),"authorityGeneration":"1","queueEntryId":q["queueEntryId"],"expectedRevision":q["revision"],"change":change});
+                let bytes=serde_json::to_vec(&cmd).unwrap(); let first=serde_json::to_value(workspace.submit(&Session::owner(), &bytes)).unwrap();
+                let retry=serde_json::to_value(workspace.submit(&Session::owner(), &bytes)).unwrap();
+                if first["status"]=="ok" { assert_eq!(first,retry,"seed {seed}"); }
+                first
+            }));
+        }
+        barrier.wait();
+        let results: Vec<_> = threads
+            .into_iter()
+            .map(|t| {
+                t.join()
+                    .unwrap_or_else(|_| panic!("thread failed for seed {seed}"))
+            })
+            .collect();
+        let (state, count):(String,i64)=db.query_row("SELECT state,(SELECT count(*) FROM work WHERE message_id=q.message_id) FROM queued_messages q WHERE id=?1",[q["queueEntryId"].as_str().unwrap()],|r|Ok((r.get(0)?,r.get(1)?))).unwrap();
+        assert!(
+            matches!(state.as_str(), "removed" | "claimed"),
+            "seed {seed}: {results:?}; state={state}"
+        );
+        assert_eq!(
+            count,
+            i64::from(state == "claimed"),
+            "seed {seed}: {results:?}"
+        );
     }
 }

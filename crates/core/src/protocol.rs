@@ -16,6 +16,7 @@ pub const PROTOCOL: ProtocolVersion = ProtocolVersion { major: 1, minor: 0 };
 pub enum Request {
     Query(Query),
     SubmitMessage(Box<SubmitMessage>),
+    EditQueued(Box<EditQueued>),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -55,6 +56,50 @@ pub struct SubmitMessage {
     pub output_language: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub intent: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timing: Option<SubmissionTiming>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(
+    tag = "kind",
+    rename_all = "snake_case",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+pub enum SubmissionTiming {
+    Now,
+    QueueNext {
+        target_work_id: String,
+        target_revision: String,
+    },
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct EditQueued {
+    pub protocol: ProtocolVersion,
+    pub operation: String,
+    pub command_id: String,
+    pub authority_generation: String,
+    pub queue_entry_id: String,
+    pub expected_revision: String,
+    pub change: QueueChange,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(
+    tag = "kind",
+    rename_all = "snake_case",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+pub enum QueueChange {
+    ReplaceParts { parts: Vec<MessagePart> },
+    MoveBefore { queue_entry_id: String },
+    MoveToEnd,
+    Remove,
+    SendNow,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -81,6 +126,8 @@ pub enum MessagePart {
         name: String,
         version: String,
         digest: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        transfer_state: Option<String>,
     },
 }
 
@@ -137,8 +184,19 @@ fn valid_message(r: &SubmitMessage) -> bool {
     ];
     ids.into_iter().all(|id| valid_id(id))
         && r.reply_to.as_deref().is_none_or(valid_id)
-        && r.parts.len() <= 200
-        && r.parts
+        && r.timing.as_ref().is_none_or(|t| match t {
+            SubmissionTiming::Now => true,
+            SubmissionTiming::QueueNext {
+                target_work_id,
+                target_revision,
+            } => valid_id(target_work_id) && valid_id(target_revision),
+        })
+        && valid_parts(&r.parts)
+}
+
+fn valid_parts(parts: &[MessagePart]) -> bool {
+    parts.len() <= 200
+        && parts
             .iter()
             .map(|part| match part {
                 MessagePart::Text { text, .. } => text.len(),
@@ -146,7 +204,7 @@ fn valid_message(r: &SubmitMessage) -> bool {
             })
             .sum::<usize>()
             <= 48 * 1024
-        && r.parts.iter().all(|part| match part {
+        && parts.iter().all(|part| match part {
             MessagePart::Attachment {
                 item_id,
                 version,
@@ -207,6 +265,13 @@ pub enum Reply {
         protocol: ProtocolVersion,
         code: RefusalCode,
     },
+    #[serde(rename = "refused")]
+    Started {
+        protocol: ProtocolVersion,
+        code: RefusalCode,
+        started: bool,
+        work: Value,
+    },
 }
 
 impl<'de> Deserialize<'de> for Reply {
@@ -224,6 +289,10 @@ impl<'de> Deserialize<'de> for Reply {
             Refused {
                 protocol: ProtocolVersion,
                 code: RefusalCode,
+                #[serde(default)]
+                started: bool,
+                #[serde(default)]
+                work: Option<Value>,
             },
         }
         match WireReply::deserialize(deserializer)? {
@@ -268,7 +337,23 @@ impl<'de> Deserialize<'de> for Reply {
                 result: None,
                 data: Some(data),
             } => Ok(Self::Artifact { protocol, data }),
-            WireReply::Refused { protocol, code } => Ok(Self::Refused { protocol, code }),
+            WireReply::Refused {
+                protocol,
+                code,
+                started: true,
+                work: Some(work),
+            } => Ok(Self::Started {
+                protocol,
+                code,
+                started: true,
+                work,
+            }),
+            WireReply::Refused {
+                protocol,
+                code,
+                started: false,
+                work: None,
+            } => Ok(Self::Refused { protocol, code }),
             _ => Err(de::Error::custom("unsupported reply")),
         }
     }
@@ -291,6 +376,10 @@ pub struct Receipt {
     pub message: MessageRef,
     pub work: Vec<Value>,
     pub interpretation: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub draft: Option<DraftRef>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub queue: Vec<Value>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -309,6 +398,10 @@ pub struct View {
     pub results: Vec<Value>,
     pub questions: Vec<Value>,
     pub work: Vec<Value>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub queue: Vec<Value>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub messages: Vec<Value>,
 }
 
 #[derive(Deserialize)]
@@ -462,6 +555,31 @@ pub fn decode_request(bytes: &[u8]) -> Result<Request, RefusalCode> {
             Ok(Request::Query(Query::GetReceipt {
                 command_id: request.command_id,
             }))
+        }
+        "EditQueued" => {
+            let request: EditQueued =
+                serde_json::from_value(value).map_err(|_| RefusalCode::InvalidRequest)?;
+            if ![
+                &request.command_id,
+                &request.authority_generation,
+                &request.queue_entry_id,
+                &request.expected_revision,
+            ]
+            .into_iter()
+            .all(|id| valid_id(id))
+            {
+                return Err(RefusalCode::InvalidRequest);
+            }
+            match &request.change {
+                QueueChange::MoveBefore { queue_entry_id } if !valid_id(queue_entry_id) => {
+                    return Err(RefusalCode::InvalidRequest);
+                }
+                QueueChange::ReplaceParts { parts } if !valid_parts(parts) => {
+                    return Err(RefusalCode::InvalidRequest);
+                }
+                _ => {}
+            }
+            Ok(Request::EditQueued(Box::new(request)))
         }
         "SubmitMessage" => {
             let request: SubmitMessage =

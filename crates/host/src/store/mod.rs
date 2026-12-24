@@ -1,8 +1,11 @@
 mod migrate;
+mod queue;
 
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use sandy_core::ports::{Fingerprint, Session, StoreTx, UnixMillis};
-use sandy_core::protocol::{MessagePart, MessageRef, Receipt, RefusalCode, SubmitMessage, View};
+use sandy_core::protocol::{
+    MessagePart, MessageRef, Receipt, RefusalCode, SubmissionTiming, SubmitMessage, View,
+};
 use sandy_core::use_cases::{
     attach_work::{self, Interpretation},
     get_receipt,
@@ -172,13 +175,64 @@ impl Store {
         let questions = question_stmt.query_map([&view_ref], |r| Ok(serde_json::json!({"questionId":r.get::<_,String>(0)?,"workId":r.get::<_,String>(1)?,"messageId":r.get::<_,String>(2)?,"body":r.get::<_,String>(3)?}))).map_err(|_| RefusalCode::StorageUnavailable)?.collect::<Result<Vec<_>,_>>().map_err(|_| RefusalCode::StorageUnavailable)?;
         let mut result_stmt = db.prepare("SELECT r.id,r.version FROM results r JOIN work w ON w.id=r.work_id WHERE w.channel_id=?1 ORDER BY r.rowid").map_err(|_| RefusalCode::StorageUnavailable)?;
         let results = result_stmt.query_map([&view_ref], |r| Ok(serde_json::json!({"resultId":r.get::<_,String>(0)?,"version":r.get::<_,String>(1)?}))).map_err(|_| RefusalCode::StorageUnavailable)?.collect::<Result<Vec<_>,_>>().map_err(|_| RefusalCode::StorageUnavailable)?;
+        let queue = queue::overview_queue(&db, &view_ref)?;
+        let mut stmt = db.prepare("SELECT m.id,COALESCE((SELECT s.parts FROM queued_messages q JOIN queue_snapshots s ON s.queue_id=q.id AND s.revision=q.revision WHERE q.message_id=m.id),json_extract(m.body,'$.parts')) FROM messages m WHERE m.channel_id=?1 ORDER BY m.rowid").map_err(|_| RefusalCode::StorageUnavailable)?;
+        let messages = stmt.query_map([&view_ref], |r| Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?))).map_err(|_| RefusalCode::StorageUnavailable)?.map(|row| { let (id,body)=row.map_err(|_| RefusalCode::StorageUnavailable)?; let missing=queue::missing(&db,&id,&body)?; let inputs=queue::input_states(&db,&id,&body)?; let parts: serde_json::Value=serde_json::from_str(&body).map_err(|_| RefusalCode::StorageUnavailable)?; Ok(serde_json::json!({"messageId":id,"parts":parts,"inputState":if missing {"pending"} else {"available"},"inputs":inputs})) }).collect::<Result<Vec<_>,RefusalCode>>()?;
         Ok(View {
+            queue,
+            messages,
             view_ref,
             revision,
             results,
             questions,
             work,
         })
+    }
+    pub fn verify_test_input(
+        &self,
+        message_id: &str,
+        item_id: &str,
+        change: String,
+    ) -> Result<(), RefusalCode> {
+        let mut db = self
+            .db
+            .lock()
+            .map_err(|_| RefusalCode::StorageUnavailable)?;
+        let tx = db
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(|_| RefusalCode::StorageUnavailable)?;
+        let active: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM workspace WHERE id=?1 AND ownership_generation=?2 AND activation='active')", params![self.workspace_id,self.ownership_generation], |r| r.get(0)).map_err(|_| RefusalCode::StorageUnavailable)?;
+        if !active {
+            return Err(RefusalCode::Unavailable);
+        }
+        let mut stmt = tx.prepare("SELECT json(body) FROM message_parts WHERE message_id=?1 AND json_extract(body,'$.itemId')=?2 UNION SELECT json(p.value) FROM queued_messages q JOIN queue_snapshots s ON s.queue_id=q.id AND s.revision=q.revision, json_each(s.parts) p WHERE q.message_id=?1 AND json_extract(p.value,'$.itemId')=?2").map_err(|_| RefusalCode::StorageUnavailable)?;
+        let candidates = stmt
+            .query_map(params![message_id, item_id], |r| r.get::<_, String>(0))
+            .map_err(|_| RefusalCode::StorageUnavailable)?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|_| RefusalCode::StorageUnavailable)?;
+        drop(stmt);
+        if candidates.len() != 1 {
+            return Err(RefusalCode::Conflict);
+        }
+        tx.execute(
+            "INSERT OR IGNORE INTO verified_inputs(message_id,body) VALUES(?1,?2)",
+            params![message_id, candidates[0]],
+        )
+        .map_err(|_| RefusalCode::StorageUnavailable)?;
+        tx.execute("UPDATE message_parts SET attachment_state='available' WHERE message_id=?1 AND json(body)=?2", params![message_id,candidates[0]]).map_err(|_| RefusalCode::StorageUnavailable)?;
+        let parts: Option<String> = tx.query_row("SELECT s.parts FROM queued_messages q JOIN queue_snapshots s ON s.queue_id=q.id AND s.revision=q.revision WHERE q.message_id=?1 AND q.state='claimed'", [message_id], |r|r.get(0)).optional().map_err(|_|RefusalCode::StorageUnavailable)?;
+        if let Some(parts) = parts
+            && !queue::missing(&tx, message_id, &parts)?
+        {
+            tx.execute("UPDATE work SET state='pending' WHERE id=(SELECT claimed_work_id FROM queued_messages WHERE message_id=?1 AND state='claimed') AND state='pending_inputs'", [message_id]).map_err(|_|RefusalCode::StorageUnavailable)?;
+        }
+        write(
+            &tx,
+            "INSERT INTO changes(change_id,channel_id) SELECT ?1,channel_id FROM messages WHERE id=?2",
+            params![change, message_id],
+        )?;
+        tx.commit().map_err(|_| RefusalCode::StorageUnavailable)
     }
     pub fn attach_work(
         &self,
@@ -202,6 +256,19 @@ impl Store {
             )
             .optional()
             .map_err(|_| RefusalCode::StorageUnavailable)?;
+        let queued: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM queued_messages WHERE message_id=?1 AND state != 'claimed')", [message_id], |r| r.get(0)).map_err(|_| RefusalCode::StorageUnavailable)?;
+        if queued {
+            return Err(RefusalCode::Conflict);
+        }
+        let current_parts: Option<String> = tx.query_row("SELECT s.parts FROM queued_messages q JOIN queue_snapshots s ON s.queue_id=q.id AND s.revision=q.revision WHERE q.message_id=?1 AND q.state='claimed'", [message_id], |r| r.get(0)).optional().map_err(|_| RefusalCode::StorageUnavailable)?;
+        let missing = if let Some(parts) = current_parts {
+            queue::missing(&tx, message_id, &parts)?
+        } else {
+            tx.query_row("SELECT EXISTS(SELECT 1 FROM message_parts WHERE message_id=?1 AND attachment_state='attached_not_transferred')", [message_id], |r| r.get(0)).map_err(|_| RefusalCode::StorageUnavailable)?
+        };
+        if missing {
+            return Err(RefusalCode::Unavailable);
+        }
         let outcomes = attach_work::attach_work(row.as_ref().map(|r| r.1), interpretation)?;
         let channel = &row.ok_or(RefusalCode::Unavailable)?.0;
         write(
@@ -301,6 +368,10 @@ impl Store {
             Decision::Replay(receipt) => return Ok(receipt),
             Decision::Accept(existing) => existing,
         };
+        if existing.is_some() && matches!(request.timing, Some(SubmissionTiming::QueueNext { .. }))
+        {
+            return Err(RefusalCode::Conflict);
+        }
         let (message_id, change_id) = ids.map_err(|_| RefusalCode::StorageUnavailable)?;
         let message = if let Some(message) = existing {
             message
@@ -356,12 +427,68 @@ impl Store {
                 self.workspace_id
             ],
         )?;
+        let mut queue = Vec::new();
+        if let Some(SubmissionTiming::QueueNext {
+            target_work_id,
+            target_revision,
+        }) = &request.timing
+        {
+            let target: Option<(String, String)> = tx
+                .query_row(
+                    "SELECT revision,state FROM work WHERE id=?1 AND channel_id=?2",
+                    params![target_work_id, request.channel_id],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+                .optional()
+                .map_err(|_| RefusalCode::StorageUnavailable)?;
+            let state = match target {
+                None => return Err(RefusalCode::Unavailable),
+                Some((revision, _)) if revision != *target_revision => {
+                    return Err(RefusalCode::Conflict);
+                }
+                Some((_, state))
+                    if matches!(
+                        state.as_str(),
+                        "stopped" | "waiting" | "needs_permission" | "changed"
+                    ) =>
+                {
+                    "held"
+                }
+                _ => "waiting",
+            };
+            let queue_id = format!("queue_{}", message.message_id);
+            write(
+                &tx,
+                "INSERT INTO queued_messages(id,message_id,work_id,target_revision,revision,state,position) VALUES(?1,?2,?3,?4,?5,?6,(SELECT COALESCE(MAX(position),0)+1 FROM queued_messages WHERE work_id=?3))",
+                params![
+                    queue_id,
+                    message.message_id,
+                    target_work_id,
+                    target_revision,
+                    change_id,
+                    state
+                ],
+            )?;
+            write(
+                &tx,
+                "INSERT INTO queue_snapshots VALUES(?1,?2,?3)",
+                params![
+                    queue_id,
+                    change_id,
+                    serde_json::to_string(&request.parts)
+                        .map_err(|_| RefusalCode::InvalidRequest)?
+                ],
+            )?;
+            queue.push(serde_json::json!({"queueEntryId":queue_id,"revision":change_id,"parts":request.parts}));
+        }
         let receipt = Receipt {
             command_id: request.command_id.clone(),
             change: change_id,
             message,
             work: vec![],
             interpretation: "pending".into(),
+            draft: Some(request.draft.clone()),
+            queue,
         };
         let receipt_body =
             serde_json::to_string(&receipt).map_err(|_| RefusalCode::StorageUnavailable)?;
@@ -406,6 +533,10 @@ impl Store {
             .ok_or(RefusalCode::Unavailable)?;
         if !session.grants.contains(&channel) {
             return Err(RefusalCode::Unavailable);
+        }
+        let frozen: Option<String> = db.query_row("SELECT s.parts FROM queued_messages q JOIN queue_snapshots s ON s.queue_id=q.id AND s.revision=q.revision WHERE q.message_id=?1 AND q.state='claimed'", [id], |r| r.get(0)).optional().map_err(|_| RefusalCode::StorageUnavailable)?;
+        if let Some(frozen) = frozen {
+            return serde_json::from_str(&frozen).map_err(|_| RefusalCode::StorageUnavailable);
         }
         let mut stmt = db
             .prepare("SELECT body FROM message_parts WHERE message_id=?1 ORDER BY ordinal")

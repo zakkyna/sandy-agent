@@ -218,8 +218,28 @@ impl Workspace {
                     Err(code) => Reply::refused(code),
                 }
             }
+            Ok(Request::EditQueued(request)) => {
+                let ids = self
+                    .ids
+                    .id("chg_")
+                    .and_then(|change| self.ids.id("wrk_").map(|work| (change, work)));
+                self.store
+                    .edit_queued(session, &request, ids, self.clock.now())
+            }
             Err(code) => Reply::refused(code),
         }
+    }
+    #[doc(hidden)]
+    pub fn claim_next_queued(&self, target_work: &str) -> Result<Option<String>, RefusalCode> {
+        if self.closed.load(Ordering::SeqCst) {
+            return Err(RefusalCode::Unavailable);
+        }
+        let ids = self
+            .ids
+            .id("chg_")
+            .and_then(|change| self.ids.id("wrk_").map(|work| (change, work)))
+            .map_err(|_| RefusalCode::StorageUnavailable)?;
+        self.store.claim_next_queued(target_work, ids)
     }
     pub fn read_message(
         &self,
@@ -236,6 +256,17 @@ impl Workspace {
 pub use sandy_core::use_cases::attach_work::Interpretation;
 
 impl Workspace {
+    #[doc(hidden)]
+    pub fn verify_test_input(&self, message_id: &str, item_id: &str) -> Result<(), RefusalCode> {
+        if self.closed.load(Ordering::SeqCst) {
+            return Err(RefusalCode::Unavailable);
+        }
+        let change = self
+            .ids
+            .id("chg_")
+            .map_err(|_| RefusalCode::StorageUnavailable)?;
+        self.store.verify_test_input(message_id, item_id, change)
+    }
     pub fn attach_work(
         &self,
         message_id: &str,
