@@ -13,6 +13,8 @@ This report is not complete. It holds the T05b part only. The M1 exit walkthroug
 - A published change stays when the file or the plan changes. A later instruction about the same product replaces one that never ran. After an outside edit Sandy asks once when a relative change lost its base.
 - A request that met an unreadable file runs when the file changes. A direction the menu cannot follow, such as a date, is asked about.
 - A storage error frees the lease and keeps a saved candidate.
+- A job records what it is made from and what it only mentions. When a file, a date or a decision changes, a result made from it is redone in the background, and a result that only mentions it waits for a look. Everything else stays. Something Sandy may no longer see holds the result until access returns, without a new run.
+- Change numbers in General no longer show how many other channels a shared decision touched.
 
 ### Command output
 
@@ -20,13 +22,13 @@ This report is not complete. It holds the T05b part only. The M1 exit walkthroug
 
 | Target | Passed |
 | --- | --- |
-| sandy-core | 11 |
+| sandy-core | 12 |
 | sandy-host unit tests | 2 |
 | boot | 7 |
 | headless | 8 |
 | menu | 19 |
 | restart | 39 |
-| revision | 54 |
+| revision | 65 |
 | shared_decision | 23 |
 | Flutter | 56 |
 
@@ -34,12 +36,12 @@ Flutter analyze reported no issues. Schema version is 3 (`003-attempts.sql`). No
 
 ### Gaps
 
-- Dependencies on dates and decisions are not built. A changed decision does not yet mark a finished result that relied on it. `keeps the cover and rejects the old schedule` is not written. U01, U02 and U18 stay open.
+- The menu is the only kind of job, so menu files stand in for the cover, the schedule and the chapter of U02 and U18. Nothing in the running host declares a dependency yet. T06 does that.
 - The worker is scripted, so this says nothing about AI quality. The loop is not wired into the running host.
 - Tests read real files from a temporary folder. The owner's file grants come later.
 - The source is read again inside the publish transaction. A file edited after that read and before the commit is not seen. T06 must check when the file is opened.
 - An instruction Sandy asked about is replaced by the next one. This includes a question the worker raised about the instruction.
-- General revision ids for shared decisions are still numbered per channel. That code is from T04 and was not changed here.
+- A person cannot yet see why a result waits for a look, beyond the state and a fixed reason. T06 draws it.
 - A revised direction settles a clarification. There is no separate answer command.
 - The restore part of U18 belongs to T09.
 - Results outside General are still not listed in the General overview. Open questions from every granted channel now are.
