@@ -20,7 +20,10 @@ A case without an origin is removed, also when an older plan asks for it. A test
 | People who give work to a browser agent mostly compare products (12 percent), do course exercises (9 percent), work on documents and forms (7 percent) and summarize research (7 percent). | [Adoption and usage of AI agents, 2025](https://arxiv.org/html/2512.07828v2) |
 | After the first answer people go deeper, extend, revise or check it. They stop a run in about 4 percent of sessions. | [Agent sessions, vendor study, 2026](https://arxiv.org/html/2606.07489) |
 | What annoys them: claims of work that was not done, runs without progress, being asked again about something already approved, scheduled work that fails silently, cost surprises. | [Failure reports](https://arxiv.org/pdf/2610.34748), [supervision study](https://arxiv.org/html/2609.22067), app store reviews |
-| In Indonesia people ask for help with lessons, writing, summaries, pictures and selling texts. Most of it happens on the phone and in Indonesian. The median first request had 18 words. | Notes with sources in the working folder. Press reports and [WildChat](https://huggingface.co/datasets/allenai/WildChat-1M), own count |
+| In Indonesia, help with lessons is the largest ChatGPT topic, writing and editing comes second, and about one in five active users has a file analyzed. | [Press report on OpenAI data, December 2026](https://www.cnnindonesia.com/teknologi/20261211082650-192-1437510/pengguna-chatgpt-ri-naik-50-persen-di-2026-pakai-buat-apa-saja) |
+| Shop owners in Indonesia who use AI mostly make selling texts and pictures with it. Answering customers comes after that. | [Jakpat survey of owners, 2026](https://databoks.katadata.co.id/en/technology-telecommunications/statistics/69c4863d4187d/various-uses-of-ai-by-indonesian-entrepreneurs-in-early-2026) |
+| 82 percent of Indonesian Gemini requests come from a phone and 84 percent are in a local language. | [Google, 2026, own data](https://business.google.com/en-all/think/ai-excellence/gemini-ai-adoption-southeast-asia/) |
+| A first request in Indonesian had 18 words in the middle of the range. More than half of the conversations went on after the first answer. | Own count over 1,109 first requests in [WildChat](https://huggingface.co/datasets/allenai/WildChat-1M), 2023 and 2024, mostly students and technical people |
 
 **What it cannot show.** Most studies come from vendors and early users. We found no study of what people ask from a phone to be done on their own computer. We found no evidence in Indonesia for price lists as a common request, for photos of handwritten notes or for exported chats. The price list stays because the owner chose it as the first path.
 
@@ -81,7 +84,7 @@ The IDs are the ones the plans already use. Retired IDs are listed below and are
 | U22, U23 | Connects an AI subscription they already pay for. It can reach its limit. | Better answers without another bill. At the limit Sandy says so and goes on with the free model. | Owner |
 | U13 | Has two AI services and wants a second opinion, or switches that off. | One checked answer. Off stays off. | Owner |
 | U08 | Never wants a surprise bill. | Zero extra cost unless they say yes to an amount. | Use |
-| U05 | Lets Sandy write a message to somebody and presses Send. | Sent once. If the answer gets lost, "not certain", never a second message by itself. | Use, Fault |
+| U45 | Lets Sandy write a message to somebody and presses Send. | Sent once. If the answer gets lost, "not certain", never a second message by itself. | Use, Fault |
 
 ### Everybody
 
@@ -96,9 +99,9 @@ The IDs are the ones the plans already use. Retired IDs are listed below and are
 | ID | Was | Why it goes |
 |---|---|---|
 | U03 | 1,000 permuted replies to one shared decision | Nobody lives this. The real part, one press on two devices counts once, is in U04 and U25. |
-| U05 (old) | Two worlds that differ in a hidden channel | One person owns the workspace. A paired phone is that person's phone. U11 covers a phone that was removed. |
+| U05 | Two worlds that differ in a hidden channel | One person owns the workspace. A paired phone is that person's phone. U11 covers a phone that was removed. |
 | U12, U14, U15 | Token accounting and scoring two AIs | A measuring method, not something a person does. U08 and U13 keep the promise. |
-| U18 (old) | Detaching Book from a launch date | An invented story. |
+| U18, first half | Detaching Book from a launch date | An invented story. |
 | U27, U30 | Work split between a laptop and a server, moving ownership | Nobody is offered this. |
 | U32 | Slash commands and @ mentions as a must | Few people type them. The plus button and plain words must be enough. What exists may stay. |
 | U39 | Sign-in with two returns and an account switch | The real part is in U22 and U38. |
