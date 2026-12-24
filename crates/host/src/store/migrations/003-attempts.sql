@@ -12,7 +12,10 @@ ALTER TABLE results ADD COLUMN attempt_id TEXT REFERENCES attempts(id);
 ALTER TABLE current_results ADD COLUMN standing TEXT NOT NULL DEFAULT 'valid' CHECK(standing IN ('valid','redo','review'));
 ALTER TABLE clarifications ADD COLUMN detail TEXT;
 ALTER TABLE work ADD COLUMN controls INTEGER NOT NULL DEFAULT 0 CHECK(controls>=0);
-ALTER TABLE work ADD COLUMN token TEXT GENERATED ALWAYS AS (CASE controls WHEN 0 THEN revision ELSE revision || '+' || controls END) VIRTUAL;
+-- How often Sandy asked about the wording. It moves the revision a control is
+-- checked against, so a Resume sent before the question was shown is refused.
+ALTER TABLE work ADD COLUMN asks INTEGER NOT NULL DEFAULT 0 CHECK(asks>=0);
+ALTER TABLE work ADD COLUMN token TEXT GENERATED ALWAYS AS (CASE controls WHEN 0 THEN revision ELSE revision || '+' || controls END || CASE asks WHEN 0 THEN '' ELSE '?' || asks END) VIRTUAL;
 -- A retry or redo that Sandy starts is not a new target, so follow-ups keep
 -- waiting. A new direction still holds them through the revision.
 DROP TRIGGER hold_queued_on_work_change;
@@ -20,7 +23,8 @@ CREATE TRIGGER hold_queued_on_work_change AFTER UPDATE OF state,revision ON work
     UPDATE queued_messages SET state='held' WHERE work_id=NEW.id AND state='waiting';
 END;
 -- A change that arrives while the answer is on its way is not covered by it.
-CREATE TRIGGER remember_asked_wording AFTER UPDATE OF reason ON work WHEN NEW.reason='wording_check' AND OLD.reason IS NOT 'wording_check' BEGIN
+CREATE TRIGGER remember_asked_wording AFTER UPDATE OF reason ON work WHEN NEW.reason='wording_check' BEGIN
+    UPDATE work SET asks=asks+1 WHERE id=NEW.id;
     INSERT INTO wording_inputs(work_id,kind,reference,asked)
         SELECT i.work_id,i.kind,i.reference,COALESCE(w.revision,d.current_revision) FROM work_inputs i
         LEFT JOIN work w ON i.kind='direction' AND w.id=i.reference

@@ -557,7 +557,7 @@ impl Store {
         if !grants_cover(&tx, session, std::slice::from_ref(&request.direction_ref))? {
             return Err(RefusalCode::Unavailable);
         }
-        if current.as_deref() != Some(&request.expected_revision) {
+        if current.as_deref().map(without_asks) != Some(without_asks(&request.expected_revision)) {
             return Err(RefusalCode::Conflict);
         }
         let mut stmt = db_error(tx.prepare("SELECT d.id,d.current_revision FROM decisions d JOIN decision_memberships m ON m.decision_id=d.id WHERE m.work_id=?1 AND m.end_revision IS NULL ORDER BY d.id"))?;
@@ -698,9 +698,12 @@ impl Store {
                 .ok()?;
             return Some(json!({"revision":revision,"members":affected}));
         }
-        let revision: String = db
+        let mut revision: String = db
             .query_row("SELECT token FROM work WHERE id=?1", [id], |r| r.get(0))
             .ok()?;
+        if !super::attempts::reads_dependencies(&db, session, id).ok()? {
+            revision = without_asks(&revision).into();
+        }
         Some(json!({"revision":revision,"members":affected}))
     }
 }

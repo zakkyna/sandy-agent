@@ -1411,9 +1411,7 @@ impl Store {
                 WorkState::Stopped
             }
             Outcome::Resumed => {
-                if state == WorkState::NeedsReview
-                    && reason.as_deref() == Some(Reason::WordingCheck.as_str())
-                {
+                if reason.as_deref() == Some(Reason::WordingCheck.as_str()) {
                     err(tx.execute(
                         "UPDATE wording_inputs SET answered=asked WHERE work_id=?1",
                         [&request.work_id],

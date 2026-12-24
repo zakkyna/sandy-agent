@@ -77,6 +77,12 @@ impl Fingerprint for Sha256Fingerprint {
     }
 }
 
+/// Work's revision without its count of wording questions. A question can follow
+/// a hidden change, and only a control has to tell one question from the next.
+fn without_asks(revision: &str) -> &str {
+    revision.split_once('?').map_or(revision, |(rest, _)| rest)
+}
+
 /// A device compares revisions to see whether its view changed. Taken from the
 /// finished view, one cannot tell it about anything hidden. Scope references are
 /// left out because the clock alone renews them.
@@ -596,7 +602,7 @@ impl Store {
                 .map_err(|_| RefusalCode::StorageUnavailable)?;
             let (direction, state) = match target {
                 None => return Err(RefusalCode::Unavailable),
-                Some((token, _, _)) if token != *target_revision => {
+                Some((token, _, _)) if without_asks(&token) != without_asks(target_revision) => {
                     return Err(RefusalCode::Conflict);
                 }
                 Some((_, direction, state))
@@ -752,6 +758,7 @@ fn without_hidden_state(
             .ok_or(RefusalCode::StorageUnavailable)?;
         let (state, reason) = attempts::state_without_dependencies(state);
         item["state"] = state.as_str().into();
+        item["revision"] = without_asks(item["revision"].as_str().unwrap_or_default()).into();
         if let Some(fields) = item.as_object_mut() {
             fields.remove("reason");
         }

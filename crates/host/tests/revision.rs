@@ -143,7 +143,11 @@ impl Desk {
         assert_eq!(r["status"], "ok", "{r}");
     }
     fn control(&self, command: &str, control: &str) -> Value {
-        let req = json!({"protocol":{"major":1,"minor":0},"operation":"ControlWork","commandId":command,"authorityGeneration":"1","workId":self.work,"expectedRevision":self.item()["revision"],"control":control});
+        self.tap(command, control, &self.item()["revision"])
+    }
+    /// A control sent from a screen that showed `revision`.
+    fn tap(&self, command: &str, control: &str, revision: &Value) -> Value {
+        let req = json!({"protocol":{"major":1,"minor":0},"operation":"ControlWork","commandId":command,"authorityGeneration":"1","workId":self.work,"expectedRevision":revision,"control":control});
         serde_json::to_value(
             self.workspace
                 .submit(&Session::owner(), &serde_json::to_vec(&req).unwrap()),
@@ -4090,4 +4094,101 @@ fn a_missing_price_list_is_not_asked_about_as_wording() {
     assert_eq!(d.run(&worker), Ok(Step::Idle));
     assert_eq!(d.item()["state"], "needs_review");
     assert_eq!(d.item()["reason"], "input_hidden");
+}
+
+/// A finished menu that mentions other work, and the price list it was made from.
+fn menu_that_mentions_other_work() -> (Desk, Vec<u8>) {
+    let d = Desk::new("Change banana bread to 48,000");
+    add_other_work(&d, "general", "mention");
+    assert_eq!(
+        d.run(&FakeWorker::new()),
+        Ok(Step::Finished(d.work.clone()))
+    );
+    let list = std::fs::read(d.docs.0.join("bakery")).unwrap();
+    (d, list)
+}
+fn take_price_list_away(d: &Desk) {
+    std::fs::remove_file(d.docs.0.join("bakery")).unwrap();
+    assert_eq!(d.run(&FakeWorker::new()), Ok(Step::Idle));
+    assert_eq!(d.item()["reason"], "input_hidden");
+}
+fn put_price_list_back(d: &Desk, list: &[u8]) {
+    std::fs::write(d.docs.0.join("bakery"), list).unwrap();
+    assert_eq!(d.run(&FakeWorker::new()), Ok(Step::Idle));
+    assert_eq!(d.item()["reason"], "wording_check");
+}
+fn still_asks_about_the_wording(d: &Desk) {
+    assert_eq!(d.run(&FakeWorker::new()), Ok(Step::Idle));
+    assert_eq!(d.item()["state"], "needs_review");
+    assert_eq!(d.item()["reason"], "wording_check");
+}
+
+#[test]
+fn a_resume_tapped_before_the_wording_question_was_shown_is_refused() {
+    let (d, list) = menu_that_mentions_other_work();
+    take_price_list_away(&d);
+    change_other_work(&d);
+    let seen = d.item();
+    put_price_list_back(&d, &list);
+    assert_eq!(
+        d.tap("late", "resume", &seen["revision"])["code"],
+        "conflict"
+    );
+    still_asks_about_the_wording(&d);
+}
+
+#[test]
+fn a_resume_for_the_question_asked_before_the_file_went_away_is_refused() {
+    let (d, list) = menu_that_mentions_other_work();
+    change_other_work(&d);
+    still_asks_about_the_wording(&d);
+    let seen = d.item();
+    take_price_list_away(&d);
+    d.db()
+        .execute("UPDATE work SET revision='latest' WHERE id='other'", [])
+        .unwrap();
+    put_price_list_back(&d, &list);
+    assert_eq!(
+        d.tap("late", "resume", &seen["revision"])["code"],
+        "conflict"
+    );
+    still_asks_about_the_wording(&d);
+    assert_eq!(d.control("seen", "resume")["status"], "ok");
+    assert_eq!(
+        d.run(&FakeWorker::new()),
+        Ok(Step::Finished(d.work.clone()))
+    );
+}
+
+#[test]
+fn a_resume_while_the_price_list_is_away_does_not_answer_the_wording_question() {
+    let (d, list) = menu_that_mentions_other_work();
+    change_other_work(&d);
+    still_asks_about_the_wording(&d);
+    take_price_list_away(&d);
+    assert_eq!(d.control("resume", "resume")["status"], "ok");
+    assert_eq!(d.run(&FakeWorker::new()), Ok(Step::Idle));
+    put_price_list_back(&d, &list);
+}
+
+#[test]
+fn a_device_that_cannot_read_an_input_still_follows_up_after_a_wording_question() {
+    use sandy_core::work::impact::Purpose;
+    let f = launch::Launch::new(true);
+    let (docs, work) = launch_menu(&f, Purpose::Mention);
+    run_until_idle(&f.workspace, &launch::owner, &FakeWorker::new(), &docs);
+    revise_home(&f);
+    let narrow = launch::granted(&["general"]);
+    assert_eq!(follow_up(&f.workspace, &narrow, &work), "waiting");
+    let item = work_item(&f.workspace, &narrow, &work);
+    let mut request = json!({"protocol":{"major":1,"minor":0},"operation":"ReviseDirection","commandId":"blue","authorityGeneration":"1","directionRef":work,"expectedRevision":item["revision"],"scopeRef":item["scopeRef"],"change":{"kind":"text_choice","text":"Change banana bread to 42,000"}});
+    assert_eq!(f.send(&narrow, &request)["status"], "ok");
+    // A command id used twice answers with the revision, as the screen shows it.
+    request["change"]["text"] = json!("Change banana bread to 43,000");
+    let again = f.send(&narrow, &request);
+    assert_eq!(again["code"], "conflict");
+    assert_eq!(
+        again["difference"]["revision"],
+        work_item(&f.workspace, &narrow, &work)["revision"]
+    );
 }
