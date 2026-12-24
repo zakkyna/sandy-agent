@@ -232,7 +232,15 @@ void main() {
     );
     state.revoke('secret', '1');
     await tester.pumpAndSettle();
-    await press(tester, 'more-0');
+    // The old words are forgotten, so nothing is offered until chosen anew.
+    expect(find.byKey(const Key('quote-0')), findsNothing);
+    tester
+        .widget<SelectableText>(find.byType(SelectableText))
+        .onSelectionChanged!(
+      const TextSelection(baseOffset: 0, extentOffset: 20),
+      null,
+    );
+    await tester.pumpAndSettle();
     await press(tester, 'quote-0');
     expect(state.composer.text, contains('Use'));
     expect(state.composer.text, isNot(contains('secret')));

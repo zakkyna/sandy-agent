@@ -194,7 +194,7 @@ void main() {
     await press(tester, 'cancel-edit');
     expect(file.readAsStringSync(), before);
     expect(transfer.cancelled, [transfer.attempts.single]);
-    expect(find.text('Not sent. Copying stopped'), findsOneWidget);
+    expect(find.text('Not sent yet. Sending the file stopped'), findsOneWidget);
     expect(state.composer.text, isEmpty);
     transfer.outcomes = {};
     await press(tester, 'continue-0');

@@ -77,7 +77,9 @@ No character was lost, the caret stayed where expected and focus stayed in the e
 - An empty box has one microphone, for dictation. Live voice is in the Add menu. On a phone, Format shows only for a selection or formatted words.
 - Actions in the menu say what they are for ("Create: a PDF, a document or an image") and no longer show the typed shortcut. The shortcut still works.
 - What needs a connected computer sits under one heading that says so, instead of a reason on every row.
-- A saved request shows its state, one word and a menu. The word is Continue after copying stopped, else Edit. The menu holds Remove and Quote, and Edit when Continue took its place. While another request is being changed, only Quote is left, and only for selected words.
+- Under a saved request its state is followed by a word for every step: Continue when sending its file stopped, or Send when it waits for the person, then Edit and Remove. There is no menu. Quote stands there only while words of the request are selected, and leaves with the highlight. While a request is being changed, only Quote is left.
+- Cancel is a word at every width, on an open change and on a reply.
+- The app says a file is sent, never copied.
 - Rendered and inspected in Indonesian at 1280×800 and 360×780: empty, `@`, `/`, plus menu with and without a catalog, four files, a held request (before this change), dictation, long paste and two saved requests. No physical window or phone was photographed.
 - After this change, rendered from a widget test and inspected in English and Indonesian: a saved request with a copying, a failed and a stopped file at 1280×800 and 360×780; the bar of an open change; the length and changed skill lines; and the first screen at 360×780 with 200% text and 320 points of keyboard, empty, written and too long. These renders are not kept in the repository.
 
@@ -113,6 +115,10 @@ No character was lost, the caret stayed where expected and focus stayed in the e
 24 December 2026, on the same Mac. A temporary widget test with the app's fonts rendered the empty screen, a written sentence, a saved request, its open menu, a stopped copy and an open change in Indonesian at 390×844, and a saved request with a file in English at 1280×800. The pictures were inspected and are not kept in the repository. No phone or person has tried these controls.
 
 `./scripts/check` exited 0 and ended with `All checks passed`. It ran 97 Rust tests and 213 Flutter tests with no failure, on Flutter 3.50.3. No package was added. The integration tests were not run again. Nothing was run on Linux, Android or iPhone.
+
+## Check of the plain words under a request
+
+25 December 2026, on the same Mac. A temporary widget test with the app's fonts rendered the empty screen, a written sentence, a waiting request, the same request with two words selected, a stopped file and an open change in Indonesian at 390×844, and a saved request with a file in English at 1280×800. Extra renders showed a sent and a waiting request with a computer connected, and 360 points wide with 200% text. The pictures were inspected and are not kept in the repository. Nothing was run on a phone, and no person has tried these controls.
 
 ## Device gaps
 

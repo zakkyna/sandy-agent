@@ -105,7 +105,6 @@ void main() {
     final both = ids();
     expect(both, hasLength(2));
 
-    await tapKey(tester, 'more-0');
     await tapKey(tester, 'remove-0');
     expect(ids(), [both[1]]);
     expect(find.text('Request removed'), findsOneWidget);
@@ -128,7 +127,12 @@ void main() {
     await tester.enterText(field, 'Price list');
     await tester.pump();
     await tapKey(tester, 'send');
-    await tapKey(tester, 'more-0');
+    final words = tester.widget<SelectableText>(find.byType(SelectableText));
+    words.onSelectionChanged!(
+      const TextSelection(baseOffset: 0, extentOffset: 5),
+      null,
+    );
+    await tester.pumpAndSettle();
     expect(find.byKey(const Key('quote-0')), findsOneWidget);
     expect(
       find.byWidgetPredicate(
@@ -153,7 +157,7 @@ void main() {
       null,
     );
     expect(find.byKey(const Key('reply-0')), findsNothing);
-    await tapKey(tester, 'more-0');
+    await tester.pumpAndSettle();
     await tapKey(tester, 'quote-0');
     expect(state.composer.text, 'Price list\n');
     expect(state.composer.content.marks, [const Mark('quote', 0, 10)]);

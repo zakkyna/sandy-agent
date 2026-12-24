@@ -85,7 +85,7 @@ class SavedRequestView extends StatelessWidget {
       ])
         ref.id: ref,
     }.values.toList();
-    return Align(
+    final card = Align(
       alignment: AlignmentDirectional.centerEnd,
       child: Padding(
         padding: const EdgeInsets.only(top: 12),
@@ -142,9 +142,23 @@ class SavedRequestView extends StatelessWidget {
         ),
       ),
     );
+    // Words lose their highlight when the keyboard leaves them, and nothing
+    // reports it. Away from the request, nothing is selected any more.
+    return Focus(
+      canRequestFocus: false,
+      skipTraversal: true,
+      onFocusChange: (inside) {
+        if (!inside &&
+            WidgetsBinding.instance.lifecycleState ==
+                AppLifecycleState.resumed) {
+          onSelected('');
+        }
+      },
+      child: card,
+    );
   }
 
-  /// What happens next, one word for it, and the rest in a menu.
+  /// What happened, then a word for every step the person can take.
   Widget _status(BuildContext context, bool quotable) {
     final t = AppLocalizations.of(context);
     final c = SandyColors.of(context);
@@ -180,16 +194,12 @@ class SavedRequestView extends StatelessWidget {
         status == RequestStatus.saved &&
         outbox.onSend != null &&
         outbox.editing == null;
-    final entries = [
-      if (free && stopped) ('edit', t.edit, onEdit),
-      if (free) ('remove', t.remove, onRemove),
-      // Nobody has received it, so there is nothing to reply to.
-      if (quotable && request.id != null) ('quote', t.quoteMessage, onQuote),
-    ];
-    final menu =
-        status != RequestStatus.changing &&
-        entries.isNotEmpty &&
-        (selected || entries.any((e) => e.$1 != 'quote'));
+    Widget step(String name, String word, VoidCallback run) => TextButton(
+      key: Key('$name-$index'),
+      focusNode: node('$name ${request.key}'),
+      onPressed: run,
+      child: Text(word),
+    );
 
     return Padding(
       padding: const EdgeInsets.fromLTRB(4, 4, 4, 0),
@@ -223,55 +233,18 @@ class SavedRequestView extends StatelessWidget {
                 child: Text(stopped ? t.continueCopy : t.send),
               ),
             ),
-          if (free && !stopped)
-            TextButton(
-              key: Key('edit-$index'),
-              focusNode: node('edit ${request.key}'),
-              onPressed: onEdit,
-              child: Text(t.edit),
-            ),
-          if (menu) _menu(context, entries),
+          if (free) ...[
+            step('edit', t.edit, onEdit),
+            step('remove', t.remove, onRemove),
+          ],
+          // Replying needs the stored message, which nothing sends back yet.
+          if (selected &&
+              quotable &&
+              request.id != null &&
+              status != RequestStatus.changing)
+            // Pressing it keeps the words selected.
+            TextFieldTapRegion(child: step('quote', t.quoteMessage, onQuote)),
         ],
-      ),
-    );
-  }
-
-  Widget _menu(
-    BuildContext context,
-    List<(String, String, VoidCallback)> entries,
-  ) {
-    final size = Size.square(isDesktop(Theme.of(context).platform) ? 40 : 48);
-    // The button takes no node of its own, so this one stands around it.
-    return Focus(
-      focusNode: node('more ${request.key}'),
-      canRequestFocus: false,
-      skipTraversal: true,
-      child: PopupMenuButton<VoidCallback>(
-        key: Key('more-$index'),
-        tooltip: AppLocalizations.of(context).more,
-        icon: const Icon(Icons.more_horiz),
-        style: IconButton.styleFrom(
-          minimumSize: size,
-          visualDensity: VisualDensity.standard,
-          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-        ),
-        onCanceled: () => onMenu(false),
-        onSelected: (run) {
-          run();
-          onMenu(false);
-        },
-        itemBuilder: (context) {
-          // Asked before the menu takes focus, so the box is still known.
-          onMenu(true);
-          return [
-            for (final (key, label, run) in entries)
-              PopupMenuItem(
-                key: Key('$key-$index'),
-                value: run,
-                child: Text(label),
-              ),
-          ];
-        },
       ),
     );
   }
@@ -301,6 +274,9 @@ class SavedRequestView extends StatelessWidget {
         computer.isEmpty ? size ?? '' : sized(itemState(t, ref, computer)),
     };
     final desktop = isDesktop(Theme.of(context).platform);
+    final actions = outbox.statusOf(request) == RequestStatus.changing
+        ? const <Widget>[]
+        : _actions(context, ref, copy, name);
 
     final row = node('saved ${ref.id}');
     return Focus(
@@ -318,7 +294,11 @@ class SavedRequestView extends StatelessWidget {
             ConstrainedBox(
               constraints: BoxConstraints(minHeight: desktop ? 44 : 56),
               child: Padding(
-                padding: const EdgeInsetsDirectional.only(start: 16, end: 4),
+                // A button brings its own space; words need it here.
+                padding: EdgeInsetsDirectional.only(
+                  start: 16,
+                  end: actions.isEmpty ? 16 : 4,
+                ),
                 child: Row(
                   children: [
                     Expanded(
@@ -329,8 +309,7 @@ class SavedRequestView extends StatelessWidget {
                         attention: copy.state == CopyState.failed,
                       ),
                     ),
-                    if (outbox.statusOf(request) != RequestStatus.changing)
-                      ..._actions(context, ref, copy, name),
+                    ...actions,
                   ],
                 ),
               ),

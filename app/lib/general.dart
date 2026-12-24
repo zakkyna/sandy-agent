@@ -423,22 +423,12 @@ class GeneralScreenState extends State<GeneralScreen>
   void _fileMenu(bool open) =>
       _fileMenuFromEditor = open && _focus.hasPrimaryFocus;
 
-  /// Moves focus to [name] once the change is on screen, else to [otherwise],
-  /// else to the editor.
-  void _moveFocus(String name, [String? otherwise]) {
+  /// Moves focus to [name] once the change is on screen, else to the editor.
+  void _moveFocus(String name) {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
-      final node = [name, otherwise]
-          .map((n) => _nodes[n])
-          .where((n) => n?.context?.mounted ?? false)
-          .firstOrNull;
-      // A node that only stands around a control hands focus to it.
-      (node == null
-              ? _focus
-              : node.canRequestFocus
-              ? node
-              : node.traversalDescendants.firstOrNull ?? _focus)
-          .requestFocus();
+      final node = _nodes[name];
+      (node?.context?.mounted ?? false ? node! : _focus).requestFocus();
     });
     WidgetsBinding.instance.scheduleFrame();
   }
@@ -1031,8 +1021,7 @@ class GeneralScreenState extends State<GeneralScreen>
     final typing = _typing;
     final key = outbox.removed?.request.key;
     if (!outbox.undoRemove()) return setState(() => _saveFailed = true);
-    // Edit is in the menu when Continue took its place.
-    if (!typing) _moveFocus('edit $key', 'more $key');
+    if (!typing) _moveFocus('edit $key');
   }
 
   void _removeSavedFile(SavedRequest request, String id) {
@@ -1108,15 +1097,7 @@ class GeneralScreenState extends State<GeneralScreen>
   }
 
   void _quote(SavedRequest request) {
-    final selected = _selected[request.key] ?? '';
-    final unavailable = AppLocalizations.of(context).unavailableItem;
-    final quoted =
-        (selected.isNotEmpty
-                ? selected
-                : requestContent(request)
-                      .spelled((ref) => ref.plain(unavailable))
-                      .text)
-            .trim();
+    final quoted = _selected[request.key] ?? '';
     if (quoted.isEmpty) return;
     final gap = composer.text.isEmpty || composer.text.endsWith('\n')
         ? ''
@@ -1885,7 +1866,7 @@ class GeneralScreenState extends State<GeneralScreen>
                           Icons.close,
                           t.cancel,
                           _finishEdit,
-                          tooltip: t.cancelChange,
+                          alwaysNamed: true,
                         ),
                       ],
                     ),
@@ -1909,7 +1890,7 @@ class GeneralScreenState extends State<GeneralScreen>
                             setReplyTarget(null);
                             _focus.requestFocus();
                           },
-                          tooltip: t.cancelReply,
+                          alwaysNamed: true,
                         ),
                       ],
                     ),
@@ -2292,8 +2273,8 @@ class GeneralScreenState extends State<GeneralScreen>
       selected: (_selected[request.key] ?? '').isNotEmpty,
       onSelected: (text) {
         final had = (_selected[request.key] ?? '').isNotEmpty;
-        _selected[request.key] = text;
-        // It decides whether there is a menu at all.
+        _selected[request.key] = text.trim();
+        // It decides whether Quote stands under the request.
         if (had != text.isNotEmpty) setState(() {});
       },
       onEdit: () => _editRequest(request),

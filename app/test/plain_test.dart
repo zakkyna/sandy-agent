@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:sandy/client.dart';
 import 'package:sandy/draft.dart';
+import 'package:sandy/files.dart';
 import 'package:sandy/fixtures.dart';
 import 'package:sandy/general.dart';
 import 'package:sandy/outbox.dart';
@@ -164,7 +165,7 @@ void main() {
     expect(byKey('format'), findsOneWidget);
   }, variant: android);
 
-  testWidgets('a saved request shows its state, Edit and one menu', (
+  testWidgets('a waiting request shows Edit and Remove as words and no menu', (
     tester,
   ) async {
     await pumpApp(tester, DraftStore(tempDir()), size: phone);
@@ -173,32 +174,89 @@ void main() {
       find.text('Not sent yet. Your computer is not connected'),
       findsOneWidget,
     );
-    expect(byKey('edit-0'), findsOneWidget);
-    expect(byKey('more-0'), findsOneWidget);
-    expect(find.byTooltip('More'), findsOneWidget);
-    expect(tester.getSize(byKey('more-0')), const Size.square(48));
-    for (final key in ['remove-0', 'quote-0', 'continue-0']) {
+    for (final (key, word) in [('edit-0', 'Edit'), ('remove-0', 'Remove')]) {
+      expect(
+        find.descendant(of: byKey(key), matching: find.text(word)),
+        findsOneWidget,
+      );
+      expect(tester.getSize(byKey(key)).height, greaterThanOrEqualTo(48));
+    }
+    expect(find.byIcon(Icons.more_horiz), findsNothing);
+    for (final key in ['quote-0', 'continue-0', 'submit-0']) {
       expect(byKey(key), findsNothing, reason: key);
     }
-    await tapKey(tester, 'more-0');
-    expect(byKey('remove-0'), findsOneWidget);
-    expect(byKey('quote-0'), findsOneWidget);
-    expect(byKey('edit-0'), findsOneWidget, reason: 'not twice');
   }, variant: android);
 
-  testWidgets('a request whose copying stopped shows Continue, and Edit moves '
-      'into the menu', (tester) async {
+  testWidgets('a request whose file stopped shows Continue, Edit and Remove', (
+    tester,
+  ) async {
     await openStopped(tester);
-    expect(byKey('continue-0'), findsOneWidget);
-    expect(byKey('edit-0'), findsNothing);
-    await tapKey(tester, 'more-0');
-    final entries = [
-      for (final key in ['edit-0', 'remove-0', 'quote-0'])
-        tester.getCenter(byKey(key)).dy,
+    final places = [
+      for (final key in ['continue-0', 'edit-0', 'remove-0'])
+        tester.getCenter(byKey(key)),
     ];
-    expect(entries, [...entries]..sort());
+    // Read in that order, across and then down.
+    for (var i = 1; i < places.length; i++) {
+      final (before, after) = (places[i - 1], places[i]);
+      expect(
+        after.dy > before.dy || (after.dy == before.dy && after.dx > before.dx),
+        isTrue,
+        reason: '$places',
+      );
+    }
     await tapKey(tester, 'edit-0');
     expect(find.text('Changing your request'), findsOneWidget);
+  }, variant: android);
+
+  testWidgets('Quote appears with a selection and leaves with it', (
+    tester,
+  ) async {
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await pumpApp(tester, DraftStore(tempDir()), size: phone);
+    await sendWords(tester, 'Price list');
+    final words = find.byType(SelectableText);
+    final onWord = tester.getTopLeft(words) + const Offset(20, 10);
+    Future<void> choose() async {
+      await tester.longPressAt(onWord);
+      await tester.pumpAndSettle();
+      expect(byKey('quote-0'), findsOneWidget);
+    }
+
+    expect(byKey('quote-0'), findsNothing);
+    await choose();
+    // A tap in the words only places the cursor.
+    await tester.pump(const Duration(seconds: 1));
+    await tester.tapAt(tester.getTopRight(words) + const Offset(-4, 10));
+    await tester.pumpAndSettle();
+    expect(byKey('quote-0'), findsNothing);
+    await tester.pump(const Duration(seconds: 1));
+    await choose();
+    // Writing elsewhere takes the highlight away, and Quote with it.
+    await tester.tap(box);
+    await tester.pumpAndSettle();
+    expect(byKey('quote-0'), findsNothing);
+  }, variant: android);
+
+  testWidgets('Cancel is a word on a phone, for a change and for a reply', (
+    tester,
+  ) async {
+    for (final (language, word) in [('en-US', 'Cancel'), ('id-ID', 'Batal')]) {
+      final state = await pumpApp(
+        tester,
+        DraftStore(tempDir()),
+        languages: [language],
+        size: phone,
+      );
+      Finder said(String key) =>
+          find.descendant(of: byKey(key), matching: find.text(word));
+      await sendWords(tester, 'Price list');
+      await tapKey(tester, 'edit-0');
+      expect(said('cancel-edit'), findsOneWidget);
+      await tapKey(tester, 'cancel-edit');
+      state.setReplyTarget('m1', 'Menu');
+      await tester.pumpAndSettle();
+      expect(said('cancel-reply'), findsOneWidget);
+    }
   }, variant: android);
 
   testWidgets('a request being changed or sent offers nothing it cannot do', (
@@ -208,14 +266,13 @@ void main() {
     await sendWords(tester, 'first');
     await sendWords(tester, 'second');
     await tapKey(tester, 'edit-0');
-    for (final key in ['edit-0', 'more-0', 'edit-1', 'more-1']) {
+    for (final key in ['edit-0', 'remove-0', 'edit-1', 'remove-1']) {
       expect(byKey(key), findsNothing, reason: key);
     }
     final second = find.widgetWithText(SelectableText, 'second');
     select(tester, second, 3);
     await tester.pumpAndSettle();
-    expect(byKey('more-0'), findsNothing);
-    await tapKey(tester, 'more-1');
+    expect(byKey('quote-0'), findsNothing);
     expect(byKey('quote-1'), findsOneWidget);
     expect(byKey('remove-1'), findsNothing);
     expect(byKey('edit-1'), findsNothing);
@@ -227,29 +284,56 @@ void main() {
     );
     await sendWords(tester, 'third');
     expect(find.text('Sending'), findsOneWidget);
-    for (final key in ['edit-0', 'more-0']) {
+    for (final key in ['edit-0', 'remove-0']) {
       expect(byKey(key), findsNothing, reason: key);
     }
   });
 
-  testWidgets('the line under a saved request fits a 360 wide phone with 200 '
+  testWidgets('the line under a waiting request fits a 360 wide phone with 200 '
       'percent text in Indonesian', (tester) async {
     tester.platformDispatcher.textScaleFactorTestValue = 2;
     addTearDown(tester.platformDispatcher.clearAllTestValues);
     await openStopped(tester, languages: ['id-ID']);
     expect(tester.takeException(), isNull);
-    await tester.ensureVisible(byKey('more-0'));
+    await tester.ensureVisible(byKey('remove-0'));
     await tester.pumpAndSettle();
     for (final finder in [
-      find.text('Belum terkirim. Penyalinan berhenti'),
+      find.text('Belum terkirim. Pengiriman file berhenti'),
       byKey('continue-0'),
-      byKey('more-0'),
+      byKey('edit-0'),
+      byKey('remove-0'),
     ]) {
       final rect = tester.getRect(finder);
       expect(rect.left, greaterThanOrEqualTo(0), reason: '$finder');
       expect(rect.right, lessThanOrEqualTo(360), reason: '$finder');
     }
+    // With no button beside it, a long file name stops short of the edge.
+    final row = find.ancestor(
+      of: find.byType(FileSummary),
+      matching: find.byType(Stack),
+    );
+    expect(
+      tester.getRect(row.first).right -
+          tester.getRect(find.byType(FileSummary)).right,
+      16,
+    );
   }, variant: android);
+
+  test('no word a person sees says that a file is copied', () {
+    final copied = RegExp(
+      r'\bcop(y|ies|ying|ied)\b|salin',
+      caseSensitive: false,
+    );
+    for (final code in ['en', 'id']) {
+      final catalog = jsonDecode(
+        File('lib/l10n/app_$code.arb').readAsStringSync(),
+      ) as Map<String, Object?>;
+      expect([
+        for (final MapEntry(:key, :value) in catalog.entries)
+          if (!key.startsWith('@') && copied.hasMatch('$value')) value,
+      ], isEmpty);
+    }
+  });
 
   test('no technical words in either language', () {
     final banned = RegExp(
@@ -377,7 +461,7 @@ void main() {
         'Sent',
         'Goes when the files are on Studio Mac (example)',
         'Goes after the request above',
-        'Not sent. Copying stopped',
+        'Not sent yet. Sending the file stopped',
         'Continue',
         'Not sent. 1 file needs you',
       ),
@@ -386,7 +470,7 @@ void main() {
         'Terkirim',
         'Terkirim setelah file sampai di Studio Mac (example)',
         'Terkirim setelah permintaan di atas',
-        'Belum terkirim. Penyalinan berhenti',
+        'Belum terkirim. Pengiriman file berhenti',
         'Lanjutkan',
         'Belum terkirim. 1 file perlu dicek',
       ),

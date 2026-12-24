@@ -144,7 +144,14 @@ void main() {
     expect(shown(tester).toPlainText(), endsWith('and Unavailable item'));
     expect(styleOf('Unavailable item').backgroundColor, colors.attentionGround);
 
-    await tapKey(tester, 'more-0');
+    tester.widget<SelectableText>(card).onSelectionChanged!(
+      TextSelection(
+        baseOffset: 0,
+        extentOffset: shown(tester).toPlainText().length,
+      ),
+      null,
+    );
+    await tester.pumpAndSettle();
     await tapKey(tester, 'quote-0');
     expect(
       state.composer.text,
@@ -160,7 +167,7 @@ void main() {
       ),
       null,
     );
-    await tapKey(tester, 'more-0');
+    await tester.pumpAndSettle();
     await tapKey(tester, 'quote-0');
     expect(state.composer.text, 'with $long\n');
   });
@@ -230,7 +237,6 @@ void main() {
     }
     await tester.pumpAndSettle();
     expect(tester.widget<EditableText>(editable).controller.selection, chosen);
-    await tapKey(tester, 'more-0');
     await tapKey(tester, 'quote-0');
     expect(state.composer.text, 'Price list\n');
   });
