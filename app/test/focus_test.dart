@@ -1,7 +1,10 @@
+import 'dart:async';
+
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:sandy/client.dart';
 import 'package:sandy/draft.dart';
 import 'package:sandy/fixtures.dart';
 import 'package:sandy/general.dart';
@@ -9,6 +12,7 @@ import 'package:sandy/outbox.dart';
 import 'package:sandy/ports.dart';
 
 import 'batch_data.dart';
+import 'catalog_data.dart';
 import 'support.dart';
 
 const macOS = TargetPlatformVariant({TargetPlatform.macOS});
@@ -484,4 +488,203 @@ void main() {
     expect(state.composer.text, 'Price list\n');
     expect(focused(), 'composer');
   }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
+  Future<void> send(
+    WidgetTester tester,
+    GeneralScreenState state,
+    String words, [
+    List<IncomingFile> files = const [],
+  ]) async {
+    await tester.enterText(field, words);
+    state.ingest(files);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('send')));
+    await wait(tester);
+  }
+
+  List<String> words(GeneralScreenState s) => [
+    for (final r in s.outbox.requests) r.content!.text,
+  ];
+
+  /// No computer, so every request stays.
+  Future<GeneralScreenState> unwired(
+    WidgetTester tester, {
+    bool withPicker = true,
+  }) {
+    addTearDown(transfer.dispose);
+    return pumpApp(
+      tester,
+      DraftStore(tempDir()),
+      ports: Ports(files: withPicker ? picker : null, transfer: transfer),
+    );
+  }
+
+  Future<void> edit(WidgetTester tester, int index, String next) async {
+    await tester.tap(find.byKey(Key('edit-$index')));
+    await tester.pumpAndSettle();
+    await tester.enterText(field, next);
+  }
+
+  testWidgets('a button of another request that leaves never leaves Enter to '
+      'send the change', (tester) async {
+    transfer.outcomes = {batch[2].name: const FixtureOutcome.failed('damaged')};
+    final state = await unwired(tester, withPicker: false);
+    await send(tester, state, 'A words', [batch[2]]);
+    await send(tester, state, 'B words');
+    await edit(tester, 1, 'B half cha');
+    await tabTo(tester, 'act ${state.outbox.requests.first.files.single.id}');
+    await press(tester, LogicalKeyboardKey.enter);
+    expect(focused(), 'composer');
+    await press(tester, LogicalKeyboardKey.enter);
+    expect(state.outbox.editing, isNotNull);
+    expect(words(state).last, 'B words');
+  }, variant: macOS);
+
+  testWidgets('Undo while another request is changed never leaves Enter to '
+      'send the change', (tester) async {
+    final state = await unwired(tester);
+    await send(tester, state, 'A words');
+    await send(tester, state, 'B words');
+    state.outbox.remove(state.outbox.requests.first.key);
+    await tester.pumpAndSettle();
+    await edit(tester, 0, 'B half cha');
+    await tabTo(tester, 'undo-request');
+    await press(tester, LogicalKeyboardKey.enter);
+    await press(tester, LogicalKeyboardKey.enter);
+    expect(state.outbox.editing, isNotNull);
+    expect(words(state), ['A words', 'B words']);
+  }, variant: macOS);
+
+  testWidgets('a request that leaves after its last file is removed keeps '
+      'Enter from sending the draft', (tester) async {
+    transfer.outcomes = {batch[2].name: const FixtureOutcome.failed('damaged')};
+    addTearDown(transfer.dispose);
+    final state = await pumpApp(
+      tester,
+      DraftStore(tempDir()),
+      ports: Ports(transfer: transfer),
+      onSend: (frozen) {
+        sent.add(frozen);
+        return Completer<HostReply?>().future;
+      },
+    );
+    await send(tester, state, 'Check', [batch[2]]);
+    await tester.enterText(field, 'half written');
+    await tabTo(tester, 'act ${saved(state).single.id}');
+    await press(tester, LogicalKeyboardKey.enter);
+    await press(tester, LogicalKeyboardKey.enter);
+    expect(sent, hasLength(1));
+    expect(state.composer.text, 'half written');
+  }, variant: macOS);
+
+  for (final control in ['edit', 'more']) {
+    testWidgets('$control leaving by itself keeps Enter from sending the '
+        'draft', (tester) async {
+      transfer.outcomes = {'NOTES': const FixtureOutcome.stuck()};
+      addTearDown(transfer.dispose);
+      var asked = 0;
+      final state = await pumpApp(
+        tester,
+        DraftStore(tempDir()),
+        ports: Ports(transfer: transfer),
+        onSend: (frozen) {
+          sent.add(frozen);
+          return ++asked == 1
+              ? Future.value(const OverviewReply('view', '1'))
+              : Completer<HostReply?>().future;
+        },
+      );
+      await send(tester, state, 'first', [batch[2]]);
+      await send(tester, state, 'second');
+      await tester.enterText(field, 'half written');
+      final name = control == 'edit'
+          ? 'edit ${state.outbox.requests.last.key}'
+          : 'more-1';
+      // Backwards, so the editor is the control held before these two.
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.shift);
+      await tabTo(tester, name);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.shift);
+      transfer.late(
+        TransferUpdate(
+          transfer.attempts.last,
+          'readable',
+          digest: digestA,
+          detail: 'all',
+        ),
+      );
+      await tester.pumpAndSettle();
+      await press(tester, LogicalKeyboardKey.enter);
+      expect(sent, hasLength(2));
+      expect(state.composer.text, 'half written');
+    }, variant: macOS);
+  }
+
+  for (final how in ['Send', 'Cancel', 'a click on Cancel']) {
+    testWidgets('a second Enter after $how on a change sends nothing', (
+      tester,
+    ) async {
+      final state = await unwired(tester);
+      await send(tester, state, 'A words');
+      await tester.enterText(field, 'other half');
+      await tester.pumpAndSettle();
+      await edit(tester, 0, 'A changed');
+      if (how == 'Send') {
+        await press(tester, LogicalKeyboardKey.enter);
+      } else if (how == 'Cancel') {
+        await tabTo(tester, 'cancel-edit');
+        await press(tester, LogicalKeyboardKey.enter);
+      } else {
+        await tester.tap(
+          find.byKey(const Key('cancel-edit')),
+          kind: PointerDeviceKind.mouse,
+        );
+        await tester.pumpAndSettle();
+      }
+      expect(state.composer.text, 'other half');
+      await press(tester, LogicalKeyboardKey.enter);
+      expect(words(state), [how == 'Send' ? 'A changed' : 'A words']);
+      // The next one is meant.
+      await press(tester, LogicalKeyboardKey.enter);
+      expect(words(state), hasLength(2));
+    }, variant: macOS);
+  }
+
+  testWidgets('a second Enter after cancelling a reply sends nothing', (
+    tester,
+  ) async {
+    final state = await unwired(tester);
+    await tester.enterText(field, 'channel half');
+    await tester.pumpAndSettle();
+    state.setReplyTarget('m1', 'Price');
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.byKey(const Key('cancel-reply')),
+      kind: PointerDeviceKind.mouse,
+    );
+    await tester.pumpAndSettle();
+    await press(tester, LogicalKeyboardKey.enter);
+    expect(state.composer.text, 'channel half');
+    expect(state.outbox.requests, isEmpty);
+  }, variant: macOS);
+
+  testWidgets('removing a skill that is gone keeps the next Enter from '
+      'sending', (tester) async {
+    addTearDown(transfer.dispose);
+    final state = await pumpApp(
+      tester,
+      DraftStore(tempDir()),
+      ports: Ports(catalog: FixtureCatalog(bakerySnapshot)),
+    );
+    state.composer.load(
+      const Content('Use $placeholder here', [], [
+        Ref.reference('skill', 'gone', '1', 'Old layout'),
+      ]),
+    );
+    await tester.pumpAndSettle();
+    await tabTo(tester, 'remove-item');
+    await press(tester, LogicalKeyboardKey.enter);
+    expect(focused(), 'composer');
+    await press(tester, LogicalKeyboardKey.enter);
+    expect(state.outbox.requests, isEmpty);
+  }, variant: macOS);
 }

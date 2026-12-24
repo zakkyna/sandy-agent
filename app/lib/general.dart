@@ -82,9 +82,12 @@ class GeneralScreenState extends State<GeneralScreen>
   final _nodes = <String, FocusNode>{};
   bool _fileMenuFromEditor = false;
 
-  /// The keyboard was just moved to the editor from a removed file, so the
-  /// next Enter is not a Send.
+  /// The editor got the keyboard from a control that left, or another draft was
+  /// put under the cursor, so the next Enter is not a Send.
   bool _holdEnter = false;
+
+  /// The last control that held the keyboard. A scope is not one.
+  FocusNode? _held;
   Timer? _timer;
 
   final picker = Picker();
@@ -136,6 +139,7 @@ class GeneralScreenState extends State<GeneralScreen>
       ..addListener(_changed);
     _scroll.addListener(_scrolled);
     _focus.addListener(_focused);
+    FocusManager.instance.addListener(_focusMoved);
     final ports = widget.ports;
     _subscriptions.addAll([
       ?widget.host?.updates.listen(receive),
@@ -321,6 +325,21 @@ class GeneralScreenState extends State<GeneralScreen>
     _touch();
   }
 
+  /// A button that is used up or goes on news hands the keyboard back to the
+  /// editor, where an Enter meant for it would send.
+  void _focusMoved() {
+    final now = FocusManager.instance.primaryFocus;
+    if (now == null || now is FocusScopeNode || now == _held) return;
+    final from = _held;
+    _held = now;
+    if (now != _focus || from == null) return;
+    // Asked once the screen shows the change, when the button is gone.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (from.context?.mounted != true) _holdEnter = true;
+    });
+    WidgetsBinding.instance.scheduleFrame();
+  }
+
   void _focused() {
     if (!_focus.hasFocus) _holdEnter = false;
     if (!_focus.hasFocus && picker.isOpen) _closePicker();
@@ -367,6 +386,7 @@ class GeneralScreenState extends State<GeneralScreen>
     }
     widget.store.saveSettings(widget.settings);
     setState(() => _open(DraftScope(replyId: id)));
+    _holdEnter = true;
   }
 
   /// The item may no longer be used. Its name leaves the screen and the disk.
@@ -869,10 +889,7 @@ class GeneralScreenState extends State<GeneralScreen>
     if (typing) return;
     // The row that takes its place, else the one before it.
     final left = composer.files;
-    if (index < 0 || left.isEmpty) {
-      _holdEnter = true;
-      return _moveFocus('composer');
-    }
+    if (index < 0 || left.isEmpty) return _moveFocus('composer');
     _moveFocus('file ${left[math.min(index, left.length - 1)].id}');
   }
 
@@ -1068,6 +1085,7 @@ class GeneralScreenState extends State<GeneralScreen>
     widget.store.saveSettings(widget.settings);
     outbox.endEdit();
     setState(() => _open(_usualScope(channel)));
+    _holdEnter = true;
     _focus.requestFocus();
   }
 
@@ -1117,6 +1135,7 @@ class GeneralScreenState extends State<GeneralScreen>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    FocusManager.instance.removeListener(_focusMoved);
     _timer?.cancel();
     for (final subscription in _subscriptions) {
       subscription.cancel();
