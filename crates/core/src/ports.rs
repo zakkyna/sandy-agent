@@ -107,3 +107,25 @@ pub enum WorkerReply {
 pub trait Worker {
     fn run(&self, assignment: &Assignment, cancellation: &dyn Cancellation) -> WorkerReply;
 }
+
+/// A file attached to a message, as far as Sandy could read it.
+pub struct HeardFile {
+    pub source_id: String,
+    pub name: String,
+    pub list: Result<crate::work::menu::PriceList, crate::work::menu::Question>,
+}
+/// A message before anyone decided what it asks for.
+pub struct Heard {
+    pub text: String,
+    pub output_language: Option<String>,
+    pub files: Vec<HeardFile>,
+}
+#[derive(Debug, PartialEq, Eq)]
+pub enum Reading {
+    MakeList { source_id: String, language: String },
+    Unknown,
+}
+/// The model that reads a message. It proposes; the host decides what runs.
+pub trait Interpreter {
+    fn interpret(&self, heard: &Heard) -> Reading;
+}

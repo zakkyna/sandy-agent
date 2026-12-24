@@ -36,6 +36,7 @@ void main() {
   String describe(HostReply reply) => switch (reply) {
     OverviewReply() => 'ok',
     ControlReply() => 'ok',
+    InputReply() => 'ok',
     RefusedReply(:final code) => code,
     UpdateNeededReply() => 'update',
   };
@@ -66,6 +67,52 @@ void main() {
     bad['receipt']['work'][0]['state'] = 'unknown';
     expect(decodeReply(bad), isA<UpdateNeededReply>());
     expect(decodeReply(bad).operationEnabled, false);
+  });
+
+  test('input fixtures decode and build', () {
+    final cases = (fixture('input-exchanges.json')! as List<Object?>)
+        .cast<Map<String, Object?>>();
+    final first = cases[0]['request']! as Map<String, Object?>;
+    expect(
+      putInput(
+        authorityGeneration: '1',
+        itemId: 'expenses',
+        version: '1',
+        name: 'expenses.csv',
+        size: first['size']! as int,
+        digest: first['digest']! as String,
+        offset: 0,
+        data: first['data']! as String,
+      ),
+      first,
+    );
+    (int, bool) state(int index) {
+      final reply = decodeReply(cases[index]['reply']) as InputReply;
+      expect((reply.itemId, reply.version), ('expenses', '1'));
+      return (reply.received, reply.available);
+    }
+
+    expect(state(0), (24, false));
+    expect(state(1), (24, false));
+    expect(state(2), (first['size'], true));
+    expect(
+      [
+        for (final refused in cases.skip(3))
+          (decodeReply(refused['reply']) as RefusedReply).code,
+      ],
+      ['conflict', 'invalid_request', 'invalid_request', 'expired'],
+    );
+    for (final (field, value) in [
+      ('received', -1),
+      ('received', '24'),
+      ('state', 'almost'),
+      ('itemId', null),
+    ]) {
+      final bad =
+          jsonDecode(jsonEncode(cases[0]['reply'])) as Map<String, dynamic>;
+      bad['input'][field] = value;
+      expect(decodeReply(bad), isA<UpdateNeededReply>(), reason: field);
+    }
   });
 
   test('the table covers every fixture exchange', () {

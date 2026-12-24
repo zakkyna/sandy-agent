@@ -49,6 +49,38 @@ class ControlReply extends HostReply {
   bool get operationEnabled => true;
 }
 
+Map<String, Object?> putInput({
+  required String authorityGeneration,
+  required String itemId,
+  required String version,
+  required String name,
+  required int size,
+  required String digest,
+  required int offset,
+  required String data,
+}) => {
+  'protocol': {'major': 1, 'minor': 0},
+  'operation': 'PutInput',
+  'authorityGeneration': authorityGeneration,
+  'itemId': itemId,
+  'version': version,
+  'name': name,
+  'size': size,
+  'digest': digest,
+  'offset': offset,
+  'data': data,
+};
+
+/// How much of an attached file the host holds.
+class InputReply extends HostReply {
+  const InputReply(this.itemId, this.version, this.received, this.available);
+  final String itemId, version;
+  final int received;
+  final bool available;
+  @override
+  bool get operationEnabled => true;
+}
+
 const _refusals = {
   'invalid_request',
   'unsupported_operation',
@@ -113,6 +145,19 @@ HostReply decodeReply(Object? json) {
           return update;
         }
       }
+    }
+    if (json
+        case {
+          'status': 'ok',
+          'input': {
+            'itemId': final String itemId,
+            'version': final String version,
+            'received': final int received,
+            'state': final String state,
+          },
+        }
+        when received >= 0 && (state == 'pending' || state == 'available')) {
+      return InputReply(itemId, version, received, state == 'available');
     }
     if (json case {
       'status': 'ok',

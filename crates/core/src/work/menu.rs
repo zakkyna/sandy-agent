@@ -415,6 +415,20 @@ fn split_selector<'a>(
     Ok((clause, None))
 }
 
+/// Whether the text asks for something about this list. A missing item or an
+/// unclear amount is still a request, which Core asks about.
+pub fn reads_as_request(text: &str, list: &PriceList) -> bool {
+    let context = MenuContext {
+        original: list.clone(),
+        approved: None,
+        confirmed: Vec::new(),
+    };
+    !matches!(
+        ground_instruction(text, &context),
+        Err(Question::UnclearOperation { .. })
+    )
+}
+
 pub fn ground_instruction(instruction: &str, context: &MenuContext) -> Result<Direction, Question> {
     let text = instruction.to_string();
     let mut s = folded(instruction);

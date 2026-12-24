@@ -1,0 +1,83 @@
+//! A scripted stand-in for the model that T08b brings. It understands only the
+//! phrasings Core can ground and writes the list itself. server.rs names it in
+//! exactly one place, which is where the model replaces it.
+use crate::files::menu_pdf::{MenuDocument, write_menu_pdf};
+use sandy_core::ports::{
+    Assignment, Cancellation, Heard, Interpreter, Reading, Worker, WorkerProposal, WorkerReply,
+};
+use sandy_core::work::menu::{Proposal, reads_as_request};
+use sha2::{Digest, Sha256};
+
+pub struct Scripted;
+
+impl Interpreter for Scripted {
+    fn interpret(&self, heard: &Heard) -> Reading {
+        let [file] = heard.files.as_slice() else {
+            return Reading::Unknown;
+        };
+        match &file.list {
+            Ok(list) if reads_as_request(&heard.text, list) => Reading::MakeList {
+                source_id: file.source_id.clone(),
+                language: language(heard).into(),
+            },
+            _ => Reading::Unknown,
+        }
+    }
+}
+
+fn language(heard: &Heard) -> &'static str {
+    const INDONESIAN: [&str; 8] = [
+        "ubah", "naikkan", "turunkan", "samakan", "buat", "buatkan", "hanya", "jangan",
+    ];
+    match heard.output_language.as_deref() {
+        Some("en") => "en",
+        Some("id") => "id",
+        _ => {
+            let first = heard.text.split_whitespace().next().unwrap_or_default();
+            if INDONESIAN.contains(&first.to_lowercase().as_str()) {
+                "id"
+            } else {
+                "en"
+            }
+        }
+    }
+}
+
+impl Worker for Scripted {
+    fn run(&self, assignment: &Assignment, cancellation: &dyn Cancellation) -> WorkerReply {
+        let mut list = assignment.base.clone();
+        let mut changes = Vec::new();
+        for change in &assignment.changes {
+            let Some(row) = list.rows.get_mut(change.position as usize) else {
+                return WorkerReply::Failed;
+            };
+            if row.amount != change.amount {
+                changes.push(change.clone());
+            }
+            row.amount = change.amount;
+        }
+        if cancellation.cancelled() {
+            return WorkerReply::Failed;
+        }
+        let Ok(output) = write_menu_pdf(&MenuDocument {
+            title: assignment.title.clone(),
+            language: assignment.language.clone(),
+            list,
+        }) else {
+            return WorkerReply::Failed;
+        };
+        let output_digest = Sha256::digest(&output)
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
+        WorkerReply::Proposal(WorkerProposal {
+            proposal: Proposal {
+                source: assignment.base.source.clone(),
+                changes,
+                operation: assignment.instruction.clone(),
+                output_digest,
+            },
+            output,
+        })
+    }
+}

@@ -1,3 +1,4 @@
+pub use crate::protocol_input::{InputState, PutInput, TransferState};
 use serde::de::{self, MapAccess, SeqAccess, Visitor};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value};
@@ -15,6 +16,7 @@ pub const PROTOCOL: ProtocolVersion = ProtocolVersion { major: 1, minor: 0 };
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Request {
     Query(Query),
+    PutInput(Box<PutInput>),
     SubmitMessage(Box<SubmitMessage>),
     EditQueued(Box<EditQueued>),
     AnswerDecision(Box<crate::protocol_decisions::AnswerDecision>),
@@ -189,7 +191,7 @@ pub struct GetReceipt {
     pub command_id: String,
 }
 
-fn valid_id(s: &str) -> bool {
+pub(crate) fn valid_id(s: &str) -> bool {
     (1..=128).contains(&s.len()) && s.bytes().all(|b| (0x21..=0x7e).contains(&b))
 }
 
@@ -282,6 +284,11 @@ pub enum Reply {
         protocol: ProtocolVersion,
         data: String,
     },
+    #[serde(rename = "ok")]
+    Input {
+        protocol: ProtocolVersion,
+        input: InputState,
+    },
     Refused {
         protocol: ProtocolVersion,
         code: RefusalCode,
@@ -312,6 +319,7 @@ impl<'de> Deserialize<'de> for Reply {
                 receipt: Option<Box<Receipt>>,
                 result: Option<Value>,
                 data: Option<String>,
+                input: Option<InputState>,
             },
             Refused {
                 protocol: ProtocolVersion,
@@ -331,6 +339,7 @@ impl<'de> Deserialize<'de> for Reply {
                 receipt: None,
                 result: None,
                 data: None,
+                input: None,
             } => Ok(Self::Ok {
                 protocol,
                 view: *view,
@@ -341,6 +350,7 @@ impl<'de> Deserialize<'de> for Reply {
                 receipt: Some(receipt),
                 result: None,
                 data: None,
+                input: None,
             } => Ok(Self::Accepted {
                 protocol,
                 receipt: *receipt,
@@ -351,6 +361,7 @@ impl<'de> Deserialize<'de> for Reply {
                 receipt: None,
                 result: Some(result),
                 data: None,
+                input: None,
             } => {
                 let status = result
                     .get("status")
@@ -365,7 +376,16 @@ impl<'de> Deserialize<'de> for Reply {
                 receipt: None,
                 result: None,
                 data: Some(data),
+                input: None,
             } => Ok(Self::Artifact { protocol, data }),
+            WireReply::Ok {
+                protocol,
+                view: None,
+                receipt: None,
+                result: None,
+                data: None,
+                input: Some(input),
+            } => Ok(Self::Input { protocol, input }),
             WireReply::Refused {
                 protocol,
                 code,
@@ -567,6 +587,14 @@ pub fn decode_request(bytes: &[u8]) -> Result<Request, RefusalCode> {
         return Err(RefusalCode::UpgradeRequired);
     }
     match operation {
+        "PutInput" => {
+            let request: PutInput =
+                serde_json::from_value(value).map_err(|_| RefusalCode::InvalidRequest)?;
+            if !request.valid() {
+                return Err(RefusalCode::InvalidRequest);
+            }
+            Ok(Request::PutInput(Box::new(request)))
+        }
         "ControlWork" => {
             let request: crate::protocol_control::ControlWork =
                 serde_json::from_value(value).map_err(|_| RefusalCode::InvalidRequest)?;

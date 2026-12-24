@@ -1,0 +1,37 @@
+[
+  {
+    "name": "first half",
+    "request": {"protocol":{"major":1,"minor":0},"operation":"PutInput","authorityGeneration":"1","itemId":"expenses","version":"1","name":"expenses.csv","size":51,"digest":"sha256:af6da1face55b515a67d2a86be9fc643969d292e7703d4d3c328a9a463760462","offset":0,"data":"aXRlbSxwcmljZSAoUnApCmVsZWN0cmlj"},
+    "reply": {"status":"ok","protocol":{"major":1,"minor":0},"input":{"itemId":"expenses","version":"1","received":24,"state":"pending"}}
+  },
+  {
+    "name": "wrong offset answers the true offset",
+    "request": {"protocol":{"major":1,"minor":0},"operation":"PutInput","authorityGeneration":"1","itemId":"expenses","version":"1","name":"expenses.csv","size":51,"digest":"sha256:af6da1face55b515a67d2a86be9fc643969d292e7703d4d3c328a9a463760462","offset":0,"data":"aXRlbSxwcmljZSAoUnApCmVsZWN0cmlj"},
+    "reply": {"status":"ok","protocol":{"major":1,"minor":0},"input":{"itemId":"expenses","version":"1","received":24,"state":"pending"}}
+  },
+  {
+    "name": "second half",
+    "request": {"protocol":{"major":1,"minor":0},"operation":"PutInput","authorityGeneration":"1","itemId":"expenses","version":"1","name":"expenses.csv","size":51,"digest":"sha256:af6da1face55b515a67d2a86be9fc643969d292e7703d4d3c328a9a463760462","offset":24,"data":"aXR5LDM1MDAwMAppbnRlcm5ldCwyNzUwMDAK"},
+    "reply": {"status":"ok","protocol":{"major":1,"minor":0},"input":{"itemId":"expenses","version":"1","received":51,"state":"available"}}
+  },
+  {
+    "name": "other content for the same item",
+    "request": {"protocol":{"major":1,"minor":0},"operation":"PutInput","authorityGeneration":"1","itemId":"expenses","version":"1","name":"expenses.csv","size":51,"digest":"sha256:77fbde8bae6d99577471c2364ac0e563865f5e07fcd6b75336effdf83aa6e1af","offset":0,"data":"aXRlbSxwcmljZSAoUnApCmVsZWN0cmljaXR5LDM2MDAwMAppbnRlcm5ldCwyNzUwMDAK"},
+    "reply": {"status":"refused","protocol":{"major":1,"minor":0},"code":"conflict"}
+  },
+  {
+    "name": "a name with a path",
+    "request": {"protocol":{"major":1,"minor":0},"operation":"PutInput","authorityGeneration":"1","itemId":"expenses","version":"1","name":"bills/expenses.csv","size":51,"digest":"sha256:af6da1face55b515a67d2a86be9fc643969d292e7703d4d3c328a9a463760462","offset":0,"data":""},
+    "reply": {"status":"refused","protocol":{"major":1,"minor":0},"code":"invalid_request"}
+  },
+  {
+    "name": "broken base64",
+    "request": {"protocol":{"major":1,"minor":0},"operation":"PutInput","authorityGeneration":"1","itemId":"expenses","version":"1","name":"expenses.csv","size":51,"digest":"sha256:af6da1face55b515a67d2a86be9fc643969d292e7703d4d3c328a9a463760462","offset":0,"data":"aXRlbQ="},
+    "reply": {"status":"refused","protocol":{"major":1,"minor":0},"code":"invalid_request"}
+  },
+  {
+    "name": "an old authority generation",
+    "request": {"protocol":{"major":1,"minor":0},"operation":"PutInput","authorityGeneration":"0","itemId":"expenses","version":"1","name":"expenses.csv","size":51,"digest":"sha256:af6da1face55b515a67d2a86be9fc643969d292e7703d4d3c328a9a463760462","offset":0,"data":""},
+    "reply": {"status":"refused","protocol":{"major":1,"minor":0},"code":"expired"}
+  }
+]

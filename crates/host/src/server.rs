@@ -1,7 +1,9 @@
 use crate::frames::{Frame, Input};
+use crate::scripted::Scripted;
+use crate::work_loop;
 use crate::workspace::{Workspace, open_workspace};
 use nix::unistd::Uid;
-use sandy_core::ports::{Clock, Session, UnixMillis};
+use sandy_core::ports::{Clock, UnixMillis};
 use sandy_core::protocol::{PROTOCOL, RefusalCode, Reply};
 use std::fs::{self};
 use std::io::{self, Read, Write};
@@ -90,6 +92,20 @@ impl Drop for Endpoint {
     }
 }
 
+/// Closes the workspace and waits for the loop, however serving ends.
+struct WorkLoop {
+    workspace: Arc<Workspace>,
+    thread: Option<thread::JoinHandle<()>>,
+}
+impl Drop for WorkLoop {
+    fn drop(&mut self) {
+        self.workspace.close();
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
+
 pub fn serve(
     workspace_path: &Path,
     runtime_path: Option<&Path>,
@@ -120,9 +136,24 @@ pub fn serve(
         PROTOCOL.major, PROTOCOL.minor
     );
     io::stdout().flush()?;
+    let background = Arc::clone(&workspace);
+    let work = WorkLoop {
+        workspace: Arc::clone(&workspace),
+        thread: Some(thread::spawn(move || {
+            let model = Scripted;
+            work_loop::run(&background, &model, &model);
+        })),
+    };
     let active = Arc::new(AtomicUsize::new(0));
     let mut workers = Vec::new();
     while !stop.load(Ordering::SeqCst) {
+        if work
+            .thread
+            .as_ref()
+            .is_some_and(|thread| thread.is_finished())
+        {
+            return Err(io::Error::other("the work loop stopped"));
+        }
         match listener.accept() {
             Ok((stream, _)) => {
                 if peer_uid(&stream).is_ok_and(|uid| matching_uid(uid, Uid::current().as_raw()))
@@ -152,7 +183,7 @@ pub fn serve(
     for worker in workers {
         let _ = worker.join();
     }
-    workspace.close();
+    drop(work);
     drop(_endpoint);
     Ok(Outcome::Stopped)
 }
@@ -198,7 +229,11 @@ fn connection(
                             started.get_or_insert_with(Instant::now);
                         }
                         Input::Complete(bytes) => {
-                            send(&mut stream, &workspace.submit(&Session::owner(), &bytes))?;
+                            let reply = match workspace.local_session() {
+                                Ok(session) => workspace.submit(&session, &bytes),
+                                Err(code) => Reply::refused(code),
+                            };
+                            send(&mut stream, &reply)?;
                             started = None;
                         }
                         Input::Invalid => {

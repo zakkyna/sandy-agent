@@ -3,14 +3,20 @@ use crate::store::Store;
 use sandy_core::ports::Artifacts;
 use sandy_core::ports::{Clock, IdSource, Session, UnixMillis};
 use sandy_core::protocol::{
-    MessagePart, PROTOCOL, Query, RefusalCode, Reply, Request, decode_request,
+    InputState, MessagePart, PROTOCOL, PutInput, Query, RefusalCode, Reply, Request, TransferState,
+    decode_request,
 };
+use sha2::{Digest, Sha256};
 use std::fs::{self, DirBuilder, File, OpenOptions};
 use std::io;
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::Path;
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Condvar, Mutex, PoisonError};
+use std::time::Duration;
+
+const MAX_CHUNK_BYTES: usize = 32768;
+const PARTIAL_AGE: Duration = Duration::from_secs(24 * 60 * 60);
 
 pub type OpenError = io::Error;
 
@@ -34,6 +40,9 @@ pub struct Workspace {
     pub(crate) store: Store,
     pub(crate) files: Files,
     pub(crate) artifact_lock: Mutex<()>,
+    upload_lock: Mutex<()>,
+    /// Counts what the work loop should look at again.
+    signal: (Mutex<u64>, Condvar),
     /// Leases to give up, kept until storage accepts the write.
     pub(crate) orphaned: Mutex<Vec<(String, u64)>>,
     _lock: WorkspaceLock,
@@ -120,6 +129,7 @@ pub fn open_workspace_with_hook(
         .and_then(|workspace_id| ids.id("host_").map(|host_id| (workspace_id, host_id)));
     let store = Store::open(&path, opened_at, new_ids, Box::new(hook))?;
     let files = Files::new(directory)?;
+    files.remove_stale_partials(opened_at, PARTIAL_AGE)?;
     Ok(Workspace {
         opened_at,
         clock: Box::new(clock),
@@ -128,6 +138,8 @@ pub fn open_workspace_with_hook(
         store,
         files,
         artifact_lock: Mutex::new(()),
+        upload_lock: Mutex::new(()),
+        signal: Default::default(),
         orphaned: Mutex::new(Vec::new()),
         _lock: WorkspaceLock(lock),
     })
@@ -143,6 +155,31 @@ impl Workspace {
     }
     pub fn close(&self) {
         self.closed.store(true, Ordering::SeqCst);
+        self.signal();
+    }
+    fn signal(&self) {
+        let (count, changed) = &self.signal;
+        *count.lock().unwrap_or_else(PoisonError::into_inner) += 1;
+        changed.notify_all();
+    }
+    pub(crate) fn signals(&self) -> u64 {
+        *self.signal.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+    /// Waits until the workspace closes, the time passes or, when `seen` is
+    /// given, something was signalled after it.
+    pub(crate) fn wait(&self, seen: Option<u64>, timeout: Duration) {
+        let (count, changed) = &self.signal;
+        let count = count.lock().unwrap_or_else(PoisonError::into_inner);
+        let _ = changed.wait_timeout_while(count, timeout, |count| {
+            !self.closed.load(Ordering::SeqCst) && seen.is_none_or(|seen| seen == *count)
+        });
+    }
+    /// The owner on this computer, who may use every channel that exists.
+    pub fn local_session(&self) -> Result<Session, RefusalCode> {
+        Ok(Session {
+            grants: self.store.channels()?,
+            ..Session::owner()
+        })
     }
     pub fn query(&self, session: &Session, query: Query) -> Reply {
         if self.closed.load(Ordering::SeqCst) {
@@ -208,8 +245,24 @@ impl Workspace {
         if self.closed.load(Ordering::SeqCst) {
             return Reply::refused(RefusalCode::Unavailable);
         }
-        match decode_request(bytes) {
+        let request = decode_request(bytes);
+        let changes = !matches!(request, Ok(Request::Query(_)) | Err(_));
+        let reply = self.answer(session, request);
+        if changes && matches!(reply, Reply::Accepted { .. } | Reply::Input { .. }) {
+            self.signal();
+        }
+        reply
+    }
+    fn answer(&self, session: &Session, request: Result<Request, RefusalCode>) -> Reply {
+        match request {
             Ok(Request::Query(query)) => self.query(session, query),
+            Ok(Request::PutInput(request)) => match self.put_input(session, &request) {
+                Ok(input) => Reply::Input {
+                    protocol: PROTOCOL,
+                    input,
+                },
+                Err(code) => Reply::refused(code),
+            },
             Ok(Request::SubmitMessage(request)) => {
                 let ids = self
                     .ids
@@ -303,6 +356,75 @@ impl Workspace {
             Err(code) => Reply::refused(code),
         }
     }
+    /// Stores one chunk of an attached file. The file counts as available only
+    /// once its whole digest matches.
+    fn put_input(&self, session: &Session, request: &PutInput) -> Result<InputState, RefusalCode> {
+        let data = decode_base64(&request.data)
+            .filter(|data| {
+                data.len() <= MAX_CHUNK_BYTES && data.len() as u64 <= request.size - request.offset
+            })
+            .ok_or(RefusalCode::InvalidRequest)?;
+        let storage = |_: io::Error| RefusalCode::StorageUnavailable;
+        let _upload = self
+            .upload_lock
+            .lock()
+            .map_err(|_| RefusalCode::StorageUnavailable)?;
+        let state = |received, state| InputState {
+            item_id: request.item_id.clone(),
+            version: request.version.clone(),
+            received,
+            state,
+        };
+        let digest = request
+            .digest
+            .strip_prefix("sha256:")
+            .ok_or(RefusalCode::InvalidRequest)?;
+        if let Some((size, stored)) = self.store.input(session, request)? {
+            return if size == request.size && stored == digest {
+                Ok(state(size, TransferState::Available))
+            } else {
+                Err(RefusalCode::Conflict)
+            };
+        }
+        let key = serde_json::to_vec(&(
+            &session.actor,
+            &request.item_id,
+            &request.version,
+            request.size,
+            &request.digest,
+        ))
+        .map_err(|_| RefusalCode::InvalidRequest)?;
+        let mut partial = self.files.partial(&hex(&key)).map_err(storage)?;
+        let mut received = partial.len().map_err(storage)?;
+        if request.offset != received || (data.is_empty() && received < request.size) {
+            return Ok(state(received, TransferState::Pending));
+        }
+        partial.append(&data).map_err(storage)?;
+        received += data.len() as u64;
+        if received < request.size {
+            return Ok(state(received, TransferState::Pending));
+        }
+        let bytes = partial.read().map_err(storage)?;
+        if hex(&bytes) != digest {
+            partial.remove().map_err(storage)?;
+            return Err(RefusalCode::Conflict);
+        }
+        {
+            let _guard = self
+                .artifact_lock
+                .lock()
+                .map_err(|_| RefusalCode::StorageUnavailable)?;
+            let staged = self.files.stage(&bytes).map_err(storage)?;
+            self.files.promote(staged).map_err(storage)?;
+            self.store.hook("after_input_promote");
+            let change = self.ids.id("chg_").map_err(storage)?;
+            self.store
+                .record_input(&session.actor, request, digest, &change, self.clock.now())?;
+        }
+        // A copy left behind is removed when it is a day old.
+        let _ = partial.remove();
+        Ok(state(received, TransferState::Available))
+    }
     #[doc(hidden)]
     pub fn claim_next_queued(&self, target_work: &str) -> Result<Option<String>, RefusalCode> {
         if self.closed.load(Ordering::SeqCst) {
@@ -367,6 +489,42 @@ impl Workspace {
 }
 
 pub use crate::store::{Check, CheckOutcome, PublishResult, Verdict};
+fn hex(bytes: &[u8]) -> String {
+    Sha256::digest(bytes)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+/// Strict standard base64 with padding.
+fn decode_base64(text: &str) -> Option<Vec<u8>> {
+    let text = text.as_bytes();
+    if !text.len().is_multiple_of(4) {
+        return None;
+    }
+    let padding = text.iter().rev().take_while(|c| **c == b'=').count();
+    if padding > 2 {
+        return None;
+    }
+    let mut out = Vec::with_capacity(text.len() / 4 * 3);
+    let (mut bits, mut held) = (0u32, 0);
+    for c in &text[..text.len() - padding] {
+        let value = match c {
+            b'A'..=b'Z' => c - b'A',
+            b'a'..=b'z' => c - b'a' + 26,
+            b'0'..=b'9' => c - b'0' + 52,
+            b'+' => 62,
+            b'/' => 63,
+            _ => return None,
+        };
+        bits = (bits << 6) | u32::from(value);
+        held += 6;
+        if held >= 8 {
+            held -= 8;
+            out.push((bits >> held) as u8);
+        }
+    }
+    (bits & ((1 << held) - 1) == 0).then_some(out)
+}
 fn base64(bytes: &[u8]) -> String {
     const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut out = String::new();

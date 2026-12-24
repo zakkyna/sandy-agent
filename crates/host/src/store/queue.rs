@@ -251,7 +251,9 @@ impl Store {
             QueueChange::SendNow => {
                 claim(&tx, self, &request.queue_entry_id, &work, &change)?;
             }
-            QueueChange::ReplaceParts { .. } => {}
+            QueueChange::ReplaceParts { .. } => {
+                inputs::link(&tx, &message, &parts)?;
+            }
         }
         write(
             &tx,

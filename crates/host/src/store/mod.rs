@@ -1,5 +1,7 @@
 pub(crate) mod attempts;
 mod decisions;
+mod inputs;
+pub(crate) mod interpret;
 mod migrate;
 mod queue;
 
@@ -321,12 +323,7 @@ impl Store {
         )
         .map_err(|_| RefusalCode::StorageUnavailable)?;
         tx.execute("UPDATE message_parts SET attachment_state='available' WHERE message_id=?1 AND json(body)=?2", params![message_id,candidates[0]]).map_err(|_| RefusalCode::StorageUnavailable)?;
-        let parts: Option<String> = tx.query_row("SELECT s.parts FROM queued_messages q JOIN queue_snapshots s ON s.queue_id=q.id AND s.revision=q.revision WHERE q.message_id=?1 AND q.state='claimed'", [message_id], |r|r.get(0)).optional().map_err(|_|RefusalCode::StorageUnavailable)?;
-        if let Some(parts) = parts
-            && !queue::missing(&tx, message_id, &parts)?
-        {
-            tx.execute("UPDATE work SET state='pending' WHERE id=(SELECT claimed_work_id FROM queued_messages WHERE message_id=?1 AND state='claimed') AND state='pending_inputs'", [message_id]).map_err(|_|RefusalCode::StorageUnavailable)?;
-        }
+        inputs::release_claimed(&tx, message_id)?;
         write(
             &tx,
             "INSERT INTO changes(change_id,channel_id) SELECT ?1,channel_id FROM messages WHERE id=?2",
@@ -348,6 +345,17 @@ impl Store {
         let tx = db
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(|_| RefusalCode::StorageUnavailable)?;
+        self.attach_work_in(&tx, message_id, interpretation, &change, &ids)?;
+        tx.commit().map_err(|_| RefusalCode::StorageUnavailable)
+    }
+    fn attach_work_in(
+        &self,
+        tx: &Transaction<'_>,
+        message_id: &str,
+        interpretation: Interpretation,
+        change: &str,
+        ids: &[(String, String)],
+    ) -> Result<Vec<String>, RefusalCode> {
         let row: Option<(String, bool)> = tx
             .query_row(
                 "SELECT channel_id,interpreted FROM messages WHERE id=?1",
@@ -362,7 +370,7 @@ impl Store {
         }
         let current_parts: Option<String> = tx.query_row("SELECT s.parts FROM queued_messages q JOIN queue_snapshots s ON s.queue_id=q.id AND s.revision=q.revision WHERE q.message_id=?1 AND q.state='claimed'", [message_id], |r| r.get(0)).optional().map_err(|_| RefusalCode::StorageUnavailable)?;
         let missing = if let Some(parts) = current_parts {
-            queue::missing(&tx, message_id, &parts)?
+            queue::missing(tx, message_id, &parts)?
         } else {
             tx.query_row("SELECT EXISTS(SELECT 1 FROM message_parts WHERE message_id=?1 AND attachment_state='attached_not_transferred')", [message_id], |r| r.get(0)).map_err(|_| RefusalCode::StorageUnavailable)?
         };
@@ -372,7 +380,7 @@ impl Store {
         let outcomes = attach_work::attach_work(row.as_ref().map(|r| r.1), interpretation)?;
         let channel = &row.ok_or(RefusalCode::Unavailable)?.0;
         write(
-            &tx,
+            tx,
             "UPDATE messages SET interpreted=1 WHERE id=?1 AND interpreted=0 AND EXISTS(SELECT 1 FROM workspace WHERE id=?3 AND ownership_generation=?2 AND activation='active')",
             params![message_id, self.ownership_generation, self.workspace_id],
         )?;
@@ -396,11 +404,12 @@ impl Store {
             && let Some(work_id) = &started
         {
             write(
-                &tx,
+                tx,
                 "UPDATE work SET state='finished' WHERE id=?1",
                 [work_id],
             )?;
         }
+        let mut works = Vec::new();
         for ((work_id, question_id), question) in ids.iter().zip(outcomes.iter()) {
             let state = if question.is_some() {
                 "waiting"
@@ -411,13 +420,13 @@ impl Store {
             let work_id = kept.as_ref().unwrap_or(work_id);
             if kept.is_some() {
                 write(
-                    &tx,
+                    tx,
                     "UPDATE work SET state=?2 WHERE id=?1",
                     params![work_id, state],
                 )?;
             } else {
                 write(
-                    &tx,
+                    tx,
                     "INSERT INTO work(id,message_id,channel_id,state,revision) SELECT ?1,?2,?3,?4,?5 WHERE EXISTS(SELECT 1 FROM workspace WHERE id=?7 AND ownership_generation=?6 AND activation='active')",
                     params![
                         work_id,
@@ -430,9 +439,10 @@ impl Store {
                     ],
                 )?;
             }
+            works.push(work_id.clone());
             if let Some(body) = question {
                 write(
-                    &tx,
+                    tx,
                     "INSERT INTO clarifications(id,work_id,body) SELECT ?1,?2,?3 WHERE EXISTS(SELECT 1 FROM workspace WHERE id=?5 AND ownership_generation=?4 AND activation='active')",
                     params![
                         question_id,
@@ -445,7 +455,7 @@ impl Store {
             }
         }
         write(
-            &tx,
+            tx,
             "INSERT INTO changes(change_id,channel_id) SELECT ?1,?2 WHERE EXISTS(SELECT 1 FROM workspace WHERE id=?4 AND ownership_generation=?3 AND activation='active')",
             params![
                 change,
@@ -454,7 +464,7 @@ impl Store {
                 self.workspace_id
             ],
         )?;
-        tx.commit().map_err(|_| RefusalCode::StorageUnavailable)
+        Ok(works)
     }
     pub fn receipt(&self, session: &Session, id: &str) -> Result<Receipt, RefusalCode> {
         let db = self
@@ -615,6 +625,7 @@ impl Store {
             )?;
             queue.push(serde_json::json!({"queueEntryId":queue_id,"revision":change_id,"parts":request.parts}));
         }
+        inputs::link(&tx, &message.message_id, &body["parts"].to_string())?;
         let receipt = Receipt {
             command_id: request.command_id.clone(),
             change: change_id,
@@ -1070,7 +1081,7 @@ impl Store {
                 let Some(name) = name.to_str() else {
                     continue;
                 };
-                let referenced: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM results WHERE digest=?1) OR EXISTS(SELECT 1 FROM artifact_holds WHERE digest=?1) OR EXISTS(SELECT 1 FROM attempts WHERE artifact_digest=?1 AND state IN ('leased','released'))", [name], |r| r.get(0)).map_err(|_| RefusalCode::StorageUnavailable)?;
+                let referenced: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM results WHERE digest=?1) OR EXISTS(SELECT 1 FROM inputs WHERE digest=?1) OR EXISTS(SELECT 1 FROM artifact_holds WHERE digest=?1) OR EXISTS(SELECT 1 FROM attempts WHERE artifact_digest=?1 AND state IN ('leased','released'))", [name], |r| r.get(0)).map_err(|_| RefusalCode::StorageUnavailable)?;
                 if referenced {
                     continue;
                 }

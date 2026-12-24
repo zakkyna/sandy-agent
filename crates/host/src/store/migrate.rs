@@ -14,6 +14,11 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
         "003-attempts.sql",
         include_str!("migrations/003-attempts.sql"),
     ),
+    (
+        4,
+        "004-inputs.sql",
+        include_str!("migrations/004-inputs.sql"),
+    ),
 ];
 
 fn digest(text: &str) -> String {
@@ -84,6 +89,9 @@ pub fn migrate(
             }
             if *version == 3 {
                 hook("before_attempts_migration_commit");
+            }
+            if *version == 4 {
+                hook("before_inputs_migration_commit");
             }
         }
         tx.commit().map_err(io::Error::other)?;

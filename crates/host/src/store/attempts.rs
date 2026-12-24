@@ -513,7 +513,17 @@ impl Store {
             .lock()
             .map_err(|_| RefusalCode::StorageUnavailable)?;
         let tx = err(db.transaction_with_behavior(TransactionBehavior::Immediate))?;
-        authorize(&tx, self, session)?;
+        self.add_menu_job_in(&tx, session, work, job)?;
+        err(tx.commit())
+    }
+    pub(super) fn add_menu_job_in(
+        &self,
+        tx: &Transaction<'_>,
+        session: &Session,
+        work: &str,
+        job: &MenuJob,
+    ) -> Result<(), RefusalCode> {
+        authorize(tx, self, session)?;
         let row: Option<(String, String)> = err(tx
             .query_row(
                 "SELECT channel_id,state FROM work WHERE id=?1",
@@ -543,28 +553,27 @@ impl Store {
             }
         }
         for u in &job.uses {
-            if current_input_revision(&tx, Some(session), u.kind, &u.reference)?.is_none() {
+            if current_input_revision(tx, Some(session), u.kind, &u.reference)?.is_none() {
                 return Err(RefusalCode::Unavailable);
             }
         }
         write(
-            &tx,
+            tx,
             "INSERT INTO work_jobs(work_id,operation,title,language,lane) VALUES(?1,'menu_pdf',?2,?3,?4)",
             params![work, job.title, job.language, job.lane.as_str()],
         )?;
         write(
-            &tx,
+            tx,
             "INSERT INTO work_inputs VALUES(?1,'source',?2,'basis')",
             params![work, job.source_id],
         )?;
         for u in &job.uses {
             write(
-                &tx,
+                tx,
                 "INSERT INTO work_inputs VALUES(?1,?2,?3,?4)",
                 params![work, u.kind.as_str(), u.reference, u.purpose.as_str()],
             )?;
         }
-        err(tx.commit())?;
         Ok(())
     }
     pub(crate) fn watched_sources(&self, session: &Session) -> Result<Vec<String>, RefusalCode> {

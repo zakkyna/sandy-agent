@@ -86,7 +86,7 @@ fn keeps_one_receipt_across_crash_points() {
 fn refuses_a_newer_or_altered_schema_without_touching_it() {
     for alteration in [
         "UPDATE schema_migrations SET sha256='altered' WHERE version=1",
-        "INSERT INTO schema_migrations VALUES(4,'future','digest',0)",
+        "INSERT INTO schema_migrations VALUES(5,'future','digest',0)",
     ] {
         let temp = tempfile::tempdir().unwrap();
         drop(open_workspace(temp.path(), FixedClock).unwrap());
@@ -2279,5 +2279,98 @@ fn opens_schema_002_and_adds_attempts_once() {
         let db = rusqlite::Connection::open(&path).unwrap();
         let values:(i64,i64,String)=db.query_row("SELECT (SELECT count(*) FROM schema_migrations WHERE version=3),(SELECT count(*) FROM results),standing FROM current_results",[],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).unwrap();
         assert_eq!(values, (1, 1, "valid".into()));
+    }
+}
+
+#[test]
+fn opens_schema_003_and_adds_inputs_once() {
+    use sha2::{Digest, Sha256};
+    use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+    struct Ids;
+    impl sandy_core::ports::IdSource for Ids {
+        fn id(&self, prefix: &str) -> std::io::Result<String> {
+            Ok(format!("{prefix}new"))
+        }
+    }
+    if let Ok(path) = std::env::var("SANDY_INPUTS_MIGRATION_CRASH") {
+        sandy_host::workspace::open_workspace_with_hook(
+            std::path::Path::new(&path),
+            FixedClock,
+            Ids,
+            |point| {
+                if point == "before_inputs_migration_commit" {
+                    std::process::abort()
+                }
+            },
+        )
+        .unwrap();
+        panic!("migration hook was not reached");
+    }
+    let temp = tempfile::tempdir().unwrap();
+    std::fs::DirBuilder::new()
+        .mode(0o700)
+        .create(temp.path().join("state"))
+        .unwrap();
+    let path = temp.path().join("state/workspace.db");
+    let db = rusqlite::Connection::open(&path).unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+    db.execute_batch("CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY,name TEXT NOT NULL,sha256 TEXT NOT NULL,applied_at INTEGER NOT NULL) STRICT;").unwrap();
+    for (version, name, sql) in [
+        (
+            1,
+            "001-work.sql",
+            include_str!("../src/store/migrations/001-work.sql"),
+        ),
+        (
+            2,
+            "002-decisions.sql",
+            include_str!("../src/store/migrations/002-decisions.sql"),
+        ),
+        (
+            3,
+            "003-attempts.sql",
+            include_str!("../src/store/migrations/003-attempts.sql"),
+        ),
+    ] {
+        db.execute_batch(sql).unwrap();
+        let digest: String = Sha256::digest(sql.as_bytes())
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
+        db.execute(
+            "INSERT INTO schema_migrations VALUES(?1,?2,?3,0)",
+            rusqlite::params![version, name, digest],
+        )
+        .unwrap();
+    }
+    db.execute_batch("INSERT INTO workspace VALUES('w','h',1,'1','active'); INSERT INTO channels VALUES('general','w','General'); INSERT INTO messages VALUES('m','w','general','owner','c','f','{\"parts\":[]}',NULL,0,1); INSERT INTO work(id,message_id,channel_id,state,revision) VALUES('job','m','general','finished','r');").unwrap();
+    drop(db);
+    let status = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "opens_schema_003_and_adds_inputs_once"])
+        .env("SANDY_INPUTS_MIGRATION_CRASH", temp.path())
+        .status()
+        .unwrap();
+    assert!(!status.success());
+    let db = rusqlite::Connection::open(&path).unwrap();
+    let values: (i64, i64) = db
+        .query_row(
+            "SELECT (SELECT count(*) FROM schema_migrations),(SELECT count(*) FROM sqlite_schema WHERE name='inputs')",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(values, (3, 0));
+    drop(db);
+    for _ in 0..2 {
+        drop(open_workspace(temp.path(), FixedClock).unwrap());
+        let db = rusqlite::Connection::open(&path).unwrap();
+        let values: (i64, i64, i64) = db
+            .query_row(
+                "SELECT (SELECT count(*) FROM schema_migrations WHERE version=4),(SELECT count(*) FROM inputs),(SELECT count(*) FROM work WHERE id='job')",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .unwrap();
+        assert_eq!(values, (1, 0, 1));
     }
 }

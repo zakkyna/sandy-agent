@@ -3,6 +3,9 @@ use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
 use std::process::{Child, Command, Stdio};
 
+#[path = "common/upload.rs"]
+mod upload;
+
 #[test]
 fn smoke_reports_an_empty_general_view() {
     let output = Command::new(env!("CARGO_BIN_EXE_sandy-host"))
@@ -246,4 +249,142 @@ fn keeps_committed_work_across_a_killed_host() {
     );
     assert_eq!(view["view"]["messages"].as_array().unwrap().len(), 1);
     assert_eq!(view["view"]["messages"][0]["parts"], request["parts"]);
+}
+
+const BAKERY: &[u8] = include_bytes!("../../../tests/fixtures/menu/bakery.csv");
+
+fn exchange(socket: &str, value: &Value) -> Value {
+    let mut stream = UnixStream::connect(socket).unwrap();
+    serde_json::to_writer(&mut stream, value).unwrap();
+    stream.write_all(b"\n").unwrap();
+    read_reply(&mut BufReader::new(stream))
+}
+fn decode(data: &str) -> Vec<u8> {
+    let (mut out, mut n, mut bits) = (Vec::new(), 0u32, 0);
+    for c in data.bytes().filter(|c| *c != b'=') {
+        let value = match c {
+            b'A'..=b'Z' => c - b'A',
+            b'a'..=b'z' => c - b'a' + 26,
+            b'0'..=b'9' => c - b'0' + 52,
+            b'+' => 62,
+            _ => 63,
+        };
+        n = (n << 6) | u32::from(value);
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            out.push((n >> bits) as u8);
+        }
+    }
+    out
+}
+fn put(socket: &str, item: &str, bytes: &[u8], offset: usize, end: usize) -> Value {
+    exchange(socket, &upload::put(item, bytes, offset, end))
+}
+fn overview(socket: &str) -> Value {
+    query(socket)["view"].clone()
+}
+
+#[test]
+fn a_file_and_one_sentence_become_a_checked_pdf_that_survives_a_restart() {
+    let workspace = tempfile::tempdir().unwrap();
+    let runtime = private_runtime();
+    let (mut host, path) = start(workspace.path(), runtime.path());
+    let half = BAKERY.len() / 2;
+    let first = put(&path, "bakery", BAKERY, 0, half);
+    assert_eq!(first["status"], "ok", "{first}");
+    assert_eq!(first["input"]["state"], "pending");
+    assert_eq!(
+        put(&path, "bakery", BAKERY, half, BAKERY.len())["input"]["state"],
+        "available"
+    );
+    let sent = exchange(
+        &path,
+        &upload::message(
+            "change",
+            "Change banana bread to 48,000",
+            Some(("bakery", BAKERY)),
+        ),
+    );
+    assert_eq!(sent["status"], "ok", "{sent}");
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    let result = loop {
+        let view = overview(&path);
+        let results = view["results"].as_array().unwrap();
+        if results.len() == 1 && results[0]["status"] == "checked" {
+            break results[0].clone();
+        }
+        assert!(std::time::Instant::now() < until, "no checked file: {view}");
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    };
+    terminate(&mut host, "-KILL");
+    let (_host, path) = start(workspace.path(), runtime.path());
+    let target = |operation: &str| serde_json::json!({"protocol":{"major":1,"minor":0},"operation":operation,"resultId":result["resultId"],"version":result["version"]});
+    let opened = exchange(&path, &target("OpenResult"));
+    assert_eq!(opened["result"]["status"], "checked", "{opened}");
+    let mut bytes = Vec::new();
+    loop {
+        let mut request = target("ReadArtifact");
+        request["offset"] = bytes.len().into();
+        request["length"] = 4096.into();
+        let chunk = decode(exchange(&path, &request)["data"].as_str().unwrap());
+        let done = chunk.len() < 4096;
+        bytes.extend(chunk);
+        if done {
+            break;
+        }
+    }
+    let document = sandy_host::files::inspect_pdf::inspect_pdf(&bytes).unwrap();
+    let rows = format!("{:?}", document.rows);
+    let at = |amount: &str| rows.find(amount).unwrap_or_else(|| panic!("{rows}"));
+    assert!(at("Rp48.000") < at("Rp30.000") && at("Rp30.000") < at("Rp18.000"));
+    assert_eq!(
+        BAKERY,
+        std::fs::read(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../tests/fixtures/menu/bakery.csv"
+        ))
+        .unwrap()
+    );
+}
+
+#[test]
+fn stops_in_time_while_work_is_waiting_or_running() {
+    let workspace = tempfile::tempdir().unwrap();
+    let runtime = private_runtime();
+    let (mut host, path) = start(workspace.path(), runtime.path());
+    put(&path, "bakery", BAKERY, 0, BAKERY.len());
+    // One request waits for an answer, the next is taken up as the host stops.
+    exchange(
+        &path,
+        &upload::message(
+            "unknown-item",
+            "Change banana cake to 48,000",
+            Some(("bakery", BAKERY)),
+        ),
+    );
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while overview(&path)["work"][0]["state"] != "waiting" {
+        assert!(std::time::Instant::now() < until, "{}", overview(&path));
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    exchange(
+        &path,
+        &upload::message(
+            "change",
+            "Change banana bread to 48,000",
+            Some(("bakery", BAKERY)),
+        ),
+    );
+    terminate(&mut host, "-TERM");
+    assert!(!std::path::Path::new(&path).exists());
+    // And once the loop has nothing left to do.
+    let (mut host, path) = start(workspace.path(), runtime.path());
+    while overview(&path)["results"][0]["status"] != "checked" {
+        assert!(std::time::Instant::now() < until, "{}", overview(&path));
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    terminate(&mut host, "-TERM");
+    assert!(!std::path::Path::new(&path).exists());
 }
