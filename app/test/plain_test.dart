@@ -156,7 +156,7 @@ void main() {
     for (final (language, saved, goes, behind, stopped, resume, needs) in [
       (
         'en-US',
-        'Not sent yet. Waiting for your computer to connect',
+        'Not sent yet. Your computer is not connected',
         'Goes when the files are on Studio Mac (example)',
         'Goes after the request above',
         'Not sent. Copying stopped',
@@ -165,7 +165,7 @@ void main() {
       ),
       (
         'id-ID',
-        'Belum terkirim. Menunggu komputer Anda tersambung',
+        'Belum terkirim. Komputer Anda belum tersambung',
         'Terkirim setelah file sampai di Studio Mac (example)',
         'Terkirim setelah permintaan di atas',
         'Belum terkirim. Penyalinan berhenti',
