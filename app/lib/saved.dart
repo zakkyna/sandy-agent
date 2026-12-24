@@ -166,6 +166,7 @@ class SavedRequestView extends StatelessWidget {
       RequestStatus.unknown => (t.statusUnknown, true),
       RequestStatus.behind => (t.statusBehind, false),
       RequestStatus.saved => (t.savedNotSent, false),
+      RequestStatus.sent => ('', false),
     };
     // Nobody can change one that cannot be read, and one change at a time.
     final free =

@@ -374,7 +374,7 @@ void main() {
     for (final (language, saved, goes, behind, stopped, resume, needs) in [
       (
         'en-US',
-        'Not sent yet. Your computer is not connected',
+        'Sent',
         'Goes when the files are on Studio Mac (example)',
         'Goes after the request above',
         'Not sent. Copying stopped',
@@ -383,7 +383,7 @@ void main() {
       ),
       (
         'id-ID',
-        'Belum terkirim. Komputer Anda belum tersambung',
+        'Terkirim',
         'Terkirim setelah file sampai di Studio Mac (example)',
         'Terkirim setelah permintaan di atas',
         'Belum terkirim. Penyalinan berhenti',
@@ -468,4 +468,75 @@ void main() {
     await expectLater(tester, meetsGuideline(androidTapTargetGuideline));
     semantics.dispose();
   }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
+  testWidgets('with a computer connected, a request that waits for the person '
+      'says so and has Send', (tester) async {
+    for (final (language, waits, send) in [
+      ('en-US', 'Not sent yet', 'Send'),
+      ('id-ID', 'Belum terkirim', 'Kirim'),
+    ]) {
+      var sent = 0;
+      final state = await pumpApp(
+        tester,
+        DraftStore(tempDir()),
+        languages: [language],
+        onSend: (_) async {
+          sent++;
+          return const OverviewReply('view', '1');
+        },
+      );
+      state.outbox.add(
+        {'clientMessageId': 'm'},
+        const Content('Brought back'),
+        send: false,
+      );
+      await tester.pumpAndSettle();
+      expect(find.text(waits), findsOneWidget);
+      final button = find.byKey(const Key('submit-0'));
+      expect(
+        find.descendant(of: button, matching: find.text(send)),
+        findsOneWidget,
+      );
+      await tester.tap(button);
+      await tester.pumpAndSettle();
+      expect(sent, 1);
+      expect(button, findsNothing);
+    }
+  });
+
+  testWidgets('a replacement that cannot be saved is said, and stays out of '
+      'the draft', (tester) async {
+    final transfer = FixtureTransfer(
+      outcomes: {batch[5].name: const FixtureOutcome.failed('damaged')},
+    );
+    addTearDown(transfer.dispose);
+    final store = _Full(tempDir());
+    final state = await pumpApp(
+      tester,
+      store,
+      ports: Ports(files: FixtureFiles([batch[0]]), transfer: transfer),
+    );
+    await tester.enterText(find.byKey(const Key('composer')), 'A');
+    state.ingest([batch[5]]);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('send')));
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const Key('composer')), 'unrelated');
+    await tester.pumpAndSettle();
+    store.full = true;
+    final file = state.outbox.requests.single.files.single;
+    await tester.tap(find.byKey(Key('replace-${file.id}')));
+    await tester.pumpAndSettle();
+    expect(state.composer.files, isEmpty);
+    expect(find.text('Not saved yet'), findsOneWidget);
+  });
+}
+
+class _Full extends DraftStore {
+  _Full(super.directory);
+  bool full = false;
+  @override
+  bool saveOutbox(List<Map<String, Object?>> all) =>
+      !full && super.saveOutbox(all);
 }

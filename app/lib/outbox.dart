@@ -21,6 +21,7 @@ enum RequestStatus {
   unknown,
   behind,
   saved,
+  sent,
 }
 
 extension on Ref {

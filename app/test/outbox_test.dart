@@ -506,4 +506,93 @@ void main() {
     expect(part['name'], isNull);
     expect(part['digest'], isNull);
   });
+
+  const skill = Ref.reference('skill', 's', '1', 'Menu');
+  const named = Content(placeholder, [], [skill]);
+
+  for (final (reply, status) in const [
+    (OverviewReply('view', '1'), RequestStatus.sent),
+    (null, RequestStatus.unknown),
+  ]) {
+    test('a request that may have arrived never says it was not sent '
+        '($status)', () async {
+      final box = Outbox(DraftStore(tempDir()), onSend: (_) async => reply);
+      addTearDown(box.dispose);
+      box.add(request, named);
+      await Future<void>.delayed(Duration.zero);
+      final r = box.requests.single;
+      box.revoke('s', '1');
+      expect(box.statusOf(r), status);
+    });
+  }
+
+  test('a received request is not turned into an unsent one', () async {
+    final box = Outbox(
+      DraftStore(tempDir()),
+      onSend: (_) async => const OverviewReply('view', '1'),
+    );
+    addTearDown(box.dispose);
+    box.add(request, const Content('Use $placeholder', [], [skill]));
+    await Future<void>.delayed(Duration.zero);
+    final r = box.requests.single;
+    box.revoke('s', '1');
+    expect(box.removeFile(r.key, 's'), isFalse);
+    expect(r.id, 'm');
+  });
+
+  test('a request brought back waits for Send, which frees the next', () async {
+    final answer = Completer<HostReply?>();
+    var asked = 0;
+    final box = Outbox(
+      DraftStore(tempDir()),
+      onSend: (_) => ++asked == 1
+          ? answer.future
+          : Future.value(const OverviewReply('view', '1')),
+    );
+    addTearDown(box.dispose);
+    box.add(request, const Content('A'));
+    box.add({'clientMessageId': 'b'}, const Content('B'));
+    final [first, second] = box.requests;
+    box.remove(second.key);
+    box.undoRemove();
+    answer.complete(const OverviewReply('view', '1'));
+    await Future<void>.delayed(Duration.zero);
+    box.add({'clientMessageId': 'c'}, const Content('C'));
+    expect(box.statusOf(first), RequestStatus.sent);
+    expect(box.statusOf(second), RequestStatus.saved);
+    expect(box.statusOf(box.requests.last), RequestStatus.behind);
+    expect(box.resume(second.key), isTrue);
+    await Future<void>.delayed(Duration.zero);
+    expect(asked, 3);
+    expect(box.requests.map(box.statusOf), everyElement(RequestStatus.sent));
+    expect(box.resume(second.key), isFalse);
+  });
+
+  test('a copy belongs to the computer it was started for', () async {
+    final transfer = _Moving();
+    var asked = 0;
+    final box = Outbox(
+      DraftStore(tempDir()),
+      transfer: transfer,
+      onSend: (_) async {
+        asked++;
+        return null;
+      },
+    );
+    addTearDown(box.dispose);
+    box.add(request, content);
+    transfer.computer = 'Rented';
+    transfer.tell(
+      TransferUpdate(transfer.started.single.$1, 'available', digest: digestA),
+    );
+    await Future<void>.delayed(Duration.zero);
+    final r = box.requests.single;
+    expect(box.copyOf(r, r.files.single).state, CopyState.stopped);
+    expect(asked, 0);
+  });
+}
+
+class _Moving extends ManualTransfer {
+  @override
+  String computer = 'Studio';
 }
