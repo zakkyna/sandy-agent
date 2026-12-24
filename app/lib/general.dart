@@ -202,6 +202,7 @@ class GeneralScreenState extends State<GeneralScreen>
       RefusedReply(code: 'upgrade_required') => _Notice.updateNeeded,
       RefusedReply() => _Notice.refused,
       OverviewReply() => null,
+      ControlReply() => null,
     };
     if (notice != null && mounted) setState(() => _notice = notice);
   }

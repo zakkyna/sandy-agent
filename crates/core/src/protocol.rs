@@ -19,6 +19,7 @@ pub enum Request {
     EditQueued(Box<EditQueued>),
     AnswerDecision(Box<crate::protocol_decisions::AnswerDecision>),
     ReviseDirection(Box<crate::protocol_decisions::ReviseDirection>),
+    ControlWork(Box<crate::protocol_control::ControlWork>),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -566,6 +567,22 @@ pub fn decode_request(bytes: &[u8]) -> Result<Request, RefusalCode> {
         return Err(RefusalCode::UpgradeRequired);
     }
     match operation {
+        "ControlWork" => {
+            let request: crate::protocol_control::ControlWork =
+                serde_json::from_value(value).map_err(|_| RefusalCode::InvalidRequest)?;
+            if ![
+                &request.command_id,
+                &request.authority_generation,
+                &request.work_id,
+                &request.expected_revision,
+            ]
+            .into_iter()
+            .all(|id| valid_id(id))
+            {
+                return Err(RefusalCode::InvalidRequest);
+            }
+            Ok(Request::ControlWork(Box::new(request)))
+        }
         "GetOverview" => {
             let request: OverviewRequest =
                 serde_json::from_value(value).map_err(|_| RefusalCode::InvalidRequest)?;

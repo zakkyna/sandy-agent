@@ -28,13 +28,45 @@ void main() {
     'submit extra actor': 'invalid_request',
     'receipt missing commandId': 'invalid_request',
     'receipt extra actor': 'invalid_request',
+    'control unknown word': 'invalid_request',
+    'control extra actor': 'invalid_request',
+    'control hidden work': 'unavailable',
   };
 
   String describe(HostReply reply) => switch (reply) {
     OverviewReply() => 'ok',
+    ControlReply() => 'ok',
     RefusedReply(:final code) => code,
     UpdateNeededReply() => 'update',
   };
+
+  test('control fixtures decode and build', () {
+    final cases = (fixture('control-exchanges.json')! as List<Object?>)
+        .cast<Map<String, Object?>>();
+    expect(
+      controlWork(
+        commandId: 'pause',
+        authorityGeneration: '1',
+        workId: 'work',
+        expectedRevision: 'revision',
+        control: WorkControl.pause,
+      ),
+      cases[0]['request'],
+    );
+    expect((decodeReply(cases[0]['reply']) as ControlReply).state, 'paused');
+    expect((decodeReply(cases[1]['reply']) as ControlReply).state, 'pending');
+    expect((decodeReply(cases[2]['reply']) as RefusedReply).code, 'conflict');
+    final finished = decodeReply(cases[3]['reply']) as ControlReply;
+    expect(
+      (finished.state, finished.resultId, finished.resultVersion),
+      ('finished', 'result', '1'),
+    );
+    final bad =
+        jsonDecode(jsonEncode(cases[0]['reply'])) as Map<String, dynamic>;
+    bad['receipt']['work'][0]['state'] = 'unknown';
+    expect(decodeReply(bad), isA<UpdateNeededReply>());
+    expect(decodeReply(bad).operationEnabled, false);
+  });
 
   test('the table covers every fixture exchange', () {
     expect(expected.keys, exchanges.map((e) => e['name']));

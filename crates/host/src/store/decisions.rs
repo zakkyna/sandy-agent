@@ -13,7 +13,11 @@ fn members(db: &Connection, decision: &str) -> Result<Vec<String>, RefusalCode> 
 }
 /// Whether this session may use the channel of every listed work item now.
 /// Unknown work counts as not granted.
-fn grants_cover(db: &Connection, session: &Session, work: &[String]) -> Result<bool, RefusalCode> {
+pub(super) fn grants_cover(
+    db: &Connection,
+    session: &Session,
+    work: &[String],
+) -> Result<bool, RefusalCode> {
     for id in work {
         let channel: Option<String> = db_error(
             db.query_row("SELECT channel_id FROM work WHERE id=?1", [id], |r| {
@@ -198,7 +202,7 @@ fn checked_scope(
     Ok(members)
 }
 
-fn replay(
+pub(super) fn replay(
     tx: &Connection,
     session: &Session,
     command: &str,
@@ -211,7 +215,10 @@ fn replay(
         Some((previous, receipt)) if previous == fingerprint => {
             readable(tx, session, receipt).map(Some)
         }
-        Some(_) => Err(RefusalCode::Conflict),
+        Some((_, receipt)) => {
+            readable(tx, session, receipt)?;
+            Err(RefusalCode::Conflict)
+        }
         None => Ok(None),
     }
 }
@@ -235,7 +242,7 @@ fn advance_work(
     )?;
     write(
         tx,
-        "UPDATE work SET revision=?2,state='changed',reason=NULL WHERE id=?1",
+        "UPDATE work SET revision=?2,state=CASE WHEN state IN ('paused','stopped') THEN state ELSE 'changed' END,reason=NULL WHERE id=?1",
         params![work, revision],
     )?;
     db_error(tx.execute("UPDATE attempts SET state='superseded' WHERE work_id=?1 AND state IN ('leased','released')", [work]))?;
@@ -253,25 +260,25 @@ fn advance_work(
     ))?;
     write(
         tx,
-        "INSERT INTO pending_work(work_id,revision,state) VALUES(?1,?2,'queued')",
+        "INSERT INTO pending_work(work_id,revision,state) VALUES(?1,?2,CASE WHEN (SELECT state FROM work WHERE id=?1)='stopped' THEN 'held' ELSE 'queued' END)",
         params![work, revision],
     )?;
     Ok(channel)
 }
-fn finish(
+pub(super) fn finish(
     tx: &Transaction<'_>,
     session: &Session,
     command: &str,
     fingerprint: &str,
     change: &str,
-    references: (Vec<String>, Vec<String>),
+    references: (Vec<String>, Vec<String>, Vec<Value>),
     now: UnixMillis,
 ) -> Result<Receipt, RefusalCode> {
     let receipt = Receipt {
         command_id: command.into(),
         change: change.into(),
         message: None,
-        work: vec![],
+        work: references.2,
         interpretation: "applied".into(),
         applied: Some(references.0),
         held: Some(references.1),
@@ -292,7 +299,7 @@ fn finish(
     )?;
     Ok(receipt)
 }
-fn authorize_tx(
+pub(super) fn authorize_tx(
     tx: &Connection,
     session: &Session,
     authority: &str,
@@ -489,7 +496,7 @@ impl Store {
             &request.command_id,
             &fingerprint,
             &change,
-            (request.included.clone(), exceptions),
+            (request.included.clone(), exceptions, vec![]),
             now,
         )?;
         db_error(tx.commit())?;
@@ -619,7 +626,7 @@ impl Store {
             &request.command_id,
             &fingerprint,
             &change,
-            (affected, vec![]),
+            (affected, vec![], vec![]),
             now,
         )?;
         db_error(tx.commit())?;

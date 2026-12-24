@@ -141,6 +141,14 @@ impl Desk {
         .unwrap();
         assert_eq!(r["status"], "ok", "{r}");
     }
+    fn control(&self, command: &str, control: &str) -> Value {
+        let req = json!({"protocol":{"major":1,"minor":0},"operation":"ControlWork","commandId":command,"authorityGeneration":"1","workId":self.work,"expectedRevision":self.item()["revision"],"control":control});
+        serde_json::to_value(
+            self.workspace
+                .submit(&Session::owner(), &serde_json::to_vec(&req).unwrap()),
+        )
+        .unwrap()
+    }
     fn run(&self, w: &FakeWorker<'_>) -> Result<Step, RefusalCode> {
         run_next(&self.workspace, &Session::owner, w, &self.docs)
     }
@@ -996,4 +1004,386 @@ fn a_missing_saved_candidate_fails_even_if_the_source_changes() {
         .query_row("SELECT state FROM attempts", [], |r| r.get(0))
         .unwrap();
     assert_eq!(state, "failed");
+}
+
+#[test]
+fn a_pause_survives_restart() {
+    let d = Desk::new("Change banana bread to 48,000");
+    let worker = FakeWorker::new();
+    worker.push(|_| {
+        let req = json!({"protocol":{"major":1,"minor":0},"operation":"ControlWork","commandId":"pause","authorityGeneration":"1","workId":d.work,"expectedRevision":d.item()["revision"],"control":"pause"});
+        let reply = serde_json::to_value(d.workspace.submit(&Session::owner(), &serde_json::to_vec(&req).unwrap())).unwrap();
+        assert_eq!(reply["receipt"]["work"][0]["state"], "paused", "{reply}");
+        None
+    });
+    assert_eq!(d.run(&worker), Ok(Step::Late(d.work.clone())));
+    drop(worker);
+    let attempt: (String, i64) = d
+        .db()
+        .query_row("SELECT id,generation FROM attempts", [], |r| {
+            Ok((r.get(0)?, r.get(1)?))
+        })
+        .unwrap();
+    let root = d.temp.path().to_path_buf();
+    drop(d.workspace);
+    let workspace = open_workspace_with_ids(
+        &root.join("workspace"),
+        d.clock.clone(),
+        Ids(AtomicU64::new(1), "reopened_"),
+    )
+    .unwrap();
+    assert_eq!(
+        run_next(&workspace, &Session::owner, &FakeWorker::new(), &d.docs),
+        Ok(Step::Idle)
+    );
+    let view = serde_json::to_value(workspace.query(
+        &Session::owner(),
+        Query::GetOverview {
+            view_ref: "general".into(),
+        },
+    ))
+    .unwrap();
+    assert_eq!(view["view"]["work"][0]["state"], "paused");
+    let req = json!({"protocol":{"major":1,"minor":0},"operation":"ControlWork","commandId":"resume","authorityGeneration":"1","workId":d.work,"expectedRevision":view["view"]["work"][0]["revision"],"control":"resume"});
+    assert_eq!(
+        serde_json::to_value(
+            workspace.submit(&Session::owner(), &serde_json::to_vec(&req).unwrap())
+        )
+        .unwrap()["status"],
+        "ok"
+    );
+    assert_eq!(
+        run_next(&workspace, &Session::owner, &FakeWorker::new(), &d.docs),
+        Ok(Step::Finished(d.work.clone()))
+    );
+    let db = rusqlite::Connection::open(root.join("workspace/state/workspace.db")).unwrap();
+    let after: (String, i64) = db
+        .query_row("SELECT id,generation FROM attempts", [], |r| {
+            Ok((r.get(0)?, r.get(1)?))
+        })
+        .unwrap();
+    assert_eq!(after.0, attempt.0);
+    assert!(after.1 > attempt.1);
+}
+
+#[test]
+fn a_result_before_the_stop_is_kept_and_named() {
+    let d = Desk::new("Change banana bread to 48,000");
+    assert_eq!(
+        d.run(&FakeWorker::new()),
+        Ok(Step::Finished(d.work.clone()))
+    );
+    let reply = d.control("stop", "stop");
+    assert_eq!(reply["receipt"]["work"][0]["state"], "finished");
+    assert_eq!(reply["receipt"]["work"][0]["result"]["version"], "1");
+    assert_eq!(
+        reply["receipt"]["work"][0]["result"]["resultId"],
+        d.result("1").0["resultId"]
+    );
+}
+
+#[test]
+fn a_stop_before_the_end_keeps_the_result_out() {
+    let d = Desk::new("Change banana bread to 42,000");
+    assert_eq!(
+        d.run(&FakeWorker::new()),
+        Ok(Step::Finished(d.work.clone()))
+    );
+    d.revise("Change banana bread to 48,000");
+    let worker = FakeWorker::new();
+    worker.push(|_| {
+        assert_eq!(
+            d.control("stop", "stop")["receipt"]["work"][0]["state"],
+            "stopped"
+        );
+        None
+    });
+    assert_eq!(d.run(&worker), Ok(Step::Late(d.work.clone())));
+    assert_eq!(d.result("1").0["current"], true);
+    assert_eq!(d.item()["state"], "stopped");
+    assert_eq!(d.run(&FakeWorker::new()), Ok(Step::Idle));
+    drop(worker);
+    let root = d.temp.path().to_path_buf();
+    drop(d.workspace);
+    let workspace = open_workspace_with_ids(
+        &root.join("workspace"),
+        d.clock.clone(),
+        Ids(AtomicU64::new(1), "reopen_"),
+    )
+    .unwrap();
+    assert_eq!(
+        run_next(&workspace, &Session::owner, &FakeWorker::new(), &d.docs),
+        Ok(Step::Idle)
+    );
+}
+
+#[test]
+fn a_repeated_control_returns_the_first_receipt() {
+    let d = Desk::new("Change banana bread to 48,000");
+    let first = d.control("first", "pause");
+    assert_eq!(
+        d.control("second", "resume")["receipt"]["work"][0]["state"],
+        "pending"
+    );
+    assert_eq!(d.control("first", "pause"), first);
+    assert_eq!(d.item()["state"], "pending");
+    assert_eq!(d.control("first", "stop")["code"], "conflict");
+    let reply = d.workspace.query(
+        &Session::owner(),
+        Query::GetReceipt {
+            command_id: "first".into(),
+        },
+    );
+    assert_eq!(serde_json::to_value(reply).unwrap(), first);
+    let no_channel = Session {
+        grants: vec![],
+        ..Session::owner()
+    };
+    for control in ["pause", "stop"] {
+        let req = json!({"protocol":{"major":1,"minor":0},"operation":"ControlWork","commandId":"first","authorityGeneration":"1","workId":d.work,"expectedRevision":d.item()["revision"],"control":control});
+        assert_eq!(
+            serde_json::to_value(
+                d.workspace
+                    .submit(&no_channel, &serde_json::to_vec(&req).unwrap())
+            )
+            .unwrap()["code"],
+            "unavailable"
+        );
+    }
+}
+
+#[test]
+fn resume_after_review_tries_again() {
+    let d = Desk::new("Change banana bread to 48,000");
+    let worker = FakeWorker::new();
+    for _ in 0..2 {
+        worker.push(|a| {
+            let WorkerReply::Proposal(mut proposal) = fake_worker::honest(a) else {
+                panic!()
+            };
+            proposal.output.clear();
+            Some(WorkerReply::Proposal(proposal))
+        });
+    }
+    assert!(matches!(d.run(&worker), Ok(Step::Unfinished(_))));
+    assert!(matches!(d.run(&worker), Ok(Step::Unfinished(_))));
+    assert_eq!(d.item()["state"], "needs_review");
+    assert_eq!(
+        d.control("resume", "resume")["receipt"]["work"][0]["state"],
+        "pending"
+    );
+    assert_eq!(
+        d.run(&FakeWorker::new()),
+        Ok(Step::Finished(d.work.clone()))
+    );
+}
+
+#[test]
+fn control_exchange_fixtures_match() {
+    let d = Desk::new("Change banana bread to 48,000");
+    let cases: Vec<Value> = serde_json::from_str(include_str!(
+        "../../../protocol/fixtures/control-exchanges.json"
+    ))
+    .unwrap();
+    let revision = d.item()["revision"].as_str().unwrap().to_owned();
+    for (index, case) in cases.into_iter().enumerate() {
+        if index == 0 {
+            d.db()
+                .execute("UPDATE work SET state='running' WHERE id=?1", [&d.work])
+                .unwrap();
+        }
+        if index == 3 {
+            assert!(matches!(d.run(&FakeWorker::new()), Ok(Step::Finished(_))));
+        }
+        let mut request = case["request"].clone();
+        request["workId"] = json!(d.work);
+        if request["expectedRevision"] == "revision" {
+            request["expectedRevision"] = json!(revision);
+        }
+        let bytes = serde_json::to_vec(&request).unwrap();
+        assert!(sandy_core::protocol::decode_request(&bytes).is_ok());
+        let actual = serde_json::to_value(d.workspace.submit(&Session::owner(), &bytes)).unwrap();
+        let mut expected = case["reply"].clone();
+        if index == 2 {
+            expected["difference"]["revision"] = json!(revision);
+            expected["difference"]["members"] = json!([d.work]);
+        } else {
+            expected["receipt"]["work"][0]["workId"] = json!(d.work);
+            expected["receipt"]["applied"] = json!([d.work]);
+            expected["receipt"]["change"] = actual["receipt"]["change"].clone();
+            if index == 3 {
+                expected["receipt"]["work"][0]["result"]["resultId"] =
+                    d.result("1").0["resultId"].clone();
+            }
+        }
+        assert_eq!(actual, expected, "{}", case["name"]);
+        let decoded: sandy_core::protocol::Reply = serde_json::from_value(actual.clone()).unwrap();
+        assert_eq!(serde_json::to_value(decoded).unwrap(), actual);
+    }
+}
+
+#[path = "common/launch.rs"]
+#[allow(dead_code)]
+mod launch;
+
+#[test]
+fn a_new_direction_does_not_wake_paused_or_stopped_work() {
+    let f = launch::Launch::new(true);
+    let owner = launch::owner();
+    let scope = f.overview(&owner)["view"]["questions"][0]["scopeRef"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    for (work, control) in [("store", "pause"), ("app", "stop")] {
+        let command = json!({"protocol":{"major":1,"minor":0},"operation":"ControlWork","commandId":control,"authorityGeneration":"1","workId":work,"expectedRevision":"1","control":control});
+        assert_eq!(f.send(&owner, &command)["status"], "ok");
+    }
+    assert_eq!(
+        f.send(&owner, &f.answer(&owner, &scope, "answer"))["status"],
+        "ok"
+    );
+    for (work, state, queued) in [("store", "paused", "queued"), ("app", "stopped", "held")] {
+        assert_eq!(f.value(work), launch::date(26));
+        let row: (String,String,String) = f.db().query_row("SELECT w.state,w.revision,p.state FROM work w JOIN pending_work p ON p.work_id=w.id AND p.revision=w.revision WHERE w.id=?1", [work], |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?))).unwrap();
+        assert_eq!((row.0.as_str(), row.2.as_str()), (state, queued));
+        if work == "store" {
+            let cmd = json!({"protocol":{"major":1,"minor":0},"operation":"ControlWork","commandId":"resume","authorityGeneration":"1","workId":work,"expectedRevision":row.1,"control":"resume"});
+            assert_eq!(
+                f.send(&owner, &cmd)["receipt"]["work"][0]["state"],
+                "changed"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_stale_or_hidden_control_changes_nothing() {
+    let f = launch::Launch::new(true);
+    let owner = launch::owner();
+    let mut cmd = json!({"protocol":{"major":1,"minor":0},"operation":"ControlWork","commandId":"pause","authorityGeneration":"1","workId":"store","expectedRevision":"wrong","control":"pause"});
+    let before = (
+        f.count("work"),
+        f.count("changes"),
+        f.count("receipts"),
+        f.count("pending_work"),
+    );
+    let stale = f.send(&owner, &cmd);
+    assert_eq!(stale["code"], "conflict");
+    assert_eq!(
+        stale["difference"],
+        json!({"revision":"1","members":["store"]})
+    );
+    let hidden = launch::granted(&["general"]);
+    let a = f.send(&hidden, &cmd);
+    cmd["workId"] = json!("unknown");
+    let b = f.send(&hidden, &cmd);
+    assert_eq!(a, b);
+    assert_eq!(a["code"], "unavailable");
+    cmd["authorityGeneration"] = json!("old");
+    assert_eq!(f.send(&owner, &cmd)["code"], "expired");
+    assert_eq!(
+        before,
+        (
+            f.count("work"),
+            f.count("changes"),
+            f.count("receipts"),
+            f.count("pending_work")
+        )
+    );
+}
+
+#[test]
+fn stop_and_completion_never_both_win() {
+    for seed in 0..40 {
+        let d = Desk::new("Change banana bread to 48,000");
+        let gate = std::sync::Barrier::new(2);
+        let (reply, step) = std::thread::scope(|scope| {
+            let worker = scope.spawn(|| {
+                let fake = FakeWorker::new();
+                fake.push(|_| {
+                    gate.wait();
+                    for _ in 0..(seed % 8) {
+                        std::thread::yield_now();
+                    }
+                    None
+                });
+                d.run(&fake)
+            });
+            let control = scope.spawn(|| {
+                gate.wait();
+                for _ in 0..((seed * 5) % 8) {
+                    std::thread::yield_now();
+                }
+                d.control("race", "stop")
+            });
+            (control.join().unwrap(), worker.join().unwrap())
+        });
+        let state = reply["receipt"]["work"][0]["state"].as_str().unwrap();
+        match state {
+            "finished" => {
+                assert!(matches!(step, Ok(Step::Finished(_))), "seed {seed}");
+                assert_eq!(d.counts().1, 1, "seed {seed}");
+                assert_eq!(
+                    reply["receipt"]["work"][0]["result"]["version"], "1",
+                    "seed {seed}"
+                );
+            }
+            "stopped" => {
+                assert!(matches!(step, Ok(Step::Late(_))), "seed {seed}");
+                assert_eq!(d.counts().1, 0, "seed {seed}");
+            }
+            _ => panic!("seed {seed}: {reply}"),
+        }
+    }
+}
+
+#[test]
+fn resume_returns_to_what_was_missing() {
+    let waiting = Desk::new("Change croissant to 20,000");
+    assert!(matches!(
+        waiting.run(&FakeWorker::new()),
+        Ok(Step::Asked(_))
+    ));
+    assert_eq!(
+        waiting.control("pause", "pause")["receipt"]["work"][0]["state"],
+        "paused"
+    );
+    assert_eq!(
+        waiting.control("resume", "resume")["receipt"]["work"][0]["state"],
+        "waiting"
+    );
+    let missing = Desk::new("Change banana bread to 48,000");
+    let db = missing.db();
+    let revision = missing.item()["revision"].as_str().unwrap().to_owned();
+    db.execute("INSERT INTO queued_messages(id,message_id,work_id,target_revision,revision,state,position,claimed_work_id) VALUES('q',?1,?2,?3,'qrev','claimed',0,?2)", rusqlite::params![missing.message,missing.work,revision]).unwrap();
+    db.execute(
+        "INSERT INTO queue_snapshots VALUES('q','qrev',?1)",
+        [
+            json!([{"kind":"attachment","itemId":"missing","name":"a","version":"1","digest":"d"}])
+                .to_string(),
+        ],
+    )
+    .unwrap();
+    db.execute(
+        "UPDATE work SET state='pending_inputs' WHERE id=?1",
+        [&missing.work],
+    )
+    .unwrap();
+    assert_eq!(
+        missing.control("pause", "pause")["receipt"]["work"][0]["state"],
+        "paused"
+    );
+    assert_eq!(
+        missing.control("resume", "resume")["receipt"]["work"][0]["state"],
+        "pending_inputs"
+    );
+    let plain = Desk::new("Change banana bread to 48,000");
+    assert_eq!(
+        plain.control("pause", "pause")["receipt"]["work"][0]["state"],
+        "paused"
+    );
+    assert_eq!(
+        plain.control("resume", "resume")["receipt"]["work"][0]["state"],
+        "pending"
+    );
 }

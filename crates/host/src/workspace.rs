@@ -274,6 +274,29 @@ impl Workspace {
                     ),
                 Err(code) => Reply::refused(code),
             },
+            Ok(Request::ControlWork(request)) => match self.store.control_work(
+                session,
+                &request,
+                self.ids.id("chg_"),
+                self.clock.now(),
+            ) {
+                Ok(receipt) => Reply::Accepted {
+                    protocol: PROTOCOL,
+                    receipt,
+                },
+                Err(RefusalCode::Conflict) => self
+                    .store
+                    .decision_difference(session, &request.work_id, false)
+                    .map_or_else(
+                        || Reply::refused(RefusalCode::Conflict),
+                        |difference| Reply::Conflict {
+                            protocol: PROTOCOL,
+                            code: RefusalCode::Conflict,
+                            difference,
+                        },
+                    ),
+                Err(code) => Reply::refused(code),
+            },
             Err(code) => Reply::refused(code),
         }
     }

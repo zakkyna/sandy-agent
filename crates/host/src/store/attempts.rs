@@ -672,3 +672,110 @@ impl Store {
         guard(&tx, &session, id, generation, now).is_ok()
     }
 }
+
+impl Store {
+    pub(crate) fn control_work(
+        &self,
+        session: &Session,
+        request: &sandy_core::protocol_control::ControlWork,
+        change: std::io::Result<String>,
+        now: UnixMillis,
+    ) -> Result<Receipt, RefusalCode> {
+        use sandy_core::use_cases::control_work::{Outcome, control_work};
+        let fingerprint = Sha256Fingerprint.fingerprint(
+            &serde_json::to_value(request).map_err(|_| RefusalCode::InvalidRequest)?,
+        )?;
+        let mut db = self
+            .db
+            .lock()
+            .map_err(|_| RefusalCode::StorageUnavailable)?;
+        let tx = err(db.transaction_with_behavior(TransactionBehavior::Immediate))?;
+        decisions::authorize_tx(&tx, session, &request.authority_generation, self)?;
+        if let Some(receipt) = decisions::replay(&tx, session, &request.command_id, &fingerprint)? {
+            return Ok(receipt);
+        }
+        if !decisions::grants_cover(&tx, session, std::slice::from_ref(&request.work_id))? {
+            return Err(RefusalCode::Unavailable);
+        }
+        let (channel, revision, state): (String, String, String) = err(tx.query_row(
+            "SELECT channel_id,revision,state FROM work WHERE id=?1",
+            [&request.work_id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        ))?;
+        if revision != request.expected_revision {
+            return Err(RefusalCode::Conflict);
+        }
+        let state = WorkState::parse(&state).ok_or(RefusalCode::StorageUnavailable)?;
+        let next = match control_work(state, request.control) {
+            Outcome::Unchanged => state,
+            Outcome::Paused => {
+                err(tx.execute(
+                    "UPDATE attempts SET state='released' WHERE work_id=?1 AND state='leased'",
+                    [&request.work_id],
+                ))?;
+                WorkState::Paused
+            }
+            Outcome::Stopped => {
+                err(tx.execute("UPDATE attempts SET state='stopped' WHERE work_id=?1 AND state IN ('leased','released')", [&request.work_id]))?;
+                err(tx.execute(
+                    "UPDATE pending_work SET state='held' WHERE work_id=?1",
+                    [&request.work_id],
+                ))?;
+                WorkState::Stopped
+            }
+            Outcome::Resumed => {
+                err(tx.execute(
+                    "UPDATE work_jobs SET failures=0,lane='interactive' WHERE work_id=?1",
+                    [&request.work_id],
+                ))?;
+                let waiting: bool = err(tx.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM clarifications WHERE work_id=?1 AND answered=0)",
+                    [&request.work_id],
+                    |r| r.get(0),
+                ))?;
+                let claimed: Option<(String,String)> = err(tx.query_row("SELECT q.message_id,s.parts FROM queued_messages q JOIN queue_snapshots s ON s.queue_id=q.id AND s.revision=q.revision WHERE q.claimed_work_id=?1 AND q.state='claimed'", [&request.work_id], |r| Ok((r.get(0)?,r.get(1)?))).optional())?;
+                let missing = match claimed {
+                    Some((message, parts)) => queue::missing(&tx, &message, &parts)?,
+                    None => false,
+                };
+                let changed: bool = err(tx.query_row("SELECT EXISTS(SELECT 1 FROM pending_work WHERE work_id=?1 AND revision=?2 AND state='queued')", params![request.work_id,revision], |r| r.get(0)))?;
+                if waiting {
+                    WorkState::Waiting
+                } else if missing {
+                    WorkState::PendingInputs
+                } else if changed {
+                    WorkState::Changed
+                } else {
+                    WorkState::Pending
+                }
+            }
+        };
+        if next != state {
+            err(tx.execute("UPDATE work SET state=?2,reason=CASE WHEN ?2 IN ('stopped','pending','pending_inputs','waiting','changed') THEN NULL ELSE reason END WHERE id=?1", params![request.work_id,next.as_str()]))?;
+        }
+        let current: Option<(String, String)> = err(tx
+            .query_row(
+                "SELECT result_id,result_version FROM current_results WHERE work_id=?1",
+                [&request.work_id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional())?;
+        let mut item = serde_json::json!({"workId":request.work_id,"state":next.as_str()});
+        if let Some((id, version)) = current {
+            item["result"] = serde_json::json!({"resultId":id,"version":version});
+        }
+        let change = change.map_err(|_| RefusalCode::StorageUnavailable)?;
+        changes(&tx, &channel, &change)?;
+        let receipt = decisions::finish(
+            &tx,
+            session,
+            &request.command_id,
+            &fingerprint,
+            &change,
+            (vec![request.work_id.clone()], vec![], vec![item]),
+            now,
+        )?;
+        err(tx.commit())?;
+        Ok(receipt)
+    }
+}
