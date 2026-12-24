@@ -159,11 +159,17 @@ Keep one editor in the app. Save a versioned `ComposerDraft` independent of the 
 ### T05b Handle stale work and controls
 
 - [ ] Write `keeps the cover and rejects the old schedule`. Remove provider sessions, advance the clock three months, change a source, hide two dependencies and return a delayed result. Use [B13, B14 and B15](../../../research_notes/m0/materials.md#file-set). Count false holds and duplicate work.
+  Partial 2026-12-24: the named test is not written. Nothing yet follows dependencies on dates or decisions, and B13 to B15, false holds and duplicate work are not measured. Delayed results are refused in `a_late_old_price_never_becomes_current` and `an_expired_worker_cannot_finish`.
 - [ ] Classify recorded dependencies by purpose. Reuse the unaffected cover, replace the invalid schedule and recheck the shared-launch wording. Hold uncertain references for a focused check. An outside edit preserves the external version and the staged candidate. Recheck after permission changes.
-- [ ] Persist one active lease generation per attempt and a checkpoint. Reject expired or superseded attempts at commit. Release capacity when waiting. Prioritize interactive work while giving a queued older request a turn. Restart only validated, interrupted local work.
-- [ ] Implement `ControlWork(workId, expectedRevision, operation)` for pause, resume and stop. Pause survives restart. Stop prevents subsequent steps. Exercise both orders of a completion race. If a result committed first, retain it and say what finished. An earlier stop prevents a later proposal from becoming current.
+  Partial 2026-12-24: only the outside edit is proven. `an_outside_edit_keeps_the_file_and_the_candidate` keeps the edited file and the staged candidate. Access is rechecked at commit (`access_lost_during_the_run_publishes_nothing`). Classification by purpose, reuse of an unaffected result and the recheck after a permission change are not built.
+- [x] Persist one active lease generation per attempt and a checkpoint. Reject expired or superseded attempts at commit. Release capacity when waiting. Prioritize interactive work while giving a queued older request a turn. Restart only validated, interrupted local work.
+  Evidence 2026-12-24: `003-attempts.sql` allows one open attempt per work. In `revision.rs`, `an_expired_worker_cannot_finish`, `two_expiries_ask_for_a_look`, `waiting_work_frees_its_place`, `background_work_leaves_room_for_the_person`, `older_work_gets_its_turn`, `a_finished_file_is_not_made_twice` and `a_changed_file_after_a_restart_starts_over` pass. The worker is scripted and the loop is not wired into the running host.
+- [x] Implement `ControlWork(workId, expectedRevision, operation)` for pause, resume and stop. Pause survives restart. Stop prevents subsequent steps. Exercise both orders of a completion race. If a result committed first, retain it and say what finished. An earlier stop prevents a later proposal from becoming current.
+  Evidence 2026-12-24: `a_pause_survives_restart` first failed with `unsupported_operation`. `a_stop_before_the_end_keeps_the_result_out`, `a_result_before_the_stop_is_kept_and_named`, `stop_and_completion_never_both_win` (40 seeds), `control_exchange_fixtures_match`, core `controls_move_only_the_states_they_should` and the Dart test `control fixtures decode and build` pass. No app screen draws the controls before T06.
 
 **Verify** with `cargo test --locked -p sandy-host --test revision`. Expect U01, U02 and the pre-restore part of U18. Re-run the T03 crash cases with real T05 evidence in place of the injected verdict.
+
+Partial 2026-12-24: `revision.rs` has 32 passing tests. `a_killed_host_finishes_the_same_menu_once` repeats the T03 crash points with real checks. U01, U02 and the pre-restore part of U18 stay open until dependencies are built. Details are in [the M1 report](../../../reports/m1-local-draft.md).
 
 ## T06 Present the result and the next decision
 
