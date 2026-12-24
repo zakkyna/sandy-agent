@@ -16,7 +16,7 @@
   "enterAddsLine": "Enter untuk baris baru",
   "enterAddsLineHint": "Kirim dengan {shortcut}",
   "send": "Kirim",
-  "savedNotSent": "Belum terkirim. Menunggu komputer Anda tersambung",
+  "savedNotSent": "Belum terkirim. Komputer Anda belum tersambung",
   "notSaved": "Belum tersimpan",
   "updateNeeded": "Perbarui Sandy untuk mengirim ini. Permintaan Anda tetap tersimpan di perangkat ini.",
   "refused": "Komputer Anda tidak menerima ini. Permintaan Anda tetap tersimpan di perangkat ini.",

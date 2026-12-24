@@ -23,7 +23,7 @@
     }
   },
   "send": "Send",
-  "savedNotSent": "Not sent yet. Waiting for your computer to connect",
+  "savedNotSent": "Not sent yet. Your computer is not connected",
   "notSaved": "Not saved yet",
   "updateNeeded": "Update Sandy to send this. Your request is kept on this device.",
   "refused": "Your computer did not accept this. Your request is kept on this device.",
