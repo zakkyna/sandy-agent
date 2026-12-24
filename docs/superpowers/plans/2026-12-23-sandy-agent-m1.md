@@ -169,7 +169,7 @@ Keep one editor in the app. Save a versioned `ComposerDraft` independent of the 
 
 **Verify** with `cargo test --locked -p sandy-host --test revision`. Expect U01, U02 and the pre-restore part of U18. Re-run the T03 crash cases with real T05 evidence in place of the injected verdict.
 
-Partial 2026-12-24: `revision.rs` has 32 passing tests. `a_killed_host_finishes_the_same_menu_once` repeats the T03 crash points with real checks. U01, U02 and the pre-restore part of U18 stay open until dependencies are built. Details are in [the M1 report](../../../reports/m1-local-draft.md).
+Partial 2026-12-24: `revision.rs` has 54 passing tests. `a_killed_host_finishes_the_same_menu_once` repeats the T03 crash points with real checks. U01, U02 and the pre-restore part of U18 stay open until dependencies are built. Details are in [the M1 report](../../../reports/m1-local-draft.md).
 
 ## T06 Present the result and the next decision
 
