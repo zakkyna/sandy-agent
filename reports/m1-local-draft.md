@@ -31,7 +31,7 @@ This report is not complete. It holds the T05b part only. The M1 exit walkthroug
 | headless | 8 |
 | menu | 19 |
 | restart | 39 |
-| revision | 77 |
+| revision | 80 |
 | shared_decision | 23 |
 | Flutter | 57 |
 

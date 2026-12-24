@@ -3499,3 +3499,132 @@ fn a_revision_holds_its_dependent_at_once() {
         "changed"
     );
 }
+
+/// A menu in Book that depends on the directions of work in other channels.
+fn book_menu(f: &launch::Launch, channel: &str, inputs: &[&str]) -> (Folder, String) {
+    use sandy_core::work::impact::{InputKind, Purpose};
+    let docs = Folder(f.temp.path().join("documents"));
+    std::fs::create_dir(&docs.0).unwrap();
+    write_bakery_copy(&docs, "menu.csv");
+    let work = add_work_job(
+        &f.workspace,
+        &launch::owner(),
+        channel,
+        "menu",
+        "Make the menu",
+        &MenuJob {
+            source_id: "menu.csv".into(),
+            title: "Menu".into(),
+            language: "en".into(),
+            lane: Lane::Interactive,
+            uses: inputs
+                .iter()
+                .map(|reference| sandy_host::workspace::Use {
+                    kind: InputKind::Direction,
+                    reference: (*reference).into(),
+                    purpose: Purpose::Basis,
+                })
+                .collect(),
+        },
+    );
+    (docs, work)
+}
+
+#[test]
+fn a_device_without_the_channel_frees_nothing() {
+    for finished_before in [true, false] {
+        let f = launch::Launch::new(true);
+        let (docs, work) = book_menu(&f, "book", &["home"]);
+        let worker = FakeWorker::new();
+        let look = |channels: &[&str]| {
+            run_until_idle(&f.workspace, &|| launch::granted(channels), &worker, &docs)
+        };
+        if finished_before {
+            look(&["general", "book", "home"]);
+        }
+        look(&["general", "book"]);
+        let runs = worker.runs.get();
+        let held = || {
+            let item = work_item(&f.workspace, &launch::owner(), &work);
+            (item["state"].clone(), item["reason"].clone())
+        };
+        let before = (json!("needs_review"), json!("input_hidden"));
+        assert_eq!(held(), before, "finished before: {finished_before}");
+
+        assert_eq!(look(&["general", "home"]), vec![]);
+        assert_eq!(held(), before, "finished before: {finished_before}");
+        assert_eq!(worker.runs.get(), runs);
+    }
+}
+
+#[test]
+fn first_time_work_stays_held_until_every_input_is_back() {
+    let f = launch::Launch::new(true);
+    let (docs, work) = book_menu(&f, "general", &["home", "store"]);
+    let worker = FakeWorker::new();
+    let look = |channels: &[&str]| {
+        run_until_idle(&f.workspace, &|| launch::granted(channels), &worker, &docs)
+    };
+    let all = ["general", "home", "store"];
+    let seen = || {
+        let item = work_item(&f.workspace, &launch::owner(), &work);
+        (
+            item["state"].clone(),
+            item["reason"].clone(),
+            f.overview(&launch::owner())["view"]["revision"].clone(),
+        )
+    };
+    look(&["general"]);
+    let held = seen();
+    assert_eq!(
+        (&held.0, &held.1),
+        (&json!("needs_review"), &json!("input_hidden"))
+    );
+
+    // One direction is still hidden. Nothing moves, not even for a moment.
+    assert_eq!(look(&["general", "home"]), vec![]);
+    assert_eq!(seen(), held);
+
+    // Both directions show, but the file cannot be read.
+    let file = docs.0.join("menu.csv");
+    std::fs::rename(&file, docs.0.join("away")).unwrap();
+    assert_eq!(look(&all), vec![]);
+    assert_eq!(seen(), held);
+    assert_eq!(worker.runs.get(), 0);
+
+    std::fs::rename(docs.0.join("away"), &file).unwrap();
+    assert_eq!(look(&all), vec![Step::Finished(work.clone())]);
+}
+
+#[test]
+fn a_waiting_redo_is_held_when_an_input_is_hidden() {
+    let d = Desk::new("Change banana bread to 48,000");
+    add_other_work(&d, "private", "basis");
+    let all = || launch::granted(&["general", "private"]);
+    let redo = FakeWorker::new();
+    let first = run_next(&d.workspace, &all, &redo, &d.docs);
+    assert_eq!(first, Ok(Step::Finished(d.work.clone())));
+    change_other_work(&d);
+    d.add_job("second", "interactive");
+    d.add_job("third", "interactive");
+
+    // Two other menus take both places, so the redo has to wait.
+    let third = FakeWorker::new();
+    third.push(|_| {
+        assert_eq!(d.run(&redo), Ok(Step::Idle));
+        let item = work_item(&d.workspace, &all(), &d.work);
+        assert_eq!(item["state"], "needs_review");
+        assert_eq!(item["reason"], "input_hidden");
+        None
+    });
+    let second = FakeWorker::new();
+    second.push(|_| {
+        let step = run_next(&d.workspace, &all, &third, &d.docs);
+        assert_eq!(step, Ok(Step::Finished("third".into())));
+        None
+    });
+    let step = run_next(&d.workspace, &all, &second, &d.docs);
+    assert_eq!(step, Ok(Step::Finished("second".into())));
+    assert_eq!(d.run(&redo), Ok(Step::Idle));
+    assert_eq!(redo.runs.get(), 1);
+}
