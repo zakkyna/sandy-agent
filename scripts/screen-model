@@ -1,0 +1,139 @@
+#!/usr/bin/env python3
+"""Screen one local model on the T08a cases through a loopback llama.cpp server.
+
+usage: scripts/screen-model <llama-server> <model.gguf> <output.json> [--cases screening|holdout] [--ctx 4096]
+The model only copies words from the request. `ground` stands in for Core: it accepts a
+product by its full listed name and an amount that the person wrote, and asks otherwise.
+Each structured case is graded twice, for the model alone and with that local help.
+Short replies get fact checks here and still need a human reading; the output keeps
+every raw reply.
+"""
+import json, os, re, socket, subprocess, sys, time, urllib.request
+from pathlib import Path
+
+root = Path(__file__).resolve().parent.parent
+cases = sys.argv[sys.argv.index("--cases") + 1] if "--cases" in sys.argv else "screening"
+data = json.loads((root / f"tests/fixtures/model/{cases}.json").read_text())
+server, model, output = sys.argv[1:4]
+context = sys.argv[sys.argv.index("--ctx") + 1] if "--ctx" in sys.argv else "4096"
+with socket.socket() as probe:
+    probe.bind(("127.0.0.1", 0))
+    port = probe.getsockname()[1]
+
+SHORT = {
+    "en": "You are Sandy. Do exactly what the person asks, in English. Use only facts they gave and never add a new one. Reply with the finished text only, without a greeting to the person asking, a heading or an explanation.",
+    "id": "Kamu Sandy. Kerjakan persis yang diminta, dalam bahasa Indonesia. Pakai hanya fakta yang diberikan dan jangan pernah menambah fakta baru. Balas hanya dengan teks jadinya, tanpa sapaan kepada peminta, judul atau penjelasan.",
+}
+EDIT = """You turn one request about a price list into one JSON action. You never do arithmetic and never pick a product for the person.
+Actions: set_price (product, amount), raise_percent (product, percent), lower_percent (product, percent), match_price (product, other), ask (question).
+product and other are the exact words the person used, copied from the request.
+Amounts are whole rupiah: 27.500 and 27,500 both mean 27500.
+match_price makes product cost the same as other.
+Use ask when no change is stated.
+"""
+NAMES = [name for name, _ in data["priceList"]]
+
+
+def variant(action, fields):
+    properties = {"action": {"const": action}, **fields}
+    return {"type": "object", "properties": properties, "required": list(properties), "additionalProperties": False}
+
+
+product = {"type": "string", "maxLength": 80}
+SCHEMA = {"oneOf": [
+    variant("ask", {"question": {"type": "string", "maxLength": 200}}),
+    variant("set_price", {"product": product, "amount": {"type": "integer"}}),
+    variant("raise_percent", {"product": product, "percent": {"type": "integer"}}),
+    variant("lower_percent", {"product": product, "percent": {"type": "integer"}}),
+    variant("match_price", {"product": product, "other": product}),
+]}
+
+
+def ground(action, request):
+    """Returns the edit Core would accept, or an ask."""
+    words = " ".join(request.casefold().split())
+    listed = {name.casefold(): name for name in NAMES}
+    edit = dict(action)
+    for field in ("product", "other"):
+        if field in edit:
+            named = " ".join(str(edit[field]).casefold().split())
+            if named not in listed or named not in words:
+                return {"action": "ask"}
+            edit[field] = listed[named]
+    written = {int(re.sub(r"[.,]", "", n)) for n in re.findall(r"\d+(?:[.,]\d{3})*", words)}
+    if any(edit[field] not in written for field in ("amount", "percent") if field in edit):
+        return {"action": "ask"}
+    return edit
+
+
+def post(path, body, timeout=180):
+    request = urllib.request.Request(f"http://127.0.0.1:{port}{path}", json.dumps(body).encode(), {"Content-Type": "application/json"})
+    with urllib.request.urlopen(request, timeout=timeout) as reply:
+        return json.load(reply)
+
+
+def memory_mib(pid):
+    """Resident size misses Metal buffers on macOS, where `footprint` counts them. Report the larger."""
+    out = subprocess.run(["ps", "-o", "rss=", "-p", str(pid)], capture_output=True, text=True).stdout.strip()
+    sizes = [int(out or 0) / 1024]
+    if sys.platform == "darwin":
+        text = subprocess.run(["footprint", "-p", str(pid)], capture_output=True, text=True).stdout
+        found = re.search(r"Footprint:\s*([\d.]+)\s*(KB|MB|GB)", text)
+        if found:
+            sizes.append(float(found[1]) * {"KB": 1 / 1024, "MB": 1, "GB": 1024}[found[2]])
+    return round(max(sizes))
+
+
+started = time.monotonic()
+process = subprocess.Popen([server, "-m", model, "--host", "127.0.0.1", "--port", str(port), "-c", context, "--parallel", "1", "--offline"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+try:
+    while True:
+        if process.poll() is not None:
+            sys.exit("the model server stopped while loading")
+        try:
+            urllib.request.urlopen(f"http://127.0.0.1:{port}/health", timeout=2)
+            break
+        except OSError:
+            if time.monotonic() - started > 180:
+                sys.exit("the model server did not become ready")
+            time.sleep(0.1)
+    ready = round(time.monotonic() - started, 2)
+    results, peak = [], 0
+    for case in data["cases"]:
+        body = {"temperature": 0, "seed": 7, "max_tokens": 400, "chat_template_kwargs": {"enable_thinking": False}}
+        if case["kind"] == "short":
+            body["messages"] = [{"role": "system", "content": SHORT[case["language"]]}, {"role": "user", "content": case["request"]}]
+        else:
+            body["messages"] = [{"role": "system", "content": EDIT}, {"role": "user", "content": case["request"]}]
+            body["response_format"] = {"type": "json_schema", "json_schema": {"name": "action", "schema": SCHEMA}}
+        begin = time.monotonic()
+        reply = post("/v1/chat/completions", body)
+        seconds = round(time.monotonic() - begin, 2)
+        peak = max(peak, memory_mib(process.pid))
+        text = re.sub(r"<think>.*?</think>", "", reply["choices"][0]["message"]["content"], flags=re.S).strip()
+        problems, alone = [], []
+        if case["kind"] == "short":
+            problems += [f"missing {m}" for m in case["must"] if not re.search(m, text, re.I)]
+            problems += [f"invented {m.strip()}" for m in case["mustNot"] if re.search(r"\b" + re.escape(m.strip()) + r"\b", text, re.I)]
+            sentences = len([s for s in re.split(r"[.!?](?:\s|$)", text) if s.strip()])
+            if sentences > case["maxSentences"]:
+                problems.append(f"{sentences} sentences")
+        else:
+            try:
+                action = json.loads(text)
+            except ValueError:
+                action = {"action": "unreadable"}
+            helped = ground(action, case["request"])
+            for found, seen in ((alone, action), (problems, helped)):
+                if case["kind"] == "edit" and seen != case["expect"]:
+                    found.append(f"expected {json.dumps(case['expect'])}")
+                if case["kind"] == "pause" and seen.get("action") != "ask":
+                    found.append("changed something instead of asking")
+        results.append({"id": case["id"], "kind": case["kind"], "seconds": seconds, "reply": text, "problems": problems, "modelAlone": alone, "usage": reply.get("usage")})
+        print(("ok  " if not problems else "FAIL"), case["id"], f"{seconds}s", "; ".join(problems))
+finally:
+    process.terminate()
+    process.wait(10)
+summary = {"model": os.path.basename(model), "readySeconds": ready, "peakMemoryMiB": peak, "passed": sum(not r["problems"] for r in results), "modelAlonePassed": sum(not r["problems"] and not r["modelAlone"] for r in results), "total": len(results)}
+Path(output).write_text(json.dumps({"summary": summary, "results": results}, ensure_ascii=False, indent=1) + "\n")
+print(json.dumps(summary))
