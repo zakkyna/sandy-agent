@@ -164,9 +164,21 @@ fn conflicting_copies_of_one_version_are_refused() {
     installed.digest = "installed".into();
     let other = catalog::component("renderer", "render", "scenes", "video", false);
     let req = catalog::requirement("render", "scenes", "video");
-    let cross = plan_capabilities(&[req], &host, &[installed], &[other], None);
+    // A listing on the internet cannot switch off a tool that already works.
+    let cross = plan_capabilities(
+        std::slice::from_ref(&req),
+        &host,
+        std::slice::from_ref(&installed),
+        std::slice::from_ref(&other),
+        None,
+    );
+    assert_eq!(step_id(&cross.outcomes[0]), "renderer");
+    assert!(cross.catalog_consulted.is_empty());
+    // Once the installed copy stops fitting, the conflicting one is still refused.
+    installed.min_os_version = Version(vec![99]);
+    let refused = plan_capabilities(&[req], &host, &[installed], &[other], None);
     assert!(
-        gap(&cross.outcomes[0])
+        gap(&refused.outcomes[0])
             .blockers
             .contains(&Blocker::ConflictingDigest)
     );

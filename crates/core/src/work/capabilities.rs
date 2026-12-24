@@ -237,6 +237,7 @@ pub fn plan_capabilities(
     catalog: &[Component],
     explicit_choice: Option<&ExplicitChoice>,
 ) -> Plan {
+    let known: Vec<_> = inventory.iter().collect();
     let all: Vec<_> = inventory.iter().chain(catalog).collect();
     let mut plan = Plan {
         outcomes: Vec::new(),
@@ -274,7 +275,9 @@ pub fn plan_capabilities(
                 {
                     continue;
                 }
-                let reasons = blockers(requirement, host, component, &all);
+                // The catalog is untrusted, so it never counts against an installed tool.
+                let peers = if installed { &known } else { &all };
+                let reasons = blockers(requirement, host, component, peers);
                 if reasons.is_empty() {
                     eligible.push(component);
                 } else if !reasons.contains(&Blocker::WrongOperation) {
