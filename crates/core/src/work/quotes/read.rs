@@ -248,7 +248,7 @@ fn words_before_include(before: &str, item: &str) -> Vec<String> {
 fn has(s: &str, terms: &[&str]) -> bool {
     let w = words(s);
     terms.iter().any(|t| {
-        if t.contains(' ') {
+        if t.contains([' ', '-']) {
             !phrase_ranges(s, t).is_empty()
         } else {
             w.contains(t)
@@ -1274,5 +1274,116 @@ pub fn read_offer(quote: &QuoteText, item: &str, side: Side) -> Offer {
         pack_price: price,
         delivery,
         open,
+    }
+}
+
+const FORBIDDEN_NEED: &[&str] = &[
+    "no more than",
+    "at most",
+    "max",
+    "maximum",
+    "maksimal",
+    "paling banyak",
+    "up to",
+    "less than",
+    "kurang dari",
+    "under",
+    "more than",
+    "lebih dari",
+    "about",
+    "around",
+    "sekitar",
+    "kira-kira",
+];
+
+pub fn read_need(request: &str) -> Result<Need, OpenFact> {
+    let cs = clauses(request);
+    let mut all = Vec::new();
+    let mut candidates = Vec::new();
+    for clause in &cs {
+        for n in numbers(&clause.text, "") {
+            let after = &clause.text[n.end..];
+            let next = words(after);
+            let item = next.iter().take(3).find(|w| {
+                let lower = w.to_lowercase();
+                ITEMS.iter().any(|g| g.contains(&lower.as_str()))
+            });
+            if !n.mark
+                && let Some(matched) = item
+            {
+                candidates.push((clause.clone(), n.clone(), (*matched).to_string()));
+            }
+            all.push((
+                clause.clone(),
+                n,
+                next.first().copied().unwrap_or("").to_string(),
+            ));
+        }
+    }
+    if candidates.is_empty() && all.len() == 1 && !all[0].1.mark {
+        candidates.push(all.remove(0));
+    }
+    let mut places: Vec<Place> = Vec::new();
+    for (c, _, _) in &candidates {
+        let place = c.place();
+        if !places.contains(&place) {
+            places.push(place);
+        }
+    }
+    let unclear = OpenFact {
+        kind: OpenKind::QuantityUnclear,
+        side: None,
+        places,
+    };
+    if candidates.len() != 1 {
+        return Err(unclear);
+    }
+    let (clause, n, item) = &candidates[0];
+    let lower = clause.text.to_lowercase();
+    let Some(quantity) = n.value.filter(|&v| v >= 1) else {
+        return Err(unclear);
+    };
+    if n.marked || item.is_empty() || has(&lower, FORBIDDEN_NEED) {
+        return Err(unclear);
+    }
+    Ok(Need {
+        quantity,
+        item: item.clone(),
+        place: clause.place(),
+        range: clause.start + n.start..clause.start + n.end,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn read_need_handles_bounds_multipliers_and_fallback() {
+        let ok = read_need("We need at least 110 boxes.").unwrap();
+        assert_eq!(ok.quantity, 110);
+        assert_eq!(ok.item, "boxes");
+
+        let min_id = read_need("Kami butuh minimal 95 kotak.").unwrap();
+        assert_eq!(min_id.quantity, 95);
+        assert_eq!(min_id.item, "kotak");
+
+        let fallback = read_need("We need 50 peaches.").unwrap();
+        assert_eq!(fallback.quantity, 50);
+        assert_eq!(fallback.item, "peaches");
+
+        for unclear in [
+            "We need kira-kira 110 boxes.",
+            "We need around 110 boxes.",
+            "We need 110k boxes.",
+            "We need 0 boxes.",
+            "We need boxes.",
+        ] {
+            assert_eq!(
+                read_need(unclear).unwrap_err().kind,
+                OpenKind::QuantityUnclear,
+                "{unclear}"
+            );
+        }
     }
 }

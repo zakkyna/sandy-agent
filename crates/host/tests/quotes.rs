@@ -737,3 +737,828 @@ fn a_large_file_is_read_in_reasonable_time() {
     offer(&text);
     assert!(start.elapsed().as_secs() < 10, "{:?}", start.elapsed());
 }
+
+use sandy_core::work::menu::{Rupiah, VerificationStatus};
+use sandy_core::work::quotes::{
+    ComparisonProposal, FactKind, Figures, Outcome, ProposedFact, QUOTES_PURPOSE, QuoteJob,
+    QuoteProposal, QuoteText, compare,
+};
+
+fn key_cases() -> Vec<Value> {
+    let key: Value =
+        serde_json::from_str(include_str!("../../../tests/fixtures/quotes/key.json")).unwrap();
+    key.as_array().unwrap().clone()
+}
+
+fn parse_fact_kind(code: &str) -> FactKind {
+    match code {
+        "pack_size" => FactKind::PackSize,
+        "pack_price" => FactKind::PackPrice,
+        "unit_price" => FactKind::UnitPrice,
+        "delivery" => FactKind::Delivery,
+        other => panic!("unknown fact kind: {other}"),
+    }
+}
+
+fn key_quotes(case: &Value) -> [QuoteText; 2] {
+    let load = |field: &str| {
+        let file = case[field].as_str().unwrap();
+        let text = std::fs::read_to_string(format!("../../tests/fixtures/quotes/{file}")).unwrap();
+        read_quote(text.as_bytes(), file, "1").unwrap()
+    };
+    [load("first"), load("second")]
+}
+
+fn worker(case: &Value, quotes: &[QuoteText; 2]) -> ComparisonProposal {
+    let build = |index: usize| {
+        let facts = case["facts"][index]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|f| ProposedFact {
+                kind: parse_fact_kind(f["kind"].as_str().unwrap()),
+                value: f["value"].as_u64().unwrap(),
+                words: f["words"].as_str().unwrap().into(),
+            })
+            .collect();
+        QuoteProposal {
+            source: quotes[index].source.clone(),
+            facts,
+        }
+    };
+    ComparisonProposal {
+        quantity: case["quantity"].as_u64().unwrap(),
+        quantity_words: case["quantity_words"].as_str().unwrap().into(),
+        quotes: [build(0), build(1)],
+    }
+}
+
+#[test]
+fn compares_whole_packs_including_delivery() {
+    let cases = key_cases();
+    let case = &cases[0];
+    let name = case["name"].as_str().unwrap();
+    let quotes = key_quotes(case);
+    let proposal = worker(case, &quotes);
+    let job = QuoteJob {
+        request: case["request"].as_str().unwrap(),
+        pinned: [&quotes[0].source, &quotes[1].source],
+        quotes: [&quotes[0], &quotes[1]],
+    };
+    let result = compare(&job, &proposal);
+    assert_eq!(
+        result.outcome,
+        Outcome::Cheaper {
+            side: Side::Second,
+            saving: Rupiah(16_000),
+        },
+        "{name}"
+    );
+    assert_eq!(
+        result.offers[0].figures,
+        Some(Figures {
+            packs: 5,
+            units: 120,
+            goods: Rupiah(300_000),
+            total: Some(Rupiah(340_000)),
+        }),
+        "{name}: first"
+    );
+    assert_eq!(
+        result.offers[1].figures,
+        Some(Figures {
+            packs: 4,
+            units: 120,
+            goods: Rupiah(312_000),
+            total: Some(Rupiah(324_000)),
+        }),
+        "{name}: second"
+    );
+    assert!(result.open.is_empty(), "{name}: {:?}", result.open);
+    assert_eq!(
+        result.status,
+        VerificationStatus::Checked {
+            purpose: QUOTES_PURPOSE.into(),
+        },
+        "{name}"
+    );
+}
+
+use sandy_core::work::menu::CheckState;
+use sandy_core::work::quotes::read_need;
+
+fn parse_side(code: &str) -> Side {
+    match code {
+        "first" => Side::First,
+        "second" => Side::Second,
+        other => panic!("unknown side: {other}"),
+    }
+}
+
+fn swap_side(side: Side) -> Side {
+    match side {
+        Side::First => Side::Second,
+        Side::Second => Side::First,
+    }
+}
+
+fn parse_outcome(value: &Value) -> Outcome {
+    match value["kind"].as_str().unwrap() {
+        "cheaper" => Outcome::Cheaper {
+            side: parse_side(value["side"].as_str().unwrap()),
+            saving: Rupiah(value["amount"].as_u64().unwrap()),
+        },
+        "tie" => Outcome::Tie,
+        "depends_on_delivery" => Outcome::DependsOnDelivery {
+            side: parse_side(value["side"].as_str().unwrap()),
+            break_even: Rupiah(value["amount"].as_u64().unwrap()),
+        },
+        "cheaper_at_least" => Outcome::CheaperAtLeast {
+            side: parse_side(value["side"].as_str().unwrap()),
+            at_least: Rupiah(value["amount"].as_u64().unwrap()),
+        },
+        "unknown" => Outcome::Unknown,
+        other => panic!("unknown outcome kind: {other}"),
+    }
+}
+
+fn swap_outcome(outcome: &Outcome) -> Outcome {
+    match outcome {
+        Outcome::Cheaper { side, saving } => Outcome::Cheaper {
+            side: swap_side(*side),
+            saving: *saving,
+        },
+        Outcome::Tie => Outcome::Tie,
+        Outcome::DependsOnDelivery { side, break_even } => Outcome::DependsOnDelivery {
+            side: swap_side(*side),
+            break_even: *break_even,
+        },
+        Outcome::CheaperAtLeast { side, at_least } => Outcome::CheaperAtLeast {
+            side: swap_side(*side),
+            at_least: *at_least,
+        },
+        Outcome::Unknown => Outcome::Unknown,
+    }
+}
+
+fn assert_open(actual: &[sandy_core::work::quotes::OpenFact], expected: &[Value], label: &str) {
+    assert_eq!(actual.len(), expected.len(), "{label}: {actual:?}");
+    for (a, e) in actual.iter().zip(expected) {
+        assert_eq!(a.side.map(Side::code), e[0].as_str(), "{label}: {actual:?}");
+        assert_eq!(a.kind.code(), e[1].as_str().unwrap(), "{label}: {actual:?}");
+        let mut lines: Vec<_> = a.places.iter().map(|p| p.line).collect();
+        lines.dedup();
+        assert_eq!(
+            lines,
+            serde_json::from_value::<Vec<u32>>(e[2].clone()).unwrap(),
+            "{label}: {actual:?}"
+        );
+    }
+}
+
+fn parse_figures(value: &Value) -> Figures {
+    Figures {
+        packs: value["packs"].as_u64().unwrap(),
+        units: value["units"].as_u64().unwrap(),
+        goods: Rupiah(value["goods"].as_u64().unwrap()),
+        total: value["total"].as_u64().map(Rupiah),
+    }
+}
+
+fn auto_proposal(request: &str, quotes: &[QuoteText; 2]) -> ComparisonProposal {
+    match read_need(request) {
+        Ok(need) => {
+            let build = |index: usize, side: Side| {
+                let offer = read_offer(&quotes[index], &need.item, side);
+                let facts = offer
+                    .facts
+                    .into_iter()
+                    .map(|f| ProposedFact {
+                        kind: f.kind,
+                        value: f.value,
+                        words: f.place.words,
+                    })
+                    .collect();
+                QuoteProposal {
+                    source: quotes[index].source.clone(),
+                    facts,
+                }
+            };
+            ComparisonProposal {
+                quantity: need.quantity,
+                quantity_words: need.place.words,
+                quotes: [build(0, Side::First), build(1, Side::Second)],
+            }
+        }
+        Err(_) => ComparisonProposal {
+            quantity: 0,
+            quantity_words: String::new(),
+            quotes: [
+                QuoteProposal {
+                    source: quotes[0].source.clone(),
+                    facts: Vec::new(),
+                },
+                QuoteProposal {
+                    source: quotes[1].source.clone(),
+                    facts: Vec::new(),
+                },
+            ],
+        },
+    }
+}
+
+#[test]
+fn answers_every_key_case_in_both_languages() {
+    let cases = key_cases();
+    assert_eq!(cases.len(), 8);
+    for case in &cases {
+        let name = case["name"].as_str().unwrap();
+        let request = case["request"].as_str().unwrap();
+        let quotes = key_quotes(case);
+        let proposal = worker(case, &quotes);
+        let job = QuoteJob {
+            request,
+            pinned: [&quotes[0].source, &quotes[1].source],
+            quotes: [&quotes[0], &quotes[1]],
+        };
+        let result = compare(&job, &proposal);
+        let expected_figures = [
+            parse_figures(&case["figures"][0]),
+            parse_figures(&case["figures"][1]),
+        ];
+        let expected_outcome = parse_outcome(&case["outcome"]);
+        let expected_open = case["open"].as_array().unwrap();
+        assert_eq!(
+            result.offers[0].figures,
+            Some(expected_figures[0].clone()),
+            "{name}: first figures"
+        );
+        assert_eq!(
+            result.offers[1].figures,
+            Some(expected_figures[1].clone()),
+            "{name}: second figures"
+        );
+        assert_eq!(result.outcome, expected_outcome, "{name}: outcome");
+        assert_open(&result.open, expected_open, name);
+        let expected_status = if expected_open.is_empty() {
+            VerificationStatus::Checked {
+                purpose: QUOTES_PURPOSE.into(),
+            }
+        } else {
+            VerificationStatus::Incomplete
+        };
+        assert_eq!(result.status, expected_status, "{name}: status");
+
+        let swapped_proposal = ComparisonProposal {
+            quantity: proposal.quantity,
+            quantity_words: proposal.quantity_words.clone(),
+            quotes: [proposal.quotes[1].clone(), proposal.quotes[0].clone()],
+        };
+        let swapped_job = QuoteJob {
+            request,
+            pinned: [&quotes[1].source, &quotes[0].source],
+            quotes: [&quotes[1], &quotes[0]],
+        };
+        let swapped = compare(&swapped_job, &swapped_proposal);
+        assert_eq!(
+            swapped.offers[0].figures,
+            Some(expected_figures[1].clone()),
+            "{name} swapped: first figures"
+        );
+        assert_eq!(
+            swapped.offers[1].figures,
+            Some(expected_figures[0].clone()),
+            "{name} swapped: second figures"
+        );
+        assert_eq!(
+            swapped.outcome,
+            swap_outcome(&expected_outcome),
+            "{name} swapped: outcome"
+        );
+        assert_eq!(swapped.status, expected_status, "{name} swapped: status");
+    }
+}
+
+#[test]
+fn names_the_break_even_when_delivery_is_hidden() {
+    let cases = key_cases();
+    let case = &cases[1];
+    let name = case["name"].as_str().unwrap();
+    let request = case["request"].as_str().unwrap();
+    let quotes = key_quotes(case);
+    let proposal = worker(case, &quotes);
+    let job = QuoteJob {
+        request,
+        pinned: [&quotes[0].source, &quotes[1].source],
+        quotes: [&quotes[0], &quotes[1]],
+    };
+    let result = compare(&job, &proposal);
+    assert_eq!(
+        result.outcome,
+        Outcome::DependsOnDelivery {
+            side: Side::Second,
+            break_even: Rupiah(28_000),
+        },
+        "{name}"
+    );
+    assert_eq!(result.status, VerificationStatus::Incomplete, "{name}");
+
+    let base_b = std::fs::read_to_string("../../tests/fixtures/quotes/bakery-b-no-delivery.txt")
+        .unwrap()
+        .replace("- Delivery: on request\n", "");
+    for (fee, line, expected_outcome) in [
+        (
+            27_999,
+            "Delivery Rp27,999 per order",
+            Outcome::Cheaper {
+                side: Side::Second,
+                saving: Rupiah(1),
+            },
+        ),
+        (28_000, "Delivery Rp28,000 per order", Outcome::Tie),
+        (
+            28_001,
+            "Delivery Rp28,001 per order",
+            Outcome::Cheaper {
+                side: Side::First,
+                saving: Rupiah(1),
+            },
+        ),
+    ] {
+        let b_text = format!("{base_b}\n{line}\n");
+        let b = read_quote(b_text.as_bytes(), "bakery-b-with-fee.txt", "2").unwrap();
+        let mut modified_proposal = worker(case, &[quotes[0].clone(), b.clone()]);
+        modified_proposal.quotes[1].facts.push(ProposedFact {
+            kind: FactKind::Delivery,
+            value: fee,
+            words: line.into(),
+        });
+        let modified_job = QuoteJob {
+            request,
+            pinned: [&quotes[0].source, &b.source],
+            quotes: [&quotes[0], &b],
+        };
+        let modified = compare(&modified_job, &modified_proposal);
+        assert_eq!(modified.outcome, expected_outcome, "{name} ({line})");
+        assert!(
+            modified.open.is_empty(),
+            "{name} ({line}): {:?}",
+            modified.open
+        );
+        assert_eq!(
+            modified.status,
+            VerificationStatus::Checked {
+                purpose: QUOTES_PURPOSE.into(),
+            },
+            "{name} ({line})"
+        );
+    }
+}
+
+#[test]
+fn every_gap_is_named_in_the_answer() {
+    let fixture: Value =
+        serde_json::from_str(include_str!("../../../tests/fixtures/quotes/open.json")).unwrap();
+    let default_request = fixture["request"].as_str().unwrap();
+    let default_first = fixture["first"].as_str().unwrap();
+    let figures_cases = fixture["figures"].as_array().unwrap();
+    let compare_cases = fixture["compare"].as_array().unwrap();
+    assert_eq!(figures_cases.len(), 25);
+    assert_eq!(compare_cases.len(), 9);
+    for (group, cases) in [("figures", figures_cases), ("compare", compare_cases)] {
+        for case in cases {
+            let name = case["name"].as_str().unwrap();
+            let label = format!("{group}/{name}");
+            let request = case["request"].as_str().unwrap_or(default_request);
+            let first_text = case["first"].as_str().unwrap_or(default_first);
+            let second_text = case["second"].as_str().unwrap();
+            let quotes = [
+                read_quote(first_text.as_bytes(), "first.txt", "1").unwrap(),
+                read_quote(second_text.as_bytes(), "second.txt", "1").unwrap(),
+            ];
+            let proposal = auto_proposal(request, &quotes);
+            let job = QuoteJob {
+                request,
+                pinned: [&quotes[0].source, &quotes[1].source],
+                quotes: [&quotes[0], &quotes[1]],
+            };
+            let result = compare(&job, &proposal);
+            let expected_open = case["open"].as_array().unwrap();
+            assert_open(&result.open, expected_open, &label);
+            assert_eq!(
+                result.outcome,
+                parse_outcome(&case["outcome"]),
+                "{label}: outcome"
+            );
+            assert_ne!(
+                result.status,
+                VerificationStatus::Rejected,
+                "{label}: checks {:?}",
+                result.checks
+            );
+        }
+    }
+}
+
+#[test]
+fn a_worker_cannot_change_the_answer() {
+    let cases = key_cases();
+    let case = &cases[0];
+    let request = case["request"].as_str().unwrap();
+    let quotes = key_quotes(case);
+    let base = worker(case, &quotes);
+    let job = QuoteJob {
+        request,
+        pinned: [&quotes[0].source, &quotes[1].source],
+        quotes: [&quotes[0], &quotes[1]],
+    };
+
+    let assert_rejected =
+        |label: &str,
+         proposal: ComparisonProposal,
+         expected_failures: &[(&str, Option<Side>, &str, &str)]| {
+            let result = compare(&job, &proposal);
+            assert_eq!(result.status, VerificationStatus::Rejected, "{label}");
+            assert_eq!(result.outcome, Outcome::Unknown, "{label}");
+            assert_eq!(result.offers[0].figures, None, "{label}: first figures");
+            assert_eq!(result.offers[1].figures, None, "{label}: second figures");
+            let failed: Vec<_> = result
+                .checks
+                .iter()
+                .filter(|c| c.state == CheckState::Fail)
+                .collect();
+            for c in &failed {
+                assert_ne!(
+                    c.expected, c.found,
+                    "{label}: failed check {} has equal expected and found",
+                    c.name
+                );
+            }
+            let actual: Vec<_> = failed
+                .iter()
+                .map(|c| (c.name, c.side, c.expected.as_str(), c.found.as_str()))
+                .collect();
+            assert_eq!(actual, expected_failures, "{label}");
+        };
+
+    // Added facts: only facts_supported fails.
+    let mut p = base.clone();
+    p.quotes[0].facts.push(ProposedFact {
+        kind: FactKind::PackPrice,
+        value: 2500,
+        words: "Rp60,000 each".into(),
+    });
+    assert_rejected(
+        "added wrong price for Rp60,000 each",
+        p,
+        &[(
+            "facts_supported",
+            Some(Side::First),
+            "pack_price=60000",
+            "pack_price=2500",
+        )],
+    );
+
+    let mut p = base.clone();
+    p.quotes[0].facts.push(ProposedFact {
+        kind: FactKind::Delivery,
+        value: 0,
+        words: String::new(),
+    });
+    assert_rejected(
+        "added delivery 0 with empty words",
+        p,
+        &[("facts_supported", Some(Side::First), "", "delivery=0")],
+    );
+
+    let mut p = base.clone();
+    p.quotes[1].facts.push(ProposedFact {
+        kind: FactKind::Delivery,
+        value: 0,
+        words: "Quote no. 2041".into(),
+    });
+    assert_rejected(
+        "added delivery 0 with Quote no. 2041",
+        p,
+        &[("facts_supported", Some(Side::Second), "", "delivery=0")],
+    );
+
+    let mut p = base.clone();
+    p.quotes[1].facts.push(ProposedFact {
+        kind: FactKind::PackPrice,
+        value: 60_000,
+        words: "Rp60,000 each".into(),
+    });
+    assert_rejected(
+        "first quote words used on second",
+        p,
+        &[(
+            "facts_supported",
+            Some(Side::Second),
+            "",
+            "pack_price=60000",
+        )],
+    );
+
+    let mut p = base.clone();
+    p.quotes[0].facts.push(ProposedFact {
+        kind: FactKind::PackPrice,
+        value: 24,
+        words: "packs of 24 boxes".into(),
+    });
+    assert_rejected(
+        "pack_size value labeled as pack_price",
+        p,
+        &[(
+            "facts_supported",
+            Some(Side::First),
+            "pack_size=24",
+            "pack_price=24",
+        )],
+    );
+
+    let mut p = base.clone();
+    p.quotes[0].facts.push(ProposedFact {
+        kind: FactKind::PackSize,
+        value: 25,
+        words: "packs of 24 boxes".into(),
+    });
+    assert_rejected(
+        "pack_size 25 with words for 24",
+        p,
+        &[(
+            "facts_supported",
+            Some(Side::First),
+            "pack_size=24",
+            "pack_size=25",
+        )],
+    );
+
+    let mut p = base.clone();
+    let copy = p.quotes[0].facts[0].clone();
+    while p.quotes[0].facts.len() < 51 {
+        p.quotes[0].facts.push(copy.clone());
+    }
+    assert_rejected(
+        "51 facts exceed limit",
+        p,
+        &[("facts_supported", Some(Side::First), "50", "51")],
+    );
+
+    // Only quantity_supported fails.
+    let mut p = base.clone();
+    p.quantity = 100;
+    assert_rejected(
+        "wrong quantity 100",
+        p,
+        &[("quantity_supported", None, "110", "100")],
+    );
+
+    // Only facts_complete fails.
+    let mut p = base.clone();
+    p.quotes[0].facts.retain(|f| f.kind != FactKind::Delivery);
+    assert_rejected(
+        "missing delivery fact",
+        p,
+        &[("facts_complete", Some(Side::First), "delivery=40000", "")],
+    );
+
+    // Replaced price: both facts_supported and facts_complete fail.
+    let mut p = base;
+    for f in &mut p.quotes[0].facts {
+        if f.kind == FactKind::PackPrice {
+            f.value = 2500;
+        }
+    }
+    assert_rejected(
+        "replaced price with 2500",
+        p,
+        &[
+            (
+                "facts_supported",
+                Some(Side::First),
+                "pack_price=60000",
+                "pack_price=2500",
+            ),
+            ("facts_complete", Some(Side::First), "pack_price=60000", ""),
+        ],
+    );
+}
+
+#[test]
+fn a_guess_about_a_gap_is_ignored() {
+    let cases = key_cases();
+    let case = &cases[1];
+    let name = case["name"].as_str().unwrap();
+    let request = case["request"].as_str().unwrap();
+    let quotes = key_quotes(case);
+    let mut proposal = worker(case, &quotes);
+    proposal.quotes[1].facts.push(ProposedFact {
+        kind: FactKind::Delivery,
+        value: 0,
+        words: "Delivery: on request".into(),
+    });
+    let job = QuoteJob {
+        request,
+        pinned: [&quotes[0].source, &quotes[1].source],
+        quotes: [&quotes[0], &quotes[1]],
+    };
+    let result = compare(&job, &proposal);
+    assert_eq!(
+        result.outcome,
+        Outcome::DependsOnDelivery {
+            side: Side::Second,
+            break_even: Rupiah(28_000),
+        },
+        "{name}"
+    );
+    assert_eq!(result.status, VerificationStatus::Incomplete, "{name}");
+    assert!(
+        result.checks.iter().all(|c| c.state != CheckState::Fail),
+        "{name}: {:?}",
+        result.checks
+    );
+}
+
+#[test]
+fn a_changed_quote_needs_a_new_reading() {
+    let cases = key_cases();
+    let case = &cases[0];
+    let request = case["request"].as_str().unwrap();
+    let quotes = key_quotes(case);
+    let old_b_text = std::fs::read_to_string("../../tests/fixtures/quotes/bakery-b.txt").unwrap();
+    let new_b_text = old_b_text.replace("Rp78,000", "Rp70,000");
+    let new_b = read_quote(new_b_text.as_bytes(), "bakery-b.txt", "2").unwrap();
+
+    // File changed after pinning.
+    let old_proposal = worker(case, &quotes);
+    let changed_job = QuoteJob {
+        request,
+        pinned: [&quotes[0].source, &quotes[1].source],
+        quotes: [&quotes[0], &new_b],
+    };
+    let changed = compare(&changed_job, &old_proposal);
+    assert_eq!(changed.status, VerificationStatus::Rejected, "changed file");
+    assert_eq!(changed.outcome, Outcome::Unknown, "changed file");
+    assert_eq!(changed.offers[0].figures, None, "changed file: first");
+    assert_eq!(changed.offers[1].figures, None, "changed file: second");
+    let c = changed
+        .checks
+        .iter()
+        .find(|c| c.name == "source_unchanged" && c.side == Some(Side::Second))
+        .unwrap();
+    assert_eq!(c.state, CheckState::Fail, "changed file");
+    assert_ne!(c.expected, c.found, "changed file");
+
+    // File matches new pin, but proposal is for old version.
+    let stale_job = QuoteJob {
+        request,
+        pinned: [&quotes[0].source, &new_b.source],
+        quotes: [&quotes[0], &new_b],
+    };
+    let stale = compare(&stale_job, &old_proposal);
+    assert_eq!(stale.status, VerificationStatus::Rejected, "stale proposal");
+    assert_eq!(stale.outcome, Outcome::Unknown, "stale proposal");
+    assert_eq!(stale.offers[0].figures, None, "stale proposal: first");
+    assert_eq!(stale.offers[1].figures, None, "stale proposal: second");
+    let c = stale
+        .checks
+        .iter()
+        .find(|c| c.name == "source_unchanged" && c.side == Some(Side::Second))
+        .unwrap();
+    assert_eq!(c.state, CheckState::Fail, "stale proposal");
+    assert_ne!(c.expected, c.found, "stale proposal");
+
+    // Re-pinned and re-proposed for the new version.
+    let mut new_proposal = worker(case, &[quotes[0].clone(), new_b.clone()]);
+    for f in &mut new_proposal.quotes[1].facts {
+        if f.kind == FactKind::PackPrice {
+            f.value = 70_000;
+            f.words = "Price per pack: Rp70,000".into();
+        }
+    }
+    let fresh = compare(&stale_job, &new_proposal);
+    assert_eq!(
+        fresh.status,
+        VerificationStatus::Checked {
+            purpose: QUOTES_PURPOSE.into(),
+        },
+        "new version"
+    );
+    assert_eq!(
+        fresh.outcome,
+        Outcome::Cheaper {
+            side: Side::Second,
+            saving: Rupiah(48_000),
+        },
+        "new version"
+    );
+    assert_eq!(
+        fresh.offers[1].figures,
+        Some(Figures {
+            packs: 4,
+            units: 120,
+            goods: Rupiah(280_000),
+            total: Some(Rupiah(292_000)),
+        }),
+        "new version: second figures"
+    );
+}
+
+#[test]
+fn every_check_shows_what_was_expected_and_found() {
+    let cases = key_cases();
+    let case = &cases[0];
+    let name = case["name"].as_str().unwrap();
+    let quotes = key_quotes(case);
+    let proposal = worker(case, &quotes);
+    let job = QuoteJob {
+        request: case["request"].as_str().unwrap(),
+        pinned: [&quotes[0].source, &quotes[1].source],
+        quotes: [&quotes[0], &quotes[1]],
+    };
+    let result = compare(&job, &proposal);
+    assert_eq!(result, compare(&job, &proposal), "{name}: determinism");
+    let first_ver = format!(
+        "{}@{} {}",
+        quotes[0].source.source_id, quotes[0].source.version, quotes[0].source.digest
+    );
+    let second_ver = format!(
+        "{}@{} {}",
+        quotes[1].source.source_id, quotes[1].source.version, quotes[1].source.digest
+    );
+    let actual: Vec<_> = result
+        .checks
+        .iter()
+        .map(|c| {
+            (
+                c.name,
+                c.side,
+                c.state,
+                c.expected.as_str(),
+                c.found.as_str(),
+            )
+        })
+        .collect();
+    let expected = vec![
+        (
+            "source_unchanged",
+            Some(Side::First),
+            CheckState::Pass,
+            first_ver.as_str(),
+            first_ver.as_str(),
+        ),
+        (
+            "source_unchanged",
+            Some(Side::Second),
+            CheckState::Pass,
+            second_ver.as_str(),
+            second_ver.as_str(),
+        ),
+        ("quantity_supported", None, CheckState::Pass, "110", "110"),
+        (
+            "facts_supported",
+            Some(Side::First),
+            CheckState::Pass,
+            "3",
+            "3",
+        ),
+        (
+            "facts_supported",
+            Some(Side::Second),
+            CheckState::Pass,
+            "3",
+            "3",
+        ),
+        (
+            "facts_complete",
+            Some(Side::First),
+            CheckState::Pass,
+            "3",
+            "3",
+        ),
+        (
+            "facts_complete",
+            Some(Side::Second),
+            CheckState::Pass,
+            "3",
+            "3",
+        ),
+        (
+            "whole_packs",
+            Some(Side::First),
+            CheckState::Pass,
+            "110",
+            "120",
+        ),
+        (
+            "whole_packs",
+            Some(Side::Second),
+            CheckState::Pass,
+            "110",
+            "120",
+        ),
+        ("nothing_open", None, CheckState::Pass, "0", "0"),
+    ];
+    assert_eq!(actual, expected, "{name}");
+}

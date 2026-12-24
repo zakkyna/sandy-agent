@@ -1,6 +1,11 @@
 use super::menu::{Rupiah, SourceVersion};
 mod read;
-pub use read::read_offer;
+pub use read::{read_need, read_offer};
+mod compare;
+pub use compare::{
+    ComparedOffer, Comparison, ComparisonProposal, Figures, Outcome, ProposedFact, QUOTES_PURPOSE,
+    QuoteCheck, QuoteJob, QuoteProposal, compare,
+};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct QuoteText {
@@ -49,8 +54,17 @@ pub struct SourceFact {
     pub place: Place,
     range: std::ops::Range<usize>,
 }
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Need {
+    pub quantity: u64,
+    pub item: String,
+    pub place: Place,
+    range: std::ops::Range<usize>,
+}
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum OpenKind {
+    QuantityUnclear,
+    SameQuote,
     CurrencyMissing,
     OtherCurrency,
     PackSizeMissing,
@@ -62,12 +76,15 @@ pub enum OpenKind {
     PriceUnclear,
     ConflictingPrice,
     OtherAmount,
+    AmountTooLarge,
     DeliveryUnknown,
     ConflictingDelivery,
 }
 impl OpenKind {
     pub fn code(self) -> &'static str {
         match self {
+            Self::QuantityUnclear => "quantity_unclear",
+            Self::SameQuote => "same_quote",
             Self::CurrencyMissing => "currency_missing",
             Self::OtherCurrency => "other_currency",
             Self::PackSizeMissing => "pack_size_missing",
@@ -79,6 +96,7 @@ impl OpenKind {
             Self::PriceUnclear => "price_unclear",
             Self::ConflictingPrice => "conflicting_price",
             Self::OtherAmount => "other_amount",
+            Self::AmountTooLarge => "amount_too_large",
             Self::DeliveryUnknown => "delivery_unknown",
             Self::ConflictingDelivery => "conflicting_delivery",
         }
