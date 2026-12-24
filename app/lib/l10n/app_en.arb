@@ -1,21 +1,11 @@
 {
   "@@locale": "en",
   "appName": "Sandy",
-  "general": "General",
   "emptyPrompt": "What do you need done?",
-  "emptyHelp": "Write it the way you would ask a person. Sandy does the work and checks the result.",
-  "examplesLabel": "Or start from an example",
-  "exampleList": "Make a price list from my file",
-  "exampleChange": "Raise the brownie price by 10%",
-  "exampleReminder": "Write a reminder for Friday's stock count",
-  "sampleMenu": "Menu",
-  "sampleNote": "Stock count this Friday at 7 pm in the back room. Bring a pen.",
-  "afterSend": "What happens after Send",
-  "stepWork": "Sandy does the work on your computer",
-  "stepCheck": "The result is checked before you see it",
-  "stepOpen": "You open it here and can ask for changes",
+  "emptyHelp": "Write it like a normal message. Sandy does the work for you.",
+  "examplesLabel": "Or try one of these",
   "composerLabel": "Your request",
-  "composerHint": "Describe the result you want",
+  "composerHint": "Write your request",
   "attach": "Add files",
   "attachUnavailable": "Adding files is not available yet.",
   "language": "Language",
@@ -30,7 +20,6 @@
     }
   },
   "send": "Send",
-  "hostNotConnected": "Not connected to your computer yet",
   "savedNotSent": "Saved here, not sent",
   "notSaved": "Not saved yet",
   "updateNeeded": "Update Sandy to send this. Your request is kept on this device.",
@@ -242,7 +231,7 @@
   "transcript": "Transcript",
   "insert": "Insert",
   "discard": "Discard",
-  "addShort": "Add",
+  "addShort": "Add files",
   "more": "More",
   "move": "Move",
   "heldPressRetry": "Press Retry to copy the file again",
@@ -254,5 +243,10 @@
         "type": "int"
       }
     }
-  }
+  },
+  "exampleExpenses": "Tidy up my expense notes",
+  "exampleCompare": "Compare two price quotes",
+  "exampleInvite": "Write a family lunch invitation",
+  "tryIt": "Try it",
+  "tagline": "Your AI assistant"
 }

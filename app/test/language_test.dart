@@ -94,8 +94,12 @@ void main() {
 
     await chooseLanguage(tester, 'id');
 
-    expect(find.text('Umum'), findsWidgets);
-    expect(find.text('General'), findsWidgets, reason: 'other view unchanged');
+    expect(find.text('Asisten AI Anda'), findsWidgets);
+    expect(
+      find.text('Your AI assistant'),
+      findsWidgets,
+      reason: 'other view unchanged',
+    );
     final after = left.snapshot().toJson();
     expect(after, before);
     expect(left.composer.selection.baseOffset, 4);
@@ -105,7 +109,7 @@ void main() {
     expect(left.snapshot().replyTo, {'kind': 'reply', 'id': 'm7'});
 
     await chooseLanguage(tester, 'device');
-    expect(find.text('Umum'), findsNothing);
+    expect(find.text('Asisten AI Anda'), findsNothing);
   });
 
   testWidgets('a long mixed-direction request renders', (tester) async {
