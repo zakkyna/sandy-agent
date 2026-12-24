@@ -10,6 +10,212 @@ impl Clock for FixedClock {
 }
 
 #[test]
+fn keeps_one_receipt_across_crash_points() {
+    use sandy_core::ports::IdSource;
+    struct TestIds(std::sync::atomic::AtomicUsize);
+    impl IdSource for TestIds {
+        fn id(&self, prefix: &str) -> std::io::Result<String> {
+            Ok(format!(
+                "{prefix}{:032x}",
+                self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+            ))
+        }
+    }
+    let fixture: Value =
+        serde_json::from_str(include_str!("../../../protocol/fixtures/first-split.json")).unwrap();
+    let request = serde_json::to_vec(&fixture["frozenRequest"]).unwrap();
+    if let Ok(path) = std::env::var("SANDY_CRASH_WORKSPACE") {
+        let point = std::env::var("SANDY_CRASH_POINT").unwrap();
+        let workspace = sandy_host::workspace::open_workspace_with_hook(
+            std::path::Path::new(&path),
+            FixedClock,
+            TestIds(std::sync::atomic::AtomicUsize::new(0)),
+            move |name| {
+                if name == point {
+                    std::process::abort()
+                }
+            },
+        )
+        .unwrap();
+        workspace.submit(&Session::owner(), &request);
+        return;
+    }
+    for point in ["before_commit", "after_commit_before_reply"] {
+        let temp = tempfile::tempdir().unwrap();
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "keeps_one_receipt_across_crash_points",
+                "--nocapture",
+            ])
+            .env("SANDY_CRASH_WORKSPACE", temp.path())
+            .env("SANDY_CRASH_POINT", point)
+            .status()
+            .unwrap();
+        assert!(!status.success(), "child must abort at {point}");
+        let workspace = open_workspace(temp.path(), FixedClock).unwrap();
+        let lookup =
+            json!({"protocol":{"major":1,"minor":0},"operation":"GetReceipt","commandId":"c1"});
+        let prior = serde_json::to_value(
+            workspace.submit(&Session::owner(), &serde_json::to_vec(&lookup).unwrap()),
+        )
+        .unwrap();
+        if point == "before_commit" {
+            assert_eq!(prior["code"], "unavailable");
+        } else {
+            assert_eq!(prior["status"], "ok");
+        }
+        let retry = serde_json::to_value(workspace.submit(&Session::owner(), &request)).unwrap();
+        assert_eq!(retry["status"], "ok");
+        if point == "after_commit_before_reply" {
+            assert_eq!(prior["receipt"], retry["receipt"]);
+        }
+        let db = rusqlite::Connection::open(temp.path().join("state/workspace.db")).unwrap();
+        let counts: (i64, i64) = db
+            .query_row(
+                "SELECT (SELECT count(*) FROM messages), (SELECT count(*) FROM receipts)",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(counts, (1, 1));
+    }
+}
+
+#[test]
+fn refuses_a_newer_or_altered_schema_without_touching_it() {
+    for alteration in [
+        "UPDATE schema_migrations SET sha256='altered' WHERE version=1",
+        "INSERT INTO schema_migrations VALUES(2,'future','digest',0)",
+    ] {
+        let temp = tempfile::tempdir().unwrap();
+        drop(open_workspace(temp.path(), FixedClock).unwrap());
+        let path = temp.path().join("state/workspace.db");
+        let db = rusqlite::Connection::open(&path).unwrap();
+        db.execute(alteration, []).unwrap();
+        drop(db);
+        let before = std::fs::read(&path).unwrap();
+        assert!(
+            open_workspace(temp.path(), FixedClock).is_err(),
+            "incompatible schema must be refused: {alteration}"
+        );
+        assert_eq!(
+            std::fs::read(&path).unwrap(),
+            before,
+            "refusal must preserve the database"
+        );
+    }
+}
+
+#[test]
+fn keeps_the_message_when_the_disk_is_full() {
+    let temp = tempfile::tempdir().unwrap();
+    let workspace = open_workspace(temp.path(), FixedClock).unwrap();
+    let db = rusqlite::Connection::open(temp.path().join("state/workspace.db")).unwrap();
+    let pages: u32 = db.query_row("PRAGMA page_count", [], |r| r.get(0)).unwrap();
+    drop(db);
+    workspace.set_test_max_page_count(pages).unwrap();
+    let fixture: Value =
+        serde_json::from_str(include_str!("../../../protocol/fixtures/first-split.json")).unwrap();
+    let mut request = fixture["frozenRequest"].clone();
+    request["parts"] = json!([{ "kind":"text", "text":"x".repeat(48 * 1024), "marks":[] }]);
+    let bytes = serde_json::to_vec(&request).unwrap();
+    let refused = serde_json::to_value(workspace.submit(&Session::owner(), &bytes)).unwrap();
+    assert_eq!(
+        refused["code"], "storage_unavailable",
+        "full disk must refuse the submission"
+    );
+    let db = rusqlite::Connection::open(temp.path().join("state/workspace.db")).unwrap();
+    let counts: (i64, i64) = db
+        .query_row(
+            "SELECT (SELECT count(*) FROM messages), (SELECT count(*) FROM receipts)",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(counts, (0, 0));
+    drop(db);
+    workspace.set_test_max_page_count(1_000_000).unwrap();
+    let retry = serde_json::to_value(workspace.submit(&Session::owner(), &bytes)).unwrap();
+    assert_eq!(retry["status"], "ok");
+    assert_eq!(
+        serde_json::to_value(workspace.submit(&Session::owner(), &bytes)).unwrap(),
+        retry
+    );
+}
+
+#[test]
+fn twenty_contenders_leave_one_writer() {
+    use std::time::{Duration, Instant};
+    if let Ok(root) = std::env::var("SANDY_LOCK_WORKSPACE") {
+        let path = std::path::Path::new(&root);
+        let index = std::env::var("SANDY_LOCK_INDEX").unwrap();
+        std::fs::write(path.join(format!("ready-{index}")), "").unwrap();
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while !path.join("start").exists() {
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        match open_workspace(path, FixedClock) {
+            Ok(_owner) => {
+                std::fs::write(path.join(format!("owner-{index}")), "").unwrap();
+                loop {
+                    std::thread::sleep(Duration::from_secs(1));
+                }
+            }
+            Err(error) => {
+                assert_eq!(error.kind(), std::io::ErrorKind::WouldBlock);
+                std::fs::write(path.join(format!("loser-{index}")), "").unwrap();
+            }
+        }
+        return;
+    }
+    let temp = tempfile::tempdir().unwrap();
+    let mut children: Vec<_> = (0..20)
+        .map(|index| {
+            std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "twenty_contenders_leave_one_writer"])
+                .env("SANDY_LOCK_WORKSPACE", temp.path())
+                .env("SANDY_LOCK_INDEX", index.to_string())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .spawn()
+                .unwrap()
+        })
+        .collect();
+    let count = |prefix: &str| {
+        std::fs::read_dir(temp.path())
+            .unwrap()
+            .filter_map(Result::ok)
+            .filter(|e| e.file_name().to_string_lossy().starts_with(prefix))
+            .count()
+    };
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while count("ready-") < 20 {
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    std::fs::write(temp.path().join("start"), "").unwrap();
+    while count("owner-") + count("loser-") < 20 {
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(count("owner-"), 1);
+    assert_eq!(count("loser-"), 19);
+    let owner = (0..20)
+        .find(|index| temp.path().join(format!("owner-{index}")).exists())
+        .unwrap();
+    children[owner].kill().unwrap();
+    for (index, child) in children.iter_mut().enumerate() {
+        let status = child.wait().unwrap();
+        if index != owner {
+            assert!(status.success());
+        }
+    }
+    assert!(open_workspace(temp.path(), FixedClock).is_ok());
+}
+
+#[test]
 fn recovers_a_committed_request_after_acknowledgment_loss() {
     let temp = tempfile::tempdir().unwrap();
     let fixture: Value =

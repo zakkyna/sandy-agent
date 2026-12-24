@@ -4,6 +4,30 @@ use std::io;
 
 const MIGRATION: &str = include_str!("migrations/001-work.sql");
 
+pub fn validate(db: &Connection) -> io::Result<()> {
+    let exists: bool = db.query_row("SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='schema_migrations')", [], |r| r.get(0)).map_err(io::Error::other)?;
+    if !exists {
+        return Ok(());
+    }
+    let digest = Sha256::digest(MIGRATION.as_bytes())
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect::<String>();
+    let mut statement = db
+        .prepare("SELECT version,name,sha256 FROM schema_migrations ORDER BY version")
+        .map_err(io::Error::other)?;
+    let mut rows = statement.query([]).map_err(io::Error::other)?;
+    while let Some(row) = rows.next().map_err(io::Error::other)? {
+        let version: i64 = row.get(0).map_err(io::Error::other)?;
+        let name: String = row.get(1).map_err(io::Error::other)?;
+        let applied: String = row.get(2).map_err(io::Error::other)?;
+        if version != 1 || name != "001-work.sql" || applied != digest {
+            return Err(io::Error::other("incompatible workspace schema"));
+        }
+    }
+    Ok(())
+}
+
 pub fn migrate(
     db: &mut Connection,
     now: u64,

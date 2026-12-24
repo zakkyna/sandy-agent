@@ -17,6 +17,7 @@ pub struct Store {
     db: Mutex<Connection>,
     ownership_generation: i64,
     workspace_id: String,
+    hook: Box<dyn Fn(&str) + Send + Sync>,
 }
 struct ReadTx<'a>(&'a Connection);
 
@@ -87,11 +88,25 @@ fn write(
 }
 
 impl Store {
+    pub fn set_test_max_page_count(&self, pages: u32) -> io::Result<()> {
+        let db = self
+            .db
+            .lock()
+            .map_err(|_| io::Error::other("store lock poisoned"))?;
+        db.pragma_update(None, "max_page_count", pages)
+            .map_err(io::Error::other)
+    }
     pub fn open(
         path: &Path,
         now: UnixMillis,
         new_ids: io::Result<(String, String)>,
+        hook: Box<dyn Fn(&str) + Send + Sync>,
     ) -> io::Result<Self> {
+        let inspection =
+            Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+                .map_err(io::Error::other)?;
+        migrate::validate(&inspection)?;
+        drop(inspection);
         let mut db = Connection::open(path).map_err(io::Error::other)?;
         db.busy_timeout(std::time::Duration::from_secs(5))
             .map_err(io::Error::other)?;
@@ -128,6 +143,7 @@ impl Store {
             db: Mutex::new(db),
             ownership_generation,
             workspace_id,
+            hook,
         })
     }
     pub fn overview(&self, session: &Session, view_ref: String) -> Result<View, RefusalCode> {
@@ -361,7 +377,9 @@ impl Store {
                 self.workspace_id
             ],
         )?;
+        (self.hook)("before_commit");
         tx.commit().map_err(|_| RefusalCode::StorageUnavailable)?;
+        (self.hook)("after_commit_before_reply");
         Ok(receipt)
     }
     pub fn read_message(

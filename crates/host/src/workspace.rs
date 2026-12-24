@@ -29,7 +29,15 @@ pub struct Workspace {
     ids: Box<dyn IdSource>,
     closed: AtomicBool,
     store: Store,
-    _lock: File,
+    _lock: WorkspaceLock,
+}
+
+struct WorkspaceLock(File);
+
+impl Drop for WorkspaceLock {
+    fn drop(&mut self) {
+        let _ = self.0.unlock();
+    }
 }
 
 pub fn open_workspace(
@@ -43,6 +51,15 @@ pub fn open_workspace_with_ids(
     directory: &Path,
     clock: impl Clock + Send + Sync + 'static,
     ids: impl IdSource + 'static,
+) -> Result<Workspace, OpenError> {
+    open_workspace_with_hook(directory, clock, ids, |_| {})
+}
+
+pub fn open_workspace_with_hook(
+    directory: &Path,
+    clock: impl Clock + Send + Sync + 'static,
+    ids: impl IdSource + 'static,
+    hook: impl Fn(&str) + Send + Sync + 'static,
 ) -> Result<Workspace, OpenError> {
     let mut builder = DirBuilder::new();
     builder.recursive(true).mode(0o700).create(directory)?;
@@ -94,18 +111,22 @@ pub fn open_workspace_with_ids(
     let new_ids = ids
         .id("ws_")
         .and_then(|workspace_id| ids.id("host_").map(|host_id| (workspace_id, host_id)));
-    let store = Store::open(&path, opened_at, new_ids)?;
+    let store = Store::open(&path, opened_at, new_ids, Box::new(hook))?;
     Ok(Workspace {
         opened_at,
         clock: Box::new(clock),
         ids: Box::new(ids),
         closed: AtomicBool::new(false),
         store,
-        _lock: lock,
+        _lock: WorkspaceLock(lock),
     })
 }
 
 impl Workspace {
+    #[doc(hidden)]
+    pub fn set_test_max_page_count(&self, pages: u32) -> io::Result<()> {
+        self.store.set_test_max_page_count(pages)
+    }
     pub fn opened_at(&self) -> UnixMillis {
         self.opened_at
     }
