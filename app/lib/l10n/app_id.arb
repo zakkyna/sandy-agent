@@ -121,5 +121,8 @@
   "statusBehind": "Terkirim setelah permintaan di atas",
   "stopCopy": "Hentikan",
   "stopCopyOf": "Hentikan penyalinan {name}",
-  "stateStopped": "Belum disalin"
+  "stateStopped": "Belum disalin",
+  "changingRequest": "Mengubah permintaan Anda",
+  "cancelChange": "Batalkan perubahan",
+  "statusChanging": "Sedang Anda ubah"
 }

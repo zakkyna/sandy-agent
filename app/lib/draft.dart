@@ -312,18 +312,6 @@ class Content {
     );
   }
 
-  /// This, then [more] on a line below it.
-  Content followedBy(Content more) {
-    final gap = text.isEmpty ? '' : '\n';
-    final at = text.length + gap.length;
-    return Content(
-      '$text$gap${more.text}',
-      [...marks, for (final m in more.marks) m.at(m.start + at, m.end + at)],
-      [...refs, ...more.refs],
-      [...files, ...more.files],
-    );
-  }
-
   /// Ordered text runs and items, in the protocol's shape. [forHost] leaves out
   /// everything the host does not accept, opens folded pastes and adds [files].
   List<Map<String, Object?>> parts({bool forHost = false}) {
@@ -526,13 +514,20 @@ class DraftScope {
     this.workspace = 'local',
     this.channel = 'general',
     this.replyId,
-  });
+    this.editId,
+  }) : assert(replyId == null || editId == null);
   final String workspace;
   final String channel;
   final String? replyId;
 
-  String get key =>
-      base64Url.encode(utf8.encode(jsonEncode([workspace, channel, replyId])));
+  /// The message ID of the saved request this draft changes.
+  final String? editId;
+
+  String get key => base64Url.encode(
+    utf8.encode(
+      jsonEncode([workspace, channel, replyId, if (editId != null) editId]),
+    ),
+  );
 }
 
 class LoadedDraft {
@@ -551,8 +546,13 @@ class Settings {
     this.suggestions = true,
     String? deviceId,
     Map<String, Object?>? replies,
+    Map<String, Object?>? editing,
   }) : deviceId = deviceId ?? newId(),
-       replies = replies ?? {};
+       replies = replies ?? {},
+       editing = editing ?? {};
+
+  /// Channel to the message ID of the request being changed.
+  final Map<String, Object?> editing;
 
   /// Null follows the device.
   String? language;
@@ -590,6 +590,17 @@ class DraftStore {
   bool save(DraftScope scope, ComposerDraft draft) =>
       _write(fileFor(scope), draft.toJson());
 
+  /// True when the file of [scope] is gone.
+  bool delete(DraftScope scope) {
+    try {
+      final file = fileFor(scope);
+      if (file.existsSync()) file.deleteSync();
+      return true;
+    } on FileSystemException {
+      return false;
+    }
+  }
+
   /// Requests saved here that no host has accepted. Beside the frozen request,
   /// `local` keeps what stays on the device: its parts with labels.
   List<Map<String, Object?>> outbox() =>
@@ -623,6 +634,7 @@ class DraftStore {
           suggestions: map['suggestions'] as bool? ?? true,
           deviceId: map['deviceId'] as String?,
           replies: (map['replies'] as Map?)?.cast(),
+          editing: (map['editing'] as Map?)?.cast(),
         );
       }).$1 ??
       Settings();
@@ -633,6 +645,7 @@ class DraftStore {
     'suggestions': settings.suggestions,
     'deviceId': settings.deviceId,
     'replies': settings.replies,
+    'editing': settings.editing,
   });
 
   (T?, File?) _read<T>(File file, T Function(Object?) decode) {

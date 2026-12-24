@@ -107,14 +107,14 @@ class GeneralScreenState extends State<GeneralScreen>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    final reply = widget.settings.replies['general'] as Map?;
-    _open(DraftScope(replyId: reply?['id'] as String?));
     outbox = Outbox(
       widget.store,
       transfer: widget.ports.transfer,
       onSend: (frozen) async => widget.onSend?.call(frozen),
       onReply: receive,
     )..addListener(_redraw);
+    final editing = widget.settings.editing['general'] as String?;
+    editing == null ? _open(_usualScope('general')) : _resumeEdit(editing);
     composer
       ..clipboard = widget.ports.clipboard
       ..onPastedFiles = ingest
@@ -167,6 +167,48 @@ class GeneralScreenState extends State<GeneralScreen>
       }
     });
     binding.scheduleFrame();
+  }
+
+  /// The draft of the channel itself, or of the reply being written in it.
+  DraftScope _usualScope(String channel) => DraftScope(
+    channel: channel,
+    replyId: (widget.settings.replies[channel] as Map?)?['id'] as String?,
+  );
+
+  /// A change that was open when the app closed. Nothing is copied or sent.
+  void _resumeEdit(String id) {
+    final editScope = DraftScope(editId: id);
+    final loaded = widget.store.load(editScope);
+    final draft = loaded.draft;
+    final request = outbox.requests.where((r) => r.id == id).firstOrNull;
+    if (draft != null && request != null && outbox.beginEdit(request.key)) {
+      return _open(editScope);
+    }
+    // A file that could not be read stays where it was put aside.
+    if (loaded.preserved != null) {
+      _notice = _Notice.preserved;
+    } else if (draft != null &&
+        request == null &&
+        !draft.content.isEmpty &&
+        !widget.store.alreadySent(draft) &&
+        // The words are nowhere else, so they go back to the list.
+        !outbox.add(
+          draft.freeze(
+            commandId: newId(),
+            authorityGeneration: '0',
+            clientMessageId: newId(),
+          ),
+          draft.content,
+          send: false,
+        )) {
+      // Both stay for the next start.
+      return _open(_usualScope(editScope.channel));
+    } else {
+      widget.store.delete(editScope);
+    }
+    widget.settings.editing.remove(editScope.channel);
+    widget.store.saveSettings(widget.settings);
+    _open(_usualScope(editScope.channel));
   }
 
   /// Shows a stored or empty draft, which is not an edit.
@@ -259,6 +301,7 @@ class GeneralScreenState extends State<GeneralScreen>
   /// Stays here when the current draft cannot be saved: the screen would hold
   /// its only copy.
   void setReplyTarget(String? id, [String excerpt = '']) {
+    if (outbox.editing != null) return;
     flush();
     if (_dirty) return;
     final replies = widget.settings.replies;
@@ -307,11 +350,16 @@ class GeneralScreenState extends State<GeneralScreen>
     // On disk first, so a stopped process cannot lose the words.
     _touch();
     flush();
-    if (!outbox.add(frozen, composer.content)) {
+    final editId = scope.editId;
+    final kept = editId == null
+        ? outbox.add(frozen, composer.content)
+        : outbox.replace(editId, frozen, composer.content);
+    if (!kept) {
       // The draft is the only copy, so it stays.
       setState(() => _saveFailed = true);
       return;
     }
+    if (editId != null) return _finishEdit();
     setState(() {
       _draft = _newDraft();
       _load(const Content());
@@ -698,21 +746,59 @@ class GeneralScreenState extends State<GeneralScreen>
     _change(request, () => outbox.remove(request.key));
   }
 
-  /// Moves a saved request back into the editor, after what is already there.
+  /// Opens a saved request in a draft of its own. The open draft stays in its
+  /// file until the change is sent or cancelled.
   void _editRequest(SavedRequest request) {
     final content = request.content;
-    if (request.sending || content == null) return;
-    final draft = snapshot()..saveStatus = 'saved';
-    draft.content = draft.content.followedBy(content);
-    if (!widget.store.save(scope, draft) ||
-        !outbox.remove(request.key, offerUndo: false)) {
-      // Nothing moved here, so Edit can be tried again. The next save writes
-      // the text as it is on screen.
-      _touch();
-      setState(() => _saveFailed = true);
+    final id = request.id;
+    if (outbox.editing != null ||
+        request.sending ||
+        content == null ||
+        id == null) {
       return;
     }
-    composer.append(content);
+    flush();
+    if (_dirty) return setState(() => _saveFailed = true);
+    final editScope = DraftScope(channel: request.channel, editId: id);
+    final draft = ComposerDraft(
+      draftId: newId(),
+      device: widget.settings.deviceId,
+      workspace: editScope.workspace,
+      channelId: request.channel,
+      replyTo: request.replyTo == null
+          ? null
+          : {'kind': 'reply', 'id': request.replyTo},
+      content: content,
+      outputLanguage: request.json['outputLanguage'] as String?,
+      selectionBase: content.text.length,
+      selectionExtent: content.text.length,
+    );
+    if (!widget.store.save(editScope, draft)) {
+      return setState(() => _saveFailed = true);
+    }
+    widget.settings.editing[request.channel] = id;
+    if (!widget.store.saveSettings(widget.settings)) {
+      widget.settings.editing.remove(request.channel);
+      widget.store.delete(editScope);
+      return setState(() => _saveFailed = true);
+    }
+    outbox.beginEdit(request.key);
+    setState(() => _open(editScope));
+    _focus.requestFocus();
+  }
+
+  /// Ends a change, sent or cancelled, and brings the other draft back.
+  void _finishEdit() {
+    // Nothing may write the file of the change again.
+    _timer?.cancel();
+    _timer = null;
+    _dirty = false;
+    final channel = scope.channel;
+    widget.store.delete(scope);
+    widget.settings.editing.remove(channel);
+    widget.store.saveSettings(widget.settings);
+    outbox.endEdit();
+    setState(() => _open(_usualScope(channel)));
     _focus.requestFocus();
   }
 
@@ -1477,13 +1563,27 @@ class GeneralScreenState extends State<GeneralScreen>
               label: Text(t.liveVoice),
               onPressed: () => capture.start(CaptureKind.voice),
             ),
-      header: scope.replyId == null && !blocked
+      header: scope.replyId == null && scope.editId == null && !blocked
           ? null
           : Padding(
               padding: const EdgeInsets.fromLTRB(16, 8, 8, 0),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
+                  if (scope.editId != null)
+                    Row(
+                      children: [
+                        Expanded(child: Text(t.changingRequest, style: quiet)),
+                        _tool(
+                          context,
+                          'cancel-edit',
+                          Icons.close,
+                          t.cancel,
+                          _finishEdit,
+                          tooltip: t.cancelChange,
+                        ),
+                      ],
+                    ),
                   if (scope.replyId != null)
                     Row(
                       children: [

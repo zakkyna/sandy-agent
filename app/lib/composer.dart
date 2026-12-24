@@ -117,12 +117,6 @@ class ComposerController extends TextEditingController {
     _put(content, base: base, extent: extent);
   }
 
-  /// Adds [more] below everything, as one undo step.
-  void append(Content more) {
-    _undo.add(_snapshot);
-    _put(Content(text, _marks, _refs, _files).followedBy(more));
-  }
-
   void _put(Content content, {int? base, int? extent}) {
     _marks = mergeMarks(content.marks);
     _refs = [...content.refs];

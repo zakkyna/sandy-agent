@@ -11,6 +11,7 @@ typedef SendHandler = Future<HostReply?> Function(Map<String, Object?> frozen);
 enum CopyState { ready, copying, stopped, failed, unavailable }
 
 enum RequestStatus {
+  changing,
   needsYou,
   refused,
   updateNeeded,
@@ -101,6 +102,10 @@ class Outbox extends ChangeNotifier {
   RemovedRequest? removed;
   bool _disposed = false;
   bool _starting = false;
+  String? _editing;
+
+  /// The message ID of the request being changed. It holds those below it.
+  String? get editing => _editing;
   Map<String, Object?> _content(Map<String, Object?> json, Content c) => {
     ...json,
     'parts': c.parts(forHost: true),
@@ -200,10 +205,54 @@ class Outbox extends ChangeNotifier {
     }
   }
 
+  /// Taken by a handover, or by the draft that changes it.
+  bool _locked(SavedRequest r) =>
+      r.sending || (_editing != null && r.id == _editing);
+
+  /// Stops the copies of the request, which then wait for Continue.
+  bool beginEdit(String key) {
+    final r = _find(key);
+    if (_editing != null || r == null || r.sending || r.content == null) {
+      return false;
+    }
+    _editing = r.id;
+    for (final f in r.files) {
+      _cancel(key, f.id);
+    }
+    _changed();
+    return true;
+  }
+
+  /// The request stays as it was.
+  void endEdit() {
+    _editing = null;
+    _changed();
+  }
+
+  /// Puts the changed request where [id] stood, or at the end when it is gone.
+  bool replace(String id, Map<String, Object?> frozen, Content content) {
+    final next = SavedRequest(_content(frozen, content))..wanted = true;
+    final index = requests.indexWhere((r) => r.id == id);
+    final all = [...requests];
+    index < 0 ? all.add(next) : all[index] = next;
+    if (!_write(all)) return false;
+    requests
+      ..clear()
+      ..addAll(all);
+    _editing = null;
+    _starting = true;
+    for (final f in next.files) {
+      if (f.needsCopy) _start(next, f);
+    }
+    _starting = false;
+    _changed();
+    return true;
+  }
+
   bool stop(String key, String id) {
     final r = _find(key);
     if (r == null ||
-        r.sending ||
+        _locked(r) ||
         _copies[(key, id)]?.value.state != CopyState.copying ||
         !_write(requests)) {
       return false;
@@ -215,7 +264,7 @@ class Outbox extends ChangeNotifier {
 
   bool resume(String key) {
     final r = _find(key);
-    if (r == null || r.sending) return false;
+    if (r == null || _locked(r)) return false;
     final files = r.files
         .where((f) => copyOf(r, f).state == CopyState.stopped)
         .toList();
@@ -232,7 +281,7 @@ class Outbox extends ChangeNotifier {
 
   bool retry(String key, String id) {
     final r = _find(key);
-    if (r == null || r.sending) return false;
+    if (r == null || _locked(r)) return false;
     final files = r.files.where(
       (f) => f.id == id && copyOf(r, f).state == CopyState.failed,
     );
@@ -248,7 +297,7 @@ class Outbox extends ChangeNotifier {
   bool _edit(String key, String id, Ref? next) {
     final r = _find(key);
     if (r == null ||
-        r.sending ||
+        _locked(r) ||
         r.content == null ||
         ![...r.content!.refs, ...r.content!.files].any((f) => f.id == id)) {
       return false;
@@ -256,7 +305,7 @@ class Outbox extends ChangeNotifier {
     final c = next == null
         ? r.content!.without(id)
         : r.content!.swapped(id, next);
-    if (c.isEmpty) return remove(key);
+    if (c.isEmpty) return _take(r);
     final json = _content({
       ...r.json,
       'commandId': newId(),
@@ -272,17 +321,20 @@ class Outbox extends ChangeNotifier {
     return true;
   }
 
-  bool remove(String key, {bool offerUndo = true}) {
+  bool remove(String key) {
     final r = _find(key);
-    if (r == null || r.sending) return false;
+    return r != null && _editing == null && !r.sending && _take(r);
+  }
+
+  bool _take(SavedRequest r) {
     final index = requests.indexOf(r);
     final all = [...requests]..removeAt(index);
     if (!_write(all)) return false;
     requests.removeAt(index);
     for (final f in r.files) {
-      _cancel(key, f.id);
+      _cancel(r.key, f.id);
     }
-    if (offerUndo) removed = RemovedRequest(r, index);
+    removed = RemovedRequest(r, index);
     _changed();
     return true;
   }
@@ -336,6 +388,7 @@ class Outbox extends ChangeNotifier {
           )
           .length;
   RequestStatus statusOf(SavedRequest r) {
+    if (_editing != null && r.id == _editing) return RequestStatus.changing;
     if (needsYouCount(r) > 0) return RequestStatus.needsYou;
     switch (r.answer) {
       case UpdateNeededReply() || RefusedReply(code: 'upgrade_required'):
@@ -367,6 +420,7 @@ class Outbox extends ChangeNotifier {
       if (blocked.contains(r.channel) || r.content == null) continue;
       final s = statusOf(r);
       if (r.sending ||
+          s == RequestStatus.changing ||
           s == RequestStatus.needsYou ||
           s == RequestStatus.refused ||
           s == RequestStatus.updateNeeded ||

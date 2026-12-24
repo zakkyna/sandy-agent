@@ -248,5 +248,8 @@
       }
     }
   },
-  "stateStopped": "Not copied yet"
+  "stateStopped": "Not copied yet",
+  "changingRequest": "Changing your request",
+  "cancelChange": "Cancel the change",
+  "statusChanging": "You are changing this"
 }

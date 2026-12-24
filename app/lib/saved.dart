@@ -124,8 +124,11 @@ class SavedRequestView extends StatelessWidget {
                 children: [
                   // Nobody has received it, so there is nothing to reply to.
                   if (moreOpen) action('quote', t.quoteMessage, onQuote),
-                  action('edit', t.edit, onEdit),
-                  action('remove', t.remove, onRemove),
+                  // One change at a time.
+                  if (outbox.editing == null) ...[
+                    action('edit', t.edit, onEdit),
+                    action('remove', t.remove, onRemove),
+                  ],
                   if (!moreOpen) action('more', t.more, onMore),
                 ],
               ),
@@ -140,6 +143,7 @@ class SavedRequestView extends StatelessWidget {
     final c = SandyColors.of(context);
     final status = outbox.statusOf(request);
     final (words, attention) = switch (status) {
+      RequestStatus.changing => (t.statusChanging, false),
       RequestStatus.needsYou => (
         t.statusNeedsYou(outbox.needsYouCount(request)),
         true,
@@ -225,7 +229,8 @@ class SavedRequestView extends StatelessWidget {
                       attention: copy.state == CopyState.failed,
                     ),
                   ),
-                  ..._actions(context, ref, copy, name),
+                  if (outbox.statusOf(request) != RequestStatus.changing)
+                    ..._actions(context, ref, copy, name),
                 ],
               ),
             ),

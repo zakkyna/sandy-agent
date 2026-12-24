@@ -38,64 +38,7 @@ Future<bool> focusMoves(WidgetTester tester) async {
   return !tester.widget<TextField>(field).focusNode!.hasPrimaryFocus;
 }
 
-class _NoDraftWrites extends DraftStore {
-  _NoDraftWrites(super.directory);
-  bool failing = false;
-  bool keepsList = false;
-  @override
-  bool saveOutbox(List<Map<String, Object?>> all) =>
-      !keepsList && super.saveOutbox(all);
-  @override
-  bool save(DraftScope scope, ComposerDraft draft) =>
-      !failing && super.save(scope, draft);
-}
-
 void main() {
-  testWidgets('a request taken back stays listed until the text is saved', (
-    tester,
-  ) async {
-    final store = _NoDraftWrites(tempDir());
-    final state = await pumpApp(tester, store);
-    await tester.enterText(field, 'Price list');
-    await tester.pump();
-    await tapKey(tester, 'send');
-    await tester.enterText(field, 'For Monday');
-    await tester.pumpAndSettle();
-    store.failing = true;
-    await tapKey(tester, 'edit-0');
-    await tapKey(tester, 'edit-0');
-    expect(store.outbox(), hasLength(1));
-    expect(state.composer.text, 'For Monday', reason: 'nothing moved yet');
-    expect(find.text('Not saved yet'), findsOneWidget);
-
-    store.failing = false;
-    await tapKey(tester, 'edit-0');
-    expect(state.composer.text, 'For Monday\nPrice list');
-    expect(store.outbox(), isEmpty);
-    await tester.pump(const Duration(seconds: 1));
-    expect(find.text('Not saved yet'), findsNothing);
-    state.composer.undo();
-    expect(state.composer.text, 'For Monday', reason: 'one undo');
-  });
-
-  testWidgets('a request that cannot leave the list is not copied out of it', (
-    tester,
-  ) async {
-    final store = _NoDraftWrites(tempDir());
-    final state = await pumpApp(tester, store);
-    await tester.enterText(field, 'Price list');
-    await tester.pump();
-    await tapKey(tester, 'send');
-    store.keepsList = true;
-    await tapKey(tester, 'edit-0');
-    await tapKey(tester, 'edit-0');
-    expect(state.composer.text, isEmpty);
-    await tester.pump(const Duration(seconds: 1));
-    final again = await restart(tester, store.directory);
-    expect(again.composer.text, isEmpty);
-    expect(DraftStore(store.directory).outbox(), hasLength(1));
-  });
-
   testWidgets('a suggestion is apart from the text and never sends', (
     tester,
   ) async {
@@ -170,7 +113,7 @@ void main() {
 
     state = await restart(tester, dir);
     await tapKey(tester, 'edit-0');
-    expect(ids(), [both[1]]);
+    expect(ids(), both);
     final back = state.composer.content;
     final original = formattedReply();
     expect(back.text, original.text);
