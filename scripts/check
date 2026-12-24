@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "${BASH_SOURCE[0]}")/.."
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo test --workspace --locked
+core_tree=$(cargo tree --locked -p sandy-core -e normal)
+if [[ "$core_tree" == *sandy-host* ]]; then
+  echo 'sandy-core must not depend on sandy-host' >&2
+  exit 1
+fi
+cargo metadata --locked --format-version 1 --no-deps | python3 -c '
+import json, sys
+metadata = json.load(sys.stdin)
+packages = {p["id"]: p for p in metadata["packages"] if p["id"] in metadata["workspace_members"]}
+names = {p["name"] for p in packages.values()}
+edges = {(p["name"], d["name"]) for p in packages.values() for d in p["dependencies"] if d["name"] in names and d["kind"] is None}
+if edges != {("sandy-host", "sandy-core")}:
+    sys.exit("unexpected workspace dependency edges: " + repr(edges))
+'
+echo 'All checks passed'
