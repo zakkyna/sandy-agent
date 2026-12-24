@@ -172,5 +172,103 @@
       },
       "code": "invalid_request"
     }
+  },
+  {
+    "name": "submit missing parts",
+    "request": {
+      "protocol": {
+        "major": 1,
+        "minor": 0
+      },
+      "operation": "SubmitMessage",
+      "commandId": "c-test",
+      "authorityGeneration": "1",
+      "channelId": "general",
+      "clientMessageId": "m-test",
+      "draft": {
+        "draftId": "d-test",
+        "revision": "1"
+      }
+    },
+    "reply": {
+      "status": "refused",
+      "protocol": {
+        "major": 1,
+        "minor": 0
+      },
+      "code": "invalid_request"
+    }
+  },
+  {
+    "name": "submit extra actor",
+    "request": {
+      "protocol": {
+        "major": 1,
+        "minor": 0
+      },
+      "operation": "SubmitMessage",
+      "commandId": "c-test",
+      "authorityGeneration": "1",
+      "channelId": "general",
+      "clientMessageId": "m-test",
+      "draft": {
+        "draftId": "d-test",
+        "revision": "1"
+      },
+      "parts": [
+        {
+          "kind": "text",
+          "text": "hello",
+          "marks": []
+        }
+      ],
+      "actor": "owner"
+    },
+    "reply": {
+      "status": "refused",
+      "protocol": {
+        "major": 1,
+        "minor": 0
+      },
+      "code": "invalid_request"
+    }
+  },
+  {
+    "name": "receipt missing commandId",
+    "request": {
+      "protocol": {
+        "major": 1,
+        "minor": 0
+      },
+      "operation": "GetReceipt"
+    },
+    "reply": {
+      "status": "refused",
+      "protocol": {
+        "major": 1,
+        "minor": 0
+      },
+      "code": "invalid_request"
+    }
+  },
+  {
+    "name": "receipt extra actor",
+    "request": {
+      "protocol": {
+        "major": 1,
+        "minor": 0
+      },
+      "operation": "GetReceipt",
+      "commandId": "c-test",
+      "actor": "owner"
+    },
+    "reply": {
+      "status": "refused",
+      "protocol": {
+        "major": 1,
+        "minor": 0
+      },
+      "code": "invalid_request"
+    }
   }
 ]
