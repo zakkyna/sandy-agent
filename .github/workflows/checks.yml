@@ -22,12 +22,28 @@ jobs:
           persist-credentials: false
       - run: rustup toolchain install
       - run: cargo fetch --locked
-      - run: ./scripts/check
+      - run: ./scripts/check rust
       - run: cargo run --locked -p sandy-host -- --smoke
+  app:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      FLUTTER_VERSION: 3.50.3
+      FLUTTER_COMMIT: 493b58a7f990b9f69491a0116208c713946ece77
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the pinned Flutter
+        run: |
+          git clone --quiet --depth 1 --branch "$FLUTTER_VERSION" https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
+          test "$(git -C "$RUNNER_TEMP/flutter" rev-parse HEAD)" = "$FLUTTER_COMMIT"
+          echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
+      - run: ./scripts/check app
   checks:
-    needs: [rust]
+    needs: [rust, app]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
-      - run: test '${{ needs.rust.result }}' = success
+      - run: test '${{ needs.rust.result }} ${{ needs.app.result }}' = 'success success'
