@@ -8,4 +8,8 @@
 | signal-hook | 0.4.6 | MIT OR Apache-2.0 | https://github.com/vorner/signal-hook |
 | tempfile | 3.27.0 | MIT OR Apache-2.0 | https://github.com/Stebalien/tempfile |
 
+**App.** Flutter 3.50.3 (BSD-3-Clause), `material_ui`, `path_provider` and `intl` (BSD-3-Clause), all from the Flutter and Dart teams. `app/pubspec.lock` records the exact versions.
+
+**App fonts.** [Atkinson Hyperlegible Next](https://github.com/googlefonts/atkinson-hyperlegible-next) at commit 7925f50f and [Atkinson Hyperlegible Mono](https://github.com/googlefonts/atkinson-hyperlegible-next-mono) at commit 154d5036, SIL Open Font License 1.1. The license texts are in `app/assets/fonts` and appear on the app's license page.
+
 Release builds need the full list of transitive dependencies and their applicable notices.
