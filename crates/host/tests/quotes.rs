@@ -483,3 +483,23 @@ fn edge_item_count_is_not_mistaken_for_a_year() {
     let result = offer("Isi 2000 boxes.\nRp78,000 per pack.\nDelivery Rp12,000.\n");
     assert_eq!(result.pack_size, Some(2000));
 }
+
+#[test]
+fn a_price_for_several_items_is_not_a_price_for_one() {
+    for price in [
+        "Rp60,000 per 24 boxes",
+        "Rp60,000 for 24 boxes",
+        "Rp60,000 per dozen boxes",
+        "Rp60.000 selusin kotak",
+    ] {
+        let text = format!("Packs of 24 boxes.\n{price}\nDelivery: Rp12,000.\n");
+        let quote = read_quote(text.as_bytes(), "quote", "1").unwrap();
+        let offer = read_offer(&quote, "boxes", Side::Second);
+        assert_eq!(offer.pack_price, None, "{price}");
+        assert_eq!(
+            offer.open.iter().map(|o| o.kind.code()).collect::<Vec<_>>(),
+            ["price_unclear"],
+            "{price}"
+        );
+    }
+}

@@ -5,6 +5,10 @@ const PACK: &[&str] = &[
     "pack", "packs", "pak", "paket", "bundle", "bundles", "ikat", "carton", "cartons", "karton",
     "dus", "bal",
 ];
+const GROUPS: &[&str] = &[
+    "dozen", "dozens", "lusin", "selusin", "gross", "kodi", "sekodi", "rim", "serim", "hundred",
+    "ratus", "seratus",
+];
 const ITEMS: &[&[&str]] = &[
     &["box", "boxes", "kotak", "kardus", "boks"],
     &["bag", "bags", "kantong"],
@@ -834,6 +838,9 @@ pub fn read_offer(quote: &QuoteText, item: &str, side: Side) -> Offer {
                         || ITEMS.iter().any(|group| group.contains(&direct))
                         || item_matches(direct, &item)))
             });
+            // A unit price next to a quantity other than one may be the price of that quantity.
+            let several_units = basis == Some(FactKind::UnitPrice)
+                && (ns.iter().any(|n| n.count && n.value != Some(1)) || has(&s, GROUPS));
             if has(&s, &["handling"]) {
                 add_open(&mut open, OpenKind::OtherAmount, side, vec![c.place()]);
             } else if amounts.len() == 1
@@ -841,6 +848,7 @@ pub fn read_offer(quote: &QuoteText, item: &str, side: Side) -> Offer {
                 && !condition
                 && !range
                 && !multiple_packs
+                && !several_units
                 && basis.is_some()
                 && n.value.is_some_and(|v| {
                     v >= if basis == Some(FactKind::PackPrice) {
