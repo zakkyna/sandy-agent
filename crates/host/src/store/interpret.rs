@@ -1,5 +1,24 @@
 use super::*;
 use crate::store::attempts::MenuJob;
+use serde_json::Value;
+
+/// Sandy's answers to the messages of a channel, in the order it gave them.
+pub(super) fn replies(db: &Connection, channel: &str) -> Result<Vec<Value>, RefusalCode> {
+    let mut stmt = db.prepare("SELECT r.message_id,r.body FROM replies r JOIN messages m ON m.id=r.message_id WHERE m.channel_id=?1 ORDER BY r.rowid").map_err(|_| RefusalCode::StorageUnavailable)?;
+    let rows = stmt
+        .query_map([channel], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+        })
+        .map_err(|_| RefusalCode::StorageUnavailable)?;
+    rows.map(|row| {
+        let (message, body) = row.map_err(|_| RefusalCode::StorageUnavailable)?;
+        let mut reply: Value =
+            serde_json::from_str(&body).map_err(|_| RefusalCode::StorageUnavailable)?;
+        reply["messageId"] = message.into();
+        Ok(reply)
+    })
+    .collect()
+}
 
 /// A file that arrived for a message.
 pub(crate) struct Attached {
@@ -96,6 +115,30 @@ impl Store {
             });
         }
         Ok(unread)
+    }
+    /// Marks the message read and stores the one answer to it.
+    pub(crate) fn say(
+        &self,
+        message: &str,
+        body: &Value,
+        change: &str,
+        now: UnixMillis,
+    ) -> Result<(), RefusalCode> {
+        let mut db = self
+            .db
+            .lock()
+            .map_err(|_| RefusalCode::StorageUnavailable)?;
+        let tx = db
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(|_| RefusalCode::StorageUnavailable)?;
+        self.attach_work_in(&tx, message, Interpretation::None, change, &[])?;
+        write(
+            &tx,
+            "INSERT INTO replies(message_id,body,created) VALUES(?1,?2,?3)",
+            params![message, body.to_string(), now.0 as i64],
+        )?;
+        self.hook("before_reading_commit");
+        tx.commit().map_err(|_| RefusalCode::StorageUnavailable)
     }
     /// Marks the message read and creates its work and job in one step, so a
     /// stopped host never leaves work without a job.

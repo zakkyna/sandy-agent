@@ -481,6 +481,9 @@ pub struct View {
     pub queue: Vec<Value>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub messages: Vec<Value>,
+    /// Sandy's answers, one per message at most.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub replies: Vec<Value>,
 }
 
 #[derive(Deserialize)]

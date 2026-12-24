@@ -1,5 +1,6 @@
 //! Turns stored messages into work and runs it, one step at a time.
 use crate::files::artifacts::Files;
+use crate::files::menu_pdf::title_for;
 use crate::files::price_list::{DeclaredFormat, read_price_list};
 use crate::run_work::{Step, run_next};
 use crate::store::attempts::{Lane, MenuJob};
@@ -73,35 +74,47 @@ fn heard(workspace: &Workspace, message: &Unread) -> Heard {
     }
 }
 
-/// Makes work of the first message that can be read.
+/// Reads the oldest unread message and either starts its work or answers it.
 fn read_next(workspace: &Workspace, interpreter: &dyn Interpreter) -> Result<bool, RefusalCode> {
     let session = workspace.local_session()?;
+    let id = |prefix| {
+        workspace
+            .ids
+            .id(prefix)
+            .map_err(|_| RefusalCode::StorageUnavailable)
+    };
     for message in workspace.store.unread(&session)? {
-        let Reading::MakeList {
-            source_id,
-            language,
-        } = interpreter.interpret(&heard(workspace, &message))
-        else {
-            continue;
+        let heard = heard(workspace, &message);
+        let done = match interpreter.interpret(&heard) {
+            Reading::Say(said) => workspace.store.say(
+                &message.message,
+                &said.body(interpreter.scripted()),
+                &id("chg_")?,
+                workspace.clock.now(),
+            ),
+            Reading::MakeList {
+                source_id,
+                language,
+            } => {
+                let name = heard
+                    .files
+                    .iter()
+                    .find(|file| file.source_id == source_id)
+                    .map_or("", |file| file.name.as_str());
+                let job = MenuJob {
+                    title: title_for(name, &language),
+                    source_id,
+                    language,
+                    lane: Lane::Interactive,
+                    uses: Vec::new(),
+                };
+                let ids = (id("wrk_")?, id("qst_")?, id("chg_")?);
+                workspace
+                    .store
+                    .begin_list(&session, &message.message, &job, ids)
+            }
         };
-        let job = MenuJob {
-            source_id,
-            title: if language == "id" { "Daftar" } else { "List" }.into(),
-            language,
-            lane: Lane::Interactive,
-            uses: Vec::new(),
-        };
-        let id = |prefix| {
-            workspace
-                .ids
-                .id(prefix)
-                .map_err(|_| RefusalCode::StorageUnavailable)
-        };
-        let ids = (id("wrk_")?, id("qst_")?, id("chg_")?);
-        match workspace
-            .store
-            .begin_list(&session, &message.message, &job, ids)
-        {
+        match done {
             Ok(()) => return Ok(true),
             // Read by someone else since the list was taken.
             Err(RefusalCode::Conflict) => {}

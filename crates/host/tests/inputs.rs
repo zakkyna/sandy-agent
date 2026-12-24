@@ -1,6 +1,9 @@
 //! Attached files and the step from a stored sentence to work.
 use sandy_core::ports::{Clock, IdSource, Session, UnixMillis};
 use sandy_core::protocol::Query;
+use sandy_host::files::inspect_pdf::inspect_pdf;
+use sandy_host::files::menu_pdf::{MenuDocument, title_for, write_menu_pdf};
+use sandy_host::files::price_list::{DeclaredFormat, read_price_list};
 use sandy_host::scripted::Scripted;
 use sandy_host::work_loop::step;
 use sandy_host::workspace::{Workspace, open_workspace_with_hook};
@@ -397,4 +400,242 @@ fn a_file_in_another_existing_channel_is_worked_on() {
     let work = |session: &Session| view(&workspace, session)["work"].as_array().unwrap().len();
     assert_eq!(work(&workspace.local_session().unwrap()), 1);
     assert_eq!(work(&Session::owner()), 0);
+}
+
+/// An item id, the file name and the content.
+type Sent<'a> = (&'a str, &'a str, &'a [u8]);
+
+/// Sends each sentence with its files and returns what Sandy said, naming the
+/// message by the client's id.
+fn said(workspace: &Workspace, sentences: &[(&str, &str, &[Sent])]) -> Vec<Value> {
+    let mut clients = std::collections::BTreeMap::new();
+    for (command, text, files) in sentences {
+        let mut request = message(command, text, None);
+        for (item, name, bytes) in *files {
+            let mut chunk = put(item, bytes, 0, bytes.len());
+            chunk["name"] = (*name).into();
+            assert_eq!(send(workspace, &chunk)["input"]["state"], "available");
+            let mut part = attachment(item, bytes);
+            part["name"] = (*name).into();
+            request["parts"].as_array_mut().unwrap().push(part);
+        }
+        let sent = send(workspace, &request);
+        let id = sent["receipt"]["message"]["messageId"].as_str().unwrap();
+        clients.insert(id.to_owned(), command.to_string());
+    }
+    run(workspace);
+    let mut replies = view(workspace, &Session::owner())["replies"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    for reply in &mut replies {
+        reply["messageId"] = clients[reply["messageId"].as_str().unwrap()].clone().into();
+    }
+    replies
+}
+fn codes(replies: &[Value]) -> Vec<&str> {
+    replies
+        .iter()
+        .map(|r| r["code"].as_str().unwrap())
+        .collect()
+}
+fn no_work(root: &Path) {
+    for table in ["work", "work_jobs", "results"] {
+        let sql = format!("SELECT count(*) FROM {table}");
+        assert_eq!(number(root, &sql), 0, "{table}");
+    }
+}
+
+#[test]
+fn a_request_sandy_cannot_do_gets_one_honest_answer() {
+    let temp = tempfile::tempdir().unwrap();
+    let workspace = open(temp.path());
+    let replies = said(
+        &workspace,
+        &[("weather", "What is the weather tomorrow?", &[])],
+    );
+    assert_eq!(
+        replies,
+        [
+            json!({"messageId":"weather","code":"cannot_do_yet","can":["list_from_file","change_amount"],"scripted":true})
+        ]
+    );
+    drop(workspace);
+    let workspace = open(temp.path());
+    run(&workspace);
+    let after = view(&workspace, &Session::owner());
+    assert_eq!(after["replies"].as_array().unwrap().len(), 1);
+    no_work(temp.path());
+}
+
+#[test]
+fn a_change_without_a_file_asks_for_the_file() {
+    let temp = tempfile::tempdir().unwrap();
+    let workspace = open(temp.path());
+    let replies = said(
+        &workspace,
+        &[
+            ("english", "Change banana bread to 48,000", &[]),
+            ("indonesian", "Ubah harga kue pisang jadi 48.000", &[]),
+        ],
+    );
+    assert_eq!(codes(&replies), ["needs_file", "needs_file"]);
+    no_work(temp.path());
+}
+
+#[test]
+fn a_file_sandy_cannot_read_is_named_not_guessed() {
+    let temp = tempfile::tempdir().unwrap();
+    let workspace = open(temp.path());
+    let text = "Change banana bread to 48,000";
+    let replies = said(
+        &workspace,
+        &[
+            (
+                "noise",
+                text,
+                &[("noise", "notes.txt", b"\xff\xfe\x00\x9c")],
+            ),
+            (
+                "dollars",
+                text,
+                &[("dollars", "bread.txt", b"bread $1000\n")],
+            ),
+            (
+                "two",
+                text,
+                &[
+                    ("bakery", "bakery.csv", BAKERY),
+                    ("expenses", "expenses.csv", EXPENSES),
+                ],
+            ),
+        ],
+    );
+    assert_eq!(
+        replies,
+        [
+            json!({"messageId":"noise","code":"file_unclear","name":"notes.txt","reason":"unsupported_format","scripted":true}),
+            json!({"messageId":"dollars","code":"file_unclear","name":"bread.txt","reason":"uncertain_currency","scripted":true}),
+            json!({"messageId":"two","code":"one_file_only","scripted":true}),
+        ]
+    );
+    no_work(temp.path());
+}
+
+#[test]
+fn a_hypothetical_question_changes_nothing() {
+    let temp = tempfile::tempdir().unwrap();
+    let workspace = open(temp.path());
+    let replies = said(
+        &workspace,
+        &[(
+            "what-if",
+            "What if brownies cost 40,000?",
+            &[("bakery", "bakery.csv", BAKERY)],
+        )],
+    );
+    assert_eq!(codes(&replies), ["cannot_do_yet"]);
+    no_work(temp.path());
+}
+
+#[test]
+fn an_answer_is_stored_once_after_a_crash() {
+    let request = message("weather", "What is the weather tomorrow?", None);
+    if let Ok(root) = std::env::var("SANDY_REPLY_CRASH_ROOT") {
+        let workspace = open_at(
+            Path::new(&root),
+            now(),
+            Some("before_reading_commit".into()),
+        );
+        send(&workspace, &request);
+        run(&workspace);
+        panic!("crash point was not reached");
+    }
+    let temp = tempfile::tempdir().unwrap();
+    let status = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "an_answer_is_stored_once_after_a_crash"])
+        .env("SANDY_REPLY_CRASH_ROOT", temp.path())
+        .status()
+        .unwrap();
+    assert!(!status.success());
+    let workspace = open(temp.path());
+    assert_eq!(number(temp.path(), "SELECT count(*) FROM replies"), 0);
+    run(&workspace);
+    run(&workspace);
+    assert_eq!(number(temp.path(), "SELECT count(*) FROM replies"), 1);
+    assert_eq!(
+        number(temp.path(), "SELECT sum(interpreted) FROM messages"),
+        1
+    );
+}
+
+#[test]
+fn a_file_name_becomes_the_title() {
+    let list = read_price_list(EXPENSES, "s", "1", DeclaredFormat::default()).unwrap();
+    let long = format!("{}.csv", "n".repeat(80));
+    for (name, language, title) in [
+        ("december-expenses.csv", "en", "December expenses"),
+        ("harga_kue 2026-12.txt", "id", "Harga kue 2026-12"),
+        ("office--coffee_fees.v2.csv", "en", "Office--coffee fees.v2"),
+        ("Rp list.csv", "en", "List"),
+        ("party \u{1F389}.csv", "id", "Daftar"),
+        ("cafe\u{301}.csv", "en", "List"),
+        (".csv", "id", "Daftar"),
+        (long.as_str(), "en", "List"),
+    ] {
+        assert_eq!(title_for(name, language), title, "{name}");
+        let pdf = write_menu_pdf(&MenuDocument {
+            title: title.into(),
+            language: language.into(),
+            list: list.clone(),
+        })
+        .unwrap();
+        assert_eq!(inspect_pdf(&pdf).unwrap().title.unwrap().text, title);
+    }
+    let temp = tempfile::tempdir().unwrap();
+    let workspace = open(temp.path());
+    said(
+        &workspace,
+        &[(
+            "change",
+            "Change electricity to 360,000",
+            &[("expenses", "december-expenses.csv", EXPENSES)],
+        )],
+    );
+    let digest: String = db(temp.path())
+        .query_row("SELECT digest FROM results", [], |r| r.get(0))
+        .unwrap();
+    let pdf = std::fs::read(temp.path().join("files/objects").join(digest)).unwrap();
+    assert_eq!(
+        inspect_pdf(&pdf).unwrap().title.unwrap().text,
+        "December expenses"
+    );
+}
+
+#[test]
+fn reply_fixture_matches_the_host() {
+    let temp = tempfile::tempdir().unwrap();
+    let workspace = open(temp.path());
+    let fixture: Value = serde_json::from_str(include_str!(
+        "../../../protocol/fixtures/reply-overview.json"
+    ))
+    .unwrap();
+    let text = "Change banana bread to 48,000";
+    let replies = said(
+        &workspace,
+        &[
+            ("needs-file", text, &[]),
+            ("weather", "What is the weather tomorrow?", &[]),
+            (
+                "two-files",
+                text,
+                &[
+                    ("bakery", "bakery.csv", BAKERY),
+                    ("expenses", "expenses.csv", EXPENSES),
+                ],
+            ),
+            ("unclear", text, &[("notes", "notes.txt", b"\xff")]),
+        ],
+    );
+    assert_eq!(Value::from(replies), fixture[0]["reply"]["view"]["replies"]);
 }

@@ -98,10 +98,40 @@ sealed class HostReply {
   bool get operationEnabled => false;
 }
 
+enum SandyReplyCode {
+  needsFile,
+  cannotDoYet,
+  oneFileOnly,
+  fileUnclear,
+
+  /// A newer answer: Sandy did answer, but this app cannot word it.
+  other,
+}
+
+/// Sandy's answer to a message it cannot work on. The app writes the sentence.
+class SandyReply {
+  const SandyReply(
+    this.messageId,
+    this.code,
+    this.scripted, {
+    this.name,
+    this.reason,
+    this.can = const [],
+  });
+  final String messageId;
+  final SandyReplyCode code;
+
+  /// Whether fixed rules gave the answer, not a model.
+  final bool scripted;
+  final String? name, reason;
+  final List<String> can;
+}
+
 class OverviewReply extends HostReply {
-  const OverviewReply(this.viewRef, this.revision);
+  const OverviewReply(this.viewRef, this.revision, [this.replies = const []]);
   final String viewRef;
   final String revision;
+  final List<SandyReply> replies;
   @override
   bool get operationEnabled => true;
 }
@@ -161,15 +191,20 @@ HostReply decodeReply(Object? json) {
     }
     if (json case {
       'status': 'ok',
-      'view': {
-        'viewRef': final String viewRef,
-        'revision': final String revision,
-        'results': List<Object?> _,
-        'questions': List<Object?> _,
-        'work': List<Object?> _,
-      },
+      'view':
+          {
+            'viewRef': final String viewRef,
+            'revision': final String revision,
+            'results': List<Object?> _,
+            'questions': List<Object?> _,
+            'work': List<Object?> _,
+          } &&
+          final Map<Object?, Object?> view,
     }) {
-      return OverviewReply(viewRef, revision);
+      final replies = _replies(view['replies']);
+      return replies == null
+          ? update
+          : OverviewReply(viewRef, revision, replies);
     }
     if (json case {'status': 'refused', 'code': final String code}
         when _refusals.contains(code)) {
@@ -177,6 +212,43 @@ HostReply decodeReply(Object? json) {
     }
   }
   return update;
+}
+
+const _replyCodes = {
+  'needs_file': SandyReplyCode.needsFile,
+  'cannot_do_yet': SandyReplyCode.cannotDoYet,
+  'one_file_only': SandyReplyCode.oneFileOnly,
+  'file_unclear': SandyReplyCode.fileUnclear,
+};
+
+/// The host leaves the list out when it is empty. Null when one is unreadable.
+List<SandyReply>? _replies(Object? json) {
+  if (json == null) return const [];
+  if (json is! List) return null;
+  final replies = <SandyReply>[];
+  for (final item in json) {
+    if (item case {
+      'messageId': final String messageId,
+      'code': final String code,
+      'scripted': final bool scripted,
+    }) {
+      final name = item['name'], reason = item['reason'];
+      final can = item['can'];
+      replies.add(
+        SandyReply(
+          messageId,
+          _replyCodes[code] ?? SandyReplyCode.other,
+          scripted,
+          name: name is String ? name : null,
+          reason: reason is String ? reason : null,
+          can: can is List ? can.whereType<String>().toList() : const [],
+        ),
+      );
+    } else {
+      return null;
+    }
+  }
+  return replies;
 }
 
 /// The host as the client sees it. T02 has no transport.

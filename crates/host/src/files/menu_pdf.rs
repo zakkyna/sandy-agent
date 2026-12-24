@@ -72,6 +72,56 @@ fn wrap(face: &rustybuzz::Face<'_>, name: &str, size: f32, available: f32) -> Op
     Some(vec![name[..index].into(), name[index..].into()])
 }
 
+const TITLE_SIZE: f32 = 34.0;
+
+fn title_fits(bold: &rustybuzz::Face<'_>, title: &str) -> bool {
+    width(bold, title, TITLE_SIZE) <= WIDTH - MARGIN * 2.0
+}
+
+/// The title of a list made from a file: the person's own file name where the
+/// page can carry it and the reader cannot take it for a price.
+pub fn title_for(name: &str, language: &str) -> String {
+    let stem: Vec<char> = name
+        .rsplit_once('.')
+        .map_or(name, |(stem, _)| stem)
+        .chars()
+        .collect();
+    let spaced: String = stem
+        .iter()
+        .enumerate()
+        .map(|(i, &c)| {
+            let letter = |at: Option<usize>| {
+                at.and_then(|at| stem.get(at))
+                    .is_some_and(|c| c.is_alphabetic())
+            };
+            if c == '_' || (c == '-' && letter(i.checked_sub(1)) && letter(Some(i + 1))) {
+                ' '
+            } else {
+                c
+            }
+        })
+        .collect();
+    let mut title = spaced.split_whitespace().collect::<Vec<_>>().join(" ");
+    if let Some(first) = title.chars().next() {
+        title.replace_range(..first.len_utf8(), &first.to_uppercase().to_string());
+    }
+    let usable = !title.is_empty()
+        && !title.to_lowercase().starts_with("rp")
+        && title
+            .chars()
+            .all(|c| c.is_alphanumeric() || " -,.&()+".contains(c))
+        && rustybuzz::Face::from_slice(BOLD, 0).is_some_and(|bold| {
+            title.chars().all(|c| bold.glyph_index(c).is_some()) && title_fits(&bold, &title)
+        });
+    if usable {
+        title
+    } else if language == "id" {
+        "Daftar".into()
+    } else {
+        "List".into()
+    }
+}
+
 pub fn write_menu_pdf(menu: &MenuDocument) -> Result<Vec<u8>, MenuPdfError> {
     let face = rustybuzz::Face::from_slice(REGULAR, 0).ok_or(MenuPdfError::Font)?;
     let bold_face = rustybuzz::Face::from_slice(BOLD, 0).ok_or(MenuPdfError::Font)?;
@@ -84,7 +134,7 @@ pub fn write_menu_pdf(menu: &MenuDocument) -> Result<Vec<u8>, MenuPdfError> {
             }
         }
     }
-    if width(&bold_face, &menu.title, 34.0) > WIDTH - MARGIN * 2.0 {
+    if !title_fits(&bold_face, &menu.title) {
         return Err(MenuPdfError::TooManyRows);
     }
     let mut chosen = None;
@@ -130,7 +180,7 @@ pub fn write_menu_pdf(menu: &MenuDocument) -> Result<Vec<u8>, MenuPdfError> {
     surface.draw_text(
         Point::from_xy(MARGIN, 90.0),
         bold,
-        34.0,
+        TITLE_SIZE,
         &menu.title,
         false,
         TextDirection::Auto,

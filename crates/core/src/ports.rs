@@ -123,9 +123,41 @@ pub struct Heard {
 #[derive(Debug, PartialEq, Eq)]
 pub enum Reading {
     MakeList { source_id: String, language: String },
-    Unknown,
+    Say(Said),
+}
+/// Why Sandy answers instead of starting work. The app writes the sentence, so
+/// this carries no prose.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Said {
+    NeedsFile,
+    CannotDoYet,
+    OneFileOnly,
+    FileUnclear {
+        name: String,
+        reason: serde_json::Value,
+    },
+}
+impl Said {
+    /// The answer as the app receives it, without the message it answers.
+    pub fn body(&self, scripted: bool) -> serde_json::Value {
+        use serde_json::json;
+        let mut body = match self {
+            Self::NeedsFile => json!({"code":"needs_file"}),
+            Self::CannotDoYet => {
+                json!({"code":"cannot_do_yet","can":["list_from_file","change_amount"]})
+            }
+            Self::OneFileOnly => json!({"code":"one_file_only"}),
+            Self::FileUnclear { name, reason } => {
+                json!({"code":"file_unclear","name":name,"reason":reason["code"]})
+            }
+        };
+        body["scripted"] = scripted.into();
+        body
+    }
 }
 /// The model that reads a message. It proposes; the host decides what runs.
 pub trait Interpreter {
     fn interpret(&self, heard: &Heard) -> Reading;
+    /// Whether the answers come from fixed rules and not from a model.
+    fn scripted(&self) -> bool;
 }

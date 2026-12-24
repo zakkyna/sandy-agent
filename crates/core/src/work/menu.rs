@@ -170,11 +170,52 @@ fn plain(instruction: &str) -> String {
         .to_string()
 }
 
+/// How an instruction with one clause may start, and what it does.
+const VERBS: [(&str, &str); 11] = [
+    ("change ", "set"),
+    ("set ", "set"),
+    ("ubah ", "set"),
+    ("raise ", "up"),
+    ("increase ", "up"),
+    ("naikkan ", "up"),
+    ("lower ", "down"),
+    ("decrease ", "down"),
+    ("turunkan ", "down"),
+    ("make ", "match"),
+    ("samakan ", "match_id"),
+];
+/// Narrows an earlier change to one product.
+const ONLY_FOR: [&str; 2] = ["only for ", "hanya untuk "];
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Asked {
+    Make,
+    Change,
+}
+
+/// What a sentence asks to have done with a list, whether or not it can be done.
+/// A hypothetical question asks for nothing.
+pub fn asked(text: &str) -> Option<Asked> {
+    let s = plain(text);
+    if s.contains("what if") || s.contains("bagaimana kalau") {
+        return None;
+    }
+    if MAKE_MENU.contains(&s.as_str()) {
+        return Some(Asked::Make);
+    }
+    let change = KEEP_UNCHANGED.contains(&s.as_str())
+        || ONLY_FOR.iter().any(|start| s.starts_with(start))
+        || VERBS.iter().any(|(verb, op)| {
+            s.starts_with(verb) && (*op != "match" || s.contains(" the same price as "))
+        });
+    change.then_some(Asked::Change)
+}
+
 /// The products an instruction names a new amount for. "Only for" narrows an
 /// earlier change, so it does not count as naming a new one.
 fn targets(instruction: &str, context: &MenuContext) -> Vec<String> {
     let s = plain(instruction);
-    if s.starts_with("only for ") || s.starts_with("hanya untuk ") {
+    if ONLY_FOR.iter().any(|start| s.starts_with(start)) {
         return Vec::new();
     }
     let Ok(direction) = ground_instruction(instruction, context) else {
@@ -460,10 +501,7 @@ pub fn ground_instruction(instruction: &str, context: &MenuContext) -> Result<Di
     {
         return Err(Question::UnclearOperation { text });
     }
-    if let Some(name) = s
-        .strip_prefix("only for ")
-        .or_else(|| s.strip_prefix("hanya untuk "))
-    {
+    if let Some(name) = ONLY_FOR.iter().find_map(|start| s.strip_prefix(start)) {
         let row = find_row(name, list, &text)?;
         let previous = context
             .confirmed
@@ -547,31 +585,10 @@ pub fn ground_instruction(instruction: &str, context: &MenuContext) -> Result<Di
                 text,
             });
         }
-        let (op, rest) = if let Some(v) = part.strip_prefix("change ") {
-            ("set", v)
-        } else if let Some(v) = part.strip_prefix("set ") {
-            ("set", v)
-        } else if let Some(v) = part.strip_prefix("ubah ") {
-            ("set", v)
-        } else if let Some(v) = part.strip_prefix("raise ") {
-            ("up", v)
-        } else if let Some(v) = part.strip_prefix("increase ") {
-            ("up", v)
-        } else if let Some(v) = part.strip_prefix("naikkan ") {
-            ("up", v)
-        } else if let Some(v) = part.strip_prefix("lower ") {
-            ("down", v)
-        } else if let Some(v) = part.strip_prefix("decrease ") {
-            ("down", v)
-        } else if let Some(v) = part.strip_prefix("turunkan ") {
-            ("down", v)
-        } else if let Some(v) = part.strip_prefix("make ") {
-            ("match", v)
-        } else if let Some(v) = part.strip_prefix("samakan ") {
-            ("match_id", v)
-        } else {
-            return Err(Question::UnclearOperation { text });
-        };
+        let (op, rest) = VERBS
+            .iter()
+            .find_map(|(verb, op)| part.strip_prefix(verb).map(|rest| (*op, rest)))
+            .ok_or_else(|| Question::UnclearOperation { text: text.clone() })?;
         depends_on_amounts |= matches!(op, "up" | "down" | "match" | "match_id");
         let rest = rest
             .strip_prefix("the price of ")
@@ -690,6 +707,34 @@ pub fn apply_direction(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn asked_reads_both_languages() {
+        for text in ["Make the menu PDF.", "Buatkan PDF menu"] {
+            assert_eq!(asked(text), Some(Asked::Make), "{text}");
+        }
+        for text in [
+            "Change banana bread to 48,000",
+            "Ubah harga kue pisang jadi 48.000",
+            "  Raise brownies by 10% ",
+            "Turunkan brownies 2.000",
+            "Make brownies the same price as cinnamon roll",
+            "Hanya untuk brownies",
+            "Jangan ubah",
+        ] {
+            assert_eq!(asked(text), Some(Asked::Change), "{text}");
+        }
+        for text in [
+            "What is the weather tomorrow?",
+            "What if brownies cost 40,000?",
+            "Bagaimana kalau brownies jadi 40.000?",
+            "Change brownies, what if to 40,000",
+            "Make me a short invitation",
+            "",
+        ] {
+            assert_eq!(asked(text), None, "{text}");
+        }
+    }
 
     #[test]
     fn grouped_amount_requires_complete_groups_and_checked_range() {

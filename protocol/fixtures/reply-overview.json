@@ -1,0 +1,7 @@
+[
+  {
+    "name": "what Sandy says when it cannot do it yet",
+    "request": {"protocol":{"major":1,"minor":0},"operation":"GetOverview","viewRef":"general"},
+    "reply": {"status":"ok","protocol":{"major":1,"minor":0},"view":{"viewRef":"general","revision":"chg_1","results":[],"questions":[],"work":[],"replies":[{"messageId":"needs-file","code":"needs_file","scripted":true},{"messageId":"weather","code":"cannot_do_yet","can":["list_from_file","change_amount"],"scripted":true},{"messageId":"two-files","code":"one_file_only","scripted":true},{"messageId":"unclear","code":"file_unclear","name":"notes.txt","reason":"unsupported_format","scripted":true}]}}
+  }
+]

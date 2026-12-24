@@ -3,25 +3,39 @@
 //! exactly one place, which is where the model replaces it.
 use crate::files::menu_pdf::{MenuDocument, write_menu_pdf};
 use sandy_core::ports::{
-    Assignment, Cancellation, Heard, Interpreter, Reading, Worker, WorkerProposal, WorkerReply,
+    Assignment, Cancellation, Heard, Interpreter, Reading, Said, Worker, WorkerProposal,
+    WorkerReply,
 };
-use sandy_core::work::menu::{Proposal, reads_as_request};
+use sandy_core::work::menu::{Proposal, asked, reads_as_request};
 use sha2::{Digest, Sha256};
 
 pub struct Scripted;
 
 impl Interpreter for Scripted {
     fn interpret(&self, heard: &Heard) -> Reading {
-        let [file] = heard.files.as_slice() else {
-            return Reading::Unknown;
-        };
-        match &file.list {
-            Ok(list) if reads_as_request(&heard.text, list) => Reading::MakeList {
-                source_id: file.source_id.clone(),
-                language: language(heard).into(),
+        let asked = asked(&heard.text).is_some();
+        let said = match heard.files.as_slice() {
+            [] if asked => Said::NeedsFile,
+            [file] => match &file.list {
+                Ok(list) if reads_as_request(&heard.text, list) => {
+                    return Reading::MakeList {
+                        source_id: file.source_id.clone(),
+                        language: language(heard).into(),
+                    };
+                }
+                Err(question) if asked => Said::FileUnclear {
+                    name: file.name.clone(),
+                    reason: question.detail(),
+                },
+                _ => Said::CannotDoYet,
             },
-            _ => Reading::Unknown,
-        }
+            [_, _, ..] if asked => Said::OneFileOnly,
+            _ => Said::CannotDoYet,
+        };
+        Reading::Say(said)
+    }
+    fn scripted(&self) -> bool {
+        true
     }
 }
 

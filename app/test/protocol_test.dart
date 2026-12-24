@@ -115,6 +115,46 @@ void main() {
     }
   });
 
+  test('replies decode, unknown code included', () {
+    final cases = (fixture('reply-overview.json')! as List<Object?>)
+        .cast<Map<String, Object?>>();
+    final reply = cases.single['reply'];
+    final overview = decodeReply(reply) as OverviewReply;
+    expect(
+      [for (final r in overview.replies) (r.messageId, r.code, r.scripted)],
+      [
+        ('needs-file', SandyReplyCode.needsFile, true),
+        ('weather', SandyReplyCode.cannotDoYet, true),
+        ('two-files', SandyReplyCode.oneFileOnly, true),
+        ('unclear', SandyReplyCode.fileUnclear, true),
+      ],
+    );
+    expect(overview.replies[1].can, ['list_from_file', 'change_amount']);
+    expect(
+      (overview.replies[3].name, overview.replies[3].reason),
+      ('notes.txt', 'unsupported_format'),
+    );
+    Map<String, dynamic> changed(String field, Object? value) {
+      final copy = jsonDecode(jsonEncode(reply)) as Map<String, dynamic>;
+      copy['view']['replies'][0][field] = value;
+      return copy;
+    }
+
+    final newer = decodeReply(changed('code', 'sent_a_bill')) as OverviewReply;
+    expect(newer.replies[0].code, SandyReplyCode.other);
+    for (final (field, value) in [
+      ('messageId', null),
+      ('code', 3),
+      ('scripted', 'yes'),
+    ]) {
+      expect(
+        decodeReply(changed(field, value)),
+        isA<UpdateNeededReply>(),
+        reason: field,
+      );
+    }
+  });
+
   test('the table covers every fixture exchange', () {
     expect(expected.keys, exchanges.map((e) => e['name']));
   });
