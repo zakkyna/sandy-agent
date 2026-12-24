@@ -1,6 +1,6 @@
 use super::*;
 use crate::files::inspect_pdf::ObservedDocument;
-use sandy_core::ports::Artifact;
+use sandy_core::ports::{Artifact, Operation};
 use sandy_core::work::card::{self, Row};
 use sandy_core::work::impact::{self, Impact, InputKind, Observed, Purpose};
 use sandy_core::work::menu::{Approved, Earlier, Proposal};
@@ -44,6 +44,7 @@ pub struct MenuJob {
     pub uses: Vec<Use>,
 }
 pub(crate) struct Leased {
+    pub operation: Operation,
     pub work_id: String,
     pub attempt_id: String,
     pub generation: u64,
@@ -72,6 +73,8 @@ pub(crate) enum Next {
 /// What the independent reader saw in the file Sandy is about to save.
 pub(crate) struct Seen {
     pub document: ObservedDocument,
+    /// Whether the last line of the page is a total.
+    pub total: bool,
     pub file_rows: Vec<Row>,
     pub scripted: bool,
 }
@@ -81,8 +84,11 @@ impl Seen {
     fn facts(&self, previous: Option<Vec<Row>>) -> serde_json::Value {
         let document = &self.document;
         let (width, height) = document.page_size;
-        let rows: Vec<Row> = document
+        let total = document
             .rows
+            .last()
+            .filter(|row| self.total && row.name == "Total");
+        let rows: Vec<Row> = document.rows[..document.rows.len() - usize::from(total.is_some())]
             .iter()
             .map(|row| Row {
                 name: row.name.clone(),
@@ -102,7 +108,12 @@ impl Seen {
             })
             .collect();
         let title = document.title.as_ref().map(|title| title.text.as_str());
-        serde_json::json!({"title":title.unwrap_or_default(),"items":rows.len(),"page":{"width":width,"height":height},"othersMatch":card::others_match(&self.file_rows, &rows, &changed),"changes":changes,"rows":rows,"scripted":self.scripted})
+        let total = total.map(|row| row.amount.clone());
+        let mut facts = serde_json::json!({"title":title.unwrap_or_default(),"items":rows.len(),"page":{"width":width,"height":height},"othersMatch":card::others_match(&self.file_rows, &rows, &changed),"changes":changes,"rows":rows,"scripted":self.scripted});
+        if let Some(total) = total {
+            facts["total"] = total.into();
+        }
+        facts
     }
 }
 /// The rows of the version the person has now.
@@ -570,15 +581,16 @@ impl Store {
             .lock()
             .map_err(|_| RefusalCode::StorageUnavailable)?;
         let tx = err(db.transaction_with_behavior(TransactionBehavior::Immediate))?;
-        self.add_menu_job_in(&tx, session, work, job)?;
+        self.add_job_in(&tx, session, work, job, Operation::ListPdf)?;
         err(tx.commit())
     }
-    pub(super) fn add_menu_job_in(
+    pub(super) fn add_job_in(
         &self,
         tx: &Transaction<'_>,
         session: &Session,
         work: &str,
         job: &MenuJob,
+        operation: Operation,
     ) -> Result<(), RefusalCode> {
         authorize(tx, self, session)?;
         let row: Option<(String, String)> = err(tx
@@ -616,8 +628,14 @@ impl Store {
         }
         write(
             tx,
-            "INSERT INTO work_jobs(work_id,operation,title,language,lane) VALUES(?1,'menu_pdf',?2,?3,?4)",
-            params![work, job.title, job.language, job.lane.as_str()],
+            "INSERT INTO work_jobs(work_id,operation,title,language,lane) VALUES(?1,?2,?3,?4,?5)",
+            params![
+                work,
+                operation.as_str(),
+                job.title,
+                job.language,
+                job.lane.as_str()
+            ],
         )?;
         write(
             tx,
@@ -750,7 +768,7 @@ impl Store {
             err(tx.commit())?;
             return Ok(Next::Idle);
         }
-        let mut stmt=err(tx.prepare("SELECT w.id,w.channel_id,w.message_id,w.revision,j.title,j.language,j.lane,i.reference FROM work w JOIN work_jobs j ON j.work_id=w.id JOIN work_inputs i ON i.work_id=w.id AND i.kind='source' AND i.purpose='basis' WHERE w.state IN ('pending','changed','interrupted') AND j.operation='menu_pdf' ORDER BY CASE j.lane WHEN 'interactive' THEN 0 ELSE 1 END,w.rowid"))?;
+        let mut stmt=err(tx.prepare("SELECT w.id,w.channel_id,w.message_id,w.revision,j.title,j.language,j.lane,i.reference,j.operation FROM work w JOIN work_jobs j ON j.work_id=w.id JOIN work_inputs i ON i.work_id=w.id AND i.kind='source' AND i.purpose='basis' WHERE w.state IN ('pending','changed','interrupted') ORDER BY CASE j.lane WHEN 'interactive' THEN 0 ELSE 1 END,w.rowid"))?;
         let mut rows = err(err(stmt.query_map([], |r| {
             Ok((
                 r.get::<_, String>(0)?,
@@ -761,6 +779,7 @@ impl Store {
                 r.get::<_, String>(5)?,
                 r.get::<_, String>(6)?,
                 r.get::<_, String>(7)?,
+                r.get::<_, String>(8)?,
             ))
         }))?
         .collect::<rusqlite::Result<Vec<_>>>())?;
@@ -774,7 +793,11 @@ impl Store {
         if background_turn(&recent, background) {
             rows.sort_by_key(|row| row.6 != "background");
         }
-        for (work, channel, message, revision, title, language, lane, source) in rows {
+        for (work, channel, message, revision, title, language, lane, source, operation) in rows {
+            // A kind of job this host does not know is left alone.
+            let Some(operation) = Operation::parse(&operation) else {
+                continue;
+            };
             if lane == "background" && background >= SLOTS - 1 {
                 continue;
             }
@@ -1049,6 +1072,7 @@ impl Store {
             touched.extend(audience(&tx, &work, &channel)?);
             changes_in(&tx, &touched, change)?;
             let lease = Leased {
+                operation,
                 work_id: work,
                 attempt_id: id,
                 generation,

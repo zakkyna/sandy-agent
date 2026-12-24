@@ -496,6 +496,7 @@ fn a_worker_cannot_pass_its_own_work() {
                     title: a.title.clone(),
                     language: a.language.clone(),
                     list: a.base.clone(),
+                    total: None,
                 },
             )
             .unwrap();

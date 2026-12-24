@@ -600,6 +600,7 @@ fn a_file_name_becomes_the_title() {
             title: title.into(),
             language: language.into(),
             list: list.clone(),
+            total: None,
         })
         .unwrap();
         assert_eq!(inspect_pdf(&pdf).unwrap().title.unwrap().text, title);

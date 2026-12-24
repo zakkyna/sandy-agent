@@ -66,6 +66,11 @@ pub enum Question {
     UnsupportedFormat {
         text: String,
     },
+    /// The file's own total line is not the sum of its rows.
+    TotalInFile {
+        stated: Rupiah,
+        sum: Rupiah,
+    },
 }
 
 impl Question {
@@ -86,6 +91,9 @@ impl Question {
             Self::UnclearOperation { .. } => json!({"code":"unclear_operation"}),
             Self::RoundingNeeded { .. } => json!({"code":"rounding_needed"}),
             Self::UnsupportedFormat { .. } => json!({"code":"unsupported_format"}),
+            Self::TotalInFile { stated, sum } => {
+                json!({"code":"total_in_file","stated":format_rupiah(*stated),"sum":format_rupiah(*sum)})
+            }
         }
     }
 }
@@ -150,12 +158,55 @@ pub struct Replay {
     pub applied: Vec<usize>,
 }
 
-const MAKE_MENU: [&str; 4] = [
+const MAKE_LIST: [&str; 8] = [
     "make the menu pdf",
     "make the menu",
     "buatkan pdf menu",
     "buat pdf menu",
+    "make the list",
+    "make the list pdf",
+    "buat daftar",
+    "buatkan pdf daftar",
 ];
+const TIDY: [&str; 4] = [
+    "tidy up this month's expenses from my file",
+    "tidy up my expense notes",
+    "rapikan pengeluaran bulan ini dari file saya",
+    "rapikan catatan pengeluaran saya",
+];
+const OWN_TOTAL: [&str; 4] = ["total", "grand total", "jumlah", "total pengeluaran"];
+
+/// Whether the sentence asks for a list with a total under it.
+pub fn wants_total(text: &str) -> bool {
+    TIDY.contains(&plain(text).replace('\u{2019}', "'").as_str())
+}
+
+/// Adds amounts. A sum too large to hold is asked about, never wrapped.
+fn sum(rows: &[PriceRow]) -> Result<Rupiah, Question> {
+    rows.iter()
+        .try_fold(0u64, |sum, row| sum.checked_add(row.amount.0))
+        .map(Rupiah)
+        .ok_or_else(|| Question::UnclearAmount {
+            text: String::new(),
+        })
+}
+
+/// Leaves out the file's own total line, so that Sandy prints its own. One
+/// that does not add up is asked about.
+pub fn without_own_total(mut list: PriceList) -> Result<PriceList, Question> {
+    let Some((last, rows)) = list.rows.split_last() else {
+        return Ok(list);
+    };
+    if rows.is_empty() || !OWN_TOTAL.contains(&folded(&last.name).as_str()) {
+        return Ok(list);
+    }
+    let (stated, sum) = (last.amount, sum(rows)?);
+    if stated != sum {
+        return Err(Question::TotalInFile { stated, sum });
+    }
+    list.rows.pop();
+    Ok(list)
+}
 const KEEP_UNCHANGED: [&str; 4] = [
     "keep the list unchanged",
     "keep the menu unchanged",
@@ -200,7 +251,7 @@ pub fn asked(text: &str) -> Option<Asked> {
     if s.contains("what if") || s.contains("bagaimana kalau") {
         return None;
     }
-    if MAKE_MENU.contains(&s.as_str()) {
+    if MAKE_LIST.contains(&s.as_str()) || wants_total(text) {
         return Some(Asked::Make);
     }
     let change = KEEP_UNCHANGED.contains(&s.as_str())
@@ -501,6 +552,20 @@ pub fn changes_list(text: &str, list: &PriceList) -> bool {
 pub fn ground_instruction(instruction: &str, context: &MenuContext) -> Result<Direction, Question> {
     let text = instruction.to_string();
     let mut s = folded(instruction);
+    let list = context.approved.as_ref().unwrap_or(&context.original);
+    let unchanged = || {
+        Ok(Direction {
+            text: instruction.to_string(),
+            source: list.source.clone(),
+            changes: Vec::new(),
+            relative: Vec::new(),
+            depends_on_amounts: false,
+        })
+    };
+    // These carry an apostrophe, which would otherwise read as a quote.
+    if wants_total(instruction) {
+        return unchanged();
+    }
     if s.contains('"')
         || s.contains('“')
         || s.contains('”')
@@ -511,15 +576,8 @@ pub fn ground_instruction(instruction: &str, context: &MenuContext) -> Result<Di
         return Err(Question::UnclearOperation { text });
     }
     s = s.trim_end_matches(['.', '!', '?']).trim().to_string();
-    let list = context.approved.as_ref().unwrap_or(&context.original);
-    if MAKE_MENU.contains(&s.as_str()) || KEEP_UNCHANGED.contains(&s.as_str()) {
-        return Ok(Direction {
-            text,
-            source: list.source.clone(),
-            changes: Vec::new(),
-            relative: Vec::new(),
-            depends_on_amounts: false,
-        });
+    if MAKE_LIST.contains(&s.as_str()) || KEEP_UNCHANGED.contains(&s.as_str()) {
+        return unchanged();
     }
     if s.contains("don't ")
         || s.contains("do not ")
@@ -851,6 +909,44 @@ mod tests {
             "",
         ] {
             assert_eq!(asked(text), None, "{text}");
+        }
+    }
+
+    #[test]
+    fn other_quoted_text_is_still_refused() {
+        let source = SourceVersion {
+            source_id: "list".into(),
+            version: "1".into(),
+            digest: "digest".into(),
+        };
+        let context = MenuContext {
+            original: PriceList {
+                source,
+                rows: Vec::new(),
+            },
+            approved: None,
+            confirmed: Vec::new(),
+        };
+        for text in [
+            "Tidy up this month's expenses from my file",
+            "Tidy up this month\u{2019}s expenses from my file.",
+        ] {
+            assert!(wants_total(text), "{text}");
+            assert!(ground_instruction(text, &context).is_ok(), "{text}");
+        }
+        for text in [
+            "Tidy up this month's expenses from my file and make it cheap",
+            "Make the month's list",
+            "Keep the 'list' unchanged",
+        ] {
+            assert!(!wants_total(text), "{text}");
+            assert!(
+                matches!(
+                    ground_instruction(text, &context),
+                    Err(Question::UnclearOperation { .. })
+                ),
+                "{text}"
+            );
         }
     }
 
@@ -1386,6 +1482,7 @@ pub struct ExpectedMenu {
     instruction: String,
     title: Option<String>,
     changes: Vec<ProposedChange>,
+    total: Option<Rupiah>,
 }
 
 impl ExpectedMenu {
@@ -1416,7 +1513,16 @@ impl ExpectedMenu {
             instruction: instruction.into(),
             title: None,
             changes,
+            total: None,
         })
+    }
+    /// The sum the file must show under its rows.
+    pub fn total(&self) -> Option<Rupiah> {
+        self.total
+    }
+    pub fn with_total(mut self) -> Result<Self, Question> {
+        self.total = Some(sum(&self.result.rows)?);
+        Ok(self)
     }
     pub fn with_title(mut self, title: &str) -> Self {
         self.title = Some(title.into());
@@ -1536,13 +1642,20 @@ pub fn verify_result(
     observed: &ObservedMenu,
     proposal: &Proposal,
 ) -> Verification {
+    // A list with a total is compared without its last line, which is checked
+    // on its own.
+    let total_line = expected
+        .total
+        .and(observed.rows.last())
+        .filter(|row| row.name == "Total");
+    let rows = &observed.rows[..observed.rows.len() - usize::from(total_line.is_some())];
     let expected_names: Vec<_> = expected
         .result
         .rows
         .iter()
         .map(|r| r.name.clone())
         .collect();
-    let observed_names: Vec<_> = observed.rows.iter().map(|r| r.name.clone()).collect();
+    let observed_names: Vec<_> = rows.iter().map(|r| r.name.clone()).collect();
     let mut sorted_expected = expected_names.clone();
     let mut sorted_observed = observed_names.clone();
     sorted_expected.sort();
@@ -1697,27 +1810,24 @@ pub fn verify_result(
             },
         ),
     );
-    let amounts_pass = observed.rows.len() == expected.result.rows.len()
-        && observed
-            .rows
+    let amounts_pass = rows.len() == expected.result.rows.len()
+        && rows
             .iter()
             .zip(&expected.result.rows)
             .all(|(a, b)| a.amount == format_rupiah(b.amount));
-    let mut amount_index = observed
-        .rows
+    let mut amount_index = rows
         .iter()
         .zip(&expected.result.rows)
         .position(|(a, b)| a.amount != format_rupiah(b.amount))
         .unwrap_or(0);
     if !amounts_pass
         && amount_index == 0
-        && observed
-            .rows
+        && rows
             .first()
             .zip(expected.result.rows.first())
             .is_some_and(|(a, b)| a.amount == format_rupiah(b.amount))
     {
-        amount_index = observed.rows.len().min(expected.result.rows.len());
+        amount_index = rows.len().min(expected.result.rows.len());
     }
     if amounts_pass && !expected.changes.is_empty() {
         amount_index = expected.changes[0].position as usize;
@@ -1727,7 +1837,7 @@ pub fn verify_result(
         .rows
         .get(amount_index)
         .map(|r| r.name.clone())
-        .or_else(|| observed.rows.get(amount_index).map(|r| r.name.clone()))
+        .or_else(|| rows.get(amount_index).map(|r| r.name.clone()))
         .unwrap_or_default();
     let amount_expected = expected
         .result
@@ -1735,8 +1845,7 @@ pub fn verify_result(
         .get(amount_index)
         .map(|r| format_rupiah(r.amount))
         .unwrap_or_default();
-    let amount_found = observed
-        .rows
+    let amount_found = rows
         .get(amount_index)
         .map(|r| r.amount.clone())
         .unwrap_or_default();
@@ -1758,16 +1867,14 @@ pub fn verify_result(
             },
         ),
     );
-    let unchanged: Vec<_> = observed
-        .rows
+    let unchanged: Vec<_> = rows
         .iter()
         .zip(&expected.source.rows)
         .zip(&expected.result.rows)
         .filter(|((_, source), result)| source.amount == result.amount)
         .map(|((found, source), _)| (source, found))
         .collect();
-    let unchanged_pass = observed
-        .rows
+    let unchanged_pass = rows
         .iter()
         .zip(&expected.source.rows)
         .zip(&expected.result.rows)
@@ -1814,11 +1921,11 @@ pub fn verify_result(
         observed.page_count == 0,
         unchanged_evidence,
     );
-    let visible_count = observed.rows.iter().filter(|r| r.visible).count();
-    let visible_expected = if observed.rows.is_empty() {
+    let visible_count = rows.iter().filter(|r| r.visible).count();
+    let visible_expected = if rows.is_empty() {
         expected.result.rows.len()
     } else {
-        observed.rows.len()
+        rows.len()
     };
     let visible_found = if observed.page_count == 0 {
         String::new()
@@ -1827,7 +1934,7 @@ pub fn verify_result(
     };
     add(
         "visible_rows",
-        visible_count > 0 && visible_count == observed.rows.len(),
+        visible_count > 0 && visible_count == rows.len(),
         observed.page_count == 0,
         evidence(None, &visible_expected.to_string(), &visible_found),
     );
@@ -1845,6 +1952,26 @@ pub fn verify_result(
             },
         ),
     );
+    if let Some(total) = expected.total {
+        let total = format_rupiah(total);
+        let found = total_line.map_or("", |row| row.amount.as_str());
+        let mut total_evidence = evidence(Some("Total".into()), &total, found);
+        if observed.page_count == 0 {
+            total_evidence.found.clear();
+        }
+        let pass = total_line.is_some_and(|row| row.visible) && found == total;
+        checks.push(Check {
+            name: "total",
+            state: if observed.page_count == 0 {
+                CheckState::Missing
+            } else if pass {
+                CheckState::Pass
+            } else {
+                CheckState::Fail
+            },
+            evidence: total_evidence,
+        });
+    }
     let status = if checks.iter().any(|c| c.state == CheckState::Fail) {
         VerificationStatus::Rejected
     } else if checks.iter().any(|c| c.state == CheckState::Missing) {

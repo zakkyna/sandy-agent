@@ -8,7 +8,7 @@ use crate::store::interpret::Unread;
 use crate::workspace::Workspace;
 use sandy_core::ports::{
     Artifact, Artifacts, Documents, Heard, HeardFile, Interpreter, ListChoice, Reading, Said,
-    Session, Worker,
+    Operation, Session, Worker,
 };
 use sandy_core::protocol::RefusalCode;
 use sandy_core::use_cases::choose_target::{Listed, Pointers, Target, choose_target};
@@ -198,6 +198,7 @@ pub fn read_next(
             Reading::MakeList {
                 source_id,
                 language,
+                with_total,
             } => {
                 let name = heard
                     .files
@@ -212,9 +213,14 @@ pub fn read_next(
                     uses: Vec::new(),
                 };
                 let ids = (id("wrk_")?, id("qst_")?, id("chg_")?);
+                let operation = if with_total {
+                    Operation::ListTotalPdf
+                } else {
+                    Operation::ListPdf
+                };
                 workspace
                     .store
-                    .begin_list(&session, &message.message, &job, ids)
+                    .begin_list(&session, &message.message, (&job, operation), ids)
             }
         };
         match done {

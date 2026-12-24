@@ -44,6 +44,7 @@ fn rejects_the_wrong_pdf_even_when_the_preview_is_right() {
         title: "Menu".into(),
         language: "en".into(),
         list: ctx.original.clone(),
+        total: None,
     })
     .unwrap();
     let digest = Sha256::digest(&bytes)
@@ -562,6 +563,7 @@ fn opens_two_real_versions() {
             title: "Bakery Menu".into(),
             language: "en".into(),
             list,
+            total: None,
         })
         .unwrap();
         let path = temp.path().join(format!("{label}.pdf"));
@@ -851,6 +853,7 @@ fn wraps_long_names_and_refuses_what_it_cannot_draw() {
         title: "Menu".into(),
         language: "en".into(),
         list,
+        total: None,
     };
     let pdf = write_menu_pdf(&document).unwrap();
     let read = inspect_pdf(&pdf).unwrap();
@@ -862,6 +865,7 @@ fn wraps_long_names_and_refuses_what_it_cannot_draw() {
         title: "Menu".into(),
         language: "en".into(),
         list: single_word.clone(),
+        total: None,
     })
     .unwrap();
     assert_eq!(
@@ -938,6 +942,7 @@ fn independent_faults_do_not_move_the_key() {
                 title: "Menu".into(),
                 language: "en".into(),
                 list,
+                total: None,
             })
             .unwrap();
             let digest = Sha256::digest(&bytes)
@@ -996,6 +1001,7 @@ fn independent_faults_do_not_move_the_key() {
             title: "Menu".into(),
             language: "en".into(),
             list,
+            total: None,
         })
         .unwrap();
         let digest = Sha256::digest(&bytes)
@@ -1041,6 +1047,7 @@ fn independent_faults_do_not_move_the_key() {
             title: "Menu".into(),
             language: "en".into(),
             list,
+            total: None,
         })
         .unwrap();
         let digest = Sha256::digest(&bytes)
@@ -1095,6 +1102,7 @@ fn keeps_the_last_checked_copy_when_an_edit_is_rejected() {
             title: "Menu".into(),
             language: "en".into(),
             list: list.clone(),
+            total: None,
         })
         .unwrap()
     };
@@ -1123,6 +1131,7 @@ fn keeps_the_last_checked_copy_when_an_edit_is_rejected() {
             title: "Menu".into(),
             language: "en".into(),
             list,
+            total: None,
         }),
         None,
     );
@@ -1141,6 +1150,7 @@ fn keeps_the_last_checked_copy_when_an_edit_is_rejected() {
             title: "Menu".into(),
             language: "en".into(),
             list: ctx.original.clone(),
+            total: None,
         }),
         Some(last.clone()),
     );
@@ -1171,6 +1181,7 @@ fn keeps_the_last_checked_copy_when_an_edit_is_rejected() {
             title: "Menu".into(),
             language: "en".into(),
             list: ctx.original.clone(),
+            total: None,
         }),
         Some(last.clone()),
     );

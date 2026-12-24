@@ -93,6 +93,10 @@ pub fn read_price_list(
                 "nama produk",
                 "nama",
                 "barang",
+                "expense",
+                "description",
+                "pengeluaran",
+                "keterangan",
             ],
         )
     });
@@ -106,6 +110,12 @@ pub fn read_price_list(
                 "harga",
                 "harga (rp)",
                 "harga (idr)",
+                "amount",
+                "amount (rp)",
+                "amount (idr)",
+                "jumlah",
+                "jumlah (rp)",
+                "jumlah (idr)",
             ],
         )
     });

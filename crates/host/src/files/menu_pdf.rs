@@ -5,7 +5,7 @@ use krilla::metadata::Metadata;
 use krilla::page::PageSettings;
 use krilla::paint::{Fill, Stroke};
 use krilla::text::{Font, TextDirection};
-use sandy_core::work::menu::{PriceList, format_rupiah};
+use sandy_core::work::menu::{PriceList, Rupiah, format_rupiah};
 
 const REGULAR: &[u8] = include_bytes!("../../assets/fonts/AtkinsonHyperlegibleNext-Regular.ttf");
 const BOLD: &[u8] = include_bytes!("../../assets/fonts/AtkinsonHyperlegibleNext-SemiBold.ttf");
@@ -17,6 +17,8 @@ pub struct MenuDocument {
     pub title: String,
     pub language: String,
     pub list: PriceList,
+    /// Printed as the last line, under the rows.
+    pub total: Option<Rupiah>,
 }
 
 #[derive(Debug)]
@@ -137,15 +139,24 @@ pub fn write_menu_pdf(menu: &MenuDocument) -> Result<Vec<u8>, MenuPdfError> {
     if !title_fits(&bold_face, &menu.title) {
         return Err(MenuPdfError::TooManyRows);
     }
+    // The rows, then the total, which is bold.
+    let printed: Vec<(&str, Rupiah, bool)> = menu
+        .list
+        .rows
+        .iter()
+        .map(|row| (row.name.as_str(), row.amount, false))
+        .chain(menu.total.map(|total| ("Total", total, true)))
+        .collect();
+    let faced = |strong: bool| if strong { &bold_face } else { &face };
     let mut chosen = None;
     for size in (11..=17).rev() {
         let size = size as f32;
         let mut lines = Vec::new();
-        for row in &menu.list.rows {
-            let price_width = width(&face, &format_rupiah(row.amount), size);
+        for &(name, amount, strong) in &printed {
+            let price_width = width(faced(strong), &format_rupiah(amount), size);
             let Some(wrapped) = wrap(
-                &face,
-                &row.name,
+                faced(strong),
+                name,
                 size,
                 WIDTH - MARGIN * 2.0 - price_width - 24.0,
             ) else {
@@ -156,7 +167,7 @@ pub fn write_menu_pdf(menu: &MenuDocument) -> Result<Vec<u8>, MenuPdfError> {
         }
         let gap = row_gap(size);
         let height: f32 = lines.iter().map(|l| size * (l.len() as f32 + gap)).sum();
-        if lines.len() == menu.list.rows.len() && height <= HEIGHT - MARGIN - 130.0 {
+        if lines.len() == printed.len() && height <= HEIGHT - MARGIN - 130.0 {
             chosen = Some((size, lines));
             break;
         }
@@ -179,7 +190,7 @@ pub fn write_menu_pdf(menu: &MenuDocument) -> Result<Vec<u8>, MenuPdfError> {
     }));
     surface.draw_text(
         Point::from_xy(MARGIN, 90.0),
-        bold,
+        bold.clone(),
         TITLE_SIZE,
         &menu.title,
         false,
@@ -187,12 +198,13 @@ pub fn write_menu_pdf(menu: &MenuDocument) -> Result<Vec<u8>, MenuPdfError> {
     );
     let mut y = 130.0;
     let gap = row_gap(size);
-    for (index, (row, lines)) in menu.list.rows.iter().zip(lines).enumerate() {
-        let price = format_rupiah(row.amount);
+    for (index, (&(_, amount, strong), lines)) in printed.iter().zip(lines).enumerate() {
+        let price = format_rupiah(amount);
+        let font = if strong { &bold } else { &regular };
         for (i, line) in lines.iter().enumerate() {
             surface.draw_text(
                 Point::from_xy(MARGIN, y + i as f32 * size),
-                regular.clone(),
+                font.clone(),
                 size,
                 line,
                 false,
@@ -200,8 +212,8 @@ pub fn write_menu_pdf(menu: &MenuDocument) -> Result<Vec<u8>, MenuPdfError> {
             );
         }
         surface.draw_text(
-            Point::from_xy(WIDTH - MARGIN - width(&face, &price, size), y),
-            regular.clone(),
+            Point::from_xy(WIDTH - MARGIN - width(faced(strong), &price, size), y),
+            font.clone(),
             size,
             &price,
             false,
@@ -212,7 +224,7 @@ pub fn write_menu_pdf(menu: &MenuDocument) -> Result<Vec<u8>, MenuPdfError> {
         let mut path = PathBuilder::new();
         path.move_to(MARGIN, separator_y);
         path.line_to(WIDTH - MARGIN, separator_y);
-        if let Some(path) = path.finish().filter(|_| index + 1 < menu.list.rows.len()) {
+        if let Some(path) = path.finish().filter(|_| index + 1 < printed.len()) {
             surface.set_fill(None);
             surface.set_stroke(Some(Stroke {
                 paint: rgb::Color::new(184, 194, 188).into(),

@@ -6,7 +6,9 @@ use sandy_core::ports::{
     Assignment, Cancellation, Heard, Interpreter, Reading, Said, Worker, WorkerProposal,
     WorkerReply,
 };
-use sandy_core::work::menu::{Asked, Proposal, asked, reads_as_request};
+use sandy_core::work::menu::{
+    Asked, Proposal, Question, asked, reads_as_request, wants_total, without_own_total,
+};
 use sha2::{Digest, Sha256};
 
 pub struct Scripted;
@@ -18,19 +20,29 @@ impl Interpreter for Scripted {
         let said = match heard.files.as_slice() {
             [] if wanted == Some(Asked::Change) => return Reading::Change,
             [] if asked => Said::NeedsFile,
-            [file] => match &file.list {
-                Ok(list) if reads_as_request(&heard.text, list) => {
-                    return Reading::MakeList {
-                        source_id: file.source_id.clone(),
-                        language: language(heard).into(),
-                    };
-                }
-                Err(question) if asked => Said::FileUnclear {
+            [file] => {
+                let with_total = wants_total(&heard.text);
+                let unclear = |question: &Question| Said::FileUnclear {
                     name: file.name.clone(),
                     reason: question.detail(),
-                },
-                _ => Said::CannotDoYet,
-            },
+                };
+                match &file.list {
+                    Ok(list) if reads_as_request(&heard.text, list) => {
+                        match with_total.then(|| without_own_total(list.clone())) {
+                            Some(Err(question)) => unclear(&question),
+                            _ => {
+                                return Reading::MakeList {
+                                    source_id: file.source_id.clone(),
+                                    language: language(heard).into(),
+                                    with_total,
+                                };
+                            }
+                        }
+                    }
+                    Err(question) if asked => unclear(question),
+                    _ => Said::CannotDoYet,
+                }
+            }
             [_, _, ..] if asked => Said::OneFileOnly,
             _ => Said::CannotDoYet,
         };
@@ -42,8 +54,8 @@ impl Interpreter for Scripted {
 }
 
 fn language(heard: &Heard) -> &'static str {
-    const INDONESIAN: [&str; 8] = [
-        "ubah", "naikkan", "turunkan", "samakan", "buat", "buatkan", "hanya", "jangan",
+    const INDONESIAN: [&str; 9] = [
+        "ubah", "naikkan", "turunkan", "samakan", "buat", "buatkan", "hanya", "jangan", "rapikan",
     ];
     match heard.output_language.as_deref() {
         Some("en") => "en",
@@ -82,6 +94,7 @@ impl Worker for Scripted {
             title: assignment.title.clone(),
             language: assignment.language.clone(),
             list,
+            total: assignment.total,
         }) else {
             return WorkerReply::Failed;
         };
