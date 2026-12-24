@@ -86,7 +86,7 @@ fn keeps_one_receipt_across_crash_points() {
 fn refuses_a_newer_or_altered_schema_without_touching_it() {
     for alteration in [
         "UPDATE schema_migrations SET sha256='altered' WHERE version=1",
-        "INSERT INTO schema_migrations VALUES(2,'future','digest',0)",
+        "INSERT INTO schema_migrations VALUES(3,'future','digest',0)",
     ] {
         let temp = tempfile::tempdir().unwrap();
         drop(open_workspace(temp.path(), FixedClock).unwrap());
@@ -2126,5 +2126,83 @@ fn an_understood_follow_up_keeps_the_work_it_started_with() {
             .claim_next_queued(started.as_str().unwrap())
             .unwrap();
         assert_eq!(claimed.is_some(), states == ["finished"]);
+    }
+}
+
+#[test]
+fn opens_schema_001_and_adds_decisions_once() {
+    struct Ids;
+    impl sandy_core::ports::IdSource for Ids {
+        fn id(&self, prefix: &str) -> std::io::Result<String> {
+            Ok(format!("{prefix}test"))
+        }
+    }
+    if let Ok(path) = std::env::var("SANDY_MIGRATION_CRASH_WORKSPACE") {
+        sandy_host::workspace::open_workspace_with_hook(
+            std::path::Path::new(&path),
+            FixedClock,
+            Ids,
+            |point| {
+                if point == "before_decisions_migration_commit" {
+                    std::process::abort();
+                }
+            },
+        )
+        .unwrap();
+        panic!("migration hook was not reached");
+    }
+    let temp = tempfile::tempdir().unwrap();
+    drop(open_workspace(temp.path(), FixedClock).unwrap());
+    let path = temp.path().join("state/workspace.db");
+    let db = rusqlite::Connection::open(&path).unwrap();
+    db.execute_batch("PRAGMA foreign_keys=OFF; DROP TABLE decision_shares; DROP TABLE pending_work; DROP TABLE previews; DROP TABLE decision_exclusions; DROP TABLE decision_answers; DROP TABLE decision_memberships; DROP TABLE decision_choices; DROP TABLE decision_revisions; DROP TABLE decisions; DELETE FROM schema_migrations WHERE version=2; INSERT INTO messages SELECT 'preserved',id,'general','owner','fixture','fixture','{\"parts\":[]}',NULL,0,0 FROM workspace;").unwrap();
+    drop(db);
+    let status = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "opens_schema_001_and_adds_decisions_once"])
+        .env("SANDY_MIGRATION_CRASH_WORKSPACE", temp.path())
+        .status()
+        .unwrap();
+    assert!(!status.success());
+    let db = rusqlite::Connection::open(&path).unwrap();
+    assert_eq!(
+        db.query_row(
+            "SELECT count(*) FROM schema_migrations WHERE version=2",
+            [],
+            |r| r.get::<_, i64>(0)
+        )
+        .unwrap(),
+        0
+    );
+    assert_eq!(
+        db.query_row(
+            "SELECT count(*) FROM messages WHERE id='preserved'",
+            [],
+            |r| r.get::<_, i64>(0)
+        )
+        .unwrap(),
+        1
+    );
+    drop(db);
+    for _ in 0..2 {
+        drop(open_workspace(temp.path(), FixedClock).unwrap());
+        let db = rusqlite::Connection::open(&path).unwrap();
+        assert_eq!(
+            db.query_row(
+                "SELECT count(*) FROM schema_migrations WHERE version=2",
+                [],
+                |r| r.get::<_, i64>(0)
+            )
+            .unwrap(),
+            1
+        );
+        assert_eq!(
+            db.query_row(
+                "SELECT count(*) FROM messages WHERE id='preserved'",
+                [],
+                |r| r.get::<_, i64>(0)
+            )
+            .unwrap(),
+            1
+        );
     }
 }

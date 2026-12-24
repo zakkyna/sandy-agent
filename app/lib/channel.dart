@@ -1,4 +1,4 @@
-/// The places a person can go: General, their topics and the finished files.
+/// The places a person can go: the chat, the files and their topics.
 /// The protocol calls a topic a channel.
 library;
 
@@ -44,7 +44,11 @@ class Places extends StatelessWidget {
     this.waiting = 0,
   });
 
-  /// Without General, which is always first.
+  /// A list of one place is no choice, so it stays away until there is more.
+  static bool needed({required bool topics, required bool files}) =>
+      topics || files;
+
+  /// Without the main chat, which is always first.
   final List<TopicView> topics;
   final Place here;
   final ValueChanged<Place> onGo;
@@ -139,16 +143,18 @@ class Places extends StatelessWidget {
           chosen: here is LibraryPlace,
           onTap: () => onGo(const LibraryPlace()),
         ),
-        Padding(
-          padding: const EdgeInsets.fromLTRB(12, 20, 12, 4),
-          child: Semantics(
-            header: true,
-            child: Text(
-              t.topics,
-              style: text.bodySmall!.copyWith(color: c.muted),
+        // Nobody needs to know about topics before making one.
+        if (ordered.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 20, 12, 4),
+            child: Semantics(
+              header: true,
+              child: Text(
+                t.topics,
+                style: text.bodySmall!.copyWith(color: c.muted),
+              ),
             ),
           ),
-        ),
         for (final topic in ordered)
           place(
             key: 'place-${topic.id}',
@@ -158,7 +164,7 @@ class Places extends StatelessWidget {
             unread: topic.unread,
             onTap: () => onGo(TopicPlace(topic.id)),
           ),
-        if (onNewTopic != null)
+        if (ordered.isNotEmpty && onNewTopic != null)
           place(
             key: 'new-topic',
             icon: Icons.add,

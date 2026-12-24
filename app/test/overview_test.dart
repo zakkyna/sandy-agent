@@ -86,45 +86,49 @@ void main() {
     expect([for (final g in inOrder(goals)) g.id], ['c', 'e', 'b', 'a', 'd']);
   });
 
-  testWidgets('a wide window shows all three groups and opens a goal', (
-    tester,
-  ) async {
+  testWidgets('one list says what to do first and opens it', (tester) async {
     final opened = <String>[];
     await show(
       tester,
-      StandingView(
+      Recap(
         goals: [
+          goal('run', Standing.underWay),
+          for (var i = 0; i < 4; i++) goal('r$i', Standing.ready),
           goal('ask', Standing.needsYou),
-          for (var i = 0; i < 5; i++) goal('r$i', Standing.ready),
         ],
         onOpen: (g) => opened.add(g.id),
       ),
     );
-    expect(find.text('Waiting for you'), findsOneWidget);
-    expect(find.text('Nothing here now'), findsOneWidget);
-    expect(key('goal-r3'), findsNothing);
-    await tap(tester, 'all-ready');
-    await tap(tester, 'goal-r4');
-    expect(opened, ['r4']);
+    double top(String name) => tester.getTopLeft(find.text('Goal $name')).dy;
+    expect(top('ask') < top('r0'), isTrue);
+    expect(find.text('Answer'), findsOneWidget);
+    expect(find.text('Open file'), findsNWidgets(3));
+    expect(find.text('Goal run'), findsNothing);
+    await tap(tester, 'recap-all');
+    expect(top('r3') < top('run'), isTrue);
+    // Nothing to press while it runs.
+    expect(key('goal-run'), findsNothing);
+    await tap(tester, 'goal-ask');
+    expect(opened, ['ask']);
   });
 
-  testWidgets('a phone opens the group that matters most', (tester) async {
-    const phone = Size(360, 780);
+  testWidgets('nothing to tell means nothing on the screen', (tester) async {
+    await show(tester, Recap(goals: const [], onOpen: (_) {}));
+    expect(find.byType(Text), findsNothing);
+    // Nor does anybody meet topics before making one.
+    expect(Places.needed(topics: false, files: false), isFalse);
     await show(
       tester,
-      StandingView(
-        goals: [goal('done', Standing.ready), goal('run', Standing.underWay)],
-        onOpen: (_) {},
+      Places(
+        topics: const [],
+        here: const TopicPlace('general'),
+        onGo: (_) {},
+        onNewTopic: () {},
       ),
-      size: phone,
     );
-    // Nothing waits, so what is ready is open.
-    expect(key('goal-done'), findsOneWidget);
-    expect(key('goal-run'), findsNothing);
-    await tap(tester, 'tab-underWay');
-    expect(key('goal-run'), findsOneWidget);
-    await tap(tester, 'tab-needsYou');
-    expect(find.text('Nothing is waiting for you'), findsOneWidget);
+    expect(find.byType(Text), findsNWidgets(2));
+    expect(find.text('Chat'), findsOneWidget);
+    expect(find.text('My files'), findsOneWidget);
   });
 
   testWidgets('an update offers itself and leaves the focus alone', (
@@ -203,7 +207,7 @@ void main() {
     expect(opened, [1, 2]);
   });
 
-  testWidgets('places keep General first, pinned topics next', (tester) async {
+  testWidgets('places keep the chat first, pinned topics next', (tester) async {
     final went = <String>[];
     await show(
       tester,
@@ -225,10 +229,7 @@ void main() {
     double top(String name) => tester.getTopLeft(key(name)).dy;
     expect(top('place-general') < top('place-library'), isTrue);
     expect(top('place-b') < top('place-a'), isTrue);
-    expect(
-      find.bySemanticsLabel('General, Waiting for you, 2'),
-      findsOneWidget,
-    );
+    expect(find.bySemanticsLabel('Chat, Waiting for you, 2'), findsOneWidget);
     for (final name in ['place-library', 'place-a', 'new-topic']) {
       await tap(tester, name);
     }
@@ -245,7 +246,7 @@ void main() {
           tester,
           Column(
             children: [
-              StandingView(
+              Recap(
                 key: UniqueKey(),
                 goals: [
                   goal('a', Standing.needsYou, urgent: true),

@@ -91,6 +91,33 @@ void main() {
     expect(sent!.apart, {'book': 'apr', 'app': null});
   });
 
+  testWidgets('a question about one task takes one press', (tester) async {
+    final sent = <String>[];
+    Widget card({bool sending = false}) => QuestionCard(
+      question: QuestionView(
+        id: 'one',
+        text: 'Which Ayu?',
+        reason: 'There are two in your contacts.',
+        choices: date.choices,
+        members: [date.members.first],
+      ),
+      sending: sending,
+      onAnswer: (a) => sent.add(a.choice),
+    );
+    await show(tester, card());
+    expect(key('answer'), findsNothing);
+    expect(find.text('There are two in your contacts.'), findsOneWidget);
+    await tester.tap(key('choice-feb'));
+    await tester.tap(key('choice-mar'));
+    await tester.pump();
+    expect(sent, ['feb'], reason: 'the first press already answered');
+    // The answer did not reach the computer.
+    await show(tester, card(sending: true));
+    await show(tester, card());
+    await tap(tester, 'choice-mar');
+    expect(sent, ['feb', 'mar']);
+  });
+
   testWidgets('an update keeps the pick by identity and never moves it', (
     tester,
   ) async {

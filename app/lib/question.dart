@@ -26,9 +26,13 @@ class QuestionView {
     required this.text,
     required this.choices,
     this.members = const [],
+    this.reason = '',
   });
   final String id;
   final String text;
+
+  /// Why Sandy cannot know this alone, in one sentence.
+  final String reason;
   final List<Choice> choices;
   final List<Member> members;
 }
@@ -81,6 +85,10 @@ class _QuestionCardState extends State<QuestionCard> {
     // by a neighbour.
     bool offered(String? id) => question.choices.any((c) => c.id == id);
     if (!offered(_choice)) _choice = null;
+    // The answer did not arrive, so the person may press again.
+    if (question.members.length < 2 && old.sending && !widget.sending) {
+      _choice = null;
+    }
     _apart.removeWhere(
       (member, choice) =>
           !question.members.any((m) => m.id == member) ||
@@ -101,6 +109,8 @@ class _QuestionCardState extends State<QuestionCard> {
     final members = question.members;
     final together = members.where((m) => !_apart.containsKey(m.id)).length;
     final ready = _choice != null && !widget.sending;
+    // One piece of work needs no second press to confirm the first.
+    final direct = members.length < 2;
 
     return Align(
       alignment: AlignmentDirectional.topStart,
@@ -123,7 +133,15 @@ class _QuestionCardState extends State<QuestionCard> {
                 header: true,
                 child: Text(question.text, style: text.titleLarge),
               ),
-              if (members.isNotEmpty)
+              if (question.reason.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.only(top: 4),
+                  child: Text(
+                    question.reason,
+                    style: text.bodyMedium!.copyWith(color: c.ink2),
+                  ),
+                ),
+              if (!direct)
                 Padding(
                   padding: const EdgeInsets.only(top: 4),
                   child: Text(
@@ -149,7 +167,17 @@ class _QuestionCardState extends State<QuestionCard> {
                           selected: choice.id == _choice,
                           onTap: widget.sending
                               ? null
-                              : () => setState(() => _choice = choice.id),
+                              : () {
+                                  // The first press answered it already.
+                                  if (direct && _choice != null) return;
+                                  setState(() => _choice = choice.id);
+                                  if (direct) {
+                                    widget.onAnswer((
+                                      choice: choice.id,
+                                      apart: const {},
+                                    ));
+                                  }
+                                },
                         ),
                       ),
                   ],
@@ -170,30 +198,32 @@ class _QuestionCardState extends State<QuestionCard> {
                   for (final member in members) _member(context, member),
                 ],
               ],
-              const SizedBox(height: 12),
-              FilledButton(
-                key: const Key('answer'),
-                style: FilledButton.styleFrom(
-                  minimumSize: const Size(0, 48),
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 24,
-                    vertical: 12,
+              if (!direct) ...[
+                const SizedBox(height: 12),
+                FilledButton(
+                  key: const Key('answer'),
+                  style: FilledButton.styleFrom(
+                    minimumSize: const Size(0, 48),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 24,
+                      vertical: 12,
+                    ),
+                  ),
+                  onPressed: ready && together > 0
+                      ? () => widget.onAnswer((
+                          choice: _choice!,
+                          apart: Map.unmodifiable(_apart),
+                        ))
+                      : null,
+                  child: Text(
+                    _choice == null
+                        ? t.pickAnswer
+                        : together > 1
+                        ? t.useAnswerFor(together)
+                        : t.useAnswer,
                   ),
                 ),
-                onPressed: ready && together > 0 || ready && members.isEmpty
-                    ? () => widget.onAnswer((
-                        choice: _choice!,
-                        apart: Map.unmodifiable(_apart),
-                      ))
-                    : null,
-                child: Text(
-                  _choice == null
-                      ? t.pickAnswer
-                      : together > 1
-                      ? t.useAnswerFor(together)
-                      : t.useAnswer,
-                ),
-              ),
+              ],
             ],
           ),
         ),
