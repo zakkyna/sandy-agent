@@ -211,9 +211,13 @@ pub fn asked(text: &str) -> Option<Asked> {
     change.then_some(Asked::Change)
 }
 
+/// A product by its folded name, with its place in the file when another
+/// product has the same name.
+type Named = (String, Option<u32>);
+
 /// The products an instruction names a new amount for. "Only for" narrows an
 /// earlier change, so it does not count as naming a new one.
-fn targets(instruction: &str, context: &MenuContext) -> Vec<String> {
+fn targets(instruction: &str, context: &MenuContext) -> Vec<Named> {
     let s = plain(instruction);
     if ONLY_FOR.iter().any(|start| s.starts_with(start)) {
         return Vec::new();
@@ -225,8 +229,12 @@ fn targets(instruction: &str, context: &MenuContext) -> Vec<String> {
     direction
         .changes
         .iter()
-        .filter_map(|change| list.rows.get(change.row.position as usize))
-        .map(|row| folded(&row.name))
+        .filter_map(|change| {
+            let position = change.row.position;
+            let name = folded(&list.rows.get(position as usize)?.name);
+            let shared = list.rows.iter().filter(|r| folded(&r.name) == name).count() > 1;
+            Some((name, shared.then_some(position)))
+        })
         .collect()
 }
 
@@ -291,7 +299,11 @@ fn first_name(instruction: &str, context: &MenuContext) -> String {
     let names = targets(instruction, context);
     list.rows
         .iter()
-        .find(|row| names.first() == Some(&folded(&row.name)))
+        .find(|row| {
+            names
+                .first()
+                .is_some_and(|(name, _)| *name == folded(&row.name))
+        })
         .map(|row| row.name.clone())
         .unwrap_or_default()
 }
@@ -341,6 +353,15 @@ fn find_row<'a>(name: &str, list: &'a PriceList, text: &str) -> Result<&'a Price
         .iter()
         .filter(|r| folded(&r.name) == folded(&name))
         .collect();
+    // "bread #2" is the second row of the file, if that row is still a bread.
+    if found.is_empty()
+        && let Some((product, place)) = name.rsplit_once(" #")
+        && let Ok(place) = place.parse::<usize>()
+        && let Some(row) = place.checked_sub(1).and_then(|i| list.rows.get(i))
+        && folded(&row.name) == folded(product)
+    {
+        return Ok(row);
+    }
     match found.as_slice() {
         [] => Err(Question::MissingProduct {
             named: name,
@@ -709,6 +730,96 @@ pub fn apply_direction(
         row.amount = change.amount;
     }
     Ok(result)
+}
+
+/// An answer a person can tap instead of typing.
+pub struct Choice {
+    /// Never depends on wording or language.
+    pub id: String,
+    pub name: String,
+    /// The place in the file, counted from 1.
+    pub row: Option<u32>,
+    pub amount: Rupiah,
+    /// The instruction that gives this answer.
+    pub text: String,
+}
+
+const MAX_CHOICES: usize = 6;
+const MAX_CHOICE_TEXT: usize = 1000;
+
+/// Ready answers to a question about `instruction`. All that fit or none:
+/// a part of a long list would hide the answer the person means.
+pub fn choices(question: &Question, instruction: &str, context: &MenuContext) -> Vec<Choice> {
+    let list = context.approved.as_ref().unwrap_or(&context.original);
+    let text = plain(instruction);
+    let row_choice = |row: &PriceRow, named: &str, with: String| {
+        let place = row.row.position + 1;
+        Some(Choice {
+            id: format!("row_{place}"),
+            name: row.name.clone(),
+            row: Some(place),
+            amount: row.amount,
+            text: replace_word(&text, &folded(named), &with)?,
+        })
+    };
+    let mut offered: Vec<Choice> = match question {
+        Question::MissingProduct { named, .. } if list.rows.len() <= MAX_CHOICES => list
+            .rows
+            .iter()
+            .filter_map(|row| row_choice(row, named, folded(&row.name)))
+            .collect(),
+        Question::DuplicateName {
+            named, positions, ..
+        } if positions.len() <= MAX_CHOICES => positions
+            .iter()
+            .filter_map(|position| list.rows.get(*position as usize))
+            .filter_map(|row| {
+                let with = format!("{} #{}", folded(&row.name), row.row.position + 1);
+                row_choice(row, named, with)
+            })
+            .collect(),
+        Question::UnclearBase { named, .. } => [
+            ("original", "original", Some(&context.original)),
+            ("approved", "last approved", context.approved.as_ref()),
+        ]
+        .into_iter()
+        .filter_map(|(id, selector, base)| {
+            let row = base?
+                .rows
+                .iter()
+                .find(|row| folded(&row.name) == folded(named))?;
+            Some(Choice {
+                id: id.into(),
+                name: row.name.clone(),
+                row: None,
+                amount: row.amount,
+                text: format!("{text} {selector}"),
+            })
+        })
+        .collect(),
+        _ => Vec::new(),
+    };
+    offered.retain(|choice| {
+        choice.text.len() <= MAX_CHOICE_TEXT && ground_instruction(&choice.text, context).is_ok()
+    });
+    if offered.len() < 2 {
+        offered.clear();
+    }
+    offered
+}
+
+/// Replaces the first `word` that stands on its own, so that a product named
+/// "a" is never found inside "change".
+fn replace_word(text: &str, word: &str, with: &str) -> Option<String> {
+    let (start, _) = text.match_indices(word).find(|(start, _)| {
+        let (before, after) = (&text[..*start], &text[start + word.len()..]);
+        (before.is_empty() || before.ends_with(' ')) && (after.is_empty() || after.starts_with(' '))
+    })?;
+    Some(format!(
+        "{}{with}{}",
+        &text[..start],
+        &text[start + word.len()..]
+    ))
 }
 
 #[cfg(test)]

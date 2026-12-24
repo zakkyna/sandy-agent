@@ -555,9 +555,10 @@ fn an_unclear_request_asks_once() {
         },
     ))
     .unwrap();
+    let detail = &view["view"]["questions"][0]["detail"];
     assert_eq!(
-        view["view"]["questions"][0]["detail"],
-        json!({"code":"missing_product","named":"croissant"})
+        (&detail["code"], &detail["named"]),
+        (&json!("missing_product"), &json!("croissant"))
     );
     assert_eq!(d.run(&w), Ok(Step::Idle));
     d.revise("Change brownies to 20,000");
@@ -586,6 +587,16 @@ fn an_unclear_request_asks_once() {
     d.revise("Change brownies to 20,000");
     assert_eq!(d.run(&w), Ok(Step::Finished(d.work.clone())));
     assert_eq!(d.amounts("1"), vec!["Rp45.000", "Rp20.000", "Rp18.000"]);
+}
+#[test]
+fn a_question_about_the_file_offers_no_choice() {
+    let d = Desk::new("Change banana bread to 48,000");
+    std::fs::write(d.docs.0.join("bakery"), [0xff_u8, 0xfe, 0x00]).unwrap();
+    assert_eq!(d.run(&FakeWorker::new()), Ok(Step::Asked(d.work.clone())));
+    assert_eq!(
+        d.questions()[0]["detail"],
+        json!({"code":"unsupported_format"})
+    );
 }
 #[test]
 fn an_unreadable_source_holds_the_work() {

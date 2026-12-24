@@ -189,6 +189,82 @@ void main() {
     }
   });
 
+  test('questions and work decode, an answer builds', () {
+    final cases = (fixture('question-overview.json')! as List<Object?>)
+        .cast<Map<String, Object?>>();
+    final reply = cases[0]['reply'];
+    final overview = decodeReply(reply) as OverviewReply;
+    final question = overview.questions.single;
+    expect(
+      (question.questionId, question.workId, question.messageId),
+      ('question', 'work', 'message'),
+    );
+    expect((question.code, question.named), ('duplicate_name', 'bread'));
+    expect(
+      [
+        for (final c in question.choices)
+          (c.choiceId, c.name, c.row, c.amount, c.text),
+      ],
+      [
+        ('row_1', 'bread', 1, 'Rp30.000', 'change bread #1 to 48,000'),
+        ('row_2', 'bread', 2, 'Rp45.000', 'change bread #2 to 48,000'),
+      ],
+    );
+    final work = overview.work.single;
+    expect(
+      (work.workId, work.state, work.revision, work.scopeRef, work.reason),
+      ('work', 'waiting', 'revision', 'scope', null),
+    );
+    expect(
+      answerQuestion(
+        commandId: 'answer',
+        authorityGeneration: '1',
+        work: work,
+        choice: question.choices[1],
+      ),
+      cases[1]['request'],
+    );
+    expect(
+      () => answerQuestion(
+        commandId: 'answer',
+        authorityGeneration: '1',
+        work: const WorkItem('work', 'message', 'waiting', 'revision'),
+        choice: question.choices[1],
+      ),
+      throwsArgumentError,
+    );
+
+    Map<String, dynamic> copy() =>
+        jsonDecode(jsonEncode(reply)) as Map<String, dynamic>;
+    final shared = copy();
+    shared['view']['questions'].add({'decisionId': 'launch', 'revision': '1'});
+    expect((decodeReply(shared) as OverviewReply).questions, hasLength(1));
+    final older = copy();
+    older['view']['questions'][0]
+      ..remove('detail')
+      ..['body'] = 'which_one';
+    final kept = (decodeReply(older) as OverviewReply).questions.single;
+    expect((kept.code, kept.named), ('which_one', ''));
+    expect(kept.choices, isEmpty);
+    for (final (change, reason) in [
+      ((Map<String, dynamic> v) => v['work'][0]['state'] = 'done', 'state'),
+      ((Map<String, dynamic> v) => v['work'][0].remove('revision'), 'work'),
+      (
+        (Map<String, dynamic> v) => v['questions'][0].remove('workId'),
+        'question',
+      ),
+      (
+        (Map<String, dynamic> v) =>
+            v['questions'][0]['detail']['choices'][0]['change']['text'] = 1,
+        'choice',
+      ),
+    ]) {
+      final bad = copy();
+      change(bad['view'] as Map<String, dynamic>);
+      expect(decodeReply(bad), isA<UpdateNeededReply>(), reason: reason);
+    }
+  });
+
   test('cards decode strictly', () {
     final cases = (fixture('card-exchanges.json')! as List<Object?>)
         .cast<Map<String, Object?>>();

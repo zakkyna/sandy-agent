@@ -243,17 +243,83 @@ Map<String, Object?> readArtifact({
   'page': ?page,
 };
 
+/// A ready answer. Tapping it sends [text].
+class QuestionChoice {
+  const QuestionChoice(
+    this.choiceId,
+    this.name,
+    this.row,
+    this.amount,
+    this.text,
+  );
+  final String choiceId, name, amount, text;
+
+  /// The place in the file, counted from 1.
+  final int? row;
+}
+
+/// What Sandy needs to know before a piece of work goes on. The app writes the
+/// sentence from [code] and [named].
+class SandyQuestion {
+  const SandyQuestion(
+    this.questionId,
+    this.workId,
+    this.messageId,
+    this.code,
+    this.named,
+    this.choices,
+  );
+  final String questionId, workId, messageId, code, named;
+  final List<QuestionChoice> choices;
+}
+
+class WorkItem {
+  const WorkItem(
+    this.workId,
+    this.messageId,
+    this.state,
+    this.revision, {
+    this.scopeRef,
+    this.reason,
+  });
+  final String workId, messageId, state, revision;
+  final String? scopeRef, reason;
+}
+
+/// Answers a question with one of its ready choices.
+Map<String, Object?> answerQuestion({
+  required String commandId,
+  required String authorityGeneration,
+  required WorkItem work,
+  required QuestionChoice choice,
+}) => {
+  'protocol': {'major': 1, 'minor': 0},
+  'operation': 'ReviseDirection',
+  'commandId': commandId,
+  'authorityGeneration': authorityGeneration,
+  'directionRef': work.workId,
+  'expectedRevision': work.revision,
+  'scopeRef':
+      work.scopeRef ??
+      (throw ArgumentError.value(work.workId, 'work', 'cannot be changed')),
+  'change': {'kind': 'text_choice', 'text': choice.text},
+};
+
 class OverviewReply extends HostReply {
   const OverviewReply(
     this.viewRef,
     this.revision, {
     this.replies = const [],
     this.results = const [],
+    this.questions = const [],
+    this.work = const [],
   });
   final String viewRef;
   final String revision;
   final List<SandyReply> replies;
   final List<ResultCard> results;
+  final List<SandyQuestion> questions;
+  final List<WorkItem> work;
   @override
   bool get operationEnabled => true;
 }
@@ -324,8 +390,8 @@ HostReply decodeReply(Object? json) {
             'viewRef': final String viewRef,
             'revision': final String revision,
             'results': final List<Object?> results,
-            'questions': List<Object?> _,
-            'work': List<Object?> _,
+            'questions': final List<Object?> questions,
+            'work': final List<Object?> work,
           } &&
           final Map<Object?, Object?> view,
     }) {
@@ -337,6 +403,14 @@ HostReply decodeReply(Object? json) {
           revision,
           replies: replies,
           results: [for (final result in results) _card(result)],
+          // A shared decision has its own shape, which this app does not show.
+          questions: [
+            for (final question in questions)
+              if (!_as<Map<Object?, Object?>>(question)
+                  .containsKey('decisionId'))
+                _question(question),
+          ],
+          work: [for (final item in work) _workItem(item)],
         ),
       );
     }
@@ -407,6 +481,54 @@ List<FileChoice>? _fileChoices(Object? json) {
     }
   }
   return choices;
+}
+
+SandyQuestion _question(Object? json) {
+  final question = _as<Map<Object?, Object?>>(json);
+  // A question from an older host has no detail, only its code as the body.
+  final detail = _as<Map<Object?, Object?>?>(question['detail']);
+  return SandyQuestion(
+    _as<String>(question['questionId']),
+    _as<String>(question['workId']),
+    _as<String>(question['messageId']),
+    _as<String>(detail?['code'] ?? question['body']),
+    _as<String?>(detail?['named']) ?? '',
+    [
+      for (final choice in _as<List<Object?>?>(detail?['choices']) ?? const [])
+        _questionChoice(choice),
+    ],
+  );
+}
+
+QuestionChoice _questionChoice(Object? json) {
+  final choice = _as<Map<Object?, Object?>>(json);
+  final change = _as<Map<Object?, Object?>>(choice['change']);
+  if (change['kind'] != 'text_choice') {
+    throw const FormatException('not a sentence');
+  }
+  return QuestionChoice(
+    _as<String>(choice['choiceId']),
+    _as<String>(choice['name']),
+    _as<int?>(choice['row']),
+    _as<String>(choice['amount']),
+    _as<String>(change['text']),
+  );
+}
+
+WorkItem _workItem(Object? json) {
+  final item = _as<Map<Object?, Object?>>(json);
+  final state = _as<String>(item['state']);
+  if (!workStates.contains(state)) {
+    throw const FormatException('unknown state');
+  }
+  return WorkItem(
+    _as<String>(item['workId']),
+    _as<String>(item['messageId']),
+    state,
+    _as<String>(item['revision']),
+    scopeRef: _as<String?>(item['scopeRef']),
+    reason: _as<String?>(item['reason']),
+  );
 }
 
 const _cardStates = {

@@ -8,6 +8,7 @@ use sandy_core::ports::{
 use sandy_core::protocol::RefusalCode;
 use sandy_core::work::card::Row;
 use sandy_core::work::menu::{self, CheckState, ExpectedMenu, SourceVersion, VerificationStatus};
+use serde_json::json;
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::sync::atomic::Ordering;
@@ -60,9 +61,8 @@ fn id(workspace: &Workspace, prefix: &str) -> Result<String, RefusalCode> {
 }
 /// What a question is about. Only one about the current request is answered by
 /// replacing that request.
-#[derive(PartialEq, Eq)]
-enum About {
-    Request,
+enum About<'a> {
+    Request(&'a menu::MenuContext),
     Other,
 }
 fn ask(
@@ -70,16 +70,33 @@ fn ask(
     session: &dyn Fn() -> Session,
     lease: &Leased,
     question: menu::Question,
-    about: About,
+    about: About<'_>,
 ) -> Result<Step, RefusalCode> {
     let work = &lease.work_id;
+    let mut detail = question.detail();
+    let about_request = matches!(about, About::Request(_));
+    if let About::Request(context) = about {
+        let choices: Vec<_> = menu::choices(&question, &lease.current.instruction, context)
+            .into_iter()
+            .map(|choice| {
+                let mut offered = json!({"choiceId":choice.id,"name":choice.name,"amount":menu::format_rupiah(choice.amount),"change":{"kind":"text_choice","text":choice.text}});
+                if let Some(row) = choice.row {
+                    offered["row"] = row.into();
+                }
+                offered
+            })
+            .collect();
+        if !choices.is_empty() {
+            detail["choices"] = choices.into();
+        }
+    }
     result(
         work,
         workspace.store.ask(
             &session(),
             lease,
             workspace.clock.now(),
-            (&question.detail(), about == About::Request),
+            (&detail, about_request),
             &id(workspace, "qst_")?,
             &id(workspace, "chg_")?,
         ),
@@ -221,11 +238,11 @@ fn run_leased(
         .filter_map(|index| lease.references.get(*index).cloned())
         .collect();
     if let Err(q) = menu::ground_again(current, &context) {
-        return ask(workspace, session, &lease, q, About::Request);
+        return ask(workspace, session, &lease, q, About::Request(&context));
     }
     let expected = match ExpectedMenu::from_instruction(&current.instruction, &context) {
         Ok(v) => v.with_title(&lease.title),
-        Err(q) => return ask(workspace, session, &lease, q, About::Request),
+        Err(q) => return ask(workspace, session, &lease, q, About::Request(&context)),
     };
     let (proposal, artifact) = if let Some(saved) = &lease.saved {
         saved.clone()
@@ -257,7 +274,7 @@ fn run_leased(
         );
         let candidate = match reply {
             WorkerReply::Question(q) => {
-                return ask(workspace, session, &lease, q, About::Request);
+                return ask(workspace, session, &lease, q, About::Request(&context));
             }
             WorkerReply::Failed => return fail(workspace, session, &lease),
             WorkerReply::Proposal(p) => p,
