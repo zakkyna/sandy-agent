@@ -1,0 +1,210 @@
+{
+ "amounts": [
+  [
+   "Rp40.000",
+   40000
+  ],
+  [
+   "Rp 40.000",
+   40000
+  ],
+  [
+   "Rp. 40.000",
+   40000
+  ],
+  [
+   "IDR 40,000",
+   40000
+  ],
+  [
+   "40.000",
+   40000
+  ],
+  [
+   "40,000",
+   40000
+  ],
+  [
+   "40 ribu",
+   40000
+  ],
+  [
+   "40rb",
+   40000
+  ],
+  [
+   "40k",
+   40000
+  ],
+  [
+   "Rp40 ribu",
+   40000
+  ],
+  [
+   "40 thousand",
+   40000
+  ],
+  [
+   "1.250.000",
+   1250000
+  ],
+  [
+   "Rp1,250,000",
+   1250000
+  ],
+  [
+   "1,5 juta",
+   1500000
+  ],
+  [
+   "1.25 million",
+   1250000
+  ],
+  [
+   "Rp40.000,-",
+   40000
+  ],
+  [
+   "Rp40.000,00",
+   40000
+  ],
+  [
+   "Rp40,000.00",
+   40000
+  ],
+  [
+   "40000 rupiah",
+   40000
+  ],
+  [
+   "Rp0",
+   0
+  ],
+  [
+   "Rp40",
+   null
+  ],
+  [
+   "Rp4.00",
+   null
+  ],
+  [
+   "4,8.000",
+   null
+  ],
+  [
+   "1.250 juta",
+   null
+  ],
+  [
+   "Rp30.000-40.000",
+   null
+  ],
+  [
+   "Rp30-40 ribu",
+   null
+  ],
+  [
+   "-Rp5.000",
+   null
+  ],
+  [
+   "from Rp40,000",
+   null
+  ],
+  [
+   "sekitar Rp40.000",
+   null
+  ],
+  [
+   "Rp40.000 per pack",
+   null
+  ],
+  [
+   "Rp5.000/km",
+   null
+  ],
+  [
+   "Rp40.000 within the city",
+   null
+  ],
+  [
+   "empat puluh ribu",
+   null
+  ],
+  [
+   "on request",
+   null
+  ],
+  [
+   "Rp99999999999999999999999",
+   null
+  ],
+  [
+   "Rp040.000",
+   null
+  ]
+ ],
+ "delivery_lines": [
+  [
+   "Free delivery",
+   0
+  ],
+  [
+   "Free delivery on every order.",
+   0
+  ],
+  [
+   "Delivery: free",
+   0
+  ],
+  [
+   "Delivery is included in the price",
+   0
+  ],
+  [
+   "Gratis ongkir",
+   0
+  ],
+  [
+   "Ongkir gratis",
+   0
+  ],
+  [
+   "Bebas ongkos kirim",
+   0
+  ],
+  [
+   "Harga sudah termasuk ongkir",
+   0
+  ],
+  [
+   "Free delivery for orders above Rp500.000",
+   null
+  ],
+  [
+   "Gratis ongkir khusus area Bandung",
+   null
+  ],
+  [
+   "Free delivery within the city",
+   null
+  ],
+  [
+   "Delivery not included",
+   null
+  ],
+  [
+   "Belum termasuk ongkir",
+   null
+  ],
+  [
+   "Free tape on delivery",
+   null
+  ],
+  [
+   "Delivery within 3 days",
+   null
+  ]
+ ]
+}

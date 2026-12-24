@@ -108,3 +108,4 @@ pub fn prepare_menu(
     }
 }
 pub mod artifacts;
+pub mod quote_text;

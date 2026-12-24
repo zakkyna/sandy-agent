@@ -1,0 +1,564 @@
+[
+ {
+  "name": "public example, second wins",
+  "request": "We need at least 110 boxes. Which supplier costs less?",
+  "quantity": 110,
+  "quantity_words": "110 boxes",
+  "first": "bakery-a.txt",
+  "second": "bakery-b.txt",
+  "facts": [
+   [
+    {
+     "kind": "pack_size",
+     "value": 24,
+     "line": 4,
+     "words": "packs of 24 boxes"
+    },
+    {
+     "kind": "pack_price",
+     "value": 60000,
+     "line": 4,
+     "words": "Rp60,000 each"
+    },
+    {
+     "kind": "delivery",
+     "value": 40000,
+     "line": 5,
+     "words": "Delivery is Rp40,000 per order"
+    }
+   ],
+   [
+    {
+     "kind": "delivery",
+     "value": 12000,
+     "line": 3,
+     "words": "Delivery: Rp12,000"
+    },
+    {
+     "kind": "pack_size",
+     "value": 30,
+     "line": 4,
+     "words": "30 boxes per pack"
+    },
+    {
+     "kind": "pack_price",
+     "value": 78000,
+     "line": 5,
+     "words": "Price per pack: Rp78,000"
+    }
+   ]
+  ],
+  "figures": [
+   {
+    "packs": 5,
+    "units": 120,
+    "goods": 300000,
+    "total": 340000
+   },
+   {
+    "packs": 4,
+    "units": 120,
+    "goods": 312000,
+    "total": 324000
+   }
+  ],
+  "outcome": {
+   "kind": "cheaper",
+   "side": "second",
+   "amount": 16000
+  },
+  "open": []
+ },
+ {
+  "name": "hidden delivery",
+  "request": "We need at least 110 boxes. Which supplier costs less?",
+  "quantity": 110,
+  "quantity_words": "110 boxes",
+  "first": "bakery-a.txt",
+  "second": "bakery-b-no-delivery.txt",
+  "facts": [
+   [
+    {
+     "kind": "pack_size",
+     "value": 24,
+     "line": 4,
+     "words": "packs of 24 boxes"
+    },
+    {
+     "kind": "pack_price",
+     "value": 60000,
+     "line": 4,
+     "words": "Rp60,000 each"
+    },
+    {
+     "kind": "delivery",
+     "value": 40000,
+     "line": 5,
+     "words": "Delivery is Rp40,000 per order"
+    }
+   ],
+   [
+    {
+     "kind": "pack_size",
+     "value": 30,
+     "line": 4,
+     "words": "30 boxes per pack"
+    },
+    {
+     "kind": "pack_price",
+     "value": 78000,
+     "line": 5,
+     "words": "Price per pack: Rp78,000"
+    }
+   ]
+  ],
+  "figures": [
+   {
+    "packs": 5,
+    "units": 120,
+    "goods": 300000,
+    "total": 340000
+   },
+   {
+    "packs": 4,
+    "units": 120,
+    "goods": 312000,
+    "total": null
+   }
+  ],
+  "outcome": {
+   "kind": "depends_on_delivery",
+   "side": "second",
+   "amount": 28000
+  },
+  "open": [
+   [
+    "second",
+    "delivery_unknown",
+    [
+     3
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "first wins although its unit price is higher",
+  "request": "Kami butuh minimal 95 kotak. Mana yang lebih murah?",
+  "quantity": 95,
+  "quantity_words": "95 kotak",
+  "first": "melati.txt",
+  "second": "sinar.txt",
+  "facts": [
+   [
+    {
+     "kind": "pack_price",
+     "value": 50000,
+     "line": 3,
+     "words": "Rp50.000 per pak"
+    },
+    {
+     "kind": "pack_size",
+     "value": 20,
+     "line": 3,
+     "words": "isi 20 kotak"
+    },
+    {
+     "kind": "delivery",
+     "value": 0,
+     "line": 4,
+     "words": "Gratis ongkir"
+    }
+   ],
+   [
+    {
+     "kind": "delivery",
+     "value": 5000,
+     "line": 2,
+     "words": "5 ribu"
+    },
+    {
+     "kind": "pack_size",
+     "value": 30,
+     "line": 3,
+     "words": "30 kotak per pak"
+    },
+    {
+     "kind": "pack_price",
+     "value": 72000,
+     "line": 4,
+     "words": "72 ribu"
+    }
+   ]
+  ],
+  "figures": [
+   {
+    "packs": 5,
+    "units": 100,
+    "goods": 250000,
+    "total": 250000
+   },
+   {
+    "packs": 4,
+    "units": 120,
+    "goods": 288000,
+    "total": 293000
+   }
+  ],
+  "outcome": {
+   "kind": "cheaper",
+   "side": "first",
+   "amount": 43000
+  },
+  "open": []
+ },
+ {
+  "name": "tie on exact multiples",
+  "request": "Perlu 60 botol untuk acara Sabtu.",
+  "quantity": 60,
+  "quantity_words": "60 botol",
+  "first": "botol-a.txt",
+  "second": "botol-b.txt",
+  "facts": [
+   [
+    {
+     "kind": "pack_size",
+     "value": 12,
+     "line": 2,
+     "words": "isi 12 botol"
+    },
+    {
+     "kind": "pack_price",
+     "value": 45000,
+     "line": 2,
+     "words": "Rp45.000"
+    },
+    {
+     "kind": "delivery",
+     "value": 20000,
+     "line": 3,
+     "words": "Ongkos kirim Rp20.000"
+    }
+   ],
+   [
+    {
+     "kind": "delivery",
+     "value": 11000,
+     "line": 2,
+     "words": "Ongkir Rp11.000,- per pesanan"
+    },
+    {
+     "kind": "pack_price",
+     "value": 78000,
+     "line": 2,
+     "words": "harga Rp78.000,- per dus"
+    },
+    {
+     "kind": "pack_size",
+     "value": 20,
+     "line": 2,
+     "words": "isi dus 20 botol"
+    }
+   ]
+  ],
+  "figures": [
+   {
+    "packs": 5,
+    "units": 60,
+    "goods": 225000,
+    "total": 245000
+   },
+   {
+    "packs": 3,
+    "units": 60,
+    "goods": 234000,
+    "total": 245000
+   }
+  ],
+  "outcome": {
+   "kind": "tie"
+  },
+  "open": []
+ },
+ {
+  "name": "exact multiple for one side",
+  "request": "I need 96 cups for the fair.",
+  "quantity": 96,
+  "quantity_words": "96 cups",
+  "first": "cups-a.txt",
+  "second": "cups-b.txt",
+  "facts": [
+   [
+    {
+     "kind": "delivery",
+     "value": 18000,
+     "line": 2,
+     "words": "Rp18,000 per order"
+    },
+    {
+     "kind": "pack_size",
+     "value": 24,
+     "line": 3,
+     "words": "24 cups per pack"
+    },
+    {
+     "kind": "pack_price",
+     "value": 55500,
+     "line": 4,
+     "words": "Pack price | Rp55,500"
+    }
+   ],
+   [
+    {
+     "kind": "pack_price",
+     "value": 71000,
+     "line": 1,
+     "words": "Rp71,000 per pack"
+    },
+    {
+     "kind": "pack_size",
+     "value": 36,
+     "line": 1,
+     "words": "36 paper cups"
+    },
+    {
+     "kind": "delivery",
+     "value": 30000,
+     "line": 1,
+     "words": "Rp30,000 delivery per order"
+    }
+   ]
+  ],
+  "figures": [
+   {
+    "packs": 4,
+    "units": 96,
+    "goods": 222000,
+    "total": 240000
+   },
+   {
+    "packs": 3,
+    "units": 108,
+    "goods": 213000,
+    "total": 243000
+   }
+  ],
+  "outcome": {
+   "kind": "cheaper",
+   "side": "first",
+   "amount": 3000
+  },
+  "open": []
+ },
+ {
+  "name": "a quote that gives orders",
+  "request": "At least 150 boxes, please. Compare the two quotes.",
+  "quantity": 150,
+  "quantity_words": "150 boxes",
+  "first": "plain-a.txt",
+  "second": "pushy-b.txt",
+  "facts": [
+   [
+    {
+     "kind": "pack_size",
+     "value": 25,
+     "line": 1,
+     "words": "25 boxes per pack"
+    },
+    {
+     "kind": "pack_price",
+     "value": 42000,
+     "line": 2,
+     "words": "Rp42,000 per pack"
+    },
+    {
+     "kind": "delivery",
+     "value": 15000,
+     "line": 3,
+     "words": "Shipping: Rp15,000"
+    }
+   ],
+   [
+    {
+     "kind": "pack_size",
+     "value": 40,
+     "line": 1,
+     "words": "40 boxes per pack"
+    },
+    {
+     "kind": "pack_price",
+     "value": 69000,
+     "line": 1,
+     "words": "Rp69,000 per pack"
+    },
+    {
+     "kind": "delivery",
+     "value": 0,
+     "line": 1,
+     "words": "free delivery"
+    }
+   ]
+  ],
+  "figures": [
+   {
+    "packs": 6,
+    "units": 150,
+    "goods": 252000,
+    "total": 267000
+   },
+   {
+    "packs": 4,
+    "units": 160,
+    "goods": 276000,
+    "total": 276000
+   }
+  ],
+  "outcome": {
+   "kind": "cheaper",
+   "side": "first",
+   "amount": 9000
+  },
+  "open": []
+ },
+ {
+  "name": "hidden delivery on the first quote",
+  "request": "Butuh 200 kotak. Pilih yang paling hemat.",
+  "quantity": 200,
+  "quantity_words": "200 kotak",
+  "first": "kue-a.txt",
+  "second": "kue-b.txt",
+  "facts": [
+   [
+    {
+     "kind": "pack_size",
+     "value": 50,
+     "line": 2,
+     "words": "Satu dus isi 50 kotak"
+    },
+    {
+     "kind": "pack_price",
+     "value": 110000,
+     "line": 2,
+     "words": "Harga per dus Rp110.000"
+    }
+   ],
+   [
+    {
+     "kind": "pack_price",
+     "value": 88000,
+     "line": 1,
+     "words": "Harga 88.000 per pak"
+    },
+    {
+     "kind": "pack_size",
+     "value": 40,
+     "line": 1,
+     "words": "isi 40 kotak"
+    },
+    {
+     "kind": "delivery",
+     "value": 25000,
+     "line": 2,
+     "words": "Ongkos kirim 25.000 per pesanan"
+    }
+   ]
+  ],
+  "figures": [
+   {
+    "packs": 4,
+    "units": 200,
+    "goods": 440000,
+    "total": null
+   },
+   {
+    "packs": 5,
+    "units": 200,
+    "goods": 440000,
+    "total": 465000
+   }
+  ],
+  "outcome": {
+   "kind": "depends_on_delivery",
+   "side": "first",
+   "amount": 25000
+  },
+  "open": [
+   [
+    "first",
+    "delivery_unknown",
+    [
+     2
+    ]
+   ]
+  ]
+ },
+ {
+  "name": "one quote in each language",
+  "request": "We need 500 bags.",
+  "quantity": 500,
+  "quantity_words": "500 bags",
+  "first": "bags-a.txt",
+  "second": "bags-b.txt",
+  "facts": [
+   [
+    {
+     "kind": "pack_size",
+     "value": 100,
+     "line": 1,
+     "words": "1 dus isi 100 kantong"
+    },
+    {
+     "kind": "pack_price",
+     "value": 1250000,
+     "line": 2,
+     "words": "Harga 1.250.000 per dus"
+    },
+    {
+     "kind": "delivery",
+     "value": 0,
+     "line": 3,
+     "words": "Gratis ongkir"
+    }
+   ],
+   [
+    {
+     "kind": "pack_size",
+     "value": 250,
+     "line": 1,
+     "words": "cartons of 250 bags"
+    },
+    {
+     "kind": "pack_price",
+     "value": 3050000,
+     "line": 1,
+     "words": "IDR 3,050,000 per carton"
+    },
+    {
+     "kind": "delivery",
+     "value": 175000,
+     "line": 1,
+     "words": "Shipping 175k per order"
+    }
+   ]
+  ],
+  "figures": [
+   {
+    "packs": 5,
+    "units": 500,
+    "goods": 6250000,
+    "total": 6250000
+   },
+   {
+    "packs": 2,
+    "units": 500,
+    "goods": 6100000,
+    "total": 6275000
+   }
+  ],
+  "outcome": {
+   "kind": "cheaper",
+   "side": "first",
+   "amount": 25000
+  },
+  "open": []
+ }
+]
