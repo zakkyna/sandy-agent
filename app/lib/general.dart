@@ -81,7 +81,11 @@ class GeneralScreenState extends State<GeneralScreen>
     scope = next;
     final loaded = widget.store.load(next);
     if (loaded.preserved != null) _notice = _Notice.preserved;
-    _draft = loaded.draft ?? _newDraft();
+    final stored = loaded.draft;
+    final sent = stored != null && widget.store.alreadySent(stored);
+    _draft = stored == null || sent ? _newDraft() : stored;
+    // Replaces the file a stopped process left behind.
+    if (sent) _touch();
     _load(
       _draft.content,
       base: _draft.selectionBase,
@@ -175,8 +179,11 @@ class GeneralScreenState extends State<GeneralScreen>
   }
 
   /// Switches to the draft that answers [id], or back to the channel's own.
+  /// Stays here when the current draft cannot be saved: the screen would hold
+  /// its only copy.
   void setReplyTarget(String? id, [String excerpt = '']) {
     flush();
+    if (_dirty) return;
     final replies = widget.settings.replies;
     if (id == null) {
       replies.remove(scope.channel);
