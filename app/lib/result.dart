@@ -119,10 +119,22 @@ List<DocketLine> docketLines(List<Check> checks) {
   ];
 }
 
+/// The answer in one sentence, as Sandy says it in the chat.
+String resultSentence(AppLocalizations t, ResultView result) {
+  if (result.changes case [final change]) {
+    return t.resultOne(change.name, change.after, change.before);
+  }
+  if (result.changes.isNotEmpty) return t.resultMany(result.changes.length);
+  if (result.answer case (:final label, :final value)) {
+    return t.resultAnswer(label, value);
+  }
+  return t.resultItems(result.items);
+}
+
 /// The highlighter. It marks what changed or what the answer is.
 const marker = Color(0xFFFFE08A);
 
-/// The page and its docket as one object, with the actions under it.
+/// Sandy's sentence and, below it, the page with its slip as one object.
 class ResultSheet extends StatefulWidget {
   const ResultSheet({
     super.key,
@@ -203,6 +215,14 @@ class _ResultSheetState extends State<ResultSheet>
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
+                if (result.state == ResultState.checked)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 12),
+                    child: Text(
+                      resultSentence(t, result),
+                      style: Theme.of(context).textTheme.titleMedium,
+                    ),
+                  ),
                 AnimatedBuilder(
                   animation: _hand,
                   builder: (context, child) => Opacity(
@@ -212,57 +232,61 @@ class _ResultSheetState extends State<ResultSheet>
                       child: child,
                     ),
                   ),
-                  child: Column(
-                    children: [
-                      _Page(
-                        result: result,
-                        page: widget.page,
-                        width: width,
-                        dimmed: !current,
-                        sweep: _part(.4, 1),
-                        onOpen: current ? widget.onOpen : null,
-                      ),
-                      Transform.translate(
-                        offset: const Offset(0, -_overlap),
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(horizontal: 12),
-                          child: _Docket(
+                  // One object: the page and, below a tear line, its slip.
+                  child: DecoratedBox(
+                    decoration: _paper.copyWith(
+                      color: current
+                          ? SandyColors.of(context).raised
+                          : SandyColors.of(context).attentionGround,
+                      borderRadius: const BorderRadius.all(Radius.circular(12)),
+                    ),
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(12),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          _Page(
                             result: result,
+                            page: widget.page,
+                            width: width,
+                            dimmed: !current,
+                            sweep: _part(.4, 1),
+                            onOpen: current ? widget.onOpen : null,
+                          ),
+                          _Docket(
+                            result: result,
+                            pictured: widget.page != null,
                             onOlder: result.version > 1 ? widget.onOlder : null,
                             onSave: current ? widget.onSave : null,
+                            actions: [
+                              if (current)
+                                FilledButton(
+                                  key: const Key('open-result'),
+                                  onPressed: widget.onOpen,
+                                  child: Text(t.openFile),
+                                )
+                              else
+                                FilledButton(
+                                  key: const Key('redo-result'),
+                                  onPressed: widget.onRedo,
+                                  child: Text(
+                                    result.state == ResultState.outdated
+                                        ? t.makeAgain
+                                        : t.openChecked,
+                                  ),
+                                ),
+                              if (widget.onRevise != null)
+                                TextButton(
+                                  key: const Key('revise-result'),
+                                  onPressed: widget.onRevise,
+                                  child: Text(t.changeAgain),
+                                ),
+                            ],
                           ),
-                        ),
+                        ],
                       ),
-                    ],
+                    ),
                   ),
-                ),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 4,
-                  children: [
-                    if (current)
-                      FilledButton(
-                        key: const Key('open-result'),
-                        onPressed: widget.onOpen,
-                        child: Text(t.openFile),
-                      )
-                    else
-                      FilledButton(
-                        key: const Key('redo-result'),
-                        onPressed: widget.onRedo,
-                        child: Text(
-                          result.state == ResultState.outdated
-                              ? t.makeAgain
-                              : t.openChecked,
-                        ),
-                      ),
-                    if (widget.onRevise != null)
-                      TextButton(
-                        key: const Key('revise-result'),
-                        onPressed: widget.onRevise,
-                        child: Text(t.changeAgain),
-                      ),
-                  ],
                 ),
               ],
             ),
@@ -272,9 +296,6 @@ class _ResultSheetState extends State<ResultSheet>
     );
   }
 }
-
-/// How far the docket reaches over the lower edge of the page.
-const _overlap = 16.0;
 
 /// Paper stays white in the dark theme too.
 const _paper = BoxDecoration(
@@ -341,10 +362,10 @@ class _Page extends StatelessWidget {
     final t = AppLocalizations.of(context);
     final c = SandyColors.of(context);
     final full = width * result.pageRatio;
-    final shown = math.min(full, height ?? (width * .44).clamp(176.0, 280.0));
-    // The part in view follows the first change, minus what the docket covers.
+    final shown = math.min(full, height ?? (width * .44).clamp(212.0, 300.0));
+    // The part in view follows the first change.
     final change = result.changes.map((c) => c.at).nonNulls.firstOrNull;
-    final visible = shown - _overlap - 12;
+    final visible = shown - 12;
     final top = change == null || change.bottom * full < visible
         ? 0.0
         : (change.center.dy * full - visible / 2).clamp(0.0, full - shown);
@@ -661,13 +682,23 @@ class _ResultHistoryState extends State<ResultHistory> {
   }
 }
 
-/// The slip that says what was checked, torn off along its upper edge. It
-/// says the answer and that it was checked. Everything else waits for a press.
+/// The slip under the page: the answer, one line that says what was checked,
+/// and what to do next. That line opens the rest.
 class _Docket extends StatefulWidget {
-  const _Docket({required this.result, required this.onOlder, this.onSave});
+  const _Docket({
+    required this.result,
+    required this.pictured,
+    required this.onOlder,
+    required this.onSave,
+    required this.actions,
+  });
   final ResultView result;
+
+  /// The page above shows its own title.
+  final bool pictured;
   final VoidCallback? onOlder;
   final VoidCallback? onSave;
+  final List<Widget> actions;
 
   @override
   State<_Docket> createState() => _DocketState();
@@ -676,15 +707,35 @@ class _Docket extends StatefulWidget {
 class _DocketState extends State<_Docket> {
   bool _open = false;
 
+  /// What the checks prove, against the person's own file where they can.
+  String _verdict(AppLocalizations t) {
+    final result = widget.result;
+    final source = result.source;
+    bool passed(String name) => result.checks.any(
+      (c) => c.name == name && c.state == CheckState.passed,
+    );
+    return switch (result.state) {
+      ResultState.incomplete => t.notAllChecked,
+      ResultState.outdated => t.resultOutdated,
+      ResultState.changedOutside => t.resultChangedOutside,
+      ResultState.checked when source.isEmpty => t.checkedShort,
+      ResultState.checked when result.changes.isEmpty && passed('amounts') =>
+        t.checkedAgainst(source),
+      ResultState.checked
+          when result.changes.isNotEmpty && passed('unchanged_rows') =>
+        t.othersMatch(source),
+      ResultState.checked => t.checkedShort,
+    };
+  }
+
   @override
   Widget build(BuildContext context) {
     final result = widget.result;
-    final onOlder = widget.onOlder;
     final t = AppLocalizations.of(context);
     final c = SandyColors.of(context);
     final text = Theme.of(context).textTheme;
     final sound = result.state == ResultState.checked;
-    final ground = sound ? c.docket : c.attentionGround;
+    final tone = sound ? c.accent : c.attention;
 
     // A line that is not fine is never folded away.
     final lines = docketLines(result.checks);
@@ -695,154 +746,129 @@ class _DocketState extends State<_Docket> {
               if (line.state != CheckState.passed) line,
           ];
     final scaled = MediaQuery.textScalerOf(context);
-    return DocketSlip(
-      color: ground,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          if (!sound)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 8),
-              child: Text(switch (result.state) {
-                ResultState.incomplete => t.notAllChecked,
-                ResultState.outdated => t.resultOutdated,
-                _ => t.resultChangedOutside,
-              }, style: text.titleMedium!.copyWith(color: c.attention)),
-            ),
-          _headline(context),
-          const SizedBox(height: 4),
-          Wrap(
-            spacing: 4,
-            crossAxisAlignment: WrapCrossAlignment.center,
+    final verdict = Semantics(
+      button: true,
+      expanded: _open,
+      child: InkWell(
+        key: const Key('docket-details'),
+        onTap: () => setState(() => _open = !_open),
+        child: Container(
+          constraints: const BoxConstraints(minHeight: 48),
+          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
+          child: Row(
             children: [
-              if (sound)
-                Padding(
-                  padding: const EdgeInsetsDirectional.only(end: 8),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(
-                        Icons.check_circle,
-                        size: scaled.scale(20),
-                        color: c.accent,
-                      ),
-                      const SizedBox(width: 6),
-                      Text(
-                        t.checkedShort,
-                        style: text.labelLarge!.copyWith(color: c.accent),
-                      ),
-                    ],
-                  ),
+              Icon(
+                sound ? Icons.check_circle : Icons.error_outline,
+                size: scaled.scale(20),
+                color: tone,
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  _verdict(t),
+                  style: sound
+                      ? text.bodyMedium!.copyWith(color: tone)
+                      : text.titleMedium!.copyWith(color: tone),
                 ),
-              if (lines.isNotEmpty)
-                TextButton(
-                  key: const Key('docket-details'),
-                  style: TextButton.styleFrom(
-                    foregroundColor: c.ink2,
-                    padding: const EdgeInsets.symmetric(horizontal: 8),
-                  ),
-                  onPressed: () => setState(() => _open = !_open),
-                  child: Text(_open ? t.hideDetails : t.seeDetails),
-                ),
+              ),
+              const SizedBox(width: 8),
+              Icon(
+                _open ? Icons.expand_less : Icons.expand_more,
+                size: scaled.scale(20),
+                color: c.ink2,
+              ),
             ],
           ),
-          for (final line in shown) _LineView(line: line, result: result),
-          if (_open) ...[
-            const SizedBox(height: 10),
-            Text(
-              result.source.isEmpty
-                  ? t.versionNumber(result.version)
-                  : t.versionFrom(result.version, result.source),
-              style: text.bodySmall!.copyWith(color: c.ink2),
+        ),
+      ),
+    );
+    Widget inset(Widget child) => Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 20),
+      child: child,
+    );
+    return Material(
+      color: sound ? c.raised : c.attentionGround,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          CustomPaint(
+            size: const Size.fromHeight(1),
+            painter: _TearLine(c.muted),
+          ),
+          const SizedBox(height: 4),
+          if (!sound) verdict,
+          if (!widget.pictured)
+            inset(
+              Text(
+                result.title,
+                style: text.bodyMedium!.copyWith(color: c.ink2),
+              ),
             ),
-            Wrap(
-              children: [
-                if (onOlder != null)
-                  TextButton(
-                    key: const Key('older-result'),
-                    onPressed: onOlder,
-                    child: Text(t.olderVersion(result.version - 1)),
-                  ),
-                if (widget.onSave != null)
-                  TextButton(
-                    key: const Key('save-result'),
-                    onPressed: widget.onSave,
-                    child: Text(t.saveCopy),
-                  ),
-              ],
+          // One change is already in the sentence above the card.
+          if (result.changes.length > (sound ? 1 : 0)) inset(_changes(context)),
+          if (sound) verdict,
+          for (final line in shown)
+            inset(_LineView(line: line, result: result)),
+          if (_open) ...[
+            const SizedBox(height: 8),
+            inset(
+              Text(
+                result.source.isEmpty
+                    ? t.versionNumber(result.version)
+                    : t.versionFrom(result.version, result.source),
+                style: text.bodySmall!.copyWith(color: c.ink2),
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 8),
+              child: Wrap(
+                children: [
+                  if (widget.onOlder != null)
+                    TextButton(
+                      key: const Key('older-result'),
+                      onPressed: widget.onOlder,
+                      child: Text(t.olderVersion(result.version - 1)),
+                    ),
+                  if (widget.onSave != null)
+                    TextButton(
+                      key: const Key('save-result'),
+                      onPressed: widget.onSave,
+                      child: Text(t.saveCopy),
+                    ),
+                ],
+              ),
             ),
           ],
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 8, 20, 16),
+            child: Wrap(spacing: 8, runSpacing: 4, children: widget.actions),
+          ),
         ],
       ),
     );
   }
 
-  /// The one thing the person asked for, in large type.
-  Widget _headline(BuildContext context) {
+  /// What changed, one row each.
+  Widget _changes(BuildContext context) {
     final t = AppLocalizations.of(context);
     final c = SandyColors.of(context);
     final text = Theme.of(context).textTheme;
-    final result = widget.result;
-    final changes = result.changes;
-    if (result.answer case (:final label, :final value) when changes.isEmpty) {
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(label, style: text.labelLarge),
-          FittedBox(
-            fit: BoxFit.scaleDown,
-            child: Text(value, style: text.headlineMedium),
-          ),
-        ],
-      );
-    }
-    if (changes.isEmpty) {
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(t.itemsInList(result.items), style: text.titleLarge),
-          Text(t.asInSource, style: text.bodySmall!.copyWith(color: c.ink2)),
-        ],
-      );
-    }
-    Widget was(Change change) => Text(
-      t.wasAmount(change.before),
-      style: text.bodySmall!.copyWith(color: c.ink2),
-    );
-    if (changes.length == 1) {
-      final change = changes.single;
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(change.name, style: text.labelLarge),
-          FittedBox(
-            fit: BoxFit.scaleDown,
-            child: Text(change.after, style: text.headlineMedium),
-          ),
-          was(change),
-        ],
-      );
-    }
+    final changes = widget.result.changes;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         for (final change in changes.take(3))
           Padding(
             padding: const EdgeInsets.only(bottom: 8),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+            child: Wrap(
+              spacing: 8,
+              crossAxisAlignment: WrapCrossAlignment.end,
               children: [
-                Text(change.name, style: text.bodyMedium),
-                Wrap(
-                  spacing: 8,
-                  crossAxisAlignment: WrapCrossAlignment.end,
-                  children: [
-                    Text(
-                      change.after,
-                      style: text.titleLarge!.copyWith(height: 1.2),
-                    ),
-                    was(change),
-                  ],
+                Text(change.name, style: text.bodyLarge),
+                Text(change.after, style: text.titleMedium),
+                Text(
+                  t.wasAmount(change.before),
+                  style: text.bodySmall!.copyWith(color: c.ink2),
                 ),
               ],
             ),
@@ -934,6 +960,25 @@ class _LineView extends StatelessWidget {
       ),
     );
   }
+}
+
+/// Where the slip would tear off the page.
+class _TearLine extends CustomPainter {
+  const _TearLine(this.color);
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final paint = Paint()
+      ..color = color
+      ..strokeWidth = 1;
+    for (var x = 0.0; x < size.width; x += 9) {
+      canvas.drawLine(Offset(x, .5), Offset(x + 5, .5), paint);
+    }
+  }
+
+  @override
+  bool shouldRepaint(_TearLine old) => old.color != color;
 }
 
 /// Small half circles along the upper edge, as on a slip torn from its block.

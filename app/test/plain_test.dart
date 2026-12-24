@@ -99,8 +99,9 @@ void main() {
       ports: everything(),
       size: const Size(360, 780),
     );
-    expect(find.text('Add'), findsOneWidget);
-    for (final name in ['Language', 'Dictate', 'Live voice']) {
+    expect(find.text('Add file'), findsOneWidget);
+    expect(find.text('Language'), findsOneWidget);
+    for (final name in ['Dictate', 'Live voice']) {
       expect(find.byTooltip(name), findsOneWidget, reason: name);
     }
     await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
@@ -119,6 +120,32 @@ void main() {
       hasLength(3),
     );
     semantics.dispose();
+  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
+  testWidgets('the plus keeps its word for people who read large letters', (
+    tester,
+  ) async {
+    addTearDown(tester.platformDispatcher.clearAllTestValues);
+    for (final language in ['en-US', 'id-ID']) {
+      for (final (width, scale, named) in [
+        (320.0, 1.0, true),
+        (360.0, 1.3, true),
+        (390.0, 1.5, true),
+        (320.0, 2.0, false),
+      ]) {
+        tester.platformDispatcher.textScaleFactorTestValue = scale;
+        await pumpApp(
+          tester,
+          DraftStore(tempDir()),
+          ports: everything(),
+          languages: [language],
+          size: Size(width, 780),
+        );
+        final reason = '$language $width x$scale';
+        expect(tester.takeException(), isNull, reason: reason);
+        expect(unlabelled(tester).contains('add'), !named, reason: reason);
+      }
+    }
   }, variant: TargetPlatformVariant.only(TargetPlatform.android));
 
   testWidgets('a held request says what to press and offers one next step', (

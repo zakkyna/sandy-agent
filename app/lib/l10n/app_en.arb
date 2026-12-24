@@ -3,14 +3,10 @@
   "appName": "Sandy",
   "general": "Chat",
   "emptyPrompt": "What do you need done?",
-  "emptyHelp": "Write it the way you would ask a person. Sandy does the work and checks the result.",
-  "examplesLabel": "Or start from an example",
-  "afterSend": "What happens after Send",
-  "stepWork": "Sandy does the work on your computer",
-  "stepCheck": "The result is checked before you see it",
-  "stepOpen": "You open it here and can ask for changes",
+  "emptyHelp": "Write it like a normal message. Sandy does the work for you.",
+  "examplesLabel": "Or try one of these",
   "composerLabel": "Your request",
-  "composerHint": "Describe the result you want",
+  "composerHint": "Write your request",
   "attach": "Add files",
   "attachUnavailable": "Adding files is not available yet.",
   "language": "Language",
@@ -237,7 +233,7 @@
   "transcript": "Transcript",
   "insert": "Insert",
   "discard": "Discard",
-  "addShort": "Add",
+  "addShort": "Add file",
   "more": "More",
   "move": "Move",
   "heldPressRetry": "Press Retry to copy the file again",
@@ -250,9 +246,9 @@
       }
     }
   },
-  "openFile": "Open",
+  "openFile": "Open file",
   "saveCopy": "Save",
-  "changeAgain": "Change",
+  "changeAgain": "Ask for a change",
   "makeAgain": "Make it again",
   "openChecked": "Open the checked version",
   "pageLoading": "Getting the page",
@@ -350,7 +346,6 @@
       }
     }
   },
-  "asInSource": "at the prices you gave",
   "listLast": "{first} and {last}",
   "@listLast": {
     "placeholders": {
@@ -408,7 +403,7 @@
   "newSince": "New",
   "look": "Look",
   "notNow": "Not now",
-  "library": "Files",
+  "library": "My files",
   "libraryEmpty": "No files yet",
   "libraryEmptyHint": "Every file Sandy makes for you appears here",
   "allTopics": "All",
@@ -459,22 +454,69 @@
     }
   },
   "pressFigure": "Press a figure to see where it was written",
-  "whileAway": "While you were away",
+  "whileAway": "News about your work",
   "answerIt": "Answer",
-  "checkedShort": "Checked",
-  "seeDetails": "See details",
-  "hideDetails": "Hide details",
-  "exampleExpenses": "Tidy up this month's expenses from my file",
-  "exampleCompare": "Compare these two quotes",
-  "exampleInvite": "Write an invitation for Sunday's family lunch",
-  "sampleExpenses": "December expenses",
-  "sampleGroceries": "Groceries",
-  "samplePower": "Electricity",
-  "sampleInternet": "Internet",
-  "sampleFuel": "Fuel",
-  "sampleCheaper": "Quote B saves you",
-  "samplePrice": "Price",
-  "sampleDelivery": "Delivery",
-  "sampleTotal": "Total",
-  "sampleInvite": "Family lunch this Sunday at 11 at Mum's house. Please bring one dish to share."
+  "checkedShort": "Sandy checked this file",
+  "exampleExpenses": "Tidy up my expense notes",
+  "exampleCompare": "Compare two price quotes",
+  "exampleInvite": "Write a family lunch invitation",
+  "tryIt": "Try it",
+  "tagline": "Your AI assistant",
+  "checkedAgainst": "The numbers match {source}",
+  "othersMatch": "Every other number still matches {source}",
+  "@checkedAgainst": {
+    "placeholders": {
+      "source": {
+        "type": "String"
+      }
+    }
+  },
+  "@othersMatch": {
+    "placeholders": {
+      "source": {
+        "type": "String"
+      }
+    }
+  },
+  "resultAnswer": "Done. {label} {value}",
+  "resultOne": "{name} is now {after}, was {before}",
+  "resultMany": "{count, plural, one{{count} number changed} other{{count} numbers changed}}",
+  "resultItems": "Done. {count, plural, one{{count} item} other{{count} items}}, at the prices you gave",
+  "@resultAnswer": {
+    "placeholders": {
+      "label": {
+        "type": "String"
+      },
+      "value": {
+        "type": "String"
+      }
+    }
+  },
+  "@resultOne": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      },
+      "after": {
+        "type": "String"
+      },
+      "before": {
+        "type": "String"
+      }
+    }
+  },
+  "@resultMany": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "@resultItems": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  }
 }

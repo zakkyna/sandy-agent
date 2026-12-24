@@ -26,9 +26,13 @@ class QuestionView {
     required this.text,
     required this.choices,
     this.members = const [],
+    this.reason = '',
   });
   final String id;
   final String text;
+
+  /// Why Sandy cannot know this alone, in one sentence.
+  final String reason;
   final List<Choice> choices;
   final List<Member> members;
 }
@@ -81,6 +85,10 @@ class _QuestionCardState extends State<QuestionCard> {
     // by a neighbour.
     bool offered(String? id) => question.choices.any((c) => c.id == id);
     if (!offered(_choice)) _choice = null;
+    // The answer did not arrive, so the person may press again.
+    if (question.members.length < 2 && old.sending && !widget.sending) {
+      _choice = null;
+    }
     _apart.removeWhere(
       (member, choice) =>
           !question.members.any((m) => m.id == member) ||
@@ -125,6 +133,14 @@ class _QuestionCardState extends State<QuestionCard> {
                 header: true,
                 child: Text(question.text, style: text.titleLarge),
               ),
+              if (question.reason.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.only(top: 4),
+                  child: Text(
+                    question.reason,
+                    style: text.bodyMedium!.copyWith(color: c.ink2),
+                  ),
+                ),
               if (!direct)
                 Padding(
                   padding: const EdgeInsets.only(top: 4),
@@ -152,6 +168,8 @@ class _QuestionCardState extends State<QuestionCard> {
                           onTap: widget.sending
                               ? null
                               : () {
+                                  // The first press answered it already.
+                                  if (direct && _choice != null) return;
                                   setState(() => _choice = choice.id);
                                   if (direct) {
                                     widget.onAnswer((

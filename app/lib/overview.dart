@@ -92,60 +92,61 @@ class _RecapState extends State<Recap> {
     final t = AppLocalizations.of(context);
     final c = SandyColors.of(context);
     final text = Theme.of(context).textTheme;
-    final asks = goal.standing == Standing.needsYou;
-    final action = switch (goal.standing) {
-      Standing.needsYou => t.answerIt,
-      Standing.ready => t.openFile,
-      Standing.underWay => '',
-    };
-    return MergeSemantics(
-      child: InkWell(
-        key: Key('goal-${goal.id}'),
-        onTap: () => widget.onOpen(goal),
-        child: Container(
-          constraints: const BoxConstraints(minHeight: 60),
-          padding: const EdgeInsets.symmetric(vertical: 8),
-          child: Row(
-            children: [
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      goal.name,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      semanticsLabel: goal.unread
-                          ? '${t.newSince}, ${goal.name}'
-                          : null,
-                      style: text.bodyLarge!.copyWith(
-                        fontWeight: goal.unread ? FontWeight.w600 : null,
-                      ),
-                    ),
-                    Text(
-                      goal.detail,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: text.bodySmall!.copyWith(
-                        color: asks ? c.attention : c.ink2,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              if (action.isNotEmpty) ...[
-                const SizedBox(width: 12),
+    final key = Key('goal-${goal.id}');
+    void open() => widget.onOpen(goal);
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 12),
+      child: Wrap(
+        alignment: WrapAlignment.spaceBetween,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        spacing: 12,
+        runSpacing: 8,
+        children: [
+          MergeSemantics(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
                 Text(
-                  action,
-                  style: text.labelLarge!.copyWith(
-                    color: asks ? c.attention : c.accent,
-                    fontWeight: FontWeight.w600,
+                  goal.name,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  semanticsLabel: goal.unread
+                      ? '${t.newSince}, ${goal.name}'
+                      : null,
+                  style: text.bodyLarge!.copyWith(fontWeight: FontWeight.w600),
+                ),
+                Text(
+                  goal.detail,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: text.bodyMedium!.copyWith(
+                    color: goal.standing == Standing.needsYou
+                        ? c.attention
+                        : c.ink2,
                   ),
                 ),
               ],
-            ],
+            ),
           ),
-        ),
+          switch (goal.standing) {
+            Standing.needsYou => FilledButton(
+              key: key,
+              onPressed: open,
+              child: Text(t.answerIt),
+            ),
+            Standing.ready => FilledButton(
+              key: key,
+              style: FilledButton.styleFrom(
+                backgroundColor: c.docket,
+                foregroundColor: c.accent,
+              ),
+              onPressed: open,
+              child: Text(t.openFile),
+            ),
+            // Nothing to press while it runs.
+            Standing.underWay => const SizedBox.shrink(),
+          },
+        ],
       ),
     );
   }

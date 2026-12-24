@@ -100,20 +100,48 @@ void main() {
     expect(lines.single.state, CheckState.failed);
   });
 
-  testWidgets('says what changed and what was checked', (tester) async {
+  testWidgets('says the answer first and the details on request', (
+    tester,
+  ) async {
     await show(tester, result());
-    for (final text in [
-      'Banana bread',
-      'Rp48.000',
-      'was Rp45.000',
+    const always = [
+      'Banana bread is now Rp48.000, was Rp45.000',
+      'Every other number still matches prices.csv',
+    ];
+    const details = [
       'Changed as you asked',
       'Other prices stayed the same',
       '2 of 2',
       '3 of 3',
       'Version 2, made from prices.csv',
-    ]) {
+      'Save',
+    ];
+    for (final text in always) {
       expect(find.text(text), findsOneWidget, reason: text);
     }
+    for (final text in details) {
+      expect(find.text(text), findsNothing, reason: text);
+    }
+    await tester.tap(find.byKey(const Key('docket-details')));
+    await tester.pump();
+    for (final text in [...always, ...details]) {
+      expect(find.text(text), findsOneWidget, reason: text);
+    }
+  });
+
+  testWidgets('a list with a total leads with the total', (tester) async {
+    await show(
+      tester,
+      const ResultView(
+        id: 'r2',
+        version: 1,
+        title: 'December expenses',
+        state: ResultState.checked,
+        checks: _checks,
+        answer: (label: 'Total', value: 'Rp2.320.000'),
+      ),
+    );
+    expect(find.text('Done. Total Rp2.320.000'), findsOneWidget);
   });
 
   testWidgets('never offers a changed or outdated file as the checked one', (
