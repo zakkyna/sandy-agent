@@ -1,4 +1,6 @@
-use sandy_core::work::menu::{PriceList, PriceRow, Question, RowRef, Rupiah, SourceVersion};
+use sandy_core::work::menu::{
+    PriceList, PriceRow, Question, RowRef, Rupiah, SourceVersion, grouped_amount,
+};
 use sha2::{Digest, Sha256};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -170,46 +172,20 @@ pub fn read_price_list(
         if plain && !number.chars().any(|c| c.is_ascii_digit()) {
             return Err(bad());
         }
-        if number.is_empty()
-            || number
-                .chars()
-                .any(|c| !c.is_ascii_digit() && c != '.' && c != ',')
-        {
-            return Err(Question::UnclearAmount { text: raw.into() });
-        }
-        let sep = if number.contains('.') {
-            Some('.')
-        } else if number.contains(',') {
-            Some(',')
-        } else {
-            None
-        };
+        let unclear = || Question::UnclearAmount { text: raw.into() };
+        let (amount, sep) = grouped_amount(number).ok_or_else(unclear)?;
         if let Some(sep) = sep {
-            let parts: Vec<_> = number.split(sep).collect();
-            if parts[0].is_empty()
-                || parts[0].len() > 3
-                || parts
-                    .iter()
-                    .skip(1)
-                    .any(|p| p.len() != 3 || !p.bytes().all(|b| b.is_ascii_digit()))
-                || separator.is_some_and(|s| s != sep)
+            if separator.is_some_and(|s| s != sep)
+                || declared.locale.is_some_and(|locale| {
+                    (locale == Locale::English && sep != ',')
+                        || (locale == Locale::Indonesian && sep != '.')
+                })
             {
-                return Err(Question::UnclearAmount { text: raw.into() });
-            }
-            if declared.locale.is_some_and(|locale| {
-                (locale == Locale::English && sep != ',')
-                    || (locale == Locale::Indonesian && sep != '.')
-            }) {
-                return Err(Question::UnclearAmount { text: raw.into() });
+                return Err(unclear());
             }
             separator = Some(sep);
         }
-        amounts.push(
-            number
-                .replace(['.', ','], "")
-                .parse::<u64>()
-                .map_err(|_| Question::UnclearAmount { text: raw.into() })?,
-        );
+        amounts.push(amount);
     }
     if !currency {
         return Err(
