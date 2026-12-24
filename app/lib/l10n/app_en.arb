@@ -399,5 +399,31 @@
   "workNeedsReview": "Could not finish. Please take a look",
   "workFinished": "Done",
   "workStopped": "Stopped",
-  "stopWork": "Stop"
+  "stopWork": "Stop",
+  "needsYou": "Waiting for you",
+  "ready": "Ready",
+  "underWay": "Under way",
+  "nothingWaiting": "Nothing is waiting for you",
+  "nothingHere": "Nothing here now",
+  "showMore": "{count} more",
+  "@showMore": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "showLess": "Show less",
+  "newSince": "New",
+  "look": "Look",
+  "notNow": "Not now",
+  "library": "Library",
+  "libraryEmpty": "No files yet",
+  "libraryEmptyHint": "Every file Sandy makes for you appears here",
+  "allTopics": "All",
+  "resultChecked": "Checked",
+  "newTopic": "New topic",
+  "topics": "Topics",
+  "latest": "Newest",
+  "versions": "Versions"
 }

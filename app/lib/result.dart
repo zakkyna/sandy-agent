@@ -191,78 +191,82 @@ class _ResultSheetState extends State<ResultSheet>
     return LayoutBuilder(
       builder: (context, constraints) {
         final width = math.min(constraints.maxWidth, 640.0);
-        return SizedBox(
-          width: width,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              AnimatedBuilder(
-                animation: _hand,
-                builder: (context, child) => Opacity(
-                  opacity: laid.value,
-                  child: Transform.translate(
-                    offset: Offset(0, 14 * (1 - laid.value)),
-                    child: child,
-                  ),
-                ),
-                child: Column(
-                  children: [
-                    _Page(
-                      result: result,
-                      page: widget.page,
-                      width: width,
-                      dimmed: !current,
-                      sweep: _part(.4, 1),
-                      onOpen: current ? widget.onOpen : null,
+        return Align(
+          alignment: AlignmentDirectional.topStart,
+          heightFactor: 1,
+          child: SizedBox(
+            width: width,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                AnimatedBuilder(
+                  animation: _hand,
+                  builder: (context, child) => Opacity(
+                    opacity: laid.value,
+                    child: Transform.translate(
+                      offset: Offset(0, 14 * (1 - laid.value)),
+                      child: child,
                     ),
-                    Transform.translate(
-                      offset: const Offset(0, -_overlap),
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 12),
-                        child: _Docket(
-                          result: result,
-                          onOlder: result.version > 1 ? widget.onOlder : null,
+                  ),
+                  child: Column(
+                    children: [
+                      _Page(
+                        result: result,
+                        page: widget.page,
+                        width: width,
+                        dimmed: !current,
+                        sweep: _part(.4, 1),
+                        onOpen: current ? widget.onOpen : null,
+                      ),
+                      Transform.translate(
+                        offset: const Offset(0, -_overlap),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 12),
+                          child: _Docket(
+                            result: result,
+                            onOlder: result.version > 1 ? widget.onOlder : null,
+                          ),
                         ),
                       ),
-                    ),
+                    ],
+                  ),
+                ),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 4,
+                  children: [
+                    if (current)
+                      FilledButton(
+                        key: const Key('open-result'),
+                        onPressed: widget.onOpen,
+                        child: Text(t.openFile),
+                      )
+                    else
+                      FilledButton(
+                        key: const Key('redo-result'),
+                        onPressed: widget.onRedo,
+                        child: Text(
+                          result.state == ResultState.outdated
+                              ? t.makeAgain
+                              : t.openChecked,
+                        ),
+                      ),
+                    if (current && widget.onSave != null)
+                      TextButton(
+                        key: const Key('save-result'),
+                        onPressed: widget.onSave,
+                        child: Text(t.saveCopy),
+                      ),
+                    if (widget.onRevise != null)
+                      TextButton(
+                        key: const Key('revise-result'),
+                        onPressed: widget.onRevise,
+                        child: Text(t.changeAgain),
+                      ),
                   ],
                 ),
-              ),
-              Wrap(
-                spacing: 8,
-                runSpacing: 4,
-                children: [
-                  if (current)
-                    FilledButton(
-                      key: const Key('open-result'),
-                      onPressed: widget.onOpen,
-                      child: Text(t.openFile),
-                    )
-                  else
-                    FilledButton(
-                      key: const Key('redo-result'),
-                      onPressed: widget.onRedo,
-                      child: Text(
-                        result.state == ResultState.outdated
-                            ? t.makeAgain
-                            : t.openChecked,
-                      ),
-                    ),
-                  if (current && widget.onSave != null)
-                    TextButton(
-                      key: const Key('save-result'),
-                      onPressed: widget.onSave,
-                      child: Text(t.saveCopy),
-                    ),
-                  if (widget.onRevise != null)
-                    TextButton(
-                      key: const Key('revise-result'),
-                      onPressed: widget.onRevise,
-                      child: Text(t.changeAgain),
-                    ),
-                ],
-              ),
-            ],
+              ],
+            ),
           ),
         );
       },
@@ -282,6 +286,7 @@ class _Page extends StatelessWidget {
     required this.dimmed,
     required this.sweep,
     required this.onOpen,
+    this.height,
   });
   final ResultView result;
   final ImageProvider? page;
@@ -289,13 +294,14 @@ class _Page extends StatelessWidget {
   final bool dimmed;
   final Animation<double> sweep;
   final VoidCallback? onOpen;
+  final double? height;
 
   @override
   Widget build(BuildContext context) {
     final t = AppLocalizations.of(context);
     final c = SandyColors.of(context);
     final full = width * result.pageRatio;
-    final shown = math.min(full, (width * .44).clamp(176.0, 280.0));
+    final shown = math.min(full, height ?? (width * .44).clamp(176.0, 280.0));
     // The part in view follows the first change, minus what the docket covers.
     final change = result.changes.map((c) => c.at).nonNulls.firstOrNull;
     final visible = shown - _overlap - 12;
@@ -409,6 +415,225 @@ class _Marked extends CustomPainter {
 
   @override
   bool shouldRepaint(_Marked old) => old.places != places;
+}
+
+/// The same page and docket, small enough for a shelf of them.
+class SheetCard extends StatelessWidget {
+  const SheetCard({
+    super.key,
+    required this.result,
+    required this.page,
+    required this.note,
+    required this.onOpen,
+  });
+  final ResultView result;
+  final ImageProvider? page;
+
+  /// When it was made, in words.
+  final String note;
+  final VoidCallback onOpen;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = AppLocalizations.of(context);
+    final c = SandyColors.of(context);
+    final text = Theme.of(context).textTheme;
+    final sound = result.state == ResultState.checked;
+    final state = switch (result.state) {
+      ResultState.checked => t.resultChecked,
+      ResultState.incomplete => t.notAllChecked,
+      ResultState.outdated => t.resultOutdated,
+      ResultState.changedOutside => t.resultChangedOutside,
+    };
+    return Semantics(
+      button: true,
+      label:
+          '${result.title}, $state, ${t.versionNumber(result.version)}, '
+          '$note',
+      excludeSemantics: true,
+      onTap: onOpen,
+      child: InkWell(
+        onTap: onOpen,
+        borderRadius: BorderRadius.circular(10),
+        child: LayoutBuilder(
+          builder: (context, box) => Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              _Page(
+                result: result,
+                page: page,
+                width: box.maxWidth,
+                height: box.maxWidth * .72,
+                dimmed: !sound && result.state != ResultState.incomplete,
+                sweep: const AlwaysStoppedAnimation(0),
+                onOpen: null,
+              ),
+              Transform.translate(
+                offset: const Offset(0, -8),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 6),
+                  child: ClipPath(
+                    clipper: const _Perforated(),
+                    child: Container(
+                      color: sound ? c.docket : c.attentionGround,
+                      padding: const EdgeInsets.fromLTRB(12, 14, 12, 10),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Text(
+                            result.title,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: text.labelLarge,
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            state,
+                            style: text.bodySmall!.copyWith(
+                              color: sound ? c.ink2 : c.attention,
+                            ),
+                          ),
+                          Text(
+                            '${t.versionNumber(result.version)}, $note',
+                            style: text.bodySmall!.copyWith(color: c.ink2),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Every version of one file, newest first. The chosen one is shown in full.
+class ResultHistory extends StatefulWidget {
+  const ResultHistory({
+    super.key,
+    required this.versions,
+    required this.pages,
+    required this.onOpen,
+    required this.onSave,
+    this.onRevise,
+    this.onRedo,
+  }) : assert(versions.length > 0);
+
+  /// Newest first.
+  final List<ResultView> versions;
+
+  /// Page pictures by result ID.
+  final Map<String, ImageProvider> pages;
+  final ValueChanged<ResultView> onOpen;
+  final ValueChanged<ResultView> onSave;
+
+  /// Only the newest version can be changed further.
+  final VoidCallback? onRevise;
+  final VoidCallback? onRedo;
+
+  @override
+  State<ResultHistory> createState() => _ResultHistoryState();
+}
+
+class _ResultHistoryState extends State<ResultHistory> {
+  String? _shown;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = AppLocalizations.of(context);
+    final c = SandyColors.of(context);
+    final text = Theme.of(context).textTheme;
+    final newest = widget.versions.first;
+    final shown = widget.versions.firstWhere(
+      (v) => v.id == _shown,
+      orElse: () => newest,
+    );
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        ResultSheet(
+          key: ValueKey(shown.id),
+          result: shown,
+          page: widget.pages[shown.id],
+          onOpen: () => widget.onOpen(shown),
+          onSave: () => widget.onSave(shown),
+          onRevise: shown == newest ? widget.onRevise : null,
+          onRedo: widget.onRedo,
+        ),
+        if (widget.versions.length > 1) ...[
+          const SizedBox(height: 28),
+          Semantics(
+            header: true,
+            child: Text(t.versions, style: text.titleMedium),
+          ),
+          const SizedBox(height: 4),
+          for (final version in widget.versions)
+            Semantics(
+              inMutuallyExclusiveGroup: true,
+              checked: version == shown,
+              child: InkWell(
+                key: Key('version-${version.version}'),
+                onTap: () => setState(() => _shown = version.id),
+                child: Container(
+                  constraints: const BoxConstraints(minHeight: 48),
+                  padding: const EdgeInsets.symmetric(vertical: 8),
+                  decoration: BoxDecoration(
+                    border: Border(bottom: BorderSide(color: c.line)),
+                  ),
+                  child: Row(
+                    children: [
+                      SizedBox(
+                        width: 28,
+                        child: version == shown
+                            ? Icon(Icons.check, size: 18, color: c.accent)
+                            : null,
+                      ),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              version == newest
+                                  ? '${t.versionNumber(version.version)}, '
+                                        '${t.latest}'
+                                  : t.versionNumber(version.version),
+                              style: text.bodyMedium!.copyWith(
+                                fontWeight: version == shown
+                                    ? FontWeight.w600
+                                    : null,
+                              ),
+                            ),
+                            Text(
+                              version.changes.isEmpty
+                                  ? t.itemsInList(version.items)
+                                  : [
+                                      for (final change in version.changes.take(
+                                        2,
+                                      ))
+                                        '${change.name} ${change.after}',
+                                      if (version.changes.length > 2)
+                                        t.moreChanges(
+                                          version.changes.length - 2,
+                                        ),
+                                    ].join(', '),
+                              style: text.bodySmall!.copyWith(color: c.ink2),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ],
+    );
+  }
 }
 
 /// The slip that says what was checked, torn off along its upper edge.

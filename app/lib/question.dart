@@ -102,96 +102,100 @@ class _QuestionCardState extends State<QuestionCard> {
     final together = members.where((m) => !_apart.containsKey(m.id)).length;
     final ready = _choice != null && !widget.sending;
 
-    return Semantics(
-      container: true,
-      child: Container(
-        width: double.infinity,
-        constraints: const BoxConstraints(maxWidth: 640),
-        padding: const EdgeInsets.fromLTRB(20, 18, 20, 16),
-        decoration: BoxDecoration(
-          color: c.raised,
-          borderRadius: BorderRadius.circular(16),
-          border: Border.all(color: c.line),
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Semantics(
-              header: true,
-              child: Text(question.text, style: text.titleLarge),
-            ),
-            if (members.isNotEmpty)
-              Padding(
-                padding: const EdgeInsets.only(top: 4),
-                child: Text(
-                  t.waitingForAnswer(
-                    joined(t, [for (final m in members) m.name]),
-                  ),
-                  style: text.bodyMedium!.copyWith(color: c.ink2),
-                ),
+    return Align(
+      alignment: AlignmentDirectional.topStart,
+      heightFactor: 1,
+      child: Semantics(
+        container: true,
+        child: Container(
+          width: double.infinity,
+          constraints: const BoxConstraints(maxWidth: 640),
+          padding: const EdgeInsets.fromLTRB(20, 18, 20, 16),
+          decoration: BoxDecoration(
+            color: c.raised,
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(color: c.line),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Semantics(
+                header: true,
+                child: Text(question.text, style: text.titleLarge),
               ),
-            const SizedBox(height: 16),
-            LayoutBuilder(
-              builder: (context, box) => Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: [
-                  for (final choice in question.choices)
-                    SizedBox(
-                      // On a phone every answer is one full row.
-                      width: box.maxWidth < 440 ? box.maxWidth : null,
-                      child: _ChoiceTile(
-                        key: Key('choice-${choice.id}'),
-                        label: choice.label,
-                        selected: choice.id == _choice,
-                        onTap: widget.sending
-                            ? null
-                            : () => setState(() => _choice = choice.id),
-                      ),
+              if (members.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.only(top: 4),
+                  child: Text(
+                    t.waitingForAnswer(
+                      joined(t, [for (final m in members) m.name]),
                     ),
-                ],
-              ),
-            ),
-            if (members.length > 1) ...[
-              const SizedBox(height: 8),
-              if (!_open)
-                TextButton(
-                  key: const Key('make-apart'),
-                  onPressed: widget.sending
-                      ? null
-                      : () => setState(() => _open = true),
-                  child: Text(t.makeOneDifferent),
-                )
-              else ...[
-                const SizedBox(height: 8),
-                for (final member in members) _member(context, member),
-              ],
-            ],
-            const SizedBox(height: 12),
-            FilledButton(
-              key: const Key('answer'),
-              style: FilledButton.styleFrom(
-                minimumSize: const Size(0, 48),
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 24,
-                  vertical: 12,
+                    style: text.bodyMedium!.copyWith(color: c.ink2),
+                  ),
+                ),
+              const SizedBox(height: 16),
+              LayoutBuilder(
+                builder: (context, box) => Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    for (final choice in question.choices)
+                      SizedBox(
+                        // On a phone every answer is one full row.
+                        width: box.maxWidth < 440 ? box.maxWidth : null,
+                        child: _ChoiceTile(
+                          key: Key('choice-${choice.id}'),
+                          label: choice.label,
+                          selected: choice.id == _choice,
+                          onTap: widget.sending
+                              ? null
+                              : () => setState(() => _choice = choice.id),
+                        ),
+                      ),
+                  ],
                 ),
               ),
-              onPressed: ready && together > 0 || ready && members.isEmpty
-                  ? () => widget.onAnswer((
-                      choice: _choice!,
-                      apart: Map.unmodifiable(_apart),
-                    ))
-                  : null,
-              child: Text(
-                _choice == null
-                    ? t.pickAnswer
-                    : together > 1
-                    ? t.useAnswerFor(together)
-                    : t.useAnswer,
+              if (members.length > 1) ...[
+                const SizedBox(height: 8),
+                if (!_open)
+                  TextButton(
+                    key: const Key('make-apart'),
+                    onPressed: widget.sending
+                        ? null
+                        : () => setState(() => _open = true),
+                    child: Text(t.makeOneDifferent),
+                  )
+                else ...[
+                  const SizedBox(height: 8),
+                  for (final member in members) _member(context, member),
+                ],
+              ],
+              const SizedBox(height: 12),
+              FilledButton(
+                key: const Key('answer'),
+                style: FilledButton.styleFrom(
+                  minimumSize: const Size(0, 48),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 24,
+                    vertical: 12,
+                  ),
+                ),
+                onPressed: ready && together > 0 || ready && members.isEmpty
+                    ? () => widget.onAnswer((
+                        choice: _choice!,
+                        apart: Map.unmodifiable(_apart),
+                      ))
+                    : null,
+                child: Text(
+                  _choice == null
+                      ? t.pickAnswer
+                      : together > 1
+                      ? t.useAnswerFor(together)
+                      : t.useAnswer,
+                ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );
