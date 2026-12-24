@@ -3318,6 +3318,27 @@ fn a_device_without_the_channel_does_not_see_that_hidden_work_changed() {
 }
 
 #[test]
+fn the_clock_alone_does_not_move_the_general_revision() {
+    let f = launch::Launch::new(true);
+    let seen = || f.overview(&launch::owner())["view"].clone();
+    let scopes = |view: &Value| {
+        (
+            view["work"][0]["scopeRef"].clone(),
+            view["questions"][0]["scopeRef"].clone(),
+        )
+    };
+    let before = seen();
+    f.clock.0.fetch_add(120_000, Ordering::SeqCst);
+    let later = seen();
+    let ((work, question), (new_work, new_question)) = (scopes(&before), scopes(&later));
+    assert!(work.is_string() && question.is_string());
+    assert!(work != new_work && question != new_question, "renewed");
+    assert_eq!(later["revision"], before["revision"]);
+    revise_home(&f);
+    assert_ne!(seen()["revision"], before["revision"]);
+}
+
+#[test]
 fn the_general_revision_ignores_changes_a_device_cannot_see() {
     let f = launch::Launch::new(true);
     let narrow = launch::granted(&["general"]);
@@ -3863,11 +3884,11 @@ fn a_restart_does_not_move_the_general_revision_for_hidden_work() {
     let f = launch::Launch::new(true);
     let (docs, _) = book_menu(&f, "general", &["home"]);
     let narrow = launch::granted(&["general"]);
-    let before = f.overview(&narrow)["view"]["revision"].clone();
     // Fixture work that only claims to run would move General at the restart.
     f.db()
         .execute("UPDATE work SET state='finished' WHERE state='running'", [])
         .unwrap();
+    let before = f.overview(&narrow)["view"]["revision"].clone();
     let worker = FakeWorker::new();
     worker.push(|_| panic!("the host dies"));
     let dead = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {

@@ -90,38 +90,20 @@ fn authorize(tx: &Connection, store: &Store, session: &Session) -> Result<(), Re
     submit_message::authorize(session, &authority)
 }
 fn changes(tx: &Transaction<'_>, channel: &str, change: &str) -> Result<(), RefusalCode> {
-    changes_in(tx, &BTreeSet::from([only(channel)]), change)
+    changes_in(tx, &BTreeSet::from([channel.to_string()]), change)
 }
-/// An audience of one channel.
-pub(super) fn only(channel: impl Into<String>) -> BTreeSet<String> {
-    BTreeSet::from([channel.into()])
-}
-/// Records a change once for each audience. A device sees it only with every
-/// channel of that audience. The id depends on the audience alone, so a viewer
-/// cannot count hidden work from it.
+/// Records a change once for each channel whose work moved.
 pub(super) fn changes_in(
     tx: &Transaction<'_>,
-    audiences: &BTreeSet<BTreeSet<String>>,
+    channels: &BTreeSet<String>,
     change: &str,
 ) -> Result<(), RefusalCode> {
-    for audience in audiences {
-        let names: Vec<&str> = audience.iter().map(String::as_str).collect();
-        let id = format!("{change}_{}", names.join("+"));
-        let Some((first, others)) = names.split_first() else {
-            continue;
-        };
+    for channel in channels {
         write(
             tx,
             "INSERT INTO changes(change_id,channel_id) VALUES(?1,?2)",
-            params![id, first],
+            params![format!("{change}_{channel}"), channel],
         )?;
-        for channel in others {
-            write(
-                tx,
-                "INSERT INTO change_needs(change_id,channel_id) VALUES(?1,?2)",
-                params![id, channel],
-            )?;
-        }
     }
     Ok(())
 }
@@ -160,29 +142,6 @@ pub(super) fn state_without_dependencies(state: WorkState) -> (WorkState, Option
         }
         _ => (WorkState::NeedsReview, Some(Reason::InputHidden)),
     }
-}
-/// The channels a device needs to be told that Sandy changed this work: its own
-/// and those of everything it depends on.
-pub(super) fn audience(
-    db: &Connection,
-    work: &str,
-    channel: &str,
-) -> Result<BTreeSet<String>, RefusalCode> {
-    let mut channels = only(channel);
-    for (kind, reference) in dependencies(db, work)? {
-        let ids = match kind {
-            InputKind::Decision => decisions::scope(db, &reference)?,
-            _ => vec![reference],
-        };
-        for id in ids {
-            channels.extend(err(db
-                .query_row("SELECT channel_id FROM work WHERE id=?1", [id], |r| {
-                    r.get::<_, String>(0)
-                })
-                .optional())?);
-        }
-    }
-    Ok(channels)
 }
 fn observed(tx: &Transaction<'_>, source: &str, digest: Option<&str>) -> Result<(), RefusalCode> {
     err(tx.execute("INSERT INTO source_state(source_id,digest) VALUES(?1,?2) ON CONFLICT(source_id) DO UPDATE SET digest=excluded.digest WHERE source_state.digest IS NOT excluded.digest", params![source,digest]))?;
@@ -326,7 +285,7 @@ fn settle_mentions(tx: &Connection, session: &Session, work: &str) -> Result<(),
 pub(super) fn recheck(
     tx: &Transaction<'_>,
     session: Option<&Session>,
-) -> Result<BTreeSet<BTreeSet<String>>, RefusalCode> {
+) -> Result<BTreeSet<String>, RefusalCode> {
     let mut touched = BTreeSet::new();
     let rows = {
         let mut stmt = err(tx.prepare(
@@ -459,7 +418,7 @@ pub(super) fn recheck(
             moved = true;
         }
         if moved {
-            touched.insert(audience(tx, &work_id, &channel)?);
+            touched.insert(channel.clone());
         }
     }
     if let Some(session) = session {
@@ -504,7 +463,7 @@ pub(super) fn recheck(
                     "UPDATE work SET state='changed',reason=NULL WHERE id=?1",
                     [&work_id],
                 )?;
-                touched.insert(audience(tx, &work_id, &channel)?);
+                touched.insert(channel.clone());
             }
         }
     }
@@ -551,7 +510,6 @@ impl Store {
         session: &Session,
         work: &str,
         job: &MenuJob,
-        change: &str,
     ) -> Result<(), RefusalCode> {
         let mut db = self
             .db
@@ -609,8 +567,6 @@ impl Store {
                 params![work, u.kind.as_str(), u.reference, u.purpose.as_str()],
             )?;
         }
-        // A device without one of these inputs now sees the work differently.
-        changes(&tx, &channel, change)?;
         err(tx.commit())?;
         Ok(())
     }
@@ -681,7 +637,7 @@ impl Store {
                 "UPDATE work SET state=CASE WHEN (SELECT failures FROM work_jobs WHERE work_id=?1)<?2 THEN 'interrupted' ELSE 'needs_review' END,reason='worker_failed' WHERE id=?1 AND state='running'",
                 params![work, sandy_core::use_cases::accept_result::MAX_FAILURES],
             )?;
-            touched.insert(audience(&tx, &work, &channel)?);
+            touched.insert(channel.clone());
         }
         for (source, digest) in seen {
             observed(&tx, source, digest.as_deref())?;
@@ -714,7 +670,7 @@ impl Store {
                 [&work],
             )?;
             write(&tx, "UPDATE work SET state='pending' WHERE id=?1", [&work])?;
-            touched.insert(only(channel));
+            touched.insert(channel);
         }
         let leased: u32 = err(tx.query_row(
             "SELECT count(*) FROM attempts WHERE state='leased'",
@@ -792,7 +748,7 @@ impl Store {
                         "UPDATE work_jobs SET failures=0 WHERE work_id=?1",
                         [&work],
                     )?;
-                    touched.insert(audience(&tx, &work, &channel)?);
+                    touched.insert(channel.clone());
                     continue;
                 }
                 // A redo, however it got here, never settles a question about the
@@ -805,7 +761,7 @@ impl Store {
                         "UPDATE work SET state='needs_review',reason='wording_check' WHERE id=?1",
                         [&work],
                     )?;
-                    touched.insert(audience(&tx, &work, &channel)?);
+                    touched.insert(channel.clone());
                     continue;
                 }
             }
@@ -851,7 +807,7 @@ impl Store {
                     "UPDATE work SET state='needs_review',reason='input_hidden' WHERE id=?1",
                     [&work],
                 )?;
-                touched.insert(audience(&tx, &work, &channel)?);
+                touched.insert(channel.clone());
                 continue;
             };
             let digest = &digest;
@@ -1030,7 +986,7 @@ impl Store {
                 "UPDATE work SET state='running',reason=NULL WHERE id=?1",
                 [&work],
             )?;
-            touched.insert(audience(&tx, &work, &channel)?);
+            touched.insert(channel.clone());
             changes_in(&tx, &touched, change)?;
             let lease = Leased {
                 work_id: work,
@@ -1156,11 +1112,7 @@ impl Store {
             "UPDATE work SET state=CASE WHEN (SELECT failures FROM work_jobs WHERE work_id=?1)<?2 THEN 'interrupted' ELSE 'needs_review' END,reason='worker_failed' WHERE id=?1",
             params![work, sandy_core::use_cases::accept_result::MAX_FAILURES],
         )?;
-        changes_in(
-            &tx,
-            &BTreeSet::from([audience(&tx, &work, &channel)?]),
-            change,
-        )?;
+        changes(&tx, &channel, change)?;
         err(tx.commit())?;
         Ok(())
     }
@@ -1406,11 +1358,7 @@ impl Store {
             "UPDATE work SET state='interrupted' WHERE id=?1 AND state='running'",
             [&work],
         )?;
-        changes_in(
-            &tx,
-            &BTreeSet::from([audience(&tx, &work, &channel)?]),
-            change,
-        )?;
+        changes(&tx, &channel, change)?;
         err(tx.commit())?;
         Ok(())
     }

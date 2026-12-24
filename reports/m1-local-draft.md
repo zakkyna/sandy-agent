@@ -17,7 +17,7 @@ This report is not complete. It holds the T05b part only. The M1 exit walkthroug
 - A device that may not read one of those inputs is told the same thing before and after the hidden input changes. It cannot open a result of that job or pause, resume or stop it.
 - A retry or redo that Sandy starts itself keeps the queued follow-up waiting, also one sent while it runs.
 - An older look at the files is read again instead of overruling a newer one.
-- A change Sandy makes to a job moves the General revision only for a device that may use the job's channel and the channels of everything it depends on. A control, a question and a new job move it for the job's channel.
+- The General revision is a fingerprint of what the view shows, without the scope references that the clock renews. It moves when something shown changes and cannot tell a device about hidden work. A view with nothing in it has revision 0.
 
 ### Command output
 
@@ -31,7 +31,7 @@ This report is not complete. It holds the T05b part only. The M1 exit walkthroug
 | headless | 8 |
 | menu | 19 |
 | restart | 39 |
-| revision | 89 |
+| revision | 90 |
 | shared_decision | 23 |
 | Flutter | 57 |
 

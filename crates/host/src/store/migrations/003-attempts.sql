@@ -6,8 +6,6 @@ CREATE TABLE attempt_inputs (attempt_id TEXT NOT NULL REFERENCES attempts(id), k
 -- What the inputs said when the owner last answered a question about the wording.
 CREATE TABLE settled_inputs (work_id TEXT NOT NULL REFERENCES work(id), kind TEXT NOT NULL CHECK(length(kind) BETWEEN 1 AND 64), reference TEXT NOT NULL, revision TEXT NOT NULL, PRIMARY KEY(work_id,kind,reference)) STRICT;
 CREATE TABLE source_state (source_id TEXT PRIMARY KEY, digest TEXT) STRICT;
--- A change with rows here is seen only with these channels as well as its own.
-CREATE TABLE change_needs (change_id TEXT NOT NULL REFERENCES changes(change_id), channel_id TEXT NOT NULL REFERENCES channels(id), PRIMARY KEY(change_id,channel_id)) STRICT;
 ALTER TABLE work ADD COLUMN reason TEXT CHECK(length(reason) BETWEEN 1 AND 64);
 ALTER TABLE results ADD COLUMN attempt_id TEXT REFERENCES attempts(id);
 ALTER TABLE current_results ADD COLUMN standing TEXT NOT NULL DEFAULT 'valid' CHECK(standing IN ('valid','redo','review'));

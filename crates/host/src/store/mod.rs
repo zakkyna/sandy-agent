@@ -77,6 +77,22 @@ impl Fingerprint for Sha256Fingerprint {
     }
 }
 
+/// A device compares revisions to see whether its view changed. Taken from what
+/// is shown, one cannot tell it about anything hidden. Scope references are left
+/// out because the clock alone renews them.
+fn shown_revision(parts: [&Vec<serde_json::Value>; 6]) -> Result<String, RefusalCode> {
+    if parts.iter().all(|part| part.is_empty()) {
+        return Ok("0".into());
+    }
+    let mut shown = parts.map(Clone::clone);
+    for item in shown.iter_mut().flatten() {
+        if let Some(item) = item.as_object_mut() {
+            item.remove("scopeRef");
+        }
+    }
+    Sha256Fingerprint.fingerprint(&serde_json::json!(shown))
+}
+
 fn affected(count: usize) -> Result<(), RefusalCode> {
     if count == 1 {
         Ok(())
@@ -144,17 +160,13 @@ impl Store {
             let tx = db
                 .transaction_with_behavior(TransactionBehavior::Immediate)
                 .map_err(io::Error::other)?;
-            let audiences = {
-                let mut stmt = tx.prepare("SELECT id,channel_id FROM work WHERE state='running' OR id IN (SELECT work_id FROM attempts WHERE state='leased')").map_err(io::Error::other)?;
+            let channels = {
+                let mut stmt = tx.prepare("SELECT DISTINCT channel_id FROM work WHERE state='running' OR id IN (SELECT work_id FROM attempts WHERE state='leased')").map_err(io::Error::other)?;
                 let rows = stmt
-                    .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
-                    .map_err(io::Error::other)?
-                    .collect::<rusqlite::Result<Vec<_>>>()
+                    .query_map([], |r| r.get::<_, String>(0))
                     .map_err(io::Error::other)?;
-                rows.iter()
-                    .map(|(work, channel)| attempts::audience(&tx, work, channel))
-                    .collect::<Result<std::collections::BTreeSet<_>, _>>()
-                    .map_err(|_| io::Error::other("unreadable work inputs"))?
+                rows.collect::<rusqlite::Result<std::collections::BTreeSet<_>>>()
+                    .map_err(io::Error::other)?
             };
             tx.execute(
                 "UPDATE attempts SET state='released' WHERE state='leased'",
@@ -166,13 +178,14 @@ impl Store {
                 [],
             )
             .map_err(io::Error::other)?;
-            let change: String = tx
-                .query_row("SELECT 'restart_' || lower(hex(randomblob(16)))", [], |r| {
-                    r.get(0)
-                })
-                .map_err(io::Error::other)?;
-            attempts::changes_in(&tx, &audiences, &change)
-                .map_err(|_| io::Error::other("restart change not recorded"))?;
+            if !channels.is_empty() {
+                for channel in channels
+                    .into_iter()
+                    .collect::<std::collections::BTreeSet<_>>()
+                {
+                    tx.execute("INSERT INTO changes(change_id,channel_id) VALUES('restart_' || lower(hex(randomblob(16))),?1)", [&channel]).map_err(io::Error::other)?;
+                }
+            }
             tx.commit().map_err(io::Error::other)?;
         }
         let (workspace_id, ownership_generation) = db
@@ -251,14 +264,6 @@ impl Store {
         if view_ref != "general" || !session.grants.contains(&view_ref) {
             return Err(RefusalCode::Unavailable);
         }
-        // General shows the work of every granted channel, so each of them moves it.
-        // A change that needs further channels moves it only with all of them.
-        let grants =
-            serde_json::to_string(&session.grants).map_err(|_| RefusalCode::StorageUnavailable)?;
-        let revision: String = db.query_row(
-            "SELECT COALESCE((SELECT c.change_id FROM changes c WHERE c.channel_id IN (SELECT value FROM json_each(?1)) AND NOT EXISTS(SELECT 1 FROM change_needs n WHERE n.change_id=c.change_id AND n.channel_id NOT IN (SELECT value FROM json_each(?1))) ORDER BY c.sequence DESC LIMIT 1),'0')",
-            [&grants], |r| r.get(0),
-        ).map_err(|_| RefusalCode::StorageUnavailable)?;
         let mut work_stmt = db
             .prepare("SELECT id,message_id,state,token,channel_id,reason FROM work ORDER BY rowid")
             .map_err(|_| RefusalCode::StorageUnavailable)?;
@@ -281,6 +286,8 @@ impl Store {
         let queue = queue::overview_queue(&db, &view_ref)?;
         let mut stmt = db.prepare("SELECT m.id,COALESCE((SELECT s.parts FROM queued_messages q JOIN queue_snapshots s ON s.queue_id=q.id AND s.revision=q.revision WHERE q.message_id=m.id),json_extract(m.body,'$.parts')) FROM messages m WHERE m.channel_id=?1 ORDER BY m.rowid").map_err(|_| RefusalCode::StorageUnavailable)?;
         let messages = stmt.query_map([&view_ref], |r| Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?))).map_err(|_| RefusalCode::StorageUnavailable)?.map(|row| { let (id,body)=row.map_err(|_| RefusalCode::StorageUnavailable)?; let missing=queue::missing(&db,&id,&body)?; let inputs=queue::input_states(&db,&id,&body)?; let parts: serde_json::Value=serde_json::from_str(&body).map_err(|_| RefusalCode::StorageUnavailable)?; Ok(serde_json::json!({"messageId":id,"parts":parts,"inputState":if missing {"pending"} else {"available"},"inputs":inputs})) }).collect::<Result<Vec<_>,RefusalCode>>()?;
+        let revision =
+            shown_revision([&results, &questions, &decisions, &work, &queue, &messages])?;
         Ok(View {
             queue,
             messages,
@@ -930,17 +937,11 @@ impl Store {
             tx.execute("UPDATE results SET status='historical' WHERE (id,version) IN (SELECT result_id,result_version FROM current_results WHERE work_id=?1)", [&result.outcome_id]).map_err(|_| RefusalCode::StorageUnavailable)?;
             tx.execute("INSERT INTO current_results(work_id,result_id,result_version) VALUES(?1,?2,?3) ON CONFLICT(work_id) DO UPDATE SET result_id=excluded.result_id,result_version=excluded.result_version,standing='valid'", params![result.outcome_id,result.result_id,result.version]).map_err(|_| RefusalCode::StorageUnavailable)?;
         }
-        if attempt.is_some() {
-            let audience = attempts::audience(tx, &result.outcome_id, &channel)?;
-            attempts::changes_in(tx, &std::collections::BTreeSet::from([audience]), change)?;
-        } else {
-            write(
-                tx,
-                "INSERT INTO changes(change_id,channel_id) VALUES(?1,?2)",
-                params![change, channel],
-            )?;
-        }
-        Ok(())
+        write(
+            tx,
+            "INSERT INTO changes(change_id,channel_id) VALUES(?1,?2)",
+            params![change, channel],
+        )
     }
     pub fn result(
         &self,
