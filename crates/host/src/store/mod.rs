@@ -4,6 +4,7 @@ use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, 
 use sandy_core::ports::{Fingerprint, Session, StoreTx, UnixMillis};
 use sandy_core::protocol::{MessagePart, MessageRef, Receipt, RefusalCode, SubmitMessage, View};
 use sandy_core::use_cases::{
+    attach_work::{self, Interpretation},
     get_receipt,
     submit_message::{self, Decision},
 };
@@ -141,20 +142,99 @@ impl Store {
         if view_ref != "general" || !session.grants.contains(&view_ref) {
             return Err(RefusalCode::Unavailable);
         }
-        let revision: i64 = db
-            .query_row(
-                "SELECT COALESCE(MAX(sequence),0) FROM changes WHERE channel_id=?1",
-                [&view_ref],
-                |r| r.get(0),
+        let revision: String = db.query_row(
+            "SELECT COALESCE((SELECT change_id FROM changes WHERE channel_id=?1 ORDER BY sequence DESC LIMIT 1),'0')",
+            [&view_ref], |r| r.get(0),
+        ).map_err(|_| RefusalCode::StorageUnavailable)?;
+        let mut work_stmt = db
+            .prepare(
+                "SELECT id,message_id,state,revision FROM work WHERE channel_id=?1 ORDER BY rowid",
             )
             .map_err(|_| RefusalCode::StorageUnavailable)?;
+        let work = work_stmt.query_map([&view_ref], |r| Ok(serde_json::json!({"workId":r.get::<_,String>(0)?,"messageId":r.get::<_,String>(1)?,"state":r.get::<_,String>(2)?,"revision":r.get::<_,String>(3)?}))).map_err(|_| RefusalCode::StorageUnavailable)?.collect::<Result<Vec<_>,_>>().map_err(|_| RefusalCode::StorageUnavailable)?;
+        let mut question_stmt = db.prepare("SELECT c.id,c.work_id,w.message_id,c.body FROM clarifications c JOIN work w ON w.id=c.work_id WHERE w.channel_id=?1 AND c.answered=0 ORDER BY c.rowid").map_err(|_| RefusalCode::StorageUnavailable)?;
+        let questions = question_stmt.query_map([&view_ref], |r| Ok(serde_json::json!({"questionId":r.get::<_,String>(0)?,"workId":r.get::<_,String>(1)?,"messageId":r.get::<_,String>(2)?,"body":r.get::<_,String>(3)?}))).map_err(|_| RefusalCode::StorageUnavailable)?.collect::<Result<Vec<_>,_>>().map_err(|_| RefusalCode::StorageUnavailable)?;
         Ok(View {
             view_ref,
-            revision: revision.to_string(),
+            revision,
             results: vec![],
-            questions: vec![],
-            work: vec![],
+            questions,
+            work,
         })
+    }
+    pub fn attach_work(
+        &self,
+        message_id: &str,
+        interpretation: Interpretation,
+        change: String,
+        ids: Vec<(String, String)>,
+    ) -> Result<(), RefusalCode> {
+        let mut db = self
+            .db
+            .lock()
+            .map_err(|_| RefusalCode::StorageUnavailable)?;
+        let tx = db
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(|_| RefusalCode::StorageUnavailable)?;
+        let row: Option<(String, bool)> = tx
+            .query_row(
+                "SELECT channel_id,interpreted FROM messages WHERE id=?1",
+                [message_id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()
+            .map_err(|_| RefusalCode::StorageUnavailable)?;
+        let outcomes = attach_work::attach_work(row.as_ref().map(|r| r.1), interpretation)?;
+        let channel = &row.ok_or(RefusalCode::Unavailable)?.0;
+        write(
+            &tx,
+            "UPDATE messages SET interpreted=1 WHERE id=?1 AND interpreted=0 AND EXISTS(SELECT 1 FROM workspace WHERE id=?3 AND ownership_generation=?2 AND activation='active')",
+            params![message_id, self.ownership_generation, self.workspace_id],
+        )?;
+        for ((work_id, question_id), question) in ids.iter().zip(outcomes.iter()) {
+            let state = if question.is_some() {
+                "waiting"
+            } else {
+                "pending"
+            };
+            write(
+                &tx,
+                "INSERT INTO work(id,message_id,channel_id,state,revision) SELECT ?1,?2,?3,?4,?5 WHERE EXISTS(SELECT 1 FROM workspace WHERE id=?7 AND ownership_generation=?6 AND activation='active')",
+                params![
+                    work_id,
+                    message_id,
+                    channel,
+                    state,
+                    change,
+                    self.ownership_generation,
+                    self.workspace_id
+                ],
+            )?;
+            if let Some(body) = question {
+                write(
+                    &tx,
+                    "INSERT INTO clarifications(id,work_id,body) SELECT ?1,?2,?3 WHERE EXISTS(SELECT 1 FROM workspace WHERE id=?5 AND ownership_generation=?4 AND activation='active')",
+                    params![
+                        question_id,
+                        work_id,
+                        body,
+                        self.ownership_generation,
+                        self.workspace_id
+                    ],
+                )?;
+            }
+        }
+        write(
+            &tx,
+            "INSERT INTO changes(change_id,channel_id) SELECT ?1,?2 WHERE EXISTS(SELECT 1 FROM workspace WHERE id=?4 AND ownership_generation=?3 AND activation='active')",
+            params![
+                change,
+                channel,
+                self.ownership_generation,
+                self.workspace_id
+            ],
+        )?;
+        tx.commit().map_err(|_| RefusalCode::StorageUnavailable)
     }
     pub fn receipt(&self, session: &Session, id: &str) -> Result<Receipt, RefusalCode> {
         let db = self

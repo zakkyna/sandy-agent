@@ -166,3 +166,31 @@ impl Workspace {
         self.store.read_message(session, id)
     }
 }
+
+pub use sandy_core::use_cases::attach_work::Interpretation;
+
+impl Workspace {
+    pub fn attach_work(
+        &self,
+        message_id: &str,
+        interpretation: Interpretation,
+    ) -> Result<(), RefusalCode> {
+        if self.closed.load(Ordering::SeqCst) {
+            return Err(RefusalCode::Unavailable);
+        }
+        let count = match &interpretation {
+            Interpretation::None => 0,
+            Interpretation::Outcomes(outcomes) => outcomes.len(),
+        };
+        let change = self
+            .ids
+            .id("chg_")
+            .map_err(|_| RefusalCode::StorageUnavailable)?;
+        let ids = (0..count)
+            .map(|_| Ok((self.ids.id("wrk_")?, self.ids.id("qst_")?)))
+            .collect::<io::Result<Vec<_>>>()
+            .map_err(|_| RefusalCode::StorageUnavailable)?;
+        self.store
+            .attach_work(message_id, interpretation, change, ids)
+    }
+}

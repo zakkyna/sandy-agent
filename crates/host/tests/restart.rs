@@ -444,3 +444,101 @@ fn reopens_a_committed_receipt_without_new_random_ids() {
         sandy_host::workspace::open_workspace_with_ids(temp.path(), FixedClock, NoIds).unwrap();
     assert_eq!(workspace.submit(&Session::owner(), &request), first);
 }
+
+#[test]
+fn relates_three_outcomes_to_one_message() {
+    use sandy_core::protocol::{Query, RefusalCode};
+    use sandy_host::workspace::Interpretation;
+    let temp = tempfile::tempdir().unwrap();
+    let workspace = open_workspace(temp.path(), FixedClock).unwrap();
+    let fixture: Value =
+        serde_json::from_str(include_str!("../../../protocol/fixtures/first-split.json")).unwrap();
+    let request = serde_json::to_vec(&fixture["frozenRequest"]).unwrap();
+    let first = serde_json::to_value(workspace.submit(&Session::owner(), &request)).unwrap();
+    let id = first["receipt"]["message"]["messageId"].as_str().unwrap();
+    let overview = || {
+        serde_json::to_value(workspace.query(
+            &Session::owner(),
+            Query::GetOverview {
+                view_ref: "general".into(),
+            },
+        ))
+        .unwrap()["view"]
+            .clone()
+    };
+    let before = overview();
+    {
+        let db = rusqlite::Connection::open(temp.path().join("state/workspace.db")).unwrap();
+        db.execute("INSERT INTO channels(id,workspace_id,name) SELECT 'private',id,'Private' FROM workspace", []).unwrap();
+        db.execute(
+            "INSERT INTO changes(change_id,channel_id) VALUES('hidden-change','private')",
+            [],
+        )
+        .unwrap();
+    }
+    assert_eq!(
+        overview(),
+        before,
+        "hidden activity must not change the visible revision"
+    );
+    assert_eq!(
+        before["revision"], first["receipt"]["change"],
+        "overview revision must be the opaque visible change ID"
+    );
+    workspace
+        .attach_work(
+            id,
+            Interpretation::Outcomes(vec![None, Some("Which date?".into()), None]),
+        )
+        .unwrap();
+    let after = overview();
+    assert_ne!(before["revision"], after["revision"]);
+    assert_eq!(after, overview());
+    let work = after["work"].as_array().unwrap();
+    assert_eq!(work.len(), 3);
+    assert!(work.iter().all(|w| w["messageId"] == id));
+    assert_eq!(work.iter().filter(|w| w["state"] == "waiting").count(), 1);
+    assert_eq!(after["questions"].as_array().unwrap().len(), 1);
+    assert_eq!(after["questions"][0]["messageId"], id);
+    assert_eq!(
+        workspace.attach_work(id, Interpretation::None),
+        Err(RefusalCode::Conflict)
+    );
+    assert_eq!(
+        serde_json::to_value(workspace.submit(&Session::owner(), &request)).unwrap()["receipt"],
+        first["receipt"]
+    );
+    let mut chat = fixture["frozenRequest"].clone();
+    chat["commandId"] = json!("chat-command");
+    chat["clientMessageId"] = json!("chat-message");
+    let chat_reply = serde_json::to_value(
+        workspace.submit(&Session::owner(), &serde_json::to_vec(&chat).unwrap()),
+    )
+    .unwrap();
+    let chat_id = chat_reply["receipt"]["message"]["messageId"]
+        .as_str()
+        .unwrap();
+    workspace
+        .attach_work(chat_id, Interpretation::None)
+        .unwrap();
+    assert_eq!(
+        workspace.attach_work(chat_id, Interpretation::None),
+        Err(RefusalCode::Conflict)
+    );
+    assert_eq!(overview()["work"].as_array().unwrap().len(), 3);
+    let persisted = overview();
+    drop(workspace);
+    let reopened = open_workspace(temp.path(), FixedClock).unwrap();
+    let reopened_view = serde_json::to_value(reopened.query(
+        &Session::owner(),
+        Query::GetOverview {
+            view_ref: "general".into(),
+        },
+    ))
+    .unwrap();
+    assert_eq!(reopened_view["view"], persisted);
+    assert_eq!(
+        reopened.attach_work(id, Interpretation::None),
+        Err(RefusalCode::Conflict)
+    );
+}
