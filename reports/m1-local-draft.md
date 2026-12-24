@@ -13,9 +13,9 @@ This report is not complete. It holds the T05b part only. The M1 exit walkthroug
 - A published change stays when the file or the plan changes. A later instruction about the same product replaces one that never ran. After an outside edit Sandy asks once when a relative change lost its base.
 - A request that met an unreadable file runs when the file changes. A direction the menu cannot follow, such as a date, is asked about.
 - A storage error frees the lease and keeps a saved candidate.
-- A job records what it is made from and what it only mentions. When a file, a date or a decision changes, a result made from it is redone in the background, and a result that only mentions it waits for a look. A result with both kinds of change also waits, and the owner's Resume redoes it. Everything else stays. Something Sandy may no longer see holds the result until access returns, without a new run.
+- A job records what it is made from and what it only mentions. When a file, a date or a decision changes, a result made from it is redone in the background, and a result that only mentions it waits for a look. A result with both kinds of change also waits, and the owner's Resume redoes it. A redo that failed, asked about a file or was cut off by a crash still waits for that Resume, and so does work that was paused when the mention changed. Everything else stays. Something Sandy may no longer see holds the result until access returns, without a new run.
 - A device that may not read one of those inputs is told the same thing before and after the hidden input changes. It cannot open a result of that job or pause, resume or stop it.
-- A retry or redo that Sandy starts itself keeps the queued follow-up waiting.
+- A retry or redo that Sandy starts itself keeps the queued follow-up waiting, also one sent while it runs.
 - An older look at the files is read again instead of overruling a newer one.
 - A change Sandy makes to a job moves the General revision only for a device that may use the job's channel and the channels of everything it depends on. A control, a question and a new job move it for the job's channel.
 
@@ -31,7 +31,7 @@ This report is not complete. It holds the T05b part only. The M1 exit walkthroug
 | headless | 8 |
 | menu | 19 |
 | restart | 39 |
-| revision | 85 |
+| revision | 89 |
 | shared_decision | 23 |
 | Flutter | 57 |
 

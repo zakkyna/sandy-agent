@@ -3640,6 +3640,132 @@ fn a_waiting_redo_is_held_when_an_input_is_hidden() {
     assert_eq!(redo.runs.get(), 1);
 }
 
+/// Sends a follow-up for `work` and returns how the queue shows it.
+fn follow_up(workspace: &Workspace, session: &Session, work: &str) -> Value {
+    let item = work_item(workspace, session, work);
+    let request = json!({"protocol":{"major":1,"minor":0},"operation":"SubmitMessage","commandId":"then","authorityGeneration":"1","channelId":"general","clientMessageId":"then","draft":{"draftId":"then","revision":"1"},"parts":[{"kind":"text","text":"Then make it blue","marks":[]}],"timing":{"kind":"queue_next","targetWorkId":work,"targetRevision":item["revision"]}});
+    let reply =
+        serde_json::to_value(workspace.submit(session, &serde_json::to_vec(&request).unwrap()))
+            .unwrap();
+    assert_eq!(reply["status"], "ok", "{reply}");
+    let view = serde_json::to_value(workspace.query(
+        session,
+        Query::GetOverview {
+            view_ref: "general".into(),
+        },
+    ))
+    .unwrap();
+    view["view"]["queue"][0]["state"].clone()
+}
+
+#[test]
+fn a_follow_up_sent_during_a_redo_runs_after_it() {
+    use sandy_core::work::impact::Purpose;
+    let f = launch::Launch::new(true);
+    let (docs, work) = launch_menu(&f, Purpose::Basis);
+    let owner = launch::owner();
+    let worker = FakeWorker::new();
+    run_until_idle(&f.workspace, &launch::owner, &worker, &docs);
+    revise_home(&f);
+    assert_eq!(work_item(&f.workspace, &owner, &work)["state"], "changed");
+
+    assert_eq!(follow_up(&f.workspace, &owner, &work), "waiting");
+    run_until_idle(&f.workspace, &launch::owner, &worker, &docs);
+    assert!(f.workspace.claim_next_queued(&work).unwrap().is_some());
+}
+
+/// How a redo can end without finishing.
+#[derive(Clone, Copy, Debug)]
+enum Setback {
+    WorkerFailed,
+    ChecksFailed,
+    FileQuestion,
+    Crash,
+}
+
+#[test]
+fn a_redo_never_settles_the_wording_question_after_a_setback() {
+    use Setback::*;
+    for setback in [WorkerFailed, ChecksFailed, FileQuestion, Crash] {
+        let mut d = Desk::new("Change banana bread to 48,000");
+        add_other_work(&d, "general", "mention");
+        let worker = FakeWorker::new();
+        assert_eq!(d.run(&worker), Ok(Step::Finished(d.work.clone())));
+        edit_price(&d.docs, "bakery", "18000", "21000");
+        let good = std::fs::read(d.docs.0.join("bakery")).unwrap();
+        match setback {
+            WorkerFailed => {
+                worker.push(|_| Some(WorkerReply::Failed));
+                assert_eq!(d.run(&worker), Ok(Step::Unfinished(d.work.clone())));
+            }
+            ChecksFailed => {
+                worker.push(|assignment| {
+                    let WorkerReply::Proposal(mut wrong) = fake_worker::honest(assignment) else {
+                        unreachable!()
+                    };
+                    wrong.proposal.operation = "something else".into();
+                    Some(WorkerReply::Proposal(wrong))
+                });
+                assert_eq!(d.run(&worker), Ok(Step::Unfinished(d.work.clone())));
+            }
+            FileQuestion => {
+                std::fs::write(d.docs.0.join("bakery"), "not a price list").unwrap();
+                assert_eq!(d.run(&worker), Ok(Step::Asked(d.work.clone())));
+                std::fs::write(d.docs.0.join("bakery"), &good).unwrap();
+            }
+            Crash => {
+                worker.push(|_| panic!("the host dies"));
+                let dead =
+                    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| d.run(&worker)));
+                assert!(dead.is_err());
+                drop(d.workspace);
+                d.workspace = open_workspace_with_ids(
+                    &d.temp.path().join("workspace"),
+                    d.clock.clone(),
+                    Ids(AtomicU64::new(1), "again_"),
+                )
+                .unwrap();
+            }
+        }
+        change_other_work(&d);
+        let runs = worker.runs.get();
+        assert_eq!(d.run(&worker), Ok(Step::Idle), "{setback:?}");
+        assert_eq!(d.item()["state"], "needs_review", "{setback:?}");
+        assert_eq!(d.item()["reason"], "wording_check", "{setback:?}");
+        assert_eq!(worker.runs.get(), runs, "{setback:?}");
+
+        // The owner's answer holds for the retries that follow it.
+        assert_eq!(d.control("resume", "resume")["status"], "ok");
+        worker.push(|_| Some(WorkerReply::Failed));
+        assert_eq!(d.run(&worker), Ok(Step::Unfinished(d.work.clone())));
+        assert_eq!(
+            d.run(&worker),
+            Ok(Step::Finished(d.work.clone())),
+            "{setback:?}"
+        );
+    }
+}
+
+#[test]
+fn a_redo_that_fails_after_the_file_is_back_is_not_needed() {
+    let d = Desk::new("Change banana bread to 48,000");
+    let other = FakeWorker::new();
+    let worker = FakeWorker::new();
+    assert_eq!(d.run(&worker), Ok(Step::Finished(d.work.clone())));
+    edit_price(&d.docs, "bakery", "18000", "21000");
+    worker.push(|_| Some(WorkerReply::Failed));
+    assert_eq!(d.run(&worker), Ok(Step::Unfinished(d.work.clone())));
+    worker.push(|_| {
+        edit_price(&d.docs, "bakery", "21000", "18000");
+        assert_eq!(d.run(&other), Ok(Step::Idle));
+        Some(WorkerReply::Failed)
+    });
+    assert_eq!(d.run(&worker), Ok(Step::Unfinished(d.work.clone())));
+    assert_eq!(d.run(&worker), Ok(Step::Idle));
+    assert_eq!(d.item()["state"], "finished");
+    assert!(d.item().get("reason").is_none());
+}
+
 #[test]
 fn hidden_work_does_not_move_the_general_revision() {
     // The work itself is at home and uses a direction in General.
@@ -3802,4 +3928,22 @@ fn a_version_number_does_not_tell_that_a_hidden_input_changed() {
     assert!(work_result_versions(&f.db(), &work).len() > 1);
     assert_eq!(open("2"), unknown);
     assert_eq!(open("1"), unknown);
+}
+
+#[test]
+fn a_resume_from_a_pause_does_not_answer_a_question_not_yet_asked() {
+    let d = Desk::new("Change banana bread to 48,000");
+    add_other_work(&d, "general", "mention");
+    let worker = FakeWorker::new();
+    assert_eq!(d.run(&worker), Ok(Step::Finished(d.work.clone())));
+    edit_price(&d.docs, "bakery", "18000", "21000");
+    worker.push(|_| {
+        assert_eq!(d.control("pause", "pause")["status"], "ok");
+        None
+    });
+    assert_eq!(d.run(&worker), Ok(Step::Late(d.work.clone())));
+    change_other_work(&d);
+    assert_eq!(d.control("resume", "resume")["status"], "ok");
+    assert_eq!(d.run(&worker), Ok(Step::Idle));
+    assert_eq!(d.item()["reason"], "wording_check");
 }

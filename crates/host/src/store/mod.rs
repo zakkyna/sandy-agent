@@ -590,10 +590,7 @@ impl Store {
                     return Err(RefusalCode::Conflict);
                 }
                 Some((_, direction, state))
-                    if matches!(
-                        state.as_str(),
-                        "stopped" | "waiting" | "needs_permission" | "changed"
-                    ) =>
+                    if matches!(state.as_str(), "stopped" | "waiting" | "needs_permission") =>
                 {
                     (direction, "held")
                 }
