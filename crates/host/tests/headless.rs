@@ -217,3 +217,33 @@ fn keeps_the_endpoint_private() {
         .unwrap();
     assert!(!output.status.success());
 }
+
+#[test]
+fn keeps_committed_work_across_a_killed_host() {
+    let workspace = tempfile::tempdir().unwrap();
+    let runtime = private_runtime();
+    let (mut host, path) = start(workspace.path(), runtime.path());
+    let send = |path: &str, value: &Value| {
+        let mut stream = UnixStream::connect(path).unwrap();
+        serde_json::to_writer(&mut stream, value).unwrap();
+        stream.write_all(b"\n").unwrap();
+        read_reply(&mut BufReader::new(stream))
+    };
+    let request = serde_json::json!({"protocol":{"major":1,"minor":0},"operation":"SubmitMessage","commandId":"socket-command","authorityGeneration":"1","channelId":"general","clientMessageId":"socket-message","draft":{"draftId":"draft","revision":"1"},"parts":[{"kind":"text","text":"persist me","marks":[]}]});
+    let first = send(&path, &request);
+    assert_eq!(first["status"], "ok");
+    terminate(&mut host, "-KILL");
+    let (_host, path) = start(workspace.path(), runtime.path());
+    let receipt = send(
+        &path,
+        &serde_json::json!({"protocol":{"major":1,"minor":0},"operation":"GetReceipt","commandId":"socket-command"}),
+    );
+    assert_eq!(receipt, first);
+    assert_eq!(send(&path, &request), first);
+    let view = send(
+        &path,
+        &serde_json::json!({"protocol":{"major":1,"minor":0},"operation":"GetOverview","viewRef":"general"}),
+    );
+    assert_eq!(view["view"]["messages"].as_array().unwrap().len(), 1);
+    assert_eq!(view["view"]["messages"][0]["parts"], request["parts"]);
+}

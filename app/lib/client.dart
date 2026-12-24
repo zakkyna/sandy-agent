@@ -8,6 +8,9 @@ const _refusals = {
   'unsupported_operation',
   'upgrade_required',
   'unavailable',
+  'conflict',
+  'expired',
+  'storage_unavailable',
 };
 
 /// A decoded host reply. Anything this client cannot read with certainty is

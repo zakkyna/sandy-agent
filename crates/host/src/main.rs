@@ -1,4 +1,4 @@
-use sandy_core::ports::{Clock, UnixMillis};
+use sandy_core::ports::{Clock, Session, UnixMillis};
 use sandy_core::protocol::Reply;
 use sandy_host::workspace::open_workspace;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -21,6 +21,7 @@ fn smoke() -> Result<(), Box<dyn std::error::Error>> {
         .tempdir()?;
     let workspace = open_workspace(directory.path(), SystemClock)?;
     let reply = workspace.submit(
+        &Session::owner(),
         br#"{"protocol":{"major":1,"minor":0},"operation":"GetOverview","viewRef":"general"}"#,
     );
     if let Reply::Ok { protocol, view } = reply {
