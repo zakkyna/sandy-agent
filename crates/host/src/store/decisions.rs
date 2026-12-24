@@ -491,12 +491,12 @@ impl Store {
                     ],
                 )?;
             }
-            channels.insert(advance_work(
+            channels.insert(attempts::only(advance_work(
                 &tx,
                 work,
                 &format!("{change}_{index}"),
                 value,
-            )?);
+            )?));
         }
         write(
             &tx,
@@ -620,12 +620,12 @@ impl Store {
         };
         let mut channels = std::collections::BTreeSet::new();
         for (index, work) in affected.iter().enumerate() {
-            channels.insert(advance_work(
+            channels.insert(attempts::only(advance_work(
                 &tx,
                 work,
                 &format!("{change}_{index}"),
                 &request.change,
-            )?);
+            )?));
         }
         channels.extend(attempts::recheck(&tx, None)?);
         attempts::changes_in(&tx, &channels, &change)?;

@@ -2370,13 +2370,16 @@ fn keeps_the_cover_and_rejects_the_old_schedule() {
         "needs_review"
     );
     let chapter_v1_ref = work_result_versions(&db, &chapter)[0].clone();
-    let (chapter_v1, chapter_v1_bytes) =
-        open_work_result(&reopened, &narrow, &chapter_v1_ref.0, "1");
-    assert_eq!(chapter_v1["status"], "incomplete");
-    assert_eq!(chapter_v1["current"], false);
-    assert!(!chapter_v1_bytes.is_empty());
+    let chapter_v1 = serde_json::to_value(reopened.query(
+        &narrow,
+        Query::OpenResult {
+            result_id: chapter_v1_ref.0,
+            version: "1".into(),
+        },
+    ))
+    .unwrap();
+    assert_eq!(chapter_v1["code"], "unavailable");
 
-    // Cover stays finished, version 1, current, exact same bytes.
     assert_eq!(work_item(&reopened, &narrow, &cover)["state"], "finished");
     assert_eq!(work_result_versions(&db, &cover).len(), 1);
     let (cover_now, cover_now_bytes) = open_work_result(&reopened, &narrow, &cover_v1_ref.0, "1");
@@ -3280,12 +3283,20 @@ fn a_device_without_the_channel_does_not_see_that_hidden_work_changed() {
         let id = work_result_versions(&f.db(), &work)[0].0.clone();
         let seen = || {
             let view = f.overview(&narrow)["view"].clone();
-            let result = open_work_result(&f.workspace, &narrow, &id, "1").0;
+            let result = serde_json::to_value(f.workspace.query(
+                &narrow,
+                Query::OpenResult {
+                    result_id: id.clone(),
+                    version: "1".into(),
+                },
+            ))
+            .unwrap();
+            assert_eq!(result["code"], "unavailable");
             (
                 view["revision"].clone(),
                 work_item(&f.workspace, &narrow, &work),
                 view["results"].clone(),
-                (result["status"].clone(), result["current"].clone()),
+                result,
             )
         };
         let mut before = seen();
@@ -3627,4 +3638,168 @@ fn a_waiting_redo_is_held_when_an_input_is_hidden() {
     assert_eq!(step, Ok(Step::Finished("second".into())));
     assert_eq!(d.run(&redo), Ok(Step::Idle));
     assert_eq!(redo.runs.get(), 1);
+}
+
+#[test]
+fn hidden_work_does_not_move_the_general_revision() {
+    // The work itself is at home and uses a direction in General.
+    let f = launch::Launch::new(true);
+    let (docs, _) = book_menu(&f, "home", &["ready1"]);
+    let narrow = launch::granted(&["general"]);
+    let before = f.overview(&narrow)["view"].clone();
+    run_until_idle(&f.workspace, &launch::owner, &FakeWorker::new(), &docs);
+    assert_eq!(f.overview(&narrow)["view"], before, "hidden work");
+
+    // The work is in General and one of its two inputs is hidden.
+    let f = launch::Launch::new(true);
+    let (docs, _) = book_menu(&f, "general", &["home", "store"]);
+    let partial = launch::granted(&["general", "store"]);
+    run_until_idle(&f.workspace, &launch::owner, &FakeWorker::new(), &docs);
+    let before = f.overview(&partial)["view"]["revision"].clone();
+    let full = f.overview(&launch::owner())["view"]["revision"].clone();
+    revise_home(&f);
+    assert_eq!(
+        f.overview(&partial)["view"]["revision"],
+        before,
+        "one hidden input of two"
+    );
+    assert_ne!(f.overview(&launch::owner())["view"]["revision"], full);
+}
+
+#[test]
+fn a_device_that_may_not_read_an_input_cannot_control_the_work() {
+    use sandy_core::work::impact::Purpose;
+    for purpose in [Purpose::Basis, Purpose::Mention] {
+        let f = launch::Launch::new(true);
+        let (docs, work) = launch_menu(&f, purpose);
+        run_until_idle(&f.workspace, &launch::owner, &FakeWorker::new(), &docs);
+        let narrow = launch::granted(&["general"]);
+        let attempt = |step: &str| {
+            for target in [work.as_str(), "nothing"] {
+                for control in ["pause", "resume", "stop"] {
+                    let item = work_item(&f.workspace, &narrow, &work);
+                    let revision = f.overview(&launch::owner())["view"]["revision"].clone();
+                    let reply = f.send(&narrow, &json!({"protocol":{"major":1,"minor":0},"operation":"ControlWork","commandId":format!("{step}-{control}-{target}"),"authorityGeneration":"1","workId":target,"expectedRevision":item["revision"],"control":control}));
+                    assert_eq!(reply["code"], "unavailable", "{step} {control} {target}");
+                    assert_eq!(
+                        f.overview(&launch::owner())["view"]["revision"],
+                        revision,
+                        "{step} {control}"
+                    );
+                }
+            }
+        };
+        attempt("before");
+        revise_home(&f);
+        attempt("after");
+    }
+}
+
+#[test]
+fn a_job_with_a_hidden_input_refreshes_the_screen_that_shows_it() {
+    use sandy_core::work::impact::{InputKind, Purpose};
+    let f = launch::Launch::new(true);
+    f.db()
+        .execute("UPDATE work SET state='pending' WHERE id='recover'", [])
+        .unwrap();
+    let narrow = launch::granted(&["general"]);
+    let seen = || {
+        (
+            f.overview(&narrow)["view"]["revision"].clone(),
+            work_item(&f.workspace, &narrow, "recover")["state"].clone(),
+        )
+    };
+    let before = seen();
+    let job = MenuJob {
+        source_id: "menu.csv".into(),
+        title: "Menu".into(),
+        language: "en".into(),
+        lane: Lane::Interactive,
+        uses: vec![sandy_host::workspace::Use {
+            kind: InputKind::Direction,
+            reference: "home".into(),
+            purpose: Purpose::Basis,
+        }],
+    };
+    f.workspace
+        .add_menu_job(&launch::owner(), "recover", &job)
+        .unwrap();
+    let after = seen();
+    assert_eq!(
+        (&before.1, &after.1),
+        (&json!("pending"), &json!("needs_review"))
+    );
+    assert_ne!(before.0, after.0);
+}
+
+#[test]
+fn a_restart_does_not_move_the_general_revision_for_hidden_work() {
+    let f = launch::Launch::new(true);
+    let (docs, _) = book_menu(&f, "general", &["home"]);
+    let narrow = launch::granted(&["general"]);
+    let before = f.overview(&narrow)["view"]["revision"].clone();
+    // Fixture work that only claims to run would move General at the restart.
+    f.db()
+        .execute("UPDATE work SET state='finished' WHERE state='running'", [])
+        .unwrap();
+    let worker = FakeWorker::new();
+    worker.push(|_| panic!("the host dies"));
+    let dead = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        run_next(&f.workspace, &launch::owner, &worker, &docs)
+    }));
+    assert!(dead.is_err());
+    let launch::Launch {
+        temp,
+        workspace,
+        clock,
+    } = f;
+    drop(workspace);
+    let reopened = open_workspace_with_ids(
+        &temp.path().join("workspace"),
+        clock,
+        Ids(AtomicU64::new(1), "again_"),
+    )
+    .unwrap();
+    let view = serde_json::to_value(reopened.query(
+        &narrow,
+        Query::GetOverview {
+            view_ref: "general".into(),
+        },
+    ))
+    .unwrap();
+    assert_eq!(view["view"]["revision"], before);
+}
+
+#[test]
+fn a_version_number_does_not_tell_that_a_hidden_input_changed() {
+    use sandy_core::work::impact::Purpose;
+    let f = launch::Launch::new(true);
+    let (docs, work) = launch_menu(&f, Purpose::Basis);
+    let worker = FakeWorker::new();
+    run_until_idle(&f.workspace, &launch::owner, &worker, &docs);
+    let id = work_result_versions(&f.db(), &work)[0].0.clone();
+    let open = |version: &str| {
+        serde_json::to_value(f.workspace.query(
+            &launch::granted(&["general"]),
+            Query::OpenResult {
+                result_id: id.clone(),
+                version: version.into(),
+            },
+        ))
+        .unwrap()
+    };
+    let unknown = open("9");
+    assert_eq!(open("2"), unknown);
+    revise_home(&f);
+    worker.push(|_| {
+        let owner = launch::owner();
+        let item = work_item(&f.workspace, &owner, "home");
+        let reply = f.send(&owner, &json!({"protocol":{"major":1,"minor":0},"operation":"ReviseDirection","commandId":"home-again","authorityGeneration":"1","directionRef":"home","expectedRevision":item["revision"],"scopeRef":item["scopeRef"],"change":launch::march(6)}));
+        assert_eq!(reply["status"], "ok", "{reply}");
+        None
+    });
+    run_until_idle(&f.workspace, &launch::owner, &worker, &docs);
+    assert!(work_result_versions(&f.db(), &work).len() > 1);
+    assert_eq!(open("2"), unknown);
+    assert_eq!(open("1"), unknown);
 }

@@ -144,13 +144,17 @@ impl Store {
             let tx = db
                 .transaction_with_behavior(TransactionBehavior::Immediate)
                 .map_err(io::Error::other)?;
-            let channels = {
-                let mut stmt = tx.prepare("SELECT DISTINCT channel_id FROM work WHERE state='running' OR id IN (SELECT work_id FROM attempts WHERE state='leased')").map_err(io::Error::other)?;
+            let audiences = {
+                let mut stmt = tx.prepare("SELECT id,channel_id FROM work WHERE state='running' OR id IN (SELECT work_id FROM attempts WHERE state='leased')").map_err(io::Error::other)?;
                 let rows = stmt
-                    .query_map([], |r| r.get::<_, String>(0))
-                    .map_err(io::Error::other)?;
-                rows.collect::<rusqlite::Result<std::collections::BTreeSet<_>>>()
+                    .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
                     .map_err(io::Error::other)?
+                    .collect::<rusqlite::Result<Vec<_>>>()
+                    .map_err(io::Error::other)?;
+                rows.iter()
+                    .map(|(work, channel)| attempts::audience(&tx, work, channel))
+                    .collect::<Result<std::collections::BTreeSet<_>, _>>()
+                    .map_err(|_| io::Error::other("unreadable work inputs"))?
             };
             tx.execute(
                 "UPDATE attempts SET state='released' WHERE state='leased'",
@@ -162,14 +166,13 @@ impl Store {
                 [],
             )
             .map_err(io::Error::other)?;
-            if !channels.is_empty() {
-                for channel in channels
-                    .into_iter()
-                    .collect::<std::collections::BTreeSet<_>>()
-                {
-                    tx.execute("INSERT INTO changes(change_id,channel_id) VALUES('restart_' || lower(hex(randomblob(16))),?1)", [&channel]).map_err(io::Error::other)?;
-                }
-            }
+            let change: String = tx
+                .query_row("SELECT 'restart_' || lower(hex(randomblob(16)))", [], |r| {
+                    r.get(0)
+                })
+                .map_err(io::Error::other)?;
+            attempts::changes_in(&tx, &audiences, &change)
+                .map_err(|_| io::Error::other("restart change not recorded"))?;
             tx.commit().map_err(io::Error::other)?;
         }
         let (workspace_id, ownership_generation) = db
@@ -249,10 +252,11 @@ impl Store {
             return Err(RefusalCode::Unavailable);
         }
         // General shows the work of every granted channel, so each of them moves it.
+        // A change that needs further channels moves it only with all of them.
         let grants =
             serde_json::to_string(&session.grants).map_err(|_| RefusalCode::StorageUnavailable)?;
         let revision: String = db.query_row(
-            "SELECT COALESCE((SELECT change_id FROM changes WHERE channel_id IN (SELECT value FROM json_each(?1)) ORDER BY sequence DESC LIMIT 1),'0')",
+            "SELECT COALESCE((SELECT c.change_id FROM changes c WHERE c.channel_id IN (SELECT value FROM json_each(?1)) AND NOT EXISTS(SELECT 1 FROM change_needs n WHERE n.change_id=c.change_id AND n.channel_id NOT IN (SELECT value FROM json_each(?1))) ORDER BY c.sequence DESC LIMIT 1),'0')",
             [&grants], |r| r.get(0),
         ).map_err(|_| RefusalCode::StorageUnavailable)?;
         let mut work_stmt = db
@@ -930,8 +934,8 @@ impl Store {
             tx.execute("INSERT INTO current_results(work_id,result_id,result_version) VALUES(?1,?2,?3) ON CONFLICT(work_id) DO UPDATE SET result_id=excluded.result_id,result_version=excluded.result_version,standing='valid'", params![result.outcome_id,result.result_id,result.version]).map_err(|_| RefusalCode::StorageUnavailable)?;
         }
         if attempt.is_some() {
-            let channels = attempts::audience(tx, &result.outcome_id, &channel)?;
-            attempts::changes_in(tx, &channels, change)?;
+            let audience = attempts::audience(tx, &result.outcome_id, &channel)?;
+            attempts::changes_in(tx, &std::collections::BTreeSet::from([audience]), change)?;
         } else {
             write(
                 tx,
@@ -988,12 +992,16 @@ impl Store {
             channel,
             standing,
         ) = row.ok_or(RefusalCode::Unavailable)?;
-        if !session.grants.contains(&channel) || status == "unavailable" || size < 0 {
+        // Any version may carry something learned from an input, so reading one
+        // needs them all.
+        if !session.grants.contains(&channel)
+            || status == "unavailable"
+            || size < 0
+            || !attempts::reads_dependencies(&db, session, &outcome)?
+        {
             return Err(RefusalCode::Unavailable);
         }
-        let reads = attempts::reads_dependencies(&db, session, &outcome)?;
         let (status, current) = match standing.as_deref() {
-            _ if !reads => ("incomplete".into(), false),
             Some("valid") => (status, true),
             Some("redo") => ("historical".into(), false),
             Some("review") | Some(_) => ("incomplete".into(), false),

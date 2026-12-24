@@ -472,6 +472,10 @@ impl Workspace {
         if self.closed.load(Ordering::SeqCst) {
             return Err(RefusalCode::Unavailable);
         }
-        self.store.add_menu_job(session, work_id, job)
+        let change = self
+            .ids
+            .id("chg_")
+            .map_err(|_| RefusalCode::StorageUnavailable)?;
+        self.store.add_menu_job(session, work_id, job, &change)
     }
 }

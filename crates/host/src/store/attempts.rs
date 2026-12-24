@@ -89,25 +89,39 @@ fn authorize(tx: &Connection, store: &Store, session: &Session) -> Result<(), Re
         .map_err(|_| RefusalCode::StorageUnavailable)?;
     submit_message::authorize(session, &authority)
 }
-/// The id of a change in one channel never depends on what else changed, so a
-/// viewer cannot count hidden work from it.
-pub(super) fn change_id(change: &str, channel: &str) -> String {
-    format!("{change}_{channel}")
-}
 fn changes(tx: &Transaction<'_>, channel: &str, change: &str) -> Result<(), RefusalCode> {
-    changes_in(tx, &BTreeSet::from([channel.to_string()]), change)
+    changes_in(tx, &BTreeSet::from([only(channel)]), change)
 }
+/// An audience of one channel.
+pub(super) fn only(channel: impl Into<String>) -> BTreeSet<String> {
+    BTreeSet::from([channel.into()])
+}
+/// Records a change once for each audience. A device sees it only with every
+/// channel of that audience. The id depends on the audience alone, so a viewer
+/// cannot count hidden work from it.
 pub(super) fn changes_in(
     tx: &Transaction<'_>,
-    channels: &BTreeSet<String>,
+    audiences: &BTreeSet<BTreeSet<String>>,
     change: &str,
 ) -> Result<(), RefusalCode> {
-    for channel in channels {
+    for audience in audiences {
+        let names: Vec<&str> = audience.iter().map(String::as_str).collect();
+        let id = format!("{change}_{}", names.join("+"));
+        let Some((first, others)) = names.split_first() else {
+            continue;
+        };
         write(
             tx,
             "INSERT INTO changes(change_id,channel_id) VALUES(?1,?2)",
-            params![change_id(change, channel), channel],
+            params![id, first],
         )?;
+        for channel in others {
+            write(
+                tx,
+                "INSERT INTO change_needs(change_id,channel_id) VALUES(?1,?2)",
+                params![id, channel],
+            )?;
+        }
     }
     Ok(())
 }
@@ -147,15 +161,14 @@ pub(super) fn state_without_dependencies(state: WorkState) -> (WorkState, Option
         _ => (WorkState::NeedsReview, Some(Reason::InputHidden)),
     }
 }
-/// The channels whose revision moves when Sandy changes this work. A dependency
-/// in another channel takes the change there, out of sight of a device that may
-/// not read it.
+/// The channels a device needs to be told that Sandy changed this work: its own
+/// and those of everything it depends on.
 pub(super) fn audience(
     db: &Connection,
     work: &str,
     channel: &str,
 ) -> Result<BTreeSet<String>, RefusalCode> {
-    let mut channels = BTreeSet::new();
+    let mut channels = only(channel);
     for (kind, reference) in dependencies(db, work)? {
         let ids = match kind {
             InputKind::Decision => decisions::scope(db, &reference)?,
@@ -168,10 +181,6 @@ pub(super) fn audience(
                 })
                 .optional())?);
         }
-    }
-    channels.remove(channel);
-    if channels.is_empty() {
-        channels.insert(channel.into());
     }
     Ok(channels)
 }
@@ -275,7 +284,7 @@ fn attempt_dep_inputs(
 pub(super) fn recheck(
     tx: &Transaction<'_>,
     session: Option<&Session>,
-) -> Result<BTreeSet<String>, RefusalCode> {
+) -> Result<BTreeSet<BTreeSet<String>>, RefusalCode> {
     let mut touched = BTreeSet::new();
     let rows = {
         let mut stmt = err(tx.prepare(
@@ -415,7 +424,7 @@ pub(super) fn recheck(
             moved = true;
         }
         if moved {
-            touched.extend(audience(tx, &work_id, &channel)?);
+            touched.insert(audience(tx, &work_id, &channel)?);
         }
     }
     if let Some(session) = session {
@@ -460,7 +469,7 @@ pub(super) fn recheck(
                     "UPDATE work SET state='changed',reason=NULL WHERE id=?1",
                     [&work_id],
                 )?;
-                touched.extend(audience(tx, &work_id, &channel)?);
+                touched.insert(audience(tx, &work_id, &channel)?);
             }
         }
     }
@@ -507,6 +516,7 @@ impl Store {
         session: &Session,
         work: &str,
         job: &MenuJob,
+        change: &str,
     ) -> Result<(), RefusalCode> {
         let mut db = self
             .db
@@ -564,6 +574,8 @@ impl Store {
                 params![work, u.kind.as_str(), u.reference, u.purpose.as_str()],
             )?;
         }
+        // A device without one of these inputs now sees the work differently.
+        changes(&tx, &channel, change)?;
         err(tx.commit())?;
         Ok(())
     }
@@ -634,7 +646,7 @@ impl Store {
                 "UPDATE work SET state=CASE WHEN (SELECT failures FROM work_jobs WHERE work_id=?1)<?2 THEN 'interrupted' ELSE 'needs_review' END,reason='worker_failed' WHERE id=?1 AND state='running'",
                 params![work, sandy_core::use_cases::accept_result::MAX_FAILURES],
             )?;
-            touched.extend(audience(&tx, &work, &channel)?);
+            touched.insert(audience(&tx, &work, &channel)?);
         }
         for (source, digest) in seen {
             observed(&tx, source, digest.as_deref())?;
@@ -667,7 +679,7 @@ impl Store {
                 [&work],
             )?;
             write(&tx, "UPDATE work SET state='pending' WHERE id=?1", [&work])?;
-            touched.insert(channel);
+            touched.insert(only(channel));
         }
         let leased: u32 = err(tx.query_row(
             "SELECT count(*) FROM attempts WHERE state='leased'",
@@ -755,7 +767,7 @@ impl Store {
                         "UPDATE work_jobs SET failures=0 WHERE work_id=?1",
                         [&work],
                     )?;
-                    touched.extend(audience(&tx, &work, &channel)?);
+                    touched.insert(audience(&tx, &work, &channel)?);
                     continue;
                 }
             }
@@ -801,7 +813,7 @@ impl Store {
                     "UPDATE work SET state='needs_review',reason='input_hidden' WHERE id=?1",
                     [&work],
                 )?;
-                touched.extend(audience(&tx, &work, &channel)?);
+                touched.insert(audience(&tx, &work, &channel)?);
                 continue;
             };
             let digest = &digest;
@@ -980,7 +992,7 @@ impl Store {
                 "UPDATE work SET state='running',reason=NULL WHERE id=?1",
                 [&work],
             )?;
-            touched.extend(audience(&tx, &work, &channel)?);
+            touched.insert(audience(&tx, &work, &channel)?);
             changes_in(&tx, &touched, change)?;
             let lease = Leased {
                 work_id: work,
@@ -1106,7 +1118,11 @@ impl Store {
             "UPDATE work SET state=CASE WHEN (SELECT failures FROM work_jobs WHERE work_id=?1)<?2 THEN 'interrupted' ELSE 'needs_review' END,reason='worker_failed' WHERE id=?1",
             params![work, sandy_core::use_cases::accept_result::MAX_FAILURES],
         )?;
-        changes_in(&tx, &audience(&tx, &work, &channel)?, change)?;
+        changes_in(
+            &tx,
+            &BTreeSet::from([audience(&tx, &work, &channel)?]),
+            change,
+        )?;
         err(tx.commit())?;
         Ok(())
     }
@@ -1352,7 +1368,11 @@ impl Store {
             "UPDATE work SET state='interrupted' WHERE id=?1 AND state='running'",
             [&work],
         )?;
-        changes_in(&tx, &audience(&tx, &work, &channel)?, change)?;
+        changes_in(
+            &tx,
+            &BTreeSet::from([audience(&tx, &work, &channel)?]),
+            change,
+        )?;
         err(tx.commit())?;
         Ok(())
     }
@@ -1376,6 +1396,10 @@ impl Store {
             .map_err(|_| RefusalCode::StorageUnavailable)?;
         let tx = err(db.transaction_with_behavior(TransactionBehavior::Immediate))?;
         decisions::authorize_tx(&tx, session, &request.authority_generation, self)?;
+        // A control acts on the real state, so it needs every channel the work does.
+        if !reads_dependencies(&tx, session, &request.work_id)? {
+            return Err(RefusalCode::Unavailable);
+        }
         if let Some(receipt) = decisions::replay(&tx, session, &request.command_id, &fingerprint)? {
             return Ok(receipt);
         }
@@ -1452,14 +1476,8 @@ impl Store {
                 |r| Ok((r.get(0)?, r.get(1)?)),
             )
             .optional())?;
-        let reads = reads_dependencies(&tx, session, &request.work_id)?;
-        let shown = if reads {
-            next
-        } else {
-            state_without_dependencies(next).0
-        };
-        let mut item = serde_json::json!({"workId":request.work_id,"state":shown.as_str()});
-        if let Some((id, version)) = current.filter(|_| reads) {
+        let mut item = serde_json::json!({"workId":request.work_id,"state":next.as_str()});
+        if let Some((id, version)) = current {
             item["result"] = serde_json::json!({"resultId":id,"version":version});
         }
         let change = change.map_err(|_| RefusalCode::StorageUnavailable)?;
