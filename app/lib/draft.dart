@@ -148,12 +148,16 @@ class Ref {
     final attachment = kind == 'attachment';
     final state = rest.remove('state') as String? ?? 'attached';
     final fold = rest.remove('parts') as List?;
+    // Drafts saved before the host named this field.
+    final older = rest.remove('refKind');
     return Ref(
       kind: kind,
       id: rest.remove(attachment ? 'itemId' : 'id')! as String,
       version: rest.remove('version')! as String,
       label: rest.remove(attachment ? 'name' : 'label') as String? ?? '',
-      target: kind == 'reference' ? rest.remove('target')! as String : null,
+      target: kind == 'reference'
+          ? (rest.remove('target') ?? older)! as String
+          : null,
       digest: rest.remove('digest') as String?,
       // A copy does not survive the app closing.
       state: state == 'transferring' ? 'attached' : state,

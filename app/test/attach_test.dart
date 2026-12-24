@@ -238,6 +238,94 @@ void main() {
     expect(state.composer.files.single.label, 'voice-note.m4a');
   });
 
+  /// One attached file, named inside the sentence, whose copy ends as given.
+  Future<GeneralScreenState> inSentence(
+    WidgetTester tester,
+    FixtureOutcome outcome,
+  ) async {
+    transfer.outcomes = {'NOTES': outcome};
+    final state = await open(tester);
+    picker.drop([batch[2]]);
+    await tester.enterText(field, 'Use  today');
+    state.composer.placeFile(state.composer.files.single.id, 4, 4);
+    await tester.pumpAndSettle();
+    await tester.tap(sendButton);
+    await copy(tester);
+    return state;
+  }
+
+  testWidgets('a failed file in the sentence can be removed or replaced', (
+    tester,
+  ) async {
+    final state = await inSentence(
+      tester,
+      const FixtureOutcome.failed('damaged'),
+    );
+    var id = state.composer.refs.single.id;
+    picker.next = [batch[0]];
+    await tester.tap(find.byKey(Key('held-replace-$id')));
+    await tester.pumpAndSettle();
+    expect(state.composer.refs.single.label, 'prices.xlsx');
+    expect(state.composer.text, 'Use \uFFFC today');
+
+    transfer.outcomes = {'prices.xlsx': const FixtureOutcome.failed('damaged')};
+    await tester.tap(sendButton);
+    await copy(tester);
+    id = state.composer.refs.single.id;
+    await tester.tap(find.byKey(Key('held-remove-$id')));
+    await tester.pumpAndSettle();
+    expect(state.composer.refs, isEmpty);
+    expect(state.composer.text, 'Use  today');
+    await tester.tap(find.byKey(const Key('undo-remove')));
+    await tester.pumpAndSettle();
+    expect(names(state), ['prices.xlsx'], reason: 'the file is not lost');
+    await tester.tap(field);
+    transfer.outcomes = {};
+    state.composer.removeFile(id);
+    await tester.pumpAndSettle();
+    await tester.tap(sendButton);
+    await copy(tester);
+    expect(sent, hasLength(1));
+  }, variant: macOS);
+
+  testWidgets('undo brings a removed copy back as one still to be copied', (
+    tester,
+  ) async {
+    transfer.outcomes = {'NOTES': const FixtureOutcome.stuck()};
+    final state = await open(tester);
+    picker.drop([batch[2]]);
+    await tester.enterText(field, 'Use this');
+    await tester.tap(sendButton);
+    await copy(tester);
+    final id = state.composer.files.single.id;
+    expect(state.composer.files.single.state, 'transferring');
+    await tester.tap(find.byKey(Key('options-$id')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('remove')));
+    await tester.pumpAndSettle();
+    expect(transfer.cancelled, [id]);
+    state.composer.undo();
+    await tester.pumpAndSettle();
+    expect(state.composer.files.single.state, 'attached');
+    transfer.outcomes = {};
+    await tester.tap(sendButton);
+    await copy(tester);
+    expect(sent, hasLength(1));
+  }, variant: macOS);
+
+  testWidgets('deleting a file from the sentence stops its copy', (
+    tester,
+  ) async {
+    final state = await inSentence(tester, const FixtureOutcome.stuck());
+    final id = state.composer.refs.single.id;
+    state.composer.replaceRange(4, 5, const Content());
+    await tester.pumpAndSettle();
+    expect(transfer.cancelled, [id]);
+    state.composer.undo();
+    await tester.pumpAndSettle();
+    expect(state.composer.refs.single.state, 'attached');
+  }, variant: macOS);
+
   testWidgets('files reorder by drag and by keyboard', (tester) async {
     final state = await open(tester);
     picker.drop(batch.sublist(2, 5));

@@ -36,6 +36,20 @@ void main() {
     expect(again.content.parts(forHost: true), fixtureParts);
   });
 
+  test('a draft saved before references had a target still opens', () {
+    final parts = (fixture('message-parts.json')! as Map)['parts']! as List;
+    final draft = ComposerDraft(
+      draftId: 'd1',
+      content: Content.fromParts(withLabels(parts)),
+    );
+    final saved = jsonEncode(draft.toJson())
+        .replaceAll('"target":', '"refKind":');
+    expect(saved, contains('"refKind":'));
+    final again = ComposerDraft.fromJson((jsonDecode(saved) as Map).cast());
+    expect(again.content.parts(forHost: true), parts);
+    expect(jsonEncode(again.toJson()), isNot(contains('refKind')));
+  });
+
   testWidgets('Send is a full button, not a squashed pill', (tester) async {
     await pumpApp(tester, DraftStore(tempDir()));
     final send = find.byKey(const Key('send'));

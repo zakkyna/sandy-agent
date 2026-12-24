@@ -326,6 +326,8 @@ class ComposerController extends TextEditingController {
       text: text.replaceRange(start, end, fragment.text),
       selection: TextSelection.collapsed(offset: start + fragment.text.length),
     );
+    // One item in the place of another leaves the text as it was.
+    notifyListeners();
   }
 
   TextSelection get _caret => selection.isValid
@@ -356,16 +358,34 @@ class ComposerController extends TextEditingController {
     if (added.isNotEmpty) _change(() => _files = [..._files, ...added]);
   }
 
-  void removeFile(String id) => _change(
-    () => _files = [
-      for (final f in _files)
-        if (f.id != id) f,
-    ],
-  );
+  /// Where the item [id] stands in the sentence, if it does.
+  int? _placeOf(String id) {
+    final index = _refs.indexWhere((r) => r.id == id);
+    return index < 0
+        ? null
+        : placeholder.allMatches(text).elementAt(index).start;
+  }
+
+  /// Takes the file [id] away, from the list or from the sentence.
+  void removeFile(String id) {
+    final at = _placeOf(id);
+    if (at != null) return _replace(at, at + 1, const Content());
+    _change(
+      () => _files = [
+        for (final f in _files)
+          if (f.id != id) f,
+      ],
+    );
+  }
 
   /// Puts [next] in the place of the file [id].
-  void replaceFile(String id, Ref next) =>
-      _change(() => _files = [for (final f in _files) f.id == id ? next : f]);
+  void replaceFile(String id, Ref next) {
+    final at = _placeOf(id);
+    if (at != null) {
+      return _replace(at, at + 1, Content(placeholder, const [], [next]));
+    }
+    _change(() => _files = [for (final f in _files) f.id == id ? next : f]);
+  }
 
   /// Moves a file so that it ends up at [index].
   void moveFile(String id, int index) {
@@ -593,6 +613,8 @@ class ComposerController extends TextEditingController {
     _lastEdit = _Edit.other;
     _version++;
     super.value = value;
+    // Items may differ even when the text does not.
+    notifyListeners();
   }
 
   void _step(List<_Snapshot> from, List<_Snapshot> to) {

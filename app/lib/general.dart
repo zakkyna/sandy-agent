@@ -90,6 +90,9 @@ class GeneralScreenState extends State<GeneralScreen>
   CaptureState? _capture;
   bool _suggestionDismissed = false;
 
+  /// Files on their way to the computer.
+  final _copying = <String>{};
+
   /// The request whose less common actions are shown.
   String? _moreFor;
   bool _expanded = false;
@@ -210,6 +213,7 @@ class GeneralScreenState extends State<GeneralScreen>
     _seenNews = composer.news;
     if (edited) {
       _seenVersion = composer.version;
+      _stopRemovedCopies();
       _draft.revision = '${int.parse(_draft.revision) + 1}';
       // A changed request is not the one that was sent.
       _held = null;
@@ -613,12 +617,34 @@ class GeneralScreenState extends State<GeneralScreen>
     if (mounted) _focus.requestFocus();
   }
 
-  void _start(Ref ref) => widget.ports.transfer?.start(
-    ref.id,
-    IncomingFile(ref.label, ref.size ?? 0, ref.handle!),
-  );
+  void _start(Ref ref) {
+    _copying.add(ref.id);
+    widget.ports.transfer?.start(
+      ref.id,
+      IncomingFile(ref.label, ref.size ?? 0, ref.handle!),
+    );
+  }
+
+  void _stopCopy(String id) {
+    _copying.remove(id);
+    widget.ports.transfer?.cancel(id);
+    // Undo history too: a file that comes back still has to be copied.
+    composer.updateItem(
+      id,
+      (ref) => ref.state == 'transferring' ? ref.moved('attached') : ref,
+    );
+  }
+
+  /// A file that left the request stops copying, however it was removed.
+  void _stopRemovedCopies() {
+    final here = {
+      for (final ref in [...composer.files, ...composer.refs]) ref.id,
+    };
+    _copying.difference(here).forEach(_stopCopy);
+  }
 
   void _transferred(TransferUpdate update) {
+    if (update.state != 'transferring') _copying.remove(update.itemId);
     composer.updateItem(
       update.itemId,
       (ref) => ref.moved(
@@ -635,10 +661,12 @@ class GeneralScreenState extends State<GeneralScreen>
   }
 
   void _removeFile(String id) {
-    final index = composer.files.indexWhere((f) => f.id == id);
-    if (index < 0) return;
-    final file = composer.files[index];
-    widget.ports.transfer?.cancel(id);
+    final file = [
+      ...composer.files,
+      ...composer.refs,
+    ].where((f) => f.id == id).firstOrNull;
+    if (file == null) return;
+    final index = composer.files.indexOf(file);
     composer.removeFile(id);
     setState(() => _removedFile = (file: file, index: index));
   }
@@ -651,15 +679,14 @@ class GeneralScreenState extends State<GeneralScreen>
     final file = removed.file.state == 'transferring'
         ? removed.file.moved('attached')
         : removed.file;
-    composer
-      ..addFiles([file])
-      ..moveFile(file.id, removed.index);
+    composer.addFiles([file]);
+    // One that stood in the sentence comes back beside it.
+    if (removed.index >= 0) composer.moveFile(file.id, removed.index);
   }
 
   Future<void> _replaceFile(String id) async {
     final picked = await widget.ports.files?.browse();
     if (picked == null || picked.isEmpty || !mounted) return;
-    widget.ports.transfer?.cancel(id);
     composer.replaceFile(id, _ref(picked.first));
   }
 
@@ -1314,10 +1341,7 @@ class GeneralScreenState extends State<GeneralScreen>
                   style: button,
                   onPressed: () {
                     for (final ref in _waiting) {
-                      if (ref.state == 'transferring') {
-                        widget.ports.transfer?.cancel(ref.id);
-                        composer.updateItem(ref.id, (r) => r.moved('attached'));
-                      }
+                      if (ref.state == 'transferring') _stopCopy(ref.id);
                     }
                     setState(() => _held = null);
                     _focus.requestFocus();
