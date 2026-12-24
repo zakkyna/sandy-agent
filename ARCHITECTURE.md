@@ -1,6 +1,6 @@
 # Sandy Agent architecture
 
-**Implementation design for Rust and Flutter · 23 December 2026 · No application build yet**
+**Implementation design for Rust and Flutter · 23 December 2026 · The [current handoff](CONTEXT.txt) names what is built**
 
 Sandy is a personal AI agent. A person describes a result. Sandy plans and performs the technical steps, checks the work and returns the result within that person's permissions. Start free on a supported computer and let a paired phone direct the same agent over mobile data. For overnight operation, the user can choose a private Linux server. The [same chat composer](docs/chat-composer.md) works with either host. A contributor should be able to improve one tool, integration, translation or view without changing how the rest of the agent operates.
 

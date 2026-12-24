@@ -1,0 +1,235 @@
+use crate::frames::{Frame, Input};
+use crate::workspace::{Workspace, open_workspace};
+use nix::unistd::Uid;
+use sandy_core::ports::{Clock, UnixMillis};
+use sandy_core::protocol::{PROTOCOL, RefusalCode, Reply};
+use std::fs::{self, OpenOptions};
+use std::io::{self, Read, Write};
+use std::os::unix::fs::{FileTypeExt, MetadataExt, OpenOptionsExt, PermissionsExt};
+use std::os::unix::net::{UnixListener, UnixStream};
+use std::path::{Path, PathBuf};
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, AtomicUsize, Ordering},
+};
+use std::thread;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+struct SystemClock;
+impl Clock for SystemClock {
+    fn now(&self) -> UnixMillis {
+        UnixMillis(
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_millis() as u64,
+        )
+    }
+}
+
+pub enum Outcome {
+    Stopped,
+    AlreadyRunning,
+}
+
+fn matching_uid(peer: u32, owner: u32) -> bool {
+    peer == owner
+}
+#[cfg(target_os = "macos")]
+fn peer_uid(stream: &UnixStream) -> io::Result<u32> {
+    nix::unistd::getpeereid(stream)
+        .map(|(uid, _)| uid.as_raw())
+        .map_err(io::Error::other)
+}
+#[cfg(target_os = "linux")]
+fn peer_uid(stream: &UnixStream) -> io::Result<u32> {
+    nix::sys::socket::getsockopt(stream, nix::sys::socket::sockopt::PeerCredentials)
+        .map(|cred| cred.uid())
+        .map_err(io::Error::other)
+}
+fn default_runtime() -> PathBuf {
+    #[cfg(target_os = "linux")]
+    if let Some(dir) = std::env::var_os("XDG_RUNTIME_DIR").filter(|v| !v.is_empty()) {
+        return PathBuf::from(dir).join("sandy");
+    }
+    std::env::temp_dir().join(format!("sandy-{}", Uid::current().as_raw()))
+}
+fn endpoint(workspace: &Path, runtime: &Path) -> io::Result<PathBuf> {
+    match fs::DirBuilder::new().mode(0o700).create(runtime) {
+        Ok(()) => {}
+        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
+        Err(e) => return Err(e),
+    }
+    let meta = fs::symlink_metadata(runtime)?;
+    if !meta.is_dir() || meta.uid() != Uid::current().as_raw() || meta.mode() & 0o077 != 0 {
+        return Err(io::Error::other(
+            "runtime directory must be private and owned by the current user",
+        ));
+    }
+    let meta = fs::metadata(workspace)?;
+    let path = runtime.join(format!("{:x}-{:x}.sock", meta.dev(), meta.ino()));
+    use std::os::unix::ffi::OsStrExt;
+    if path.as_os_str().as_bytes().len() >= 104 {
+        return Err(io::Error::other("socket path is too long"));
+    }
+    match fs::symlink_metadata(&path) {
+        Ok(meta) if meta.file_type().is_socket() && meta.uid() == Uid::current().as_raw() => {
+            fs::remove_file(&path)?
+        }
+        Ok(_) => return Err(io::Error::other("endpoint is not an owned socket")),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+        Err(e) => return Err(e),
+    }
+    Ok(path)
+}
+use std::os::unix::fs::DirBuilderExt;
+struct Endpoint(PathBuf);
+impl Drop for Endpoint {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.0);
+    }
+}
+
+pub fn serve(
+    workspace_path: &Path,
+    runtime_path: Option<&Path>,
+    deadline: Duration,
+) -> io::Result<Outcome> {
+    let workspace = Arc::new(open_workspace(workspace_path, SystemClock)?);
+    let lock = OpenOptions::new()
+        .write(true)
+        .create(true)
+        .mode(0o600)
+        .custom_flags(nix::libc::O_NOFOLLOW)
+        .open(workspace_path.join("host.lock"))?;
+    match lock.try_lock() {
+        Ok(()) => {}
+        Err(std::fs::TryLockError::WouldBlock) => return Ok(Outcome::AlreadyRunning),
+        Err(std::fs::TryLockError::Error(e)) => return Err(e),
+    }
+    let runtime = runtime_path
+        .map(Path::to_path_buf)
+        .unwrap_or_else(default_runtime);
+    let path = endpoint(workspace_path, &runtime)?;
+    let listener = UnixListener::bind(&path)
+        .map_err(|e| io::Error::new(e.kind(), format!("cannot bind private socket: {e}")))?;
+    let _endpoint = Endpoint(path.clone());
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o600))?;
+    listener.set_nonblocking(true)?;
+    let stop = Arc::new(AtomicBool::new(false));
+    signal_hook::flag::register(signal_hook::consts::SIGTERM, Arc::clone(&stop))?;
+    signal_hook::flag::register(signal_hook::consts::SIGINT, Arc::clone(&stop))?;
+    let endpoint_json = serde_json::to_string(&path)?;
+    println!(
+        "{{\"status\":\"ready\",\"protocol\":{{\"major\":{},\"minor\":{}}},\"endpoint\":{endpoint_json}}}",
+        PROTOCOL.major, PROTOCOL.minor
+    );
+    io::stdout().flush()?;
+    let active = Arc::new(AtomicUsize::new(0));
+    let mut workers = Vec::new();
+    while !stop.load(Ordering::SeqCst) {
+        match listener.accept() {
+            Ok((stream, _)) => {
+                if peer_uid(&stream).is_ok_and(|uid| matching_uid(uid, Uid::current().as_raw()))
+                    && active.load(Ordering::SeqCst) < 16
+                {
+                    active.fetch_add(1, Ordering::SeqCst);
+                    let (workspace, stop, active) = (
+                        Arc::clone(&workspace),
+                        Arc::clone(&stop),
+                        Arc::clone(&active),
+                    );
+                    workers.push(thread::spawn(move || {
+                        let _ = connection(stream, &workspace, &stop, deadline);
+                        active.fetch_sub(1, Ordering::SeqCst);
+                    }));
+                }
+            }
+            Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
+                thread::sleep(Duration::from_millis(10))
+            }
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+            Err(e) => return Err(e),
+        }
+        workers.retain(|worker| !worker.is_finished());
+    }
+    drop(listener);
+    for worker in workers {
+        let _ = worker.join();
+    }
+    workspace.close();
+    drop(_endpoint);
+    drop(lock);
+    Ok(Outcome::Stopped)
+}
+fn refuse(stream: &mut UnixStream) -> io::Result<()> {
+    send(stream, &Reply::refused(RefusalCode::InvalidRequest))
+}
+// Linux resets a peer whose unread bytes are discarded on close, which would lose the refusal.
+fn refuse_and_drain(stream: &mut UnixStream) -> io::Result<()> {
+    refuse(stream)?;
+    let mut buffer = [0; 8192];
+    let until = Instant::now() + Duration::from_millis(500);
+    while Instant::now() < until && stream.read(&mut buffer)? > 0 {}
+    Ok(())
+}
+fn send(stream: &mut UnixStream, reply: &Reply) -> io::Result<()> {
+    serde_json::to_writer(&mut *stream, reply)?;
+    stream.write_all(b"\n")
+}
+fn connection(
+    mut stream: UnixStream,
+    workspace: &Workspace,
+    stop: &AtomicBool,
+    deadline: Duration,
+) -> io::Result<()> {
+    // macOS hands the listener's non-blocking mode to accepted sockets, which would spin on idle clients.
+    stream.set_nonblocking(false)?;
+    stream.set_read_timeout(Some(Duration::from_millis(100)))?;
+    stream.set_write_timeout(Some(Duration::from_millis(500)))?;
+    let mut frame = Frame::default();
+    let mut started = None;
+    let mut buffer = [0; 8192];
+    'connection: while !stop.load(Ordering::SeqCst) {
+        if started.is_some_and(|time: Instant| time.elapsed() >= deadline) {
+            let _ = refuse(&mut stream);
+            break;
+        }
+        match stream.read(&mut buffer) {
+            Ok(0) => break,
+            Ok(read) => {
+                for byte in &buffer[..read] {
+                    match frame.push(*byte) {
+                        Input::Pending => {
+                            started.get_or_insert_with(Instant::now);
+                        }
+                        Input::Complete(bytes) => {
+                            send(&mut stream, &workspace.submit(&bytes))?;
+                            started = None;
+                        }
+                        Input::Invalid => {
+                            refuse_and_drain(&mut stream)?;
+                            break 'connection;
+                        }
+                    }
+                }
+            }
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    io::ErrorKind::WouldBlock
+                        | io::ErrorKind::TimedOut
+                        | io::ErrorKind::Interrupted
+                ) => {}
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(())
+}
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn rejects_peer_with_different_uid() {
+        assert!(!super::matching_uid(100, 101));
+    }
+}

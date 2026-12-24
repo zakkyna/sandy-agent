@@ -1,6 +1,6 @@
 # Contributing to Sandy Agent
 
-Sandy is in design. The first planned implementation is a Rust host and a shared Flutter application. Start with a useful local outcome and improve it in small, tested changes. The [current handoff](CONTEXT.txt) distinguishes planned commands from verified results.
+Sandy is in early development. It is built as a Rust host and a shared Flutter application. Start with a useful local outcome and improve it in small, tested changes. The [current handoff](CONTEXT.txt) distinguishes planned commands from verified results.
 
 **Start with the outcome.** Sandy is a personal AI agent that should handle technical work for people who want to start free and direct it from a computer or phone. Identify a task the person can delegate, a setup step they can skip or a result they can check more easily. Show that access and cost still stay under their control.
 
@@ -172,20 +172,17 @@ The owner can paste this single line into Claude Code to start work immediately.
 
 ## Planned checks after T01
 
-These commands are planned. Use the [full verification table](docs/superpowers/plans/2026-12-23-sandy-agent.md#how-to-run-a-task) for their definitions. Inspect the actual checkout first. Run Cargo and scripts from the root, Flutter and Dart inside `app/`. The first setup of each toolchain creates its lockfile. Subsequent clean builds enforce the committed locks.
+Install the Rust toolchain selected by `rust-toolchain.toml`, then run `cargo fetch --locked` in a clean checkout to obtain the pinned dependencies. Run Cargo and scripts from the repository root; run Flutter commands inside `app/` when that app exists.
 
-| Check | Expected behavior |
-|---|---|
-| `cargo fetch --locked` | Resolve the recorded Rust dependencies. |
-| `cargo run --locked -p sandy-host -- --smoke` | Open a temporary General view, report the protocol and exit. |
-| `flutter pub get --enforce-lockfile` and `flutter run -d macos` | Reproduce the app dependencies and inspect the local interface after T02. |
-| `./scripts/check` | Format, analyze and test the Rust workspace. Add deterministic Flutter and language checks at T02. |
-| `cargo test --locked -p sandy-host --test boot` | Run one Rust integration target against isolated state. |
-| `flutter test test/composer_test.dart` and `flutter test integration_test/local_menu_test.dart -d macos` | Check the editor, then the T06 real desktop journey. |
-| `./scripts/package-desktop` and `flutter build apk --debug` | Build the desktop package and Android test client. Check the [iOS path](docs/superpowers/plans/2026-12-23-sandy-agent-m2.md#t10b-pair-revise-and-stop) separately. |
-| `./scripts/package-server` | Produce optional Linux service and container artifacts locally. |
+The following checks exist now:
 
-**Continuous integration.** At T01 introduce a read-only pull request job that always reports a result for relevant changes. Mirror the deterministic checks. Pin external actions to reviewed full commit IDs. Exclude personal machines, write credentials and deployment keys. Keep paid runners, live services, signing and release outside ordinary checks. Follow [GitHub’s guidance](https://docs.github.com/en/actions/reference/security/secure-use). Until T01 adds this job, documentation changes use staged diff, link, consistency and content checks. Record that CI is absent. An expected job missing after introduction is a blocker.
+- `cargo test --locked -p sandy-host --test boot --test headless` tests the workspace and the real local host.
+- `cargo run --locked -p sandy-host -- --smoke` checks an empty temporary General view without opening a socket.
+- `./scripts/check` checks formatting, Clippy, workspace tests and dependency direction.
+
+Flutter tests and desktop, Android and server packaging commands are planned for later milestones. See the [full verification table](docs/superpowers/plans/2026-12-23-sandy-agent.md#how-to-run-a-task).
+
+**Continuous integration.** The read-only checks workflow runs the Rust checks and smoke command on Linux and macOS for pull requests and pushes to main. Its final `checks` job provides a stable required status. It uses no deployment credentials, signing or live services. An expected job missing after introduction is a blocker.
 
 **Compatibility.** A public contract change includes valid and invalid fixtures, the previous supported client, an unsupported writer and the documented fallback. No adapter decides whether its own action is safe. Independent conformance fixtures belong to Core maintainers. Never weaken a failing test to make an integration eligible. Keep an incomplete adapter disabled.
 
