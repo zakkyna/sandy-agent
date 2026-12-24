@@ -135,7 +135,7 @@ impl Store {
                 "required SQLite durability settings unavailable",
             ));
         }
-        migrate::migrate(&mut db, now.0, new_ids)?;
+        migrate::migrate(&mut db, now.0, new_ids, hook.as_ref())?;
         let (workspace_id, ownership_generation) = db
             .query_row(
                 "SELECT id,ownership_generation FROM workspace WHERE activation='active'",
@@ -154,14 +154,12 @@ impl Store {
         &self,
         session: &Session,
         view_ref: String,
-        ids: &dyn sandy_core::ports::IdSource,
         now: UnixMillis,
     ) -> Result<View, RefusalCode> {
-        let mut db = self
+        let db = self
             .db
             .lock()
             .map_err(|_| RefusalCode::StorageUnavailable)?;
-        migrate::ensure_decisions(&mut db, now.0).map_err(|_| RefusalCode::StorageUnavailable)?;
         let authority = ReadTx(&db)
             .authority()
             .map_err(|_| RefusalCode::StorageUnavailable)?;
@@ -192,14 +190,17 @@ impl Store {
                 .collect::<Result<Vec<_>, _>>()
                 .map_err(|_| RefusalCode::StorageUnavailable)?;
             let work: Vec<_> = rows.into_iter().filter(|(_,_,_,_,channel)| session.grants.contains(channel)).map(|(id,message,state,revision,_)| serde_json::json!({"workId":id,"messageId":message,"state":state,"revision":revision})).collect();
-            let questions = decisions::restricted_questions(&db, session)?;
-            let revision = Sha256Fingerprint
-                .fingerprint(&serde_json::json!({"work":work,"questions":questions}))?;
+            let questions = decisions::restricted_questions(&db, session, "asked")?;
+            let decisions = decisions::restricted_questions(&db, session, "settled")?;
+            let revision = Sha256Fingerprint.fingerprint(
+                &serde_json::json!({"work":work,"questions":questions,"decisions":decisions}),
+            )?;
             return Ok(View {
                 view_ref,
                 revision,
                 results: vec![],
                 questions,
+                decisions,
                 work,
                 queue: vec![],
                 messages: vec![],
@@ -221,30 +222,9 @@ impl Store {
         let mut work: Vec<serde_json::Value> = work_stmt.query_map([&view_ref], |r| Ok(serde_json::json!({"workId":r.get::<_,String>(0)?,"messageId":r.get::<_,String>(1)?,"state":r.get::<_,String>(2)?,"revision":r.get::<_,String>(3)?}))).map_err(|_| RefusalCode::StorageUnavailable)?.collect::<Result<Vec<_>,_>>().map_err(|_| RefusalCode::StorageUnavailable)?;
         let mut question_stmt = db.prepare("SELECT c.id,c.work_id,w.message_id,c.body FROM clarifications c JOIN work w ON w.id=c.work_id WHERE w.channel_id=?1 AND c.answered=0 ORDER BY c.rowid").map_err(|_| RefusalCode::StorageUnavailable)?;
         let mut questions: Vec<serde_json::Value> = question_stmt.query_map([&view_ref], |r| Ok(serde_json::json!({"questionId":r.get::<_,String>(0)?,"workId":r.get::<_,String>(1)?,"messageId":r.get::<_,String>(2)?,"body":r.get::<_,String>(3)?}))).map_err(|_| RefusalCode::StorageUnavailable)?.collect::<Result<Vec<_>,_>>().map_err(|_| RefusalCode::StorageUnavailable)?;
-        db.execute_batch("SAVEPOINT decision_scope_issue")
-            .map_err(|_| RefusalCode::StorageUnavailable)?;
-        let issue = (|| {
-            questions.extend(decisions::questions(&db, session, ids, now)?);
-            if !questions.is_empty()
-                && session.actor == "owner"
-                && db
-                    .query_row("SELECT EXISTS(SELECT 1 FROM decisions)", [], |r| {
-                        r.get::<_, bool>(0)
-                    })
-                    .map_err(|_| RefusalCode::StorageUnavailable)?
-            {
-                decisions::direction_scopes(&db, session, ids, now, &mut work)?;
-            }
-            Ok::<(), RefusalCode>(())
-        })();
-        if issue.is_err() {
-            db.execute_batch("ROLLBACK TO decision_scope_issue; RELEASE decision_scope_issue")
-                .map_err(|_| RefusalCode::StorageUnavailable)?;
-        } else {
-            db.execute_batch("RELEASE decision_scope_issue")
-                .map_err(|_| RefusalCode::StorageUnavailable)?;
-        }
-        issue?;
+        questions.extend(decisions::questions(&db, session, now, "asked")?);
+        let decisions = decisions::questions(&db, session, now, "settled")?;
+        decisions::direction_scopes(&db, session, now, &mut work)?;
         let mut result_stmt = db.prepare("SELECT r.id,r.version FROM results r JOIN work w ON w.id=r.work_id LEFT JOIN current_results c ON c.work_id=r.work_id LEFT JOIN results current ON current.id=c.result_id AND current.version=c.result_version WHERE w.channel_id=?1 AND ((r.id=c.result_id AND r.version=c.result_version) OR (r.status IN ('draft','incomplete') AND (current.rowid IS NULL OR r.rowid>current.rowid))) ORDER BY r.rowid").map_err(|_| RefusalCode::StorageUnavailable)?;
         let results = result_stmt.query_map([&view_ref], |r| Ok(serde_json::json!({"resultId":r.get::<_,String>(0)?,"version":r.get::<_,String>(1)?}))).map_err(|_| RefusalCode::StorageUnavailable)?.collect::<Result<Vec<_>,_>>().map_err(|_| RefusalCode::StorageUnavailable)?;
         let queue = queue::overview_queue(&db, &view_ref)?;
@@ -257,6 +237,7 @@ impl Store {
             revision,
             results,
             questions,
+            decisions,
             work,
         })
     }

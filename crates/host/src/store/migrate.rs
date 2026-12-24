@@ -40,6 +40,7 @@ pub fn migrate(
     db: &mut Connection,
     now: u64,
     new_ids: io::Result<(String, String)>,
+    hook: &dyn Fn(&str),
 ) -> io::Result<()> {
     let tx = db
         .transaction_with_behavior(TransactionBehavior::Immediate)
@@ -63,10 +64,7 @@ pub fn migrate(
         tx.execute("INSERT INTO workspace(id,host_id,ownership_generation,authority_generation,activation) VALUES (?1,?2,1,'1','active')", params![workspace_id, host_id]).map_err(io::Error::other)?;
         tx.execute("INSERT INTO channels(id,workspace_id,name) SELECT 'general',id,'General' FROM workspace WHERE id=?1 AND ownership_generation=1", [&workspace_id]).map_err(io::Error::other)?;
     }
-    tx.commit().map_err(io::Error::other)
-}
-
-pub fn ensure_decisions(db: &mut Connection, now: u64) -> io::Result<()> {
+    tx.commit().map_err(io::Error::other)?;
     let tx = db
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(io::Error::other)?;
@@ -80,6 +78,7 @@ pub fn ensure_decisions(db: &mut Connection, now: u64) -> io::Result<()> {
     if !exists {
         tx.execute_batch(DECISIONS).map_err(io::Error::other)?;
         tx.execute("INSERT INTO schema_migrations(version,name,sha256,applied_at) VALUES(2,'002-decisions.sql',?1,?2)", params![digest(DECISIONS), now as i64]).map_err(io::Error::other)?;
+        hook("before_decisions_migration_commit");
     }
     tx.commit().map_err(io::Error::other)
 }

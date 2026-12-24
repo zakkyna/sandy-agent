@@ -1,11 +1,8 @@
 use sandy_core::ports::{Clock, Session, UnixMillis};
 use sandy_core::protocol::Query;
-use sandy_host::workspace::{Workspace, open_workspace_with_hook};
+use sandy_host::workspace::{Workspace, open_workspace_with_ids};
 use serde_json::{Value, json};
-use std::sync::{
-    Arc,
-    atomic::{AtomicBool, Ordering},
-};
+use std::sync::{Arc, atomic::Ordering};
 
 #[derive(Clone)]
 pub struct TestClock(pub Arc<std::sync::atomic::AtomicU64>);
@@ -27,24 +24,16 @@ impl sandy_core::ports::IdSource for Ids {
 pub struct Launch {
     pub temp: tempfile::TempDir,
     pub workspace: Workspace,
-    pub fail: Arc<AtomicBool>,
     pub clock: TestClock,
 }
 impl Launch {
     pub fn new(book_member: bool) -> Self {
         let temp = tempfile::tempdir().unwrap();
         let clock = TestClock(Arc::new(std::sync::atomic::AtomicU64::new(1234)));
-        let fail = Arc::new(AtomicBool::new(false));
-        let fail_hook = fail.clone();
-        let workspace = open_workspace_with_hook(
+        let workspace = open_workspace_with_ids(
             &temp.path().join("workspace"),
             clock.clone(),
             Ids(std::sync::atomic::AtomicU64::new(1)),
-            move |point| {
-                if point == "decision_after_one_member" && fail_hook.load(Ordering::SeqCst) {
-                    panic!("injected member failure");
-                }
-            },
         )
         .unwrap();
         let _ = workspace.query(
@@ -101,8 +90,11 @@ impl Launch {
             )
             .unwrap();
         }
-        db.execute("INSERT INTO decisions VALUES('launch','1')", [])
-            .unwrap();
+        db.execute(
+            "INSERT INTO decisions(id,current_revision) VALUES('launch','1')",
+            [],
+        )
+        .unwrap();
         db.execute(
             "INSERT INTO decision_revisions VALUES('launch','1','launch.question',?1)",
             [date(12).to_string()],
@@ -173,16 +165,15 @@ impl Launch {
         Self {
             temp,
             workspace,
-            fail,
             clock,
         }
     }
     pub fn reset_decision(&self) {
         let db = self.db();
         db.execute_batch(r#"PRAGMA foreign_keys=OFF; BEGIN IMMEDIATE;
-            DELETE FROM decision_shares; DELETE FROM decision_exclusions; DELETE FROM decision_answers; DELETE FROM decision_scopes; DELETE FROM direction_scopes; DELETE FROM decision_memberships; DELETE FROM decision_choices; DELETE FROM decision_revisions; DELETE FROM decisions; DELETE FROM pending_work; DELETE FROM receipts; DELETE FROM changes;
+            DELETE FROM decision_shares; DELETE FROM decision_exclusions; DELETE FROM decision_answers; DELETE FROM decision_memberships; DELETE FROM decision_choices; DELETE FROM decision_revisions; DELETE FROM decisions; DELETE FROM pending_work; DELETE FROM receipts; DELETE FROM changes;
             DELETE FROM directions WHERE revision!='1'; UPDATE work SET revision='1', state=CASE WHEN id IN ('store','app','book') THEN 'waiting' ELSE state END; UPDATE previews SET state='active';
-            INSERT INTO decisions VALUES('launch','1');
+            INSERT INTO decisions(id,current_revision) VALUES('launch','1');
             INSERT INTO decision_revisions VALUES('launch','1','launch.question','{"kind":"date","year":2027,"month":2,"day":12}');
             INSERT INTO decision_choices VALUES('launch','1','feb-26','launch.choice','{"kind":"date","year":2027,"month":2,"day":26}');
             INSERT INTO decision_choices VALUES('launch','1','same-label-other-id','launch.choice','{"kind":"date","year":2027,"month":2,"day":26}');

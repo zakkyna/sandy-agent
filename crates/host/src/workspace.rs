@@ -172,10 +172,7 @@ impl Workspace {
                 _ => Reply::refused(RefusalCode::Unavailable),
             },
             Query::GetOverview { view_ref } => {
-                match self
-                    .store
-                    .overview(session, view_ref, self.ids.as_ref(), self.clock.now())
-                {
+                match self.store.overview(session, view_ref, self.clock.now()) {
                     Ok(mut view) => {
                         for result in &mut view.results {
                             let id = result["resultId"].as_str().unwrap_or_default().to_owned();
@@ -243,7 +240,7 @@ impl Workspace {
                 },
                 Err(RefusalCode::Conflict) => self
                     .store
-                    .decision_difference(session, &request.scope_ref)
+                    .decision_difference(session, &request.decision_id, true)
                     .map_or_else(
                         || Reply::refused(RefusalCode::Conflict),
                         |difference| Reply::Conflict {
@@ -266,7 +263,7 @@ impl Workspace {
                 },
                 Err(RefusalCode::Conflict) => self
                     .store
-                    .decision_difference(session, &request.scope_ref)
+                    .decision_difference(session, &request.direction_ref, false)
                     .map_or_else(
                         || Reply::refused(RefusalCode::Conflict),
                         |difference| Reply::Conflict {

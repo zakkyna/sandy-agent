@@ -452,6 +452,8 @@ pub struct View {
     pub revision: String,
     pub results: Vec<Value>,
     pub questions: Vec<Value>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub decisions: Vec<Value>,
     pub work: Vec<Value>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub queue: Vec<Value>,

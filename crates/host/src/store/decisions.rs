@@ -1,6 +1,5 @@
 use super::*;
-use sandy_core::policy::scope::{ScopeSnapshot, covers_exactly};
-use sandy_core::ports::IdSource;
+use sandy_core::policy::scope::covers_exactly;
 use sandy_core::protocol_decisions::{AnswerDecision, DecisionException, ReviseDirection};
 use sandy_core::work::decisions::DecisionValue;
 use serde_json::{Value, json};
@@ -31,15 +30,15 @@ pub(super) fn permitted(session: &Session, authority: &str) -> Result<(), Refusa
 pub(super) fn questions(
     db: &Connection,
     session: &Session,
-    ids: &dyn IdSource,
     now: UnixMillis,
+    state: &str,
 ) -> Result<Vec<Value>, RefusalCode> {
     if session.actor != "owner" {
         return Ok(vec![]);
     }
-    let mut stmt = db_error(db.prepare("SELECT d.id,d.current_revision,r.question,r.value FROM decisions d JOIN decision_revisions r ON r.decision_id=d.id AND r.revision=d.current_revision WHERE NOT EXISTS(SELECT 1 FROM decision_answers a WHERE a.decision_id=d.id AND a.revision=d.current_revision) ORDER BY d.id"))?;
+    let mut stmt = db_error(db.prepare("SELECT d.id,d.current_revision,r.question,r.value FROM decisions d JOIN decision_revisions r ON r.decision_id=d.id AND r.revision=d.current_revision WHERE d.state=?1 AND EXISTS(SELECT 1 FROM decision_memberships m WHERE m.decision_id=d.id AND m.end_revision IS NULL) ORDER BY d.id"))?;
     let rows = db_error(
-        db_error(stmt.query_map([], |r| {
+        db_error(stmt.query_map([state], |r| {
             Ok((
                 r.get::<_, String>(0)?,
                 r.get::<_, String>(1)?,
@@ -54,26 +53,69 @@ pub(super) fn questions(
         let membership = members(db, &decision)?;
         let mut choices = db_error(db.prepare("SELECT id,label,value FROM decision_choices WHERE decision_id=?1 AND revision=?2 ORDER BY id"))?;
         let choices = db_error(db_error(choices.query_map(params![decision,revision], |r| Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,String>(2)?))))?.collect::<Result<Vec<_>,_>>())?.into_iter().map(|(id,label,value)| Ok(json!({"choiceId":id,"labelKey":label,"value":serde_json::from_str::<Value>(&value).map_err(|_|RefusalCode::StorageUnavailable)?}))).collect::<Result<Vec<_>,RefusalCode>>()?;
-        let scope = ids
-            .id("scope_")
-            .map_err(|_| RefusalCode::StorageUnavailable)?;
-        db_error(db.execute(
-            "INSERT INTO decision_scopes(id,actor,device,device_generation,authority_generation,decision_id,revision,members,expires) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9)",
-            params![
-                scope,
-                session.actor,
-                session.device,
-                session.device_generation,
-                session.authority_generation,
-                decision,
-                revision,
-                serde_json::to_string(&membership).map_err(|_| RefusalCode::StorageUnavailable)?,
-                now.0.saturating_add(300_000) as i64
-            ],
-        ))?;
-        result.push(json!({"decisionId":decision,"revision":revision,"question":question,"value":serde_json::from_str::<Value>(&value).map_err(|_|RefusalCode::StorageUnavailable)?,"members":membership,"choices":choices,"scopeRef":scope}));
+        let scope = scope_ref(
+            db,
+            session,
+            "decision",
+            &decision,
+            Some(&revision),
+            now.0.saturating_add(359_999) / 60_000 * 60_000,
+        )?;
+        let mut entry = json!({"decisionId":decision,"revision":revision,"question":question,"value":serde_json::from_str::<Value>(&value).map_err(|_|RefusalCode::StorageUnavailable)?,"members":membership,"scopeRef":scope});
+        if state == "asked" {
+            entry["choices"] = json!(choices);
+        }
+        result.push(entry);
     }
     Ok(result)
+}
+
+fn scope_ref(
+    db: &Connection,
+    session: &Session,
+    kind: &str,
+    id: &str,
+    revision: Option<&str>,
+    expires: u64,
+) -> Result<String, RefusalCode> {
+    let ids = if kind == "decision" {
+        members(db, id)?
+    } else {
+        vec![id.to_owned()]
+    };
+    let mut current = Vec::new();
+    for member in ids {
+        let direction: String = db_error(db.query_row(
+            "SELECT revision FROM work WHERE id=?1",
+            [&member],
+            |r| r.get(0),
+        ))?;
+        current.push(json!({"id":member,"revision":direction}));
+    }
+    let value = json!({"kind":kind,"id":id,"revision":revision,"actor":session.actor,"device":session.device,"deviceGeneration":session.device_generation,"authorityGeneration":session.authority_generation,"members":current,"expires":expires});
+    let digest = Sha256Fingerprint.fingerprint(&value)?;
+    Ok(format!("scope_{expires}_{}", &digest[..32]))
+}
+
+fn matches_scope(
+    db: &Connection,
+    session: &Session,
+    scope: &str,
+    kind: &str,
+    id: &str,
+    revision: Option<&str>,
+    now: UnixMillis,
+) -> Result<bool, RefusalCode> {
+    let Some((expires, _)) = scope.strip_prefix("scope_").and_then(|s| s.split_once('_')) else {
+        return Ok(false);
+    };
+    let Ok(expires) = expires.parse::<u64>() else {
+        return Ok(false);
+    };
+    if now.0 >= expires {
+        return Ok(false);
+    }
+    Ok(scope_ref(db, session, kind, id, revision, expires)? == scope)
 }
 
 fn checked_scope(
@@ -84,9 +126,6 @@ fn checked_scope(
     expected: &str,
     now: UnixMillis,
 ) -> Result<Vec<String>, RefusalCode> {
-    let row: Option<(String,String,String,i64,bool)> = db_error(tx.query_row("SELECT decision_id,revision,members,expires,invalidated FROM decision_scopes WHERE id=?1 AND actor=?2 AND device=?3 AND device_generation=?4 AND authority_generation=?5",params![scope,session.actor,session.device,session.device_generation,session.authority_generation], |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?))).optional())?;
-    let (scope_decision, revision, encoded, expires, invalidated) =
-        row.ok_or(RefusalCode::Conflict)?;
     let current: Option<String> = db_error(
         tx.query_row(
             "SELECT current_revision FROM decisions WHERE id=?1",
@@ -95,25 +134,20 @@ fn checked_scope(
         )
         .optional(),
     )?;
-    let visible: Vec<String> =
-        serde_json::from_str(&encoded).map_err(|_| RefusalCode::StorageUnavailable)?;
-    let snapshot = ScopeSnapshot {
-        decision: scope_decision,
-        revision,
-        members: visible,
-        expires: u64::try_from(expires).map_err(|_| RefusalCode::StorageUnavailable)?,
-        invalidated,
-    };
-    if !snapshot.is_current(
-        decision,
-        expected,
-        current.as_deref(),
-        &members(tx, decision)?,
-        now.0,
-    ) {
+    if current.as_deref() != Some(expected)
+        || !matches_scope(
+            tx,
+            session,
+            scope,
+            "decision",
+            decision,
+            Some(expected),
+            now,
+        )?
+    {
         return Err(RefusalCode::Conflict);
     }
-    Ok(snapshot.members)
+    members(tx, decision)
 }
 
 fn replay(
@@ -144,7 +178,6 @@ fn advance_work(
         .optional(),
     )?;
     let channel = channel.ok_or(RefusalCode::Unavailable)?;
-    db_error(tx.execute("UPDATE decision_scopes SET invalidated=1 WHERE invalidated=0 AND EXISTS(SELECT 1 FROM json_each(decision_scopes.members) WHERE value=?1)",[work]))?;
     write(
         tx,
         "INSERT INTO directions(work_id,revision,body) VALUES(?1,?2,?3)",
@@ -230,7 +263,6 @@ impl Store {
             .db
             .lock()
             .map_err(|_| RefusalCode::StorageUnavailable)?;
-        migrate::ensure_decisions(&mut db, now.0).map_err(|_| RefusalCode::StorageUnavailable)?;
         let tx = db_error(db.transaction_with_behavior(TransactionBehavior::Immediate))?;
         authorize_tx(&tx, session, &request.authority_generation, self)?;
         if let Some(receipt) = replay(&tx, session, &request.command_id, &fingerprint)? {
@@ -245,6 +277,14 @@ impl Store {
             &request.expected_revision,
             now,
         )?;
+        let state: String = db_error(tx.query_row(
+            "SELECT state FROM decisions WHERE id=?1",
+            [&request.decision_id],
+            |r| r.get(0),
+        ))?;
+        if state != "asked" {
+            return Err(RefusalCode::Conflict);
+        }
         let choice: Option<String> = db_error(
             tx.query_row(
                 "SELECT value FROM decision_choices WHERE decision_id=?1 AND revision=?2 AND id=?3",
@@ -316,7 +356,7 @@ impl Store {
                     let detached = format!("{change}_detached_{index}");
                     write(
                         &tx,
-                        "INSERT INTO decisions VALUES(?1,?2)",
+                        "INSERT INTO decisions(id,current_revision,state) VALUES(?1,?2,'settled')",
                         params![detached, change],
                     )?;
                     write(
@@ -370,18 +410,10 @@ impl Store {
                 &format!("{change}_{index}"),
                 value,
             )?);
-            if index == 0
-                && std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    (self.hook)("decision_after_one_member")
-                }))
-                .is_err()
-            {
-                return Err(RefusalCode::StorageUnavailable);
-            }
         }
         write(
             &tx,
-            "UPDATE decisions SET current_revision=?2 WHERE id=?1 AND current_revision=?3",
+            "UPDATE decisions SET current_revision=?2,state='settled' WHERE id=?1 AND current_revision=?3",
             params![request.decision_id, change, request.expected_revision],
         )?;
         channels.insert("general".into());
@@ -421,7 +453,6 @@ impl Store {
             .db
             .lock()
             .map_err(|_| RefusalCode::StorageUnavailable)?;
-        migrate::ensure_decisions(&mut db, now.0).map_err(|_| RefusalCode::StorageUnavailable)?;
         let tx = db_error(db.transaction_with_behavior(TransactionBehavior::Immediate))?;
         authorize_tx(&tx, session, &request.authority_generation, self)?;
         if let Some(receipt) = replay(&tx, session, &request.command_id, &fingerprint)? {
@@ -439,14 +470,29 @@ impl Store {
         if current.as_deref() != Some(&request.expected_revision) {
             return Err(RefusalCode::Conflict);
         }
-        let scope: Option<(String, String)> = db_error(
-            tx.query_row(
-                "SELECT decision_id,revision FROM decision_scopes WHERE id=?1",
-                [&request.scope_ref],
-                |r| Ok((r.get(0)?, r.get(1)?)),
-            )
-            .optional(),
+        let mut stmt = db_error(tx.prepare("SELECT d.id,d.current_revision FROM decisions d JOIN decision_memberships m ON m.decision_id=d.id WHERE m.work_id=?1 AND m.end_revision IS NULL ORDER BY d.id"))?;
+        let candidates = db_error(
+            db_error(stmt.query_map([&request.direction_ref], |r| {
+                Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+            }))?
+            .collect::<Result<Vec<_>, _>>(),
         )?;
+        drop(stmt);
+        let mut scope = None;
+        for (decision, revision) in candidates {
+            if matches_scope(
+                &tx,
+                session,
+                &request.scope_ref,
+                "decision",
+                &decision,
+                Some(&revision),
+                now,
+            )? {
+                scope = Some((decision, revision));
+                break;
+            }
+        }
         let affected = if let Some((decision, revision)) = scope {
             let visible =
                 checked_scope(&tx, session, &request.scope_ref, &decision, &revision, now)?;
@@ -474,7 +520,15 @@ impl Store {
             )?;
             visible
         } else {
-            let valid: bool = db_error(tx.query_row("SELECT EXISTS(SELECT 1 FROM direction_scopes WHERE id=?1 AND actor=?2 AND device=?3 AND device_generation=?4 AND authority_generation=?5 AND work_id=?6 AND revision=?7 AND expires>?8)",params![request.scope_ref,session.actor,session.device,session.device_generation,session.authority_generation,request.direction_ref,request.expected_revision,now.0 as i64],|r|r.get(0)))?;
+            let valid = matches_scope(
+                &tx,
+                session,
+                &request.scope_ref,
+                "direction",
+                &request.direction_ref,
+                None,
+                now,
+            )?;
             if !valid {
                 return Err(RefusalCode::Conflict);
             }
@@ -514,7 +568,6 @@ impl Store {
 pub(super) fn direction_scopes(
     db: &Connection,
     session: &Session,
-    ids: &dyn IdSource,
     now: UnixMillis,
     work: &mut [Value],
 ) -> Result<(), RefusalCode> {
@@ -522,55 +575,43 @@ pub(super) fn direction_scopes(
         let work_id = item["workId"]
             .as_str()
             .ok_or(RefusalCode::StorageUnavailable)?;
-        let revision = item["revision"]
-            .as_str()
-            .ok_or(RefusalCode::StorageUnavailable)?;
-        let id = ids
-            .id("scope_")
-            .map_err(|_| RefusalCode::StorageUnavailable)?;
-        db_error(db.execute(
-            "INSERT INTO direction_scopes VALUES(?1,?2,?3,?4,?5,?6,?7,?8)",
-            params![
-                id,
-                session.actor,
-                session.device,
-                session.device_generation,
-                session.authority_generation,
-                work_id,
-                revision,
-                now.0.saturating_add(300_000) as i64
-            ],
-        ))?;
+        let id = scope_ref(
+            db,
+            session,
+            "direction",
+            work_id,
+            None,
+            now.0.saturating_add(359_999) / 60_000 * 60_000,
+        )?;
         item["scopeRef"] = json!(id);
     }
     Ok(())
 }
 
 impl Store {
-    pub(crate) fn decision_difference(&self, session: &Session, scope: &str) -> Option<Value> {
+    pub(crate) fn decision_difference(
+        &self,
+        session: &Session,
+        id: &str,
+        decision: bool,
+    ) -> Option<Value> {
         let db = self.db.lock().ok()?;
         let authority = ReadTx(&db).authority().ok()?;
         permitted(session, &authority).ok()?;
-        let decision: Option<String> = db.query_row("SELECT decision_id FROM decision_scopes WHERE id=?1 AND actor=?2 AND device=?3 AND device_generation=?4 AND authority_generation=?5",params![scope,session.actor,session.device,session.device_generation,session.authority_generation],|r|r.get(0)).optional().ok()?;
-        if let Some(decision) = decision {
+        if decision {
             let revision: String = db
                 .query_row(
                     "SELECT current_revision FROM decisions WHERE id=?1",
-                    [&decision],
+                    [id],
                     |r| r.get(0),
                 )
                 .ok()?;
-            let members = members(&db, &decision).ok()?;
-            return Some(json!({"revision":revision,"members":members}));
+            return Some(json!({"revision":revision,"members":members(&db,id).ok()?}));
         }
-        let work: Option<String> = db.query_row("SELECT work_id FROM direction_scopes WHERE id=?1 AND actor=?2 AND device=?3 AND device_generation=?4 AND authority_generation=?5",params![scope,session.actor,session.device,session.device_generation,session.authority_generation],|r|r.get(0)).optional().ok()?;
-        let work = work?;
         let revision: String = db
-            .query_row("SELECT revision FROM work WHERE id=?1", [&work], |r| {
-                r.get(0)
-            })
+            .query_row("SELECT revision FROM work WHERE id=?1", [id], |r| r.get(0))
             .ok()?;
-        Some(json!({"revision":revision,"members":[work]}))
+        Some(json!({"revision":revision,"members":[id]}))
     }
 }
 
@@ -596,10 +637,11 @@ pub(super) fn receipt(
 pub(super) fn restricted_questions(
     db: &Connection,
     session: &Session,
+    state: &str,
 ) -> Result<Vec<Value>, RefusalCode> {
-    let mut stmt = db_error(db.prepare("SELECT d.id,r.question,r.value FROM decisions d JOIN decision_revisions r ON r.decision_id=d.id AND r.revision=d.current_revision WHERE NOT EXISTS(SELECT 1 FROM decision_answers a WHERE a.decision_id=d.id AND a.revision=d.current_revision) ORDER BY d.id"))?;
+    let mut stmt = db_error(db.prepare("SELECT d.id,r.question,r.value FROM decisions d JOIN decision_revisions r ON r.decision_id=d.id AND r.revision=d.current_revision WHERE d.state=?1 AND EXISTS(SELECT 1 FROM decision_memberships m WHERE m.decision_id=d.id AND m.end_revision IS NULL) ORDER BY d.id"))?;
     let rows = db_error(
-        db_error(stmt.query_map([], |r| {
+        db_error(stmt.query_map([state], |r| {
             Ok((
                 r.get::<_, String>(0)?,
                 r.get::<_, String>(1)?,

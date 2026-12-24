@@ -25,7 +25,33 @@ impl DecisionValue {
                 };
                 (1..=days).contains(day)
             }
-            Self::TextChoice { text } => !text.is_empty(),
+            Self::TextChoice { text } => !text.trim().is_empty() && text.len() <= 1000,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::DecisionValue;
+    #[test]
+    fn text_choice_requires_nonblank_and_at_most_1000_bytes() {
+        assert!(
+            !DecisionValue::TextChoice {
+                text: "  \n".into()
+            }
+            .valid()
+        );
+        assert!(
+            !DecisionValue::TextChoice {
+                text: "é".repeat(501)
+            }
+            .valid()
+        );
+        assert!(
+            DecisionValue::TextChoice {
+                text: "é".repeat(500)
+            }
+            .valid()
+        );
     }
 }
