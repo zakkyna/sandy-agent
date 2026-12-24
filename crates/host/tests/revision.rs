@@ -1938,3 +1938,28 @@ fn a_closed_or_replaced_workspace_does_no_work() {
     assert_eq!(d.run(&worker), Err(RefusalCode::Unavailable));
     assert_eq!(d.number("SELECT count(*) FROM results"), 0);
 }
+
+#[test]
+fn a_lease_check_does_not_need_the_write_lock() {
+    let d = Desk::new("Change banana bread to 48,000");
+    let worker = FakeWorker::new();
+    worker.push_cancellable(|_, cancel| {
+        let other = d.db();
+        other.execute_batch("BEGIN IMMEDIATE").unwrap();
+        assert!(!cancel.cancelled());
+        other.execute_batch("ROLLBACK").unwrap();
+        None
+    });
+    assert_eq!(d.run(&worker), Ok(Step::Finished(d.work.clone())));
+}
+
+#[test]
+fn a_job_this_host_does_not_know_is_left_alone() {
+    let d = Desk::new("Change banana bread to 48,000");
+    d.db()
+        .execute("UPDATE work_jobs SET operation='compare_quotes'", [])
+        .unwrap();
+    let worker = FakeWorker::new();
+    assert_eq!(d.run(&worker), Ok(Step::Idle));
+    assert_eq!(worker.runs.get(), 0);
+}

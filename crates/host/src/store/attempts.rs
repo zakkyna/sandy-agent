@@ -296,7 +296,7 @@ impl Store {
             err(tx.commit())?;
             return Ok(None);
         }
-        let mut stmt=err(tx.prepare("SELECT w.id,w.channel_id,w.message_id,w.revision,j.title,j.language,j.lane,i.reference FROM work w JOIN work_jobs j ON j.work_id=w.id JOIN work_inputs i ON i.work_id=w.id AND i.kind='source' AND i.purpose='basis' WHERE w.state IN ('pending','changed','interrupted') ORDER BY CASE j.lane WHEN 'interactive' THEN 0 ELSE 1 END,w.rowid"))?;
+        let mut stmt=err(tx.prepare("SELECT w.id,w.channel_id,w.message_id,w.revision,j.title,j.language,j.lane,i.reference FROM work w JOIN work_jobs j ON j.work_id=w.id JOIN work_inputs i ON i.work_id=w.id AND i.kind='source' AND i.purpose='basis' WHERE w.state IN ('pending','changed','interrupted') AND j.operation='menu_pdf' ORDER BY CASE j.lane WHEN 'interactive' THEN 0 ELSE 1 END,w.rowid"))?;
         let mut rows = err(err(stmt.query_map([], |r| {
             Ok((
                 r.get::<_, String>(0)?,
@@ -392,7 +392,7 @@ impl Store {
                 .ok_or(RefusalCode::StorageUnavailable)?;
             // The file each published instruction was last published from.
             let published: BTreeMap<String, String> = {
-                let mut stmt = err(tx.prepare("SELECT d.reference,s.revision FROM attempts a JOIN attempt_inputs d ON d.attempt_id=a.id AND d.kind='direction' JOIN attempt_inputs s ON s.attempt_id=a.id AND s.kind='source' WHERE a.work_id=?1 AND a.state='accepted' ORDER BY a.lease_order"))?;
+                let mut stmt = err(tx.prepare("SELECT d.reference,s.revision FROM attempts a JOIN attempt_inputs d ON d.attempt_id=a.id AND d.kind='instruction' JOIN attempt_inputs s ON s.attempt_id=a.id AND s.kind='source' WHERE a.work_id=?1 AND a.state='accepted' ORDER BY a.lease_order"))?;
                 let rows = err(stmt.query_map([&work], |r| Ok((r.get(0)?, r.get(1)?))))?;
                 err(rows.collect::<rusqlite::Result<_>>())?
             };
@@ -409,7 +409,7 @@ impl Store {
                 // Left out for good: something older than a published result that
                 // is not in it, and a request Sandy already asked about, which
                 // the newer instruction answers.
-                let questioned: bool = err(tx.query_row("SELECT EXISTS(SELECT 1 FROM attempts a JOIN attempt_inputs d ON d.attempt_id=a.id AND d.kind='direction' WHERE a.work_id=?1 AND d.reference=?2 AND a.state='asked')", params![work, reference], |r| r.get(0)))?;
+                let questioned: bool = err(tx.query_row("SELECT EXISTS(SELECT 1 FROM attempts a JOIN attempt_inputs d ON d.attempt_id=a.id AND d.kind='instruction' WHERE a.work_id=?1 AND d.reference=?2 AND a.state='asked')", params![work, reference], |r| r.get(0)))?;
                 if file.is_none()
                     && (questioned || newest_published.is_some_and(|newest| index < newest))
                 {
@@ -555,7 +555,7 @@ impl Store {
         if about_request && let Some(reference) = lease.references.last() {
             write(
                 &tx,
-                "INSERT OR REPLACE INTO attempt_inputs VALUES(?1,'direction',?2,'basis',?3)",
+                "INSERT OR REPLACE INTO attempt_inputs VALUES(?1,'instruction',?2,'basis',?3)",
                 params![lease.attempt_id, reference, revision],
             )?;
         }
@@ -701,7 +701,7 @@ impl Store {
             for reference in applied {
                 write(
                     &tx,
-                    "INSERT OR REPLACE INTO attempt_inputs VALUES(?1,'direction',?2,'basis',?3)",
+                    "INSERT OR REPLACE INTO attempt_inputs VALUES(?1,'instruction',?2,'basis',?3)",
                     params![lease.attempt_id, reference, result.direction_revision],
                 )?;
             }
@@ -764,7 +764,8 @@ impl Store {
         let Ok(mut db) = self.db.lock() else {
             return false;
         };
-        let Ok(tx) = db.transaction_with_behavior(TransactionBehavior::Immediate) else {
+        // Only reads, so it must not wait for a writer.
+        let Ok(tx) = db.transaction() else {
             return false;
         };
         authorize(&tx, self, session).is_ok() && guard(&tx, session, id, generation, now).is_ok()
