@@ -467,5 +467,59 @@
       }
     }
   },
-  "pressFigure": "Press a figure to see where it was written"
+  "pressFigure": "Press a figure to see where it was written",
+  "letterFrom": "From",
+  "letterTo": "To",
+  "letterCopy": "Copy to",
+  "letterHidden": "Hidden copy to",
+  "ticketValid": "Valid",
+  "ticketUntil": "until {time}",
+  "@ticketUntil": {
+    "placeholders": {
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "ticketSaving": "Saving your answer",
+  "ticketShowAll": "Show everything",
+  "ticketOptions": "Other options",
+  "ticketEdit": "Change it",
+  "ticketNoSend": "Do not send",
+  "ticketNoInstall": "Do not install",
+  "ticketNoShare": "Do not share",
+  "nothingSent": "Nothing was sent.",
+  "nothingInstalled": "Nothing was installed.",
+  "nothingShared": "Nothing was shared.",
+  "stampApproved": "Approved",
+  "approvedAt": "You approved this at {time}.",
+  "@approvedAt": {
+    "placeholders": {
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "stampDeclined": "Declined",
+  "stampExpired": "Too late",
+  "wasValidUntil": "This was valid until {time}.",
+  "@wasValidUntil": {
+    "placeholders": {
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "stampChanged": "Changed",
+  "changedSinceShown": "Something in it changed after you opened it.",
+  "stampBlocked": "Not possible now",
+  "stampUnsure": "Not confirmed yet",
+  "answerUnconfirmed": "Your computer has not confirmed your answer. Sandy keeps checking, so you do not need to press again.",
+  "ticketCancel": "Take it back",
+  "ticketReview": "Look again",
+  "partsMay": "It may",
+  "partsMayNot": "It may not",
+  "notSentYet": "It has not been sent yet.",
+  "notInstalledYet": "It is not installed yet.",
+  "notSharedYet": "It has not been shared yet."
 }
