@@ -648,7 +648,7 @@ class Composer extends StatelessWidget {
     final theme = Theme.of(context);
     final c = SandyColors.of(context);
     final desktop = isDesktop(theme.platform);
-    final target = desktop ? 32.0 : 48.0;
+    final target = desktop ? 40.0 : 48.0;
     final field = Actions(
       actions: {
         UndoTextIntent: CallbackAction<UndoTextIntent>(

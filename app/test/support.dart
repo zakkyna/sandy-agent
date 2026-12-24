@@ -28,6 +28,7 @@ Future<GeneralScreenState> pumpApp(
   List<String> languages = const ['en-US'],
   SendHandler? onSend,
   Size size = const Size(1280, 800),
+  ThemeMode themeMode = ThemeMode.system,
 }) async {
   tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1;
@@ -38,6 +39,7 @@ Future<GeneralScreenState> pumpApp(
       store: store,
       deviceLanguages: languages,
       onSend: onSend,
+      themeMode: themeMode,
     ),
   );
   await tester.pumpAndSettle();

@@ -21,6 +21,9 @@ class SandyColors extends ThemeExtension<SandyColors> {
     required this.accent,
     required this.onAccent,
     required this.docket,
+    required this.counter,
+    required this.onCounter,
+    required this.onCounter2,
     required this.attention,
     required this.attentionGround,
     required this.error,
@@ -36,6 +39,11 @@ class SandyColors extends ThemeExtension<SandyColors> {
   final Color accent;
   final Color onAccent;
   final Color docket;
+
+  /// The coloured band on the empty screen and its two text roles.
+  final Color counter;
+  final Color onCounter;
+  final Color onCounter2;
   final Color attention;
   final Color attentionGround;
   final Color error;
@@ -47,10 +55,13 @@ class SandyColors extends ThemeExtension<SandyColors> {
     line: Color.fromRGBO(20, 36, 31, .10),
     ink: Color(0xFF14241F),
     ink2: Color(0xFF4A5B54),
-    muted: Color(0xFF66756E),
+    muted: Color(0xFF5C6B64),
     accent: Color(0xFF0E5A4A),
     onAccent: Color(0xFFFFFFFF),
     docket: Color(0xFFE3ECE4),
+    counter: Color(0xFF0E5A4A),
+    onCounter: Color(0xFFFFFFFF),
+    onCounter2: Color(0xFFC9DED5),
     attention: Color(0xFF8A5200),
     attentionGround: Color(0xFFF8ECD6),
     error: Color(0xFF9C2F27),
@@ -67,6 +78,9 @@ class SandyColors extends ThemeExtension<SandyColors> {
     accent: Color(0xFF7FCBB2),
     onAccent: Color(0xFF0B2019),
     docket: Color(0xFF22332B),
+    counter: Color(0xFF12392F),
+    onCounter: Color(0xFFE9F2EC),
+    onCounter2: Color(0xFFA9C4B8),
     attention: Color(0xFFE8B565),
     // The direction names no dark attention ground; this keeps the same hue.
     attentionGround: Color(0xFF33291A),
@@ -113,6 +127,8 @@ ThemeData sandyTheme(Brightness brightness) {
 
   return ThemeData(
     brightness: brightness,
+    // The same comfortable targets with a mouse as with a finger.
+    visualDensity: VisualDensity.standard,
     fontFamily: sansFamily,
     scaffoldBackgroundColor: c.ground,
     extensions: [c],
@@ -136,7 +152,12 @@ ThemeData sandyTheme(Brightness brightness) {
       titleMedium: style(17, FontWeight.w600),
       titleLarge: style(22, FontWeight.w600),
       headlineSmall: style(28, FontWeight.w600),
-      headlineMedium: style(34, FontWeight.w600),
+      headlineMedium: style(34, FontWeight.w600).copyWith(height: 1.15),
+      // Tight only at this size.
+      displaySmall: style(
+        48,
+        FontWeight.w600,
+      ).copyWith(height: 1.1, letterSpacing: -.96),
       labelLarge: style(15, FontWeight.w500),
     ),
     textSelectionTheme: TextSelectionThemeData(
