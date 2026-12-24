@@ -13,20 +13,22 @@ Date: 24 December 2026. Branch `feat/t12a-supplier-quotes`. Status: partial.
 - A review found that denied or conditional delivery, other currencies, discounts, deposits, dates, phone numbers and container prices were read as firm figures. Each now has a regression test.
 - A unit price next to a larger quantity, such as "Rp60,000 per 24 boxes" or "per dozen", is now a question. Before the fix it was read as the price of one box and gave Rp1,440,000 per pack.
 
+- Core reads the needed quantity from the request, rounds up to whole packs and adds delivery once per order. All sums are whole rupiah with overflow checks. The public example gives Rp324,000 for B and Rp340,000 for A. Without B's delivery charge, B costs less while its delivery stays below Rp28,000.
+- A worker only proposes facts with the words they come from. Core compares each one with the pinned text and does the arithmetic itself. A wrong, missing or invented fact rejects the comparison.
+- Minimum orders, expired or unclear validity dates, tax, discounts and similar terms are named beside the answer. They do not change the figures. An extra charge with an amount blocks the answer, because the total would leave it out. The caller supplies today's date.
+
 ### What does not exist yet
 
-- No comparison. Nothing computes packs, totals, a saving or a break-even, and nothing checks a worker's proposal.
-- Expired prices, minimum orders, tax and other extra terms are not named. A minimum order only turns a free delivery into a question.
+- Nothing outside the tests calls the comparison. It is not stored, not sent to the app and not shown on a screen.
+- Sandy names a minimum order and does not judge whether the order meets it.
 - A condition written in another sentence does not reach a pack price or a stated delivery fee. "Jakarta only." on its own line leaves "Delivery Rp12,000" firm.
-- The implementation service reached its usage limit during the comparison step. It resets on 27 December 2026 at 05:03. The unfinished code does not compile and is not committed.
 
 ### Evidence
 
-- `cargo test --locked -p sandy-host --test quotes`: 46 passed, 0 failed.
-- The tests cover 15 quote files from 8 hand-written comparisons, 36 amounts, 15 delivery lines and 25 gap cases.
-- `reads_each_figure_where_the_quote_says_it` first failed with 0 facts instead of 3. `a_price_for_several_items_is_not_a_price_for_one` first failed with a pack price of Rp1,440,000.
+- `cargo test --locked -p sandy-host --test quotes`: 58 passed, 0 failed.
+- The tests cover 15 quote files, the 8 hand-written comparisons in both orders, 36 amounts, 15 delivery lines, 25 gap cases, 9 gap answers and 19 cases with extra terms.
+- `reads_each_figure_where_the_quote_says_it` first failed with 0 facts instead of 3. `a_price_for_several_items_is_not_a_price_for_one` first failed with a pack price of Rp1,440,000. `compares_whole_packs_including_delivery` first failed because no comparison existed. `names_conditions_without_hiding_the_figures` first failed with no open fact for a minimum order.
 - `./scripts/check` passed on macOS with rustc 1.100.1. Not run on Linux here.
-- The review fixes were written directly, because the implementation service was still at its limit.
 - A 64 KiB file of digits took 90 seconds to read in a debug build. The whole suite now ends in under 1 second.
 - No new direct dependency. `sha2` 0.11.3 was already listed.
 
@@ -40,4 +42,3 @@ Date: 24 December 2026. Branch `feat/t12a-supplier-quotes`. Status: partial.
 - Grant recheck, revoked access, retries, restart and storing the answer: no store path calls this code.
 - Showing the answer in the app in both languages: no screen in this unit.
 - Quotes as PDF, spreadsheet or image, tables with a header row, spelled-out numbers, "box of 24 cups" as a pack and volume tiers are not read.
-- The `compare` and `terms` cases in `open.json`, and the figures and outcomes in `key.json`, are not exercised yet.
