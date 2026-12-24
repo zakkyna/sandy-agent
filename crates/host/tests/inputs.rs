@@ -185,6 +185,18 @@ fn a_request_waits_for_its_file_in_either_order() {
     run(&workspace);
     assert_eq!(number(temp.path(), "SELECT count(*) FROM results"), 2);
 
+    // A finished list would start its follow-up at once, so this one is paused.
+    send(
+        &workspace,
+        &message("correction", "Change banana bread to 49,000", None),
+    );
+    assert!(step(&workspace, &Scripted, &Scripted).unwrap());
+    let target = view(&workspace, &owner)["work"][0].clone();
+    let paused = send(
+        &workspace,
+        &json!({"protocol":{"major":1,"minor":0},"operation":"ControlWork","commandId":"pause","authorityGeneration":"1","workId":target["workId"],"expectedRevision":target["revision"],"control":"pause"}),
+    );
+    assert_eq!(paused["status"], "ok", "{paused}");
     let target = view(&workspace, &owner)["work"][0].clone();
     let mut queued = message("third", "later", None);
     queued["timing"] = json!({"kind":"queue_next","targetWorkId":target["workId"],"targetRevision":target["revision"]});

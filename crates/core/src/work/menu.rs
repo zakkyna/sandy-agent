@@ -303,7 +303,7 @@ struct Change {
     before: Rupiah,
 }
 
-fn folded(s: &str) -> String {
+pub(crate) fn folded(s: &str) -> String {
     s.split_whitespace()
         .collect::<Vec<_>>()
         .join(" ")
@@ -468,6 +468,13 @@ pub fn reads_as_request(text: &str, list: &PriceList) -> bool {
         ground_instruction(text, &context),
         Err(Question::UnclearOperation { .. })
     )
+}
+
+/// Whether the text can be applied to a list that already has a version.
+/// "Only for" narrows an earlier change, which the file alone does not show.
+pub fn changes_list(text: &str, list: &PriceList) -> bool {
+    let narrows = ONLY_FOR.iter().any(|start| plain(text).starts_with(start));
+    narrows || reads_as_request(text, list)
 }
 
 pub fn ground_instruction(instruction: &str, context: &MenuContext) -> Result<Direction, Question> {

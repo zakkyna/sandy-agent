@@ -1077,6 +1077,16 @@ impl Store {
         };
         let name = attached_name(&db, &message, &source_digest)?;
         let older = older_versions(&db, id, version)?;
+        // The card belongs to the sentence that asked for this version.
+        let message: String = db
+            .query_row(
+                "SELECT json_extract(body,'$.messageId') FROM directions WHERE work_id=?1 AND rowid<=(SELECT rowid FROM directions WHERE work_id=?1 AND revision=?2) AND json_extract(body,'$.messageId') IS NOT NULL ORDER BY rowid DESC LIMIT 1",
+                params![outcome, direction],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(|_| RefusalCode::StorageUnavailable)?
+            .unwrap_or(message);
         let mut card = serde_json::json!({"resultId":id,"version":version,"outcomeId":outcome,"messageId":message,"status":status,"state":state,"language":language,"source":{"sourceId":source,"version":source_version,"digest":source_digest},"directionRevision":direction,"artifact":{"mediaType":media,"size":size,"digest":digest},"checks":checks,"current":current,"olderVersions":older});
         if let Some(name) = name {
             card["source"]["name"] = name.into();

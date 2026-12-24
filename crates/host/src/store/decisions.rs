@@ -243,11 +243,14 @@ pub(super) fn replay(
         None => Ok(None),
     }
 }
-fn advance_work(
+/// Gives the work a new direction. `message` is the sentence that asked for it,
+/// when the direction came from one.
+pub(super) fn advance_work(
     tx: &Transaction<'_>,
     work: &str,
     revision: &str,
     value: &DecisionValue,
+    message: Option<&str>,
 ) -> Result<String, RefusalCode> {
     let channel: Option<String> = db_error(
         tx.query_row("SELECT channel_id FROM work WHERE id=?1", [work], |r| {
@@ -256,10 +259,17 @@ fn advance_work(
         .optional(),
     )?;
     let channel = channel.ok_or(RefusalCode::Unavailable)?;
+    let mut body = value_json(value)?;
+    if let Some(message) = message {
+        let mut named: Value =
+            serde_json::from_str(&body).map_err(|_| RefusalCode::StorageUnavailable)?;
+        named["messageId"] = message.into();
+        body = named.to_string();
+    }
     write(
         tx,
         "INSERT INTO directions(work_id,revision,body) VALUES(?1,?2,?3)",
-        params![work, revision, value_json(value)?],
+        params![work, revision, body],
     )?;
     write(
         tx,
@@ -496,6 +506,7 @@ impl Store {
                 work,
                 &format!("{change}_{index}"),
                 value,
+                None,
             )?);
         }
         write(
@@ -625,6 +636,7 @@ impl Store {
                 work,
                 &format!("{change}_{index}"),
                 &request.change,
+                None,
             )?);
         }
         channels.extend(attempts::recheck(&tx, None)?);

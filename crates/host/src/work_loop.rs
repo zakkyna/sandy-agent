@@ -7,13 +7,16 @@ use crate::store::attempts::{Lane, MenuJob};
 use crate::store::interpret::Unread;
 use crate::workspace::Workspace;
 use sandy_core::ports::{
-    Artifact, Artifacts, Documents, Heard, HeardFile, Interpreter, Reading, Session, Worker,
+    Artifact, Artifacts, Documents, Heard, HeardFile, Interpreter, ListChoice, Reading, Said,
+    Session, Worker,
 };
 use sandy_core::protocol::RefusalCode;
-use sandy_core::work::menu::Question;
+use sandy_core::use_cases::choose_target::{Listed, Pointers, Target, choose_target};
+use sandy_core::work::menu::{Question, changes_list};
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
+const MAX_CHOICES: usize = 6;
 /// Larger files are stored, but not read as a list.
 const MAX_LIST_BYTES: u64 = 1024 * 1024;
 const IDLE_WAIT: Duration = Duration::from_secs(30);
@@ -74,8 +77,94 @@ fn heard(workspace: &Workspace, message: &Unread) -> Heard {
     }
 }
 
-/// Reads the oldest unread message and either starts its work or answers it.
-fn read_next(workspace: &Workspace, interpreter: &dyn Interpreter) -> Result<bool, RefusalCode> {
+/// What one sentence about an existing list comes to.
+enum Sentence {
+    Say(Said),
+    Correct { work: String, token: String },
+}
+
+fn sentence(
+    workspace: &Workspace,
+    session: &Session,
+    message: &Unread,
+) -> Result<Sentence, RefusalCode> {
+    let documents = Inputs(&workspace.files);
+    let lists = workspace.store.lists(session, &message.channel)?;
+    let read: Vec<_> = lists
+        .iter()
+        .map(|list| {
+            documents.read(&list.source_id).and_then(|bytes| {
+                // Only names and amounts are read, so no version is needed.
+                read_price_list(&bytes, &list.source_id, "", DeclaredFormat::default()).ok()
+            })
+        })
+        .collect();
+    let listed: Vec<Listed> = lists
+        .iter()
+        .zip(&read)
+        .map(|(list, rows)| Listed {
+            work: list.work.clone(),
+            messages: list.messages.clone(),
+            result: list.result.as_ref().map(|(id, _, _)| id.clone()),
+            asking: list.asking,
+            stopped: list.stopped,
+            items: rows
+                .iter()
+                .flat_map(|rows| &rows.rows)
+                .map(|row| row.name.clone())
+                .collect(),
+        })
+        .collect();
+    let pointers = Pointers {
+        follows: message.follows.as_deref(),
+        reply_to: message.reply_to.as_deref(),
+        result: message.result.as_deref(),
+    };
+    Ok(match choose_target(&message.text, pointers, &listed) {
+        Target::NoList => Sentence::Say(Said::NeedsFile),
+        Target::Stopped => Sentence::Say(Said::ListStopped),
+        Target::Unclear => Sentence::Say(Said::WhichFile {
+            choices: lists
+                .iter()
+                .filter(|list| !list.stopped)
+                .filter_map(|list| {
+                    let (result_id, version, title) = list.result.clone()?;
+                    Some(ListChoice {
+                        result_id,
+                        version,
+                        title,
+                        name: list.name.clone(),
+                    })
+                })
+                .take(MAX_CHOICES)
+                .collect(),
+        }),
+        Target::List(work) => {
+            let target = lists.iter().zip(&read).find(|(list, _)| list.work == work);
+            let (list, rows) = target.ok_or(RefusalCode::Unavailable)?;
+            // A file that cannot be read is left to the run, which says so.
+            if rows
+                .as_ref()
+                .is_some_and(|rows| !changes_list(&message.text, rows))
+            {
+                Sentence::Say(Said::CannotDoYet)
+            } else {
+                Sentence::Correct {
+                    work: list.work.clone(),
+                    token: list.token.clone(),
+                }
+            }
+        }
+    })
+}
+
+/// Starts a follow-up that is due, then reads the oldest unread message and
+/// either starts its work, corrects a list or answers it. Returns whether
+/// anything happened.
+pub fn read_next(
+    workspace: &Workspace,
+    interpreter: &dyn Interpreter,
+) -> Result<bool, RefusalCode> {
     let session = workspace.local_session()?;
     let id = |prefix| {
         workspace
@@ -83,15 +172,29 @@ fn read_next(workspace: &Workspace, interpreter: &dyn Interpreter) -> Result<boo
             .id(prefix)
             .map_err(|_| RefusalCode::StorageUnavailable)
     };
+    let started = workspace
+        .store
+        .start_follow_up(&session, || Ok((id("chg_")?, id("wrk_")?)))?;
+    let say = |message: &str, said: Said| {
+        workspace.store.say(
+            message,
+            &said.body(interpreter.scripted()),
+            &id("chg_")?,
+            workspace.clock.now(),
+        )
+    };
     for message in workspace.store.unread(&session)? {
         let heard = heard(workspace, &message);
         let done = match interpreter.interpret(&heard) {
-            Reading::Say(said) => workspace.store.say(
-                &message.message,
-                &said.body(interpreter.scripted()),
-                &id("chg_")?,
-                workspace.clock.now(),
-            ),
+            Reading::Say(said) => say(&message.message, said),
+            Reading::Change => match sentence(workspace, &session, &message)? {
+                Sentence::Say(said) => say(&message.message, said),
+                // The list may have moved meanwhile. The next round reads again.
+                Sentence::Correct { work, token } => workspace
+                    .store
+                    .correct(&session, &message, (&work, &token), &id("chg_")?)
+                    .map(|_| ()),
+            },
             Reading::MakeList {
                 source_id,
                 language,
@@ -121,7 +224,7 @@ fn read_next(workspace: &Workspace, interpreter: &dyn Interpreter) -> Result<boo
             Err(code) => return Err(code),
         }
     }
-    Ok(false)
+    Ok(started)
 }
 
 /// One round: reads one message, or else takes one step of work. Returns
@@ -146,11 +249,19 @@ pub fn step(
     Ok(ran)
 }
 
-/// Works until the workspace closes.
-pub fn run(workspace: &Workspace, interpreter: &dyn Interpreter, worker: &dyn Worker) {
+/// Works until the workspace closes. A second thread reads while a list is
+/// being made, so a correction reaches the running attempt in time.
+pub fn run(workspace: &Workspace, interpreter: &(dyn Interpreter + Sync), worker: &dyn Worker) {
+    std::thread::scope(|scope| {
+        scope.spawn(|| repeat(workspace, || read_next(workspace, interpreter)));
+        repeat(workspace, || step(workspace, interpreter, worker));
+    });
+}
+
+fn repeat(workspace: &Workspace, mut round: impl FnMut() -> Result<bool, RefusalCode>) {
     while !workspace.closed.load(Ordering::SeqCst) {
         let seen = workspace.signals();
-        match step(workspace, interpreter, worker) {
+        match round() {
             Ok(true) => {}
             Ok(false) => workspace.wait(Some(seen), IDLE_WAIT),
             Err(_) => workspace.wait(None, ERROR_WAIT),

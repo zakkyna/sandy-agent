@@ -105,6 +105,8 @@ enum SandyReplyCode {
   cannotDoYet,
   oneFileOnly,
   fileUnclear,
+  whichFile,
+  listStopped,
 
   /// A newer answer: Sandy did answer, but this app cannot word it.
   other,
@@ -119,6 +121,7 @@ class SandyReply {
     this.name,
     this.reason,
     this.can = const [],
+    this.choices = const [],
   });
   final String messageId;
   final SandyReplyCode code;
@@ -127,6 +130,15 @@ class SandyReply {
   final bool scripted;
   final String? name, reason;
   final List<String> can;
+
+  /// The files the person may have meant, the newest first.
+  final List<FileChoice> choices;
+}
+
+/// A finished file to pick from.
+class FileChoice {
+  const FileChoice(this.resultId, this.version, this.title, this.name);
+  final String resultId, version, title, name;
 }
 
 /// What a person may do with a file now. The host decides.
@@ -341,6 +353,8 @@ const _replyCodes = {
   'cannot_do_yet': SandyReplyCode.cannotDoYet,
   'one_file_only': SandyReplyCode.oneFileOnly,
   'file_unclear': SandyReplyCode.fileUnclear,
+  'which_file': SandyReplyCode.whichFile,
+  'list_stopped': SandyReplyCode.listStopped,
 };
 
 /// The host leaves the list out when it is empty. Null when one is unreadable.
@@ -355,7 +369,8 @@ List<SandyReply>? _replies(Object? json) {
       'scripted': final bool scripted,
     }) {
       final name = item['name'], reason = item['reason'];
-      final can = item['can'];
+      final can = item['can'], choices = _fileChoices(item['choices']);
+      if (choices == null) return null;
       replies.add(
         SandyReply(
           messageId,
@@ -364,6 +379,7 @@ List<SandyReply>? _replies(Object? json) {
           name: name is String ? name : null,
           reason: reason is String ? reason : null,
           can: can is List ? can.whereType<String>().toList() : const [],
+          choices: choices,
         ),
       );
     } else {
@@ -371,6 +387,26 @@ List<SandyReply>? _replies(Object? json) {
     }
   }
   return replies;
+}
+
+/// Null when one is unreadable.
+List<FileChoice>? _fileChoices(Object? json) {
+  if (json == null) return const [];
+  if (json is! List) return null;
+  final choices = <FileChoice>[];
+  for (final item in json) {
+    if (item case {
+      'resultId': final String resultId,
+      'version': final String version,
+      'title': final String title,
+      'name': final String name,
+    }) {
+      choices.add(FileChoice(resultId, version, title, name));
+    } else {
+      return null;
+    }
+  }
+  return choices;
 }
 
 const _cardStates = {

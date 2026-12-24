@@ -120,7 +120,7 @@ void main() {
   test('replies decode, unknown code included', () {
     final cases = (fixture('reply-overview.json')! as List<Object?>)
         .cast<Map<String, Object?>>();
-    final reply = cases.single['reply'];
+    final reply = cases[0]['reply'];
     final overview = decodeReply(reply) as OverviewReply;
     expect(
       [for (final r in overview.replies) (r.messageId, r.code, r.scripted)],
@@ -154,6 +154,38 @@ void main() {
         isA<UpdateNeededReply>(),
         reason: field,
       );
+    }
+  });
+
+  test('which file and stopped decode', () {
+    final cases = (fixture('reply-overview.json')! as List<Object?>)
+        .cast<Map<String, Object?>>();
+    final reply = cases[1]['reply'];
+    final replies = (decodeReply(reply) as OverviewReply).replies;
+    expect(
+      [for (final r in replies) r.code],
+      [SandyReplyCode.whichFile, SandyReplyCode.listStopped],
+    );
+    expect(
+      [
+        for (final c in replies.first.choices)
+          (c.resultId, c.version, c.title, c.name),
+      ],
+      [
+        ('res_1', '1', 'Cakes', 'cakes.csv'),
+        ('res_2', '1', 'Bakery', 'bakery.csv'),
+      ],
+    );
+    expect(replies.last.choices, isEmpty);
+    for (final (field, value) in [
+      ('resultId', null),
+      ('version', 1),
+      ('title', null),
+      ('name', 3),
+    ]) {
+      final copy = jsonDecode(jsonEncode(reply)) as Map<String, dynamic>;
+      copy['view']['replies'][0]['choices'][0][field] = value;
+      expect(decodeReply(copy), isA<UpdateNeededReply>(), reason: field);
     }
   });
 

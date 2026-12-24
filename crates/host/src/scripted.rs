@@ -6,15 +6,17 @@ use sandy_core::ports::{
     Assignment, Cancellation, Heard, Interpreter, Reading, Said, Worker, WorkerProposal,
     WorkerReply,
 };
-use sandy_core::work::menu::{Proposal, asked, reads_as_request};
+use sandy_core::work::menu::{Asked, Proposal, asked, reads_as_request};
 use sha2::{Digest, Sha256};
 
 pub struct Scripted;
 
 impl Interpreter for Scripted {
     fn interpret(&self, heard: &Heard) -> Reading {
-        let asked = asked(&heard.text).is_some();
+        let wanted = asked(&heard.text);
+        let asked = wanted.is_some();
         let said = match heard.files.as_slice() {
+            [] if wanted == Some(Asked::Change) => return Reading::Change,
             [] if asked => Said::NeedsFile,
             [file] => match &file.list {
                 Ok(list) if reads_as_request(&heard.text, list) => {

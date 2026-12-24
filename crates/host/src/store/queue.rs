@@ -91,6 +91,43 @@ fn claim(
     Ok(())
 }
 impl Store {
+    /// Starts the first follow-up of one finished work that has none waiting to
+    /// be read. Looking and claiming are one step, so two readers cannot start
+    /// two. Returns whether it started one.
+    pub(crate) fn start_follow_up(
+        &self,
+        session: &Session,
+        ids: impl FnOnce() -> Result<(String, String), RefusalCode>,
+    ) -> Result<bool, RefusalCode> {
+        let mut db = self
+            .db
+            .lock()
+            .map_err(|_| RefusalCode::StorageUnavailable)?;
+        let tx = db
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(|_| RefusalCode::StorageUnavailable)?;
+        let next: Option<(String, String)> = {
+            let mut stmt = tx.prepare("SELECT q.id,w.channel_id FROM queued_messages q JOIN work w ON w.id=q.work_id WHERE q.state='waiting' AND w.state='finished' AND q.target_revision=w.revision AND NOT EXISTS(SELECT 1 FROM queued_messages e WHERE e.work_id=q.work_id AND e.state IN ('waiting','held') AND (e.position,e.rowid)<(q.position,q.rowid)) AND NOT EXISTS(SELECT 1 FROM queued_messages c JOIN work own ON own.id=c.claimed_work_id JOIN messages m ON m.id=c.message_id WHERE c.work_id=q.work_id AND c.state='claimed' AND m.interpreted=0 AND own.state!='stopped') ORDER BY q.rowid").map_err(|_| RefusalCode::StorageUnavailable)?;
+            stmt.query_map([], |r| Ok((r.get(0)?, r.get::<_, String>(1)?)))
+                .map_err(|_| RefusalCode::StorageUnavailable)?
+                .collect::<rusqlite::Result<Vec<_>>>()
+                .map_err(|_| RefusalCode::StorageUnavailable)?
+                .into_iter()
+                .find(|(_, channel)| session.grants.contains(channel))
+        };
+        let Some((entry, channel)) = next else {
+            return Ok(false);
+        };
+        let (change, work) = ids()?;
+        claim(&tx, self, &entry, &work, &change)?;
+        write(
+            &tx,
+            "INSERT INTO changes(change_id,channel_id) VALUES(?1,?2)",
+            params![change, channel],
+        )?;
+        tx.commit().map_err(|_| RefusalCode::StorageUnavailable)?;
+        Ok(true)
+    }
     pub fn claim_next_queued(
         &self,
         target: &str,

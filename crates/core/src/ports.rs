@@ -126,7 +126,12 @@ pub struct Heard {
 }
 #[derive(Debug, PartialEq, Eq)]
 pub enum Reading {
-    MakeList { source_id: String, language: String },
+    MakeList {
+        source_id: String,
+        language: String,
+    },
+    /// A change to a list that already exists.
+    Change,
     Say(Said),
 }
 /// Why Sandy answers instead of starting work. The app writes the sentence, so
@@ -140,6 +145,18 @@ pub enum Said {
         name: String,
         reason: serde_json::Value,
     },
+    ListStopped,
+    WhichFile {
+        choices: Vec<ListChoice>,
+    },
+}
+/// A finished list the person may have meant.
+#[derive(Debug, PartialEq, Eq)]
+pub struct ListChoice {
+    pub result_id: String,
+    pub version: String,
+    pub title: String,
+    pub name: String,
 }
 impl Said {
     /// The answer as the app receives it, without the message it answers.
@@ -153,6 +170,14 @@ impl Said {
             Self::OneFileOnly => json!({"code":"one_file_only"}),
             Self::FileUnclear { name, reason } => {
                 json!({"code":"file_unclear","name":name,"reason":reason["code"]})
+            }
+            Self::ListStopped => json!({"code":"list_stopped"}),
+            Self::WhichFile { choices } => {
+                let choices: Vec<_> = choices
+                    .iter()
+                    .map(|c| json!({"resultId":c.result_id,"version":c.version,"title":c.title,"name":c.name}))
+                    .collect();
+                json!({"code":"which_file","choices":choices})
             }
         };
         body["scripted"] = scripted.into();
