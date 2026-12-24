@@ -63,7 +63,7 @@ AI collaboration is optional. It turns on by default once you’ve connected and
 
 Choose your interface language on each device. You can use Indonesian on your phone, English on your desktop, and ask Sandy to write a proposal in a different language. Switching the interface leaves the proposal and its approval unchanged.
 
-English and Indonesian are planned for the first test build. Spanish and Simplified Chinese are proposed next. The [language guide](docs/localization.md) covers further languages and review requirements.
+English and Indonesian come first and are complete before any other language. Spanish and Simplified Chinese are proposed after that. The [language guide](docs/localization.md) covers further languages and review requirements.
 
 ## Explore the design
 

@@ -22,7 +22,7 @@
 | `GetActionStatus` | Return the authorized action, attempt references, known observations, status and safe next step. A local acceptance alone cannot establish provider acceptance. |
 
 - [ ] U45, U38. A person presses Send on a message Sandy wrote and presses again on a second device. Run `two answers consume one preview once`. It is sent once. A loose “yes”, a removed phone or an expired yes sends nothing.
-- [ ] U45, U16. The person sees the exact message, recipients and attachment before pressing Send. A changed text, recipient, file or translation needs a new yes.
+- [ ] U45, U16. The person sees the exact message, recipients and attachment before pressing Send. They also see the sending account and the cost. A changed text, recipient, file, translation, account or cost needs a new yes.
 - [ ] U38, U45. The person can edit or say no. Check access, time and content again before sending. Offline they keep a draft and cannot queue a yes. A no leaves other work running.
 - [ ] U38. A person says yes to install a video tool and gets the video. Nothing is posted, sent or charged. Count with simulated endpoints.
 - [ ] U26, U11. On a home server nobody answers before the yes expires, or the phone was removed. Nothing is sent and a new yes is needed.
@@ -37,7 +37,7 @@
 
 **Owner** Core safety maintainer with a storage reviewer independent of the delivery adapter. **Requires** T16 host approval for T17a–c. Integrate device cases after T10b. T17d is separate. The reviewer owns the request counter and failure injection. An adapter's own logs cannot certify its call count.
 
-**Files** `crates/host/src/dispatch.rs`, `crates/core/src/work/effect_status.rs`, `crates/core/src/use_cases/reconcile.rs`, `crates/host/src/files/recovery_journal.rs`, `crates/host/src/store/actions.rs`, `crates/host/tests/common/{fake_mail,counted_endpoint}.rs`, `crates/host/tests/delivery_recovery.rs`, `crates/host/tests/host_transfer.rs`, `tests/fixtures/server/ownership.json` and `reports/m4-recovery.md`. Add an ordered migration for attempts, original revision links and typed observations.
+**Files** `crates/host/src/dispatch.rs`, `crates/core/src/work/effect_status.rs`, `crates/core/src/use_cases/reconcile.rs`, `crates/host/src/files/recovery_journal.rs`, `crates/host/src/store/actions.rs`, `crates/host/tests/common/{fake_mail,counted_endpoint}.rs`, `crates/host/tests/delivery_recovery.rs` and `reports/m4-recovery.md`. Add an ordered migration for attempts, original revision links and typed observations.
 
 **Interfaces.** `ClaimDispatch(actionId, expectedRevision)` records a unique attempt and its scope. `Delivery.submit` takes only the frozen attempt. `Delivery.lookup` is read-only. Both return observations bound to the account, family, attempt, exact revision, destination scope and provider evidence. `Reconcile` accepts observations and returns the status, any hold, evidence and next check. A worker message, timeout or incomplete search provides no confirmation.
 
@@ -78,11 +78,11 @@ Revised 25 December 2026: overlapping recipient versions are no longer needed, s
 
 **Verify** with `cargo test --locked -p sandy-host --test delivery_recovery --test restore --test provider`, `flutter test test/composer_test.dart` and `./scripts/check`. Reproduce U04, U07, U11, U18, U23, U34, U38 and U45. Report submissions, service acceptances, lookup count, UI state, authority generation and expected versus observed hold for every row, including the successful control.
 
-### T17d Exercise ownership change with controlled hosts
+### T17d Restart or restore a home server safely
 
 Revised 25 December 2026: moving a workspace between hosts is no longer needed, see [real cases](../../real-cases.md). The server restart check stays.
 
-**Requires** the T09 recovery checks, T10c and T17a–c for the optional server path. Use a controlled authority record separate from both host snapshots. This test cannot by itself qualify a real transfer mechanism.
+**Requires** the T09 recovery checks, T10c and T17a–c for the optional server path. Keep the record of removed access outside the server's own snapshot.
 
 - [ ] U29, U11. A home server reboots while a message is uncertain, or an older backup returns. Removed phones, old limits, uploads and queued items do not resume without checking.
 

@@ -15,13 +15,13 @@ A case without an origin is removed, also when an older plan asks for it. A test
 
 | Finding | Source |
 |---|---|
-| Writing is the largest practical use. About two thirds of it changes text the person already has: improve, shorten, translate, summarize. | [How people use ChatGPT, OpenAI and NBER, 2025](https://cdn.openai.com/pdf/a253471f-8260-40c6-a2cc-aa93fe9f142e/economic-research-chatgpt-usage-paper.pdf) |
-| Practical advice and looking things up are as common. Teaching is 10 percent of messages, how-to advice 8.5 percent. Calculation is 3 percent and data analysis 0.4 percent. | Same study |
-| People who give work to a browser agent mostly compare products (12 percent), do course exercises (9 percent), work on documents and forms (7 percent) and summarize research (7 percent). | [Adoption and usage of AI agents, 2025](https://arxiv.org/html/2512.07828v2) |
+| Practical advice (about 29 percent), writing (about 24 percent) and looking things up (about 24 percent) are the three largest uses. At work, writing is the largest, about 40 percent. About two thirds of writing changes text the person already has: improve, shorten, translate, summarize. | [How people use ChatGPT, OpenAI and NBER, 2025](https://cdn.openai.com/pdf/a253471f-8260-40c6-a2cc-aa93fe9f142e/economic-research-chatgpt-usage-paper.pdf) |
+| Within practical advice, teaching is 10 percent of all messages and how-to advice 8.5 percent. Calculation is 3 percent and data analysis 0.4 percent. | Same study |
+| The most common work given to a browser agent: compare products (12 percent), course exercises (9 percent), documents and forms (7 percent) and summaries of research (7 percent). The rest is spread over many small tasks. | [Adoption and usage of AI agents, 2025](https://arxiv.org/html/2512.07828v2) |
 | After the first answer people go deeper, extend, revise or check it. They stop a run in about 4 percent of sessions. | [Agent sessions, vendor study, 2026](https://arxiv.org/html/2606.07489) |
 | What annoys them: claims of work that was not done, runs without progress, being asked again about something already approved, scheduled work that fails silently, cost surprises. | [Failure reports](https://arxiv.org/pdf/2610.34748), [supervision study](https://arxiv.org/html/2609.22067), app store reviews |
 | In Indonesia, help with lessons is the largest ChatGPT topic, writing and editing comes second, and about one in five active users has a file analyzed. | [Press report on OpenAI data, December 2026](https://www.cnnindonesia.com/teknologi/20261211082650-192-1437510/pengguna-chatgpt-ri-naik-50-persen-di-2026-pakai-buat-apa-saja) |
-| Shop owners in Indonesia who use AI mostly make selling texts and pictures with it. Answering customers comes after that. | [Jakpat survey of owners, 2026](https://databoks.katadata.co.id/en/technology-telecommunications/statistics/69c4863d4187d/various-uses-of-ai-by-indonesian-entrepreneurs-in-early-2026) |
+| Shop owners in Indonesia who use AI mostly make selling texts and pictures with it. Answering customers comes after that. | [Press report on a Jakpat survey of 442 owners, February 2026](https://databoks.katadata.co.id/en/technology-telecommunications/statistics/69c4863d4187d/various-uses-of-ai-by-indonesian-entrepreneurs-in-early-2026) |
 | 82 percent of Indonesian Gemini requests come from a phone and 84 percent are in a local language. | [Google, 2026, own data](https://business.google.com/en-all/think/ai-excellence/gemini-ai-adoption-southeast-asia/) |
 | A first request in Indonesian had 18 words in the middle of the range. More than half of the conversations went on after the first answer. | Own count over 1,109 first requests in [WildChat](https://huggingface.co/datasets/allenai/WildChat-1M), 2023 and 2024, mostly students and technical people |
 
@@ -119,7 +119,7 @@ The story with four channels, twelve activities and one launch date is retired e
 | T09 | New computer, broken or full disk, old backup. | Reconciling memberships of projects. |
 | T10 | The owner's own phone sees everything until it is removed. | Partial rights for each channel. |
 | T12 | Two offers, the free model first, a subscription, a limit. | Twelve parallel branches. |
-| T13, T14 | A second opinion and its off switch. | Scoring studies. |
+| T13, T14 | A second opinion and its off switch. T14 keeps one check: Sandy claims no quality gain that was not measured. | Scoring studies. |
 | T15a, T15b | Video from photos with a missing tool. A reminder and a morning overview. | Shuffled catalogs as a goal. They may stay inside one test. |
 | T16, T17 | One confirmed message, simulated, and a lost answer. | Overlapping recipient versions, moving ownership between hosts. |
 | T18, T19 | English, Indonesian, large text, both phones. | Languages that are not shipped. |

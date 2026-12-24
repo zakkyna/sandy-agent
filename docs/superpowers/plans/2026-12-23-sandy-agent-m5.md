@@ -19,11 +19,11 @@ T20a fixtures can start at T03. The complete pilot rehearsal needs T13’s deter
 
 ## T18 Verify additional languages and accessibility
 
-Revised 25 December 2026: languages that are not shipped are no longer needed, see [real cases](../../real-cases.md). Add a language only when it ships.
+Revised 25 December 2026: M1 to M5 ship English and Indonesian, see [real cases](../../real-cases.md). Further languages stay in the [localization guide](../../localization.md#planned-coverage) and get the same checks when they ship.
 
 **Owner** Localization and platform maintainers. **Requires** T02 for catalogs. The expanded matrix uses T10b and stable user-facing states from T13, T15a and T17, plus any claimed routines. Fluent human review is evidence for a language claim. No translation waits on a future feature.
 
-**Files** `app/lib/l10n/app_{es,zh_Hans}.arb`, `app/lib/{locale,format}.dart`, `tests/fixtures/locales`, `app/test/locales_test.dart` and `reports/language-readiness.md`. Update the English and Indonesian catalogs with any missing strings. Use `zh-Hans` in the product. Keep translations separate from English documentation.
+**Files** `app/lib/l10n/app_{en,id}.arb`, `app/lib/{locale,format}.dart`, `tests/fixtures/locales`, `app/test/locales_test.dart` and `reports/language-readiness.md`. Update the English and Indonesian catalogs with any missing strings. Keep translations separate from English documentation.
 
 **Interfaces.** Reuse `resolveLocale` and `ComposerDraft`. A locale registry entry binds a language tag, fallback policy, direction, supported catalog version and review status. The client receives stable action codes and typed amounts, dates and choices. The reviewed document, target and approval refer to the original bytes and IDs.
 
@@ -117,7 +117,7 @@ Revised 25 December 2026: languages that are not shipped are no longer needed, s
 ### T21b Expanded decision
 
 - [ ] U18, U28, U45. Repeat T21a on the expanded build with T15b and T16–T19 for what is claimed. Mark each item passed, failed or not verified. A simulation proves simulated behavior only.
-- [ ] U36. Regular ChatGPT, Claude or WhatsApp users write, add a file and send on desktop, iPhone and Android with the [reference comparison](../../chat-composer.md#reference-coverage). Record failures and unmeasured platforms in `reports/composer-readiness.md`.
+- [ ] U36. Regular ChatGPT, Claude or WhatsApp users write, add a file and send on desktop, iPhone and Android with the [reference comparison](../../chat-composer.md#reference-coverage). It passes when it meets “Same feel as the apps people know” in the [targets](../../chat-composer.md#how-to-prove-it-feels-right). Without such a person the owner's own use counts and is named as that. Record failures and unmeasured platforms in `reports/composer-readiness.md`.
 - [ ] U36, U34. A person types and sends while a reply streams. Repeat the [T02 measurements](2026-12-23-sandy-agent-m1.md#exercise-the-editor-in-general) against the [targets](../../chat-composer.md#how-to-prove-it-feels-right). A fast number never excuses lost input.
 - [ ] U26, U29. Decide on the Linux service and Docker separately. Name package, host, storage, connection and AI route. Check the full day run, lost phone and restore. Turn off only unsupported setups.
 - [ ] U01, U10. Review the T11b findings. Fix a return step people miss before claiming it.

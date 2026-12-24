@@ -25,12 +25,12 @@ The [M0 text checks](../research_notes/m0/offline-checks.md#scorecard) exposed i
 
 ## Planned coverage
 
-The owner requires selectable English, Indonesian and other popular languages. The following sequence is a proposal based on testing different scripts, layouts and formats. It is not a popularity ranking or a promise of simultaneous releases.
+The owner requires selectable English, Indonesian and other popular languages. M1 to M5 ship English and Indonesian. The other languages stay a requirement and follow later. The following sequence is a proposal based on testing different scripts, layouts and formats. It is not a popularity ranking or a promise of simultaneous releases.
 
 | Milestone | Proposed selectable languages | Acceptance |
 |---|---|---|
 | First testable build | English (`en`), Indonesian (`id`) | All first-use, recovery and safety text reviewed in both. Every new feature includes both catalogs. |
-| First multilingual release | Also Spanish (`es`) and Simplified Chinese (`zh-Hans`) | The same six flows on desktop, iOS and Android. Include text composition and search without space-separated words. |
+| Later, after M5: first further languages | Also Spanish (`es`) and Simplified Chinese (`zh-Hans`) | The same six flows on desktop, iOS and Android. Include text composition and search without space-separated words. |
 | Additional reviewed packs | Brazilian Portuguese (`pt-BR`), French (`fr`), German (`de`), Japanese (`ja`), Hindi (`hi`) and Arabic (`ar`) | Release independently as reviewers and demand permit. Exercise right-to-left layout from the first build using a test locale. |
 
 A language is selectable only when the matching build has a complete, reviewed interface. Keep each already supported language working across updates. Display both **Use device language** and an explicit choice so a traveler can override detection. When opening a backup on another platform, keep the content languages and resolve the new device's UI independently.

@@ -93,11 +93,16 @@
 
 ## T14 Measure when a second opinion helps
 
-Revised 25 December 2026: the scoring study is no longer needed, see [real cases](../../real-cases.md). No quality gain is claimed. T13 covers the second opinion and its off switch. Nothing is open here.
+Revised 25 December 2026: the scoring study is no longer needed, see [real cases](../../real-cases.md). What people do complain about is an agent that claims more than it did. T14 keeps the check for that.
 
-**Owner** Evaluation maintainer with a grader independent of the adapters. **Requires** T13. A real comparison also requires two eligible, tested and authorized services.
+**Owner** Evaluation maintainer who did not build T13. **Requires** T13.
 
-**Files** `tests/fixtures/review`, `crates/host/tests/review_quality.rs` and `reports/review-quality.md`. Keep the answer key out of the reviewer packet and production build.
+**Files** `app/lib/l10n/app_{en,id}.arb` when a text claims too much, and `reports/review-quality.md`.
+
+- [ ] U13. A person turns on the second opinion and reads what Sandy says about it, in both languages. No text promises a better answer. It says what was checked and by whom.
+- [ ] U13. `reports/review-quality.md` holds a dated line: whether a second opinion improves answers is not measured, and what a measurement would need. It stays "not verified" until two eligible, authorized services were compared.
+
+**Verify** by reading every text of the second opinion in the running app in both languages, with pictures, and `./scripts/check`.
 
 ## T15 Find the right tools and schedule a draft
 
