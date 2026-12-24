@@ -1657,13 +1657,6 @@ fn holds_followers_when_the_target_stops() {
         "held",
         "a stopped follower must remain held for review"
     );
-    let held = overview()["view"]["queue"][0].clone();
-    let now = json!({"protocol":{"major":1,"minor":0},"operation":"EditQueued","commandId":"held-now","authorityGeneration":"1","queueEntryId":held["queueEntryId"],"expectedRevision":held["revision"],"change":{"kind":"send_now"}});
-    assert_eq!(
-        send(&now)["code"],
-        "conflict",
-        "held work requires review before it can start"
-    );
     assert_eq!(
         workspace
             .claim_next_queued(target["workId"].as_str().unwrap())
@@ -1698,6 +1691,19 @@ fn holds_followers_when_the_target_stops() {
         None,
         "later requests cannot overtake held followers"
     );
+    // Nothing starts by itself, but the person who reviews it can send it.
+    let held = overview()["view"]["queue"][0].clone();
+    let mut now = json!({"protocol":{"major":1,"minor":0},"operation":"EditQueued","commandId":"held-stale","authorityGeneration":"1","queueEntryId":held["queueEntryId"],"expectedRevision":"older","change":{"kind":"send_now"}});
+    assert_eq!(send(&now)["code"], "conflict");
+    now["commandId"] = json!("held-now");
+    now["expectedRevision"] = held["revision"].clone();
+    let sent = send(&now);
+    assert_eq!(
+        sent["status"], "ok",
+        "a reviewed follower must not be a dead end"
+    );
+    assert_eq!(send(&now), sent, "a retry starts nothing new");
+    assert_eq!(overview()["view"]["queue"][0]["state"], "claimed");
     db.execute(
         "UPDATE work SET revision='new-direction' WHERE id=?1",
         [target["workId"].as_str().unwrap()],

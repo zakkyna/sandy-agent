@@ -200,10 +200,7 @@ impl Store {
                 work: json!({"workId":claimed}),
             });
         }
-        if revision != request.expected_revision
-            || state == "removed"
-            || (state == "held" && matches!(request.change, QueueChange::SendNow))
-        {
+        if revision != request.expected_revision || state == "removed" {
             return Err(RefusalCode::Conflict);
         }
         let (change, work) = ids.map_err(|_| RefusalCode::StorageUnavailable)?;
