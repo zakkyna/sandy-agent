@@ -76,7 +76,10 @@ pub struct Direction {
     text: String,
     source: SourceVersion,
     changes: Vec<Change>,
-    relative: bool,
+    /// The whole relative change this direction makes or narrows. A later scope
+    /// correction reads it, because `changes` may hold only a rollback. Empty
+    /// when the direction is not relative.
+    relative: Vec<Change>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -206,6 +209,42 @@ fn base<'a>(
     }
 }
 
+/// Separates a trailing base selector such as "original" from a clause. A
+/// compared product may itself end in that word, so its whole name counts first.
+fn split_selector<'a>(
+    clause: &'a str,
+    list: &PriceList,
+    text: &str,
+) -> Result<(&'a str, Option<bool>), Question> {
+    let compared = |clause: &str| {
+        let name = [" the same price as ", " dengan "]
+            .iter()
+            .find_map(|d| clause.split_once(d))
+            .map(|(_, name)| folded(&decode_name(name)))?;
+        list.rows.iter().find(|r| folded(&r.name) == name)
+    };
+    for (suffix, value) in [
+        (" last approved", true),
+        (" original", false),
+        (" awal", false),
+        (" current", true),
+        (" sekarang", true),
+    ] {
+        let Some(rest) = clause.strip_suffix(suffix) else {
+            continue;
+        };
+        return match (compared(clause), compared(rest)) {
+            (Some(whole), Some(_)) => Err(Question::UnclearBase {
+                named: whole.name.clone(),
+                text: text.into(),
+            }),
+            (Some(_), None) => Ok((clause, None)),
+            (None, _) => Ok((rest, Some(value))),
+        };
+    }
+    Ok((clause, None))
+}
+
 pub fn ground_instruction(instruction: &str, context: &MenuContext) -> Result<Direction, Question> {
     let text = instruction.to_string();
     let mut s = folded(instruction);
@@ -236,7 +275,7 @@ pub fn ground_instruction(instruction: &str, context: &MenuContext) -> Result<Di
             text,
             source: list.source.clone(),
             changes: Vec::new(),
-            relative: false,
+            relative: Vec::new(),
         });
     }
     if s.contains("don't ")
@@ -255,71 +294,48 @@ pub fn ground_instruction(instruction: &str, context: &MenuContext) -> Result<Di
         let previous = context
             .confirmed
             .last()
-            .filter(|d| d.relative)
+            .filter(|d| !d.relative.is_empty())
             .ok_or_else(|| Question::UnclearOperation { text: text.clone() })?;
-        let change = previous
-            .changes
+        if !previous
+            .relative
             .iter()
-            .find(|c| c.row.position == row.row.position)
-            .ok_or_else(|| Question::UnclearTarget { text: text.clone() })?;
-        let changes = if previous.source == list.source {
-            vec![change.clone()]
-        } else {
-            let mut changes = Vec::new();
-            for old in &previous.changes {
-                let current = list
-                    .rows
-                    .get(old.row.position as usize)
-                    .filter(|r| r.amount == old.amount)
-                    .ok_or_else(|| Question::UnclearBase {
-                        named: row.name.clone(),
-                        text: text.clone(),
-                    })?;
-                let original = context
-                    .original
-                    .rows
-                    .get(old.row.position as usize)
-                    .filter(|r| r.name == current.name)
-                    .ok_or_else(|| Question::UnclearBase {
-                        named: row.name.clone(),
-                        text: text.clone(),
-                    })?;
-                let _ = original;
-                if old.row.position != row.row.position {
-                    changes.push(Change {
-                        row: current.row.clone(),
-                        before: current.amount,
-                        amount: old.before,
-                    });
-                }
+            .any(|c| c.row.position == row.row.position)
+        {
+            return Err(Question::UnclearTarget { text });
+        }
+        // Keep the change on the named row and return every other row it touched
+        // to the amount it had before.
+        let mut changes = Vec::new();
+        for old in &previous.relative {
+            let position = old.row.position as usize;
+            let original = context.original.rows.get(position);
+            let current = list
+                .rows
+                .get(position)
+                .filter(|r| r.amount == old.amount || r.amount == old.before)
+                .filter(|r| original.is_some_and(|o| o.name == r.name))
+                .ok_or_else(|| Question::UnclearBase {
+                    named: row.name.clone(),
+                    text: text.clone(),
+                })?;
+            let amount = if old.row.position == row.row.position {
+                old.amount
+            } else {
+                old.before
+            };
+            if current.amount != amount {
+                changes.push(Change {
+                    row: current.row.clone(),
+                    before: current.amount,
+                    amount,
+                });
             }
-            changes
-        };
+        }
         return Ok(Direction {
             text,
             source: list.source.clone(),
             changes,
-            relative: true,
-        });
-    }
-    let mut selector = None;
-    for (suffix, value) in [
-        (" last approved", true),
-        (" original", false),
-        (" awal", false),
-        (" current", true),
-        (" sekarang", true),
-    ] {
-        if let Some(rest) = s.strip_suffix(suffix) {
-            selector = Some(value);
-            s = rest.to_string();
-            break;
-        }
-    }
-    if selector.is_some() && (s.contains(" and ") || s.contains(" dan ")) {
-        return Err(Question::UnclearBase {
-            named: String::new(),
-            text,
+            relative: previous.relative.clone(),
         });
     }
     if s.chars().any(|c| ('\u{e000}'..='\u{e008}').contains(&c))
@@ -346,7 +362,15 @@ pub fn ground_instruction(instruction: &str, context: &MenuContext) -> Result<Di
     let mut changes = Vec::new();
     let mut relative = true;
     let mut unclear_amount = false;
-    for part in s.split(" and ").flat_map(|p| p.split(" dan ")) {
+    let clauses: Vec<_> = s.split(" and ").flat_map(|p| p.split(" dan ")).collect();
+    for clause in &clauses {
+        let (part, selector) = split_selector(clause, list, &text)?;
+        if selector.is_some() && clauses.len() > 1 {
+            return Err(Question::UnclearBase {
+                named: String::new(),
+                text,
+            });
+        }
         let (op, rest) = if let Some(v) = part.strip_prefix("change ") {
             ("set", v)
         } else if let Some(v) = part.strip_prefix("set ") {
@@ -451,8 +475,12 @@ pub fn ground_instruction(instruction: &str, context: &MenuContext) -> Result<Di
     Ok(Direction {
         text,
         source: list.source.clone(),
+        relative: if relative {
+            changes.clone()
+        } else {
+            Vec::new()
+        },
         changes,
-        relative,
     })
 }
 

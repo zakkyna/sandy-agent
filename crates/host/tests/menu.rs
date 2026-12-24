@@ -249,6 +249,110 @@ fn binds_a_relative_change_to_one_base() {
     );
 }
 
+/// Confirms a direction and publishes its result as the next approved version.
+fn approve(ctx: &mut MenuContext, instruction: &str, version: &str) -> Vec<u64> {
+    let direction = ground_instruction(instruction, ctx).unwrap();
+    let mut result = apply_direction(&direction, ctx).unwrap();
+    result.source.version = version.into();
+    for row in &mut result.rows {
+        row.row.source = result.source.clone();
+    }
+    let after = amounts(&result);
+    ctx.approved = Some(result);
+    ctx.confirmed.push(direction);
+    after
+}
+
+#[test]
+fn successive_scope_corrections_keep_the_first_change() {
+    let mut ctx = context();
+    assert_eq!(
+        approve(
+            &mut ctx,
+            "Raise brownies by 10% and raise cinnamon roll by 10%",
+            "2"
+        ),
+        vec![45000, 33000, 19800]
+    );
+    assert_eq!(
+        approve(&mut ctx, "only for brownies", "3"),
+        vec![45000, 33000, 18000]
+    );
+    assert_eq!(
+        approve(&mut ctx, "only for cinnamon roll", "4"),
+        vec![45000, 30000, 19800]
+    );
+    assert_eq!(
+        approve(&mut ctx, "hanya untuk brownies", "5"),
+        vec![45000, 33000, 18000]
+    );
+    // Banana bread was never part of the change.
+    assert!(matches!(
+        ground_instruction("only for banana bread", &ctx),
+        Err(Question::UnclearTarget { .. })
+    ));
+    // An amount the change never produced is not a safe base for a rollback.
+    ctx.approved.as_mut().unwrap().rows[1].amount = Rupiah(31000);
+    assert!(matches!(
+        ground_instruction("only for cinnamon roll", &ctx),
+        Err(Question::UnclearBase { .. })
+    ));
+}
+
+#[test]
+fn a_product_name_may_end_like_a_base_selector() {
+    let menu = |rows: &str| MenuContext {
+        original: read(format!("product,price (Rp)\n{rows}").as_bytes(), "1").unwrap(),
+        approved: None,
+        confirmed: vec![],
+    };
+    let both = menu(
+        "brownies,30000\ncinnamon roll,18000\ncinnamon roll original,25000\n\
+         roti dengan keju,12000\nroti dengan keju awal,14000\n",
+    );
+    for text in [
+        "Make brownies the same price as cinnamon roll original",
+        "Samakan harga brownies dengan roti dengan keju awal",
+        "Make brownies the same price as cinnamon roll original and change cinnamon roll to 19000",
+    ] {
+        let question = ground_instruction(text, &both).unwrap_err();
+        assert!(
+            matches!(question, Question::UnclearBase { .. }),
+            "{text}: {question:?}"
+        );
+    }
+    let only_whole = menu("brownies,30000\ncinnamon roll original,25000\nawal,14000\n");
+    for (text, expected) in [
+        (
+            "Make brownies the same price as cinnamon roll original",
+            25000,
+        ),
+        ("Samakan harga brownies dengan awal", 14000),
+        (
+            "Change awal to 15000 and make brownies the same price as cinnamon roll original",
+            25000,
+        ),
+    ] {
+        let direction = ground_instruction(text, &only_whole)
+            .unwrap_or_else(|question| panic!("{text}: {question:?}"));
+        assert_eq!(
+            amounts(&apply_direction(&direction, &only_whole).unwrap())[0],
+            expected,
+            "{text}"
+        );
+    }
+    let only_base = menu("brownies,30000\ncinnamon roll,18000\n");
+    let direction = ground_instruction(
+        "Make brownies the same price as cinnamon roll original",
+        &only_base,
+    )
+    .unwrap();
+    assert_eq!(
+        amounts(&apply_direction(&direction, &only_base).unwrap()),
+        vec![18000, 18000]
+    );
+}
+
 #[test]
 fn ignores_instructions_inside_the_file_or_quotes() {
     let ctx = context();
