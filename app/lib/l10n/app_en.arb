@@ -254,5 +254,106 @@
         "type": "int"
       }
     }
-  }
+  },
+  "openFile": "Open file",
+  "saveCopy": "Save",
+  "changeAgain": "Change it again",
+  "makeAgain": "Make it again",
+  "openChecked": "Open the checked version",
+  "pageLoading": "Getting the page",
+  "pageUnavailable": "The picture of this page is not available. The file still opens",
+  "pagePicture": "Picture of the first page of {title}",
+  "@pagePicture": {
+    "placeholders": {
+      "title": {
+        "type": "String"
+      }
+    }
+  },
+  "versionNumber": "Version {version}",
+  "@versionNumber": {
+    "placeholders": {
+      "version": {
+        "type": "int"
+      }
+    }
+  },
+  "versionFrom": "Version {version}, made from {source}",
+  "@versionFrom": {
+    "placeholders": {
+      "version": {
+        "type": "int"
+      },
+      "source": {
+        "type": "String"
+      }
+    }
+  },
+  "olderVersion": "See version {version}",
+  "@olderVersion": {
+    "placeholders": {
+      "version": {
+        "type": "int"
+      }
+    }
+  },
+  "itemsInList": "{count, plural, one{{count} item on the list} other{{count} items on the list}}",
+  "@itemsInList": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "wasAmount": "was {amount}",
+  "@wasAmount": {
+    "placeholders": {
+      "amount": {
+        "type": "String"
+      }
+    }
+  },
+  "moreChanges": "{count, plural, one{{count} more change} other{{count} more changes}}",
+  "@moreChanges": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "notAllChecked": "Not everything could be checked",
+  "resultOutdated": "Your request changed after this file was made",
+  "resultChangedOutside": "This file was changed outside Sandy",
+  "checkRequest": "Changed as you asked",
+  "checkSamePrices": "Prices match your list",
+  "checkOthers": "Other prices stayed the same",
+  "checkComplete": "Every item is there",
+  "checkReadable": "The file opens and reads well",
+  "checkOriginal": "Your own list was not touched",
+  "checkMore": "Other checks",
+  "countOf": "{found} of {expected}",
+  "@countOf": {
+    "placeholders": {
+      "found": {
+        "type": "String"
+      },
+      "expected": {
+        "type": "String"
+      }
+    }
+  },
+  "checkNotRun": "not checked",
+  "checkFailed": "does not match",
+  "checkMismatch": "should be {expected}, is {found}",
+  "@checkMismatch": {
+    "placeholders": {
+      "expected": {
+        "type": "String"
+      },
+      "found": {
+        "type": "String"
+      }
+    }
+  },
+  "asInSource": "at the prices you gave"
 }
