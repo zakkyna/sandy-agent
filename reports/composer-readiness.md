@@ -72,6 +72,7 @@ No character was lost, the caret stayed where expected and focus stayed in the e
 - What needs a connected computer sits under one heading that says so, instead of a reason on every row.
 - A saved request shows Edit, Remove and More. Quote is behind More.
 - Rendered and inspected in Indonesian at 1280×800 and 360×780: empty, `@`, `/`, plus menu with and without a catalog, four files, a held request (before this change), dictation, long paste and two saved requests. No physical window or phone was photographed.
+- After this change, rendered from a widget test and inspected in English and Indonesian: a saved request with a copying, a failed and a stopped file at 1280×800 and 360×780; the bar of an open change; the length and changed skill lines; and the first screen at 360×780 with 200% text and 320 points of keyboard, empty, written and too long. These renders are not kept in the repository.
 
 ## Known failures and weak points
 
@@ -83,8 +84,18 @@ No character was lost, the caret stayed where expected and focus stayed in the e
 - A saved request is not checked against a changed catalog. The host has to refuse an old version.
 - A draft that is not open keeps the name of a revoked file until it is opened (T07).
 - A folded paste selected and copied in a saved request copies its label. Quote takes its full text.
+- Seen in the renders: the request being changed still shows More under it, which only reveals Quote. At 200% text with a keyboard the length line takes about half of the editor, and the text under it is cut mid line.
 - Pasting with the system keyboard's own paste button may skip formatting and the long-paste offer.
 - Rich HTML reading handles the elements listed in the paste module; tables become lines of text and numbered lists show bullets.
+
+## Check after requests leave the composer on Send
+
+24 December 2026, on macOS 27.3.1 with Flutter 3.50.3, Dart 3.14.3 and rustc 1.100.1.
+
+- `./scripts/check` exited 0 and ended with `All checks passed`. It ran 97 Rust tests and 168 Flutter tests with no failure.
+- `flutter test integration_test/input_test.dart -d macos` built the debug app and passed its one test, a draft found again after a relaunch. The window could not be brought to the front (`open returned 1`).
+- `integration_test/latency_test.dart` was adapted and analyzes clean. It was not run, so no new timing is claimed.
+- Nothing was run on Linux, Android or iPhone.
 
 ## Device gaps
 
