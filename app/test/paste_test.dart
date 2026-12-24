@@ -124,6 +124,46 @@ void main() {
     ]);
   });
 
+  testWidgets('copy and cut of a folded paste carry its complete text', (
+    tester,
+  ) async {
+    final long = 'sourdough price \n' * 60;
+    String? clip;
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      SystemChannels.platform,
+      (call) async {
+        if (call.method == 'Clipboard.setData') {
+          clip = (call.arguments as Map)['text'] as String;
+        }
+        return null;
+      },
+    );
+    final clipboard = FixtureClipboard(PasteData(text: long));
+    final state = await pumpApp(
+      tester,
+      DraftStore(tempDir()),
+      ports: Ports(clipboard: clipboard),
+    );
+    final composer = state.composer;
+    await composer.paste();
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('fold')));
+    await tester.pumpAndSettle();
+    for (final cut in [false, true]) {
+      composer.selection = const TextSelection(baseOffset: 0, extentOffset: 1);
+      await composer.copy(cut: cut);
+      expect(clip, long, reason: 'cut: $cut');
+      clipboard.data = PasteData(text: clip);
+      composer.load(const Content());
+      await composer.paste(plain: true);
+      expect(composer.text, long);
+      composer.load(const Content());
+      await composer.paste();
+      expect(composer.text, placeholder);
+      expect(composer.refs.single.fold!.text, long);
+    }
+  });
+
   testWidgets('a short paste offers nothing', (tester) async {
     final state = await pumpApp(
       tester,

@@ -89,8 +89,9 @@ class ComposerController extends TextEditingController {
   int get version => _version;
   int _version = 0;
 
-  /// The last copy made in this app, so pasting it keeps identity.
-  static (String, Content)? _fragment;
+  /// The last copy made in this app. After a cut, the first paste is a move
+  /// and keeps identity.
+  static (String, Content, {bool cut})? _fragment;
 
   Content get content => Content(text, List.unmodifiable(_marks), refs, files);
 
@@ -616,18 +617,20 @@ class ComposerController extends TextEditingController {
     var ref = 0;
     final plain = fragment.text.replaceAllMapped(placeholder, (_) {
       final item = fragment.refs[ref++];
-      return item.unavailable ? unavailableLabel : item.label;
+      if (item.unavailable) return unavailableLabel;
+      return item.fold?.text ?? item.label;
     });
-    _fragment = (plain, fragment);
+    _fragment = (plain, fragment, cut: false);
     await Clipboard.setData(ClipboardData(text: plain));
     if (cut && selection == range) {
       _replace(range.start, range.end, const Content());
+      _fragment = (plain, fragment, cut: true);
     }
   }
 
-  /// A file or folded text that is still in the request comes in again as an
-  /// item of its own, so that no two share an identity.
-  Content _distinct(Content pasted) {
+  /// A pasted file or folded text is an item of its own. One being [moved]
+  /// keeps its identity, unless the request already has it.
+  Content _distinct(Content pasted, {required bool moved}) {
     final from = _count(text.substring(0, _caret.start));
     final to = _count(text.substring(0, _caret.end));
     final here = {
@@ -636,7 +639,7 @@ class ComposerController extends TextEditingController {
     };
     return Content(pasted.text, pasted.marks, [
       for (final ref in pasted.refs)
-        (ref.handle != null || ref.fold != null) && !here.add(ref.id)
+        (ref.handle != null || ref.fold != null) && !(moved && here.add(ref.id))
             ? ref.again()
             : ref,
     ]);
@@ -651,8 +654,11 @@ class ComposerController extends TextEditingController {
     final text = data.text;
     final own = _fragment;
     final Content fragment;
+    var moved = false;
     if (!plain && own != null && own.$1 == text) {
       fragment = own.$2;
+      moved = own.cut;
+      _fragment = (own.$1, own.$2, cut: false);
     } else if (html != null) {
       fragment = htmlToContent(html);
     } else if (text != null) {
@@ -664,7 +670,7 @@ class ComposerController extends TextEditingController {
     }
     if (fragment.text.isEmpty) return;
     final start = _caret.start;
-    _replace(start, _caret.end, _distinct(fragment));
+    _replace(start, _caret.end, _distinct(fragment, moved: moved));
     onPasted?.call(start, start + fragment.text.length);
   }
 

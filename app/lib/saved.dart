@@ -43,6 +43,8 @@ class SavedRequestView extends StatelessWidget {
     required this.onRetry,
     required this.onReplace,
     required this.onRemoveFile,
+    required this.node,
+    required this.onMenu,
   });
   final Outbox outbox;
   final SavedRequest request;
@@ -61,6 +63,12 @@ class SavedRequestView extends StatelessWidget {
   final ValueChanged<String>? onReplace;
   final ValueChanged<String> onRemoveFile;
 
+  /// The focus node of a name, kept by the screen.
+  final FocusNode Function(String name) node;
+
+  /// Told when the menu of a row opens and closes.
+  final ValueChanged<bool> onMenu;
+
   @override
   Widget build(BuildContext context) {
     final t = AppLocalizations.of(context);
@@ -73,8 +81,14 @@ class SavedRequestView extends StatelessWidget {
       for (final ref in [...?request.content?.refs, ...?request.content?.files])
         if (ref.kind != 'attachment' && ref.unavailable) ref,
     ];
-    Widget action(String key, String label, VoidCallback run) => TextButton(
+    Widget action(
+      String key,
+      String label,
+      VoidCallback run, [
+      FocusNode? focus,
+    ]) => TextButton(
       key: Key('$key-$index'),
+      focusNode: focus,
       onPressed: run,
       style: TextButton.styleFrom(foregroundColor: c.ink2),
       child: Text(label, style: text.bodySmall),
@@ -123,10 +137,16 @@ class SavedRequestView extends StatelessWidget {
                 alignment: WrapAlignment.end,
                 children: [
                   // Nobody has received it, so there is nothing to reply to.
-                  if (moreOpen) action('quote', t.quoteMessage, onQuote),
+                  if (moreOpen)
+                    action(
+                      'quote',
+                      t.quoteMessage,
+                      onQuote,
+                      node('quote ${request.key}'),
+                    ),
                   // One change at a time.
                   if (outbox.editing == null) ...[
-                    action('edit', t.edit, onEdit),
+                    action('edit', t.edit, onEdit, node('edit ${request.key}')),
                     action('remove', t.remove, onRemove),
                   ],
                   if (!moreOpen) action('more', t.more, onMore),
@@ -175,10 +195,16 @@ class SavedRequestView extends StatelessWidget {
                   .copyWith(color: attention ? c.attention : c.muted),
             ),
             if (status == RequestStatus.stopped)
-              TextButton(
-                key: Key('continue-$index'),
-                onPressed: onContinue,
-                child: Text(t.continueCopy),
+              _Step(
+                step: 'continue',
+                focus: node('continue ${request.key}'),
+                row: node('saved ${request.files.first.id}'),
+                child: TextButton(
+                  key: Key('continue-$index'),
+                  focusNode: node('continue ${request.key}'),
+                  onPressed: onContinue,
+                  child: Text(t.continueCopy),
+                ),
               ),
           ],
         ),
@@ -208,46 +234,53 @@ class SavedRequestView extends StatelessWidget {
     };
     final desktop = isDesktop(Theme.of(context).platform);
 
-    return DecoratedBox(
+    final row = node('saved ${ref.id}');
+    return Focus(
       key: Key('saved-${ref.id}'),
-      decoration: BoxDecoration(
-        border: Border(top: BorderSide(color: c.line)),
-      ),
-      child: Stack(
-        children: [
-          ConstrainedBox(
-            constraints: BoxConstraints(minHeight: desktop ? 44 : 56),
-            child: Padding(
-              padding: const EdgeInsetsDirectional.only(start: 16, end: 4),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: FileSummary(
-                      icon: fileIcon(ref.label),
-                      name: name,
-                      status: status,
-                      attention: copy.state == CopyState.failed,
+      focusNode: row,
+      child: ListenableBuilder(
+        listenable: row,
+        builder: (context, child) => Material(
+          color: row.hasPrimaryFocus ? c.docket : Colors.transparent,
+          shape: Border(top: BorderSide(color: c.line)),
+          child: child,
+        ),
+        child: Stack(
+          children: [
+            ConstrainedBox(
+              constraints: BoxConstraints(minHeight: desktop ? 44 : 56),
+              child: Padding(
+                padding: const EdgeInsetsDirectional.only(start: 16, end: 4),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: FileSummary(
+                        icon: fileIcon(ref.label),
+                        name: name,
+                        status: status,
+                        attention: copy.state == CopyState.failed,
+                      ),
                     ),
-                  ),
-                  if (outbox.statusOf(request) != RequestStatus.changing)
-                    ..._actions(context, ref, copy, name),
-                ],
+                    if (outbox.statusOf(request) != RequestStatus.changing)
+                      ..._actions(context, ref, copy, name),
+                  ],
+                ),
               ),
             ),
-          ),
-          // Drawn over the row, so copying never moves anything.
-          if (copy.state == CopyState.copying)
-            Positioned(
-              left: 0,
-              right: 0,
-              bottom: 0,
-              child: LinearProgressIndicator(
-                value: copy.progress,
-                minHeight: 2,
-                backgroundColor: c.line,
+            // Drawn over the row, so copying never moves anything.
+            if (copy.state == CopyState.copying)
+              Positioned(
+                left: 0,
+                right: 0,
+                bottom: 0,
+                child: LinearProgressIndicator(
+                  value: copy.progress,
+                  minHeight: 2,
+                  backgroundColor: c.line,
+                ),
               ),
-            ),
-        ],
+          ],
+        ),
       ),
     );
   }
@@ -260,8 +293,17 @@ class SavedRequestView extends StatelessWidget {
     String name,
   ) {
     final t = AppLocalizations.of(context);
-    Widget button(String key, Widget label, VoidCallback run) =>
-        TextButton(key: Key('$key-${ref.id}'), onPressed: run, child: label);
+    Widget button(String key, Widget label, VoidCallback run) => _Step(
+      step: key,
+      focus: node('act ${ref.id}'),
+      row: node('saved ${ref.id}'),
+      child: TextButton(
+        key: Key('$key-${ref.id}'),
+        focusNode: node('act ${ref.id}'),
+        onPressed: run,
+        child: label,
+      ),
+    );
     final remove = ('remove-file', t.remove, () => onRemoveFile(ref.id));
     switch (copy.state) {
       case CopyState.ready || CopyState.stopped:
@@ -293,7 +335,12 @@ class SavedRequestView extends StatelessWidget {
             key: Key('file-more-${ref.id}'),
             tooltip: t.fileOptions(name),
             icon: const Icon(Icons.more_horiz),
-            onSelected: (run) => run(),
+            onOpened: () => onMenu(true),
+            onCanceled: () => onMenu(false),
+            onSelected: (run) {
+              run();
+              onMenu(false);
+            },
             itemBuilder: (context) => [
               for (final (key, label, run) in steps)
                 if (key != next.$1)
@@ -307,4 +354,48 @@ class SavedRequestView extends StatelessWidget {
         ];
     }
   }
+}
+
+/// A button that may leave or change its word on news from a copy. Focus on it
+/// goes to its [row], so the next Enter starts and stops nothing.
+class _Step extends StatefulWidget {
+  const _Step({
+    required this.step,
+    required this.focus,
+    required this.row,
+    required this.child,
+  });
+  final String step;
+  final FocusNode focus;
+  final FocusNode row;
+  final Widget child;
+
+  @override
+  State<_Step> createState() => _StepState();
+}
+
+class _StepState extends State<_Step> {
+  void _leave() {
+    if (!widget.focus.hasPrimaryFocus) return;
+    final row = widget.row;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      // The row may be gone too; whoever removed it has moved focus.
+      if (row.context?.mounted ?? false) row.requestFocus();
+    });
+  }
+
+  @override
+  void didUpdateWidget(_Step old) {
+    super.didUpdateWidget(old);
+    if (old.step != widget.step) _leave();
+  }
+
+  @override
+  void deactivate() {
+    _leave();
+    super.deactivate();
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.child;
 }

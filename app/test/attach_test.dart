@@ -153,25 +153,30 @@ void main() {
   testWidgets('a request that goes later leaves the open sheet alone', (
     tester,
   ) async {
+    transfer.outcomes = {'NOTES': const FixtureOutcome.stuck()};
     final state = await open(tester, size: const Size(360, 780));
     await tester.enterText(field, 'check');
     picker.drop([batch[2]]);
     await tester.pumpAndSettle();
     await tester.tap(sendButton);
-    await tester.pump();
-    await tester.tap(byId('add'));
-    await tester.pump(const Duration(milliseconds: 260));
-    await tester.tap(byId('menu-search'));
     await copy(tester);
-    expect(sent, hasLength(1));
-    expect(
-      tester.widget<TextField>(byId('menu-search')).focusNode?.hasFocus ??
-          FocusManager.instance.primaryFocus?.debugLabel != 'composer',
-      isTrue,
+    await tester.tap(byId('add'));
+    await tester.pumpAndSettle();
+    await tester.tap(byId('menu-search'));
+    await tester.pumpAndSettle();
+    transfer.late(
+      TransferUpdate(transfer.attempts.single, 'readable', digest: digestA),
     );
+    await tester.pumpAndSettle();
+    expect(sent, hasLength(1));
     tester.testTextInput.enterText('fil');
     await tester.pumpAndSettle();
     expect(state.composer.text, isEmpty);
+    final search = find.descendant(
+      of: byId('menu-search'),
+      matching: find.byType(EditableText),
+    );
+    expect(tester.widget<EditableText>(search).controller.text, 'fil');
   });
 
   testWidgets('a visit to a reply draft does not stop a request', (
@@ -548,6 +553,69 @@ void main() {
     };
     expect(files, hasLength(2));
   }, variant: macOS);
+
+  testWidgets('a file pasted after its request was sent is a file of its own', (
+    tester,
+  ) async {
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      SystemChannels.platform,
+      (_) async => null,
+    );
+    final clipboard = FixtureClipboard(PasteData(text: 'NOTES'));
+    final state = await open(tester, clipboard: clipboard);
+    picker.drop([batch[2]]);
+    await tester.enterText(field, 'Use  today');
+    state.composer.placeFile(state.composer.files.single.id, 4, 4);
+    await tester.pumpAndSettle();
+    state.composer.selection = const TextSelection(
+      baseOffset: 4,
+      extentOffset: 5,
+    );
+    await state.composer.copy();
+    await tester.tap(sendButton);
+    await copy(tester);
+    await state.composer.paste();
+    await tester.pumpAndSettle();
+    final id = saved(state).single.id;
+    expect(state.composer.refs.single.id, isNot(id));
+  }, variant: macOS);
+
+  testWidgets('a revoked file leaves the undo offer and stops copying', (
+    tester,
+  ) async {
+    final dir = tempDir();
+    transfer.outcomes = {'NOTES': const FixtureOutcome.stuck()};
+    final state = await open(tester, dir: dir);
+    picker.drop([batch[2]]);
+    await tester.enterText(field, 'Use this');
+    await tester.tap(sendButton);
+    await copy(tester);
+    final file = saved(state).single;
+
+    // Removed from a draft, then revoked.
+    picker.drop([batch[3]]);
+    await tester.pumpAndSettle();
+    final draft = state.composer.files.single;
+    await tester.tap(byId('options-${draft.id}'));
+    await tester.pumpAndSettle();
+    await tester.tap(byId('remove'));
+    await tester.pumpAndSettle();
+    state.revoke(draft.id, draft.version);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('oven.bin'), findsNothing);
+    expect(byId('undo-remove'), findsNothing);
+
+    // Revoked while it copies.
+    state.revoke(file.id, file.version);
+    await copy(tester);
+    expect(transfer.cancelled, [transfer.attempts.single]);
+    expect(find.textContaining('NOTES'), findsNothing);
+    expect(
+      File('${dir.path}/outbox.json').readAsStringSync(),
+      isNot(contains('NOTES')),
+    );
+    expect(sent, isEmpty);
+  });
 
   testWidgets('files reorder by drag and by keyboard', (tester) async {
     final state = await open(tester);

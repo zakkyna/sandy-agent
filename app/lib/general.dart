@@ -71,7 +71,10 @@ class GeneralScreenState extends State<GeneralScreen>
   final _portal = OverlayPortalController();
   final _transcript = TextEditingController();
   final _subscriptions = <StreamSubscription<Object?>>[];
-  final _fileNodes = <String, FocusNode>{};
+
+  /// Nodes of the controls the keyboard is moved to, by name.
+  final _nodes = <String, FocusNode>{};
+  bool _fileMenuFromEditor = false;
   Timer? _timer;
 
   final picker = Picker();
@@ -312,6 +315,38 @@ class GeneralScreenState extends State<GeneralScreen>
     }
     widget.store.saveSettings(widget.settings);
     setState(() => _open(DraftScope(replyId: id)));
+  }
+
+  /// The item may no longer be used. Its name leaves the screen and the disk.
+  void revoke(String id, String version) {
+    composer.revoke(id, version);
+    outbox.revoke(id, version);
+    final removed = _removedFile?.file;
+    if (removed?.id == id && removed?.version == version) {
+      setState(() => _removedFile = null);
+    }
+  }
+
+  // Keyboard focus. A control that leaves the screen would hand it to an
+  // earlier one, often Send.
+
+  FocusNode _node(String name) => _nodes[name] ??= FocusNode(debugLabel: name);
+
+  /// Whether the person acted while writing, so focus stays where it is.
+  bool get _typing => _focus.hasPrimaryFocus || _fileMenuFromEditor;
+
+  void _fileMenu(bool open) =>
+      _fileMenuFromEditor = open && _focus.hasPrimaryFocus;
+
+  /// Moves focus to [name] once the change is on screen, or to the editor
+  /// when there is no such control.
+  void _moveFocus(String name) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final node = _nodes[name];
+      (node?.context?.mounted ?? false ? node! : _focus).requestFocus();
+    });
+    WidgetsBinding.instance.scheduleFrame();
   }
 
   /// Takes a host update. It never touches what is being written.
@@ -632,17 +667,28 @@ class GeneralScreenState extends State<GeneralScreen>
   void _removeFile(String id) {
     final file = _item(id);
     if (file == null) return;
+    final typing = _typing;
     final index = composer.files.indexWhere((f) => f.id == id);
     composer.removeFile(id);
     setState(() => _removedFile = (file: file, index: index));
+    if (typing) return;
+    // The row that takes its place, else the one before it.
+    final left = composer.files;
+    _moveFocus(
+      index < 0 || left.isEmpty
+          ? 'composer'
+          : 'file ${left[math.min(index, left.length - 1)].id}',
+    );
   }
 
   void _restoreFile() {
     final removed = _removedFile;
     if (removed == null) return;
+    final typing = _typing;
     composer.addFiles([removed.file]);
     // One that stood in the sentence comes back beside it.
     if (removed.index >= 0) composer.moveFile(removed.file.id, removed.index);
+    if (!typing) _moveFocus('file ${removed.file.id}');
   }
 
   Future<void> _replaceFile(String id) async {
@@ -664,10 +710,7 @@ class GeneralScreenState extends State<GeneralScreen>
   void _moveFile(String id, int to) {
     composer.moveFile(id, to);
     // Focus follows the row it was on.
-    WidgetsBinding.instance.addPostFrameCallback(
-      (_) => _fileNodes[id]?.requestFocus(),
-    );
-    WidgetsBinding.instance.scheduleFrame();
+    _moveFocus('file $id');
   }
 
   // Paste, capture, suggestion.
@@ -743,7 +786,33 @@ class GeneralScreenState extends State<GeneralScreen>
     // A draft that was just sent must not come back once its request is gone.
     flush();
     if (_dirty) return setState(() => _saveFailed = true);
+    final typing = _typing;
     _change(request, () => outbox.remove(request.key));
+    if (!typing && !outbox.requests.contains(request)) {
+      _moveFocus('undo-request');
+    }
+  }
+
+  void _restoreRequest() {
+    final typing = _typing;
+    final key = outbox.removed?.request.key;
+    if (!outbox.undoRemove()) return setState(() => _saveFailed = true);
+    if (!typing) _moveFocus('edit $key');
+  }
+
+  void _removeSavedFile(SavedRequest request, String id) {
+    final typing = _typing;
+    final index = request.files.indexWhere((f) => f.id == id);
+    _change(request, () => outbox.removeFile(request.key, id));
+    if (typing) return;
+    if (!outbox.requests.contains(request)) return _moveFocus('undo-request');
+    final left = request.files;
+    if (left.any((f) => f.id == id)) return;
+    _moveFocus(
+      left.isEmpty
+          ? 'edit ${request.key}'
+          : 'saved ${left[math.min(math.max(index, 0), left.length - 1)].id}',
+    );
   }
 
   /// Opens a saved request in a draft of its own. The open draft stays in its
@@ -847,7 +916,7 @@ class GeneralScreenState extends State<GeneralScreen>
     for (final subscription in _subscriptions) {
       subscription.cancel();
     }
-    for (final node in _fileNodes.values) {
+    for (final node in _nodes.values) {
       node.dispose();
     }
     _transcript.dispose();
@@ -1086,11 +1155,10 @@ class GeneralScreenState extends State<GeneralScreen>
               composer.fold(offer.start, offer.end);
               _focus.requestFocus();
             }),
-            action(
-              'keep-text',
-              t.keepAsText,
-              () => setState(() => _offer = null),
-            ),
+            action('keep-text', t.keepAsText, () {
+              setState(() => _offer = null);
+              _focus.requestFocus();
+            }),
           ],
           key: const Key('long-paste'),
         ),
@@ -1137,9 +1205,8 @@ class GeneralScreenState extends State<GeneralScreen>
               index: i,
               count: files.length,
               computer: computer,
-              focusNode: _fileNodes[file.id] ??= FocusNode(
-                debugLabel: 'file ${file.id}',
-              ),
+              focusNode: _node('file ${file.id}'),
+              onMenu: _fileMenu,
               onMove: (to) => _moveFile(file.id, to),
               onRemove: () => _removeFile(file.id),
               onReplace: widget.ports.files == null
@@ -1971,9 +2038,8 @@ class GeneralScreenState extends State<GeneralScreen>
           ),
           TextButton(
             key: const Key('undo-request'),
-            onPressed: () {
-              if (!outbox.undoRemove()) setState(() => _saveFailed = true);
-            },
+            focusNode: _node('undo-request'),
+            onPressed: _restoreRequest,
             child: Text(t.undo),
           ),
         ],
@@ -1992,7 +2058,13 @@ class GeneralScreenState extends State<GeneralScreen>
       onSelected: (text) => _selected[request.key] = text,
       onEdit: () => _editRequest(request),
       onRemove: () => _removeRequest(request),
-      onMore: () => setState(() => _moreFor = request.key),
+      node: _node,
+      onMenu: _fileMenu,
+      onMore: () {
+        final typing = _typing;
+        setState(() => _moreFor = request.key);
+        if (!typing) _moveFocus('quote ${request.key}');
+      },
       onQuote: () => _quote(request),
       onContinue: () => _change(request, () => outbox.resume(request.key)),
       onStop: (id) => _change(request, () => outbox.stop(request.key, id)),
@@ -2000,8 +2072,7 @@ class GeneralScreenState extends State<GeneralScreen>
       onReplace: widget.ports.files == null
           ? null
           : (id) => _replaceSavedFile(request, id),
-      onRemoveFile: (id) =>
-          _change(request, () => outbox.removeFile(request.key, id)),
+      onRemoveFile: (id) => _removeSavedFile(request, id),
     );
   }
 }

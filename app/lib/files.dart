@@ -120,6 +120,7 @@ class FileRow extends StatelessWidget {
     required this.onMove,
     required this.onRemove,
     required this.onReplace,
+    required this.onMenu,
   });
   final Ref file;
   final int index;
@@ -131,6 +132,9 @@ class FileRow extends StatelessWidget {
 
   /// Null without a file picker.
   final VoidCallback? onReplace;
+
+  /// Told when the menu opens and closes.
+  final ValueChanged<bool> onMenu;
 
   KeyEventResult _onKey(FocusNode node, KeyEvent event) {
     if (event is! KeyDownEvent) return KeyEventResult.ignored;
@@ -223,7 +227,12 @@ class FileRow extends StatelessWidget {
                   tooltip: t.fileOptions(name),
                   icon: wide ? null : const Icon(Icons.more_horiz),
                   child: wide ? worded(t.more, Icons.more_horiz) : null,
-                  onSelected: (run) => run(),
+                  onOpened: () => onMenu(true),
+                  onCanceled: () => onMenu(false),
+                  onSelected: (run) {
+                    run();
+                    onMenu(false);
+                  },
                   itemBuilder: (context) => [
                     item('replace', t.replace, onReplace),
                     item(
