@@ -133,8 +133,7 @@ impl Launch {
         }
         drop(db);
         if book_member {
-            let mut cover_owner = Session::owner();
-            cover_owner.grants.push("book".into());
+            let cover_owner = owner();
             workspace
                 .publish_result(
                     &cover_owner,
@@ -213,6 +212,17 @@ impl Launch {
         self.db()
             .query_row(&format!("SELECT count(*) FROM {table}"), [], |r| r.get(0))
             .unwrap()
+    }
+}
+/// The owner on a computer that may use every channel of the launch.
+pub fn owner() -> Session {
+    granted(&["general", "store", "app", "book", "home"])
+}
+/// The owner on a device that may use only these channels.
+pub fn granted(channels: &[&str]) -> Session {
+    Session {
+        grants: channels.iter().map(|c| c.to_string()).collect(),
+        ..Session::owner()
     }
 }
 pub fn date(day: u8) -> Value {

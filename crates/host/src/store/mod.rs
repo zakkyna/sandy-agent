@@ -215,11 +215,10 @@ impl Store {
             [&view_ref], |r| r.get(0),
         ).map_err(|_| RefusalCode::StorageUnavailable)?;
         let mut work_stmt = db
-            .prepare(
-                "SELECT id,message_id,state,revision FROM work WHERE ?1='general' ORDER BY rowid",
-            )
+            .prepare("SELECT id,message_id,state,revision,channel_id FROM work ORDER BY rowid")
             .map_err(|_| RefusalCode::StorageUnavailable)?;
-        let mut work: Vec<serde_json::Value> = work_stmt.query_map([&view_ref], |r| Ok(serde_json::json!({"workId":r.get::<_,String>(0)?,"messageId":r.get::<_,String>(1)?,"state":r.get::<_,String>(2)?,"revision":r.get::<_,String>(3)?}))).map_err(|_| RefusalCode::StorageUnavailable)?.collect::<Result<Vec<_>,_>>().map_err(|_| RefusalCode::StorageUnavailable)?;
+        // General brings together the work of every channel this device may use.
+        let mut work: Vec<serde_json::Value> = work_stmt.query_map([], |r| Ok((serde_json::json!({"workId":r.get::<_,String>(0)?,"messageId":r.get::<_,String>(1)?,"state":r.get::<_,String>(2)?,"revision":r.get::<_,String>(3)?}),r.get::<_,String>(4)?))).map_err(|_| RefusalCode::StorageUnavailable)?.collect::<Result<Vec<_>,_>>().map_err(|_| RefusalCode::StorageUnavailable)?.into_iter().filter(|(_,channel)| session.grants.contains(channel)).map(|(item,_)| item).collect();
         let mut question_stmt = db.prepare("SELECT c.id,c.work_id,w.message_id,c.body FROM clarifications c JOIN work w ON w.id=c.work_id WHERE w.channel_id=?1 AND c.answered=0 ORDER BY c.rowid").map_err(|_| RefusalCode::StorageUnavailable)?;
         let mut questions: Vec<serde_json::Value> = question_stmt.query_map([&view_ref], |r| Ok(serde_json::json!({"questionId":r.get::<_,String>(0)?,"workId":r.get::<_,String>(1)?,"messageId":r.get::<_,String>(2)?,"body":r.get::<_,String>(3)?}))).map_err(|_| RefusalCode::StorageUnavailable)?.collect::<Result<Vec<_>,_>>().map_err(|_| RefusalCode::StorageUnavailable)?;
         questions.extend(decisions::questions(&db, session, now, "asked")?);
