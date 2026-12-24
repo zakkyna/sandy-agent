@@ -9,7 +9,7 @@ This report is not complete. It holds the T05b part only. The M1 exit walkthroug
 - A check keeps its name and what was expected and found. Older text evidence still reads.
 - A result becomes current only from the live attempt and Sandy's own checks.
 - Interrupted work resumes once after a restart. Two places and a fixed turn for background work.
-- Pause, resume and stop use one command in the Rust host and the Dart client. A control moves the revision a client sees, so a delayed one is refused.
+- Pause, resume and stop use one command in the Rust host and the Dart client. A control moves the revision a client sees, so a delayed one is refused. So does each new wording question, so a Resume tapped before it was on screen is refused. A Resume tapped while the price list is away answers no question. A device that may not read every input is not shown that count.
 - A published change stays when the file or the plan changes. A later instruction about the same product replaces one that never ran. After an outside edit Sandy asks once when a relative change lost its base.
 - A request that met an unreadable file runs when the file changes. A direction the menu cannot follow, such as a date, is asked about.
 - A storage error frees the lease and keeps a saved candidate.
@@ -31,7 +31,7 @@ This report is not complete. It holds the T05b part only. The M1 exit walkthroug
 | headless | 8 |
 | menu | 19 |
 | restart | 39 |
-| revision | 95 |
+| revision | 99 |
 | shared_decision | 23 |
 | Flutter | 57 |
 
