@@ -31,6 +31,12 @@ const saveDelay = Duration(milliseconds: 400);
 
 enum _Notice { preserved, updateNeeded, refused }
 
+/// A step that puts a problem right: its key, its word and what it does.
+typedef _Fix = (String, String, VoidCallback);
+
+/// What keeps a draft from being sent.
+typedef _Problem = ({String words, List<_Fix> steps});
+
 const _wideAt = 900.0;
 
 /// Where the composer's text starts inside its box: the border and padding.
@@ -97,8 +103,6 @@ class GeneralScreenState extends State<GeneralScreen>
   CaptureState? _capture;
   bool _suggestionDismissed = false;
 
-  /// The request whose less common actions are shown.
-  String? _moreFor;
   bool _expanded = false;
 
   late DraftScope scope;
@@ -306,7 +310,8 @@ class GeneralScreenState extends State<GeneralScreen>
       if (_item(_removedFile?.file.id) != null) _removedFile = null;
       if (composer.text.isNotEmpty) _suggestionDismissed = true;
     }
-    if (edited) setState(() {});
+    // A selection alone decides whether Format shows.
+    setState(() {});
     _syncPicker();
     _touch();
   }
@@ -387,13 +392,22 @@ class GeneralScreenState extends State<GeneralScreen>
   void _fileMenu(bool open) =>
       _fileMenuFromEditor = open && _focus.hasPrimaryFocus;
 
-  /// Moves focus to [name] once the change is on screen, or to the editor
-  /// when there is no such control.
-  void _moveFocus(String name) {
+  /// Moves focus to [name] once the change is on screen, else to [otherwise],
+  /// else to the editor.
+  void _moveFocus(String name, [String? otherwise]) {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
-      final node = _nodes[name];
-      (node?.context?.mounted ?? false ? node! : _focus).requestFocus();
+      final node = [name, otherwise]
+          .map((n) => _nodes[n])
+          .where((n) => n?.context?.mounted ?? false)
+          .firstOrNull;
+      // A node that only stands around a control hands focus to it.
+      (node == null
+              ? _focus
+              : node.canRequestFocus
+              ? node
+              : node.traversalDescendants.firstOrNull ?? _focus)
+          .requestFocus();
     });
     WidgetsBinding.instance.scheduleFrame();
   }
@@ -417,6 +431,9 @@ class GeneralScreenState extends State<GeneralScreen>
 
   bool get _canSend =>
       !composer.content.isEmpty && !_unavailable && _stale == null && _fits;
+
+  @visibleForTesting
+  bool get canSend => _canSend;
 
   bool get _unavailable =>
       [...composer.refs, ...composer.files].any((ref) => ref.unavailable);
@@ -454,26 +471,10 @@ class GeneralScreenState extends State<GeneralScreen>
   }
 
   /// The one thing that keeps this draft from being sent, with what to do.
-  Widget? _problem(BuildContext context) {
+  _Problem? _problem() {
     final t = AppLocalizations.of(context);
-    final c = SandyColors.of(context);
-    final style = Theme.of(context).textTheme.bodySmall!
-        .copyWith(color: c.attention);
-    Widget line(
-      String words, [
-      List<(String, String, VoidCallback)> steps = const [],
-    ]) => Semantics(
-      liveRegion: true,
-      child: Wrap(
-        crossAxisAlignment: WrapCrossAlignment.center,
-        spacing: 8,
-        children: [
-          Text(words, style: style),
-          for (final (key, label, run) in steps)
-            TextButton(key: Key(key), onPressed: run, child: Text(label)),
-        ],
-      ),
-    );
+    _Problem line(String words, [List<_Fix> steps = const []]) =>
+        (words: words, steps: steps);
     if (_unavailable) return line(t.removeUnavailable);
     if (!_fits) {
       // Rounded up, so a little too long never reads as exactly the limit.
@@ -523,9 +524,29 @@ class GeneralScreenState extends State<GeneralScreen>
     ]);
   }
 
+  Widget _problemLine(BuildContext context, _Problem problem) {
+    final c = SandyColors.of(context);
+    return Semantics(
+      liveRegion: true,
+      child: Wrap(
+        crossAxisAlignment: WrapCrossAlignment.center,
+        spacing: 8,
+        children: [
+          Text(
+            problem.words,
+            style: Theme.of(context).textTheme.bodySmall!
+                .copyWith(color: c.attention),
+          ),
+          for (final (key, label, run) in problem.steps)
+            TextButton(key: Key(key), onPressed: run, child: Text(label)),
+        ],
+      ),
+    );
+  }
+
   /// The request leaves the composer at once. Its files follow it.
   void send() {
-    if (!_canSend) return;
+    if (!_canSend) return _stay();
     _closePicker();
     _focus.requestFocus();
     final frozen = snapshot().freeze(
@@ -553,6 +574,21 @@ class GeneralScreenState extends State<GeneralScreen>
       _touch();
     });
     flush();
+  }
+
+  /// Nothing leaves. The cursor goes to the box, with the keyboard on a phone,
+  /// and the line that says why is read again.
+  void _stay() {
+    final editable = _focus.context
+        ?.findAncestorStateOfType<EditableTextState>();
+    editable == null ? _focus.requestFocus() : editable.requestKeyboard();
+    final problem = _problem();
+    if (problem == null) return;
+    SemanticsService.sendAnnouncement(
+      View.of(context),
+      problem.words,
+      Directionality.of(context),
+    );
   }
 
   // Pickers.
@@ -960,7 +996,8 @@ class GeneralScreenState extends State<GeneralScreen>
     final typing = _typing;
     final key = outbox.removed?.request.key;
     if (!outbox.undoRemove()) return setState(() => _saveFailed = true);
-    if (!typing) _moveFocus('edit $key');
+    // Edit is in the menu when Continue took its place.
+    if (!typing) _moveFocus('edit $key', 'more $key');
   }
 
   void _removeSavedFile(SavedRequest request, String id) {
@@ -1737,12 +1774,7 @@ class GeneralScreenState extends State<GeneralScreen>
     String? tooltip,
     bool alwaysNamed = false,
   }) {
-    // The word stays as long as Send and the microphone fit beside it.
-    final width = MediaQuery.sizeOf(context).width;
-    final named =
-        alwaysNamed &&
-        width >= MediaQuery.textScalerOf(context).scale(130) + 190;
-    if (width < _wideAt && !named) {
+    if (MediaQuery.sizeOf(context).width < _wideAt && !alwaysNamed) {
       return IconButton(
         key: Key(key),
         tooltip: tooltip ?? word,
@@ -1770,13 +1802,19 @@ class GeneralScreenState extends State<GeneralScreen>
     final c = SandyColors.of(context);
     final text = Theme.of(context).textTheme;
     final reply = widget.settings.replies[scope.channel] as Map?;
-    final problem = _problem(context);
+    final problem = _problem();
     final quiet = text.bodySmall!.copyWith(color: c.ink2);
     final desktop = isDesktop(Theme.of(context).platform);
     final capture = widget.ports.capture;
     final idle = composer.content.isEmpty && composer.text.isEmpty;
     final long =
         composer.text.contains('\n') || composer.text.length > 80 || _expanded;
+    // A phone has room for Format only when there is something to format.
+    final formats =
+        composer.text.isNotEmpty &&
+        (MediaQuery.sizeOf(context).width >= _wideAt ||
+            !composer.selection.isCollapsed ||
+            composer.marks.isNotEmpty);
 
     return Composer(
       controller: composer,
@@ -1785,7 +1823,7 @@ class GeneralScreenState extends State<GeneralScreen>
       label: t.composerLabel,
       hint: t.composerHint,
       sendLabel: t.send,
-      onSend: _canSend ? send : null,
+      onSend: send,
       enterAddsLine: widget.settings.enterAddsLine,
       expanded: _expanded,
       intercept: _pickerKey,
@@ -1793,31 +1831,6 @@ class GeneralScreenState extends State<GeneralScreen>
       onExpand: _toggleExpanded,
       onAttach: widget.ports.files == null ? null : browse,
       onSuggestion: _takeSuggestion,
-      // While there is nothing to send, its place offers talking.
-      primary: capture == null || !idle
-          ? null
-          : MediaQuery.sizeOf(context).width < _wideAt
-          ? IconButton.filled(
-              key: const Key('voice'),
-              tooltip: t.liveVoice,
-              style: IconButton.styleFrom(
-                backgroundColor: c.accent,
-                foregroundColor: c.onAccent,
-              ),
-              icon: const Icon(Icons.graphic_eq),
-              onPressed: () => capture.start(CaptureKind.voice),
-            )
-          : FilledButton.icon(
-              key: const Key('voice'),
-              style: FilledButton.styleFrom(
-                minimumSize: const Size(64, 40),
-                visualDensity: VisualDensity.standard,
-                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-              ),
-              icon: const Icon(Icons.graphic_eq, size: 20),
-              label: Text(t.liveVoice),
-              onPressed: () => capture.start(CaptureKind.voice),
-            ),
       header: scope.replyId == null && scope.editId == null && problem == null
           ? null
           : Padding(
@@ -1863,7 +1876,7 @@ class GeneralScreenState extends State<GeneralScreen>
                         ),
                       ],
                     ),
-                  ?problem,
+                  if (problem != null) _problemLine(context, problem),
                 ],
               ),
             ),
@@ -1877,7 +1890,7 @@ class GeneralScreenState extends State<GeneralScreen>
             t.dictate,
             () => capture.start(CaptureKind.dictation),
           ),
-        if (composer.text.isNotEmpty) _formatButton(context),
+        if (formats) _formatButton(context),
         if (long)
           _tool(
             context,
@@ -2239,17 +2252,17 @@ class GeneralScreenState extends State<GeneralScreen>
       outbox: outbox,
       request: request,
       index: index,
-      moreOpen: _moreFor == request.key,
-      onSelected: (text) => _selected[request.key] = text,
+      selected: (_selected[request.key] ?? '').isNotEmpty,
+      onSelected: (text) {
+        final had = (_selected[request.key] ?? '').isNotEmpty;
+        _selected[request.key] = text;
+        // It decides whether there is a menu at all.
+        if (had != text.isNotEmpty) setState(() {});
+      },
       onEdit: () => _editRequest(request),
       onRemove: () => _removeRequest(request),
       node: _node,
       onMenu: _fileMenu,
-      onMore: () {
-        final typing = _typing;
-        setState(() => _moreFor = request.key);
-        if (!typing) _moveFocus('quote ${request.key}');
-      },
       onQuote: () => _quote(request),
       onContinue: () => _change(request, () => outbox.resume(request.key)),
       onStop: (id) => _change(request, () => outbox.stop(request.key, id)),

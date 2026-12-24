@@ -160,6 +160,7 @@ void main() {
       ),
       null,
     );
+    await tapKey(tester, 'more-0');
     await tapKey(tester, 'quote-0');
     expect(state.composer.text, 'with $long\n');
   });

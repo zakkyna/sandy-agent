@@ -982,7 +982,6 @@ class Composer extends StatelessWidget {
     this.header,
     this.tools = const [],
     this.expanded = false,
-    this.primary,
     this.intercept,
     this.onLink,
     this.onExpand,
@@ -992,9 +991,6 @@ class Composer extends StatelessWidget {
 
   /// Fills the height it is given.
   final bool expanded;
-
-  /// Takes the place of Send while there is nothing to send.
-  final Widget? primary;
 
   /// Sees keys first, for an open suggestion list.
   final KeyEventResult Function(KeyEvent event)? intercept;
@@ -1012,8 +1008,8 @@ class Composer extends StatelessWidget {
   final String hint;
   final String sendLabel;
 
-  /// Null while there is nothing that can be sent.
-  final VoidCallback? onSend;
+  /// Always there to press: it says itself why nothing left.
+  final VoidCallback onSend;
   final bool enterAddsLine;
   final Widget? header;
   final List<Widget> tools;
@@ -1045,7 +1041,7 @@ class Composer extends StatelessWidget {
     if (newline) {
       controller.insertText('\n');
     } else if (event is KeyDownEvent) {
-      onSend?.call();
+      onSend();
     }
     return KeyEventResult.handled;
   }
@@ -1190,71 +1186,71 @@ class Composer extends StatelessWidget {
         ),
         child: child,
       ),
-      child: LayoutBuilder(
-        builder: (context, room) => Column(
-          mainAxisSize: expanded ? MainAxisSize.max : MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            // What explains gives way before the text and the buttons do.
-            if (header case final header?)
-              ConstrainedBox(
-                constraints: BoxConstraints(
-                  maxHeight: math.max(
-                    0,
-                    room.maxHeight -
-                        (target + 16) -
-                        MediaQuery.textScalerOf(context).scale(48),
-                  ),
-                ),
-                child: SingleChildScrollView(child: header),
-              ),
-            Flexible(
-              fit: expanded ? FlexFit.tight : FlexFit.loose,
-              child: decorated,
-            ),
-            Padding(
-              padding: const EdgeInsets.all(8),
-              child: IconButtonTheme(
-                data: IconButtonThemeData(
-                  style: theme.iconButtonTheme.style!.copyWith(
-                    minimumSize: WidgetStatePropertyAll(Size.square(target)),
-                    visualDensity: VisualDensity.standard,
-                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                  ),
-                ),
-                child: Row(
-                  key: const Key('toolbar'),
-                  children: [
-                    // Labelled tools wrap rather than push Send off.
-                    Expanded(child: Wrap(spacing: 4, children: tools)),
-                    const SizedBox(width: 8),
+      child: Column(
+        mainAxisSize: expanded ? MainAxisSize.max : MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          // The buttons are laid out first, on one line or two. What explains
+          // then gives way before the text does.
+          Flexible(
+            fit: expanded ? FlexFit.tight : FlexFit.loose,
+            child: LayoutBuilder(
+              builder: (context, room) => Column(
+                mainAxisSize: expanded ? MainAxisSize.max : MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  if (header case final header?)
                     ConstrainedBox(
-                      constraints: const BoxConstraints(maxWidth: 200),
-                      child: Align(
-                        alignment: AlignmentDirectional.centerEnd,
-                        widthFactor: 1,
-                        child:
-                            primary ??
-                            FilledButton(
-                              key: const Key('send'),
-                              style: FilledButton.styleFrom(
-                                minimumSize: Size(64, target),
-                                visualDensity: VisualDensity.standard,
-                                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                                disabledBackgroundColor: c.docket,
-                                disabledForegroundColor: c.muted,
-                              ),
-                              onPressed: onSend,
-                              child: Text(sendLabel),
-                            ),
+                      constraints: BoxConstraints(
+                        maxHeight: math.max(
+                          0,
+                          room.maxHeight -
+                              MediaQuery.textScalerOf(context).scale(48),
+                        ),
                       ),
+                      child: SingleChildScrollView(child: header),
                     ),
-                  ],
-                ),
+                  Flexible(
+                    fit: expanded ? FlexFit.tight : FlexFit.loose,
+                    child: decorated,
+                  ),
+                ],
               ),
             ),
-          ],
-        ),
+          ),
+          Padding(
+            padding: const EdgeInsets.all(8),
+            child: IconButtonTheme(
+              data: IconButtonThemeData(
+                style: theme.iconButtonTheme.style!.copyWith(
+                  minimumSize: WidgetStatePropertyAll(Size.square(target)),
+                  visualDensity: VisualDensity.standard,
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                ),
+              ),
+              // Send takes its own line when the tools leave it no room.
+              child: OverflowBar(
+                key: const Key('toolbar'),
+                alignment: MainAxisAlignment.spaceBetween,
+                overflowAlignment: OverflowBarAlignment.end,
+                spacing: 8,
+                children: [
+                  Wrap(spacing: 4, children: tools),
+                  FilledButton(
+                    key: const Key('send'),
+                    style: FilledButton.styleFrom(
+                      minimumSize: Size(64, target),
+                      visualDensity: VisualDensity.standard,
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    ),
+                    onPressed: onSend,
+                    child: Text(sendLabel),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
       ),
     );
     return TextFieldTapRegion(child: box);

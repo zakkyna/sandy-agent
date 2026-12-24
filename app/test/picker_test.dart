@@ -360,8 +360,7 @@ void main() {
   CatalogSnapshot listing(List<CatalogItem> items) =>
       CatalogSnapshot(items: items, actions: bakerySnapshot.actions);
   bool canSend(WidgetTester tester) =>
-      tester.widget<FilledButton>(find.byKey(const Key('send'))).onPressed !=
-      null;
+      tester.state<GeneralScreenState>(find.byType(GeneralScreen)).canSend;
   Future<void> tap(WidgetTester tester, String key) async {
     await tester.tap(find.byKey(Key(key)));
     await tester.pumpAndSettle();

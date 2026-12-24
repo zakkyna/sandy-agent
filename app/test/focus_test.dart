@@ -1,3 +1,4 @@
+import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -233,6 +234,10 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('send')));
     await tester.pumpAndSettle();
+    await tester.ensureVisible(find.byKey(const Key('more-0')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('more-0')));
+    await tester.pumpAndSettle();
     await tester.ensureVisible(find.byKey(const Key('remove-0')));
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('remove-0')));
@@ -252,17 +257,21 @@ void main() {
     expect(focused(), first);
   }, variant: macOS);
 
-  testWidgets('More shows Quote and focuses it', (tester) async {
+  testWidgets('More never starts on Remove, and Quote returns to the box', (
+    tester,
+  ) async {
     final state = await open(tester);
     await tester.enterText(field, 'Price list');
     await tester.pump();
     await tester.tap(find.byKey(const Key('send')));
     await tester.pumpAndSettle();
-    final key = state.outbox.requests.single.key;
     await tabTo(tester, 'more-0');
     await press(tester, LogicalKeyboardKey.enter);
-    expect(focused(), 'quote $key');
     await press(tester, LogicalKeyboardKey.enter);
+    expect(state.outbox.requests, hasLength(1));
+    await tabTo(tester, 'quote-0');
+    await press(tester, LogicalKeyboardKey.enter);
+    expect(focused(), 'composer');
     expect(state.composer.text, 'Price list\n');
     expect(state.outbox.requests, hasLength(1));
   }, variant: macOS);
@@ -277,6 +286,8 @@ void main() {
     await tester.pumpAndSettle();
     final key = state.outbox.requests.single.key;
     await tester.enterText(field, 'half written');
+    await tabTo(tester, 'more-0');
+    await press(tester, LogicalKeyboardKey.enter);
     await tabTo(tester, 'remove-0');
     await press(tester, LogicalKeyboardKey.enter);
     expect(focused(), 'undo-request');
@@ -371,6 +382,85 @@ void main() {
     expect(focused(), 'composer');
   }, variant: macOS);
 
+  // A finger leaves the box focused. A mouse takes it out, so Remove goes on
+  // to Undo.
+  for (final (kind, size, platform, afterRemove) in const [
+    (
+      PointerDeviceKind.touch,
+      Size(360, 780),
+      TargetPlatform.android,
+      'composer',
+    ),
+    (
+      PointerDeviceKind.mouse,
+      Size(1280, 800),
+      TargetPlatform.macOS,
+      'undo-request',
+    ),
+  ]) {
+    testWidgets('Quote and Remove work from the menu by ${kind.name}', (
+      tester,
+    ) async {
+      final state = await open(tester, size: size);
+      await tester.enterText(field, 'Price list');
+      await tester.pump();
+      await tester.tap(find.byKey(const Key('send')));
+      await tester.pumpAndSettle();
+      for (final entry in ['quote-0', 'remove-0']) {
+        for (final key in ['more-0', entry]) {
+          await tester.tap(find.byKey(Key(key)), kind: kind);
+          await tester.pumpAndSettle();
+        }
+        expect(focused(), entry == 'quote-0' ? 'composer' : afterRemove);
+      }
+      expect(state.composer.text, 'Price list\n');
+      expect(state.outbox.requests, isEmpty);
+    }, variant: TargetPlatformVariant.only(platform));
+  }
+
+  testWidgets('the menu of a saved request works with the keyboard alone', (
+    tester,
+  ) async {
+    final remove = find.byKey(const Key('remove-0'));
+    final state = await open(tester);
+    await tester.enterText(field, 'Price list');
+    await tester.pump();
+    await tester.tap(find.byKey(const Key('send')));
+    await tester.pumpAndSettle();
+    await tester.enterText(field, 'half written');
+    await tabTo(tester, 'more-0');
+    await press(tester, LogicalKeyboardKey.enter);
+    await press(tester, LogicalKeyboardKey.escape);
+    expect(remove, findsNothing);
+    expect(focused(), 'more-0');
+    await press(tester, LogicalKeyboardKey.enter);
+    // Nothing is chosen yet, so a second Enter does nothing.
+    await press(tester, LogicalKeyboardKey.enter);
+    expect(state.outbox.requests, hasLength(1));
+    await tabTo(tester, 'remove-0');
+    await press(tester, LogicalKeyboardKey.enter);
+    expect(focused(), 'undo-request');
+    expect(sent, hasLength(1));
+  }, variant: macOS);
+
+  testWidgets('Undo of a stopped request focuses its menu, so Enter sends and '
+      'copies nothing', (tester) async {
+    transfer.outcomes = {'NOTES': const FixtureOutcome.stuck()};
+    final state = await attach(tester, [batch[2]], words: 'Use this');
+    await tester.tap(find.byKey(const Key('send')));
+    await tester.pumpAndSettle();
+    await tester.enterText(field, 'half written');
+    await tabTo(tester, 'more-0');
+    await press(tester, LogicalKeyboardKey.enter);
+    await tabTo(tester, 'remove-0');
+    await press(tester, LogicalKeyboardKey.enter);
+    await press(tester, LogicalKeyboardKey.enter);
+    expect(focused(), 'more-0');
+    await press(tester, LogicalKeyboardKey.enter);
+    expect(transfer.attempts, hasLength(1));
+    expect(sent, isEmpty);
+    expect(state.composer.text, 'half written');
+  }, variant: macOS);
   testWidgets('a tap on a phone never takes focus from the editor', (
     tester,
   ) async {
@@ -384,14 +474,14 @@ void main() {
     await tester.showKeyboard(field);
     await tester.pumpAndSettle();
     final id = state.composer.files.first.id;
-    for (final key in ['options-$id', 'remove', 'more-0']) {
+    for (final key in ['options-$id', 'remove', 'more-0', 'quote-0']) {
       await tester.ensureVisible(find.byKey(Key(key)));
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(Key(key)));
       await tester.pumpAndSettle();
     }
     expect(state.composer.files, hasLength(1));
-    expect(find.byKey(const Key('quote-0')), findsOneWidget);
+    expect(state.composer.text, 'Price list\n');
     expect(focused(), 'composer');
   }, variant: TargetPlatformVariant.only(TargetPlatform.android));
 }

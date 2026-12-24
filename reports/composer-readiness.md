@@ -69,10 +69,12 @@ No character was lost, the caret stayed where expected and focus stayed in the e
 
 ## Words and first screen
 
-- The plus button says **Add** on a phone too. Dictation, live voice and formatting stay as icons with a name for screen readers and on long press.
+- The plus button says **Add** at every width and text size. Send takes its own line when the tools leave it no room. Dictation and formatting stay as icons on a phone, with a name for screen readers and on long press.
+- Send is never greyed out. Pressed with nothing to send, it moves the cursor into the box, opens the keyboard and reads the line that explains again.
+- An empty box has one microphone, for dictation. Live voice is in the Add menu. On a phone, Format shows only for a selection or formatted words.
 - Actions in the menu say what they are for ("Create: a PDF, a document or an image") and no longer show the typed shortcut. The shortcut still works.
 - What needs a connected computer sits under one heading that says so, instead of a reason on every row.
-- A saved request shows Edit, Remove and More. Quote is behind More.
+- A saved request shows its state, one word and a menu. The word is Continue after copying stopped, else Edit. The menu holds Remove and Quote, and Edit when Continue took its place. While another request is being changed, only Quote is left, and only for selected words.
 - Rendered and inspected in Indonesian at 1280×800 and 360×780: empty, `@`, `/`, plus menu with and without a catalog, four files, a held request (before this change), dictation, long paste and two saved requests. No physical window or phone was photographed.
 - After this change, rendered from a widget test and inspected in English and Indonesian: a saved request with a copying, a failed and a stopped file at 1280×800 and 360×780; the bar of an open change; the length and changed skill lines; and the first screen at 360×780 with 200% text and 320 points of keyboard, empty, written and too long. These renders are not kept in the repository.
 
@@ -88,7 +90,9 @@ No character was lost, the caret stayed where expected and focus stayed in the e
 - A saved request is not checked against a changed catalog. The host has to refuse an old version.
 - A revocation is taken out of every stored draft and request at once. If the disk takes no write until the app is closed, it is lost on this device and the host has to send it again (T07). Files set aside as unreadable are not rewritten.
 - A folded paste selected and copied in a saved request copies its label. Quote takes its full text.
-- Seen in the renders: the request being changed still shows More under it, which only reveals Quote. At 200% text with a keyboard the length line takes about half of the editor, and the text under it is cut mid line.
+- At 360 points wide, 200% text and an open keyboard, little room is left above the buttons. The line that explains scrolls there. In a render with the app's font only its button showed until it was scrolled. With the much wider test letters in English the line gets no height at all, so wider text than tried here could hide it.
+- While another request is being changed, a request whose copying stopped offers no Continue until the change is sent or cancelled.
+- The menu of a failed saved file notes where the keyboard was only after it has taken focus, so its actions can move focus away from the box on a phone. Not changed here.
 - Pasting with the system keyboard's own paste button may skip formatting and the long-paste offer.
 - Rich HTML reading handles the elements listed in the paste module; tables become lines of text and numbered lists show bullets.
 
@@ -100,6 +104,10 @@ No character was lost, the caret stayed where expected and focus stayed in the e
 - `flutter test integration_test/input_test.dart -d macos` built the debug app and passed its one test, a draft found again after a relaunch. The window could not be brought to the front (`open returned 1`).
 - `integration_test/latency_test.dart` was adapted and analyzes clean. It was not run, so no new timing is claimed.
 - Nothing was run on Linux, Android or iPhone.
+
+## Check of the last piece
+
+24 December 2026, on the same Mac. A temporary widget test with the app's fonts rendered the empty screen, a written sentence, a saved request, its open menu, a stopped copy and an open change in Indonesian at 390×844, and a saved request with a file in English at 1280×800. The pictures were inspected and are not kept in the repository. No phone or person has tried these controls.
 
 ## Device gaps
 

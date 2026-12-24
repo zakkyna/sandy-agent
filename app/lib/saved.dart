@@ -26,11 +26,10 @@ class SavedRequestView extends StatelessWidget {
     required this.outbox,
     required this.request,
     required this.index,
-    required this.moreOpen,
+    required this.selected,
     required this.onSelected,
     required this.onEdit,
     required this.onRemove,
-    required this.onMore,
     required this.onQuote,
     required this.onContinue,
     required this.onStop,
@@ -43,11 +42,12 @@ class SavedRequestView extends StatelessWidget {
   final Outbox outbox;
   final SavedRequest request;
   final int index;
-  final bool moreOpen;
+
+  /// Words of this request are selected.
+  final bool selected;
   final ValueChanged<String> onSelected;
   final VoidCallback onEdit;
   final VoidCallback onRemove;
-  final VoidCallback onMore;
   final VoidCallback onQuote;
   final VoidCallback onContinue;
   final ValueChanged<String> onStop;
@@ -60,7 +60,7 @@ class SavedRequestView extends StatelessWidget {
   /// The focus node of a name, kept by the screen.
   final FocusNode Function(String name) node;
 
-  /// Told when the menu of a row opens and closes.
+  /// Told when a menu opens and closes.
   final ValueChanged<bool> onMenu;
 
   @override
@@ -85,19 +85,6 @@ class SavedRequestView extends StatelessWidget {
       ])
         ref.id: ref,
     }.values.toList();
-    Widget action(
-      String key,
-      String label,
-      VoidCallback run, [
-      FocusNode? focus,
-    ]) => TextButton(
-      key: Key('$key-$index'),
-      focusNode: focus,
-      onPressed: run,
-      style: TextButton.styleFrom(foregroundColor: c.ink2),
-      child: Text(label, style: text.bodySmall),
-    );
-
     return Align(
       alignment: AlignmentDirectional.centerEnd,
       child: Padding(
@@ -150,34 +137,15 @@ class SavedRequestView extends StatelessWidget {
                 ],
               ),
             ),
-            _status(context),
-            if (request.id != null)
-              Wrap(
-                alignment: WrapAlignment.end,
-                children: [
-                  // Nobody has received it, so there is nothing to reply to.
-                  if (moreOpen)
-                    action(
-                      'quote',
-                      t.quoteMessage,
-                      onQuote,
-                      node('quote ${request.key}'),
-                    ),
-                  // One change at a time.
-                  if (outbox.editing == null && !request.sending) ...[
-                    action('edit', t.edit, onEdit, node('edit ${request.key}')),
-                    action('remove', t.remove, onRemove),
-                  ],
-                  if (!moreOpen) action('more', t.more, onMore),
-                ],
-              ),
+            _status(context, words.text.isNotEmpty),
           ],
         ),
       ),
     );
   }
 
-  Widget _status(BuildContext context) {
+  /// What happens next, one word for it, and the rest in a menu.
+  Widget _status(BuildContext context, bool quotable) {
     final t = AppLocalizations.of(context);
     final c = SandyColors.of(context);
     final status = outbox.statusOf(request);
@@ -199,36 +167,99 @@ class SavedRequestView extends StatelessWidget {
       RequestStatus.behind => (t.statusBehind, false),
       RequestStatus.saved => (t.savedNotSent, false),
     };
+    // Nobody can change one that cannot be read, and one change at a time.
+    final free =
+        request.id != null && !request.sending && outbox.editing == null;
+    final stopped = status == RequestStatus.stopped && outbox.editing == null;
+    final entries = [
+      if (free && stopped) ('edit', t.edit, onEdit),
+      if (free) ('remove', t.remove, onRemove),
+      // Nobody has received it, so there is nothing to reply to.
+      if (quotable && request.id != null) ('quote', t.quoteMessage, onQuote),
+    ];
+    final menu =
+        status != RequestStatus.changing &&
+        entries.isNotEmpty &&
+        (selected || entries.any((e) => e.$1 != 'quote'));
+
     return Padding(
       padding: const EdgeInsets.fromLTRB(4, 4, 4, 0),
-      child: Semantics(
-        key: Key('status-$index'),
-        container: true,
-        liveRegion: true,
-        child: Wrap(
-          alignment: WrapAlignment.end,
-          crossAxisAlignment: WrapCrossAlignment.center,
-          spacing: 8,
-          children: [
-            Text(
+      child: Wrap(
+        alignment: WrapAlignment.end,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        spacing: 8,
+        children: [
+          Semantics(
+            key: Key('status-$index'),
+            container: true,
+            liveRegion: true,
+            child: Text(
               words,
               style: Theme.of(context).textTheme.bodySmall!
                   .copyWith(color: attention ? c.attention : c.muted),
             ),
-            if (status == RequestStatus.stopped)
-              _Step(
-                step: 'continue',
-                focus: node('continue ${request.key}'),
-                row: node('saved ${request.files.first.id}'),
-                child: TextButton(
-                  key: Key('continue-$index'),
-                  focusNode: node('continue ${request.key}'),
-                  onPressed: onContinue,
-                  child: Text(t.continueCopy),
-                ),
+          ),
+          if (stopped)
+            _Step(
+              step: 'continue',
+              focus: node('continue ${request.key}'),
+              row: node('saved ${request.files.first.id}'),
+              child: TextButton(
+                key: Key('continue-$index'),
+                focusNode: node('continue ${request.key}'),
+                onPressed: onContinue,
+                child: Text(t.continueCopy),
               ),
-          ],
+            )
+          else if (free)
+            TextButton(
+              key: Key('edit-$index'),
+              focusNode: node('edit ${request.key}'),
+              onPressed: onEdit,
+              child: Text(t.edit),
+            ),
+          if (menu) _menu(context, entries),
+        ],
+      ),
+    );
+  }
+
+  Widget _menu(
+    BuildContext context,
+    List<(String, String, VoidCallback)> entries,
+  ) {
+    final size = Size.square(isDesktop(Theme.of(context).platform) ? 40 : 48);
+    // The button takes no node of its own, so this one stands around it.
+    return Focus(
+      focusNode: node('more ${request.key}'),
+      canRequestFocus: false,
+      skipTraversal: true,
+      child: PopupMenuButton<VoidCallback>(
+        key: Key('more-$index'),
+        tooltip: AppLocalizations.of(context).more,
+        icon: const Icon(Icons.more_horiz),
+        style: IconButton.styleFrom(
+          minimumSize: size,
+          visualDensity: VisualDensity.standard,
+          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
         ),
+        onCanceled: () => onMenu(false),
+        onSelected: (run) {
+          run();
+          onMenu(false);
+        },
+        itemBuilder: (context) {
+          // Asked before the menu takes focus, so the box is still known.
+          onMenu(true);
+          return [
+            for (final (key, label, run) in entries)
+              PopupMenuItem(
+                key: Key('$key-$index'),
+                value: run,
+                child: Text(label),
+              ),
+          ];
+        },
       ),
     );
   }

@@ -1,15 +1,17 @@
 import 'dart:io';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:sandy/draft.dart';
+import 'package:sandy/general.dart';
 
 import 'support.dart';
 
 final sendButton = find.byKey(const Key('send'));
 
 bool canSend(WidgetTester tester) =>
-    tester.widget<FilledButton>(sendButton).onPressed != null;
+    tester.state<GeneralScreenState>(find.byType(GeneralScreen)).canSend;
 
 Future<void> load(WidgetTester tester, state, Content content) async {
   state.composer.load(content);
@@ -108,6 +110,16 @@ void main() {
     tester.platformDispatcher.textScaleFactorTestValue = 2;
     addTearDown(tester.platformDispatcher.clearAllTestValues);
     addTearDown(tester.view.resetViewInsets);
+    // The letters of the app: the test letters are far wider than any of them.
+    await tester.runAsync(() async {
+      final loader = FontLoader('Atkinson')
+        ..addFont(
+          File('assets/fonts/AtkinsonHyperlegibleNext-Regular.ttf')
+              .readAsBytes()
+              .then(ByteData.sublistView),
+        );
+      await loader.load();
+    });
     for (final language in ['en-US', 'id-ID']) {
       final state = await pumpApp(
         tester,
@@ -130,6 +142,7 @@ void main() {
       await tester.tap(find.byKey(const Key('shorten')));
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull, reason: language);
+      expect(find.byIcon(Icons.close_fullscreen), findsOneWidget);
       tester.view.resetViewInsets();
     }
   }, variant: TargetPlatformVariant.only(TargetPlatform.android));

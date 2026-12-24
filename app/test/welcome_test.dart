@@ -126,7 +126,8 @@ void main() {
       final card = tester.getRect(find.byKey(const Key('example-0')));
       final spot = Offset(card.left - 1, card.center.dy);
       final rest = await luminanceAt(tester, spot);
-      // From the editor: Add files, then the first example.
+      // From the editor: Add files, Send, then the first example.
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
       await tester.sendKeyEvent(LogicalKeyboardKey.tab);
       await tester.sendKeyEvent(LogicalKeyboardKey.tab);
       await tester.pumpAndSettle();

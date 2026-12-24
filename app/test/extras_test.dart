@@ -105,6 +105,7 @@ void main() {
     final both = ids();
     expect(both, hasLength(2));
 
+    await tapKey(tester, 'more-0');
     await tapKey(tester, 'remove-0');
     expect(ids(), [both[1]]);
     expect(find.text('Request removed'), findsOneWidget);
@@ -198,7 +199,8 @@ void main() {
 
     state.composer.load(const Content());
     await tester.pumpAndSettle();
-    await tapKey(tester, 'voice');
+    await tapKey(tester, 'add');
+    await tapKey(tester, 'menu-voice');
     expect(find.text('Live voice: Recording'), findsOneWidget);
     await tapKey(tester, 'capture-cancel');
     expect(find.text('Cancelled. Nothing was kept'), findsOneWidget);

@@ -18,7 +18,7 @@ On a phone, the owner can share the spreadsheet from Files, choose the project, 
 
 | Intent | Interaction | Required behavior |
 |---|---|---|
-| Write immediately | Multiline editor, **+**, microphone and one primary action | Open ready to type. Grow with the text, then scroll internally. Expand to a full editor and collapse at the same caret. Keep the action reachable above the keyboard. Use the empty primary position for live voice when available, then Send when there is content. |
+| Write immediately | Multiline editor, **+**, microphone and one primary action | Open ready to type. Grow with the text, then scroll internally. Expand to a full editor and collapse at the same caret. Keep the action reachable above the keyboard. Send stays in one place and always looks the same. Pressed too early, it puts the cursor in the box and says again what is wrong. An empty box offers one microphone, for dictation. Live voice is in the Add menu. |
 | Edit precisely | Select, cut, copy, paste, undo, redo, indent, quote, format text and code | Keep headings, emphasis, links, lists and line breaks from a rich paste. Support plain-text paste, Markdown, emoji, code fences and mixed writing directions. Preserve the visible formatting after Send. |
 | Find an action | Type `/` or open **+ → Tools** | Search localized names, aliases and recent choices. Show what each action does and why one may be unavailable. Pick, inspect, change or remove it before sending. |
 | Name a skill or source | Type `@` anywhere a new word can start, or open **+ → Mention** | Search **Skills**, attached files, Library results, permitted projects, conversations, connected apps and tools. Group results and disambiguate by source and version. Include only items this device may know exist. |

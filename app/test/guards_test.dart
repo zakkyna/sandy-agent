@@ -183,6 +183,8 @@ void main() {
     store.drafts = true;
     await tester.enterText(field, 'next');
     await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('more-0')));
+    await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('remove-0')));
     await tester.pumpAndSettle();
     expect(state.outbox.requests, hasLength(1));

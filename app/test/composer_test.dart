@@ -173,10 +173,10 @@ void main() {
     final saved = File(state.widget.store.fileFor(state.scope).path)
         .readAsStringSync();
     expect(saved, isNot(contains(digestB)));
-    expect(
-      tester.widget<ButtonStyleButton>(find.byKey(const Key('send'))).enabled,
-      isFalse,
-    );
+    await tester.tap(find.byKey(const Key('send')));
+    await tester.pumpAndSettle();
+    expect(state.composer.text, content.text);
+    expect(state.outbox.requests, isEmpty);
   });
 
   testWidgets('an older draft format is preserved byte for byte', (
