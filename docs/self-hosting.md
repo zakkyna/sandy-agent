@@ -4,7 +4,7 @@
 
 The [product specification](../SANDY-AGENT.md#where-sandy-runs) requires an optional 24/7 mode. This is a design for a future build. No server package, hosting service or uptime commitment exists today.
 
-A bakery owner asks for a checked menu at 07:00. The approved list, PDF tool and AI are available on the owner's server. The laptop and phone can both be off overnight. The owner opens the completed PDF from the phone in the morning. A second request for yesterday's sales waits for the laptop that holds the sales file. Sandy explains that dependency without interrupting the menu job.
+A person asks for a checked price list PDF at 07:00 (U28). The list, PDF tool and AI are on their server. The laptop and phone can both be off overnight. They open the PDF from the phone in the morning.
 
 ## Choosing a home for the workspace
 
@@ -12,7 +12,7 @@ A bakery owner asks for a checked menu at 07:00. The approved list, PDF tool and
 - **On my own server** runs the same agent without a desktop session. Target a supported Linux VPS, home server or always-on mini PC. Evaluate a NAS only if its Linux environment, persistent storage, architecture and resources pass the same checks. The phone and desktop are clients. Both may disconnect after the server accepts work.
 - **Managed hosting** could follow a successful self-hosting trial. Keep this option out of setup until a service, operator, handling of private data, pricing and support obligations have been approved.
 
-One workspace has one active host. A fresh server begins with an empty workspace. Connecting to it copies no laptop data. A second installation never acquires an existing workspace by discovering its files. Treat a [move](#moving-an-existing-workspace) as a separate capability.
+One workspace has one active host. A fresh server begins with an empty workspace. Connecting to it copies no laptop data. A second installation never acquires an existing workspace by discovering its files. [Moving a workspace](#moving-an-existing-workspace) is not offered.
 
 ## From installation to the first result
 
@@ -42,7 +42,6 @@ Use the paired transport selected at T10. Keep administration private. An option
 | Condition | Behavior |
 |---|---|
 | All inputs available | Run the approved task with the clients closed. Persist the result, checks and receipt. Send a generic notification if enabled. |
-| Laptop needed | Show **Waiting for laptop** on that step only. Offer waiting, sharing a selected version or canceling. Recheck content, permissions and freshness when the laptop returns. Never substitute an older copy silently. |
 | Server unreachable | An active client marks the view stale within 60 seconds of lost contact, with the last confirmed time. On wake, treat status as unverified until refreshed. Preserve drafts locally. Reconcile pending Stop and message IDs on reconnect. |
 | Model unavailable or limit reached | Name the missing capability or exhausted allowance. Pause the dependent step. Keep access to previous results. No transfer to a paid or remote service by default. |
 | Approval required | Hold the exact action for an authorized, verified user. If nobody responds before expiry, perform no action. Request a new preview if still needed. All delivery tests through M5 use a simulator. |
@@ -50,23 +49,16 @@ Use the paired transport selected at T10. Keep administration private. An option
 
 A server needs its own eligible AI route. Check an on-host model against the actual hardware or use an explicitly authorized service through a supported sign-in. A laptop sign-in provides no server credential. Do not transfer cookies or provider sessions. “Only on this computer” excludes a VPS. Consent to transfer an attachment through the [composer](chat-composer.md#attach-any-file-type) grants no permission to forward it to either AI.
 
-Before enabling a routine, show the named time zone, next occurrence, missed-run policy, source locations, output, permitted actions and finite limits per run and time window. For example, prepare one menu per local day and allow one retry within the same reservation, with zero additional spending. Include reviews, parallel branches and retries in the same allowance. Persist usage across restart and any verified move. If usage is uncertain, hold the reservation.
+Before enabling a routine, show the named time zone, next occurrence, missed-run policy, source locations, output, permitted actions and finite limits per run and time window. For example, prepare one menu per local day and allow one retry within the same reservation, with zero additional spending. Include reviews and retries in the same allowance. Persist usage across restart. If usage is uncertain, hold the reservation.
 
 Use a stable routine and scheduled-slot identity. A daily draft may catch up once with current data. Skip an expired reminder. Ask before producing a backlog of period-specific reports. Define behavior for skipped or repeated local times. No burst of work after downtime. A pause or revocation wins over a missed slot. An active client cannot take over automatically on connection loss.
 
 ## Moving an existing workspace
 
-A local process lock protects only one installation. A previous server image or a restored laptop could otherwise run the same schedule again. Keep moves disabled unless the participating hosts and execution paths can enforce a single current owner even after restoring either machine. Fresh server installation and ordinary offline desktop use have no dependency on a transfer service.
-
-1. Preview the old and new hosts, selected records and copies, excluded files, downtime, required new grants and remaining device dependencies. Include the minimum evidence needed for receipts, versions, deletion, cost limits and pending actions. Refuse an incomplete move. Never export keys, sessions or reusable approvals.
-2. Obtain explicit confirmation. Stop new dispatch, drain or hold work, record unresolved effects and take a consistent snapshot. Verify the manifest at the destination with execution disabled. Canceling before the ownership change can return the original host to service after checking authority.
-3. Commit ownership once through an independently trusted record outside both restorable snapshots. Advance the ownership generation. A participating host must prove current ownership before work, scheduling and effects. Reject old generations at execution boundaries. An offline former host, old client or restored image cannot resume from a cached grant. A host version that cannot enforce this rule is ineligible to move.
-4. After commit, recover only the new host, re-pair devices, review required access and reconcile pending work. Returning to the previous machine requires another verified move. If current ownership cannot be verified, keep dispatch paused. Inform owners that transfer may introduce an online verification dependency before consent.
-
-Test crashes before and after each step in both directions, including booting the original image while the new host is unreachable. Keep the transfer mechanism an open engineering decision until U30 passes. A raw backup restore on another machine cannot bypass this rule.
+Not offered. To use a new computer or an old backup, restore it (U18). A restored copy starts with access, schedules and pending actions held until they are checked. A raw backup never grants a second host the right to act by itself.
 
 ## Evidence for a supported configuration
 
-Use [U26–U30](superpowers/plans/2026-12-23-sandy-agent.md#coverage-index). For each advertised package and host class, record installation, resource use, costs, a continuous 24-hour trial including unattended scheduled work, and a separate outage, upgrade, backup and restore exercise. Record actual timestamps, power loss, missed slots, duplicate counts, revocation and pending effects. Repeat mobile control on each claimed platform. Publish only observed limits. A day of operation cannot establish an uptime guarantee.
+Use [U26, U28 and U29](superpowers/plans/2026-12-23-sandy-agent.md#coverage-index). For each advertised package and host class, record installation, resource use, costs, a continuous 24-hour trial including unattended scheduled work, and a separate outage, upgrade, backup and restore exercise. Record actual timestamps, power loss, missed slots, duplicate counts, revocation and pending effects. Repeat mobile control on each claimed platform. Publish only observed limits. A day of operation cannot establish an uptime guarantee.
 
-A failed self-hosting test withholds that configuration. A failed move withholds transfer. A shared defect in permissions, data integrity or duplicate execution also blocks affected desktop paths. The original free desktop and phone pilot retains its own acceptance criteria.
+A failed self-hosting test withholds that configuration. A shared defect in permissions, data integrity or duplicate execution also blocks affected desktop paths. The original free desktop and phone pilot retains its own acceptance criteria.

@@ -1,3 +1,5 @@
+Older text. The cases in it are replaced by docs/real-cases.md.
+
 # Choosing a foundation for Sandy Agent
 
 **Initial architecture evaluation · 23 December 2026 UTC**

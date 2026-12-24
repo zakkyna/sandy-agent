@@ -4,17 +4,19 @@
 
 Applies to General and every project on desktop, iPhone and Android, whether the work runs on the computer or a [personal server](self-hosting.md). No implementation, device trial or parity result exists yet.
 
-Writing to Sandy should feel as fluid and capable as writing in ChatGPT and Claude. A first-time user can simply ask. Someone doing repeat work can pick a skill, bring in several sources, dictate the last sentence and steer a running job without leaving the conversation. A plain multiline text field alone fails this requirement.
+Writing to Sandy should feel as fluid and capable as writing in ChatGPT and Claude (U36). A first-time user can simply ask. The plus button and plain words must be enough. Shortcuts stay optional. A person can bring in several files, dictate the last sentence and steer a running job without leaving the conversation. A plain multiline text field alone fails this requirement.
 
 **Implementation choice.** Use one adaptive Flutter editor on desktop, Android and iOS. [T02](superpowers/plans/2026-12-23-sandy-agent-m1.md#choose-one-editor-for-the-client) starts with Flutter editing controls and compares a rich editor only where needed. Keep the editable draft on the device. Submit a frozen sequence of text, formatting and selected references to the Rust host. Typing and selection run independently of AI streaming. Test actual keyboards, pasted content and assistive technology on each platform.
 
-## One request, two ways to write it
+## One request, in plain words
 
-A bakery owner drops a spreadsheet and a photo into General. They type “Make tomorrow’s menu like last Friday’s.” Sandy can offer the previous menu and ask which one if several fit. The same owner can type `/create`, select **PDF**, type `@`, pick **Menu layout** under **Skills**, then choose Friday’s exact PDF under **Results**. They can reference the sheet by name in the sentence and remove the photo before sending. Both routes use the same file permissions and checks.
+A person adds a price list and a photo. They type “Make the PDF like the one from last Friday.” Sandy offers the earlier file and asks which one if several fit (U01, U24). The **+** menu adds files and picks earlier results. Shortcuts, where they exist, choose the same things with the same file permissions and checks.
 
-On a phone, the owner can share the spreadsheet from Files, choose the project, photograph a price tag, dictate the correction and edit the amount before sending. The phone shows which computer or server will receive it. A fresh attachment does not give Sandy access to the rest of the folder.
+On a phone, the person can share the file from Files, photograph a price tag, dictate the correction and edit the amount before sending (U35). The phone shows which computer or server will receive it. A new attachment does not give Sandy access to the rest of the folder.
 
 ## What the person can do
+
+Dictation and photo (U35) are required. Live voice and screen or window sharing are "Owner, optional" wherever this page names them. No task depends on them.
 
 | Intent | Interaction | Required behavior |
 |---|---|---|
@@ -36,6 +38,8 @@ Keep the first view quiet. At a 360 CSS pixel width leave room for typing, with 
 
 ### Slash commands and mentions
 
+Optional. Few people type them. Nothing here is a release condition. What exists may stay.
+
 - Offer actions such as `/search`, `/research`, `/create` (document, canvas or image), `/analyze`, `/review`, `/schedule` and `/skills`. Route the choice through Sandy's actual tools. For example, `/schedule` drafts a schedule for review. The picker never installs a skill or starts a task. Keep disabled actions out of quick choices and explain missing capabilities in the full menu.
 - `@` opens suggestions at the caret. `@skill` narrows to Skills. Searching the skill name directly works too. Show an inline, removable label and retain the surrounding sentence. Support several explicit selections, including a skill and two conflicting file versions. Let users inspect or remove each selection with touch or keyboard. A renamed skill retains its identity. A removed or changed one needs review. Never silently switch to another skill with the same name.
 - Open suggestions on deliberate typing at a token boundary outside code. Preserve email addresses, paths, URLs, quoted text, pasted commands and unselected tokens literally. Avoid triggering actions during input method editor (IME) composition. Arrow keys navigate, Enter accepts a highlighted option, Escape dismisses and returns the caret. Selecting an option never sends. Announce the option, group and count to screen readers.
@@ -52,7 +56,7 @@ The picker, drop target and upload path accept **any file extension**, including
 
 Target readers include text, source code, PDFs, documents, slides, spreadsheets, structured data, images, audio, video and archives. Test extraction by page, sheet, slide or time range. Apply resource limits to previews, decompression and derived content. Treat macros, executables, HTML and embedded instructions as inert data. Isolate readers. Do not run content, follow embedded links, request passwords in chat or unpack automatically. Never grant a whole folder because one file is present.
 
-For the 12-file test, use two distinct spreadsheets named `prices.xlsx`, an extensionless text file, an unfamiliar binary, an oversized video, a broken PDF, a protected archive, an inert macro-enabled sample, a partially readable slide deck, a photo, a short audio clip and a source file. Define expected bytes, coverage and refusal per available reader before the run. Use fictional content. Compare the selected subset with the actual request and the final source list.
+For the file test, use the files people have: a PDF, a photo, an Excel file, a Word file, a plain text, one damaged file and one very large file. Define expected bytes, coverage and refusal for each before the run. Use fictional content. Compare the selected files with the actual request and the final source list.
 
 Keep data on the composing device until an explicit transfer within a visible grant. Sending to the selected host, using a connected app, sharing with a lead AI, sharing with a reviewer and delivering an attachment externally are distinct permissions. Show a compact destination summary, with the exact material available to inspect. Never carry transfer consent over to a different destination. Changing it cancels unfinished transfers and explains which copies already arrived. Request microphone, camera or screen access only for the chosen action. Disclose remote transcription before recording. Stop and release capture on cancel. Clean up temporary copies on discard or expiry, preserving original files and accepted versions.
 
@@ -71,17 +75,15 @@ On Send, freeze one version of the request. New typing belongs to a new draft im
 
 ## How to prove it feels right
 
-These are proposed gates. No performance results have been collected. Run scripted checks on each supported baseline, then compare the real interactions with ChatGPT and Claude. The [plan](superpowers/plans/2026-12-23-sandy-agent.md#coverage-index) tracks U31–U36.
+These are proposed gates. No performance results have been collected. Run scripted checks on each supported baseline, then compare the real interactions with ChatGPT and Claude. The [plan](superpowers/plans/2026-12-23-sandy-agent.md#coverage-index) tracks U31 and U33–U36.
 
 | Check | Pass condition |
 |---|---|
 | Responsiveness | With a 10,000-character draft, 12 file entries, a 1,000-item permitted catalog and an answer streaming, measure at least 100 samples per interaction on each baseline. At the 95th percentile, key to painted edit ≤50 ms, trigger to local suggestions ≤100 ms and Send to visible pending state ≤100 ms. Report slower outliers and remote completion separately. No lost characters, jumping caret, stolen focus or scroll reset. |
 | Recovery and controls | Interrupt 50 draft, transfer and restart cycles. Lose at most one second of unsaved typing on forced termination, nothing after a confirmed save. In 100 submit, retry, steer, queue and Stop races, zero unintended sends, duplicate effects, missing accepted messages or changes to the frozen request. |
-| Attachments and permission | Mix 12 files including duplicate names, extensionless, unknown, oversized, damaged, protected, active and partially readable samples. Every item has a truthful state and a next action. Observe zero unapproved transfers of contents, names, draft queries or recordings. |
+| Attachments and permission | Add a PDF, a photo, an Excel file, a Word file, a plain text, one damaged and one very large file. Every item has a truthful state and a next action. Observe zero unapproved transfers of contents, names, draft queries or recordings. |
+| Same feel as the apps people know | On each available device do the same three things in ChatGPT or Claude and in Sandy: write and send, add a file and send, correct while the answer comes. Sandy needs no extra step and no explanation. Record version, device, active time without waiting for the model, and every place where Sandy was slower or unclear, and fix those. A device or app that was not available is “not verified”. |
 | Physical access | Start in M1 with an isolated editor on a real iPhone and Android device. Repeat on paired builds. Use Japanese or Chinese composition, Indonesian dictation, mixed right-to-left text, hardware keys, VoiceOver, TalkBack, desktop screen reader, large text and reduced motion. Complete attach, mention, edit, submit and Stop without losing focus. |
-| Comparative usability | Recruit 12 regular users, six per reference app. Swap which app goes first. Have each group repeat the matched tasks on desktop, iPhone and Android with equivalent variants and rest breaks. For each run, write a multiline request, choose a tool or source, add mixed files, correct a dictated prompt and change course mid-answer. Match outcomes and use fictional material. Record version, platform, plan, assistance, errors and active time excluding model waits. Log unmatched features separately. |
-
-For each app and device comparison, aim for at least equal completion, median active time no more than 115% of the reference, and five of six users rating Sandy at least as fluid. Use the same successful pairs for both medians. If the reference median is zero, report the absolute difference and require no increase. With no matched completions, mark the comparison unverified. Keep every failed or missing comparison visible. For each device, count the following checks independently. At least 11 of 12 should send a supplied short request within ten seconds without opening a menu, identify who gets which files and correctly choose between queue, steer and Stop on the first try. Treat this as a formative test. Never infer broad parity from a small sample or a fast synthetic run.
 
 ### Reference coverage
 
@@ -89,7 +91,7 @@ These are documented examples to check in the actual apps. Controls can differ b
 
 | Reference behavior | Sandy acceptance case |
 |---|---|
-| [ChatGPT app mentions](https://help.openai.com/en/articles/11487775-connected-apps-in-chatgpt) and [Claude’s plus and slash menu](https://support.claude.com/en/articles/11176164-use-connectors-to-extend-claude-s-capabilities) | U32. Discover a tool by touch, then select it by keyboard. Include skills as named choices alongside apps and files. |
+| [ChatGPT app mentions](https://help.openai.com/en/articles/11487775-connected-apps-in-chatgpt) and [Claude’s plus and slash menu](https://support.claude.com/en/articles/11176164-use-connectors-to-extend-claude-s-capabilities) | U36. Add a file or pick a tool by touch with the plus button. |
 | [ChatGPT release notes](https://help.openai.com/en/articles/6825453-chatgpt-release-notes) cover formatted paste, long text attachments, Library reuse and suggested replies. | U31 and U33. Move a paste back to the editor, reuse a result without retransmission and dismiss or edit a suggestion. |
 | [ChatGPT file handling](https://help.openai.com/en/articles/8555545-uploading-files-audio-and-videos-to-chatgpt) and [Claude attachments](https://support.claude.com/en/articles/8241126-upload-files-to-claude) describe supported input types and limits. | U33. Attach a mixed batch and explain the actual coverage of each reader independently of upload support. |
 | [Claude model, effort and thinking controls](https://support.claude.com/en/articles/8664678-change-the-model-effort-and-thinking-settings) | U35. Keep Auto as the starting point. Select an eligible override without losing the draft or changing future requests. |
