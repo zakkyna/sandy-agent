@@ -13,8 +13,11 @@ This report is not complete. It holds the T05b part only. The M1 exit walkthroug
 - A published change stays when the file or the plan changes. A later instruction about the same product replaces one that never ran. After an outside edit Sandy asks once when a relative change lost its base.
 - A request that met an unreadable file runs when the file changes. A direction the menu cannot follow, such as a date, is asked about.
 - A storage error frees the lease and keeps a saved candidate.
-- A job records what it is made from and what it only mentions. When a file, a date or a decision changes, a result made from it is redone in the background, and a result that only mentions it waits for a look. Everything else stays. Something Sandy may no longer see holds the result until access returns, without a new run.
-- Change numbers in General no longer show how many other channels a shared decision touched.
+- A job records what it is made from and what it only mentions. When a file, a date or a decision changes, a result made from it is redone in the background, and a result that only mentions it waits for a look. A result with both kinds of change also waits, and the owner's Resume redoes it. Everything else stays. Something Sandy may no longer see holds the result until access returns, without a new run.
+- A device that may not read one of those inputs is told the same thing before and after the hidden input changes.
+- A retry or redo that Sandy starts itself keeps the queued follow-up waiting.
+- An older look at the files is read again instead of overruling a newer one.
+- The General revision moves only with changes in channels the device may use.
 
 ### Command output
 
@@ -28,9 +31,9 @@ This report is not complete. It holds the T05b part only. The M1 exit walkthroug
 | headless | 8 |
 | menu | 19 |
 | restart | 39 |
-| revision | 65 |
+| revision | 77 |
 | shared_decision | 23 |
-| Flutter | 56 |
+| Flutter | 57 |
 
 Flutter analyze reported no issues. Schema version is 3 (`003-attempts.sql`). No new direct dependency. Not run on Linux here.
 
@@ -42,6 +45,7 @@ Flutter analyze reported no issues. Schema version is 3 (`003-attempts.sql`). No
 - The source is read again inside the publish transaction. A file edited after that read and before the commit is not seen. T06 must check when the file is opened.
 - An instruction Sandy asked about is replaced by the next one. This includes a question the worker raised about the instruction.
 - A person cannot yet see why a result waits for a look, beyond the state and a fixed reason. T06 draws it.
+- A device that may not read an input of a job sees no result of it in the overview. Opening a known result number still returns the file, marked incomplete. A question Sandy asks about that job still shows.
 - A revised direction settles a clarification. There is no separate answer command.
 - The restore part of U18 belongs to T09.
 - Results outside General are still not listed in the General overview. Open questions from every granted channel now are.
