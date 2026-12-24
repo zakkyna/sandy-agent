@@ -106,6 +106,10 @@ pub enum WorkerReply {
 }
 pub trait Worker {
     fn run(&self, assignment: &Assignment, cancellation: &dyn Cancellation) -> WorkerReply;
+    /// Whether fixed rules make the output, not a model.
+    fn scripted(&self) -> bool {
+        false
+    }
 }
 
 /// A file attached to a message, as far as Sandy could read it.

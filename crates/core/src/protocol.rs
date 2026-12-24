@@ -42,6 +42,14 @@ pub enum Query {
         offset: u64,
         length: u64,
     },
+    /// The picture of one page of the file, read like the file itself.
+    ReadPage {
+        result_id: String,
+        version: String,
+        page: u64,
+        offset: u64,
+        length: u64,
+    },
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -495,6 +503,13 @@ struct ReadArtifactRequest {
     version: String,
     offset: u64,
     length: u64,
+    #[serde(default, deserialize_with = "not_null")]
+    page: Option<u64>,
+}
+
+/// A field that may be left out, but not sent as null.
+fn not_null<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<u64>, D::Error> {
+    u64::deserialize(deserializer).map(Some)
 }
 
 #[derive(Deserialize)]
@@ -629,14 +644,32 @@ pub fn decode_request(bytes: &[u8]) -> Result<Request, RefusalCode> {
             if !valid_id(&request.result_id)
                 || !valid_id(&request.version)
                 || request.length > 32768
+                || request.page == Some(0)
             {
                 return Err(RefusalCode::InvalidRequest);
             }
-            Ok(Request::Query(Query::ReadArtifact {
-                result_id: request.result_id,
-                version: request.version,
-                offset: request.offset,
-                length: request.length,
+            let ReadArtifactRequest {
+                result_id,
+                version,
+                offset,
+                length,
+                page,
+                ..
+            } = request;
+            Ok(Request::Query(match page {
+                None => Query::ReadArtifact {
+                    result_id,
+                    version,
+                    offset,
+                    length,
+                },
+                Some(page) => Query::ReadPage {
+                    result_id,
+                    version,
+                    page,
+                    offset,
+                    length,
+                },
             }))
         }
         "OpenResult" => {

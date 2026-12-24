@@ -203,7 +203,7 @@ class GeneralScreenState extends State<GeneralScreen>
       RefusedReply() => _Notice.refused,
       OverviewReply() => null,
       ControlReply() => null,
-      InputReply() => null,
+      InputReply() || ResultReply() || ArtifactReply() => null,
     };
     if (notice != null && mounted) setState(() => _notice = notice);
   }

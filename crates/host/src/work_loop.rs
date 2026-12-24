@@ -21,7 +21,7 @@ const ERROR_WAIT: Duration = Duration::from_secs(1);
 
 /// The stored copies of attached files. A source id names the content, so this
 /// never needs the database, which a publishing transaction holds.
-struct Inputs<'a>(&'a Files);
+pub(crate) struct Inputs<'a>(pub(crate) &'a Files);
 
 fn source_id(size: u64, digest: &str) -> String {
     format!("inp_{size}_{digest}")

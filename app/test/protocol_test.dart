@@ -37,6 +37,8 @@ void main() {
     OverviewReply() => 'ok',
     ControlReply() => 'ok',
     InputReply() => 'ok',
+    ResultReply() => 'ok',
+    ArtifactReply() => 'ok',
     RefusedReply(:final code) => code,
     UpdateNeededReply() => 'update',
   };
@@ -153,6 +155,101 @@ void main() {
         reason: field,
       );
     }
+  });
+
+  test('cards decode strictly', () {
+    final cases = (fixture('card-exchanges.json')! as List<Object?>)
+        .cast<Map<String, Object?>>();
+    Map<String, Object?> request(int i) =>
+        cases[i]['request']! as Map<String, Object?>;
+    final id = request(0)['resultId']! as String;
+    expect(openResult(resultId: id, version: '2'), request(0));
+    expect(
+      readArtifact(resultId: id, version: '2', offset: 0, length: 12, page: 1),
+      request(2),
+    );
+    expect(
+      readArtifact(resultId: id, version: '2', offset: 0, length: 12),
+      Map.of(request(2))..remove('page'),
+    );
+
+    final opened = cases[0]['reply']! as Map<String, Object?>;
+    final card = (decodeReply(opened) as ResultReply).card;
+    expect(
+      (card.id, card.version, card.state, card.current),
+      (id, '2', CardState.checked, true),
+    );
+    expect(
+      (card.title, card.items, card.sourceName, card.othersMatch),
+      ('Bakery', 3, 'bakery.csv', false),
+    );
+    expect((card.olderVersions.single, card.scripted), ('1', true));
+    expect((card.pageWidth! < card.pageHeight!, card.size > 0), (true, true));
+    final change = card.changes.single;
+    expect(
+      (change.name, change.before, change.after, change.at!.length),
+      ('brownies', 'Rp30.000', 'Rp35.000', 4),
+    );
+    final amounts = card.checks.firstWhere((c) => c.name == 'amounts');
+    expect(
+      (amounts.outcome, amounts.item, amounts.expected, amounts.found),
+      (CheckOutcome.pass, 'brownies', 'Rp35.000', 'Rp35.000'),
+    );
+    expect(card.checks.last.outcome, CheckOutcome.stated);
+
+    final changed = (decodeReply(cases[1]['reply']) as OverviewReply).results;
+    expect(
+      (changed.single.state, changed.single.title),
+      (CardState.changedOutside, 'Bakery'),
+    );
+    expect((decodeReply(cases[2]['reply']) as ArtifactReply).bytes, [
+      137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, //
+    ]);
+    expect((decodeReply(cases[3]['reply']) as RefusedReply).code, isNotEmpty);
+
+    // What the host sends when it cannot describe a result at all.
+    final bare = (decodeReply({
+      'protocol': {'major': 1, 'minor': 0},
+      'status': 'ok',
+      'view': {
+        'viewRef': 'general',
+        'revision': 'r',
+        'questions': <Object?>[],
+        'work': <Object?>[],
+        'results': [
+          {
+            'resultId': 'a',
+            'version': '1',
+            'status': 'unavailable',
+            'state': 'changed_outside',
+          },
+        ],
+      },
+    }) as OverviewReply).results.single;
+    expect((bare.state, bare.workId), (CardState.changedOutside, ''));
+
+    void refused(String why, void Function(Map<String, dynamic>) change) {
+      final copy = jsonDecode(jsonEncode(opened)) as Map<String, dynamic>;
+      change(copy['result'] as Map<String, dynamic>);
+      expect(decodeReply(copy), isA<UpdateNeededReply>(), reason: why);
+    }
+
+    refused('no state', (r) => r.remove('state'));
+    refused('new state', (r) => r['state'] = 'mostly_checked');
+    refused('new outcome', (r) => r['checks'][0]['outcome'] = 'probably');
+    refused('no work', (r) => r.remove('outcomeId'));
+    refused('items', (r) => r['items'] = '3');
+    refused('at outside', (r) => r['changes'][0]['at'][2] = 1.5);
+    refused('at short', (r) => r['changes'][0]['at'] = [0.1]);
+    refused('older', (r) => r['olderVersions'] = [1]);
+    expect(
+      decodeReply({
+        'protocol': {'major': 1, 'minor': 0},
+        'status': 'ok',
+        'data': 'not base64!',
+      }),
+      isA<UpdateNeededReply>(),
+    );
   });
 
   test('the table covers every fixture exchange', () {

@@ -58,6 +58,9 @@ fn language(heard: &Heard) -> &'static str {
 }
 
 impl Worker for Scripted {
+    fn scripted(&self) -> bool {
+        true
+    }
     fn run(&self, assignment: &Assignment, cancellation: &dyn Cancellation) -> WorkerReply {
         let mut list = assignment.base.clone();
         let mut changes = Vec::new();

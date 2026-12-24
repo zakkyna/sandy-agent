@@ -1,10 +1,12 @@
-use crate::store::attempts::{Acceptance, Leased, Next};
+use crate::files::inspect_pdf::inspect_pdf;
+use crate::store::attempts::{Acceptance, Leased, Next, Seen};
 use crate::store::{Check, CheckOutcome};
 use crate::workspace::Workspace;
 use sandy_core::ports::{
     Artifacts, Assignment, Cancellation, Documents, Operation, Session, Worker, WorkerReply,
 };
 use sandy_core::protocol::RefusalCode;
+use sandy_core::work::card::Row;
 use sandy_core::work::menu::{self, CheckState, ExpectedMenu, SourceVersion, VerificationStatus};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
@@ -297,13 +299,14 @@ fn run_leased(
         Ok(v) => v,
         Err(_) => return fail(workspace, session, &lease),
     };
-    let (checks, passed) = if current_digest.as_deref() != Some(&lease.digest) {
+    let (checks, passed, document) = if current_digest.as_deref() != Some(&lease.digest) {
         (
             vec![source_changed(&lease, current_digest.as_deref())],
             false,
+            inspect_pdf(&artifact_bytes).ok(),
         )
     } else {
-        let verification =
+        let (verification, document) =
             match crate::files::verify_saved(&artifact_bytes, &source, &expected, &proposal) {
                 Some(v) => v,
                 None => return fail(workspace, session, &lease),
@@ -322,8 +325,21 @@ fn run_leased(
                 evidence: c.evidence,
             })
             .collect();
-        (checks, passed)
+        (checks, passed, Some(document))
     };
+    let seen = document.map(|document| Seen {
+        document,
+        file_rows: context
+            .original
+            .rows
+            .iter()
+            .map(|row| Row {
+                name: row.name.clone(),
+                amount: menu::format_rupiah(row.amount),
+            })
+            .collect(),
+        scripted: worker.scripted(),
+    });
     if workspace.closed.load(Ordering::SeqCst) {
         return Err(RefusalCode::Unavailable);
     }
@@ -340,6 +356,7 @@ fn run_leased(
             reread: &|| documents.read(&lease.source_id).map(|b| hash(&b)),
             applied: &applied,
             artifact: &artifact,
+            seen: seen.as_ref(),
             files: &workspace.files,
             change: &change,
             new_result: &new_result,

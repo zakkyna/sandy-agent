@@ -1,7 +1,9 @@
 use hayro::hayro_interpret::hayro_cmap::BfString;
 use hayro::hayro_interpret::hayro_syntax::Pdf;
+use hayro::hayro_interpret::hayro_syntax::page::Page;
 use hayro::hayro_interpret::util::TransformExt;
 use hayro::kurbo::{BezPath, Rect, Shape};
+use hayro::vello_cpu::Pixmap;
 use hayro::vello_cpu::color::palette::css::WHITE;
 use hayro::{PixmapSettings, RenderCache, RenderSettings};
 use hayro_interpret::font::{Glyph, GlyphRun};
@@ -24,6 +26,8 @@ pub struct ObservedDocument {
     pub page_size: (f32, f32),
     pub title: Option<ObservedTitle>,
     pub rows: Vec<ObservedRow>,
+    /// Where the amount of each row stands, when it has one.
+    pub amount_bounds: Vec<Option<[f32; 4]>>,
     pub png: Vec<u8>,
 }
 
@@ -155,20 +159,43 @@ impl Device<'_> for Extractor {
 }
 
 pub fn inspect_pdf(bytes: &[u8]) -> Result<ObservedDocument, InspectError> {
+    guarded(bytes, || inspect(bytes))
+}
+
+/// The picture of one page, counted from one, at the scale the checks look at.
+pub(crate) fn page_png(bytes: &[u8], number: u64) -> Result<Vec<u8>, InspectError> {
+    guarded(bytes, || {
+        let pdf = Pdf::new(bytes.to_vec()).map_err(|_| InspectError::Invalid)?;
+        let page = usize::try_from(number)
+            .ok()
+            .and_then(|number| number.checked_sub(1))
+            .and_then(|index| pdf.pages().get(index))
+            .ok_or(InspectError::Invalid)?;
+        dimensions(page)?;
+        render(page).into_png().map_err(|_| InspectError::Render)
+    })
+}
+
+fn corners(bounds: Rect) -> [f32; 4] {
+    [
+        bounds.x0 as f32,
+        bounds.y0 as f32,
+        bounds.x1 as f32,
+        bounds.y1 as f32,
+    ]
+}
+
+fn guarded<T>(
+    bytes: &[u8],
+    read: impl FnOnce() -> Result<T, InspectError> + std::panic::UnwindSafe,
+) -> Result<T, InspectError> {
     if bytes.len() > 20 * 1024 * 1024 {
         return Err(InspectError::TooLarge);
     }
-    std::panic::catch_unwind(|| inspect(bytes)).unwrap_or(Err(InspectError::Invalid))
+    std::panic::catch_unwind(read).unwrap_or(Err(InspectError::Invalid))
 }
 
-fn inspect(bytes: &[u8]) -> Result<ObservedDocument, InspectError> {
-    let pdf = Pdf::new(bytes.to_vec()).map_err(|_| InspectError::Invalid)?;
-    let pages = pdf.pages();
-    let count = pages.len();
-    if count == 0 {
-        return Err(InspectError::Invalid);
-    }
-    let page = &pages[0];
+fn dimensions(page: &Page<'_>) -> Result<(f32, f32), InspectError> {
     let (width, height) = page.render_dimensions();
     if !width.is_finite()
         || !height.is_finite()
@@ -179,6 +206,32 @@ fn inspect(bytes: &[u8]) -> Result<ObservedDocument, InspectError> {
     {
         return Err(InspectError::Unsupported);
     }
+    Ok((width, height))
+}
+
+fn render(page: &Page<'_>) -> Pixmap {
+    hayro::render(
+        page,
+        &RenderCache::new(),
+        &InterpreterSettings::default(),
+        &RenderSettings::default(),
+        &PixmapSettings {
+            x_scale: 2.0,
+            y_scale: 2.0,
+            bg_color: WHITE,
+        },
+    )
+}
+
+fn inspect(bytes: &[u8]) -> Result<ObservedDocument, InspectError> {
+    let pdf = Pdf::new(bytes.to_vec()).map_err(|_| InspectError::Invalid)?;
+    let pages = pdf.pages();
+    let count = pages.len();
+    if count == 0 {
+        return Err(InspectError::Invalid);
+    }
+    let page = &pages[0];
+    let (width, height) = dimensions(page)?;
     let cache = InterpreterCache::new();
     let mut ctx = Context::new(
         page.initial_transform(true).to_kurbo(),
@@ -189,17 +242,7 @@ fn inspect(bytes: &[u8]) -> Result<ObservedDocument, InspectError> {
     );
     let mut extractor = Extractor::default();
     interpret_page(page, &mut ctx, &mut extractor);
-    let pixmap = hayro::render(
-        page,
-        &RenderCache::new(),
-        &InterpreterSettings::default(),
-        &RenderSettings::default(),
-        &PixmapSettings {
-            x_scale: 2.0,
-            y_scale: 2.0,
-            bg_color: WHITE,
-        },
-    );
+    let pixmap = render(page);
     let pix = pixmap.data_as_u8_slice();
     let stride = pixmap.width() as usize;
     let canvas = Rect::new(0.0, 0.0, width as f64, height as f64);
@@ -253,6 +296,7 @@ fn inspect(bytes: &[u8]) -> Result<ObservedDocument, InspectError> {
         }
     }
     let mut rows: Vec<ObservedRow> = Vec::new();
+    let mut amount_bounds = Vec::new();
     let mut previous_y = 0.0;
     for name in names {
         let match_index = prices
@@ -274,8 +318,10 @@ fn inspect(bytes: &[u8]) -> Result<ObservedDocument, InspectError> {
         } else {
             let (amount, visible, x1, y1) = if let Some(index) = match_index {
                 let p = prices.remove(index);
+                amount_bounds.push(Some(corners(p.bounds)));
                 (p.text, p.visible, p.bounds.x1, p.bounds.y1)
             } else {
+                amount_bounds.push(None);
                 (String::new(), false, name.bounds.x1, name.bounds.y1)
             };
             rows.push(ObservedRow {
@@ -293,15 +339,11 @@ fn inspect(bytes: &[u8]) -> Result<ObservedDocument, InspectError> {
         previous_y = name.bounds.y0;
     }
     for price in prices {
+        amount_bounds.push(Some(corners(price.bounds)));
         rows.push(ObservedRow {
             name: String::new(),
             amount: price.text,
-            bounds: [
-                price.bounds.x0 as f32,
-                price.bounds.y0 as f32,
-                price.bounds.x1 as f32,
-                price.bounds.y1 as f32,
-            ],
+            bounds: corners(price.bounds),
             visible: false,
         });
     }
@@ -311,6 +353,7 @@ fn inspect(bytes: &[u8]) -> Result<ObservedDocument, InspectError> {
         page_size: (width, height),
         title,
         rows,
+        amount_bounds,
         png,
     })
 }

@@ -80,7 +80,7 @@ pub fn prepare_menu(
         Err(_) => return held(),
     };
     let verification = match verify_saved(&bytes, authorized_source, &expected, proposal) {
-        Some(value) => value,
+        Some((value, _)) => value,
         None => return held(),
     };
     if matches!(verification.status, VerificationStatus::Checked { .. }) {
@@ -102,7 +102,7 @@ pub(crate) fn verify_saved(
     source: &SourceVersion,
     expected: &ExpectedMenu,
     proposal: &Proposal,
-) -> Option<Verification> {
+) -> Option<(Verification, inspect_pdf::ObservedDocument)> {
     let parsed = inspect_pdf::inspect_pdf(bytes).ok()?;
     let digest = Sha256::digest(bytes)
         .iter()
@@ -112,9 +112,9 @@ pub(crate) fn verify_saved(
         source: source.clone(),
         page_count: parsed.page_count,
         page_size: parsed.page_size,
-        title: parsed.title,
-        rows: parsed.rows,
+        title: parsed.title.clone(),
+        rows: parsed.rows.clone(),
         output_digest: digest,
     };
-    Some(verify_result(expected, &observed, proposal))
+    Some((verify_result(expected, &observed, proposal), parsed))
 }

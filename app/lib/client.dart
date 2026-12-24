@@ -1,4 +1,6 @@
 import 'dart:async';
+import 'dart:convert';
+import 'dart:typed_data';
 
 /// The protocol major this client can read.
 const protocolMajor = 1;
@@ -127,11 +129,119 @@ class SandyReply {
   final List<String> can;
 }
 
+/// What a person may do with a file now. The host decides.
+enum CardState { checked, incomplete, outdated, changedOutside }
+
+enum CheckOutcome { pass, fail, missing, stated }
+
+/// One value that differs from the version before.
+class ResultChange {
+  const ResultChange(this.name, this.before, this.after, this.at);
+  final String name, before, after;
+
+  /// Left, top, right and bottom of the new value, as shares of the page.
+  final List<double>? at;
+}
+
+class ResultCheck {
+  const ResultCheck(
+    this.name,
+    this.outcome, {
+    this.item = '',
+    this.expected = '',
+    this.found = '',
+  });
+  final String name;
+  final CheckOutcome outcome;
+  final String item, expected, found;
+}
+
+/// A finished file. A result the host cannot describe has only its id, its
+/// version and its state.
+class ResultCard {
+  const ResultCard({
+    required this.id,
+    required this.version,
+    required this.state,
+    this.workId = '',
+    this.messageId = '',
+    this.current = false,
+    this.language = '',
+    this.title = '',
+    this.items = 0,
+    this.sourceName = '',
+    this.othersMatch = false,
+    this.changes = const [],
+    this.checks = const [],
+    this.olderVersions = const [],
+    this.pageWidth,
+    this.pageHeight,
+    this.size = 0,
+    this.scripted = false,
+  });
+  final String id, version, workId, messageId, language, title, sourceName;
+  final CardState state;
+  final bool current, othersMatch, scripted;
+  final int items, size;
+  final List<ResultChange> changes;
+  final List<ResultCheck> checks;
+  final List<String> olderVersions;
+  final double? pageWidth, pageHeight;
+}
+
+class ResultReply extends HostReply {
+  const ResultReply(this.card);
+  final ResultCard card;
+  @override
+  bool get operationEnabled => true;
+}
+
+/// A part of a file or of a page picture.
+class ArtifactReply extends HostReply {
+  const ArtifactReply(this.bytes);
+  final Uint8List bytes;
+  @override
+  bool get operationEnabled => true;
+}
+
+Map<String, Object?> openResult({
+  required String resultId,
+  required String version,
+}) => {
+  'protocol': {'major': 1, 'minor': 0},
+  'operation': 'OpenResult',
+  'resultId': resultId,
+  'version': version,
+};
+
+/// Asks for part of the file, or with [page] for part of that page's picture.
+Map<String, Object?> readArtifact({
+  required String resultId,
+  required String version,
+  required int offset,
+  required int length,
+  int? page,
+}) => {
+  'protocol': {'major': 1, 'minor': 0},
+  'operation': 'ReadArtifact',
+  'resultId': resultId,
+  'version': version,
+  'offset': offset,
+  'length': length,
+  'page': ?page,
+};
+
 class OverviewReply extends HostReply {
-  const OverviewReply(this.viewRef, this.revision, [this.replies = const []]);
+  const OverviewReply(
+    this.viewRef,
+    this.revision, {
+    this.replies = const [],
+    this.results = const [],
+  });
   final String viewRef;
   final String revision;
   final List<SandyReply> replies;
+  final List<ResultCard> results;
   @override
   bool get operationEnabled => true;
 }
@@ -189,22 +299,34 @@ HostReply decodeReply(Object? json) {
         when received >= 0 && (state == 'pending' || state == 'available')) {
       return InputReply(itemId, version, received, state == 'available');
     }
+    if (json case {'status': 'ok', 'result': final Object? result}) {
+      return _readable(() => ResultReply(_card(result)));
+    }
+    if (json case {'status': 'ok', 'data': final String data}) {
+      return _readable(() => ArtifactReply(base64.decode(data)));
+    }
     if (json case {
       'status': 'ok',
       'view':
           {
             'viewRef': final String viewRef,
             'revision': final String revision,
-            'results': List<Object?> _,
+            'results': final List<Object?> results,
             'questions': List<Object?> _,
             'work': List<Object?> _,
           } &&
           final Map<Object?, Object?> view,
     }) {
       final replies = _replies(view['replies']);
-      return replies == null
-          ? update
-          : OverviewReply(viewRef, revision, replies);
+      if (replies == null) return update;
+      return _readable(
+        () => OverviewReply(
+          viewRef,
+          revision,
+          replies: replies,
+          results: [for (final result in results) _card(result)],
+        ),
+      );
     }
     if (json case {'status': 'refused', 'code': final String code}
         when _refusals.contains(code)) {
@@ -249,6 +371,95 @@ List<SandyReply>? _replies(Object? json) {
     }
   }
   return replies;
+}
+
+const _cardStates = {
+  'checked': CardState.checked,
+  'incomplete': CardState.incomplete,
+  'outdated': CardState.outdated,
+  'changed_outside': CardState.changedOutside,
+};
+
+HostReply _readable(HostReply Function() decode) {
+  try {
+    return decode();
+  } on FormatException {
+    return const UpdateNeededReply();
+  }
+}
+
+T _as<T>(Object? value) =>
+    value is T ? value : throw const FormatException('unreadable field');
+
+ResultCard _card(Object? json) {
+  final card = _as<Map<Object?, Object?>>(json);
+  final id = _as<String>(card['resultId']);
+  final version = _as<String>(card['version']);
+  final state = _as<CardState>(_cardStates[card['state']]);
+  if (card['status'] == 'unavailable' && !card.containsKey('outcomeId')) {
+    return ResultCard(id: id, version: version, state: state);
+  }
+  final source = _as<Map<Object?, Object?>>(card['source']);
+  final page = _as<Map<Object?, Object?>?>(card['page']);
+  return ResultCard(
+    id: id,
+    version: version,
+    state: state,
+    workId: _as<String>(card['outcomeId']),
+    messageId: _as<String>(card['messageId']),
+    current: _as<bool>(card['current']),
+    language: _as<String>(card['language']),
+    title: _as<String?>(card['title']) ?? '',
+    items: _as<int?>(card['items']) ?? 0,
+    sourceName: _as<String?>(source['name']) ?? '',
+    othersMatch: _as<bool?>(source['othersMatch']) ?? false,
+    changes: [
+      for (final change in _as<List<Object?>?>(card['changes']) ?? const [])
+        _change(change),
+    ],
+    checks: [
+      for (final check in _as<List<Object?>>(card['checks'])) _check(check),
+    ],
+    olderVersions: [
+      for (final older in _as<List<Object?>>(card['olderVersions']))
+        _as<String>(older),
+    ],
+    pageWidth: _as<num?>(page?['width'])?.toDouble(),
+    pageHeight: _as<num?>(page?['height'])?.toDouble(),
+    size: _as<int>(_as<Map<Object?, Object?>>(card['artifact'])['size']),
+    scripted: _as<bool?>(card['scripted']) ?? false,
+  );
+}
+
+ResultChange _change(Object? json) {
+  final change = _as<Map<Object?, Object?>>(json);
+  final at = _as<List<Object?>?>(change['at'])?.map((value) {
+    final share = _as<num>(value).toDouble();
+    return share >= 0 && share <= 1
+        ? share
+        : throw const FormatException('outside the page');
+  }).toList();
+  if (at != null && at.length != 4) {
+    throw const FormatException('not a rectangle');
+  }
+  return ResultChange(
+    _as<String>(change['name']),
+    _as<String>(change['before']),
+    _as<String>(change['after']),
+    at,
+  );
+}
+
+ResultCheck _check(Object? json) {
+  final check = _as<Map<Object?, Object?>>(json);
+  final evidence = _as<Map<Object?, Object?>>(check['evidence']);
+  return ResultCheck(
+    _as<String>(check['name']),
+    _as<CheckOutcome>(CheckOutcome.values.asNameMap()[check['outcome']]),
+    item: _as<String?>(evidence['item']) ?? '',
+    expected: _as<String?>(evidence['expected']) ?? '',
+    found: _as<String>(evidence['found']),
+  );
 }
 
 /// The host as the client sees it. T02 has no transport.

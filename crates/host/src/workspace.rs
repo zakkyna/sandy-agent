@@ -1,6 +1,8 @@
 use crate::files::artifacts::Files;
+use crate::files::inspect_pdf::page_png;
 use crate::store::Store;
-use sandy_core::ports::Artifacts;
+use crate::work_loop::Inputs;
+use sandy_core::ports::{Artifacts, Documents};
 use sandy_core::ports::{Clock, IdSource, Session, UnixMillis};
 use sandy_core::protocol::{
     InputState, MessagePart, PROTOCOL, PutInput, Query, RefusalCode, Reply, Request, TransferState,
@@ -16,6 +18,7 @@ use std::sync::{Condvar, Mutex, PoisonError};
 use std::time::Duration;
 
 const MAX_CHUNK_BYTES: usize = 32768;
+const MAX_PICTURE_BYTES: usize = 8 * 1024 * 1024;
 const PARTIAL_AGE: Duration = Duration::from_secs(24 * 60 * 60);
 
 pub type OpenError = io::Error;
@@ -41,6 +44,8 @@ pub struct Workspace {
     pub(crate) files: Files,
     pub(crate) artifact_lock: Mutex<()>,
     upload_lock: Mutex<()>,
+    /// The last page picture: its file's digest, the page and the PNG.
+    picture: Mutex<Option<(String, u64, Vec<u8>)>>,
     /// Counts what the work loop should look at again.
     signal: (Mutex<u64>, Condvar),
     /// Leases to give up, kept until storage accepts the write.
@@ -139,6 +144,7 @@ pub fn open_workspace_with_hook(
         files,
         artifact_lock: Mutex::new(()),
         upload_lock: Mutex::new(()),
+        picture: Mutex::new(None),
         signal: Default::default(),
         orphaned: Mutex::new(Vec::new()),
         _lock: WorkspaceLock(lock),
@@ -187,12 +193,12 @@ impl Workspace {
         }
         match query {
             Query::OpenResult { result_id, version } => {
-                match self.result_bytes(session, &result_id, &version) {
-                    Ok((result, _)) => Reply::Result {
+                match self.card(session, &result_id, &version) {
+                    Ok((result, Some(_))) => Reply::Result {
                         protocol: PROTOCOL,
                         result,
                     },
-                    Err(_) => Reply::refused(RefusalCode::Unavailable),
+                    _ => Reply::refused(RefusalCode::Unavailable),
                 }
             }
             Query::ReadArtifact {
@@ -200,15 +206,18 @@ impl Workspace {
                 version,
                 offset,
                 length,
-            } => match self.result_bytes(session, &result_id, &version) {
-                Ok((_, bytes)) if length <= 32768 && offset <= bytes.len() as u64 => {
-                    let start = offset as usize;
-                    let end = start.saturating_add(length as usize).min(bytes.len());
-                    Reply::Artifact {
-                        protocol: PROTOCOL,
-                        data: base64(&bytes[start..end]),
-                    }
-                }
+            } => match self.card(session, &result_id, &version) {
+                Ok((_, Some(bytes))) => chunk(&bytes, offset, length),
+                _ => Reply::refused(RefusalCode::Unavailable),
+            },
+            Query::ReadPage {
+                result_id,
+                version,
+                page,
+                offset,
+                length,
+            } => match self.card(session, &result_id, &version) {
+                Ok((card, Some(bytes))) => self.page(&card, &bytes, page, offset, length),
                 _ => Reply::refused(RefusalCode::Unavailable),
             },
             Query::GetOverview { view_ref } => {
@@ -217,10 +226,10 @@ impl Workspace {
                         for result in &mut view.results {
                             let id = result["resultId"].as_str().unwrap_or_default().to_owned();
                             let version = result["version"].as_str().unwrap_or_default().to_owned();
-                            *result = match self.result_bytes(session, &id, &version) {
-                                Ok((value, _)) => value,
+                            *result = match self.card(session, &id, &version) {
+                                Ok((card, _)) => card,
                                 Err(_) => {
-                                    serde_json::json!({"resultId":id,"version":version,"status":"unavailable"})
+                                    serde_json::json!({"resultId":id,"version":version,"status":"unavailable","state":"changed_outside"})
                                 }
                             };
                         }
@@ -495,6 +504,18 @@ fn hex(bytes: &[u8]) -> String {
         .map(|b| format!("{b:02x}"))
         .collect()
 }
+/// The part of a file that one reply carries.
+fn chunk(bytes: &[u8], offset: u64, length: u64) -> Reply {
+    if length > 32768 || offset > bytes.len() as u64 {
+        return Reply::refused(RefusalCode::Unavailable);
+    }
+    let start = offset as usize;
+    let end = start.saturating_add(length as usize).min(bytes.len());
+    Reply::Artifact {
+        protocol: PROTOCOL,
+        data: base64(&bytes[start..end]),
+    }
+}
 /// Strict standard base64 with padding.
 fn decode_base64(text: &str) -> Option<Vec<u8>> {
     let text = text.as_bytes();
@@ -588,22 +609,65 @@ impl Workspace {
         self.store.hook("after_commit_before_reply");
         Ok(())
     }
-    fn result_bytes(
+    /// The card of a result as it stands now, and the bytes of its file when
+    /// they are still the checked ones. Nothing else is ever served.
+    fn card(
         &self,
         session: &Session,
         id: &str,
         version: &str,
-    ) -> Result<(serde_json::Value, Vec<u8>), RefusalCode> {
+    ) -> Result<(serde_json::Value, Option<Vec<u8>>), RefusalCode> {
         let _guard = self
             .artifact_lock
             .lock()
             .map_err(|_| RefusalCode::Unavailable)?;
-        let (result, artifact) = self.store.result(session, id, version)?;
-        let bytes = self
-            .files
-            .open(&artifact)
-            .map_err(|_| RefusalCode::Unavailable)?;
-        Ok((result, bytes))
+        let (mut card, artifact) = self.store.result(session, id, version)?;
+        let Ok(bytes) = self.files.open(&artifact) else {
+            card["status"] = "unavailable".into();
+            card["state"] = "changed_outside".into();
+            card["current"] = false.into();
+            return Ok((card, None));
+        };
+        let source = card["source"]["sourceId"].as_str().unwrap_or_default();
+        if card["state"] == "checked"
+            && source.starts_with("inp_")
+            && Inputs(&self.files).read(source).is_none()
+        {
+            card["status"] = "incomplete".into();
+            card["state"] = "incomplete".into();
+            card["current"] = false.into();
+        }
+        Ok((card, Some(bytes)))
+    }
+    fn page(
+        &self,
+        card: &serde_json::Value,
+        bytes: &[u8],
+        page: u64,
+        offset: u64,
+        length: u64,
+    ) -> Reply {
+        let artifact = &card["artifact"];
+        let (Some("application/pdf"), Some(digest)) =
+            (artifact["mediaType"].as_str(), artifact["digest"].as_str())
+        else {
+            return Reply::refused(RefusalCode::Unavailable);
+        };
+        let Ok(mut last) = self.picture.lock() else {
+            return Reply::refused(RefusalCode::Unavailable);
+        };
+        if !matches!(&*last, Some((of, number, _)) if of == digest && *number == page) {
+            match page_png(bytes, page) {
+                Ok(png) if png.len() <= MAX_PICTURE_BYTES => {
+                    *last = Some((digest.into(), page, png));
+                }
+                _ => return Reply::refused(RefusalCode::Unavailable),
+            }
+        }
+        match &*last {
+            Some((_, _, png)) => chunk(png, offset, length),
+            None => Reply::refused(RefusalCode::Unavailable),
+        }
     }
     pub fn collect_orphans(
         &self,

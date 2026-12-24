@@ -739,6 +739,24 @@ pub enum Verdict {
     Incomplete,
     Draft,
 }
+/// The name the person's file had when it was attached to this message.
+fn attached_name(
+    db: &Connection,
+    message: &str,
+    digest: &str,
+) -> Result<Option<String>, RefusalCode> {
+    db.query_row("SELECT json_extract(p.value,'$.name') FROM json_each(COALESCE((SELECT s.parts FROM queued_messages q JOIN queue_snapshots s ON s.queue_id=q.id AND s.revision=q.revision WHERE q.message_id=?1 AND q.state='claimed'),(SELECT json_extract(body,'$.parts') FROM messages WHERE id=?1))) p WHERE json_extract(p.value,'$.kind')='attachment' AND json_extract(p.value,'$.digest')='sha256:'||?2", params![message,digest], |r| r.get(0))
+        .optional()
+        .map_err(|_| RefusalCode::StorageUnavailable)
+}
+/// The accepted versions this one replaced, newest first.
+fn older_versions(db: &Connection, id: &str, version: &str) -> Result<Vec<String>, RefusalCode> {
+    let mut stmt = db.prepare("SELECT version FROM results WHERE id=?1 AND status='historical' AND rowid<(SELECT rowid FROM results WHERE id=?1 AND version=?2) ORDER BY rowid DESC LIMIT 20").map_err(|_| RefusalCode::StorageUnavailable)?;
+    stmt.query_map(params![id, version], |r| r.get(0))
+        .map_err(|_| RefusalCode::StorageUnavailable)?
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .map_err(|_| RefusalCode::StorageUnavailable)
+}
 fn without_hidden_state(
     db: &Connection,
     session: &Session,
@@ -828,9 +846,11 @@ impl Store {
         result: &PublishResult,
         artifact: &sandy_core::ports::Artifact,
         files: &crate::files::artifacts::Files,
-        publication: (&str, Option<&str>),
+        publication: (&str, Option<(&str, Option<&str>)>),
     ) -> Result<(), RefusalCode> {
-        let (change, attempt) = publication;
+        let (change, saved) = publication;
+        let attempt = saved.map(|(attempt, _)| attempt);
+        let facts = saved.and_then(|(_, facts)| facts);
         use sandy_core::ports::Artifacts;
         let authority = ReadTx(tx)
             .authority()
@@ -918,7 +938,7 @@ impl Store {
             Verdict::Incomplete => "incomplete",
             Verdict::Draft => "draft",
         };
-        tx.execute("INSERT INTO results(id,version,message_id,work_id,source_id,source_version,direction_revision,language,artifact_ref,media_type,purpose,size,digest,status,attempt_id) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?9,?13,?14)", params![result.result_id,result.version,result.message_id,result.outcome_id,result.source_id,result.source_version,result.direction_revision,result.language,artifact.digest,result.media_type,result.purpose,artifact.size as i64,status,attempt]).map_err(|_| RefusalCode::Conflict)?;
+        tx.execute("INSERT INTO results(id,version,message_id,work_id,source_id,source_version,direction_revision,language,artifact_ref,media_type,purpose,size,digest,status,attempt_id,facts) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?9,?13,?14,?15)", params![result.result_id,result.version,result.message_id,result.outcome_id,result.source_id,result.source_version,result.direction_revision,result.language,artifact.digest,result.media_type,result.purpose,artifact.size as i64,status,attempt,facts]).map_err(|_| RefusalCode::Conflict)?;
         for (i, check) in result.checks.iter().enumerate() {
             let outcome = match check.outcome {
                 CheckOutcome::Pass => "pass",
@@ -984,8 +1004,9 @@ impl Store {
             String,
             String,
             Option<String>,
+            Option<String>,
         );
-        let row: Option<ResultRow> = db.query_row("SELECT r.work_id,r.message_id,r.status,r.language,r.source_id,r.source_version,s.digest,r.direction_revision,r.media_type,r.digest,r.size,r.purpose,w.channel_id,c.standing FROM results r JOIN work w ON w.id=r.work_id JOIN sources s ON s.id=r.source_id AND s.version=r.source_version LEFT JOIN current_results c ON c.work_id=r.work_id AND c.result_id=r.id AND c.result_version=r.version WHERE r.id=?1 AND r.version=?2", params![id,version], |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?,r.get(5)?,r.get(6)?,r.get(7)?,r.get(8)?,r.get(9)?,r.get(10)?,r.get(11)?,r.get(12)?,r.get(13)?))).optional().map_err(|_| RefusalCode::StorageUnavailable)?;
+        let row: Option<ResultRow> = db.query_row("SELECT r.work_id,r.message_id,r.status,r.language,r.source_id,r.source_version,s.digest,r.direction_revision,r.media_type,r.digest,r.size,r.purpose,w.channel_id,c.standing,r.facts FROM results r JOIN work w ON w.id=r.work_id JOIN sources s ON s.id=r.source_id AND s.version=r.source_version LEFT JOIN current_results c ON c.work_id=r.work_id AND c.result_id=r.id AND c.result_version=r.version WHERE r.id=?1 AND r.version=?2", params![id,version], |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?,r.get(5)?,r.get(6)?,r.get(7)?,r.get(8)?,r.get(9)?,r.get(10)?,r.get(11)?,r.get(12)?,r.get(13)?,r.get(14)?))).optional().map_err(|_| RefusalCode::StorageUnavailable)?;
         let (
             outcome,
             message,
@@ -1001,6 +1022,7 @@ impl Store {
             purpose,
             channel,
             standing,
+            facts,
         ) = row.ok_or(RefusalCode::Unavailable)?;
         if !session.grants.contains(&channel) || status == "unavailable" || size < 0 {
             return Err(RefusalCode::Unavailable);
@@ -1044,10 +1066,30 @@ impl Store {
             digest: digest.clone(),
             size: size as u64,
         };
-        Ok((
-            serde_json::json!({"resultId":id,"version":version,"outcomeId":outcome,"messageId":message,"status":status,"language":language,"source":{"sourceId":source,"version":source_version,"digest":source_digest},"directionRevision":direction,"artifact":{"mediaType":media,"size":size,"digest":digest},"checks":checks,"current":current}),
-            artifact,
-        ))
+        let state = if !reads {
+            "incomplete"
+        } else if standing.as_deref() == Some("redo") {
+            "outdated"
+        } else if status == "incomplete" || status == "draft" {
+            "incomplete"
+        } else {
+            "checked"
+        };
+        let name = attached_name(&db, &message, &source_digest)?;
+        let older = older_versions(&db, id, version)?;
+        let mut card = serde_json::json!({"resultId":id,"version":version,"outcomeId":outcome,"messageId":message,"status":status,"state":state,"language":language,"source":{"sourceId":source,"version":source_version,"digest":source_digest},"directionRevision":direction,"artifact":{"mediaType":media,"size":size,"digest":digest},"checks":checks,"current":current,"olderVersions":older});
+        if let Some(name) = name {
+            card["source"]["name"] = name.into();
+        }
+        if let Some(facts) = facts {
+            let mut facts: serde_json::Value =
+                serde_json::from_str(&facts).map_err(|_| RefusalCode::StorageUnavailable)?;
+            for field in ["title", "items", "page", "changes", "scripted"] {
+                card[field] = facts[field].take();
+            }
+            card["source"]["othersMatch"] = facts["othersMatch"].take();
+        }
+        Ok((card, artifact))
     }
     pub fn collect_orphans(
         &self,

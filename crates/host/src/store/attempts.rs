@@ -1,5 +1,7 @@
 use super::*;
+use crate::files::inspect_pdf::ObservedDocument;
 use sandy_core::ports::Artifact;
+use sandy_core::work::card::{self, Row};
 use sandy_core::work::impact::{self, Impact, InputKind, Observed, Purpose};
 use sandy_core::work::menu::{Approved, Earlier, Proposal};
 use sandy_core::work::state::{Reason, WorkState};
@@ -67,6 +69,60 @@ pub(crate) enum Next {
     Idle,
     Leased(Box<Leased>),
 }
+/// What the independent reader saw in the file Sandy is about to save.
+pub(crate) struct Seen {
+    pub document: ObservedDocument,
+    pub file_rows: Vec<Row>,
+    pub scripted: bool,
+}
+impl Seen {
+    /// What the card shows, written once so showing it never reads the file.
+    /// The first version compares with the file, a later one with `previous`.
+    fn facts(&self, previous: Option<Vec<Row>>) -> serde_json::Value {
+        let document = &self.document;
+        let (width, height) = document.page_size;
+        let rows: Vec<Row> = document
+            .rows
+            .iter()
+            .map(|row| Row {
+                name: row.name.clone(),
+                amount: row.amount.clone(),
+            })
+            .collect();
+        let changed = card::changes(previous.as_ref().unwrap_or(&self.file_rows), &rows);
+        let share = |value: f32, of: f32| (f64::from(value / of) * 10_000.0).round() / 10_000.0;
+        let changes: Vec<_> = changed
+            .iter()
+            .map(|change| {
+                let mut shown = serde_json::json!({"name":rows[change.row].name,"before":change.before,"after":change.after});
+                if let Some(Some([left, top, right, bottom])) = document.amount_bounds.get(change.row) {
+                    shown["at"] = serde_json::json!([share(*left, width), share(*top, height), share(*right, width), share(*bottom, height)]);
+                }
+                shown
+            })
+            .collect();
+        let title = document.title.as_ref().map(|title| title.text.as_str());
+        serde_json::json!({"title":title.unwrap_or_default(),"items":rows.len(),"page":{"width":width,"height":height},"othersMatch":card::others_match(&self.file_rows, &rows, &changed),"changes":changes,"rows":rows,"scripted":self.scripted})
+    }
+}
+/// The rows of the version the person has now.
+fn accepted_rows(tx: &Connection, work: &str) -> Result<Option<Vec<Row>>, RefusalCode> {
+    let facts: Option<Option<String>> = err(tx
+        .query_row(
+            "SELECT r.facts FROM current_results c JOIN results r ON r.id=c.result_id AND r.version=c.result_version WHERE c.work_id=?1",
+            [work],
+            |r| r.get(0),
+        )
+        .optional())?;
+    facts
+        .flatten()
+        .map(|facts| {
+            serde_json::from_str::<serde_json::Value>(&facts)
+                .and_then(|mut facts| serde_json::from_value(facts["rows"].take()))
+                .map_err(|_| RefusalCode::StorageUnavailable)
+        })
+        .transpose()
+}
 pub(crate) struct Acceptance<'a> {
     pub checks: Vec<Check>,
     pub passed: bool,
@@ -75,6 +131,7 @@ pub(crate) struct Acceptance<'a> {
     pub reread: &'a dyn Fn() -> Option<String>,
     pub applied: &'a [String],
     pub artifact: &'a Artifact,
+    pub seen: Option<&'a Seen>,
     pub files: &'a crate::files::artifacts::Files,
     pub change: &'a str,
     pub new_result: &'a str,
@@ -1133,6 +1190,7 @@ impl Store {
             reread,
             applied,
             artifact,
+            seen,
             files,
             change,
             new_result,
@@ -1232,13 +1290,17 @@ impl Store {
             },
             bytes: Vec::new(),
         };
+        let facts = match seen {
+            Some(seen) => Some(seen.facts(accepted_rows(&tx, &work)?).to_string()),
+            None => None,
+        };
         self.publish_in(
             &tx,
             session,
             &result,
             artifact,
             files,
-            (change, Some(&lease.attempt_id)),
+            (change, Some((&lease.attempt_id, facts.as_deref()))),
         )?;
         if accepted {
             for reference in applied {
