@@ -17,6 +17,8 @@ pub enum Request {
     Query(Query),
     SubmitMessage(Box<SubmitMessage>),
     EditQueued(Box<EditQueued>),
+    AnswerDecision(Box<crate::protocol_decisions::AnswerDecision>),
+    ReviseDirection(Box<crate::protocol_decisions::ReviseDirection>),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -284,6 +286,12 @@ pub enum Reply {
         code: RefusalCode,
     },
     #[serde(rename = "refused")]
+    Conflict {
+        protocol: ProtocolVersion,
+        code: RefusalCode,
+        difference: Value,
+    },
+    #[serde(rename = "refused")]
     Started {
         protocol: ProtocolVersion,
         code: RefusalCode,
@@ -311,6 +319,8 @@ impl<'de> Deserialize<'de> for Reply {
                 started: bool,
                 #[serde(default)]
                 work: Option<Value>,
+                #[serde(default)]
+                difference: Option<Value>,
             },
         }
         match WireReply::deserialize(deserializer)? {
@@ -360,6 +370,7 @@ impl<'de> Deserialize<'de> for Reply {
                 code,
                 started: true,
                 work: Some(work),
+                difference: None,
             } => Ok(Self::Started {
                 protocol,
                 code,
@@ -371,7 +382,19 @@ impl<'de> Deserialize<'de> for Reply {
                 code,
                 started: false,
                 work: None,
+                difference: None,
             } => Ok(Self::Refused { protocol, code }),
+            WireReply::Refused {
+                protocol,
+                code: RefusalCode::Conflict,
+                started: false,
+                work: None,
+                difference: Some(difference),
+            } => Ok(Self::Conflict {
+                protocol,
+                code: RefusalCode::Conflict,
+                difference,
+            }),
             _ => Err(de::Error::custom("unsupported reply")),
         }
     }
@@ -391,13 +414,28 @@ impl Reply {
 pub struct Receipt {
     pub command_id: String,
     pub change: String,
-    pub message: MessageRef,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message: Option<MessageRef>,
     pub work: Vec<Value>,
     pub interpretation: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub applied: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub held: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub draft: Option<DraftRef>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub queue: Vec<Value>,
+}
+
+impl Receipt {
+    /// The channel of the stored message. A decision has none: its work may
+    /// belong to several channels.
+    pub fn channel_id(&self) -> Option<&str> {
+        self.message
+            .as_ref()
+            .map(|message| message.channel_id.as_str())
+    }
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -415,6 +453,8 @@ pub struct View {
     pub revision: String,
     pub results: Vec<Value>,
     pub questions: Vec<Value>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub decisions: Vec<Value>,
     pub work: Vec<Value>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub queue: Vec<Value>,
@@ -598,6 +638,55 @@ pub fn decode_request(bytes: &[u8]) -> Result<Request, RefusalCode> {
                 _ => {}
             }
             Ok(Request::EditQueued(Box::new(request)))
+        }
+        "AnswerDecision" => {
+            let request: crate::protocol_decisions::AnswerDecision =
+                serde_json::from_value(value).map_err(|_| RefusalCode::InvalidRequest)?;
+            if ![
+                &request.command_id,
+                &request.authority_generation,
+                &request.decision_id,
+                &request.expected_revision,
+                &request.scope_ref,
+                &request.choice_id,
+            ]
+            .into_iter()
+            .all(|id| valid_id(id))
+                || !request.value.valid()
+                || !request.included.iter().all(|id| valid_id(id))
+                || !request.exceptions.iter().all(|exception| {
+                    let id = match exception {
+                        crate::protocol_decisions::DecisionException::Detach {
+                            work_ref, ..
+                        }
+                        | crate::protocol_decisions::DecisionException::Value {
+                            work_ref, ..
+                        } => work_ref,
+                    };
+                    valid_id(id) && exception.value().valid()
+                })
+            {
+                return Err(RefusalCode::InvalidRequest);
+            }
+            Ok(Request::AnswerDecision(Box::new(request)))
+        }
+        "ReviseDirection" => {
+            let request: crate::protocol_decisions::ReviseDirection =
+                serde_json::from_value(value).map_err(|_| RefusalCode::InvalidRequest)?;
+            if ![
+                &request.command_id,
+                &request.authority_generation,
+                &request.direction_ref,
+                &request.expected_revision,
+                &request.scope_ref,
+            ]
+            .into_iter()
+            .all(|id| valid_id(id))
+                || !request.change.valid()
+            {
+                return Err(RefusalCode::InvalidRequest);
+            }
+            Ok(Request::ReviseDirection(Box::new(request)))
         }
         "SubmitMessage" => {
             let request: SubmitMessage =

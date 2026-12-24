@@ -2,7 +2,7 @@ use crate::ports::{Session, StoreTx};
 use crate::protocol::{MessageRef, Receipt, RefusalCode, SubmitMessage};
 
 pub enum Decision {
-    Replay(Receipt),
+    Replay(Box<Receipt>),
     Accept(Option<MessageRef>),
 }
 
@@ -37,11 +37,14 @@ pub fn submit_message<T: StoreTx>(
         .receipt(&authority, &session.actor, &request.command_id)
         .map_err(|_| RefusalCode::StorageUnavailable)?
     {
-        if !session.grants.contains(&receipt.message.channel_id) {
+        if !receipt
+            .channel_id()
+            .is_some_and(|channel| session.grants.iter().any(|grant| grant == channel))
+        {
             return Err(RefusalCode::Unavailable);
         }
         return if previous == fingerprint {
-            Ok(Decision::Replay(receipt))
+            Ok(Decision::Replay(Box::new(receipt)))
         } else {
             Err(RefusalCode::Conflict)
         };

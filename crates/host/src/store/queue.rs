@@ -14,7 +14,7 @@ type Row = (
 fn row(tx: &Connection, id: &str) -> Result<Option<Row>, RefusalCode> {
     tx.query_row("SELECT q.message_id,m.channel_id,m.client_message_id,q.work_id,q.revision,q.state,q.claimed_work_id FROM queued_messages q JOIN messages m ON m.id=q.message_id WHERE q.id=?1", [id], |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?,r.get(5)?,r.get(6)?))).optional().map_err(|_| RefusalCode::StorageUnavailable)
 }
-fn active(tx: &Connection, store: &Store) -> Result<(), RefusalCode> {
+pub(super) fn active(tx: &Connection, store: &Store) -> Result<(), RefusalCode> {
     let ok: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM workspace WHERE id=?1 AND ownership_generation=?2 AND activation='active')", params![store.workspace_id,store.ownership_generation], |r| r.get(0)).map_err(|_| RefusalCode::StorageUnavailable)?;
     if ok {
         Ok(())
@@ -174,7 +174,10 @@ impl Store {
             .receipt(&authority, &session.actor, &request.command_id)
             .map_err(|_| RefusalCode::StorageUnavailable)?
         {
-            if !session.grants.contains(&receipt.message.channel_id) {
+            if !receipt
+                .channel_id()
+                .is_some_and(|channel| session.grants.iter().any(|grant| grant == channel))
+            {
                 return Err(RefusalCode::Unavailable);
             }
             return if old == fingerprint {
@@ -270,17 +273,19 @@ impl Store {
         let receipt = Receipt {
             command_id: request.command_id.clone(),
             change: change.clone(),
-            message: MessageRef {
+            message: Some(MessageRef {
                 message_id: message,
                 channel_id: channel,
                 client_message_id: client,
-            },
+            }),
             work: if matches!(request.change, QueueChange::SendNow) {
                 vec![json!({"workId":work})]
             } else {
                 vec![]
             },
             interpretation: "pending".into(),
+            applied: None,
+            held: None,
             draft: None,
             queue: vec![
                 json!({"queueEntryId":request.queue_entry_id,"revision":change,"parts":frozen_parts}),
