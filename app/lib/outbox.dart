@@ -355,7 +355,9 @@ class Outbox extends ChangeNotifier {
     return true;
   }
 
-  void revoke(String id, String version) {
+  /// False when the disk could not take it everywhere yet.
+  bool revoke(String id, String version) {
+    store.revoke(id, version);
     for (final r in [...requests, if (removed != null) removed!.request]) {
       final c = r.content;
       if (c == null ||
@@ -373,6 +375,7 @@ class Outbox extends ChangeNotifier {
     }
     _write(requests);
     _changed();
+    return !store.pending;
   }
 
   int needsYouCount(SavedRequest r) =>
@@ -454,6 +457,7 @@ class Outbox extends ChangeNotifier {
 
   @override
   void dispose() {
+    store.retry();
     _disposed = true;
     _subscription?.cancel();
     for (final c in _copies.values) {

@@ -323,6 +323,7 @@ class GeneralScreenState extends State<GeneralScreen>
 
   /// Writes the draft now if it changed.
   void flush() {
+    widget.store.retry();
     final saved = _save();
     if (saved != null && saved == _saveFailed && mounted) {
       setState(() => _saveFailed = !saved);
@@ -359,8 +360,10 @@ class GeneralScreenState extends State<GeneralScreen>
 
   /// The item may no longer be used. Its name leaves the screen and the disk.
   void revoke(String id, String version) {
+    // What was selected to quote may name it.
+    _selected.clear();
     composer.revoke(id, version);
-    outbox.revoke(id, version);
+    if (!outbox.revoke(id, version)) setState(() => _saveFailed = true);
     final removed = _removedFile?.file;
     if (removed?.id == id && removed?.version == version) {
       setState(() => _removedFile = null);

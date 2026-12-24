@@ -5,6 +5,8 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 
+import 'package:flutter/foundation.dart';
+
 /// Stands in the draft text for one attachment or reference, so the caret can
 /// never be inside it.
 const placeholder = '\uFFFC';
@@ -632,10 +634,20 @@ class DraftStore {
   /// Files that could be neither read nor moved aside are never overwritten.
   final _locked = <String>{};
 
+  /// Revoked items. No file read or written here keeps their details.
+  late final _revoked = <(Object?, Object?)>{
+    ...?_read(
+      _revocations,
+      (json) => [for (final [id, version] in json! as List) (id, version)],
+    ).$1,
+  };
+  bool _pending = false;
+
   File fileFor(DraftScope scope) =>
       File('${directory.path}/draft-${scope.key}.json');
   File get _settings => File('${directory.path}/settings.json');
   File get _outbox => File('${directory.path}/outbox.json');
+  File get _revocations => File('${directory.path}/revoked.json');
 
   LoadedDraft load(DraftScope scope) {
     final (draft, preserved) = _read(
@@ -706,10 +718,75 @@ class DraftStore {
     'editing': settings.editing,
   });
 
+  /// A revocation is not on disk everywhere yet.
+  bool get pending => _pending;
+
+  /// Takes the details of an item out of every stored file, drafts that are
+  /// not open included. False when a file could not be written; [retry]
+  /// finishes it.
+  bool revoke(String id, String version) {
+    _revoked.add((id, version));
+    _pending = true;
+    return retry();
+  }
+
+  bool retry() {
+    if (!_pending) return true;
+    var done = write(
+      _revocations,
+      jsonEncode([
+        for (final (id, version) in _revoked) [id, version],
+      ]),
+    );
+    final stored = [
+      _outbox,
+      if (directory.existsSync())
+        for (final file in directory.listSync().whereType<File>())
+          if (file.uri.pathSegments.last.startsWith('draft-') &&
+              file.path.endsWith('.json'))
+            file,
+    ];
+    for (final file in stored) {
+      try {
+        if (!file.existsSync()) continue;
+        final text = file.readAsStringSync();
+        final next = jsonEncode(_forget(jsonDecode(text)));
+        if (next != text && !write(file, next)) done = false;
+      } on FormatException {
+        // Set aside unchanged when it is next opened.
+      } on FileSystemException {
+        done = false;
+      }
+    }
+    _pending = !done;
+    return done;
+  }
+
+  Object? _forget(Object? json) {
+    if (_revoked.isEmpty) return json;
+    return switch (json) {
+      List() => [for (final item in json) _forget(item)],
+      {'kind': 'attachment' || 'reference' || 'paste'}
+          when _revoked.contains((
+            json['itemId'] ?? json['id'],
+            json['version'],
+          )) =>
+        Ref.fromPart(json.cast()).revoked().toPart(),
+      Map() => {
+        for (final MapEntry(:key, :value) in json.entries)
+          key as String: _forget(value),
+      },
+      _ => json,
+    };
+  }
+
   (T?, File?) _read<T>(File file, T Function(Object?) decode) {
     if (!file.existsSync()) return (null, null);
     try {
-      return (decode(jsonDecode(utf8.decode(file.readAsBytesSync()))), null);
+      var json = jsonDecode(utf8.decode(file.readAsBytesSync()));
+      // The list of revocations is read while it is being built.
+      if (file.path != _revocations.path) json = _forget(json);
+      return (decode(json), null);
     } catch (_) {
       // Any failure to convert keeps the original bytes under a new name.
       return (null, _preserve(file));
@@ -730,11 +807,19 @@ class DraftStore {
   }
 
   bool _write(File file, Object? json) {
+    final written = write(file, jsonEncode(_forget(json)));
+    // The disk takes writes again.
+    if (written) retry();
+    return written;
+  }
+
+  @protected
+  bool write(File file, String text) {
     if (_locked.contains(file.path)) return false;
     try {
       directory.createSync(recursive: true);
       final temp = File('${file.path}.tmp')
-        ..writeAsStringSync(jsonEncode(json), flush: true);
+        ..writeAsStringSync(text, flush: true);
       temp.renameSync(file.path);
       return true;
     } on FileSystemException {
