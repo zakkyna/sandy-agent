@@ -409,7 +409,7 @@ void main() {
     await tester.pumpAndSettle();
     await restart(tester, dir);
     expect(find.text('Price list'), findsOneWidget);
-    expect(find.text('Saved here, not sent'), findsOneWidget);
+    expect(find.textContaining('Not sent yet'), findsOneWidget);
   });
 
   testWidgets('a failed save keeps the text and says so', (tester) async {
@@ -444,7 +444,7 @@ void main() {
 
     var state = await restart(tester, dir);
     expect(state.composer.text, isEmpty);
-    expect(find.text('Saved here, not sent'), findsOneWidget);
+    expect(find.textContaining('Not sent yet'), findsOneWidget);
     await tester.tap(find.byKey(const Key('send')), warnIfMissed: false);
     await tester.pumpAndSettle();
     expect(DraftStore(dir).outbox(), hasLength(1));

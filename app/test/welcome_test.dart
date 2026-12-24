@@ -1,8 +1,31 @@
+import 'dart:math';
+import 'dart:ui' as ui;
+
+import 'package:flutter/rendering.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:sandy/draft.dart';
 
 import 'support.dart';
+
+Future<double> luminanceAt(WidgetTester tester, Offset spot) async {
+  final view = tester.binding.renderViews.single;
+  final layer = view.debugLayer! as OffsetLayer;
+  return (await tester.runAsync(() async {
+    final image = await layer.toImage(Offset.zero & view.size);
+    final pixels = await image.toByteData(format: ui.ImageByteFormat.rawRgba);
+    final at = (spot.dy.floor() * image.width + spot.dx.floor()) * 4;
+    final color = Color.fromARGB(
+      255,
+      pixels!.getUint8(at),
+      pixels.getUint8(at + 1),
+      pixels.getUint8(at + 2),
+    );
+    image.dispose();
+    return color.computeLuminance();
+  }))!;
+}
 
 void main() {
   testWidgets('an example becomes an editable request, never a sent one', (
@@ -50,6 +73,23 @@ void main() {
     handle.dispose();
   });
 
+  testWidgets('the screen says that nothing reaches the computer yet', (
+    tester,
+  ) async {
+    for (final (language, before, after) in [
+      ('en-US', 'computer is not connected yet', 'Not sent yet'),
+      ('id-ID', 'Komputer Anda belum tersambung', 'Belum terkirim'),
+    ]) {
+      await pumpApp(tester, DraftStore(tempDir()), languages: [language]);
+      expect(find.textContaining(before), findsOneWidget);
+      await tester.enterText(find.byKey(const Key('composer')), 'Hello');
+      await tester.pump();
+      await tester.tap(find.byKey(const Key('send')));
+      await tester.pumpAndSettle();
+      expect(find.textContaining(after), findsOneWidget);
+    }
+  });
+
   testWidgets('the first screen shows no figures of somebody else', (
     tester,
   ) async {
@@ -75,6 +115,27 @@ void main() {
       await expectLater(tester, meetsGuideline(textContrastGuideline));
       handle.dispose();
     }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+  }
+
+  for (final mode in [ThemeMode.light, ThemeMode.dark]) {
+    testWidgets('keyboard focus on an example is easy to see, ${mode.name}', (
+      tester,
+    ) async {
+      await pumpApp(tester, DraftStore(tempDir()), themeMode: mode);
+      // Just outside the card, where the counter shows around it.
+      final card = tester.getRect(find.byKey(const Key('example-0')));
+      final spot = Offset(card.left - 1, card.center.dy);
+      final rest = await luminanceAt(tester, spot);
+      // From the editor: Add files, then the first example.
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.pumpAndSettle();
+      final focused = await luminanceAt(tester, spot);
+      expect(
+        (max(rest, focused) + .05) / (min(rest, focused) + .05),
+        greaterThanOrEqualTo(3),
+      );
+    });
   }
 
   for (final size in const [Size(360, 780), Size(320, 480)]) {
@@ -115,7 +176,16 @@ void main() {
       ('en-US', 'Add files'),
       ('id-ID', 'Tambah file'),
     ]) {
-      for (final (width, scale) in [(320.0, 1.0), (360.0, 1.3), (390.0, 1.5)]) {
+      for (final (width, scale) in [
+        (320.0, 1.0),
+        (320.0, 1.15),
+        (320.0, 1.3),
+        (360.0, 1.3),
+        (360.0, 1.5),
+        (375.0, 1.5),
+        (390.0, 1.5),
+        (320.0, 2.0),
+      ]) {
         tester.platformDispatcher.textScaleFactorTestValue = scale;
         await pumpApp(
           tester,
@@ -127,6 +197,18 @@ void main() {
         expect(tester.takeException(), isNull, reason: reason);
         expect(find.text(word), findsOneWidget, reason: reason);
       }
+      // With room to spare, the word and Send share one line.
+      tester.platformDispatcher.textScaleFactorTestValue = 1;
+      await pumpApp(
+        tester,
+        DraftStore(tempDir()),
+        languages: [language],
+        size: const Size(480, 780),
+      );
+      expect(
+        tester.getCenter(find.byKey(const Key('add'))).dy,
+        tester.getCenter(find.byKey(const Key('send'))).dy,
+      );
     }
   }, variant: TargetPlatformVariant.only(TargetPlatform.android));
 
