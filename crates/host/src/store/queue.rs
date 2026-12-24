@@ -215,9 +215,9 @@ impl Store {
             )
             .map_err(|_| RefusalCode::StorageUnavailable)?;
         let parts = match &request.change {
-            QueueChange::ReplaceParts { parts } => {
-                serde_json::to_string(parts).map_err(|_| RefusalCode::InvalidRequest)?
-            }
+            QueueChange::ReplaceParts { parts } => serde_json::to_value(parts)
+                .map_err(|_| RefusalCode::InvalidRequest)?
+                .to_string(),
             _ => parts,
         };
         match &request.change {

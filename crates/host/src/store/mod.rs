@@ -348,25 +348,60 @@ impl Store {
             "UPDATE messages SET interpreted=1 WHERE id=?1 AND interpreted=0 AND EXISTS(SELECT 1 FROM workspace WHERE id=?3 AND ownership_generation=?2 AND activation='active')",
             params![message_id, self.ownership_generation, self.workspace_id],
         )?;
+        // A follow-up that already started was given a work item. The first outcome keeps it.
+        let started: Option<(String, String)> = tx
+            .query_row(
+                "SELECT w.id,w.state FROM queued_messages q JOIN work w ON w.id=q.claimed_work_id WHERE q.message_id=?1 AND q.state='claimed'",
+                [message_id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()
+            .map_err(|_| RefusalCode::StorageUnavailable)?;
+        if started
+            .as_ref()
+            .is_some_and(|(_, state)| state != "pending")
+        {
+            return Err(RefusalCode::Conflict);
+        }
+        let mut started = started.map(|(id, _)| id);
+        if outcomes.is_empty()
+            && let Some(work_id) = &started
+        {
+            write(
+                &tx,
+                "UPDATE work SET state='finished' WHERE id=?1",
+                [work_id],
+            )?;
+        }
         for ((work_id, question_id), question) in ids.iter().zip(outcomes.iter()) {
             let state = if question.is_some() {
                 "waiting"
             } else {
                 "pending"
             };
-            write(
-                &tx,
-                "INSERT INTO work(id,message_id,channel_id,state,revision) SELECT ?1,?2,?3,?4,?5 WHERE EXISTS(SELECT 1 FROM workspace WHERE id=?7 AND ownership_generation=?6 AND activation='active')",
-                params![
-                    work_id,
-                    message_id,
-                    channel,
-                    state,
-                    change,
-                    self.ownership_generation,
-                    self.workspace_id
-                ],
-            )?;
+            let kept = started.take();
+            let work_id = kept.as_ref().unwrap_or(work_id);
+            if kept.is_some() {
+                write(
+                    &tx,
+                    "UPDATE work SET state=?2 WHERE id=?1",
+                    params![work_id, state],
+                )?;
+            } else {
+                write(
+                    &tx,
+                    "INSERT INTO work(id,message_id,channel_id,state,revision) SELECT ?1,?2,?3,?4,?5 WHERE EXISTS(SELECT 1 FROM workspace WHERE id=?7 AND ownership_generation=?6 AND activation='active')",
+                    params![
+                        work_id,
+                        message_id,
+                        channel,
+                        state,
+                        change,
+                        self.ownership_generation,
+                        self.workspace_id
+                    ],
+                )?;
+            }
             if let Some(body) = question {
                 write(
                     &tx,
@@ -419,12 +454,13 @@ impl Store {
             .remove("commandId");
         let message_fingerprint = Sha256Fingerprint.fingerprint(&message_body)?;
         let body_json = serde_json::to_string(&body).map_err(|_| RefusalCode::InvalidRequest)?;
-        let parts: Vec<String> = request
-            .parts
+        // Every stored copy of a part has the same spelling, so equal parts compare equal.
+        let parts: Vec<String> = body["parts"]
+            .as_array()
+            .ok_or(RefusalCode::InvalidRequest)?
             .iter()
-            .map(serde_json::to_string)
-            .collect::<Result<_, _>>()
-            .map_err(|_| RefusalCode::InvalidRequest)?;
+            .map(ToString::to_string)
+            .collect();
         let mut db = self
             .db
             .lock()
@@ -547,12 +583,7 @@ impl Store {
             write(
                 &tx,
                 "INSERT INTO queue_snapshots VALUES(?1,?2,?3)",
-                params![
-                    queue_id,
-                    change_id,
-                    serde_json::to_string(&request.parts)
-                        .map_err(|_| RefusalCode::InvalidRequest)?
-                ],
+                params![queue_id, change_id, body["parts"].to_string()],
             )?;
             queue.push(serde_json::json!({"queueEntryId":queue_id,"revision":change_id,"parts":request.parts}));
         }

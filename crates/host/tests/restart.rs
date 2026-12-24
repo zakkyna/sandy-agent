@@ -1416,6 +1416,18 @@ fn waits_for_missing_inputs_without_losing_the_message() {
     for item in ["a1", "a2"] {
         workspace.verify_test_input(id, item).unwrap();
     }
+    let verified = serde_json::to_value(workspace.query(
+        &Session::owner(),
+        sandy_core::protocol::Query::GetOverview {
+            view_ref: "general".into(),
+        },
+    ))
+    .unwrap();
+    assert_eq!(
+        verified["view"]["messages"][0]["inputs"],
+        json!([{"itemId":"a1","state":"available"},{"itemId":"a2","state":"available"}]),
+        "a verified input must not stay pending"
+    );
     workspace
         .attach_work(id, Interpretation::Outcomes(vec![None]))
         .unwrap();
@@ -1988,4 +2000,109 @@ fn a_chosen_reference_keeps_its_kind_and_version() {
     request["parts"][4]["target"] = json!("skill");
     request["parts"][4]["label"] = json!("extra");
     assert_eq!(send(&request)["code"], "invalid_request");
+}
+
+#[test]
+fn an_understood_follow_up_keeps_the_work_it_started_with() {
+    use sandy_host::workspace::Interpretation;
+    let fixture: Value =
+        serde_json::from_str(include_str!("../../../protocol/fixtures/first-split.json")).unwrap();
+    let mut request = fixture["frozenRequest"].clone();
+    request["parts"] = json!([{"kind":"text","text":"Make the list","marks":[]}]);
+    let question = Some("Which list?".to_string());
+    for (interpretation, states, next) in [
+        (Interpretation::None, vec!["finished"], "waiting"),
+        (
+            Interpretation::Outcomes(vec![None]),
+            vec!["pending"],
+            "waiting",
+        ),
+        (
+            Interpretation::Outcomes(vec![question, None]),
+            vec!["waiting", "pending"],
+            "held",
+        ),
+        (
+            Interpretation::Outcomes(vec![None]),
+            vec!["stopped"],
+            "held",
+        ),
+    ] {
+        let temp = tempfile::tempdir().unwrap();
+        let overview =
+            json!({"protocol":{"major":1,"minor":0},"operation":"GetOverview","viewRef":"general"});
+        let (message, started) = {
+            let workspace = open_workspace(temp.path(), FixedClock).unwrap();
+            let send = |v: &Value| {
+                serde_json::to_value(
+                    workspace.submit(&Session::owner(), &serde_json::to_vec(v).unwrap()),
+                )
+                .unwrap()
+            };
+            let queue = |name: &str, target: &Value| {
+                let mut follow = request.clone();
+                follow["commandId"] = json!(name);
+                follow["clientMessageId"] = json!(format!("{name}-message"));
+                follow["timing"] = json!({"kind":"queue_next","targetWorkId":target["workId"],"targetRevision":target["revision"]});
+                send(&follow)["receipt"].clone()
+            };
+            let first = send(&request);
+            let id = first["receipt"]["message"]["messageId"].as_str().unwrap();
+            workspace
+                .attach_work(id, Interpretation::Outcomes(vec![None]))
+                .unwrap();
+            let queued = queue("follow", &send(&overview)["view"]["work"][0]);
+            let entry = &queued["queue"][0];
+            let sent = send(
+                &json!({"protocol":{"major":1,"minor":0},"operation":"EditQueued","commandId":"now","authorityGeneration":"1","queueEntryId":entry["queueEntryId"],"expectedRevision":entry["revision"],"change":{"kind":"send_now"}}),
+            );
+            queue("last", &send(&overview)["view"]["work"][1]);
+            (
+                queued["message"]["messageId"].as_str().unwrap().to_string(),
+                sent["receipt"]["work"][0]["workId"].clone(),
+            )
+        };
+        // The host restarts before the started follow-up is understood.
+        let workspace = open_workspace(temp.path(), FixedClock).unwrap();
+        let stopped = states == ["stopped"];
+        if stopped {
+            rusqlite::Connection::open(temp.path().join("state/workspace.db"))
+                .unwrap()
+                .execute(
+                    "UPDATE work SET state='stopped' WHERE id=?1",
+                    [started.as_str().unwrap()],
+                )
+                .unwrap();
+        }
+        assert_eq!(
+            workspace.attach_work(&message, interpretation).is_err(),
+            stopped,
+            "a late reading must not restart stopped work"
+        );
+        let view = serde_json::to_value(
+            workspace.submit(&Session::owner(), &serde_json::to_vec(&overview).unwrap()),
+        )
+        .unwrap()["view"]
+            .clone();
+        let work: Vec<_> = view["work"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|w| w["messageId"] == message.as_str())
+            .collect();
+        assert_eq!(
+            work.iter().map(|w| &w["state"]).collect::<Vec<_>>(),
+            states,
+            "a started follow-up must not gain a second work item"
+        );
+        assert_eq!(work[0]["workId"], started, "its receipt must stay true");
+        if states.contains(&"waiting") {
+            assert_eq!(view["questions"][0]["workId"], started);
+        }
+        assert_eq!(view["queue"][1]["state"], next);
+        let claimed = workspace
+            .claim_next_queued(started.as_str().unwrap())
+            .unwrap();
+        assert_eq!(claimed.is_some(), states == ["finished"]);
+    }
 }
