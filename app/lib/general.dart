@@ -303,6 +303,12 @@ class GeneralScreenState extends State<GeneralScreen>
 
   void _changed() {
     if (_opening) return;
+    // The list of choices may not know yet that one was taken back.
+    for (final ref in [...composer.refs, ...composer.files]) {
+      if (!ref.unavailable && widget.store.revoked(ref.id, ref.version)) {
+        return composer.revoke(ref.id, ref.version);
+      }
+    }
     final edited = composer.version != _seenVersion;
     if (!edited && composer.selection == _seenSelection) return;
     _seenSelection = composer.selection;
@@ -399,6 +405,11 @@ class GeneralScreenState extends State<GeneralScreen>
     if (removed?.id == id && removed?.version == version) {
       setState(() => _removedFile = null);
     }
+  }
+
+  /// The item may be used again, once it is chosen anew.
+  void grant(String id, String version) {
+    if (!widget.store.grant(id, version)) setState(() => _saveFailed = true);
   }
 
   // Keyboard focus. A control that leaves the screen would hand it to an
@@ -919,8 +930,11 @@ class GeneralScreenState extends State<GeneralScreen>
     final picked = await widget.ports.files?.browse();
     if (picked == null || picked.isEmpty || !mounted) return;
     final next = _ref(picked.first);
-    if (!outbox.replaceFile(request.key, id, next)) return ingest(picked);
-    if (!typing) _moveFocus('saved ${next.id}');
+    final done = _change(
+      request,
+      () => outbox.replaceFile(request.key, id, next),
+    );
+    if (done && !typing) _moveFocus('saved ${next.id}');
   }
 
   void _moveFile(String id, int to) {
@@ -994,8 +1008,12 @@ class GeneralScreenState extends State<GeneralScreen>
 
   /// Runs a change to a saved request and says when it could not be written.
   /// A request that is being handed over is left alone.
-  void _change(SavedRequest request, bool Function() change) {
-    if (!request.sending && !change()) setState(() => _saveFailed = true);
+  bool _change(SavedRequest request, bool Function() change) {
+    // A save of the draft still waiting would wipe the warning.
+    flush();
+    final refused = !request.sending && !change();
+    if (refused) setState(() => _saveFailed = true);
+    return !refused;
   }
 
   void _removeRequest(SavedRequest request) {

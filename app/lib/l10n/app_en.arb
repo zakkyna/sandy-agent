@@ -23,6 +23,8 @@
   "statusSending": "Sending",
   "statusUnknown": "Sent, but no answer. It may have arrived",
   "savedNotSent": "Not sent yet. Your computer is not connected",
+  "statusSent": "Sent",
+  "statusWaiting": "Not sent yet",
   "notSaved": "Not saved yet",
   "updateNeeded": "Update Sandy to send this. Your request is kept on this device.",
   "refused": "Your computer did not accept this request. It is kept here. Press Edit to check it, then Send",

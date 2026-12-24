@@ -568,6 +568,66 @@ void main() {
     expect(box.resume(second.key), isFalse);
   });
 
+  test('an answered request is still sent after a restart', () async {
+    final dir = tempDir();
+    var asked = 0;
+    Outbox open() => Outbox(
+      DraftStore(dir),
+      onSend: (_) async {
+        asked++;
+        return const OverviewReply('view', '1');
+      },
+    );
+    final box = open();
+    box.add(request, const Content('A'));
+    await Future<void>.delayed(Duration.zero);
+    box.dispose();
+    final after = open();
+    addTearDown(after.dispose);
+    expect(after.statusOf(after.requests.single), RequestStatus.sent);
+    // And it holds nothing behind it.
+    after.add({'clientMessageId': 'b'}, const Content('B'));
+    await Future<void>.delayed(Duration.zero);
+    expect(asked, 2);
+  });
+
+  test('a changed request keeps the ID the host may already have', () async {
+    final box = Outbox(DraftStore(tempDir()), onSend: (_) async => null);
+    addTearDown(box.dispose);
+    box.add(request, const Content('Use $placeholder', [], [skill]));
+    await Future<void>.delayed(Duration.zero);
+    box.revoke('s', '1');
+    expect(box.removeFile(box.requests.single.key, 's'), isTrue);
+    final r = box.requests.single;
+    expect(r.id, isNot('m'));
+    expect((r.json['local']! as Map)['replaces'], ['m']);
+    expect(r.handed, isFalse);
+  });
+
+  test('requests can still be saved after a revocation rewrote them', () {
+    final box = Outbox(DraftStore(tempDir()));
+    addTearDown(box.dispose);
+    box.add(request, named);
+    expect(box.revoke('s', '1'), isTrue);
+    expect(box.add({'clientMessageId': 'b'}, const Content('B')), isTrue);
+  });
+
+  test('a name the disk still holds stays off the screen', () {
+    final dir = tempDir();
+    final store = _Stuck(dir);
+    final box = Outbox(store);
+    addTearDown(box.dispose);
+    box.add(request, named);
+    store.stuck = true;
+    box.revoke('s', '1');
+    // The process stops here, with the old list still on disk.
+    final after = Outbox(DraftStore(dir));
+    addTearDown(after.dispose);
+    final ref = after.requests.single.content!.refs.single;
+    expect(ref.unavailable, isTrue);
+    expect(ref.label, isEmpty);
+  });
+
   test('a copy belongs to the computer it was started for', () async {
     final transfer = _Moving();
     var asked = 0;
@@ -590,6 +650,15 @@ void main() {
     expect(box.copyOf(r, r.files.single).state, CopyState.stopped);
     expect(asked, 0);
   });
+}
+
+/// Takes no new list of requests, as when only that file is held.
+class _Stuck extends DraftStore {
+  _Stuck(super.directory);
+  bool stuck = false;
+  @override
+  bool write(File file, String text) =>
+      !(stuck && file.path.endsWith('outbox.json')) && super.write(file, text);
 }
 
 class _Moving extends ManualTransfer {

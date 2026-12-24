@@ -62,9 +62,6 @@ class SavedRequest {
   bool wanted = false;
   bool sending = false;
   HostReply? answer;
-
-  /// The host answered and did not turn it down.
-  bool delivered = false;
   static Content? parse(Map<String, Object?> json) {
     try {
       final local = json['local'];
@@ -89,6 +86,9 @@ class SavedRequest {
 
   /// It left for the host, which may or may not have it.
   bool get handed => _local['handed'] == true;
+
+  /// The host answered and did not turn it down.
+  bool get delivered => _local['delivered'] == true;
 }
 
 class RemovedRequest {
@@ -98,8 +98,11 @@ class RemovedRequest {
 }
 
 class _Copy {
-  _Copy(this.attempt, this.value);
+  _Copy(this.attempt, this.computer, this.value);
   final String attempt;
+
+  /// Where the bytes go, even when another computer is chosen meanwhile.
+  final String computer;
   FileCopy value;
 }
 
@@ -150,7 +153,9 @@ class Outbox extends ChangeNotifier {
       ...?(old?._local['replaces'] as List?),
       if (old != null && old.handed) old.id,
     ];
-    final local = {...json['local']! as Map<String, Object?>}..remove('handed');
+    final local = {...json['local']! as Map<String, Object?>}
+      ..remove('handed')
+      ..remove('delivered');
     if (replaces.isNotEmpty) local['replaces'] = replaces;
     return {...json, 'local': local};
   }
@@ -196,7 +201,11 @@ class Outbox extends ChangeNotifier {
   void _start(SavedRequest r, Ref f) {
     final key = (r.key, f.id);
     if (_copies[key]?.value.state == CopyState.copying) return;
-    final copy = _Copy(newId(), const FileCopy(CopyState.copying));
+    final copy = _Copy(
+      newId(),
+      transfer?.computer ?? '',
+      const FileCopy(CopyState.copying),
+    );
     _copies[key] = copy;
     if (transfer == null || f.handle == null) {
       copy.value = FileCopy(
@@ -231,7 +240,7 @@ class Outbox extends ChangeNotifier {
           u.digest != null) {
         final content = r.content!.mapped(
           (f) => f.id == e.key.$2
-              ? f.onComputer(transfer!.computer, u.state, u.digest!, u.detail)
+              ? f.onComputer(c.computer, u.state, u.digest!, u.detail)
               : f,
         );
         final json = _content(r.json, content);
@@ -307,13 +316,16 @@ class Outbox extends ChangeNotifier {
     return true;
   }
 
+  /// The person lets a request that waits go on: a copy that stopped starts
+  /// again, and one that is ready leaves.
   bool resume(String key) {
     final r = _find(key);
     if (r == null || _locked(r)) return false;
     final files = r.files
         .where((f) => copyOf(r, f).state == CopyState.stopped)
         .toList();
-    if (files.isEmpty || !_write(requests)) return false;
+    if (files.isEmpty && statusOf(r) != RequestStatus.saved) return false;
+    if (!_write(requests)) return false;
     r.wanted = true;
     _starting = true;
     for (final f in files) {
@@ -341,8 +353,10 @@ class Outbox extends ChangeNotifier {
   bool removeFile(String key, String id) => _edit(key, id, null);
   bool _edit(String key, String id, Ref? next) {
     final r = _find(key);
+    // The host has one that was received, so it stays as it went.
     if (r == null ||
         _locked(r) ||
+        r.delivered ||
         r.content == null ||
         ![...r.content!.refs, ...r.content!.files].any((f) => f.id == id)) {
       return false;
@@ -363,7 +377,6 @@ class Outbox extends ChangeNotifier {
     r.json = json;
     r.content = c;
     r.answer = null;
-    r.delivered = false;
     _cancel(key, id);
     if (next != null && next.needsCopy && r.wanted) _start(r, next);
     _changed();
@@ -444,6 +457,9 @@ class Outbox extends ChangeNotifier {
   RequestStatus statusOf(SavedRequest r) {
     if (_editing != null && r.id == _editing) return RequestStatus.changing;
     if (r.sending) return RequestStatus.sending;
+    // What may have arrived is never said to be unsent.
+    if (r.delivered) return RequestStatus.sent;
+    if (r.handed) return RequestStatus.unknown;
     if (needsYouCount(r) > 0) return RequestStatus.needsYou;
     switch (r.answer) {
       case UpdateNeededReply() || RefusedReply(code: 'upgrade_required'):
@@ -458,7 +474,6 @@ class Outbox extends ChangeNotifier {
     if (r.files.any((f) => copyOf(r, f).state == CopyState.copying)) {
       return RequestStatus.copying;
     }
-    if (r.handed && !r.delivered) return RequestStatus.unknown;
     return r.wanted ? RequestStatus.behind : RequestStatus.saved;
   }
 
@@ -509,7 +524,10 @@ class Outbox extends ChangeNotifier {
       r.json = _marked(r, false);
       _write(requests);
     } else if (reply != null) {
-      r.delivered = true;
+      final json = _marked(r, true);
+      (json['local']! as Map)['delivered'] = true;
+      r.json = json;
+      _write(requests);
     }
     if (reply != null) onReply?.call(reply);
     _changed();

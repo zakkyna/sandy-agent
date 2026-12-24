@@ -165,13 +165,21 @@ class SavedRequestView extends StatelessWidget {
       RequestStatus.sending => (t.statusSending, false),
       RequestStatus.unknown => (t.statusUnknown, true),
       RequestStatus.behind => (t.statusBehind, false),
-      RequestStatus.saved => (t.savedNotSent, false),
-      RequestStatus.sent => ('', false),
+      RequestStatus.saved => (
+        outbox.onSend == null ? t.savedNotSent : t.statusWaiting,
+        false,
+      ),
+      RequestStatus.sent => (t.statusSent, false),
     };
     // Nobody can change one that cannot be read, and one change at a time.
     final free =
         request.id != null && !request.sending && outbox.editing == null;
     final stopped = status == RequestStatus.stopped && outbox.editing == null;
+    // It goes only when the person says so.
+    final waiting =
+        status == RequestStatus.saved &&
+        outbox.onSend != null &&
+        outbox.editing == null;
     final entries = [
       if (free && stopped) ('edit', t.edit, onEdit),
       if (free) ('remove', t.remove, onRemove),
@@ -200,19 +208,22 @@ class SavedRequestView extends StatelessWidget {
                   .copyWith(color: attention ? c.attention : c.muted),
             ),
           ),
-          if (stopped)
+          if (stopped || waiting)
             _Step(
-              step: 'continue',
+              step: stopped ? 'continue' : 'submit',
               focus: node('continue ${request.key}'),
-              row: node('saved ${request.files.first.id}'),
+              // A request without files has no row to take the keyboard.
+              row: node(
+                'saved ${request.files.firstOrNull?.id ?? request.key}',
+              ),
               child: TextButton(
-                key: Key('continue-$index'),
+                key: Key('${stopped ? 'continue' : 'submit'}-$index'),
                 focusNode: node('continue ${request.key}'),
                 onPressed: onContinue,
-                child: Text(t.continueCopy),
+                child: Text(stopped ? t.continueCopy : t.send),
               ),
-            )
-          else if (free)
+            ),
+          if (free && !stopped)
             TextButton(
               key: Key('edit-$index'),
               focusNode: node('edit ${request.key}'),
@@ -274,7 +285,11 @@ class SavedRequestView extends StatelessWidget {
     final name = ref.unavailable ? t.unavailableItem : ref.label;
     final size = ref.size == null ? null : formatSize(ref.size!, language);
     String sized(String state) => size == null ? state : '$size, $state';
-    final status = switch (copy.state) {
+    // One that left for the host never says that it did not.
+    final state = copy.state == CopyState.stopped && request.handed
+        ? CopyState.ready
+        : copy.state;
+    final status = switch (state) {
       CopyState.copying => sized(
         t.stateCopying(computer, '${(copy.progress * 100).round()}'),
       ),
@@ -359,9 +374,11 @@ class SavedRequestView extends StatelessWidget {
     );
     final remove = ('remove-file', t.remove, () => onRemoveFile(ref.id));
     // While one request is changed, no other leaves through its last file.
+    // What the host has already received keeps what it had.
     final removable =
-        outbox.editing == null ||
-        !(request.content?.without(ref.id).isEmpty ?? false);
+        !request.delivered &&
+        (outbox.editing == null ||
+            !(request.content?.without(ref.id).isEmpty ?? false));
     switch (copy.state) {
       case CopyState.ready || CopyState.stopped:
         return const [];

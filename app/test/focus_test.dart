@@ -200,6 +200,34 @@ void main() {
     expect(sent, isEmpty);
   }, variant: macOS);
 
+  testWidgets('a second Enter after Send under a request sends no draft', (
+    tester,
+  ) async {
+    var asked = 0;
+    final state = await pumpApp(
+      tester,
+      DraftStore(tempDir()),
+      onSend: (_) {
+        asked++;
+        return Completer<HostReply?>().future;
+      },
+    );
+    state.outbox.add(
+      {'clientMessageId': 'm'},
+      const Content('Brought back'),
+      send: false,
+    );
+    await tester.pumpAndSettle();
+    await tester.enterText(field, 'half written');
+    await tester.pumpAndSettle();
+    await tabTo(tester, 'continue ${state.outbox.requests.single.key}');
+    await press(tester, LogicalKeyboardKey.enter);
+    expect(asked, 1);
+    await press(tester, LogicalKeyboardKey.enter);
+    expect(state.outbox.requests, hasLength(1));
+    expect(state.composer.text, 'half written');
+  }, variant: macOS);
+
   testWidgets('a request that names a revoked item twice still shows', (
     tester,
   ) async {
@@ -218,7 +246,10 @@ void main() {
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
     expect(find.byKey(const Key('saved-menu')), findsOneWidget);
-    expect(find.text('Not sent. 1 file needs you'), findsOneWidget);
+    expect(
+      find.text('Sent, but no answer. It may have arrived'),
+      findsOneWidget,
+    );
   }, variant: macOS);
 
   testWidgets('the Undo of a removed request stays on a narrow screen', (

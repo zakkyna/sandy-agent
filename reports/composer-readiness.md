@@ -54,10 +54,13 @@ No character was lost, the caret stayed where expected and focus stayed in the e
 ## Behaviour worth knowing
 
 - Attaching copies nothing. Send is the permission to copy. Send frees the composer at once and the request stands in the conversation while its files are copied for it. It goes when every file is on the computer.
-- After Stop, a restart or Undo nothing is copied until Continue. A file that was copied to another computer is copied again only after Continue.
+- After Stop, a restart or Undo nothing is copied until Continue. A file that was copied to another computer is copied again only after Continue. A copy belongs to the computer it was started for.
+- With a computer connected, a request that waits for the person after a restart or Undo says "Not sent yet" and has Send. Without one it says the computer is not connected.
 - After the last attached file is removed with the keyboard, the next Enter in the editor does not send.
 - Requests of one channel go in order. A later one waits while an earlier one has not been answered, after a lost answer and after a restart too.
 - A request is marked on disk before it is handed over. Without an answer it says that it may have arrived. An edit of it keeps the earlier IDs on this device.
+- An answered request says "Sent", also after a restart. Neither it nor an unanswered one ever says "Not sent". An answered one loses no file from this list.
+- A revoked item chosen again is marked unavailable at once and blocks Send. The app can give access back, but no host message does so yet.
 - Edit opens a separate draft. It replaces the request only on Send.
 - A request over 200 parts, 48 KiB of text or one 64 KiB line cannot be sent.
 - A changed or removed skill blocks Send until the person decides.
@@ -85,7 +88,7 @@ No character was lost, the caret stayed where expected and focus stayed in the e
 - At 100% text on a phone, a very long text on the first screen can put Send below an open keyboard until the screen is scrolled. The layout there did not change in this unit.
 - Removing a failed file from a saved request sends the rest at once and has no undo of its own.
 - The app cannot yet ask the host whether a lost request arrived. Editing it and sending again can run it twice. T06 has to ask the host by the IDs kept with the request.
-- The contract has no receipt for a sent request yet. One the host answered without refusing stays in the list and still reads as saved here. After a restart it reads as sent without an answer.
+- The contract has no receipt for a sent request yet. One the host answered without refusing stays in the list and reads "Sent" until the person removes it. Editing it sends it as a new message.
 - A second copy of the app over the same folder cannot save requests once the first has changed the list. It says "Not saved yet" until it is restarted. This was tested with two stores in one process, not two processes. Two writes at the very same moment are not guarded.
 - A saved request is not checked against a changed catalog. The host has to refuse an old version.
 - A revocation is taken out of every stored draft and request at once. If the disk takes no write until the app is closed, it is lost on this device and the host has to send it again (T07). Files set aside as unreadable are not rewritten.
