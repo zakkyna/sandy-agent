@@ -437,6 +437,8 @@ class Outbox extends ChangeNotifier {
                 (f.kind == 'attachment' &&
                     copyOf(r, f).state == CopyState.failed),
           )
+          .map((f) => f.id)
+          .toSet()
           .length;
   RequestStatus statusOf(SavedRequest r) {
     if (_editing != null && r.id == _editing) return RequestStatus.changing;

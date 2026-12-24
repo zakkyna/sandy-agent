@@ -76,12 +76,15 @@ class SavedRequestView extends StatelessWidget {
         ? ref.label
         : '${ref.label}, ${formatSize(ref.size ?? 0, language)}';
     final words = content.spelled(shownAs);
-    // Every file, and whatever else can no longer be used.
-    final rows = [
-      ...request.files,
-      for (final ref in [...?request.content?.refs, ...?request.content?.files])
-        if (ref.kind != 'attachment' && ref.unavailable) ref,
-    ];
+    // Every file, and whatever else can no longer be used, once each.
+    final rows = {
+      for (final ref in [
+        ...request.files,
+        ...?request.content?.refs.where((r) => r.unavailable),
+        ...?request.content?.files.where((r) => r.unavailable),
+      ])
+        ref.id: ref,
+    }.values.toList();
     Widget action(
       String key,
       String label,

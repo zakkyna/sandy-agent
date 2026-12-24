@@ -75,6 +75,10 @@ class GeneralScreenState extends State<GeneralScreen>
   /// Nodes of the controls the keyboard is moved to, by name.
   final _nodes = <String, FocusNode>{};
   bool _fileMenuFromEditor = false;
+
+  /// The keyboard was just moved to the editor from a removed file, so the
+  /// next Enter is not a Send.
+  bool _holdEnter = false;
   Timer? _timer;
 
   final picker = Picker();
@@ -296,6 +300,7 @@ class GeneralScreenState extends State<GeneralScreen>
     _seenSelection = composer.selection;
     if (edited) {
       _seenVersion = composer.version;
+      _holdEnter = false;
       _draft.revision = '${int.parse(_draft.revision) + 1}';
       if (_offer?.version != composer.version) _offer = null;
       if (_item(_removedFile?.file.id) != null) _removedFile = null;
@@ -312,6 +317,7 @@ class GeneralScreenState extends State<GeneralScreen>
   }
 
   void _focused() {
+    if (!_focus.hasFocus) _holdEnter = false;
     if (!_focus.hasFocus && picker.isOpen) _closePicker();
   }
 
@@ -616,6 +622,13 @@ class GeneralScreenState extends State<GeneralScreen>
   }
 
   KeyEventResult _pickerKey(KeyEvent event) {
+    if (_holdEnter && event is KeyDownEvent) {
+      _holdEnter = false;
+      if (event.logicalKey == LogicalKeyboardKey.enter ||
+          event.logicalKey == LogicalKeyboardKey.numpadEnter) {
+        return KeyEventResult.handled;
+      }
+    }
     // A menu opened from the toolbar leaves focus here, so Escape arrives here.
     if (event.logicalKey == LogicalKeyboardKey.escape) {
       for (final menu in [_plus, _format, _menu]) {
@@ -820,11 +833,11 @@ class GeneralScreenState extends State<GeneralScreen>
     if (typing) return;
     // The row that takes its place, else the one before it.
     final left = composer.files;
-    _moveFocus(
-      index < 0 || left.isEmpty
-          ? 'composer'
-          : 'file ${left[math.min(index, left.length - 1)].id}',
-    );
+    if (index < 0 || left.isEmpty) {
+      _holdEnter = true;
+      return _moveFocus('composer');
+    }
+    _moveFocus('file ${left[math.min(index, left.length - 1)].id}');
   }
 
   void _restoreFile() {
@@ -838,19 +851,23 @@ class GeneralScreenState extends State<GeneralScreen>
   }
 
   Future<void> _replaceFile(String id) async {
+    final typing = _typing;
     final picked = await widget.ports.files?.browse();
     if (picked == null || picked.isEmpty || !mounted) return;
     // The request it belonged to may have been sent meanwhile.
     if (_item(id) == null) return ingest(picked);
-    composer.replaceFile(id, _ref(picked.first));
+    final next = _ref(picked.first);
+    composer.replaceFile(id, next);
+    if (!typing) _moveFocus('file ${next.id}');
   }
 
   Future<void> _replaceSavedFile(SavedRequest request, String id) async {
+    final typing = _typing;
     final picked = await widget.ports.files?.browse();
     if (picked == null || picked.isEmpty || !mounted) return;
-    if (!outbox.replaceFile(request.key, id, _ref(picked.first))) {
-      ingest(picked);
-    }
+    final next = _ref(picked.first);
+    if (!outbox.replaceFile(request.key, id, next)) return ingest(picked);
+    if (!typing) _moveFocus('saved ${next.id}');
   }
 
   void _moveFile(String id, int to) {
@@ -2195,8 +2212,9 @@ class GeneralScreenState extends State<GeneralScreen>
     final c = SandyColors.of(context);
     return Padding(
       padding: const EdgeInsets.only(top: 4),
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.end,
+      child: Wrap(
+        alignment: WrapAlignment.end,
+        crossAxisAlignment: WrapCrossAlignment.center,
         children: [
           Text(
             t.removedRequest,

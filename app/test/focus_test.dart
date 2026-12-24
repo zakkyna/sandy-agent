@@ -139,6 +139,109 @@ void main() {
     }
   }, variant: macOS);
 
+  testWidgets('Delete on the only file, then Enter, sends nothing', (
+    tester,
+  ) async {
+    for (final count in [1, 2]) {
+      final state = await attach(tester, batch.sublist(0, count));
+      for (var left = count; left > 0; left--) {
+        await tabTo(tester, rows(state).last);
+        await press(tester, LogicalKeyboardKey.delete);
+      }
+      expect(focused(), 'composer');
+      await press(tester, LogicalKeyboardKey.enter);
+      expect(sent, isEmpty);
+      expect(state.composer.text, 'half written');
+      // The next one is meant.
+      await press(tester, LogicalKeyboardKey.enter);
+      expect(sent, hasLength(1));
+      sent.clear();
+    }
+  }, variant: macOS);
+
+  testWidgets('Replace moves focus to the new file, so Enter sends nothing', (
+    tester,
+  ) async {
+    final state = await attach(tester, [batch[0]]);
+    picker.next = [batch[1]];
+    final old = state.composer.files.single.id;
+    await tabTo(tester, 'options-$old');
+    await press(tester, LogicalKeyboardKey.enter);
+    await tabTo(tester, 'replace');
+    await press(tester, LogicalKeyboardKey.enter);
+    expect(focused(), rows(state).single);
+    await press(tester, LogicalKeyboardKey.enter);
+    expect(sent, isEmpty);
+    expect(transfer.started, isEmpty);
+    expect(state.composer.text, 'half written');
+  }, variant: macOS);
+
+  testWidgets('Replace on a failed saved file focuses the new one', (
+    tester,
+  ) async {
+    transfer.outcomes = {
+      batch[2].name: const FixtureOutcome.failed('damaged'),
+      batch[0].name: const FixtureOutcome.stuck(),
+    };
+    final state = await attach(tester, [batch[2]]);
+    await tester.tap(find.byKey(const Key('send')));
+    await wait(tester);
+    picker.next = [batch[0]];
+    await tabTo(tester, 'act ${saved(state).single.id}');
+    await press(tester, LogicalKeyboardKey.enter);
+    await wait(tester);
+    expect(focused(), 'saved ${saved(state).single.id}');
+    await press(tester, LogicalKeyboardKey.enter);
+    expect(sent, isEmpty);
+  }, variant: macOS);
+
+  testWidgets('a request that names a revoked item twice still shows', (
+    tester,
+  ) async {
+    final state = await open(tester);
+    const menu = Ref.reference('skill', 'menu', '1', 'Menu layout');
+    state.composer.load(
+      const Content('Use $placeholder here and $placeholder there', [], [
+        menu,
+        menu,
+      ]),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('send')));
+    await tester.pumpAndSettle();
+    state.revoke('menu', '1');
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    expect(find.byKey(const Key('saved-menu')), findsOneWidget);
+    expect(find.text('Not sent. 1 file needs you'), findsOneWidget);
+  }, variant: macOS);
+
+  testWidgets('the Undo of a removed request stays on a narrow screen', (
+    tester,
+  ) async {
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    await pumpApp(
+      tester,
+      DraftStore(tempDir()),
+      languages: ['id-ID'],
+      size: const Size(360, 780),
+    );
+    await tester.enterText(field, 'Harga');
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.byKey(const Key('send')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('send')));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.byKey(const Key('remove-0')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('remove-0')));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    final undo = tester.getRect(find.byKey(const Key('undo-request')));
+    expect(undo.right, lessThanOrEqualTo(360));
+  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
   testWidgets('Undo of a removed file focuses its row', (tester) async {
     final state = await attach(tester, batch.sublist(0, 2));
     final [first, _] = rows(state);
