@@ -75,7 +75,7 @@ void main() {
     expect(identities(state.composer.content), ['attachment:a1@1']);
     expect(state.snapshot().replyTo, {'kind': 'reply', 'id': 'm7'});
     expect(find.textContaining('Friday menu'), findsOneWidget);
-    expect(find.text('Umum'), findsWidgets);
+    expect(find.text('Asisten AI Anda'), findsWidgets);
     expect(sent, isEmpty);
   });
 
@@ -149,7 +149,7 @@ void main() {
     await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
     await expectLater(tester, meetsGuideline(androidTapTargetGuideline));
     expect(find.text('Add files'), findsOneWidget, reason: 'a visible word');
-    expect(find.byTooltip('Language'), findsOneWidget);
+    expect(find.text('Language'), findsOneWidget, reason: 'a visible word');
     expect(find.bySemanticsLabel(RegExp('Your request')), findsWidgets);
     semantics.dispose();
   }, variant: TargetPlatformVariant.only(TargetPlatform.android));

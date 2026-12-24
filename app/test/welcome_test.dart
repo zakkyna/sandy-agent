@@ -21,64 +21,41 @@ void main() {
     expect(find.text('Mau dibantu apa?'), findsOneWidget);
     await tester.tap(find.byKey(const Key('example-1')));
     await tester.pumpAndSettle();
-    expect(state.composer.text, 'Bandingkan dua penawaran ini');
+    expect(state.composer.text, 'Bandingkan dua penawaran harga');
     expect(sent, isEmpty);
 
     // The examples give way, so a second tap cannot add to the request.
     await tester.tap(find.byKey(const Key('example-2')), warnIfMissed: false);
     await tester.pumpAndSettle();
-    expect(state.composer.text, 'Bandingkan dua penawaran ini');
+    expect(state.composer.text, 'Bandingkan dua penawaran harga');
 
     state.composer.clear();
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('example-2')));
     await tester.pumpAndSettle();
-    expect(state.composer.text, 'Tulis undangan kumpul keluarga hari Minggu');
+    expect(state.composer.text, 'Buat undangan kumpul keluarga');
   });
 
-  testWidgets('a screen reader hears either the examples or the next steps', (
-    tester,
-  ) async {
+  testWidgets('an example says that it can be tried, until something is '
+      'written', (tester) async {
     final handle = tester.ensureSemantics();
     await pumpApp(tester, DraftStore(tempDir()));
-    final example = find.semantics.byLabel('Compare these two quotes');
-    final step = find.semantics.byLabel(
-      'The result is checked before you see it',
+    final example = find.semantics.byLabel(
+      RegExp(r'^Compare two price quotes\s+Try it$'),
     );
     expect(example, findsOne);
-    expect(step, findsNothing);
-    // The picture of a page is not read out as if it were a real result.
-    expect(find.semantics.byLabel(RegExp('Groceries')), findsNothing);
     await tester.enterText(find.byKey(const Key('composer')), 'Hello');
     await tester.pumpAndSettle();
     expect(example, findsNothing);
-    expect(step, findsOne);
     handle.dispose();
   });
 
-  testWidgets('the numbers on the sample pages add up', (tester) async {
-    int amount(String text) => int.parse(text.replaceAll(RegExp('[^0-9]'), ''));
-    for (final (language, separator) in [('en-US', ','), ('id-ID', '.')]) {
+  testWidgets('the first screen shows no figures of somebody else', (
+    tester,
+  ) async {
+    for (final language in ['en-US', 'id-ID']) {
       await pumpApp(tester, DraftStore(tempDir()), languages: [language]);
-      List<int> amounts(String example) => [
-        for (final text in tester.widgetList<Text>(
-          find.descendant(
-            of: find.byKey(Key(example)),
-            matching: find.byType(Text),
-          ),
-        ))
-          if (RegExp(r'^(Rp)?[\d.,]+$').hasMatch(text.data ?? ''))
-            amount(text.data!),
-      ];
-      final [total, ...spent] = amounts('example-0');
-      expect(spent, hasLength(greaterThan(2)));
-      expect(spent.reduce((a, b) => a + b), total, reason: language);
-      final [saving, a, b, deliveryA, deliveryB, totalA, totalB] = amounts(
-        'example-1',
-      );
-      expect((a + deliveryA, b + deliveryB), (totalA, totalB));
-      expect((totalA - totalB).abs(), saving, reason: language);
-      expect(find.textContaining('Rp2${separator}320'), findsOneWidget);
+      expect(find.textContaining(RegExp('[0-9]')), findsNothing);
     }
   });
 
@@ -104,21 +81,13 @@ void main() {
     testWidgets('large text can be scrolled to its last line at $size', (
       tester,
     ) async {
-      for (final (language, example, last) in [
-        (
-          'en-US',
-          "Write an invitation for Sunday's family lunch",
-          'You open it here and can ask for changes',
-        ),
-        (
-          'id-ID',
-          'Tulis undangan kumpul keluarga hari Minggu',
-          'Anda membukanya di sini dan bisa minta diubah',
-        ),
+      for (final (language, example) in [
+        ('en-US', 'Write a family lunch invitation'),
+        ('id-ID', 'Buat undangan kumpul keluarga'),
       ]) {
         tester.platformDispatcher.textScaleFactorTestValue = 2;
         addTearDown(tester.platformDispatcher.clearAllTestValues);
-        final state = await pumpApp(
+        await pumpApp(
           tester,
           DraftStore(tempDir()),
           languages: [language],
@@ -134,12 +103,32 @@ void main() {
         }
 
         expect(await endOf(example), lessThan(size.height), reason: example);
-        state.composer.insertText('x');
-        await tester.pumpAndSettle();
-        expect(await endOf(last), lessThan(size.height), reason: last);
       }
     }, variant: TargetPlatformVariant.only(TargetPlatform.android));
   }
+
+  testWidgets('the plus keeps its word for people who read large letters', (
+    tester,
+  ) async {
+    addTearDown(tester.platformDispatcher.clearAllTestValues);
+    for (final (language, word) in [
+      ('en-US', 'Add files'),
+      ('id-ID', 'Tambah file'),
+    ]) {
+      for (final (width, scale) in [(320.0, 1.0), (360.0, 1.3), (390.0, 1.5)]) {
+        tester.platformDispatcher.textScaleFactorTestValue = scale;
+        await pumpApp(
+          tester,
+          DraftStore(tempDir()),
+          languages: [language],
+          size: Size(width, 780),
+        );
+        final reason = '$language $width x$scale';
+        expect(tester.takeException(), isNull, reason: reason);
+        expect(find.text(word), findsOneWidget, reason: reason);
+      }
+    }
+  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
 
   for (final size in const [Size(1280, 800), Size(360, 780), Size(320, 480)]) {
     testWidgets('the editor and Send fit at $size in both languages', (
