@@ -122,35 +122,43 @@ class _Example extends StatelessWidget {
     final roomy =
         MediaQuery.sizeOf(context).width >=
         MediaQuery.textScalerOf(context).scale(320);
-    return MergeSemantics(
-      child: Semantics(
-        button: true,
-        child: Material(
-          color: c.raised,
-          borderRadius: BorderRadius.circular(14),
-          clipBehavior: Clip.antiAlias,
-          child: InkWell(
-            onTap: onTap,
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(16, 12, 12, 12),
-              child: roomy
-                  ? Row(
-                      children: [
-                        CustomPaint(size: const Size(40, 50), painter: sketch),
-                        const SizedBox(width: 16),
-                        Expanded(child: words),
-                        const SizedBox(width: 12),
-                        press,
-                      ],
+    // A button, so the card says so and takes keyboard focus.
+    return TextButton(
+      style:
+          TextButton.styleFrom(
+            backgroundColor: c.raised,
+            padding: const EdgeInsets.fromLTRB(16, 12, 12, 12),
+            alignment: AlignmentDirectional.centerStart,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(14),
+            ),
+          ).copyWith(
+            // The ring lies on the counter, so it takes the counter's ink.
+            side: WidgetStateProperty.resolveWith(
+              (states) => states.contains(WidgetState.focused)
+                  ? BorderSide(
+                      color: c.onCounter,
+                      width: 2,
+                      strokeAlign: BorderSide.strokeAlignOutside,
                     )
-                  : Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [words, const SizedBox(height: 8), press],
-                    ),
+                  : BorderSide.none,
             ),
           ),
-        ),
-      ),
+      onPressed: onTap,
+      child: roomy
+          ? Row(
+              children: [
+                CustomPaint(size: const Size(40, 50), painter: sketch),
+                const SizedBox(width: 16),
+                Expanded(child: words),
+                const SizedBox(width: 12),
+                press,
+              ],
+            )
+          : Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [words, const SizedBox(height: 8), press],
+            ),
     );
   }
 }

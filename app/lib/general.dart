@@ -557,23 +557,13 @@ class GeneralScreenState extends State<GeneralScreen>
               ),
             ),
       tools: [
-        // The word stays as long as Send fits beside it.
-        if (MediaQuery.sizeOf(context).width >=
-            MediaQuery.textScalerOf(context).scale(130) + 190)
-          TextButton.icon(
-            key: const Key('add'),
-            style: TextButton.styleFrom(foregroundColor: c.ink2),
-            icon: const Icon(Icons.add, size: 20),
-            label: Text(t.attach),
-            onPressed: attach,
-          )
-        else
-          IconButton(
-            key: const Key('add'),
-            tooltip: t.attach,
-            icon: const Icon(Icons.add),
-            onPressed: attach,
-          ),
+        TextButton.icon(
+          key: const Key('add'),
+          style: TextButton.styleFrom(foregroundColor: c.ink2),
+          icon: const Icon(Icons.add, size: 20),
+          label: Text(t.attach),
+          onPressed: attach,
+        ),
       ],
     );
   }
