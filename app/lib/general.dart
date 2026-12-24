@@ -873,9 +873,14 @@ class GeneralScreenState extends State<GeneralScreen>
 
   void _quote(SavedRequest request) {
     final selected = _selected[request.key] ?? '';
-    final quoted = (selected.isEmpty ? requestText(request.json) : selected)
-        .replaceAll(placeholder, '')
-        .trim();
+    final unavailable = AppLocalizations.of(context).unavailableItem;
+    final quoted =
+        (selected.isNotEmpty
+                ? selected
+                : requestContent(request)
+                      .spelled((ref) => ref.plain(unavailable))
+                      .text)
+            .trim();
     if (quoted.isEmpty) return;
     final gap = composer.text.isEmpty || composer.text.endsWith('\n')
         ? ''
@@ -1413,6 +1418,9 @@ class GeneralScreenState extends State<GeneralScreen>
       if (_suggestion case final suggestion?)
         SliverToBoxAdapter(child: _suggestionView(context, suggestion)),
     ];
+    // A keyboard and large text leave no room for a heading and Send together.
+    final cramped =
+        constraints.maxHeight < MediaQuery.textScalerOf(context).scale(260);
     return CustomScrollView(
       slivers: [
         SliverToBoxAdapter(
@@ -1422,35 +1430,38 @@ class GeneralScreenState extends State<GeneralScreen>
               width: width + inset * 2,
               padding: EdgeInsets.fromLTRB(
                 inset,
-                (constraints.maxHeight * .11).clamp(16, 96),
+                cramped ? 8 : (constraints.maxHeight * .11).clamp(16, 96),
                 inset,
                 0,
               ),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  // Already large, so it need not double as well.
-                  MediaQuery.withClampedTextScaling(
-                    maxScaleFactor: 1.4,
-                    child: Semantics(
-                      header: true,
-                      child: Text(
-                        t.emptyPrompt,
-                        style: wide ? text.displaySmall : text.headlineMedium,
+                  if (!cramped) ...[
+                    // Already large, so it need not double as well.
+                    MediaQuery.withClampedTextScaling(
+                      maxScaleFactor: 1.4,
+                      child: Semantics(
+                        header: true,
+                        child: Text(
+                          t.emptyPrompt,
+                          style: wide ? text.displaySmall : text.headlineMedium,
+                        ),
                       ),
                     ),
-                  ),
-                  const SizedBox(height: 8),
-                  Text(
-                    t.emptyHelp,
-                    style: (wide ? text.titleMedium! : text.bodyLarge!)
-                        .copyWith(color: c.ink2, fontWeight: FontWeight.w400),
-                  ),
+                    const SizedBox(height: 8),
+                    Text(
+                      t.emptyHelp,
+                      style: (wide ? text.titleMedium! : text.bodyLarge!)
+                          .copyWith(color: c.ink2, fontWeight: FontWeight.w400),
+                    ),
+                  ],
                   ?notice,
-                  SizedBox(height: wide ? 28 : 20),
+                  if (!cramped) SizedBox(height: wide ? 28 : 20),
                   _composerBox(
                     context,
                     constraints,
+                    margin: 24,
                     // What follows a long text stays in view.
                     share: beside.isEmpty ? .6 : .45,
                   ),
@@ -1491,6 +1502,7 @@ class GeneralScreenState extends State<GeneralScreen>
     BuildContext context,
     BoxConstraints constraints, {
     double share = .7,
+    double margin = 8,
   }) {
     final t = AppLocalizations.of(context);
     final c = SandyColors.of(context);
@@ -1508,7 +1520,10 @@ class GeneralScreenState extends State<GeneralScreen>
             constraints: BoxConstraints(
               maxHeight: _expanded
                   ? double.infinity
-                  : math.max(constraints.maxHeight * share, scale.scale(220)),
+                  : math.min(
+                      math.max(constraints.maxHeight * share, scale.scale(220)),
+                      math.max(0, constraints.maxHeight - margin),
+                    ),
             ),
             child: OverlayPortal(
               controller: _portal,

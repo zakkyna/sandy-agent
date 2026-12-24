@@ -90,6 +90,10 @@ class Ref {
   bool get unavailable => state == 'unavailable';
   bool get needsCopy => kind == 'attachment' && !unavailable && digest == null;
 
+  /// The words that stand for it in plain text.
+  String plain(String unavailableName) =>
+      unavailable ? unavailableName : fold?.text ?? label;
+
   Ref renamed(String label) => Ref(
     kind: kind,
     id: id,
@@ -278,6 +282,38 @@ class Content {
   final List<Ref> files;
 
   bool get isEmpty => text.trim().isEmpty && files.isEmpty;
+
+  /// The text with every item written out as [label], under a mark 'item'.
+  /// Nothing stays attached.
+  Content spelled(String Function(Ref) label) {
+    final out = StringBuffer();
+    final moved = <int>[];
+    final items = <Mark>[];
+    var ref = 0;
+    for (var i = 0; i < text.length; i++) {
+      moved.add(out.length);
+      if (text[i] != placeholder || ref >= refs.length) {
+        out.write(text[i]);
+        continue;
+      }
+      final item = refs[ref++];
+      final name = label(item);
+      items.add(
+        Mark('item', out.length, out.length + name.length, {
+          if (item.unavailable) 'unavailable': true,
+        }),
+      );
+      out.write(name);
+    }
+    moved.add(out.length);
+    return Content(
+      out.toString(),
+      mergeMarks([
+        for (final m in marks) m.at(moved[m.start], moved[m.end]),
+        ...items,
+      ]),
+    );
+  }
 
   Content mapped(Ref Function(Ref) f) =>
       Content(text, marks, refs.map(f).toList(), files.map(f).toList());

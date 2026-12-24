@@ -614,12 +614,7 @@ class ComposerController extends TextEditingController {
     final range = selection;
     if (!range.isValid || range.isCollapsed) return;
     final fragment = _slice(range.start, range.end);
-    var ref = 0;
-    final plain = fragment.text.replaceAllMapped(placeholder, (_) {
-      final item = fragment.refs[ref++];
-      if (item.unavailable) return unavailableLabel;
-      return item.fold?.text ?? item.label;
-    });
+    final plain = fragment.spelled((item) => item.plain(unavailableLabel)).text;
     _fragment = (plain, fragment, cut: false);
     await Clipboard.setData(ClipboardData(text: plain));
     if (cut && selection == range) {
@@ -680,80 +675,141 @@ class ComposerController extends TextEditingController {
     TextStyle? style,
     required bool withComposing,
   }) {
-    final c = SandyColors.of(context);
-    final composing = withComposing && value.isComposingRangeValid
-        ? value.composing
-        : TextRange.empty;
-    final cuts = <int>{
-      0,
-      text.length,
-      if (composing.isValid) ...[composing.start, composing.end],
-      for (final m in _marks) ...[m.start, m.end],
-      for (final m in placeholder.allMatches(text)) ...[m.start, m.end],
-    }.where((i) => i >= 0 && i <= text.length).toList()..sort();
-
-    final spans = <InlineSpan>[];
-    var ref = 0;
-    for (var i = 0; i + 1 < cuts.length; i++) {
-      final start = cuts[i];
-      final run = text.substring(start, cuts[i + 1]);
-      if (run == placeholder && ref < _refs.length) {
+    return markedText(
+      text,
+      _marks,
+      SandyColors.of(context),
+      style: style,
+      composing: withComposing && value.isComposingRangeValid
+          ? value.composing
+          : TextRange.empty,
+      itemAt: (index, start) {
+        if (index >= _refs.length) return null;
         final selected =
             selection.isValid &&
             selection.start <= start &&
             selection.end > start;
-        spans.add(
-          WidgetSpan(
-            alignment: PlaceholderAlignment.middle,
-            child:
-                refBuilder?.call(_refs[ref], selected) ??
-                Text(_refs[ref].label),
-          ),
+        return WidgetSpan(
+          alignment: PlaceholderAlignment.middle,
+          child:
+              refBuilder?.call(_refs[index], selected) ??
+              Text(_refs[index].label),
         );
+      },
+    );
+  }
+}
+
+/// How text with marks looks, in the editor and in a saved request. [itemAt]
+/// draws the nth placeholder, which stands at `start`.
+TextSpan markedText(
+  String text,
+  List<Mark> marks,
+  SandyColors c, {
+  TextStyle? style,
+  TextRange composing = TextRange.empty,
+  InlineSpan? Function(int index, int start)? itemAt,
+}) {
+  final cuts = <int>{
+    0,
+    text.length,
+    if (composing.isValid) ...[composing.start, composing.end],
+    for (final m in marks) ...[m.start, m.end],
+    for (final m in placeholder.allMatches(text)) ...[m.start, m.end],
+  }.where((i) => i >= 0 && i <= text.length).toList()..sort();
+
+  final spans = <InlineSpan>[];
+  var ref = 0;
+  for (var i = 0; i + 1 < cuts.length; i++) {
+    final start = cuts[i];
+    final run = text.substring(start, cuts[i + 1]);
+    if (run == placeholder) {
+      final item = itemAt?.call(ref, start);
+      if (item != null) {
+        spans.add(item);
         ref++;
         continue;
       }
-      final names = {
-        for (final m in _marks)
-          if (m.start <= start && start < m.end) m.name,
-      };
-      final code = names.contains('code') || names.contains('code_block');
-      final quote = names.contains('quote');
-      final underline =
-          names.contains('link') ||
-          (composing.isValid &&
-              start >= composing.start &&
-              start < composing.end);
-      spans.add(
-        TextSpan(
-          text: run,
-          style: TextStyle(
-            fontWeight: names.contains('bold') || names.contains('heading')
-                ? FontWeight.w600
-                : null,
-            fontStyle: names.contains('italic') ? FontStyle.italic : null,
-            fontSize: names.contains('heading') ? 17 : null,
-            fontFamily: code ? monoFamily : null,
-            backgroundColor: code ? c.docket : null,
-            color: names.contains('link')
-                ? c.accent
-                : quote
-                ? c.ink2
-                : null,
-            decoration: underline ? TextDecoration.underline : null,
-          ),
-        ),
-      );
     }
-    return TextSpan(style: style, children: spans);
+    final here = [
+      for (final m in marks)
+        if (m.start <= start && start < m.end) m,
+    ];
+    final names = {for (final m in here) m.name};
+    final code = names.contains('code') || names.contains('code_block');
+    final quote = names.contains('quote');
+    final label = names.contains('item');
+    final gone = here.any((m) => m.extra['unavailable'] == true);
+    final underline =
+        names.contains('link') ||
+        (composing.isValid &&
+            start >= composing.start &&
+            start < composing.end);
+    spans.add(
+      TextSpan(
+        text: run,
+        style: TextStyle(
+          fontWeight: names.contains('bold') || names.contains('heading')
+              ? FontWeight.w600
+              : label
+              ? FontWeight.w500
+              : null,
+          fontStyle: names.contains('italic') ? FontStyle.italic : null,
+          fontSize: names.contains('heading') ? 17 : null,
+          fontFamily: code ? monoFamily : null,
+          backgroundColor: gone
+              ? c.attentionGround
+              : code || label
+              ? c.docket
+              : null,
+          color: gone
+              ? c.attention
+              : names.contains('link')
+              ? c.accent
+              : quote
+              ? c.ink2
+              : null,
+          decoration: underline ? TextDecoration.underline : null,
+        ),
+      ),
+    );
   }
+  return TextSpan(style: style, children: spans);
+}
+
+/// Draws the bullets and quote bars of [content] beside the text in [child].
+class Gutter extends StatelessWidget {
+  const Gutter({
+    super.key,
+    required this.content,
+    this.repaint,
+    required this.child,
+  });
+  final Content Function() content;
+
+  /// Tells when to draw again between builds.
+  final Listenable? repaint;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => Builder(
+    builder: (field) => CustomPaint(
+      foregroundPainter: _Gutter(
+        content,
+        field,
+        SandyColors.of(context).ink2,
+        repaint,
+      ),
+      child: child,
+    ),
+  );
 }
 
 /// Draws what belongs beside a line: its bullet or its quote bar.
 class _Gutter extends CustomPainter {
-  _Gutter(this.controller, this.field, this.color, Listenable repaint)
+  _Gutter(this.content, this.field, this.color, Listenable? repaint)
     : super(repaint: repaint);
-  final ComposerController controller;
+  final Content Function() content;
   final BuildContext field;
   final Color color;
 
@@ -766,15 +822,16 @@ class _Gutter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
+    final drawn = content();
     final marks = [
-      for (final m in controller.marks)
+      for (final m in drawn.marks)
         if (m.name == 'bullet' || m.name == 'quote') m,
     ];
     if (marks.isEmpty) return;
     final box = field.findRenderObject();
     final editable = _find(box);
     if (box is! RenderBox || editable == null) return;
-    final text = controller.text;
+    final text = drawn.text;
     final paint = Paint()..color = color;
     canvas.clipRect(Offset.zero & size);
     var line = 0;
@@ -1071,16 +1128,10 @@ class Composer extends StatelessWidget {
     );
 
     // Bullets and quote bars are drawn in the margin, beside the text.
-    final decorated = Builder(
-      builder: (fieldContext) => CustomPaint(
-        foregroundPainter: _Gutter(
-          controller,
-          fieldContext,
-          c.ink2,
-          Listenable.merge([controller, scrollController]),
-        ),
-        child: field,
-      ),
+    final decorated = Gutter(
+      content: () => controller.content,
+      repaint: Listenable.merge([controller, scrollController]),
+      child: field,
     );
 
     // Its own buttons are part of the editor: tapping one keeps focus.

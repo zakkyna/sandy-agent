@@ -3,28 +3,22 @@ library;
 
 import 'package:material_ui/material_ui.dart';
 
-import 'composer.dart' show isDesktop;
+import 'composer.dart';
 import 'draft.dart';
 import 'files.dart';
 import 'l10n/app_localizations.dart';
 import 'outbox.dart';
 import 'theme.dart';
 
-/// The text of a saved request, with its labels.
-String requestText(Map<String, Object?> request) => [
-  for (final part
-      in (request['local'] as Map?)?['parts'] as List? ??
-          request['parts'] as List? ??
-          const [])
-    if (part case {'kind': 'text', 'text': final String run})
-      run
-    else if (part case {'kind': 'paste', 'parts': final List<Object?> fold})
-      Content.fromParts(fold).text
-    else if (part case {'name': final String name})
-      name
-    else if (part case {'label': final String label})
-      label,
-].join();
+/// What a saved request says. One that cannot be read shows its plain runs.
+Content requestContent(SavedRequest request) =>
+    request.content ??
+    Content(
+      [
+        for (final part in request.json['parts'] as List? ?? const [])
+          if (part case {'kind': 'text', 'text': final String run}) run,
+      ].join(),
+    );
 
 class SavedRequestView extends StatelessWidget {
   const SavedRequestView({
@@ -74,7 +68,14 @@ class SavedRequestView extends StatelessWidget {
     final t = AppLocalizations.of(context);
     final c = SandyColors.of(context);
     final text = Theme.of(context).textTheme;
-    final words = requestText(request.json);
+    final content = requestContent(request);
+    final language = Localizations.localeOf(context).languageCode;
+    String shownAs(Ref ref) => ref.unavailable
+        ? t.unavailableItem
+        : ref.fold == null
+        ? ref.label
+        : '${ref.label}, ${formatSize(ref.size ?? 0, language)}';
+    final words = content.spelled(shownAs);
     // Every file, and whatever else can no longer be used.
     final rows = [
       ...request.files,
@@ -113,17 +114,32 @@ class SavedRequestView extends StatelessWidget {
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  if (words.replaceAll(placeholder, '').isNotEmpty)
-                    Padding(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 16,
-                        vertical: 12,
-                      ),
-                      child: SelectableText(
-                        words,
-                        style: text.bodyLarge,
-                        onSelectionChanged: (selection, _) => onSelected(
-                          selection.isValid ? selection.textInside(words) : '',
+                  if (words.text.isNotEmpty)
+                    Gutter(
+                      content: () => words,
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 16,
+                          vertical: 12,
+                        ),
+                        child: SelectableText.rich(
+                          markedText(words.text, words.marks, c),
+                          style: text.bodyLarge,
+                          onSelectionChanged: (selection, _) {
+                            var chosen = selection.isValid
+                                ? selection.textInside(words.text)
+                                : '';
+                            // A folded paste is quoted whole, not by its label.
+                            for (final ref in content.refs) {
+                              if (ref.fold case final fold?) {
+                                chosen = chosen.replaceAll(
+                                  shownAs(ref),
+                                  fold.text,
+                                );
+                              }
+                            }
+                            onSelected(chosen);
+                          },
                         ),
                       ),
                     ),
