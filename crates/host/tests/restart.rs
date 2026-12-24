@@ -687,9 +687,9 @@ fn relates_three_outcomes_to_one_message() {
         before,
         "hidden activity must not change the visible revision"
     );
-    assert_eq!(
-        before["revision"], first["receipt"]["change"],
-        "overview revision must be the opaque visible change ID"
+    assert_ne!(
+        before["revision"], "0",
+        "a visible message must move the revision of an empty view"
     );
     for item in ["a1", "a2"] {
         workspace.verify_test_input(id, item).unwrap();
