@@ -30,6 +30,7 @@ Future<GeneralScreenState> pumpApp(
   SendHandler? onSend,
   Size size = const Size(1280, 800),
   Ports ports = const Ports(),
+  ThemeMode themeMode = ThemeMode.system,
 }) async {
   tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1;
@@ -41,6 +42,7 @@ Future<GeneralScreenState> pumpApp(
       deviceLanguages: languages,
       onSend: onSend,
       ports: ports,
+      themeMode: themeMode,
     ),
   );
   await tester.pumpAndSettle();

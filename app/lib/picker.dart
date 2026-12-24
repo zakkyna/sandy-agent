@@ -136,6 +136,21 @@ IconData targetIcon(String? target) => switch (target) {
   _ => Icons.bolt_outlined,
 };
 
+IconData itemIcon(CatalogItem item) =>
+    switch (item.target == 'tool' ? item.id : null) {
+      'create' => Icons.note_add_outlined,
+      'create.pdf' => Icons.picture_as_pdf_outlined,
+      'create.document' => Icons.article_outlined,
+      'create.image' => Icons.image_outlined,
+      'search' => Icons.search,
+      'research' => Icons.travel_explore_outlined,
+      'analyze' => Icons.query_stats,
+      'review' => Icons.fact_check_outlined,
+      'schedule' => Icons.event_outlined,
+      'skills' => Icons.bookmark_outline,
+      _ => targetIcon(item.target),
+    };
+
 /// Source and version, shown so equal names can be told apart.
 String? itemDetail(
   AppLocalizations t,
@@ -150,7 +165,7 @@ String? itemDetail(
         other.name(language) == item.name(language),
   );
   final detail = [
-    if (item.command != null) '/${item.command}',
+    ?item.hint[language] ?? item.hint['en'],
     if (item.source.isNotEmpty) item.source,
     if (twin) t.versionLabel(item.version),
   ].join(', ');
@@ -319,7 +334,7 @@ class _SuggestionPanelState extends State<SuggestionPanel> {
           key: chosen ? _chosen : ValueKey(item.key),
           child: ChoiceRow(
             key: Key('option-${item.key}'),
-            icon: targetIcon(item.target),
+            icon: itemIcon(item),
             label: item.name(widget.language),
             detail: itemDetail(t, item, items, widget.language),
             semanticLabel: announce(item),
@@ -489,7 +504,7 @@ class _ChoiceMenuState extends State<ChoiceMenu> {
       children.add(
         ChoiceRow(
           key: Key('choice-${item.key}'),
-          icon: targetIcon(item.target),
+          icon: itemIcon(item),
           label: item.name(language),
           detail: itemDetail(t, item, found, language),
           focusable: true,
@@ -498,14 +513,16 @@ class _ChoiceMenuState extends State<ChoiceMenu> {
       );
     }
     if (unavailable.isNotEmpty) {
-      children.add(GroupHeading(t.notAvailableNow));
+      // The reason is said once, not on every row.
+      children.add(GroupHeading(t.whenConnected));
       for (final item in unavailable) {
         children.add(
           ChoiceRow(
             key: Key('choice-${item.key}'),
-            icon: targetIcon(item.target),
+            icon: itemIcon(item),
             label: item.name(language),
-            detail: '/${item.command}, ${t.needsComputer}',
+            detail: itemDetail(t, item, unavailable, language),
+            semanticLabel: '${item.name(language)}, ${t.needsComputer}',
             onTap: null,
           ),
         );

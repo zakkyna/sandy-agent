@@ -324,9 +324,9 @@ void main() {
     await tester.pumpAndSettle();
     await tester.enterText(find.byKey(const Key('menu-search')), 'sched');
     await tester.pumpAndSettle();
-    expect(find.text('Not available now'), findsOneWidget);
+    expect(find.text('When your computer is connected'), findsOneWidget);
     expect(
-      find.text('/schedule, Needs your computer connected'),
+      find.bySemanticsLabel('Schedule, Needs your computer connected'),
       findsOneWidget,
     );
   }, variant: TargetPlatformVariant.only(TargetPlatform.android));
@@ -339,10 +339,13 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(BottomSheet), findsNothing);
     final menu = tester.getRect(find.byKey(const Key('menu-list')));
+    final button = tester.getRect(find.byKey(const Key('add')));
+    // Against the button, on whichever side has the room.
     expect(
-      menu.bottom,
-      lessThan(tester.getRect(find.byKey(const Key('add'))).top),
+      menu.top - button.bottom < 80 || button.top - menu.bottom < 80,
+      isTrue,
     );
+    expect(menu.overlaps(button), isFalse);
     await press(tester, LogicalKeyboardKey.escape);
     expect(find.byKey(const Key('menu-list')), findsNothing);
     expect(tester.widget<TextField>(field).focusNode!.hasFocus, isTrue);

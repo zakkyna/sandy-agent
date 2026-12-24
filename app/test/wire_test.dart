@@ -40,11 +40,11 @@ void main() {
     await pumpApp(tester, DraftStore(tempDir()));
     final send = find.byKey(const Key('send'));
     final visible = find.descendant(of: send, matching: find.byType(Material));
-    expect(tester.getSize(visible).height, 36);
+    expect(tester.getSize(visible).height, 40);
     final shape =
         tester.widget<Material>(visible).shape! as RoundedRectangleBorder;
     expect(shape.borderRadius, BorderRadius.circular(10));
-    expect(tester.getSize(find.byKey(const Key('add'))).height, 36);
+    expect(tester.getSize(find.byKey(const Key('add'))).height, 40);
   }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
 
   testWidgets('Send is 48 high on touch', (tester) async {

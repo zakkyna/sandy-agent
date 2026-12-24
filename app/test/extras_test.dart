@@ -157,6 +157,8 @@ void main() {
       const TextSelection(baseOffset: 0, extentOffset: 10),
       null,
     );
+    expect(find.byKey(const Key('reply-0')), findsNothing);
+    await tapKey(tester, 'more-0');
     await tapKey(tester, 'quote-0');
     expect(state.composer.text, 'Price list\n');
     expect(state.composer.content.marks, [const Mark('quote', 0, 10)]);

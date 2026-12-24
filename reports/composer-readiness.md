@@ -59,8 +59,17 @@ No character was lost, the caret stayed where expected and focus stayed in the e
 - A reply keeps its own draft. Text already typed stays with the draft it was typed in.
 - Suggestions come from a local fixture and the running app has none.
 
+## Words and first screen
+
+- The plus button says **Add** on a phone too. Dictation, live voice and formatting stay as icons with a name for screen readers and on long press.
+- Actions in the menu say what they are for ("Create: a PDF, a document or an image") and no longer show the typed shortcut. The shortcut still works.
+- What needs a connected computer sits under one heading that says so, instead of a reason on every row.
+- A saved request shows Edit, Remove and More. Reply and Quote are behind More.
+- Rendered and inspected in Indonesian at 1280×800 and 360×780: empty, `@`, `/`, plus menu with and without a catalog, four files, held Send, dictation, long paste and two saved requests. No physical window or phone was photographed.
+
 ## Known failures and weak points
 
+- While a suggestion list is open it covers the toolbar and Send. Escape or choosing an item closes it.
 - At 320 points wide with doubled text, the held notice and the paste offer are reachable only by scrolling, and with the keyboard open Send is too.
 - On a phone, a 12-file batch shows about three rows below the held notice.
 - A held notice lists at most two failed files on a wide window and one on a phone; the rest are marked in the list.

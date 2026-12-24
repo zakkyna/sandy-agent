@@ -20,6 +20,7 @@ import 'paste.dart';
 import 'picker.dart';
 import 'ports.dart';
 import 'theme.dart';
+import 'welcome.dart';
 
 /// Hands over a frozen request. A null reply means no host took it.
 typedef SendHandler = Future<HostReply?> Function(Map<String, Object?> frozen);
@@ -88,6 +89,9 @@ class GeneralScreenState extends State<GeneralScreen>
   final _selected = <String, String>{};
   CaptureState? _capture;
   bool _suggestionDismissed = false;
+
+  /// The request whose less common actions are shown.
+  String? _moreFor;
   bool _expanded = false;
   int _seenNews = 0;
 
@@ -133,7 +137,11 @@ class GeneralScreenState extends State<GeneralScreen>
     scope = next;
     final loaded = widget.store.load(next);
     if (loaded.preserved != null) _notice = _Notice.preserved;
-    _draft = loaded.draft ?? _newDraft();
+    final stored = loaded.draft;
+    final sent = stored != null && widget.store.alreadySent(stored);
+    _draft = stored == null || sent ? _newDraft() : stored;
+    // Replaces the file a stopped process left behind.
+    if (sent) _touch();
     _load(
       _draft.content,
       base: _draft.selectionBase,
@@ -248,8 +256,11 @@ class GeneralScreenState extends State<GeneralScreen>
   }
 
   /// Switches to the draft that answers [id], or back to the channel's own.
+  /// Stays here when the current draft cannot be saved: the screen would hold
+  /// its only copy.
   void setReplyTarget(String? id, [String excerpt = '']) {
     flush();
+    if (_dirty) return;
     final replies = widget.settings.replies;
     if (id == null) {
       replies.remove(scope.channel);
@@ -270,6 +281,12 @@ class GeneralScreenState extends State<GeneralScreen>
     };
     if (notice != null && mounted) setState(() => _notice = notice);
   }
+
+  /// Nothing written and nothing attached.
+  bool get _blank =>
+      composer.content.isEmpty &&
+      composer.text.isEmpty &&
+      composer.files.isEmpty;
 
   bool get _canSend =>
       !_sending &&
@@ -866,21 +883,24 @@ class GeneralScreenState extends State<GeneralScreen>
         child: LayoutBuilder(
           builder: (context, constraints) {
             final wide = constraints.maxWidth >= _wideAt;
-            final main = Padding(
-              padding: EdgeInsets.fromLTRB(
-                wide ? 32 : 12,
-                0,
-                wide ? 32 : 12,
-                wide ? 24 : 12,
-              ),
-              child: Align(
-                alignment: const Alignment(-.5, 0),
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 720),
-                  child: LayoutBuilder(builder: _conversation),
-                ),
-              ),
-            );
+            final main =
+                _pending.isEmpty && _removedRequest == null && !_expanded
+                ? LayoutBuilder(builder: _welcome)
+                : Padding(
+                    padding: EdgeInsets.fromLTRB(
+                      wide ? 32 : 12,
+                      0,
+                      wide ? 32 : 12,
+                      wide ? 24 : 12,
+                    ),
+                    child: Align(
+                      alignment: const Alignment(-.5, 0),
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 720),
+                        child: LayoutBuilder(builder: _conversation),
+                      ),
+                    ),
+                  );
             if (wide) {
               return Row(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -901,24 +921,31 @@ class GeneralScreenState extends State<GeneralScreen>
                     decoration: BoxDecoration(
                       border: Border(bottom: BorderSide(color: c.line)),
                     ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
+                    child: Row(
                       children: [
-                        Semantics(
-                          header: true,
-                          child: Text(
-                            t.general,
-                            style: theme.textTheme.titleMedium,
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Semantics(
+                                header: true,
+                                child: Text(
+                                  t.general,
+                                  style: theme.textTheme.titleMedium,
+                                ),
+                              ),
+                              // Gives its room to the editor under a keyboard.
+                              if (constraints.maxHeight > 500)
+                                Text(
+                                  t.hostNotConnected,
+                                  style: theme.textTheme.bodySmall!.copyWith(
+                                    color: c.muted,
+                                  ),
+                                ),
+                            ],
                           ),
                         ),
-                        // Gives its room to the editor under a keyboard.
-                        if (constraints.maxHeight > 500)
-                          Text(
-                            t.hostNotConnected,
-                            style: theme.textTheme.bodySmall!.copyWith(
-                              color: c.muted,
-                            ),
-                          ),
+                        _languageMenu(context),
                       ],
                     ),
                   ),
@@ -959,10 +986,20 @@ class GeneralScreenState extends State<GeneralScreen>
                 color: c.docket,
                 borderRadius: BorderRadius.circular(10),
               ),
-              child: Text(t.general, style: text.labelLarge),
+              child: Row(
+                children: [
+                  Icon(Icons.chat_bubble_outline, size: 20, color: c.ink2),
+                  const SizedBox(width: 10),
+                  Expanded(child: Text(t.general, style: text.labelLarge)),
+                ],
+              ),
             ),
           ),
           const Spacer(),
+          Align(
+            alignment: AlignmentDirectional.centerStart,
+            child: _languageMenu(context, labelled: true),
+          ),
           Padding(
             padding: const EdgeInsets.all(12),
             child: Text(
@@ -975,40 +1012,11 @@ class GeneralScreenState extends State<GeneralScreen>
     );
   }
 
-  /// The composer keeps its place in the tree while its surroundings change.
   Widget _conversation(BuildContext context, BoxConstraints constraints) {
-    final t = AppLocalizations.of(context);
-    final c = SandyColors.of(context);
-    final text = Theme.of(context).textTheme;
     final notice = _noticeView(context);
 
     final scale = MediaQuery.textScalerOf(context);
-    final composerBox = ConstrainedBox(
-      key: _composerKey,
-      // Its own buttons must still fit when large text meets a keyboard.
-      constraints: BoxConstraints(
-        maxHeight: _expanded
-            ? double.infinity
-            : math.max(constraints.maxHeight * .7, scale.scale(220)),
-      ),
-      child: OverlayPortal(
-        controller: _portal,
-        overlayChildBuilder: _suggestionList,
-        child: _composerView(context),
-      ),
-    );
-    final saveState = !_saveFailed
-        ? null
-        : Padding(
-            padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
-            child: Semantics(
-              liveRegion: true,
-              child: Text(
-                t.notSaved,
-                style: text.bodySmall!.copyWith(color: c.error),
-              ),
-            ),
-          );
+    final composerBox = _composerBox(context, constraints);
     final extras = _extras(context);
     Widget scrolling(List<Widget> slivers, {bool shrink = false}) =>
         CustomScrollView(
@@ -1032,74 +1040,6 @@ class GeneralScreenState extends State<GeneralScreen>
               child: scrolling(extras, shrink: true),
             ),
           Expanded(child: composerBox),
-          ?saveState,
-        ],
-      );
-    }
-
-    if (_pending.isEmpty && _removedRequest == null) {
-      final heading = Padding(
-        padding: const EdgeInsets.fromLTRB(4, 12, 4, 12),
-        child: Text(t.emptyPrompt, style: text.titleLarge),
-      );
-      final suggestion = _suggestion;
-      final examples = [
-        if (suggestion != null)
-          box(_suggestionView(context, suggestion))
-        else
-          // Keeps its space so the editor does not move on the first key.
-          box(
-            Visibility(
-              visible: composer.text.isEmpty && composer.files.isEmpty,
-              maintainSize: composer.files.isEmpty,
-              maintainAnimation: composer.files.isEmpty,
-              maintainState: composer.files.isEmpty,
-              child: _examples(context),
-            ),
-          ),
-      ];
-      final below = [
-        if (saveState != null) box(saveState),
-        const SliverToBoxAdapter(child: SizedBox(height: 8)),
-        ...extras,
-        ...examples,
-      ];
-      if (constraints.maxHeight < scale.scale(520)) {
-        // One scroll view centred on the screen: large text or a small window
-        // scrolls from the question down instead of cutting it off.
-        return Center(
-          child: scrolling([
-            const SliverToBoxAdapter(child: SizedBox(height: 16)),
-            if (notice != null) box(notice),
-            box(heading),
-            box(composerBox),
-            ...below,
-            const SliverToBoxAdapter(child: SizedBox(height: 16)),
-          ], shrink: true),
-        );
-      }
-      // The editor keeps its place while files arrive under it.
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          // Two to three: files and what they need go underneath.
-          Expanded(
-            // A phone lifts the editor higher, to leave the list some room.
-            flex: MediaQuery.sizeOf(context).width < _wideAt ? 1 : 2,
-            child: Align(
-              alignment: Alignment.bottomCenter,
-              child: SingleChildScrollView(
-                reverse: true,
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  mainAxisSize: MainAxisSize.min,
-                  children: [?notice, heading],
-                ),
-              ),
-            ),
-          ),
-          composerBox,
-          Expanded(flex: 3, child: scrolling(below)),
         ],
       );
     }
@@ -1113,7 +1053,6 @@ class GeneralScreenState extends State<GeneralScreen>
       return CustomScrollView(
         reverse: true,
         slivers: [
-          if (saveState != null) box(saveState),
           box(composerBox),
           const SliverToBoxAdapter(child: SizedBox(height: 12)),
           ...extras.reversed,
@@ -1149,7 +1088,6 @@ class GeneralScreenState extends State<GeneralScreen>
             ], shrink: true),
           ),
         composerBox,
-        ?saveState,
       ],
     );
   }
@@ -1558,24 +1496,142 @@ class GeneralScreenState extends State<GeneralScreen>
     );
   }
 
-  Widget _examples(BuildContext context) {
+  /// Nothing asked yet. The question and the editor come first, and everything
+  /// scrolls together when large text or a keyboard leaves little room.
+  Widget _welcome(BuildContext context, BoxConstraints constraints) {
     final t = AppLocalizations.of(context);
     final c = SandyColors.of(context);
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        for (final example in [t.exampleOne, t.exampleTwo])
-          TextButton(
-            onPressed: () {
+    final text = Theme.of(context).textTheme;
+    final wide = constraints.maxWidth >= 640;
+    final inset = wide
+        ? math.max(40.0, (constraints.maxWidth - 720) * .3)
+        : 16.0;
+    final width = math.min(720.0, constraints.maxWidth - inset * 2);
+    final notice = _noticeView(context);
+    final beside = [
+      ..._extras(context),
+      if (_suggestion case final suggestion?)
+        SliverToBoxAdapter(child: _suggestionView(context, suggestion)),
+    ];
+    return CustomScrollView(
+      slivers: [
+        SliverToBoxAdapter(
+          child: Align(
+            alignment: Alignment.topLeft,
+            child: Container(
+              width: width + inset * 2,
+              padding: EdgeInsets.fromLTRB(
+                inset,
+                (constraints.maxHeight * .11).clamp(16, 96),
+                inset,
+                0,
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  // Already large, so it need not double as well.
+                  MediaQuery.withClampedTextScaling(
+                    maxScaleFactor: 1.4,
+                    child: Semantics(
+                      header: true,
+                      child: Text(
+                        t.emptyPrompt,
+                        style: wide ? text.displaySmall : text.headlineMedium,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    t.emptyHelp,
+                    style: (wide ? text.titleMedium! : text.bodyLarge!)
+                        .copyWith(color: c.ink2, fontWeight: FontWeight.w400),
+                  ),
+                  ?notice,
+                  SizedBox(height: wide ? 28 : 20),
+                  _composerBox(
+                    context,
+                    constraints,
+                    // What follows a long text stays in view.
+                    share: beside.isEmpty ? .6 : .45,
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+        for (final sliver in beside)
+          SliverPadding(
+            padding: EdgeInsets.only(
+              left: inset,
+              right: constraints.maxWidth - width - inset,
+            ),
+            sliver: sliver,
+          ),
+        SliverFillRemaining(
+          hasScrollBody: false,
+          child: Counter(
+            inset: inset,
+            // The composer lies across the edge unless something follows it.
+            overlap: beside.isEmpty ? 40 : -16,
+            writing: !_blank,
+            onExample: (example) {
               composer.insertText(example);
               _focus.requestFocus();
             },
-            style: TextButton.styleFrom(
-              foregroundColor: c.ink2,
-              alignment: AlignmentDirectional.centerStart,
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+          ),
+        ),
+      ],
+    );
+  }
+
+  /// The editor with its save warning. It keeps its place in the tree while its
+  /// surroundings change.
+  Widget _composerBox(
+    BuildContext context,
+    BoxConstraints constraints, {
+    double share = .7,
+  }) {
+    final t = AppLocalizations.of(context);
+    final c = SandyColors.of(context);
+    final scale = MediaQuery.textScalerOf(context);
+    return Column(
+      key: _composerKey,
+      mainAxisSize: _expanded ? MainAxisSize.max : MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        // One tree in every mode, so growing keeps an active composition.
+        Flexible(
+          fit: _expanded ? FlexFit.tight : FlexFit.loose,
+          child: ConstrainedBox(
+            // Its own buttons must still fit when large text meets a keyboard.
+            constraints: BoxConstraints(
+              maxHeight: _expanded
+                  ? double.infinity
+                  : math.max(constraints.maxHeight * share, scale.scale(220)),
             ),
-            child: Text(example),
+            child: OverlayPortal(
+              controller: _portal,
+              overlayChildBuilder: _suggestionList,
+              child: _composerView(context),
+            ),
+          ),
+        ),
+        if (_saveFailed)
+          Container(
+            margin: const EdgeInsets.only(top: 4),
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+            decoration: BoxDecoration(
+              color: c.attentionGround,
+              borderRadius: BorderRadius.circular(10),
+            ),
+            child: Semantics(
+              liveRegion: true,
+              child: Text(
+                t.notSaved,
+                style: Theme.of(context).textTheme.bodySmall!
+                    .copyWith(color: c.attention),
+              ),
+            ),
           ),
       ],
     );
@@ -1590,8 +1646,12 @@ class GeneralScreenState extends State<GeneralScreen>
     String word,
     VoidCallback onPressed, {
     String? tooltip,
+    bool alwaysNamed = false,
   }) {
-    if (MediaQuery.sizeOf(context).width < _wideAt) {
+    // Large text needs the room of the word for Send.
+    final named =
+        alwaysNamed && MediaQuery.textScalerOf(context).scale(1) < 1.4;
+    if (MediaQuery.sizeOf(context).width < _wideAt && !named) {
       return IconButton(
         key: Key(key),
         tooltip: tooltip ?? word,
@@ -1603,7 +1663,7 @@ class GeneralScreenState extends State<GeneralScreen>
       key: Key(key),
       style: TextButton.styleFrom(
         foregroundColor: SandyColors.of(context).ink2,
-        minimumSize: const Size(36, 36),
+        minimumSize: Size(40, isDesktop(Theme.of(context).platform) ? 40 : 48),
         padding: const EdgeInsets.symmetric(horizontal: 8),
         visualDensity: VisualDensity.standard,
         tapTargetSize: MaterialTapTargetSize.shrinkWrap,
@@ -1659,7 +1719,7 @@ class GeneralScreenState extends State<GeneralScreen>
           : FilledButton.icon(
               key: const Key('voice'),
               style: FilledButton.styleFrom(
-                minimumSize: const Size(64, 36),
+                minimumSize: const Size(64, 40),
                 visualDensity: VisualDensity.standard,
                 tapTargetSize: MaterialTapTargetSize.shrinkWrap,
               ),
@@ -1708,7 +1768,6 @@ class GeneralScreenState extends State<GeneralScreen>
             ),
       tools: [
         _plusButton(context, desktop),
-        _languageMenu(context),
         if (capture != null && idle)
           _tool(
             context,
@@ -1739,6 +1798,7 @@ class GeneralScreenState extends State<GeneralScreen>
       t.addShort,
       onPressed,
       tooltip: t.attach,
+      alwaysNamed: true,
     );
     if (!desktop) return button(_openSheet);
     return RawMenuAnchor(
@@ -1857,7 +1917,7 @@ class GeneralScreenState extends State<GeneralScreen>
     );
   }
 
-  Widget _languageMenu(BuildContext context) {
+  Widget _languageMenu(BuildContext context, {bool labelled = false}) {
     final t = AppLocalizations.of(context);
     final platform = Theme.of(context).platform;
     final chosen = widget.settings.language;
@@ -1929,6 +1989,8 @@ class GeneralScreenState extends State<GeneralScreen>
       ],
     ];
 
+    void toggle() => _menu.isOpen ? _menu.close() : _menu.open();
+
     // Not MenuAnchor: it moves focus into the menu as it opens, which would
     // end an active composition just to change the language of the controls.
     return RawMenuAnchor(
@@ -1945,18 +2007,27 @@ class GeneralScreenState extends State<GeneralScreen>
         ),
       ),
       child: TextFieldTapRegion(
-        child: _tool(
-          context,
-          'language',
-          Icons.language,
-          t.language,
-          () => _menu.isOpen ? _menu.close() : _menu.open(),
-        ),
+        child: labelled
+            ? TextButton.icon(
+                key: const Key('language'),
+                style: TextButton.styleFrom(
+                  foregroundColor: SandyColors.of(context).ink2,
+                ),
+                icon: const Icon(Icons.language, size: 20),
+                label: Text(t.language),
+                onPressed: toggle,
+              )
+            : IconButton(
+                key: const Key('language'),
+                tooltip: t.language,
+                icon: const Icon(Icons.language),
+                onPressed: toggle,
+              ),
       ),
     );
   }
 
-  /// Opens above its button and stays on screen.
+  /// Opens towards the middle of the screen and stays on it.
   Widget _menuPanel(
     BuildContext context,
     RawMenuOverlayInfo info,
@@ -1964,19 +2035,24 @@ class GeneralScreenState extends State<GeneralScreen>
   ) {
     final c = SandyColors.of(context);
     final width = math.min(300.0, info.overlaySize.width - 16);
+    final below = info.anchorRect.center.dy < info.overlaySize.height / 2;
+    final room = below
+        ? info.overlaySize.height - info.anchorRect.bottom
+        : info.anchorRect.top;
     return Positioned(
       left: math.max(
         8,
         math.min(info.anchorRect.left, info.overlaySize.width - width - 8),
       ),
-      bottom: info.overlaySize.height - info.anchorRect.top + 4,
+      top: below ? info.anchorRect.bottom + 4 : null,
+      bottom: below ? null : info.overlaySize.height - info.anchorRect.top + 4,
       width: width,
       child: TapRegion(
         groupId: info.tapRegionGroupId,
         child: TextFieldTapRegion(
           child: ConstrainedBox(
             constraints: BoxConstraints(
-              maxHeight: math.max(48, math.min(520, info.anchorRect.top - 12)),
+              maxHeight: math.max(48, math.min(520, room - 12)),
             ),
             child: Material(
               color: c.raised,
@@ -2111,13 +2187,17 @@ class GeneralScreenState extends State<GeneralScreen>
               Wrap(
                 alignment: WrapAlignment.end,
                 children: [
-                  action('reply', t.reply, () {
-                    setReplyTarget(id, _firstLine(_textOf(request)));
-                    _focus.requestFocus();
-                  }),
-                  action('quote', t.quoteMessage, () => _quote(request)),
+                  if (_moreFor == id) ...[
+                    action('reply', t.reply, () {
+                      setReplyTarget(id, _firstLine(_textOf(request)));
+                      _focus.requestFocus();
+                    }),
+                    action('quote', t.quoteMessage, () => _quote(request)),
+                  ],
                   action('edit', t.edit, () => _editRequest(index)),
                   action('remove', t.remove, () => _removeRequest(index)),
+                  if (_moreFor != id)
+                    action('more', t.more, () => setState(() => _moreFor = id)),
                 ],
               ),
           ],

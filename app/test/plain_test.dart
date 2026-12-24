@@ -89,7 +89,7 @@ void main() {
     }
   }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
 
-  testWidgets('phones keep icons, named for reading and on long press', (
+  testWidgets('a phone names Add in words and the rest on long press', (
     tester,
   ) async {
     final semantics = tester.ensureSemantics();
@@ -99,23 +99,24 @@ void main() {
       ports: everything(),
       size: const Size(360, 780),
     );
-    for (final name in ['Add files', 'Language', 'Dictate', 'Live voice']) {
+    expect(find.text('Add'), findsOneWidget);
+    for (final name in ['Language', 'Dictate', 'Live voice']) {
       expect(find.byTooltip(name), findsOneWidget, reason: name);
     }
     await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
     await expectLater(tester, meetsGuideline(androidTapTargetGuideline));
-    // At most four controls wait beside an empty editor.
+    // At most three controls wait in an empty editor.
     expect(
       find
           .descendant(
             of: find.byKey(const Key('toolbar')),
             matching: find.byWidgetPredicate(
-              (w) => w is IconButton || w is ButtonStyleButton,
+              (w) =>
+                  w.key != null && (w is IconButton || w is ButtonStyleButton),
             ),
           )
-          .evaluate()
-          .where((e) => e.widget is IconButton),
-      hasLength(4),
+          .evaluate(),
+      hasLength(3),
     );
     semantics.dispose();
   }, variant: TargetPlatformVariant.only(TargetPlatform.android));

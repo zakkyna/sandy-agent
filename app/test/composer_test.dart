@@ -13,6 +13,24 @@ import 'support.dart';
 
 const macOS = TargetPlatformVariant({TargetPlatform.macOS});
 
+/// Refuses draft writes, as a full disk or a stopped process would.
+class _FailingStore extends DraftStore {
+  _FailingStore(super.directory);
+  bool failing = false;
+  bool failAfterOutbox = false;
+
+  @override
+  bool save(DraftScope scope, ComposerDraft draft) =>
+      !failing && super.save(scope, draft);
+
+  @override
+  bool addToOutbox(Map<String, Object?> frozen) {
+    final added = super.addToOutbox(frozen);
+    failing = failing || failAfterOutbox;
+    return added;
+  }
+}
+
 void main() {
   testWidgets('keeps the intended reply during a locale change', (
     tester,
@@ -130,7 +148,7 @@ void main() {
     await tester.pumpAndSettle();
     await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
     await expectLater(tester, meetsGuideline(androidTapTargetGuideline));
-    expect(find.byTooltip('Add files'), findsOneWidget);
+    expect(find.text('Add'), findsOneWidget, reason: 'a visible word');
     expect(find.byTooltip('Language'), findsOneWidget);
     expect(find.bySemanticsLabel(RegExp('Your request')), findsWidgets);
     semantics.dispose();
@@ -402,6 +420,79 @@ void main() {
     await tester.tap(find.byKey(const Key('send')));
     await tester.pumpAndSettle();
     expect(state.composer.text, 'keep me', reason: 'never drop unsaved text');
+  });
+
+  testWidgets('a crash after Send never offers the same request again', (
+    tester,
+  ) async {
+    final dir = tempDir();
+    final store = _FailingStore(dir)..failAfterOutbox = true;
+    await pumpApp(tester, store);
+    final field = find.byKey(const Key('composer'));
+    await tester.enterText(field, 'Price list');
+    await tester.pump();
+    await tester.tap(find.byKey(const Key('send')));
+    await tester.pumpAndSettle();
+    expect(
+      DraftStore(dir).load(const DraftScope()).draft?.content.text,
+      'Price list',
+      reason: 'the process stopped before the cleared draft was written',
+    );
+
+    var state = await restart(tester, dir);
+    expect(state.composer.text, isEmpty);
+    expect(find.text('Saved here, not sent'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('send')), warnIfMissed: false);
+    await tester.pumpAndSettle();
+    expect(DraftStore(dir).outbox(), hasLength(1));
+
+    // The next request is new work and survives its own restart.
+    await tester.enterText(field, 'Another');
+    await tester.pump(const Duration(seconds: 1));
+    state = await restart(tester, dir);
+    expect(state.composer.text, 'Another');
+  });
+
+  testWidgets('text typed after Send stays when only the sent part was kept', (
+    tester,
+  ) async {
+    final store = DraftStore(tempDir());
+    final draft = ComposerDraft(
+      draftId: 'd1',
+      revision: '10',
+      content: const Content('Price list, please'),
+    );
+    store
+      ..addToOutbox({
+        'draft': {'draftId': 'd1', 'revision': '9'},
+        'parts': <Object?>[],
+      })
+      ..save(const DraftScope(), draft);
+    final state = await pumpApp(tester, store);
+    expect(state.composer.text, 'Price list, please');
+  });
+
+  testWidgets('a failed save keeps the reply target where the text is', (
+    tester,
+  ) async {
+    final store = _FailingStore(tempDir());
+    final state = await pumpApp(tester, store);
+    await tester.enterText(find.byKey(const Key('composer')), 'keep me');
+    store.failing = true;
+    state.setReplyTarget('m7', 'Friday menu');
+    await tester.pump();
+    expect(state.composer.text, 'keep me');
+    expect(state.scope.replyId, isNull);
+    expect(find.text('Not saved yet'), findsOneWidget);
+
+    store.failing = false;
+    state.setReplyTarget('m7', 'Friday menu');
+    await tester.pump();
+    expect(state.scope.replyId, 'm7');
+    expect(state.composer.text, isEmpty);
+    state.setReplyTarget(null);
+    await tester.pump();
+    expect(state.composer.text, 'keep me');
   });
 
   testWidgets('saves within half a second and flushes on pause', (

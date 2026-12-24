@@ -579,6 +579,16 @@ class DraftStore {
     return _write(_outbox, all);
   }
 
+  /// Whether this stored revision was already sent. A crash can leave the draft
+  /// file behind after its request reached the outbox. Later edits are new work.
+  bool alreadySent(ComposerDraft draft) => outbox().any((request) {
+    final sent = request['draft'];
+    if (sent is! Map || sent['draftId'] != draft.draftId) return false;
+    final revision = int.tryParse('${sent['revision']}');
+    final stored = int.tryParse(draft.revision);
+    return revision != null && stored != null && stored <= revision;
+  });
+
   Settings settings() =>
       _read(_settings, (json) {
         final map = json! as Map;

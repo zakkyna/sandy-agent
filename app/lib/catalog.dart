@@ -29,6 +29,7 @@ class CatalogItem {
     this.recent = 0,
     this.children = const [],
     this.command,
+    this.hint = const {},
   });
   final String target;
   final String id;
@@ -50,6 +51,9 @@ class CatalogItem {
   /// The word after `/`, accepted in every language.
   final String? command;
 
+  /// What an action is for, by interface language.
+  final Map<String, String> hint;
+
   String name(String language) => names[language] ?? names['en']!;
   String get key => '$target:$id@$version';
 }
@@ -61,6 +65,10 @@ const actions = [
     'create',
     {'en': 'Create', 'id': 'Buat'},
     command: 'create',
+    hint: {
+      'en': 'A PDF, a document or an image',
+      'id': 'PDF, dokumen, atau gambar',
+    },
     aliases: ['buat', 'membuat', 'rancang'],
     children: [
       CatalogItem(
@@ -88,6 +96,7 @@ const actions = [
     'search',
     {'en': 'Search', 'id': 'Cari'},
     command: 'search',
+    hint: {'en': 'Look something up', 'id': 'Cari satu informasi'},
     aliases: ['cari', 'telusuri', 'pencarian'],
   ),
   CatalogItem(
@@ -95,6 +104,7 @@ const actions = [
     'research',
     {'en': 'Research', 'id': 'Riset'},
     command: 'research',
+    hint: {'en': 'Compare several sources', 'id': 'Bandingkan beberapa sumber'},
     aliases: ['riset', 'penelitian'],
   ),
   CatalogItem(
@@ -102,6 +112,10 @@ const actions = [
     'analyze',
     {'en': 'Analyze', 'id': 'Analisis'},
     command: 'analyze',
+    hint: {
+      'en': 'Find what matters in a file',
+      'id': 'Temukan hal penting dalam berkas',
+    },
     aliases: ['analisis', 'menganalisis'],
   ),
   CatalogItem(
@@ -109,6 +123,10 @@ const actions = [
     'review',
     {'en': 'Review', 'id': 'Tinjau'},
     command: 'review',
+    hint: {
+      'en': 'Check a text or a result',
+      'id': 'Periksa tulisan atau hasil',
+    },
     aliases: ['tinjau', 'periksa', 'pemeriksaan'],
   ),
   CatalogItem(
@@ -116,6 +134,10 @@ const actions = [
     'schedule',
     {'en': 'Schedule', 'id': 'Jadwalkan'},
     command: 'schedule',
+    hint: {
+      'en': 'Repeat it on the days you choose',
+      'id': 'Ulangi pada hari yang Anda pilih',
+    },
     aliases: ['jadwal', 'penjadwalan'],
   ),
   CatalogItem(
@@ -123,6 +145,10 @@ const actions = [
     'skills',
     {'en': 'Skills', 'id': 'Keahlian'},
     command: 'skills',
+    hint: {
+      'en': 'Ways of working Sandy knows',
+      'id': 'Cara kerja yang Sandy kuasai',
+    },
     aliases: ['keahlian', 'kemampuan'],
   ),
 ];
@@ -172,6 +198,9 @@ List<CatalogItem> rank(
     by = a.$2 - b.$2;
     if (by != 0) return by;
     by = b.$3.recent - a.$3.recent;
+    if (by != 0) return by;
+    // Sandy's own actions keep the order they are written in.
+    by = actions.indexOf(a.$3) - actions.indexOf(b.$3);
     if (by != 0) return by;
     by = a.$3
         .name(language)
