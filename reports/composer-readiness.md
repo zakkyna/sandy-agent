@@ -32,12 +32,12 @@ Direct: flutter and flutter_localizations (BSD-3), intl 0.20.3 (BSD-3), material
 |---|---|---|---|
 | U31 long draft and recovery | Restart, older format kept, offline restore, long paste folded and unfolded byte for byte, undo | Widget tests; one integration test on macOS | Forced termination cycles, editor upgrade, real keyboards |
 | U32 slash, mention, touch | Same IDs from typing and from the plus menu; literals in addresses, paths, code, quotes and pasted text; aliases in both languages; equal names told apart | Fixture catalog | Restricted or hidden names (there is no permission filter yet), real screen readers |
-| U33 mixed files | 12 items with duplicate names, order, drag and keyboard reorder, independent failures, held Send, never a partial request | Fixture picker and fixture transfer with a fake clock | Real drop, picker, image paste, bytes, coverage or digests |
-| U34 queue, steer, Stop | Only a held Send, cancel, and editing or removing a saved request | Widget tests | Queue next, steer, Stop, branching, retry, races |
+| U33 mixed files | 12 items with duplicate names, order, drag and keyboard reorder, independent failures. A request leaves the composer on Send and its files copy in the conversation. Each copy is known by its attempt. A missing file always holds the request | Fixture picker and fixture transfer with a fake clock | Real drop, picker, image paste, bytes, coverage or digests |
+| U34 queue, steer, Stop | A saved request can be stopped, continued, changed in a draft of its own, removed and brought back. Requests of one channel go in order | Model tests and widget tests | Queue next, steer, Stop of a running job, branching, retry against a host, races with a host |
 | U35 voice and capture | Idle, recording, paused, cancelled, finished with an editable transcript, permission refused | Fixture capture only. The running app shows no microphone or capture control | Any real recording, transcription, route or choice of AI or effort |
 | U36 speed and reference apps | Latency below | Profile build on macOS | Phones, reference apps |
 
-Zero network: a widget test uses the composer's suggestion, rich paste with a link and a remote image, drop, plus menu, picker, dictation fixture, Send and edit back while every socket and HTTP client is refused.
+Zero network: a widget test uses the composer's suggestion, rich paste with a link and a remote image, drop, plus menu, picker, dictation fixture, Send and Edit in its own draft while every socket and HTTP client is refused.
 
 ## Latency
 
@@ -49,11 +49,17 @@ Zero network: a widget test uses the composer's suggestion, rich paste with a li
 | `@` to suggestions | 100 | 22.7 ms | 23.8 ms | 30.9 ms | 100 ms |
 | Send to visible pending | 100 | 10.8 ms | 29.5 ms | 51.9 ms | 100 ms |
 
-No character was lost, the caret stayed where expected and focus stayed in the editor. While typing 40 characters before the end, the scroll position was allowed to move by up to 4 points to keep the caret in view; a move of 1.25 points was seen and none near a reset. Keys came from the test's own text input, not from the system keyboard. The window could not be brought to the front (`open returned 1`), so the numbers may differ with the window in front. The send samples used an outbox cleared before each one.
+No character was lost, the caret stayed where expected and focus stayed in the editor. While typing 40 characters before the end, the scroll position was allowed to move by up to 4 points to keep the caret in view; a move of 1.25 points was seen and none near a reset. Keys came from the test's own text input, not from the system keyboard. The window could not be brought to the front (`open returned 1`), so the numbers may differ with the window in front. The send samples used an outbox cleared before each one. The Send figure was measured before a request left the composer at once and before the outbox was held in memory, and was not measured again.
 
 ## Behaviour worth knowing
 
-- Attaching copies nothing. Send is the permission to copy; the request is held until every file is on the computer, then goes if it was not changed in between. It does not keep a second editable draft while held: changing the text releases the hold and Send must be pressed again.
+- Attaching copies nothing. Send is the permission to copy. Send frees the composer at once and the request stands in the conversation while its files are copied for it. It goes when every file is on the computer.
+- After Stop, a restart or Undo nothing is copied until Continue.
+- Requests of one channel go in order.
+- Edit opens a separate draft. It replaces the request only on Send.
+- A request over 200 parts, 48 KiB of text or one 64 KiB line cannot be sent.
+- A changed or removed skill blocks Send until the person decides.
+- A request nobody received cannot be answered with Reply.
 - A folded long paste is sent as its full text.
 - A file named with `@` moves into the sentence, so it is sent once.
 - A reply keeps its own draft. Text already typed stays with the draft it was typed in.
@@ -64,16 +70,19 @@ No character was lost, the caret stayed where expected and focus stayed in the e
 - The plus button says **Add** on a phone too. Dictation, live voice and formatting stay as icons with a name for screen readers and on long press.
 - Actions in the menu say what they are for ("Create: a PDF, a document or an image") and no longer show the typed shortcut. The shortcut still works.
 - What needs a connected computer sits under one heading that says so, instead of a reason on every row.
-- A saved request shows Edit, Remove and More. Reply and Quote are behind More.
-- Rendered and inspected in Indonesian at 1280×800 and 360×780: empty, `@`, `/`, plus menu with and without a catalog, four files, held Send, dictation, long paste and two saved requests. No physical window or phone was photographed.
+- A saved request shows Edit, Remove and More. Quote is behind More.
+- Rendered and inspected in Indonesian at 1280×800 and 360×780: empty, `@`, `/`, plus menu with and without a catalog, four files, a held request (before this change), dictation, long paste and two saved requests. No physical window or phone was photographed.
 
 ## Known failures and weak points
 
 - While a suggestion list is open it covers the toolbar and Send. Escape or choosing an item closes it.
-- At 320 points wide with doubled text, the held notice and the paste offer are reachable only by scrolling, and with the keyboard open Send is too.
-- On a phone, a 12-file batch shows about three rows below the held notice.
-- A held notice lists at most two failed files on a wide window and one on a phone; the rest are marked in the list.
-- A copy that was running when the app closed returns as "Attached here". A file whose location is gone is reported only when a copy is tried.
+- A widget test keeps Send above the keyboard at 360 points wide with 200% text. 320 points is not verified.
+- At 100% text on a phone, a very long text on the first screen can put Send below an open keyboard until the screen is scrolled. The layout there did not change in this unit.
+- Removing a failed file from a saved request sends the rest at once and has no undo of its own.
+- The app does not yet remember that a request was handed over when the answer is lost. T06 has to ask the host by the same IDs.
+- A saved request is not checked against a changed catalog. The host has to refuse an old version.
+- A draft that is not open keeps the name of a revoked file until it is opened (T07).
+- A folded paste selected and copied in a saved request copies its label. Quote takes its full text.
 - Pasting with the system keyboard's own paste button may skip formatting and the long-paste offer.
 - Rich HTML reading handles the elements listed in the paste module; tables become lines of text and numbered lists show bullets.
 
