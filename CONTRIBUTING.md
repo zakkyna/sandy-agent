@@ -172,17 +172,18 @@ The owner can paste this single line into Claude Code to start work immediately.
 
 ## Planned checks after T01
 
-Install the Rust toolchain selected by `rust-toolchain.toml`, then run `cargo fetch --locked` in a clean checkout to obtain the pinned dependencies. Run Cargo and scripts from the repository root; run Flutter commands inside `app/` when that app exists.
+Install the Rust toolchain selected by `rust-toolchain.toml`, then run `cargo fetch --locked` in a clean checkout to obtain the pinned dependencies. Run Cargo and scripts from the repository root; run Flutter commands inside `app/`. The app needs Flutter 3.50.3.
 
 The following checks exist now:
 
 - `cargo test --locked -p sandy-host --test boot --test headless` tests the workspace and the real local host.
 - `cargo run --locked -p sandy-host -- --smoke` checks an empty temporary General view without opening a socket.
-- `./scripts/check` checks formatting, Clippy, workspace tests and dependency direction.
+- `./scripts/check` checks formatting, Clippy, workspace tests, dependency direction and the Flutter app. `./scripts/check rust` and `./scripts/check app` run one part.
+- `flutter test integration_test/input_test.dart -d macos` inside `app/` opens the real app, types and restores the draft.
 
-Flutter tests and desktop, Android and server packaging commands are planned for later milestones. See the [full verification table](docs/superpowers/plans/2026-12-23-sandy-agent.md#how-to-run-a-task).
+Desktop, Android and server packaging commands are planned for later milestones. See the [full verification table](docs/superpowers/plans/2026-12-23-sandy-agent.md#how-to-run-a-task).
 
-**Continuous integration.** The read-only checks workflow runs the Rust checks and smoke command on Linux and macOS for pull requests and pushes to main. Its final `checks` job provides a stable required status. It uses no deployment credentials, signing or live services. An expected job missing after introduction is a blocker.
+**Continuous integration.** The read-only checks workflow runs the Rust checks and smoke command on Linux and macOS, and the app checks on Linux, for pull requests and pushes to main. Its final `checks` job provides a stable required status. It uses no deployment credentials, signing or live services. An expected job missing after introduction is a blocker.
 
 **Compatibility.** A public contract change includes valid and invalid fixtures, the previous supported client, an unsupported writer and the documented fallback. No adapter decides whether its own action is safe. Independent conformance fixtures belong to Core maintainers. Never weaken a failing test to make an integration eligible. Keep an incomplete adapter disabled.
 
