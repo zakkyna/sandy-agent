@@ -21,19 +21,19 @@ void main() {
     expect(find.text('Mau dibantu apa?'), findsOneWidget);
     await tester.tap(find.byKey(const Key('example-1')));
     await tester.pumpAndSettle();
-    expect(state.composer.text, 'Naikkan harga brownies 10%');
+    expect(state.composer.text, 'Bandingkan dua penawaran ini');
     expect(sent, isEmpty);
 
     // The examples give way, so a second tap cannot add to the request.
     await tester.tap(find.byKey(const Key('example-2')), warnIfMissed: false);
     await tester.pumpAndSettle();
-    expect(state.composer.text, 'Naikkan harga brownies 10%');
+    expect(state.composer.text, 'Bandingkan dua penawaran ini');
 
     state.composer.clear();
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('example-2')));
     await tester.pumpAndSettle();
-    expect(state.composer.text, 'Tulis pengingat stok opname hari Jumat');
+    expect(state.composer.text, 'Tulis undangan kumpul keluarga hari Minggu');
   });
 
   testWidgets('a screen reader hears either the examples or the next steps', (
@@ -41,19 +41,45 @@ void main() {
   ) async {
     final handle = tester.ensureSemantics();
     await pumpApp(tester, DraftStore(tempDir()));
-    final example = find.semantics.byLabel('Raise the brownie price by 10%');
+    final example = find.semantics.byLabel('Compare these two quotes');
     final step = find.semantics.byLabel(
       'The result is checked before you see it',
     );
     expect(example, findsOne);
     expect(step, findsNothing);
     // The picture of a page is not read out as if it were a real result.
-    expect(find.semantics.byLabel(RegExp('Banana bread')), findsNothing);
+    expect(find.semantics.byLabel(RegExp('Groceries')), findsNothing);
     await tester.enterText(find.byKey(const Key('composer')), 'Hello');
     await tester.pumpAndSettle();
     expect(example, findsNothing);
     expect(step, findsOne);
     handle.dispose();
+  });
+
+  testWidgets('the numbers on the sample pages add up', (tester) async {
+    int amount(String text) => int.parse(text.replaceAll(RegExp('[^0-9]'), ''));
+    for (final (language, separator) in [('en-US', ','), ('id-ID', '.')]) {
+      await pumpApp(tester, DraftStore(tempDir()), languages: [language]);
+      List<int> amounts(String example) => [
+        for (final text in tester.widgetList<Text>(
+          find.descendant(
+            of: find.byKey(Key(example)),
+            matching: find.byType(Text),
+          ),
+        ))
+          if (RegExp(r'^(Rp)?[\d.,]+$').hasMatch(text.data ?? ''))
+            amount(text.data!),
+      ];
+      final [total, ...spent] = amounts('example-0');
+      expect(spent, hasLength(greaterThan(2)));
+      expect(spent.reduce((a, b) => a + b), total, reason: language);
+      final [saving, a, b, deliveryA, deliveryB, totalA, totalB] = amounts(
+        'example-1',
+      );
+      expect((a + deliveryA, b + deliveryB), (totalA, totalB));
+      expect((totalA - totalB).abs(), saving, reason: language);
+      expect(find.textContaining('Rp2${separator}320'), findsOneWidget);
+    }
   });
 
   for (final mode in [ThemeMode.light, ThemeMode.dark]) {
@@ -81,12 +107,12 @@ void main() {
       for (final (language, example, last) in [
         (
           'en-US',
-          "Write a reminder for Friday's stock count",
+          "Write an invitation for Sunday's family lunch",
           'You open it here and can ask for changes',
         ),
         (
           'id-ID',
-          'Tulis pengingat stok opname hari Jumat',
+          'Tulis undangan kumpul keluarga hari Minggu',
           'Anda membukanya di sini dan bisa minta diubah',
         ),
       ]) {
