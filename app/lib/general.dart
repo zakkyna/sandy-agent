@@ -20,6 +20,7 @@ import 'outbox.dart';
 import 'paste.dart';
 import 'picker.dart';
 import 'ports.dart';
+import 'saved.dart';
 import 'theme.dart';
 import 'welcome.dart';
 
@@ -79,34 +80,27 @@ class GeneralScreenState extends State<GeneralScreen>
   /// The caret's place on screen, for the suggestion list.
   Rect? _anchor;
 
-  /// The draft version that Send is waiting to hand over once files are ready.
-  int? _held;
-
   /// A long paste that could be folded, valid for one draft version.
   ({int start, int end, int version})? _offer;
   ({Ref file, int index})? _removedFile;
-  ({Map<String, Object?> request, int index})? _removedRequest;
   final _selected = <String, String>{};
   CaptureState? _capture;
   bool _suggestionDismissed = false;
 
-  /// Files on their way to the computer.
-  final _copying = <String>{};
-
   /// The request whose less common actions are shown.
   String? _moreFor;
   bool _expanded = false;
-  int _seenNews = 0;
 
   late DraftScope scope;
   late ComposerDraft _draft;
-  List<Map<String, Object?>> _pending = [];
+
+  /// Requests that left the composer and wait here.
+  late final Outbox outbox;
   int _seenVersion = 0;
   bool _opening = false;
   TextSelection _seenSelection = const TextSelection.collapsed(offset: -1);
   bool _dirty = false;
   bool _saveFailed = false;
-  bool _sending = false;
   _Notice? _notice;
 
   @override
@@ -115,7 +109,12 @@ class GeneralScreenState extends State<GeneralScreen>
     WidgetsBinding.instance.addObserver(this);
     final reply = widget.settings.replies['general'] as Map?;
     _open(DraftScope(replyId: reply?['id'] as String?));
-    _pending = widget.store.outbox();
+    outbox = Outbox(
+      widget.store,
+      transfer: widget.ports.transfer,
+      onSend: (frozen) async => widget.onSend?.call(frozen),
+      onReply: receive,
+    )..addListener(_redraw);
     composer
       ..clipboard = widget.ports.clipboard
       ..onPastedFiles = ingest
@@ -130,10 +129,13 @@ class GeneralScreenState extends State<GeneralScreen>
         setState(() => _catalog = snapshot);
         _syncPicker();
       }),
-      ?ports.transfer?.updates.listen(_transferred),
       ?ports.files?.drops.listen(ingest),
       ?ports.capture?.states.listen(_captured),
     ]);
+  }
+
+  void _redraw() {
+    if (mounted) setState(() {});
   }
 
   void _open(DraftScope next) {
@@ -174,9 +176,7 @@ class GeneralScreenState extends State<GeneralScreen>
     _opening = false;
     _seenVersion = composer.version;
     _seenSelection = composer.selection;
-    _seenNews = composer.news;
     // What belonged to the previous draft goes with it.
-    _held = null;
     _offer = null;
     _removedFile = null;
     _suggestionDismissed = false;
@@ -207,21 +207,16 @@ class GeneralScreenState extends State<GeneralScreen>
   void _changed() {
     if (_opening) return;
     final edited = composer.version != _seenVersion;
-    final news = composer.news != _seenNews;
-    if (!edited && !news && composer.selection == _seenSelection) return;
+    if (!edited && composer.selection == _seenSelection) return;
     _seenSelection = composer.selection;
-    _seenNews = composer.news;
     if (edited) {
       _seenVersion = composer.version;
-      _stopRemovedCopies();
       _draft.revision = '${int.parse(_draft.revision) + 1}';
-      // A changed request is not the one that was sent.
-      _held = null;
       if (_offer?.version != composer.version) _offer = null;
       if (_item(_removedFile?.file.id) != null) _removedFile = null;
       if (composer.text.isNotEmpty) _suggestionDismissed = true;
     }
-    if (edited || news) setState(() {});
+    if (edited) setState(() {});
     _syncPicker();
     _touch();
   }
@@ -293,72 +288,34 @@ class GeneralScreenState extends State<GeneralScreen>
       composer.text.isEmpty &&
       composer.files.isEmpty;
 
-  bool get _canSend =>
-      !_sending &&
-      // Already waiting: the next step is in the notice above.
-      _held != composer.version &&
-      !composer.content.isEmpty &&
-      !_blocked;
+  bool get _canSend => !composer.content.isEmpty && !_blocked;
 
   bool get _blocked =>
       [...composer.refs, ...composer.files].any((ref) => ref.unavailable);
 
-  /// Attached items that the computer does not have yet.
-  List<Ref> get _waiting => [
-    for (final ref in [...composer.files, ...composer.refs])
-      if (ref.handle != null && !ref.ready) ref,
-  ];
-
-  Future<void> send() async {
+  /// The request leaves the composer at once. Its files follow it.
+  void send() {
     if (!_canSend) return;
     _closePicker();
     _focus.requestFocus();
-    final waiting = _waiting;
-    if (waiting.isNotEmpty) {
-      // Nothing is sent with a file missing. Send is the permission to copy
-      // them, and the request goes once they are all there.
-      setState(() => _held = composer.version);
-      for (final ref in waiting) {
-        if (ref.state == 'attached') _start(ref);
-      }
-      return;
-    }
-    final content = composer.content;
-    final local = {
-      'parts': content.parts(),
-      if (content.files.isNotEmpty)
-        'files': [for (final file in content.files) file.toPart()],
-    };
     final frozen = snapshot().freeze(
       commandId: newId(),
       // No host has granted any authority yet.
       authorityGeneration: '0',
       clientMessageId: newId(),
     );
-    final sentVersion = composer.version;
-    final sentScope = scope.key;
+    // On disk first, so a stopped process cannot lose the words.
     _touch();
     flush();
-    setState(() => _sending = true);
-    final reply = await widget.onSend?.call(frozen);
-    if (!mounted) return;
-    setState(() => _sending = false);
-    if (reply case RefusedReply() || UpdateNeededReply()) {
-      receive(reply!);
-      return;
-    }
-    if (!widget.store.addToOutbox({...frozen, 'local': local})) {
-      // The draft is the only copy left, so it stays.
+    if (!outbox.add(frozen, composer.content)) {
+      // The draft is the only copy, so it stays.
       setState(() => _saveFailed = true);
       return;
     }
     setState(() {
-      _pending = widget.store.outbox();
-      if (composer.version == sentVersion && scope.key == sentScope) {
-        _draft = _newDraft();
-        _load(const Content());
-        _touch();
-      }
+      _draft = _newDraft();
+      _load(const Content());
+      _touch();
     });
     flush();
   }
@@ -624,39 +581,6 @@ class GeneralScreenState extends State<GeneralScreen>
     ...composer.refs,
   ].where((ref) => ref.id == id).firstOrNull;
 
-  void _start(Ref ref) {
-    _copying.add(ref.id);
-    widget.ports.transfer?.start(
-      ref.id,
-      IncomingFile(ref.label, ref.size ?? 0, ref.handle!),
-    );
-  }
-
-  void _stopCopy(String id) {
-    _copying.remove(id);
-    widget.ports.transfer?.cancel(id);
-    composer.stopped(id);
-  }
-
-  /// A file that left the request stops copying, however it was removed.
-  void _stopRemovedCopies() {
-    final here = {
-      for (final ref in [...composer.files, ...composer.refs]) ref.id,
-    };
-    _copying.difference(here).forEach(_stopCopy);
-  }
-
-  void _transferred(TransferUpdate update) {
-    // Late news about a copy that was stopped.
-    if (!_copying.contains(update.attempt)) return;
-    if (update.state != 'transferring') _copying.remove(update.attempt);
-    composer.transferred(update);
-    if (_held == composer.version && _waiting.isEmpty) {
-      setState(() => _held = null);
-      send();
-    }
-  }
-
   void _removeFile(String id) {
     final file = _item(id);
     if (file == null) return;
@@ -676,7 +600,17 @@ class GeneralScreenState extends State<GeneralScreen>
   Future<void> _replaceFile(String id) async {
     final picked = await widget.ports.files?.browse();
     if (picked == null || picked.isEmpty || !mounted) return;
+    // The request it belonged to may have been sent meanwhile.
+    if (_item(id) == null) return ingest(picked);
     composer.replaceFile(id, _ref(picked.first));
+  }
+
+  Future<void> _replaceSavedFile(SavedRequest request, String id) async {
+    final picked = await widget.ports.files?.browse();
+    if (picked == null || picked.isEmpty || !mounted) return;
+    if (!outbox.replaceFile(request.key, id, _ref(picked.first))) {
+      ingest(picked);
+    }
   }
 
   void _moveFile(String id, int to) {
@@ -736,7 +670,11 @@ class GeneralScreenState extends State<GeneralScreen>
       builder: (context) => const _LinkDialog(),
     );
     if (!mounted) return;
-    if (url != null) composer.setLink(at.start, at.end, url);
+    if (url != null) {
+      // The text may have changed while the dialog was open.
+      final length = composer.text.length;
+      composer.setLink(at.start.clamp(0, length), at.end.clamp(0, length), url);
+    }
     _focus.requestFocus();
   }
 
@@ -747,81 +685,40 @@ class GeneralScreenState extends State<GeneralScreen>
 
   // Requests saved here.
 
-  /// The text of a saved request, with its labels.
-  static String _textOf(Map<String, Object?> request) => [
-    for (final part
-        in (request['local'] as Map?)?['parts'] as List? ??
-            request['parts'] as List? ??
-            const [])
-      if (part case {'kind': 'text', 'text': final String run})
-        run
-      else if (part case {'kind': 'paste', 'parts': final List<Object?> fold})
-        Content.fromParts(fold).text
-      else if (part case {'name': final String name})
-        name
-      else if (part case {'label': final String label})
-        label,
-  ].join();
-
-  bool _removeRequest(int index) {
-    final request = _pending[index];
-    if (!widget.store.removeFromOutbox(index)) {
-      setState(() => _saveFailed = true);
-      return false;
-    }
-    setState(() {
-      _pending = widget.store.outbox();
-      _removedRequest = (request: request, index: index);
-    });
-    return true;
+  /// Runs a change to a saved request and says when it could not be written.
+  /// A request that is being handed over is left alone.
+  void _change(SavedRequest request, bool Function() change) {
+    if (!request.sending && !change()) setState(() => _saveFailed = true);
   }
 
-  void _restoreRequest() {
-    final removed = _removedRequest;
-    if (removed == null ||
-        !widget.store.returnToOutbox(removed.request, removed.index)) {
-      return;
-    }
-    setState(() {
-      _pending = widget.store.outbox();
-      _removedRequest = null;
-    });
+  void _removeRequest(SavedRequest request) {
+    // A draft that was just sent must not come back once its request is gone.
+    flush();
+    if (_dirty) return setState(() => _saveFailed = true);
+    _change(request, () => outbox.remove(request.key));
   }
 
   /// Moves a saved request back into the editor, after what is already there.
-  void _editRequest(int index) {
-    final request = _pending[index];
-    final local = request['local'] as Map?;
-    final Content content;
-    try {
-      content = Content.fromParts(
-        (local?['parts'] ?? request['parts'])! as List,
-        local?['files'] as List?,
-      );
-    } catch (_) {
-      return;
-    }
+  void _editRequest(SavedRequest request) {
+    final content = request.content;
+    if (request.sending || content == null) return;
     final draft = snapshot()..saveStatus = 'saved';
     draft.content = draft.content.followedBy(content);
     if (!widget.store.save(scope, draft) ||
-        !widget.store.removeFromOutbox(index)) {
+        !outbox.remove(request.key, offerUndo: false)) {
       // Nothing moved here, so Edit can be tried again. The next save writes
       // the text as it is on screen.
       _touch();
       setState(() => _saveFailed = true);
       return;
     }
-    setState(() {
-      _pending = widget.store.outbox();
-      _removedRequest = null;
-    });
     composer.append(content);
     _focus.requestFocus();
   }
 
-  void _quote(Map<String, Object?> request) {
-    final selected = _selected['${request['clientMessageId']}'] ?? '';
-    final quoted = (selected.isEmpty ? _textOf(request) : selected)
+  void _quote(SavedRequest request) {
+    final selected = _selected[request.key] ?? '';
+    final quoted = (selected.isEmpty ? requestText(request.json) : selected)
         .replaceAll(placeholder, '')
         .trim();
     if (quoted.isEmpty) return;
@@ -868,6 +765,7 @@ class GeneralScreenState extends State<GeneralScreen>
       node.dispose();
     }
     _transcript.dispose();
+    outbox.dispose();
     composer.dispose();
     _focus.dispose();
     _scroll.dispose();
@@ -898,7 +796,7 @@ class GeneralScreenState extends State<GeneralScreen>
           builder: (context, constraints) {
             final wide = constraints.maxWidth >= _wideAt;
             final main =
-                _pending.isEmpty && _removedRequest == null && !_expanded
+                outbox.requests.isEmpty && outbox.removed == null && !_expanded
                 ? LayoutBuilder(builder: _welcome)
                 : Padding(
                     padding: EdgeInsets.fromLTRB(
@@ -1003,7 +901,7 @@ class GeneralScreenState extends State<GeneralScreen>
 
     final history = [
       ?notice,
-      if (_removedRequest != null) _removedLine(context),
+      if (outbox.removed != null) _removedLine(context),
     ];
     if (constraints.maxHeight < scale.scale(320)) {
       // Too short to dock: everything scrolls, starting at the editor.
@@ -1013,8 +911,8 @@ class GeneralScreenState extends State<GeneralScreen>
           box(composerBox),
           const SliverToBoxAdapter(child: SizedBox(height: 12)),
           ...extras.reversed,
-          for (var i = _pending.length - 1; i >= 0; i--)
-            box(_pendingView(context, i)),
+          for (var i = outbox.requests.length - 1; i >= 0; i--)
+            box(_savedView(i)),
           for (final line in history) box(line),
         ],
       );
@@ -1030,8 +928,8 @@ class GeneralScreenState extends State<GeneralScreen>
             padding: const EdgeInsets.symmetric(vertical: 12),
             children: [
               ...history,
-              for (var i = _pending.length - 1; i >= 0; i--)
-                _pendingView(context, i),
+              for (var i = outbox.requests.length - 1; i >= 0; i--)
+                _savedView(i),
             ],
           ),
         ),
@@ -1049,8 +947,8 @@ class GeneralScreenState extends State<GeneralScreen>
     );
   }
 
-  /// What stands beside the editor: a held Send, a long paste, capture and the
-  /// attached files. Each is a sliver.
+  /// What stands beside the editor: a long paste, capture and the attached
+  /// files. Each is a sliver.
   List<Widget> _extras(BuildContext context) {
     final t = AppLocalizations.of(context);
     final c = SandyColors.of(context);
@@ -1083,7 +981,6 @@ class GeneralScreenState extends State<GeneralScreen>
         if (ref.fold != null) ref,
     ];
     final widgets = <Widget>[
-      if (_held != null) _heldView(context),
       if (offer != null)
         line(
           Text(
@@ -1159,7 +1056,6 @@ class GeneralScreenState extends State<GeneralScreen>
               ),
               onMove: (to) => _moveFile(file.id, to),
               onRemove: () => _removeFile(file.id),
-              onRetry: () => _start(file),
               onReplace: widget.ports.files == null
                   ? null
                   : () => _replaceFile(file.id),
@@ -1182,109 +1078,6 @@ class GeneralScreenState extends State<GeneralScreen>
       .characters
       .take(60)
       .toString();
-
-  Widget _heldView(BuildContext context) {
-    final t = AppLocalizations.of(context);
-    final c = SandyColors.of(context);
-    final text = Theme.of(context).textTheme;
-    final waiting = _waiting;
-    final failed = waiting.where((r) => r.state == 'failed').toList();
-    final working = [
-      for (final r in waiting)
-        if (r.state != 'failed') r.label,
-    ];
-    final style = text.bodyMedium!.copyWith(color: c.attention);
-    final button = TextButton.styleFrom(
-      foregroundColor: c.attention,
-      padding: const EdgeInsets.symmetric(horizontal: 8),
-    );
-    // A phone has room for one item's buttons; the rows carry the rest.
-    final shown = MediaQuery.sizeOf(context).width < _wideAt ? 1 : 2;
-
-    return Semantics(
-      key: const Key('held'),
-      container: true,
-      liveRegion: true,
-      child: Container(
-        margin: const EdgeInsets.only(top: 8),
-        padding: const EdgeInsetsDirectional.fromSTEB(12, 8, 8, 4),
-        decoration: BoxDecoration(
-          color: c.attentionGround,
-          borderRadius: BorderRadius.circular(10),
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              t.heldTitle,
-              style: style.copyWith(fontWeight: FontWeight.w600),
-            ),
-            if (working.isNotEmpty)
-              Text(t.heldWaiting(working.join(', ')), style: style),
-            for (final ref in failed.take(shown))
-              Wrap(
-                crossAxisAlignment: WrapCrossAlignment.center,
-                spacing: 4,
-                children: [
-                  Text(
-                    t.heldFailed(ref.label, failureReason(t, ref.detail)),
-                    style: style,
-                  ),
-                  if (canRetry(ref))
-                    TextButton(
-                      key: Key('held-retry-${ref.id}'),
-                      style: button,
-                      onPressed: () => _start(ref),
-                      child: Text(t.retry),
-                    ),
-                  if (widget.ports.files != null)
-                    TextButton(
-                      key: Key('held-replace-${ref.id}'),
-                      style: button,
-                      onPressed: () => _replaceFile(ref.id),
-                      child: Text(t.replace),
-                    ),
-                  TextButton(
-                    key: Key('held-remove-${ref.id}'),
-                    style: button,
-                    onPressed: () => _removeFile(ref.id),
-                    child: Text(t.remove),
-                  ),
-                ],
-              ),
-            if (failed.length > shown)
-              Text(t.heldMore(failed.length - shown), style: style),
-            Wrap(
-              crossAxisAlignment: WrapCrossAlignment.center,
-              spacing: 8,
-              children: [
-                Text(
-                  failed.isEmpty
-                      ? t.heldHint
-                      : failed.every(canRetry)
-                      ? t.heldPressRetry
-                      : t.heldPressReplace,
-                  style: text.bodySmall,
-                ),
-                TextButton(
-                  key: const Key('held-cancel'),
-                  style: button,
-                  onPressed: () {
-                    for (final ref in _waiting) {
-                      if (ref.state == 'transferring') _stopCopy(ref.id);
-                    }
-                    setState(() => _held = null);
-                    _focus.requestFocus();
-                  },
-                  child: Text(t.cancel),
-                ),
-              ],
-            ),
-          ],
-        ),
-      ),
-    );
-  }
 
   Widget _captureView(BuildContext context) {
     final t = AppLocalizations.of(context);
@@ -2078,7 +1871,9 @@ class GeneralScreenState extends State<GeneralScreen>
           ),
           TextButton(
             key: const Key('undo-request'),
-            onPressed: _restoreRequest,
+            onPressed: () {
+              if (!outbox.undoRemove()) setState(() => _saveFailed = true);
+            },
             child: Text(t.undo),
           ),
         ],
@@ -2086,73 +1881,27 @@ class GeneralScreenState extends State<GeneralScreen>
     );
   }
 
-  Widget _pendingView(BuildContext context, int index) {
-    final t = AppLocalizations.of(context);
-    final c = SandyColors.of(context);
-    final text = Theme.of(context).textTheme;
-    final request = _pending[index];
-    final id = request['clientMessageId'] as String?;
-    final files = (request['local'] as Map?)?['files'] as List? ?? const [];
-    final preview = [
-      _textOf(request),
-      for (final file in files)
-        if (file case {'name': final String name}) name,
-    ].where((s) => s.isNotEmpty).join('\n');
-    Widget action(String key, String label, VoidCallback run) => TextButton(
-      key: Key('$key-$index'),
-      onPressed: run,
-      style: TextButton.styleFrom(foregroundColor: c.ink2),
-      child: Text(label, style: text.bodySmall),
-    );
-
-    return Align(
-      alignment: AlignmentDirectional.centerEnd,
-      child: Padding(
-        padding: const EdgeInsets.only(top: 12),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.end,
-          children: [
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-              decoration: BoxDecoration(
-                color: c.surface,
-                border: Border.all(color: c.line),
-                borderRadius: BorderRadius.circular(10),
-              ),
-              child: SelectableText(
-                preview,
-                style: text.bodyLarge,
-                onSelectionChanged: (selection, _) => _selected['$id'] =
-                    selection.isValid ? selection.textInside(preview) : '',
-              ),
-            ),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(4, 4, 4, 0),
-              child: Text(
-                t.savedNotSent,
-                style: text.bodySmall!.copyWith(color: c.muted),
-              ),
-            ),
-            if (id != null)
-              Wrap(
-                alignment: WrapAlignment.end,
-                children: [
-                  if (_moreFor == id) ...[
-                    action('reply', t.reply, () {
-                      setReplyTarget(id, _firstLine(_textOf(request)));
-                      _focus.requestFocus();
-                    }),
-                    action('quote', t.quoteMessage, () => _quote(request)),
-                  ],
-                  action('edit', t.edit, () => _editRequest(index)),
-                  action('remove', t.remove, () => _removeRequest(index)),
-                  if (_moreFor != id)
-                    action('more', t.more, () => setState(() => _moreFor = id)),
-                ],
-              ),
-          ],
-        ),
-      ),
+  Widget _savedView(int index) {
+    final request = outbox.requests[index];
+    return SavedRequestView(
+      key: ValueKey(request.key),
+      outbox: outbox,
+      request: request,
+      index: index,
+      moreOpen: _moreFor == request.key,
+      onSelected: (text) => _selected[request.key] = text,
+      onEdit: () => _editRequest(request),
+      onRemove: () => _removeRequest(request),
+      onMore: () => setState(() => _moreFor = request.key),
+      onQuote: () => _quote(request),
+      onContinue: () => _change(request, () => outbox.resume(request.key)),
+      onStop: (id) => _change(request, () => outbox.stop(request.key, id)),
+      onRetry: (id) => _change(request, () => outbox.retry(request.key, id)),
+      onReplace: widget.ports.files == null
+          ? null
+          : (id) => _replaceSavedFile(request, id),
+      onRemoveFile: (id) =>
+          _change(request, () => outbox.removeFile(request.key, id)),
     );
   }
 }

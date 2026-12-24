@@ -114,7 +114,7 @@ const actions = [
     command: 'analyze',
     hint: {
       'en': 'Find what matters in a file',
-      'id': 'Temukan hal penting dalam berkas',
+      'id': 'Temukan hal penting dalam file',
     },
     aliases: ['analisis', 'menganalisis'],
   ),

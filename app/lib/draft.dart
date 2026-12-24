@@ -34,7 +34,6 @@ class Ref {
     this.size,
     this.detail,
     this.handle,
-    this.progress = 0,
     this.fold,
     this.extra = const {},
   });
@@ -69,20 +68,18 @@ class Ref {
   final String label;
   final String? digest;
 
-  /// attached, transferring, available, readable, failed or unavailable.
+  /// attached, available, readable or unavailable. A copy under way or failed
+  /// is known only to the outbox.
   final String state;
 
   /// Size in bytes, of a file or a folded paste.
   final int? size;
 
-  /// What could be read, or why it failed, as a code from the transfer.
+  /// What could be read, as a code from the transfer.
   final String? detail;
 
   /// Where this device finds the bytes of a file.
   final String? handle;
-
-  /// Share copied so far. It is not stored.
-  final double progress;
 
   /// The exact text and formatting of a folded paste.
   final Content? fold;
@@ -92,9 +89,6 @@ class Ref {
 
   bool get unavailable => state == 'unavailable';
   bool get needsCopy => kind == 'attachment' && !unavailable && digest == null;
-
-  /// The computer has the file, so it can be part of a request.
-  bool get ready => state == 'available' || state == 'readable';
 
   Ref renamed(String label) => Ref(
     kind: kind,
@@ -107,29 +101,6 @@ class Ref {
     size: size,
     detail: detail,
     handle: handle,
-    progress: progress,
-    fold: fold,
-    extra: extra,
-  );
-
-  /// The same item after news from the transfer.
-  Ref moved(
-    String state, {
-    double progress = 0,
-    String? digest,
-    String? detail,
-  }) => Ref(
-    kind: kind,
-    id: id,
-    version: version,
-    label: label,
-    target: target,
-    digest: digest ?? this.digest,
-    state: state,
-    size: size,
-    detail: detail,
-    handle: handle,
-    progress: progress,
     fold: fold,
     extra: extra,
   );
@@ -159,10 +130,14 @@ class Ref {
     final rest = {...part};
     final kind = rest.remove('kind')! as String;
     final attachment = kind == 'attachment';
-    final state = rest.remove('state') as String? ?? 'attached';
+    final stored = rest.remove('state') as String?;
+    final detail = rest.remove('detail') as String?;
     final fold = rest.remove('parts') as List?;
     // Drafts saved before the host named this field.
     final older = rest.remove('refKind');
+    final digest = rest.remove('digest') as String?;
+    final onComputer =
+        digest != null && (stored == 'available' || stored == 'readable');
     return Ref(
       kind: kind,
       id: rest.remove(attachment ? 'itemId' : 'id')! as String,
@@ -171,11 +146,11 @@ class Ref {
       target: kind == 'reference'
           ? (rest.remove('target') ?? older)! as String
           : null,
-      digest: rest.remove('digest') as String?,
-      // A copy does not survive the app closing.
-      state: state == 'transferring' ? 'attached' : state,
+      digest: digest,
+      // A copy under way or failed does not survive the app closing.
+      state: onComputer || stored == 'unavailable' ? stored! : 'attached',
       size: rest.remove('size') as int?,
-      detail: rest.remove('detail') as String?,
+      detail: onComputer ? detail : null,
       handle: rest.remove('handle') as String?,
       fold: fold == null ? null : Content.fromParts(fold),
       extra: rest,
@@ -628,20 +603,6 @@ class DraftStore {
       [];
 
   bool saveOutbox(List<Map<String, Object?>> all) => _write(_outbox, all);
-
-  bool addToOutbox(Map<String, Object?> frozen) =>
-      _write(_outbox, [...outbox(), frozen]);
-
-  /// Takes one request off the list.
-  bool removeFromOutbox(int index) =>
-      _write(_outbox, outbox()..removeAt(index));
-
-  /// Puts a removed request back where it stood.
-  bool returnToOutbox(Map<String, Object?> request, int index) {
-    final all = outbox();
-    all.insert(index.clamp(0, all.length), request);
-    return _write(_outbox, all);
-  }
 
   /// Whether this stored revision was already sent. A crash can leave the draft
   /// file behind after its request reached the outbox. Later edits are new work.

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/services.dart';
@@ -6,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:sandy/draft.dart';
 import 'package:sandy/fixtures.dart';
 import 'package:sandy/general.dart';
+import 'package:sandy/outbox.dart';
 import 'package:sandy/ports.dart';
 
 import 'batch_data.dart';
@@ -25,6 +27,41 @@ Future<void> copy(WidgetTester tester) async {
     await tester.pump(const Duration(milliseconds: 100));
   }
   await tester.pumpAndSettle();
+}
+
+/// The files of the saved request [index], in the order of their rows.
+List<Ref> saved(GeneralScreenState s, [int index = 0]) =>
+    SavedRequest(s.widget.store.outbox()[index]).files;
+
+Finder byId(String key) => find.byKey(Key(key));
+
+/// What the row of a saved file says under its name.
+String stateOf(WidgetTester tester, Ref file) => tester
+    .widgetList<Text>(
+      find.descendant(
+        of: byId('saved-${file.id}'),
+        matching: find.byType(Text),
+      ),
+    )
+    .map((t) => t.data!)
+    .elementAt(1);
+
+Future<void> press(WidgetTester tester, String key) async {
+  await tester.ensureVisible(byId(key));
+  await tester.pumpAndSettle();
+  await tester.tap(byId(key));
+  await tester.pumpAndSettle();
+}
+
+/// A picker that answers when the test says so.
+class SlowFiles implements FileSource {
+  final answer = Completer<List<IncomingFile>>();
+  final _drops = StreamController<List<IncomingFile>>.broadcast(sync: true);
+  @override
+  Future<List<IncomingFile>> browse() => answer.future;
+  @override
+  Stream<List<IncomingFile>> get drops => _drops.stream;
+  void drop(List<IncomingFile> files) => _drops.add(files);
 }
 
 void main() {
@@ -59,6 +96,120 @@ void main() {
       },
     );
   }
+
+  testWidgets(
+    'Send frees the composer at once and the request shows its files',
+    (tester) async {
+      final dir = tempDir();
+      final state = await open(tester, dir: dir);
+      transfer.outcomes = {'NOTES': const FixtureOutcome.stuck()};
+      await tester.enterText(field, 'Use this');
+      picker.drop([batch[2]]);
+      await tester.pumpAndSettle();
+      await tester.tap(sendButton);
+      await tester.pump();
+      expect(state.composer.text, isEmpty);
+      expect(FocusManager.instance.primaryFocus?.debugLabel, 'composer');
+      expect(DraftStore(dir).outbox(), hasLength(1));
+      expect(stateOf(tester, saved(state).single), contains('Copying'));
+      await tester.enterText(field, 'next');
+      final selection = state.composer.selection;
+      transfer.late(
+        TransferUpdate(
+          transfer.attempts.single,
+          'readable',
+          digest: digestA,
+          detail: 'all',
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(sent, hasLength(1));
+      expect(state.composer.text, 'next');
+      expect(state.composer.selection, selection);
+    },
+  );
+
+  testWidgets('a request that goes later leaves the link dialog alone', (
+    tester,
+  ) async {
+    final state = await open(tester);
+    await tester.enterText(field, 'see our shop page');
+    picker.drop([batch[2]]);
+    await tester.pumpAndSettle();
+    await tester.tap(sendButton);
+    await tester.pump();
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyK);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+    await copy(tester);
+    await tester.enterText(byId('link-url'), 'shop.example');
+    await tester.tap(byId('link-add'));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    expect(state.composer.text, contains('shop.example'));
+    expect(sent, hasLength(1));
+  }, variant: macOS);
+
+  testWidgets('a request that goes later leaves the open sheet alone', (
+    tester,
+  ) async {
+    final state = await open(tester, size: const Size(360, 780));
+    await tester.enterText(field, 'check');
+    picker.drop([batch[2]]);
+    await tester.pumpAndSettle();
+    await tester.tap(sendButton);
+    await tester.pump();
+    await tester.tap(byId('add'));
+    await tester.pump(const Duration(milliseconds: 260));
+    await tester.tap(byId('menu-search'));
+    await copy(tester);
+    expect(sent, hasLength(1));
+    expect(
+      tester.widget<TextField>(byId('menu-search')).focusNode?.hasFocus ??
+          FocusManager.instance.primaryFocus?.debugLabel != 'composer',
+      isTrue,
+    );
+    tester.testTextInput.enterText('fil');
+    await tester.pumpAndSettle();
+    expect(state.composer.text, isEmpty);
+  });
+
+  testWidgets('a visit to a reply draft does not stop a request', (
+    tester,
+  ) async {
+    final state = await open(tester);
+    await tester.enterText(field, 'Check these prices');
+    picker.drop([batch[2]]);
+    await tester.pumpAndSettle();
+    await tester.tap(sendButton);
+    state.setReplyTarget('m1', 'Friday menu');
+    state.setReplyTarget(null);
+    await copy(tester);
+    expect(sent, hasLength(1));
+  });
+
+  testWidgets('a picked file is never dropped', (tester) async {
+    final files = SlowFiles();
+    addTearDown(transfer.dispose);
+    final state = await pumpApp(
+      tester,
+      DraftStore(tempDir()),
+      ports: Ports(files: files, transfer: transfer),
+    );
+    files.drop([batch[2]]);
+    await tester.pumpAndSettle();
+    final id = state.composer.files.single.id;
+    await tester.tap(byId('options-$id'));
+    await tester.pumpAndSettle();
+    await tester.tap(byId('replace'));
+    await tester.pumpAndSettle();
+    state.send();
+    await tester.pump();
+    files.answer.complete([batch[3]]);
+    await copy(tester);
+    expect(names(state), ['oven.bin']);
+    expect([for (final f in saved(state)) f.label], ['NOTES']);
+  });
 
   testWidgets('drop, paste and browse each add an item once, in order', (
     tester,
@@ -108,68 +259,66 @@ void main() {
 
     await tester.tap(sendButton);
     await tester.pump();
+    final sentEditorAt = tester.getRect(field);
+    final sentSendAt = tester.getRect(sendButton);
     await tester.pump(const Duration(milliseconds: 100));
-    expect(tester.getRect(field), editorAt, reason: 'copying');
+    expect(tester.getRect(field), sentEditorAt, reason: 'copying');
     await copy(tester);
 
     expect(
-      [for (final f in state.composer.files) f.state],
+      [for (final f in saved(state)) stateOf(tester, f)],
       [
-        'readable', 'readable', 'readable', 'readable', //
-        'failed', 'failed', 'failed', 'available', //
-        'readable', 'readable', 'transferring', 'failed',
+        '18.0 KB, Read all of it',
+        '20.0 KB, Read all of it',
+        '912 B, Read all of it',
+        '4.0 KB, Kept, no reader available',
+        'Too large to copy',
+        'Damaged file',
+        'Password protected',
+        '30.0 KB, On Studio Mac (example)',
+        '500.0 KB, Text only, charts skipped',
+        '240.0 KB, Read all of it',
+        '62.5 KB, Copying to Studio Mac (example), 60%',
+        'Copy stopped',
       ],
     );
-    expect(tester.getRect(field), editorAt, reason: 'failures');
-    expect(tester.getRect(sendButton), sendAt);
-    expect(state.composer.text, 'Check these prices');
-    expect(state.composer.selection, const TextSelection.collapsed(offset: 5));
+    expect(tester.getRect(field), sentEditorAt, reason: 'failures');
+    expect(tester.getRect(sendButton), sentSendAt);
     expect(sent, isEmpty, reason: 'never a silent subset');
   });
 
-  testWidgets('Send holds, names each item and offers a next step', (
-    tester,
-  ) async {
+  testWidgets('a failed file offers a next step in its row', (tester) async {
     final state = await open(tester);
     transfer.outcomes = {
       'invoice.pdf': const FixtureOutcome.failed('damaged'),
       'totals.py': const FixtureOutcome.failed('interrupted'),
+      'old-books.zip': const FixtureOutcome.failed('locked'),
     };
     await tester.enterText(field, 'Check these');
-    picker.drop([batch[0], batch[5], batch[11]]);
+    picker.drop([batch[0], batch[5], batch[11], batch[6]]);
     await tester.pumpAndSettle();
     await tester.tap(sendButton);
     await copy(tester);
 
     expect(sent, isEmpty);
-    expect(find.text('Not sent yet'), findsOneWidget);
-    expect(find.text('invoice.pdf: Damaged file'), findsOneWidget);
-    expect(find.text('totals.py: Copy stopped'), findsOneWidget);
-    final invoice = state.composer.files[1].id;
-    final script = state.composer.files[2].id;
-    for (final key in [
-      'held-replace-$invoice',
-      'held-remove-$invoice',
-      'held-retry-$script',
-      'held-cancel',
-    ]) {
-      expect(find.byKey(Key(key)), findsOneWidget, reason: key);
-    }
-    expect(find.byKey(Key('held-retry-$invoice')), findsNothing);
+    expect(find.text('Not sent. 3 files need you'), findsOneWidget);
+    final [_, invoice, script, books] = saved(state);
+    expect(byId('replace-${invoice.id}'), findsOneWidget);
+    expect(byId('retry-${invoice.id}'), findsNothing);
+    expect(byId('retry-${script.id}'), findsOneWidget);
 
-    // Replacing changes the request, so it waits for another Send.
+    await press(tester, 'file-more-${books.id}');
+    await press(tester, 'remove-file-${books.id}');
+    expect(find.text('old-books.zip'), findsNothing);
+
     picker.next = [const IncomingFile('invoice-2.pdf', 900, '/mail/2.pdf')];
-    await tester.tap(find.byKey(Key('held-replace-$invoice')));
-    await tester.pumpAndSettle();
-    expect(names(state), ['prices.xlsx', 'invoice-2.pdf', 'totals.py']);
-    expect(find.text('Not sent yet'), findsNothing);
-
-    // Retrying keeps it held, and it goes once everything is there.
-    transfer.outcomes = {};
-    await tester.tap(sendButton);
+    await press(tester, 'replace-${invoice.id}');
     await copy(tester);
+    expect(find.text('Not sent. 1 file needs you'), findsOneWidget);
     expect(sent, isEmpty);
-    await tester.tap(find.byKey(Key('held-retry-$script')));
+
+    transfer.outcomes = {};
+    await press(tester, 'retry-${script.id}');
     await copy(tester);
     expect(sent, hasLength(1));
     final parts = sent.single['parts']! as List;
@@ -177,38 +326,37 @@ void main() {
       [for (final p in parts) (p as Map)['name'] ?? p['text']],
       ['Check these', 'prices.xlsx', 'invoice-2.pdf', 'totals.py'],
     );
-    expect((parts[1] as Map).keys, [
-      'kind',
-      'itemId',
-      'name',
-      'version',
-      'digest',
-    ]);
+    for (final part in parts.skip(1)) {
+      expect((part as Map).keys, [
+        'kind',
+        'itemId',
+        'name',
+        'version',
+        'digest',
+      ]);
+    }
     expect(state.composer.files, isEmpty);
   });
 
-  testWidgets('Cancel stops the copies; editing releases a held request', (
-    tester,
-  ) async {
+  testWidgets('Stop, then Continue, sends the request once', (tester) async {
     final state = await open(tester);
     transfer.outcomes = {'NOTES': const FixtureOutcome.stuck()};
     picker.drop([batch[2]]);
     await tester.pumpAndSettle();
     await tester.tap(sendButton);
     await copy(tester);
-    await tester.tap(find.byKey(const Key('held-cancel')));
-    await tester.pumpAndSettle();
-    expect(find.text('Not sent yet'), findsNothing);
-    expect(transfer.cancelled, [state.composer.files.single.id]);
-    expect(state.composer.files.single.state, 'attached');
+    final file = saved(state).single;
+    await press(tester, 'stop-${file.id}');
+    expect(transfer.cancelled, [transfer.attempts.single]);
+    expect(find.text('Not sent. Copying stopped'), findsOneWidget);
+    expect(stateOf(tester, file), '912 B, Not copied yet');
 
     transfer.outcomes = {};
-    await tester.tap(sendButton);
-    await tester.pump(const Duration(milliseconds: 100));
-    await tester.enterText(field, 'also this');
+    await press(tester, 'continue-0');
     await copy(tester);
-    expect(state.composer.files.single.ready, isTrue);
-    expect(sent, isEmpty, reason: 'the request changed after Send');
+    expect(sent, hasLength(1));
+    await copy(tester);
+    expect(sent, hasLength(1));
   });
 
   testWidgets('remove, undo and restart keep order and state', (tester) async {
@@ -261,87 +409,48 @@ void main() {
       tester,
       const FixtureOutcome.failed('damaged'),
     );
-    var id = state.composer.refs.single.id;
     picker.next = [batch[0]];
-    await tester.tap(find.byKey(Key('held-replace-$id')));
-    await tester.pumpAndSettle();
-    expect(state.composer.refs.single.label, 'prices.xlsx');
-    expect(state.composer.text, 'Use \uFFFC today');
-
-    transfer.outcomes = {'prices.xlsx': const FixtureOutcome.failed('damaged')};
-    await tester.tap(sendButton);
-    await copy(tester);
-    id = state.composer.refs.single.id;
-    await tester.tap(find.byKey(Key('held-remove-$id')));
-    await tester.pumpAndSettle();
-    expect(state.composer.refs, isEmpty);
-    expect(state.composer.text, 'Use  today');
-    await tester.tap(find.byKey(const Key('undo-remove')));
-    await tester.pumpAndSettle();
-    expect(names(state), ['prices.xlsx'], reason: 'the file is not lost');
-    await tester.tap(field);
-    transfer.outcomes = {};
-    state.composer.removeFile(id);
-    await tester.pumpAndSettle();
-    await tester.tap(sendButton);
+    await press(tester, 'replace-${saved(state).single.id}');
     await copy(tester);
     expect(sent, hasLength(1));
-  }, variant: macOS);
+    expect(
+      [
+        for (final p in sent.single['parts']! as List)
+          (p as Map)['name'] ?? p['text'],
+      ],
+      ['Use ', 'prices.xlsx', ' today'],
+    );
 
-  testWidgets('undo brings a removed copy back as one still to be copied', (
-    tester,
-  ) async {
-    transfer.outcomes = {'NOTES': const FixtureOutcome.stuck()};
-    final state = await open(tester);
+    transfer.outcomes = {'NOTES': const FixtureOutcome.failed('damaged')};
+    await tester.enterText(field, 'Use  today');
     picker.drop([batch[2]]);
-    await tester.enterText(field, 'Use this');
+    await tester.pumpAndSettle();
+    state.composer.placeFile(state.composer.files.single.id, 4, 4);
+    await tester.pumpAndSettle();
     await tester.tap(sendButton);
     await copy(tester);
-    final id = state.composer.files.single.id;
-    expect(state.composer.files.single.state, 'transferring');
-    await tester.tap(find.byKey(Key('options-$id')));
-    await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const Key('remove')));
-    await tester.pumpAndSettle();
-    expect(transfer.cancelled, [id]);
-    state.composer.undo();
-    await tester.pumpAndSettle();
-    expect(state.composer.files.single.state, 'attached');
-    transfer.outcomes = {};
-    await tester.tap(sendButton);
+    final id = saved(state, 1).single.id;
+    await press(tester, 'file-more-$id');
+    await press(tester, 'remove-file-$id');
     await copy(tester);
-    expect(sent, hasLength(1));
+    expect(sent, hasLength(2));
+    expect(
+      [for (final p in sent.last['parts']! as List) (p as Map)['text']],
+      ['Use  today'],
+    );
   }, variant: macOS);
 
-  testWidgets('deleting a file from the sentence stops its copy', (
-    tester,
-  ) async {
-    final state = await inSentence(tester, const FixtureOutcome.stuck());
-    final id = state.composer.refs.single.id;
-    state.composer.replaceRange(4, 5, const Content());
-    await tester.pumpAndSettle();
-    expect(transfer.cancelled, [id]);
-    state.composer.undo();
-    await tester.pumpAndSettle();
-    expect(state.composer.refs.single.state, 'attached');
-  }, variant: macOS);
-
-  testWidgets('a file cut while it copies can be pasted and sent', (
-    tester,
-  ) async {
+  testWidgets('a file that was cut can be pasted and sent', (tester) async {
     tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
       SystemChannels.platform,
       (_) async => null,
     );
     final clipboard = FixtureClipboard();
-    transfer.outcomes = {'NOTES': const FixtureOutcome.stuck()};
     final state = await open(tester, clipboard: clipboard);
     picker.drop([batch[2]]);
     await tester.enterText(field, 'Use  today');
     state.composer.placeFile(state.composer.files.single.id, 4, 4);
     await tester.pumpAndSettle();
-    await tester.tap(sendButton);
-    await copy(tester);
     final id = state.composer.refs.single.id;
     state.composer.selection = const TextSelection(
       baseOffset: 4,
@@ -349,13 +458,10 @@ void main() {
     );
     await state.composer.copy(cut: true);
     await tester.pumpAndSettle();
-    expect(transfer.cancelled, [id]);
     clipboard.data = const PasteData(text: 'NOTES');
     await state.composer.paste();
     await tester.pumpAndSettle();
     expect(state.composer.refs.single.id, id);
-    expect(state.composer.refs.single.state, 'attached');
-    transfer.outcomes = {};
     await tester.tap(sendButton);
     await copy(tester);
     expect(sent, hasLength(1));
@@ -441,26 +547,6 @@ void main() {
         if ((part as Map)['kind'] == 'attachment') part['itemId'],
     };
     expect(files, hasLength(2));
-  }, variant: macOS);
-
-  testWidgets('late news about a stopped copy changes nothing', (tester) async {
-    transfer.outcomes = {'NOTES': const FixtureOutcome.stuck()};
-    final state = await open(tester);
-    picker.drop([batch[2]]);
-    await tester.enterText(field, 'Use this');
-    await tester.tap(sendButton);
-    await copy(tester);
-    final id = state.composer.files.single.id;
-    state.composer.removeFile(id);
-    await tester.pumpAndSettle();
-    state.composer.undo();
-    transfer.late(TransferUpdate(id, 'transferring', progress: .9));
-    await tester.pumpAndSettle();
-    expect(state.composer.files.single.state, 'attached');
-    transfer.outcomes = {};
-    await tester.tap(sendButton);
-    await copy(tester);
-    expect(sent, hasLength(1));
   }, variant: macOS);
 
   testWidgets('files reorder by drag and by keyboard', (tester) async {

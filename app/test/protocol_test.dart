@@ -100,22 +100,31 @@ void main() {
     }
   });
 
-  testWidgets('an incompatible write asks for an update and keeps the draft', (
-    tester,
-  ) async {
-    final dir = tempDir();
-    await pumpApp(
-      tester,
-      DraftStore(dir),
-      onSend: (frozen) async =>
-          decodeReply(named('incompatible write')['reply']),
-    );
-    await tester.enterText(find.byKey(const Key('composer')), 'Fix the price');
-    await tester.pump();
-    await tester.tap(find.byKey(const Key('send')));
-    await tester.pumpAndSettle();
-    expect(find.textContaining('Update Sandy'), findsOneWidget);
-    final state = await restart(tester, dir);
-    expect(state.composer.text, 'Fix the price');
-  });
+  testWidgets(
+    'an incompatible write asks for an update and keeps the request',
+    (tester) async {
+      final dir = tempDir();
+      await pumpApp(
+        tester,
+        DraftStore(dir),
+        onSend: (frozen) async =>
+            decodeReply(named('incompatible write')['reply']),
+      );
+      await tester.enterText(
+        find.byKey(const Key('composer')),
+        'Fix the price',
+      );
+      await tester.pump();
+      await tester.tap(find.byKey(const Key('send')));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Update Sandy'), findsOneWidget);
+      expect(
+        find.text('Not sent. Sandy needs an update first'),
+        findsOneWidget,
+      );
+      final state = await restart(tester, dir);
+      expect(state.composer.text, isEmpty);
+      expect(find.text('Fix the price'), findsOneWidget);
+    },
+  );
 }

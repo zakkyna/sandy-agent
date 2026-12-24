@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:sandy/draft.dart';
 import 'package:sandy/fixtures.dart';
+import 'package:sandy/outbox.dart';
 import 'package:sandy/ports.dart';
 
 import 'batch_data.dart';
@@ -148,34 +149,104 @@ void main() {
     }
   }, variant: TargetPlatformVariant.only(TargetPlatform.android));
 
-  testWidgets('a held request says what to press and offers one next step', (
+  testWidgets('a saved request says in words what happens next', (
     tester,
   ) async {
+    for (final (language, saved, goes, behind, stopped, resume, needs) in [
+      (
+        'en-US',
+        'Saved here, not sent',
+        'Goes when the files are on Studio Mac (example)',
+        'Goes after the request above',
+        'Not sent. Copying stopped',
+        'Continue',
+        'Not sent. 1 file needs you',
+      ),
+      (
+        'id-ID',
+        'Tersimpan di sini, belum terkirim',
+        'Terkirim setelah file sampai di Studio Mac (example)',
+        'Terkirim setelah permintaan di atas',
+        'Belum terkirim. Penyalinan berhenti',
+        'Lanjutkan',
+        'Belum terkirim. 1 file perlu dicek',
+      ),
+    ]) {
+      final transfer = FixtureTransfer(
+        outcomes: {
+          'NOTES': const FixtureOutcome.stuck(),
+          'invoice.pdf': const FixtureOutcome.failed('damaged'),
+        },
+      );
+      addTearDown(transfer.dispose);
+      final files = FixtureFiles();
+      final state = await pumpApp(
+        tester,
+        DraftStore(tempDir()),
+        languages: [language],
+        ports: Ports(files: files, transfer: transfer),
+        onSend: (_) async => null,
+      );
+      Future<void> send(String words, [IncomingFile? file]) async {
+        await tester.enterText(find.byKey(const Key('composer')), words);
+        if (file != null) files.drop([file]);
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('send')));
+        for (var i = 0; i < 6; i++) {
+          await tester.pump(const Duration(milliseconds: 100));
+        }
+        await tester.pumpAndSettle();
+      }
+
+      await send('Hello');
+      expect(find.text(saved), findsOneWidget);
+      await send('Copy this', batch[2]);
+      expect(find.text(goes), findsOneWidget);
+      await send('Then this');
+      expect(find.text(behind), findsOneWidget);
+      await send('Check this', batch[5]);
+      expect(find.text(needs), findsOneWidget);
+      final file = SavedRequest(state.widget.store.outbox()[1]).files.single;
+      await tester.ensureVisible(find.byKey(Key('stop-${file.id}')));
+      await tester.tap(find.byKey(Key('stop-${file.id}')));
+      await tester.pumpAndSettle();
+      expect(find.text(stopped), findsOneWidget);
+      expect(find.text(resume), findsOneWidget);
+    }
+  });
+
+  testWidgets('the saved request is easy to press on a phone', (tester) async {
+    final semantics = tester.ensureSemantics();
     final transfer = FixtureTransfer(
-      outcomes: {'invoice.pdf': const FixtureOutcome.failed('damaged')},
+      outcomes: {
+        'NOTES': const FixtureOutcome.stuck(),
+        'invoice.pdf': const FixtureOutcome.failed('damaged'),
+        'oven.bin': const FixtureOutcome.stuck(),
+      },
     );
     addTearDown(transfer.dispose);
     final files = FixtureFiles();
-    await pumpApp(
+    final state = await pumpApp(
       tester,
       DraftStore(tempDir()),
       ports: Ports(files: files, transfer: transfer),
+      size: const Size(360, 780),
     );
-    files.drop([batch[5]]);
-    await tester.pumpAndSettle();
-    bool enabled() =>
-        tester.widget<ButtonStyleButton>(find.byKey(const Key('send'))).enabled;
-    await tester.tap(find.byKey(const Key('send')));
-    await tester.pump();
-    expect(enabled(), isFalse, reason: 'already waiting to send');
-    for (var i = 0; i < 6; i++) {
-      await tester.pump(const Duration(milliseconds: 100));
+    for (final file in [batch[3], batch[2], batch[5]]) {
+      files.drop([file]);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('send')));
+      for (var i = 0; i < 6; i++) {
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+      await tester.pumpAndSettle();
     }
+    final first = SavedRequest(state.widget.store.outbox().first).files.single;
+    await tester.ensureVisible(find.byKey(Key('stop-${first.id}')));
+    await tester.tap(find.byKey(Key('stop-${first.id}')));
     await tester.pumpAndSettle();
-    expect(
-      find.text('Replace or remove the file, then press Send'),
-      findsOneWidget,
-    );
-    expect(enabled(), isFalse);
-  });
+    await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
+    await expectLater(tester, meetsGuideline(androidTapTargetGuideline));
+    semantics.dispose();
+  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
 }

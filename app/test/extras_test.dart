@@ -43,8 +43,8 @@ class _NoDraftWrites extends DraftStore {
   bool failing = false;
   bool keepsList = false;
   @override
-  bool removeFromOutbox(int index) =>
-      !keepsList && super.removeFromOutbox(index);
+  bool saveOutbox(List<Map<String, Object?>> all) =>
+      !keepsList && super.saveOutbox(all);
   @override
   bool save(DraftScope scope, ComposerDraft draft) =>
       !failing && super.save(scope, draft);
@@ -179,6 +179,23 @@ void main() {
     expect(back.refs.first.label, 'Menu layout');
   });
 
+  testWidgets('a saved request offers no Reply', (tester) async {
+    await pumpApp(tester, DraftStore(tempDir()));
+    await tester.enterText(field, 'Price list');
+    await tester.pump();
+    await tapKey(tester, 'send');
+    await tapKey(tester, 'more-0');
+    expect(find.byKey(const Key('quote-0')), findsOneWidget);
+    expect(
+      find.byWidgetPredicate(
+        (w) =>
+            w.key is ValueKey<String> &&
+            (w.key! as ValueKey<String>).value.startsWith('reply-'),
+      ),
+      findsNothing,
+    );
+  });
+
   testWidgets('quote a selected message; choose and cancel a reply', (
     tester,
   ) async {
@@ -205,9 +222,9 @@ void main() {
     );
     expect(state.composer.content.marks, [const Mark('quote', 0, 10)]);
 
-    await tapKey(tester, 'reply-0');
-    final id = state.widget.store.outbox().single['clientMessageId'];
-    expect(state.snapshot().replyTo, {'kind': 'reply', 'id': id});
+    state.setReplyTarget('m1', 'Price list for Friday');
+    await tester.pumpAndSettle();
+    expect(state.snapshot().replyTo, {'kind': 'reply', 'id': 'm1'});
     expect(find.text('Replying to Price list for Friday'), findsOneWidget);
     await tapKey(tester, 'cancel-reply');
     expect(state.snapshot().replyTo, isNull);

@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:developer';
-import 'dart:io';
 import 'dart:ui';
 
 import 'package:flutter/foundation.dart';
@@ -250,9 +249,7 @@ void main() {
     }
 
     // Send until the request shows as saved and the editor is clear.
-    final outbox = File('${dir.path}/outbox.json');
     for (var i = 0; i < samples; i++) {
-      if (outbox.existsSync()) outbox.deleteSync();
       state.composer.load(content);
       await tester.pump(const Duration(milliseconds: 100));
       results['send']!.add(
@@ -260,6 +257,7 @@ void main() {
       );
       expect(state.widget.store.outbox(), hasLength(1));
       expect(focus.hasFocus, isTrue);
+      state.outbox.remove(state.outbox.requests.single.key);
     }
 
     final report = <String, Object>{

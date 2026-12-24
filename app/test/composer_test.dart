@@ -24,8 +24,8 @@ class _FailingStore extends DraftStore {
       !failing && super.save(scope, draft);
 
   @override
-  bool addToOutbox(Map<String, Object?> frozen) {
-    final added = super.addToOutbox(frozen);
+  bool saveOutbox(List<Map<String, Object?>> all) {
+    final added = super.saveOutbox(all);
     failing = failing || failAfterOutbox;
     return added;
   }
@@ -463,10 +463,12 @@ void main() {
       content: const Content('Price list, please'),
     );
     store
-      ..addToOutbox({
-        'draft': {'draftId': 'd1', 'revision': '9'},
-        'parts': <Object?>[],
-      })
+      ..saveOutbox([
+        {
+          'draft': {'draftId': 'd1', 'revision': '9'},
+          'parts': <Object?>[],
+        },
+      ])
       ..save(const DraftScope(), draft);
     final state = await pumpApp(tester, store);
     expect(state.composer.text, 'Price list, please');

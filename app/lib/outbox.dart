@@ -20,6 +20,24 @@ enum RequestStatus {
   saved,
 }
 
+extension on Ref {
+  /// The same item, now on the computer.
+  Ref onComputer(String state, String digest, String? detail) => Ref(
+    kind: kind,
+    id: id,
+    version: version,
+    label: label,
+    target: target,
+    digest: digest,
+    state: state,
+    size: size,
+    detail: detail,
+    handle: handle,
+    fold: fold,
+    extra: extra,
+  );
+}
+
 class FileCopy {
   const FileCopy(this.state, {this.progress = 0, this.reason});
   final CopyState state;
@@ -163,9 +181,8 @@ class Outbox extends ChangeNotifier {
       } else if ((u.state == 'available' || u.state == 'readable') &&
           u.digest != null) {
         final content = r.content!.mapped(
-          (f) => f.id == e.key.$2
-              ? f.moved(u.state, digest: u.digest, detail: u.detail)
-              : f,
+          (f) =>
+              f.id == e.key.$2 ? f.onComputer(u.state, u.digest!, u.detail) : f,
         );
         final json = _content(r.json, content);
         if (_write(requests, changed: r, json: json)) {
@@ -320,8 +337,13 @@ class Outbox extends ChangeNotifier {
           .length;
   RequestStatus statusOf(SavedRequest r) {
     if (needsYouCount(r) > 0) return RequestStatus.needsYou;
-    if (r.answer is RefusedReply) return RequestStatus.refused;
-    if (r.answer is UpdateNeededReply) return RequestStatus.updateNeeded;
+    switch (r.answer) {
+      case UpdateNeededReply() || RefusedReply(code: 'upgrade_required'):
+        return RequestStatus.updateNeeded;
+      case RefusedReply():
+        return RequestStatus.refused;
+      case _:
+    }
     if (r.files.any((f) => copyOf(r, f).state == CopyState.stopped)) {
       return RequestStatus.stopped;
     }

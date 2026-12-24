@@ -23,7 +23,7 @@
   "savedNotSent": "Saved here, not sent",
   "notSaved": "Not saved yet",
   "updateNeeded": "Update Sandy to send this. Your request is kept on this device.",
-  "refused": "Your computer did not accept this. Your request is kept on this device. Check it, then press Send again",
+  "refused": "Your computer did not accept this request. It is kept here. Press Edit to check it, then Send",
   "preservedDraft": "Something you wrote earlier could not be opened. It is kept unchanged on this device.",
   "dismiss": "Dismiss",
   "replyingTo": "Replying to {target}",
@@ -131,7 +131,7 @@
   "failDamaged": "Damaged file",
   "failLocked": "Password protected",
   "failMissing": "No longer on this device",
-  "retry": "Retry",
+  "retry": "Try again",
   "replace": "Replace",
   "remove": "Remove",
   "moveUp": "Move up",
@@ -154,27 +154,6 @@
     }
   },
   "undo": "Undo",
-  "heldTitle": "Not sent yet",
-  "heldWaiting": "Waiting for {names}",
-  "@heldWaiting": {
-    "placeholders": {
-      "names": {
-        "type": "String"
-      }
-    }
-  },
-  "heldHint": "Sends when the files are ready. Changing the request cancels that",
-  "heldFailed": "{name}: {reason}",
-  "@heldFailed": {
-    "placeholders": {
-      "name": {
-        "type": "String"
-      },
-      "reason": {
-        "type": "String"
-      }
-    }
-  },
   "cancel": "Cancel",
   "longPaste": "Long paste, {size}: {line}",
   "@longPaste": {
@@ -234,19 +213,40 @@
   "addShort": "Add files",
   "more": "More",
   "move": "Move",
-  "heldPressRetry": "Press Retry to copy the file again",
-  "heldPressReplace": "Replace or remove the file, then press Send",
-  "heldMore": "{count, plural, one{{count} more is marked in the list below} other{{count} more are marked in the list below}}",
-  "@heldMore": {
+  "exampleExpenses": "Tidy up my expense notes",
+  "exampleCompare": "Compare two price quotes",
+  "exampleInvite": "Write a family lunch invitation",
+  "tryIt": "Try it",
+  "tagline": "Your AI assistant",
+  "statusNeedsYou": "Not sent. {count, plural, one{{count} file needs you} other{{count} files need you}}",
+  "@statusNeedsYou": {
     "placeholders": {
       "count": {
         "type": "int"
       }
     }
   },
-  "exampleExpenses": "Tidy up my expense notes",
-  "exampleCompare": "Compare two price quotes",
-  "exampleInvite": "Write a family lunch invitation",
-  "tryIt": "Try it",
-  "tagline": "Your AI assistant"
+  "statusRefused": "Not sent. Your computer did not accept it",
+  "statusUpdate": "Not sent. Sandy needs an update first",
+  "statusStopped": "Not sent. Copying stopped",
+  "continueCopy": "Continue",
+  "statusCopying": "Goes when the files are on {computer}",
+  "@statusCopying": {
+    "placeholders": {
+      "computer": {
+        "type": "String"
+      }
+    }
+  },
+  "statusBehind": "Goes after the request above",
+  "stopCopy": "Stop",
+  "stopCopyOf": "Stop copying {name}",
+  "@stopCopyOf": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "stateStopped": "Not copied yet"
 }

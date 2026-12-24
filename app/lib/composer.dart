@@ -89,33 +89,13 @@ class ComposerController extends TextEditingController {
   int get version => _version;
   int _version = 0;
 
-  /// Counts news about items, which is not an edit of the request.
-  int get news => _news;
-  int _news = 0;
-
   /// The last copy made in this app, so pasting it keeps identity.
   static (String, Content)? _fragment;
 
-  /// How far the copy of each file got, kept once. The sentence, the list, undo
-  /// and the clipboard only name a file, so none of them can be out of date.
-  final _transfers = <String, TransferUpdate>{};
-
-  Ref _now(Ref ref) {
-    final news = ref.unavailable ? null : _transfers[ref.id];
-    return news == null
-        ? ref
-        : ref.moved(
-            news.state,
-            progress: news.progress,
-            digest: news.digest,
-            detail: news.detail,
-          );
-  }
-
   Content get content => Content(text, List.unmodifiable(_marks), refs, files);
 
-  List<Ref> get files => List.unmodifiable(_files.map(_now));
-  List<Ref> get refs => List.unmodifiable(_refs.map(_now));
+  List<Ref> get files => List.unmodifiable(_files);
+  List<Ref> get refs => List.unmodifiable(_refs);
   List<Mark> get marks => _marks;
 
   _Snapshot get _snapshot => _Snapshot(value, _marks, _refs, _files);
@@ -433,20 +413,6 @@ class ComposerController extends TextEditingController {
     notifyListeners();
   }
 
-  /// News about the copy of a file. It does not make a new revision.
-  void transferred(TransferUpdate update) {
-    _transfers[update.attempt] = update;
-    _news++;
-    notifyListeners();
-  }
-
-  /// A copy that was stopped halfway has to start over.
-  void stopped(String id) {
-    if (_transfers[id]?.state == 'transferring') {
-      transferred(TransferUpdate(id, 'attached'));
-    }
-  }
-
   /// Folds `[start, end)` into one label that keeps the exact text and marks.
   /// Only for words: a file must stay where the person can see it.
   void fold(int start, int end) {
@@ -740,7 +706,7 @@ class ComposerController extends TextEditingController {
           WidgetSpan(
             alignment: PlaceholderAlignment.middle,
             child:
-                refBuilder?.call(_now(_refs[ref]), selected) ??
+                refBuilder?.call(_refs[ref], selected) ??
                 Text(_refs[ref].label),
           ),
         );

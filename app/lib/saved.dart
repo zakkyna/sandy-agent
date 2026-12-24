@@ -1,0 +1,305 @@
+/// One request that left the composer and waits here, with its files.
+library;
+
+import 'package:material_ui/material_ui.dart';
+
+import 'composer.dart' show isDesktop;
+import 'draft.dart';
+import 'files.dart';
+import 'l10n/app_localizations.dart';
+import 'outbox.dart';
+import 'theme.dart';
+
+/// The text of a saved request, with its labels.
+String requestText(Map<String, Object?> request) => [
+  for (final part
+      in (request['local'] as Map?)?['parts'] as List? ??
+          request['parts'] as List? ??
+          const [])
+    if (part case {'kind': 'text', 'text': final String run})
+      run
+    else if (part case {'kind': 'paste', 'parts': final List<Object?> fold})
+      Content.fromParts(fold).text
+    else if (part case {'name': final String name})
+      name
+    else if (part case {'label': final String label})
+      label,
+].join();
+
+class SavedRequestView extends StatelessWidget {
+  const SavedRequestView({
+    super.key,
+    required this.outbox,
+    required this.request,
+    required this.index,
+    required this.moreOpen,
+    required this.onSelected,
+    required this.onEdit,
+    required this.onRemove,
+    required this.onMore,
+    required this.onQuote,
+    required this.onContinue,
+    required this.onStop,
+    required this.onRetry,
+    required this.onReplace,
+    required this.onRemoveFile,
+  });
+  final Outbox outbox;
+  final SavedRequest request;
+  final int index;
+  final bool moreOpen;
+  final ValueChanged<String> onSelected;
+  final VoidCallback onEdit;
+  final VoidCallback onRemove;
+  final VoidCallback onMore;
+  final VoidCallback onQuote;
+  final VoidCallback onContinue;
+  final ValueChanged<String> onStop;
+  final ValueChanged<String> onRetry;
+
+  /// Null without a file picker.
+  final ValueChanged<String>? onReplace;
+  final ValueChanged<String> onRemoveFile;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = AppLocalizations.of(context);
+    final c = SandyColors.of(context);
+    final text = Theme.of(context).textTheme;
+    final words = requestText(request.json);
+    // Every file, and whatever else can no longer be used.
+    final rows = [
+      ...request.files,
+      for (final ref in [...?request.content?.refs, ...?request.content?.files])
+        if (ref.kind != 'attachment' && ref.unavailable) ref,
+    ];
+    Widget action(String key, String label, VoidCallback run) => TextButton(
+      key: Key('$key-$index'),
+      onPressed: run,
+      style: TextButton.styleFrom(foregroundColor: c.ink2),
+      child: Text(label, style: text.bodySmall),
+    );
+
+    return Align(
+      alignment: AlignmentDirectional.centerEnd,
+      child: Padding(
+        padding: const EdgeInsets.only(top: 12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.end,
+          children: [
+            Container(
+              width: rows.isEmpty ? null : 480,
+              clipBehavior: Clip.antiAlias,
+              decoration: BoxDecoration(
+                color: c.surface,
+                border: Border.all(color: c.line),
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  if (words.replaceAll(placeholder, '').isNotEmpty)
+                    Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 16,
+                        vertical: 12,
+                      ),
+                      child: SelectableText(
+                        words,
+                        style: text.bodyLarge,
+                        onSelectionChanged: (selection, _) => onSelected(
+                          selection.isValid ? selection.textInside(words) : '',
+                        ),
+                      ),
+                    ),
+                  for (final ref in rows) _row(context, ref),
+                ],
+              ),
+            ),
+            _status(context),
+            if (request.id != null)
+              Wrap(
+                alignment: WrapAlignment.end,
+                children: [
+                  // Nobody has received it, so there is nothing to reply to.
+                  if (moreOpen) action('quote', t.quoteMessage, onQuote),
+                  action('edit', t.edit, onEdit),
+                  action('remove', t.remove, onRemove),
+                  if (!moreOpen) action('more', t.more, onMore),
+                ],
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _status(BuildContext context) {
+    final t = AppLocalizations.of(context);
+    final c = SandyColors.of(context);
+    final status = outbox.statusOf(request);
+    final (words, attention) = switch (status) {
+      RequestStatus.needsYou => (
+        t.statusNeedsYou(outbox.needsYouCount(request)),
+        true,
+      ),
+      RequestStatus.refused => (t.statusRefused, true),
+      RequestStatus.updateNeeded => (t.statusUpdate, true),
+      RequestStatus.stopped => (t.statusStopped, true),
+      RequestStatus.copying => (
+        t.statusCopying(outbox.transfer?.computer ?? ''),
+        false,
+      ),
+      RequestStatus.behind => (t.statusBehind, false),
+      RequestStatus.saved => (t.savedNotSent, false),
+    };
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(4, 4, 4, 0),
+      child: Semantics(
+        key: Key('status-$index'),
+        container: true,
+        liveRegion: true,
+        child: Wrap(
+          alignment: WrapAlignment.end,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          spacing: 8,
+          children: [
+            Text(
+              words,
+              style: Theme.of(context).textTheme.bodySmall!
+                  .copyWith(color: attention ? c.attention : c.muted),
+            ),
+            if (status == RequestStatus.stopped)
+              TextButton(
+                key: Key('continue-$index'),
+                onPressed: onContinue,
+                child: Text(t.continueCopy),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _row(BuildContext context, Ref ref) {
+    final t = AppLocalizations.of(context);
+    final c = SandyColors.of(context);
+    final copy = outbox.copyOf(request, ref);
+    final computer = outbox.transfer?.computer ?? '';
+    final language = Localizations.localeOf(context).languageCode;
+    final name = ref.unavailable ? t.unavailableItem : ref.label;
+    final size = ref.size == null ? null : formatSize(ref.size!, language);
+    String sized(String state) => size == null ? state : '$size, $state';
+    final status = switch (copy.state) {
+      CopyState.copying => sized(
+        t.stateCopying(computer, '${(copy.progress * 100).round()}'),
+      ),
+      CopyState.stopped => sized(t.stateStopped),
+      // A failure needs the words more than the size.
+      CopyState.failed => failureReason(t, copy.reason),
+      CopyState.unavailable => '',
+      CopyState.ready =>
+        computer.isEmpty ? size ?? '' : sized(itemState(t, ref, computer)),
+    };
+    final desktop = isDesktop(Theme.of(context).platform);
+
+    return DecoratedBox(
+      key: Key('saved-${ref.id}'),
+      decoration: BoxDecoration(
+        border: Border(top: BorderSide(color: c.line)),
+      ),
+      child: Stack(
+        children: [
+          ConstrainedBox(
+            constraints: BoxConstraints(minHeight: desktop ? 44 : 56),
+            child: Padding(
+              padding: const EdgeInsetsDirectional.only(start: 16, end: 4),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: FileSummary(
+                      icon: fileIcon(ref.label),
+                      name: name,
+                      status: status,
+                      attention: copy.state == CopyState.failed,
+                    ),
+                  ),
+                  ..._actions(context, ref, copy, name),
+                ],
+              ),
+            ),
+          ),
+          // Drawn over the row, so copying never moves anything.
+          if (copy.state == CopyState.copying)
+            Positioned(
+              left: 0,
+              right: 0,
+              bottom: 0,
+              child: LinearProgressIndicator(
+                value: copy.progress,
+                minHeight: 2,
+                backgroundColor: c.line,
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  /// The one next step of a row, with the others behind it.
+  List<Widget> _actions(
+    BuildContext context,
+    Ref ref,
+    FileCopy copy,
+    String name,
+  ) {
+    final t = AppLocalizations.of(context);
+    Widget button(String key, Widget label, VoidCallback run) =>
+        TextButton(key: Key('$key-${ref.id}'), onPressed: run, child: label);
+    final remove = ('remove-file', t.remove, () => onRemoveFile(ref.id));
+    switch (copy.state) {
+      case CopyState.ready || CopyState.stopped:
+        return const [];
+      case CopyState.unavailable:
+        return [button(remove.$1, Text(remove.$2), remove.$3)];
+      case CopyState.copying:
+        return [
+          button(
+            'stop',
+            Text(t.stopCopy, semanticsLabel: t.stopCopyOf(name)),
+            () => onStop(ref.id),
+          ),
+        ];
+      case CopyState.failed:
+        final replace = onReplace;
+        final steps = [
+          ('retry', t.retry, () => onRetry(ref.id)),
+          if (replace != null) ('replace', t.replace, () => replace(ref.id)),
+          remove,
+        ];
+        // Trying again helps only when the copy itself stopped.
+        final next = steps.firstWhere(
+          (s) => s.$1 != 'retry' || copy.reason == 'interrupted',
+        );
+        return [
+          button(next.$1, Text(next.$2), next.$3),
+          PopupMenuButton<VoidCallback>(
+            key: Key('file-more-${ref.id}'),
+            tooltip: t.fileOptions(name),
+            icon: const Icon(Icons.more_horiz),
+            onSelected: (run) => run(),
+            itemBuilder: (context) => [
+              for (final (key, label, run) in steps)
+                if (key != next.$1)
+                  PopupMenuItem(
+                    key: Key('$key-${ref.id}'),
+                    value: run,
+                    child: Text(label),
+                  ),
+            ],
+          ),
+        ];
+    }
+  }
+}
