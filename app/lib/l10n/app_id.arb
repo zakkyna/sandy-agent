@@ -17,6 +17,7 @@
   "statusUnknown": "Sudah dikirim, belum ada jawaban. Mungkin sudah sampai",
   "savedNotSent": "Belum terkirim. Komputer Anda belum tersambung",
   "notSaved": "Belum tersimpan",
+  "helperDown": "Sandy gagal menyalakan program pembantunya. Tekan Coba lagi.",
   "updateNeeded": "Perbarui Sandy untuk mengirim ini. Permintaan Anda tetap tersimpan di perangkat ini.",
   "refused": "Komputer Anda tidak menerima permintaan ini. Permintaan itu tetap tersimpan di sini. Tekan Ubah untuk memeriksanya, lalu Kirim",
   "preservedDraft": "Tulisan sebelumnya tidak bisa dibuka. Disimpan apa adanya di perangkat ini.",

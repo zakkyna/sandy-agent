@@ -333,6 +333,11 @@ class UpdateNeededReply extends HostReply {
   const UpdateNeededReply();
 }
 
+/// The program that does the work could not be started or reached.
+class UnreachableReply extends HostReply {
+  const UnreachableReply();
+}
+
 /// Decodes a protocol 1.0 reply. Unknown informational fields are ignored.
 HostReply decodeReply(Object? json) {
   const update = UpdateNeededReply();
@@ -620,7 +625,14 @@ ResultCheck _check(Object? json) {
   );
 }
 
-/// The host as the client sees it. T02 has no transport.
+/// Asks for everything General shows.
+const getGeneral = {
+  'protocol': {'major': 1, 'minor': 0},
+  'operation': 'GetOverview',
+  'viewRef': 'general',
+};
+
+/// The host as the client sees it.
 abstract interface class HostClient {
   Future<HostReply> exchange(Map<String, Object?> request);
   Stream<HostReply> get updates;

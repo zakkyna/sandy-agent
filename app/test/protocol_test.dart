@@ -41,6 +41,7 @@ void main() {
     ArtifactReply() => 'ok',
     RefusedReply(:final code) => code,
     UpdateNeededReply() => 'update',
+    UnreachableReply() => 'unreachable',
   };
 
   test('control fixtures decode and build', () {

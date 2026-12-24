@@ -2,9 +2,12 @@ use crate::frames::{Frame, Input};
 use crate::scripted::Scripted;
 use crate::work_loop;
 use crate::workspace::{Workspace, open_workspace};
-use nix::unistd::Uid;
+use nix::sys::signal::{Signal, kill};
+use nix::unistd::{Pid, Uid};
 use sandy_core::ports::{Clock, UnixMillis};
 use sandy_core::protocol::{PROTOCOL, RefusalCode, Reply};
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use std::fs::{self};
 use std::io::{self, Read, Write};
 use std::os::unix::fs::{FileTypeExt, MetadataExt, PermissionsExt};
@@ -31,7 +34,7 @@ impl Clock for SystemClock {
 
 pub enum Outcome {
     Stopped,
-    AlreadyRunning,
+    AlreadyRunning(PathBuf),
 }
 
 fn matching_uid(peer: u32, owner: u32) -> bool {
@@ -56,7 +59,8 @@ fn default_runtime() -> PathBuf {
     }
     std::env::temp_dir().join(format!("sandy-{}", Uid::current().as_raw()))
 }
-fn endpoint(workspace: &Path, runtime: &Path) -> io::Result<PathBuf> {
+/// Where the host of this workspace listens, in a directory only this user can enter.
+fn socket_path(workspace: &Path, runtime: &Path) -> io::Result<PathBuf> {
     match fs::DirBuilder::new().mode(0o700).create(runtime) {
         Ok(()) => {}
         Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
@@ -74,6 +78,11 @@ fn endpoint(workspace: &Path, runtime: &Path) -> io::Result<PathBuf> {
     if path.as_os_str().as_bytes().len() >= 104 {
         return Err(io::Error::other("socket path is too long"));
     }
+    Ok(path)
+}
+/// The same place, cleared of the socket a killed host left there.
+fn endpoint(workspace: &Path, runtime: &Path) -> io::Result<PathBuf> {
+    let path = socket_path(workspace, runtime)?;
     match fs::symlink_metadata(&path) {
         Ok(meta) if meta.file_type().is_socket() && meta.uid() == Uid::current().as_raw() => {
             fs::remove_file(&path)?
@@ -89,6 +98,34 @@ struct Endpoint(PathBuf);
 impl Drop for Endpoint {
     fn drop(&mut self) {
         let _ = fs::remove_file(&self.0);
+    }
+}
+
+/// Which program this is. A rebuilt or updated one differs.
+fn build() -> io::Result<String> {
+    let program = fs::read(std::env::current_exe()?)?;
+    Ok(Sha256::digest(program)
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect())
+}
+
+/// Stops the holder of the workspace when it is another program. host.lock
+/// names it, and the held lock shows that it still runs.
+fn stop_other_build(workspace: &Path, build: &str) -> bool {
+    let holder: Value = fs::read(workspace.join("host.lock"))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or_default();
+    let pid = holder["pid"]
+        .as_i64()
+        .and_then(|pid| i32::try_from(pid).ok());
+    match (pid, holder["build"].as_str()) {
+        // Never 0 or below, which would signal whole groups of processes.
+        (Some(pid), Some(other)) if pid > 1 && other != build => {
+            kill(Pid::from_raw(pid), Signal::SIGTERM).is_ok()
+        }
+        _ => false,
     }
 }
 
@@ -111,16 +148,30 @@ pub fn serve(
     runtime_path: Option<&Path>,
     deadline: Duration,
 ) -> io::Result<Outcome> {
-    let workspace = match open_workspace(workspace_path, SystemClock) {
-        Ok(workspace) => Arc::new(workspace),
-        Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
-            return Ok(Outcome::AlreadyRunning);
-        }
-        Err(error) => return Err(error),
-    };
     let runtime = runtime_path
         .map(Path::to_path_buf)
         .unwrap_or_else(default_runtime);
+    let build = build()?;
+    let open = || open_workspace(workspace_path, SystemClock);
+    let held = |error: &io::Error| error.kind() == io::ErrorKind::WouldBlock;
+    let mut opened = open();
+    if opened.as_ref().is_err_and(held) && stop_other_build(workspace_path, &build) {
+        let until = Instant::now() + Duration::from_secs(10);
+        while opened.as_ref().is_err_and(held) && Instant::now() < until {
+            thread::sleep(Duration::from_millis(50));
+            opened = open();
+        }
+    }
+    let workspace = match opened {
+        Ok(workspace) => Arc::new(workspace),
+        Err(error) if held(&error) => {
+            let path = socket_path(workspace_path, &runtime)?;
+            return Ok(Outcome::AlreadyRunning(path));
+        }
+        Err(error) => return Err(error),
+    };
+    let holder = json!({"pid": std::process::id(), "build": build});
+    fs::write(workspace_path.join("host.lock"), holder.to_string())?;
     let path = endpoint(workspace_path, &runtime)?;
     let listener = UnixListener::bind(&path)
         .map_err(|e| io::Error::new(e.kind(), format!("cannot bind private socket: {e}")))?;

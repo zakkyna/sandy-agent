@@ -6,7 +6,9 @@ import 'package:path_provider/path_provider.dart';
 import 'client.dart';
 import 'draft.dart';
 import 'general.dart';
+import 'host.dart';
 import 'l10n/app_localizations.dart';
+import 'launcher.dart';
 import 'locale.dart';
 import 'ports.dart';
 import 'theme.dart';
@@ -14,11 +16,20 @@ import 'theme.dart';
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   final support = await getApplicationSupportDirectory();
-  runSandy(Directory('${support.path}/drafts'));
+  final host = SocketHost(
+    () => launchHost(
+      Directory('${support.path}/workspace'),
+      // The temporary directory of this user, short enough for a socket path.
+      Directory('${Directory.systemTemp.path}/dev.sandyagent.sandy'),
+    ),
+  );
+  runSandy(Directory('${support.path}/drafts'), host);
 }
 
-/// Runs the app over one private directory. No network code exists.
-void runSandy(Directory drafts) => runApp(SandyApp(store: DraftStore(drafts)));
+/// Runs the app over one private directory and, when given, the program that
+/// does the work. No network code exists.
+void runSandy(Directory drafts, [HostClient? host]) =>
+    runApp(SandyApp(store: DraftStore(drafts), host: host));
 
 class SandyApp extends StatefulWidget {
   const SandyApp({

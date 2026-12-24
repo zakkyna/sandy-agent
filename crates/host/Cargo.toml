@@ -14,7 +14,7 @@ hayro = "0.10.0"
 hayro-interpret = "0.10.0"
 krilla = "0.8.2"
 rustybuzz = "0.20.1"
-nix = { version = "0.32.0", features = ["fs", "socket", "user"] }
+nix = { version = "0.32.0", features = ["fs", "signal", "socket", "user"] }
 rusqlite = { version = "0.44.0", features = ["backup", "bundled"] }
 sandy-core.workspace = true
 serde_json.workspace = true

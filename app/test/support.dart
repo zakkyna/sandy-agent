@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:sandy/client.dart';
 import 'package:sandy/composer.dart';
 import 'package:sandy/draft.dart';
 import 'package:sandy/general.dart';
@@ -29,6 +30,7 @@ Future<GeneralScreenState> pumpApp(
   DraftStore store, {
   List<String> languages = const ['en-US'],
   SendHandler? onSend,
+  HostClient? host,
   Size size = const Size(1280, 800),
   Ports ports = const Ports(),
   ThemeMode themeMode = ThemeMode.system,
@@ -41,6 +43,7 @@ Future<GeneralScreenState> pumpApp(
       key: UniqueKey(),
       store: store,
       deviceLanguages: languages,
+      host: host,
       onSend: onSend,
       ports: ports,
       themeMode: themeMode,

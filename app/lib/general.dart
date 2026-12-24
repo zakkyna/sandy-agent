@@ -120,6 +120,9 @@ class GeneralScreenState extends State<GeneralScreen>
   bool _saveFailed = false;
   _Notice? _notice;
 
+  /// The program that does the work could not be started.
+  bool _helperDown = false;
+
   @override
   void initState() {
     super.initState();
@@ -434,6 +437,10 @@ class GeneralScreenState extends State<GeneralScreen>
 
   /// Takes a host update. It never touches what is being written.
   void receive(HostReply reply) {
+    if (reply is UnreachableReply || reply is OverviewReply) {
+      final down = reply is UnreachableReply;
+      if (down != _helperDown && mounted) setState(() => _helperDown = down);
+    }
     final notice = switch (reply) {
       UpdateNeededReply() ||
       RefusedReply(code: 'upgrade_required') => _Notice.updateNeeded,
@@ -441,8 +448,17 @@ class GeneralScreenState extends State<GeneralScreen>
       OverviewReply() => null,
       ControlReply() => null,
       InputReply() || ResultReply() || ArtifactReply() => null,
+      UnreachableReply() => null,
     };
     if (notice != null && mounted) setState(() => _notice = notice);
+  }
+
+  Future<void> _tryHelperAgain() async {
+    try {
+      receive(await widget.host!.exchange(getGeneral));
+    } catch (_) {
+      // The sentence stays.
+    }
   }
 
   /// Nothing written and nothing attached.
@@ -2199,14 +2215,16 @@ class GeneralScreenState extends State<GeneralScreen>
 
   Widget? _noticeView(BuildContext context) {
     final notice = _notice;
-    if (notice == null) return null;
+    if (notice == null && !_helperDown) return null;
     final t = AppLocalizations.of(context);
     final c = SandyColors.of(context);
-    final message = switch (notice) {
-      _Notice.preserved => t.preservedDraft,
-      _Notice.updateNeeded => t.updateNeeded,
-      _Notice.refused => t.refused,
-    };
+    final message = _helperDown
+        ? t.helperDown
+        : switch (notice!) {
+            _Notice.preserved => t.preservedDraft,
+            _Notice.updateNeeded => t.updateNeeded,
+            _Notice.refused => t.refused,
+          };
     return Semantics(
       liveRegion: true,
       container: true,
@@ -2229,12 +2247,19 @@ class GeneralScreenState extends State<GeneralScreen>
                 ),
               ),
             ),
-            IconButton(
-              tooltip: t.dismiss,
-              color: c.attention,
-              icon: const Icon(Icons.close),
-              onPressed: () => setState(() => _notice = null),
-            ),
+            if (_helperDown)
+              TextButton(
+                style: TextButton.styleFrom(foregroundColor: c.attention),
+                onPressed: _tryHelperAgain,
+                child: Text(t.retry),
+              )
+            else
+              IconButton(
+                tooltip: t.dismiss,
+                color: c.attention,
+                icon: const Icon(Icons.close),
+                onPressed: () => setState(() => _notice = null),
+              ),
           ],
         ),
       ),

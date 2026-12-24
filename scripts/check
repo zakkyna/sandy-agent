@@ -24,6 +24,9 @@ if edges != {("sandy-host", "sandy-core")}:
 }
 
 check_app() {
+  # The app's tests run the real program.
+  cargo build -p sandy-host --locked
+  export SANDY_HOST="$PWD/target/debug/sandy-host"
   cd app
   flutter pub get --enforce-lockfile
   flutter gen-l10n

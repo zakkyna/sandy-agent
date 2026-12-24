@@ -26,12 +26,26 @@ impl Drop for Host {
         let _ = self.0.wait();
     }
 }
-fn start(workspace: &std::path::Path, runtime: &std::path::Path) -> (Host, String) {
-    let mut child = Command::new(env!("CARGO_BIN_EXE_sandy-host"))
+const PROGRAM: &str = env!("CARGO_BIN_EXE_sandy-host");
+
+fn serve(program: &str, workspace: &std::path::Path, runtime: &std::path::Path) -> Command {
+    let mut command = Command::new(program);
+    command
         .args(["serve", "--workspace"])
         .arg(workspace)
         .arg("--runtime-dir")
-        .arg(runtime)
+        .arg(runtime);
+    command
+}
+fn start(workspace: &std::path::Path, runtime: &std::path::Path) -> (Host, String) {
+    start_program(PROGRAM, workspace, runtime)
+}
+fn start_program(
+    program: &str,
+    workspace: &std::path::Path,
+    runtime: &std::path::Path,
+) -> (Host, String) {
+    let mut child = serve(program, workspace, runtime)
         .stdout(Stdio::piped())
         .spawn()
         .unwrap();
@@ -158,10 +172,6 @@ fn a_second_host_cannot_take_the_workspace() {
         .output()
         .unwrap();
     assert_eq!(output.status.code(), Some(3));
-    assert_eq!(
-        String::from_utf8(output.stdout).unwrap().trim(),
-        r#"{"status":"already_running"}"#
-    );
     assert_eq!(query(&path)["view"]["viewRef"], "general");
     terminate(&mut host, "-KILL");
     assert!(std::path::Path::new(&path).exists());
@@ -387,4 +397,109 @@ fn stops_in_time_while_work_is_waiting_or_running() {
     std::thread::sleep(std::time::Duration::from_millis(500));
     terminate(&mut host, "-TERM");
     assert!(!std::path::Path::new(&path).exists());
+}
+
+#[test]
+fn already_running_names_the_endpoint() {
+    let workspace = tempfile::tempdir().unwrap();
+    let runtime = private_runtime();
+    let (_host, path) = start(workspace.path(), runtime.path());
+    let output = serve(PROGRAM, workspace.path(), runtime.path())
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(3));
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap().trim(),
+        format!(r#"{{"status":"already_running","endpoint":"{path}"}}"#)
+    );
+    assert_eq!(query(&path)["view"]["viewRef"], "general");
+}
+
+/// A copy that differs from the built program, as a newer version would. It is
+/// written by another process, so Linux does not find it still open when run.
+fn another_build(directory: &std::path::Path, mark: &str) -> String {
+    let path = directory.join(mark);
+    let script = r#"cp "$1" "$2" && printf %s "$3" >> "$2""#;
+    let status = Command::new("sh")
+        .args(["-c", script, "sh", PROGRAM])
+        .arg(&path)
+        .arg(mark)
+        .status()
+        .unwrap();
+    assert!(status.success());
+    path.into_os_string().into_string().unwrap()
+}
+
+#[test]
+fn a_newer_program_takes_over_the_workspace() {
+    let programs = tempfile::tempdir().unwrap();
+    let old = another_build(programs.path(), "old");
+    let new = another_build(programs.path(), "new");
+    let workspace = tempfile::tempdir().unwrap();
+    let runtime = private_runtime();
+    let (mut host, path) = start_program(&old, workspace.path(), runtime.path());
+    put(&path, "bakery", BAKERY, 0, BAKERY.len());
+    let sent = exchange(
+        &path,
+        &upload::message(
+            "change",
+            "Change banana bread to 48,000",
+            Some(("bakery", BAKERY)),
+        ),
+    );
+    assert_eq!(sent["status"], "ok", "{sent}");
+    let (_next, path) = start_program(&new, workspace.path(), runtime.path());
+    assert!(host.0.wait().unwrap().success(), "the older host stops");
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    loop {
+        let view = overview(&path);
+        let results = view["results"].as_array().unwrap();
+        if results.len() == 1 && results[0]["status"] == "checked" {
+            break;
+        }
+        assert!(std::time::Instant::now() < until, "no checked file: {view}");
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    let same = serve(&new, workspace.path(), runtime.path())
+        .output()
+        .unwrap();
+    assert_eq!(
+        same.status.code(),
+        Some(3),
+        "the same build is not replaced"
+    );
+}
+
+#[test]
+fn the_host_survives_a_closed_reader() {
+    let workspace = tempfile::tempdir().unwrap();
+    let runtime = private_runtime();
+    let mut child = serve(PROGRAM, workspace.path(), runtime.path())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut reader = BufReader::new(child.stdout.take().unwrap());
+    drop(child.stderr.take());
+    let mut host = Host(child);
+    let mut line = String::new();
+    reader.read_line(&mut line).unwrap();
+    drop(reader);
+    let ready: Value = serde_json::from_str(&line).unwrap();
+    let path = ready["endpoint"].as_str().unwrap().to_owned();
+    put(&path, "bakery", BAKERY, 0, BAKERY.len());
+    exchange(
+        &path,
+        &upload::message(
+            "change",
+            "Change banana bread to 48,000",
+            Some(("bakery", BAKERY)),
+        ),
+    );
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while overview(&path)["results"][0]["status"] != "checked" {
+        assert!(std::time::Instant::now() < until, "{}", overview(&path));
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    assert!(host.0.try_wait().unwrap().is_none());
 }

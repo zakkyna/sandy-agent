@@ -74,8 +74,11 @@ fn main() {
         std::time::Duration::from_secs(5),
     ) {
         Ok(sandy_host::server::Outcome::Stopped) => {}
-        Ok(sandy_host::server::Outcome::AlreadyRunning) => {
-            println!("{{\"status\":\"already_running\"}}");
+        Ok(sandy_host::server::Outcome::AlreadyRunning(endpoint)) => {
+            println!(
+                "{{\"status\":\"already_running\",\"endpoint\":{}}}",
+                serde_json::Value::from(endpoint.to_string_lossy())
+            );
             std::process::exit(3);
         }
         Err(error) => {

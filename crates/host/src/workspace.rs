@@ -98,7 +98,8 @@ pub fn open_workspace_with_hook(
         .custom_flags(nix::libc::O_NOFOLLOW)
         .open(directory.join("host.lock"))?;
     match lock.try_lock() {
-        Ok(()) => {}
+        // What an earlier holder wrote about itself is not true of this one.
+        Ok(()) => lock.set_len(0)?,
         Err(std::fs::TryLockError::WouldBlock) => {
             return Err(io::Error::new(
                 io::ErrorKind::WouldBlock,
