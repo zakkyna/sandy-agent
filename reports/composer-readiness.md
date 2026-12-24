@@ -120,6 +120,8 @@ No character was lost, the caret stayed where expected and focus stayed in the e
 
 25 December 2026, on the same Mac. A temporary widget test with the app's fonts rendered the empty screen, a written sentence, a waiting request, the same request with two words selected, a stopped file and an open change in Indonesian at 390×844, and a saved request with a file in English at 1280×800. Extra renders showed a sent and a waiting request with a computer connected, and 360 points wide with 200% text. The pictures were inspected and are not kept in the repository. Nothing was run on a phone, and no person has tried these controls.
 
+`./scripts/check` exited 0 and ended with `All checks passed`. It ran 97 Rust tests and 240 Flutter tests with no failure. No package was added. The integration tests were not run again.
+
 ## Device gaps
 
 No Android device is attached. An iPhone and an iPad are known to this Mac over wireless and were not used. No VoiceOver, TalkBack or desktop screen reader run was made; screen reader text was checked only in widget tests. No real input method composition was tried.
