@@ -138,15 +138,29 @@ The integrator updates the **Current handoff** block in [CONTEXT.txt](CONTEXT.tx
 
 Keep the milestone file as the only checklist. Record new evidence once and link to it. Avoid personal paths, account details, raw logs and estimated quota reset dates. A checkpoint does not grant permission. If the writer vanished before saving one, inspect the files and any active operations first. Recover the last proven step before proceeding.
 
+### Run M1 through M5 with Claude Code
+
+From the repository root, start one interactive session. Use [auto mode](https://code.claude.com/docs/en/permission-modes) where available. It screens tool calls and may still ask for permission. Keep the session open.
+
+```sh
+claude --name sandy-m5 --permission-mode auto
+```
+
+The owner can paste this single line into Claude Code to start work immediately. It authorizes the scoped [PR lifecycle](#pull-request-lifecycle) for this run. Reading this file alone grants no authority.
+
+```text
+/goal Implement Sandy M1 through M5 per CLAUDE.md with parallel TDD. I authorize commits, task-branch pushes, PRs, GitHub Codex reviews, fixes and verified clean merges in zakkyna/sandy-agent. Continue past each PR and milestone. Finish only when fresh output shows every engineering unit through T21b merged on main, ./scripts/check and all required checks passing on that revision, zero pending task PRs and both dated readiness decisions on main. Mark missing field evidence unverified. No direct main pushes, new charges, releases, deployments or live delivery.
+```
+
+- **Check progress.** Run [`/goal`](https://code.claude.com/docs/en/goal) without arguments. A new condition replaces the active one. Keep [one goal through M5](CLAUDE.md#one-goal-through-m5) and let the integrator coordinate the workers.
+- **At a usage limit.** An eligible interactive subscription session can [continue after the reset](https://code.claude.com/docs/en/interactive-mode#wait-for-a-usage-limit-to-reset). Check the displayed wait. Repeated limits or long waits can require input. Do not switch to paid usage.
+- **After an interruption.** Run `claude --resume sandy-m5` and check `/goal`. If the goal is active but idle, ask Claude to resume the first unfinished step. If it cleared before completion, resolve the cause and paste the same line again. Reconcile the [checkpoint](#leave-a-short-checkpoint) and live work before retrying anything. Use `/goal clear` only to cancel the goal.
+
 ### Short prompts for a fresh session
 
 **Continue the current work**
 
 > Read AGENTS.md, CLAUDE.md and the current handoff in CONTEXT.txt. Reconcile active branches and reviews. I authorize the pull request lifecycle, including reviewed merges, for my scoped tasks in zakkyna/sandy-agent. Keep independent work moving.
-
-**Build through M5 from a new or interrupted workspace**
-
-> Execute the Sandy plan from the first unfinished unit through T21b. Use Rust for desktop and server execution and Flutter for the shared client. Run independent tasks in parallel with TDD. For every completed unit commit, push its task branch, open a PR, request GitHub Codex review, fix and recheck all issues and merge the reviewed revision when clean. I authorize that PR lifecycle for zakkyna/sandy-agent without further routine confirmation. Continue other work when a dependency is unavailable. No direct main pushes, deployment, release, charges or live delivery.
 
 **Take over an interrupted implementation**
 
