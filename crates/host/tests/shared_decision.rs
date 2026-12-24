@@ -578,3 +578,19 @@ fn restricted_viewers_see_only_their_settled_decisions() {
     assert_eq!(decisions[0]["members"], serde_json::json!(["store"]));
     assert!(decisions[0].get("scopeRef").is_none());
 }
+
+#[test]
+fn a_scope_that_outlives_any_read_is_refused() {
+    use std::sync::atomic::Ordering;
+    let fixture = Launch::new(true);
+    let owner = Session::owner();
+    fixture.clock.0.store(3_600_000, Ordering::SeqCst);
+    let read = fixture.overview(&owner);
+    let request = fixture.answer(&owner, scope(&read), "too-long");
+    // Seen from an hour earlier, the reference claims more time than a read gives.
+    fixture.clock.0.store(1_000, Ordering::SeqCst);
+    assert_eq!(fixture.send(&owner, &request)["code"], "conflict");
+    assert_eq!(fixture.count("decision_answers"), 0);
+    fixture.clock.0.store(3_600_000, Ordering::SeqCst);
+    assert!(fixture.send(&owner, &request)["receipt"].is_object());
+}

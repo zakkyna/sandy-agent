@@ -59,7 +59,7 @@ pub(super) fn questions(
             "decision",
             &decision,
             Some(&revision),
-            now.0.saturating_add(359_999) / 60_000 * 60_000,
+            scope_expiry(now),
         )?;
         let mut entry = json!({"decisionId":decision,"revision":revision,"question":question,"value":serde_json::from_str::<Value>(&value).map_err(|_|RefusalCode::StorageUnavailable)?,"members":membership,"scopeRef":scope});
         if state == "asked" {
@@ -68,6 +68,14 @@ pub(super) fn questions(
         result.push(entry);
     }
     Ok(result)
+}
+
+/// The longest time a person may act on what one read showed them.
+const SCOPE_LIFE: u64 = 360_000;
+
+/// Whole minutes, so reads close together return the same reference.
+fn scope_expiry(now: UnixMillis) -> u64 {
+    now.0.saturating_add(SCOPE_LIFE - 1) / 60_000 * 60_000
 }
 
 fn scope_ref(
@@ -112,7 +120,8 @@ fn matches_scope(
     let Ok(expires) = expires.parse::<u64>() else {
         return Ok(false);
     };
-    if now.0 >= expires {
+    // A read never offers a longer life than this, so a later one was made up.
+    if now.0 >= expires || expires > now.0.saturating_add(SCOPE_LIFE) {
         return Ok(false);
     }
     Ok(scope_ref(db, session, kind, id, revision, expires)? == scope)
@@ -575,14 +584,7 @@ pub(super) fn direction_scopes(
         let work_id = item["workId"]
             .as_str()
             .ok_or(RefusalCode::StorageUnavailable)?;
-        let id = scope_ref(
-            db,
-            session,
-            "direction",
-            work_id,
-            None,
-            now.0.saturating_add(359_999) / 60_000 * 60_000,
-        )?;
+        let id = scope_ref(db, session, "direction", work_id, None, scope_expiry(now))?;
         item["scopeRef"] = json!(id);
     }
     Ok(())
