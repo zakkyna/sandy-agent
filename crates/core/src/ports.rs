@@ -87,6 +87,9 @@ pub struct Assignment {
     pub instruction: String,
     pub operation: Operation,
     pub base: crate::work::menu::PriceList,
+    /// The amounts Sandy read from the instruction, relative to `base`. An
+    /// instruction may refer to the original file, which `base` does not show.
+    pub changes: Vec<crate::work::menu::ProposedChange>,
     pub title: String,
     pub language: String,
     pub deadline: UnixMillis,

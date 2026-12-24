@@ -527,7 +527,7 @@ impl Store {
         let change = change.map_err(|_| RefusalCode::StorageUnavailable)?;
         let current: Option<String> = db_error(
             tx.query_row(
-                "SELECT revision FROM work WHERE id=?1",
+                "SELECT token FROM work WHERE id=?1",
                 [&request.direction_ref],
                 |r| r.get(0),
             )
@@ -679,7 +679,7 @@ impl Store {
             return Some(json!({"revision":revision,"members":affected}));
         }
         let revision: String = db
-            .query_row("SELECT revision FROM work WHERE id=?1", [id], |r| r.get(0))
+            .query_row("SELECT token FROM work WHERE id=?1", [id], |r| r.get(0))
             .ok()?;
         Some(json!({"revision":revision,"members":affected}))
     }

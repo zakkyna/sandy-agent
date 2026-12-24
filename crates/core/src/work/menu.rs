@@ -134,18 +134,125 @@ pub fn ground_again(approved: &Approved, context: &MenuContext) -> Result<Direct
     Ok(direction)
 }
 
-pub fn context_after(original: PriceList, approved: &[Approved]) -> Result<MenuContext, Question> {
+/// An instruction given before the current one.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Earlier {
+    pub entry: Approved,
+    /// Whether it is part of a result Sandy published. One that never was is a
+    /// request still waiting, not something the owner has seen and accepted.
+    pub published: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Replay {
+    pub context: MenuContext,
+    /// Positions in `earlier` that are part of `context`.
+    pub applied: Vec<usize>,
+}
+
+const MAKE_MENU: [&str; 4] = [
+    "make the menu pdf",
+    "make the menu",
+    "buatkan pdf menu",
+    "buat pdf menu",
+];
+const KEEP_UNCHANGED: [&str; 4] = [
+    "keep the list unchanged",
+    "keep the menu unchanged",
+    "jangan ubah",
+    "don't change",
+];
+
+fn plain(instruction: &str) -> String {
+    folded(instruction)
+        .trim_end_matches(['.', '!', '?'])
+        .trim()
+        .to_string()
+}
+
+/// The products an instruction names a new amount for. "Only for" narrows an
+/// earlier change, so it does not count as naming a new one.
+fn targets(instruction: &str, context: &MenuContext) -> Vec<String> {
+    let s = plain(instruction);
+    if s.starts_with("only for ") || s.starts_with("hanya untuk ") {
+        return Vec::new();
+    }
+    let Ok(direction) = ground_instruction(instruction, context) else {
+        return Vec::new();
+    };
+    let list = context.approved.as_ref().unwrap_or(&context.original);
+    direction
+        .changes
+        .iter()
+        .filter_map(|change| list.rows.get(change.row.position as usize))
+        .map(|row| folded(&row.name))
+        .collect()
+}
+
+/// Rebuilds what stands before `current` on the file as it is now.
+///
+/// A later instruction about the same product replaces a change that was never
+/// published, and settles a published one that no longer fits the file. A
+/// removed product ends its change. A change that lost its base is asked. An
+/// unpublished one that cannot be read otherwise is left out.
+pub fn replay(original: PriceList, earlier: &[Earlier], current: &str) -> Result<Replay, Question> {
     let mut context = MenuContext {
         original,
         approved: None,
         confirmed: Vec::new(),
     };
-    for entry in approved {
-        let direction = ground_again(entry, &context)?;
-        context.approved = Some(apply_direction(&direction, &context)?);
-        context.confirmed.push(direction);
+    let fresh = context.clone();
+    let mut applied = Vec::new();
+    for (index, item) in earlier.iter().enumerate() {
+        let later: Vec<&str> = earlier[index + 1..]
+            .iter()
+            .map(|e| e.entry.instruction.as_str())
+            .chain([current])
+            .collect();
+        let cancelled = later
+            .iter()
+            .any(|text| KEEP_UNCHANGED.contains(&plain(text).as_str()));
+        let mine = targets(&item.entry.instruction, &context);
+        let replaced = later
+            .iter()
+            .any(|text| targets(text, &fresh).iter().any(|name| mine.contains(name)));
+        if !item.published && (cancelled || replaced) {
+            continue;
+        }
+        match ground_again(&item.entry, &context) {
+            Ok(direction) => {
+                context.approved = Some(apply_direction(&direction, &context)?);
+                context.confirmed.push(direction);
+                applied.push(index);
+            }
+            Err(_) if cancelled || replaced => {}
+            Err(Question::UnclearBase { named, text }) => {
+                return Err(Question::UnclearBase {
+                    named: if named.is_empty() {
+                        first_name(&item.entry.instruction, &context)
+                    } else {
+                        named
+                    },
+                    text,
+                });
+            }
+            Err(Question::MissingProduct { .. } | Question::UnclearOperation { .. }) => {}
+            Err(_) if !item.published => {}
+            Err(question) => return Err(question),
+        }
     }
-    Ok(context)
+    Ok(Replay { context, applied })
+}
+
+/// The first product the instruction names, spelled as in the file.
+fn first_name(instruction: &str, context: &MenuContext) -> String {
+    let list = context.approved.as_ref().unwrap_or(&context.original);
+    let names = targets(instruction, context);
+    list.rows
+        .iter()
+        .find(|row| names.first() == Some(&folded(&row.name)))
+        .map(|row| row.name.clone())
+        .unwrap_or_default()
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -322,18 +429,7 @@ pub fn ground_instruction(instruction: &str, context: &MenuContext) -> Result<Di
     }
     s = s.trim_end_matches(['.', '!', '?']).trim().to_string();
     let list = context.approved.as_ref().unwrap_or(&context.original);
-    if [
-        "make the menu pdf",
-        "make the menu",
-        "buatkan pdf menu",
-        "buat pdf menu",
-        "keep the list unchanged",
-        "keep the menu unchanged",
-        "jangan ubah",
-        "don't change",
-    ]
-    .contains(&s.as_str())
-    {
+    if MAKE_MENU.contains(&s.as_str()) || KEEP_UNCHANGED.contains(&s.as_str()) {
         return Ok(Direction {
             text,
             source: list.source.clone(),
@@ -812,20 +908,23 @@ mod tests {
             amount: Rupiah(amount),
         })
         .collect();
-        let context = context_after(
+        let published = |instruction: &str| Earlier {
+            entry: Approved {
+                instruction: instruction.into(),
+                same_source: true,
+            },
+            published: true,
+        };
+        let context = replay(
             PriceList { source, rows },
             &[
-                Approved {
-                    instruction: "Change banana bread to 48,000".into(),
-                    same_source: true,
-                },
-                Approved {
-                    instruction: "Raise brownies by 10%".into(),
-                    same_source: true,
-                },
+                published("Change banana bread to 48,000"),
+                published("Raise brownies by 10%"),
             ],
+            "Make the menu",
         )
-        .unwrap();
+        .unwrap()
+        .context;
         assert_eq!(
             context
                 .approved
@@ -963,6 +1062,62 @@ mod tests {
     }
 
     #[test]
+    fn no_other_rows_is_not_shown_as_a_price() {
+        let source = SourceVersion {
+            source_id: "menu".into(),
+            version: "1".into(),
+            digest: "digest".into(),
+        };
+        let list = PriceList {
+            source: source.clone(),
+            rows: vec![PriceRow {
+                row: RowRef {
+                    source: source.clone(),
+                    position: 0,
+                },
+                name: "banana bread".into(),
+                amount: Rupiah(45_000),
+            }],
+        };
+        let context = MenuContext {
+            original: list,
+            approved: None,
+            confirmed: Vec::new(),
+        };
+        let expected =
+            ExpectedMenu::from_instruction("Change banana bread to 48,000", &context).unwrap();
+        let observed = ObservedMenu {
+            source: source.clone(),
+            page_count: 1,
+            page_size: (595.0, 842.0),
+            title: None,
+            rows: vec![ObservedRow {
+                name: "banana bread".into(),
+                amount: format_rupiah(Rupiah(48_000)),
+                bounds: [0.0; 4],
+                visible: true,
+            }],
+            output_digest: "output".into(),
+        };
+        let proposal = Proposal {
+            source,
+            changes: Vec::new(),
+            operation: "Change banana bread to 48,000".into(),
+            output_digest: "output".into(),
+        };
+        let result = verify_result(&expected, &observed, &proposal);
+        let check = result
+            .checks
+            .iter()
+            .find(|check| check.name == "unchanged_rows")
+            .unwrap();
+        assert_eq!(
+            serde_json::to_value(&check.evidence).unwrap(),
+            serde_json::json!({"found":"0"})
+        );
+    }
+
+    #[test]
     fn a_question_names_its_kind_without_prose() {
         let questions = [
             Question::MissingProduct {
@@ -1057,6 +1212,11 @@ pub struct ExpectedMenu {
 }
 
 impl ExpectedMenu {
+    /// The new amounts, relative to the list the instruction starts from.
+    pub fn changes(&self) -> &[ProposedChange] {
+        &self.changes
+    }
+
     pub fn from_instruction(instruction: &str, context: &MenuContext) -> Result<Self, Question> {
         let direction = ground_instruction(instruction, context)?;
         let result = apply_direction(&direction, context)?;
@@ -1456,20 +1616,26 @@ pub fn verify_result(
                 )
             })
         })
-        .unwrap_or_else(|| (String::new(), "0".into(), "0".into()));
+        .unwrap_or_else(|| (String::new(), String::new(), "0".into()));
+    let mut unchanged_evidence = evidence(
+        Some(item),
+        &unchanged_expected,
+        if observed.page_count == 0 {
+            ""
+        } else {
+            &unchanged_found
+        },
+    );
+    // With no other row there is nothing to expect, only a count of none.
+    if unchanged.is_empty() {
+        unchanged_evidence.item = None;
+        unchanged_evidence.expected = None;
+    }
     add(
         "unchanged_rows",
         unchanged_pass,
         observed.page_count == 0,
-        evidence(
-            if item.is_empty() { None } else { Some(item) },
-            &unchanged_expected,
-            if observed.page_count == 0 {
-                ""
-            } else {
-                &unchanged_found
-            },
-        ),
+        unchanged_evidence,
     );
     let visible_count = observed.rows.iter().filter(|r| r.visible).count();
     let visible_expected = if observed.rows.is_empty() {

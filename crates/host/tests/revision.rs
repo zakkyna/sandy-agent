@@ -1120,12 +1120,14 @@ fn a_stop_before_the_end_keeps_the_result_out() {
 #[test]
 fn a_repeated_control_returns_the_first_receipt() {
     let d = Desk::new("Change banana bread to 48,000");
-    let first = d.control("first", "pause");
+    let pause = serde_json::to_vec(&json!({"protocol":{"major":1,"minor":0},"operation":"ControlWork","commandId":"first","authorityGeneration":"1","workId":d.work,"expectedRevision":d.item()["revision"],"control":"pause"})).unwrap();
+    let send = || serde_json::to_value(d.workspace.submit(&Session::owner(), &pause)).unwrap();
+    let first = send();
     assert_eq!(
         d.control("second", "resume")["receipt"]["work"][0]["state"],
         "pending"
     );
-    assert_eq!(d.control("first", "pause"), first);
+    assert_eq!(send(), first);
     assert_eq!(d.item()["state"], "pending");
     assert_eq!(d.control("first", "stop")["code"], "conflict");
     let reply = d.workspace.query(
@@ -1185,7 +1187,6 @@ fn control_exchange_fixtures_match() {
         "../../../protocol/fixtures/control-exchanges.json"
     ))
     .unwrap();
-    let revision = d.item()["revision"].as_str().unwrap().to_owned();
     for (index, case) in cases.into_iter().enumerate() {
         if index == 0 {
             d.db()
@@ -1195,6 +1196,7 @@ fn control_exchange_fixtures_match() {
         if index == 3 {
             assert!(matches!(d.run(&FakeWorker::new()), Ok(Step::Finished(_))));
         }
+        let revision = d.item()["revision"].as_str().unwrap().to_owned();
         let mut request = case["request"].clone();
         request["workId"] = json!(d.work);
         if request["expectedRevision"] == "revision" {
@@ -1244,7 +1246,7 @@ fn a_new_direction_does_not_wake_paused_or_stopped_work() {
     );
     for (work, state, queued) in [("store", "paused", "queued"), ("app", "stopped", "held")] {
         assert_eq!(f.value(work), launch::date(26));
-        let row: (String,String,String) = f.db().query_row("SELECT w.state,w.revision,p.state FROM work w JOIN pending_work p ON p.work_id=w.id AND p.revision=w.revision WHERE w.id=?1", [work], |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?))).unwrap();
+        let row: (String,String,String) = f.db().query_row("SELECT w.state,w.token,p.state FROM work w JOIN pending_work p ON p.work_id=w.id AND p.revision=w.revision WHERE w.id=?1", [work], |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?))).unwrap();
         assert_eq!((row.0.as_str(), row.2.as_str()), (state, queued));
         if work == "store" {
             let cmd = json!({"protocol":{"major":1,"minor":0},"operation":"ControlWork","commandId":"resume","authorityGeneration":"1","workId":work,"expectedRevision":row.1,"control":"resume"});
@@ -1386,4 +1388,553 @@ fn resume_returns_to_what_was_missing() {
         plain.control("resume", "resume")["receipt"]["work"][0]["state"],
         "pending"
     );
+}
+
+impl Desk {
+    fn edit_source(&self, from: &str, to: &str) {
+        let path = self.docs.0.join("bakery");
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.contains(from), "{from}");
+        std::fs::write(path, text.replace(from, to)).unwrap();
+    }
+    fn questions(&self) -> Vec<Value> {
+        let v = serde_json::to_value(self.workspace.query(
+            &Session::owner(),
+            Query::GetOverview {
+                view_ref: "general".into(),
+            },
+        ))
+        .unwrap();
+        v["view"]["questions"].as_array().unwrap().clone()
+    }
+    fn finishes(&self, version: &str, amounts: [&str; 3]) {
+        assert_eq!(
+            self.run(&FakeWorker::new()),
+            Ok(Step::Finished(self.work.clone())),
+            "{:?}",
+            self.questions()
+        );
+        assert_eq!(self.amounts(version), amounts);
+        assert!(self.questions().is_empty());
+    }
+    fn number(&self, sql: &str) -> i64 {
+        self.db().query_row(sql, [], |r| r.get(0)).unwrap()
+    }
+    fn private(&self, work: &str) {
+        let db = self.db();
+        db.execute(
+            "INSERT OR IGNORE INTO channels SELECT 'private',id,'private' FROM workspace",
+            [],
+        )
+        .unwrap();
+        db.execute("UPDATE work SET channel_id='private' WHERE id=?1", [work])
+            .unwrap();
+    }
+}
+
+#[test]
+fn a_replaced_instruction_that_never_ran_is_not_applied() {
+    let d = Desk::new("Raise brownies by 10%");
+    d.revise("Raise brownies by 20%");
+    d.finishes("1", ["Rp45.000", "Rp36.000", "Rp18.000"]);
+}
+
+#[test]
+fn a_fixed_typo_does_not_block_the_work() {
+    let d = Desk::new("Change banana bred to 48,000");
+    d.revise("Change banana bread to 48,000");
+    d.finishes("1", ["Rp48.000", "Rp30.000", "Rp18.000"]);
+}
+
+#[test]
+fn a_keep_unchanged_reply_drops_what_never_ran() {
+    let d = Desk::new("Change banana bread to 48,000");
+    d.revise("Keep the list unchanged");
+    d.finishes("1", ["Rp45.000", "Rp30.000", "Rp18.000"]);
+}
+
+#[test]
+fn a_request_survives_a_broken_file() {
+    for message in [
+        None,
+        Some("Make the menu"),
+        Some("Change brownies to 31,000"),
+    ] {
+        let d = Desk::new("Change banana bread to 48,000");
+        let path = d.docs.0.join("bakery");
+        let good = std::fs::read(&path).unwrap();
+        std::fs::write(&path, [0xff_u8, 0xfe, 0x00]).unwrap();
+        assert_eq!(d.run(&FakeWorker::new()), Ok(Step::Asked(d.work.clone())));
+        assert_eq!(d.run(&FakeWorker::new()), Ok(Step::Idle));
+        std::fs::write(&path, good).unwrap();
+        let brownies = if let Some(text) = message {
+            d.revise(text);
+            if text.starts_with("Change") {
+                "Rp31.000"
+            } else {
+                "Rp30.000"
+            }
+        } else {
+            "Rp30.000"
+        };
+        d.finishes("1", ["Rp48.000", brownies, "Rp18.000"]);
+    }
+}
+
+#[test]
+fn a_request_that_lost_its_base_is_asked_not_dropped() {
+    let d = Desk::new("Change banana bread to 33,000");
+    d.finishes("1", ["Rp33.000", "Rp30.000", "Rp18.000"]);
+    let path = d.docs.0.join("bakery");
+    let good = std::fs::read(&path).unwrap();
+    std::fs::write(&path, [0xff_u8, 0xfe, 0x00]).unwrap();
+    d.revise("Raise banana bread by 10%");
+    assert_eq!(d.run(&FakeWorker::new()), Ok(Step::Asked(d.work.clone())));
+    std::fs::write(&path, good).unwrap();
+    d.revise("Make the menu");
+    assert_eq!(d.run(&FakeWorker::new()), Ok(Step::Asked(d.work.clone())));
+    assert_eq!(
+        d.questions()[0]["detail"],
+        json!({"code":"unclear_base","named":"banana bread"})
+    );
+}
+
+#[test]
+fn one_answer_settles_the_base_after_an_edit() {
+    for answer in [
+        "Change brownies to 33,000",
+        "Raise brownies by 10% original",
+    ] {
+        let d = Desk::new("Raise brownies by 10%");
+        d.finishes("1", ["Rp45.000", "Rp33.000", "Rp18.000"]);
+        d.edit_source("18000", "19000");
+        d.revise("Change banana bread to 48,000");
+        assert_eq!(d.run(&FakeWorker::new()), Ok(Step::Asked(d.work.clone())));
+        let questions = d.questions();
+        assert_eq!(
+            questions[0]["detail"],
+            json!({"code":"unclear_base","named":"brownies"})
+        );
+        d.revise(answer);
+        d.finishes("2", ["Rp48.000", "Rp33.000", "Rp19.000"]);
+        d.revise("Change cinnamon roll to 20,000");
+        d.finishes("3", ["Rp48.000", "Rp33.000", "Rp20.000"]);
+    }
+}
+
+#[test]
+fn a_removed_product_does_not_block_later_corrections() {
+    let d = Desk::new("Change cinnamon roll to 20,000");
+    d.finishes("1", ["Rp45.000", "Rp30.000", "Rp20.000"]);
+    let path = d.docs.0.join("bakery");
+    let text: String = std::fs::read_to_string(&path)
+        .unwrap()
+        .lines()
+        .filter(|line| !line.starts_with("cinnamon"))
+        .map(|line| format!("{line}\n"))
+        .collect();
+    std::fs::write(&path, text).unwrap();
+    d.revise("Change brownies to 31,000");
+    assert_eq!(
+        d.run(&FakeWorker::new()),
+        Ok(Step::Finished(d.work.clone()))
+    );
+    assert_eq!(d.amounts("2"), ["Rp45.000", "Rp31.000"]);
+}
+
+#[test]
+fn an_answer_of_original_can_be_done() {
+    let d = Desk::new("Change banana bread to 48,000");
+    d.finishes("1", ["Rp48.000", "Rp30.000", "Rp18.000"]);
+    d.revise("Raise banana bread by 10% original");
+    d.finishes("2", ["Rp49.500", "Rp30.000", "Rp18.000"]);
+}
+
+#[test]
+fn a_date_direction_is_not_reported_as_checked() {
+    let d = Desk::new("Change banana bread to 48,000");
+    d.finishes("1", ["Rp48.000", "Rp30.000", "Rp18.000"]);
+    let item = d.item();
+    let req = json!({"protocol":{"major":1,"minor":0},"operation":"ReviseDirection","commandId":"date","authorityGeneration":"1","directionRef":d.work,"expectedRevision":item["revision"],"scopeRef":item["scopeRef"],"change":{"kind":"date","year":2027,"month":3,"day":5}});
+    let reply = serde_json::to_value(
+        d.workspace
+            .submit(&Session::owner(), &serde_json::to_vec(&req).unwrap()),
+    )
+    .unwrap();
+    assert_eq!(reply["status"], "ok", "{reply}");
+    let worker = FakeWorker::new();
+    assert_eq!(d.run(&worker), Ok(Step::Asked(d.work.clone())));
+    assert_eq!(worker.runs.get(), 0);
+    assert_eq!(d.number("SELECT count(*) FROM results"), 1);
+    assert_eq!(d.questions()[0]["detail"]["code"], "unclear_operation");
+    d.revise("Make the menu");
+    d.finishes("2", ["Rp48.000", "Rp30.000", "Rp18.000"]);
+}
+
+#[test]
+fn a_storage_error_frees_the_slot_and_keeps_the_candidate() {
+    let d = Desk::new("Change banana bread to 48,000");
+    d.add_job("second", "interactive");
+    d.add_job("third", "interactive");
+    d.workspace.set_test_flush_failure(true);
+    for _ in 0..3 {
+        assert_eq!(
+            d.run(&FakeWorker::new()),
+            Err(RefusalCode::StorageUnavailable)
+        );
+    }
+    d.workspace.set_test_flush_failure(false);
+    assert!(matches!(d.run(&FakeWorker::new()), Ok(Step::Finished(_))));
+    assert_eq!(d.number("SELECT sum(failures) FROM work_jobs"), 0);
+
+    let d = Desk::new("Change banana bread to 48,000");
+    let path = d.temp.path().join("workspace");
+    drop(d.workspace);
+    let database = path.join("state/workspace.db");
+    let blocker = Arc::new(std::sync::Mutex::new(None::<rusqlite::Connection>));
+    let held = blocker.clone();
+    let once = std::sync::atomic::AtomicBool::new(true);
+    let workspace = sandy_host::workspace::open_workspace_with_hook(
+        &path,
+        d.clock.clone(),
+        Ids(AtomicU64::new(1), "hook_"),
+        move |point| {
+            if point == "after_candidate" && once.swap(false, Ordering::SeqCst) {
+                let other = rusqlite::Connection::open(&database).unwrap();
+                other.execute_batch("BEGIN IMMEDIATE").unwrap();
+                *held.lock().unwrap() = Some(other);
+            }
+        },
+    )
+    .unwrap();
+    let worker = FakeWorker::new();
+    assert_eq!(
+        run_next(&workspace, &Session::owner, &worker, &d.docs),
+        Err(RefusalCode::StorageUnavailable)
+    );
+    blocker.lock().unwrap().take();
+    assert_eq!(
+        run_next(&workspace, &Session::owner, &worker, &d.docs),
+        Ok(Step::Finished(d.work.clone()))
+    );
+    assert_eq!(worker.runs.get(), 1);
+}
+
+#[test]
+fn hidden_work_does_not_count_itself_in_the_revision() {
+    let revision = |hidden: usize| {
+        let d = Desk::new("Change banana bread to 48,000");
+        d.private(&d.work);
+        for n in 1..hidden {
+            d.add_job(&format!("extra{n}"), "interactive");
+        }
+        std::fs::remove_file(d.docs.0.join("bakery")).unwrap();
+        let both = || Session {
+            grants: vec!["general".into(), "private".into()],
+            ..Session::owner()
+        };
+        assert_eq!(
+            run_next(&d.workspace, &both, &FakeWorker::new(), &d.docs),
+            Ok(Step::Idle)
+        );
+        serde_json::to_value(d.workspace.query(
+            &Session::owner(),
+            Query::GetOverview {
+                view_ref: "general".into(),
+            },
+        ))
+        .unwrap()["view"]["revision"]
+            .clone()
+    };
+    assert_eq!(revision(1), revision(4));
+}
+
+#[test]
+fn a_late_resume_does_not_undo_a_later_pause() {
+    let d = Desk::new("Change banana bread to 48,000");
+    d.control("phone-pause", "pause");
+    let late = json!({"protocol":{"major":1,"minor":0},"operation":"ControlWork","commandId":"phone-resume","authorityGeneration":"1","workId":d.work,"expectedRevision":d.item()["revision"],"control":"resume"});
+    d.control("desk-resume", "resume");
+    d.control("desk-pause", "pause");
+    let reply = serde_json::to_value(
+        d.workspace
+            .submit(&Session::owner(), &serde_json::to_vec(&late).unwrap()),
+    )
+    .unwrap();
+    assert_eq!(reply["code"], "conflict");
+    assert_eq!(d.item()["state"], "paused");
+}
+
+#[test]
+fn a_worker_is_told_to_stop_when_access_is_withdrawn() {
+    for authority in [false, true] {
+        let d = Desk::new("Change banana bread to 48,000");
+        let granted = std::cell::Cell::new(true);
+        let worker = FakeWorker::new();
+        worker.push_cancellable(|_, cancel| {
+            assert!(!cancel.cancelled());
+            if authority {
+                d.db()
+                    .execute("UPDATE workspace SET authority_generation='2'", [])
+                    .unwrap();
+            } else {
+                granted.set(false);
+            }
+            assert!(cancel.cancelled());
+            None
+        });
+        let session = || {
+            if granted.get() {
+                Session::owner()
+            } else {
+                Session {
+                    grants: vec![],
+                    ..Session::owner()
+                }
+            }
+        };
+        assert!(run_next(&d.workspace, &session, &worker, &d.docs).is_err());
+        assert_eq!(d.number("SELECT count(*) FROM results"), 0);
+    }
+}
+
+#[test]
+fn an_edit_during_the_check_keeps_the_result_out() {
+    struct LateEdit<'a>(&'a Folder, std::cell::Cell<u32>);
+    impl sandy_core::ports::Documents for LateEdit<'_> {
+        fn read(&self, id: &str) -> Option<Vec<u8>> {
+            let bytes = self.0.read(id);
+            self.1.set(self.1.get() + 1);
+            if self.1.get() == 2 {
+                let mut changed = bytes.clone()?;
+                changed.push(b'\n');
+                std::fs::write(self.0.0.join(id), changed).unwrap();
+            }
+            bytes
+        }
+    }
+    let d = Desk::new("Change banana bread to 48,000");
+    let docs = LateEdit(&d.docs, std::cell::Cell::new(0));
+    assert_eq!(
+        run_next(&d.workspace, &Session::owner, &FakeWorker::new(), &docs),
+        Ok(Step::Unfinished(d.work.clone()))
+    );
+    assert_eq!(d.number("SELECT count(*) FROM current_results"), 0);
+    assert_eq!(d.item()["reason"], "input_changed");
+    let checks = d.result("1").0["checks"].clone();
+    assert_eq!(checks[0]["name"], "source_unchanged");
+    assert_eq!(checks[0]["outcome"], "fail");
+}
+
+#[test]
+fn resume_keeps_waiting_for_a_shared_decision() {
+    let f = launch::Launch::new(true);
+    let owner = launch::owner();
+    let revision = || {
+        f.db()
+            .query_row("SELECT token FROM work WHERE id='store'", [], |r| {
+                r.get::<_, String>(0)
+            })
+            .unwrap()
+    };
+    let mut states = Vec::new();
+    for control in ["pause", "resume"] {
+        let cmd = json!({"protocol":{"major":1,"minor":0},"operation":"ControlWork","commandId":control,"authorityGeneration":"1","workId":"store","expectedRevision":revision(),"control":control});
+        states.push(f.send(&owner, &cmd)["receipt"]["work"][0]["state"].clone());
+    }
+    assert_eq!(states, ["paused", "waiting"]);
+}
+
+#[test]
+fn stopped_work_asks_nothing() {
+    let d = Desk::new("Change croissant to 20,000");
+    assert_eq!(d.run(&FakeWorker::new()), Ok(Step::Asked(d.work.clone())));
+    assert_eq!(d.questions().len(), 1);
+    d.control("stop", "stop");
+    assert!(d.questions().is_empty());
+}
+
+#[test]
+fn hidden_work_is_not_leased() {
+    struct Counting<'a>(&'a Folder, std::cell::Cell<u32>);
+    impl sandy_core::ports::Documents for Counting<'_> {
+        fn read(&self, id: &str) -> Option<Vec<u8>> {
+            self.1.set(self.1.get() + 1);
+            self.0.read(id)
+        }
+    }
+    let d = Desk::new("Change banana bread to 48,000");
+    d.private(&d.work);
+    let docs = Counting(&d.docs, std::cell::Cell::new(0));
+    let worker = FakeWorker::new();
+    assert_eq!(
+        run_next(&d.workspace, &Session::owner, &worker, &docs),
+        Ok(Step::Idle)
+    );
+    assert_eq!(docs.1.get(), 0, "a hidden source was read");
+
+    d.add_job("visible", "interactive");
+    d.db()
+        .execute(
+            "UPDATE work SET channel_id='general' WHERE id='visible'",
+            [],
+        )
+        .unwrap();
+    assert_eq!(d.run(&worker), Ok(Step::Finished("visible".into())));
+    assert_eq!(d.run(&worker), Ok(Step::Idle));
+    assert_eq!(worker.runs.get(), 1);
+}
+
+#[test]
+fn an_old_generation_cannot_report_while_a_new_one_runs() {
+    use std::sync::mpsc;
+    let d = Desk::new("Change banana bread to 48,000");
+    let (first_running, first_is_running) = mpsc::channel();
+    let (let_first_end, first_may_end) = mpsc::channel::<()>();
+    let (second_running, second_is_running) = mpsc::channel();
+    let (let_second_end, second_may_end) = mpsc::channel::<()>();
+    std::thread::scope(|scope| {
+        let desk = &d;
+        let first = scope.spawn(move || {
+            let worker = FakeWorker::new();
+            worker.push(move |_| {
+                first_running.send(()).unwrap();
+                first_may_end.recv().unwrap();
+                None
+            });
+            desk.run(&worker)
+        });
+        first_is_running.recv().unwrap();
+        d.control("pause", "pause");
+        d.control("resume", "resume");
+        let second = scope.spawn(move || {
+            let worker = FakeWorker::new();
+            worker.push(move |a| {
+                second_running.send(a.generation).unwrap();
+                second_may_end.recv().unwrap();
+                None
+            });
+            desk.run(&worker)
+        });
+        assert_eq!(second_is_running.recv().unwrap(), 2);
+        let_first_end.send(()).unwrap();
+        let first = first.join().unwrap();
+        let_second_end.send(()).unwrap();
+        assert_eq!(first, Ok(Step::Late(d.work.clone())));
+        assert_eq!(second.join().unwrap(), Ok(Step::Finished(d.work.clone())));
+    });
+}
+
+fn a_question() -> WorkerReply {
+    WorkerReply::Question(sandy_core::work::menu::Question::UnclearOperation {
+        text: "test".into(),
+    })
+}
+
+#[test]
+fn a_late_question_or_failure_after_stop_changes_nothing() {
+    for reply in [a_question(), WorkerReply::Failed] {
+        let d = Desk::new("Change banana bread to 48,000");
+        let worker = FakeWorker::new();
+        worker.push(|_| {
+            d.control("stop", "stop");
+            Some(reply)
+        });
+        assert_eq!(d.run(&worker), Ok(Step::Late(d.work.clone())));
+        assert_eq!(d.item()["state"], "stopped");
+        assert_eq!(d.number("SELECT count(*) FROM clarifications"), 0);
+        assert_eq!(d.number("SELECT failures FROM work_jobs"), 0);
+    }
+}
+
+#[test]
+fn a_withdrawn_session_cannot_record_anything() {
+    let withdraw = |d: &Desk| {
+        d.db()
+            .execute("UPDATE workspace SET authority_generation='2'", [])
+            .unwrap();
+    };
+    for reply in [Some(a_question()), Some(WorkerReply::Failed), None] {
+        let d = Desk::new("Change banana bread to 48,000");
+        let worker = FakeWorker::new();
+        worker.push(|_| {
+            withdraw(&d);
+            reply
+        });
+        assert_eq!(d.run(&worker), Err(RefusalCode::Expired));
+        assert_eq!(d.number("SELECT count(*) FROM clarifications"), 0);
+        assert_eq!(d.number("SELECT failures FROM work_jobs"), 0);
+        assert_eq!(
+            d.number("SELECT count(*) FROM attempts WHERE proposal IS NOT NULL"),
+            0
+        );
+    }
+    struct Withdrawing<'a>(&'a Desk);
+    impl sandy_core::ports::Documents for Withdrawing<'_> {
+        fn read(&self, id: &str) -> Option<Vec<u8>> {
+            self.0
+                .db()
+                .execute("UPDATE workspace SET authority_generation='2'", [])
+                .unwrap();
+            self.0.docs.read(id)
+        }
+    }
+    let d = Desk::new("Change banana bread to 48,000");
+    assert_eq!(
+        run_next(
+            &d.workspace,
+            &Session::owner,
+            &FakeWorker::new(),
+            &Withdrawing(&d)
+        ),
+        Err(RefusalCode::Expired)
+    );
+    assert_eq!(d.number("SELECT count(*) FROM attempts"), 0);
+}
+
+#[test]
+fn a_job_needs_the_work_channel() {
+    let d = Desk::new("Change banana bread to 48,000");
+    d.db().execute("INSERT INTO work(id,message_id,channel_id,state,revision) SELECT 'other',message_id,channel_id,'pending',revision FROM work WHERE id=?1", [&d.work]).unwrap();
+    d.private("other");
+    assert_eq!(
+        d.workspace.add_menu_job(
+            &Session::owner(),
+            "other",
+            &MenuJob {
+                source_id: "bakery".into(),
+                title: "Menu".into(),
+                language: "en".into(),
+                lane: Lane::Interactive,
+            },
+        ),
+        Err(RefusalCode::Unavailable)
+    );
+}
+
+#[test]
+fn a_closed_or_replaced_workspace_does_no_work() {
+    let d = Desk::new("Change banana bread to 48,000");
+    d.db()
+        .execute(
+            "UPDATE workspace SET ownership_generation=ownership_generation+1",
+            [],
+        )
+        .unwrap();
+    assert_eq!(d.run(&FakeWorker::new()), Err(RefusalCode::Unavailable));
+    assert_eq!(d.number("SELECT count(*) FROM attempts"), 0);
+
+    let d = Desk::new("Change banana bread to 48,000");
+    d.workspace.close();
+    assert_eq!(d.run(&FakeWorker::new()), Err(RefusalCode::Unavailable));
+    assert_eq!(d.number("SELECT count(*) FROM attempts"), 0);
+
+    let d = Desk::new("Change banana bread to 48,000");
+    let worker = FakeWorker::new();
+    worker.push(|_| {
+        d.workspace.close();
+        None
+    });
+    assert_eq!(d.run(&worker), Err(RefusalCode::Unavailable));
+    assert_eq!(d.number("SELECT count(*) FROM results"), 0);
 }

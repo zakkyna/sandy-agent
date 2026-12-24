@@ -34,6 +34,8 @@ pub struct Workspace {
     pub(crate) store: Store,
     pub(crate) files: Files,
     pub(crate) artifact_lock: Mutex<()>,
+    /// Leases to give up, kept until storage accepts the write.
+    pub(crate) orphaned: Mutex<Vec<(String, u64)>>,
     _lock: WorkspaceLock,
 }
 
@@ -126,6 +128,7 @@ pub fn open_workspace_with_hook(
         store,
         files,
         artifact_lock: Mutex::new(()),
+        orphaned: Mutex::new(Vec::new()),
         _lock: WorkspaceLock(lock),
     })
 }

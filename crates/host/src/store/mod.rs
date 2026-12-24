@@ -165,7 +165,7 @@ impl Store {
                     .chain(std::iter::once("general".to_string()))
                     .collect::<std::collections::BTreeSet<_>>()
                 {
-                    tx.execute("INSERT INTO changes(change_id,channel_id) VALUES('restart_' || (SELECT COALESCE(MAX(sequence),0)+1 FROM changes),?1)", [&channel]).map_err(io::Error::other)?;
+                    tx.execute("INSERT INTO changes(change_id,channel_id) VALUES('restart_' || lower(hex(randomblob(16))),?1)", [&channel]).map_err(io::Error::other)?;
                 }
             }
             tx.commit().map_err(io::Error::other)?;
@@ -208,7 +208,7 @@ impl Store {
                 return Err(RefusalCode::Unavailable);
             }
             let mut statement = db
-                .prepare("SELECT id,message_id,state,revision,channel_id FROM work ORDER BY id")
+                .prepare("SELECT id,message_id,state,token,channel_id FROM work ORDER BY id")
                 .map_err(|_| RefusalCode::StorageUnavailable)?;
             let rows = statement
                 .query_map([], |r| {
@@ -249,9 +249,7 @@ impl Store {
             [&view_ref], |r| r.get(0),
         ).map_err(|_| RefusalCode::StorageUnavailable)?;
         let mut work_stmt = db
-            .prepare(
-                "SELECT id,message_id,state,revision,channel_id,reason FROM work ORDER BY rowid",
-            )
+            .prepare("SELECT id,message_id,state,token,channel_id,reason FROM work ORDER BY rowid")
             .map_err(|_| RefusalCode::StorageUnavailable)?;
         // General brings together the work of every channel this device may use.
         let mut work: Vec<serde_json::Value> = work_stmt.query_map([], |r| { let state: String = r.get(2)?; let mut item=serde_json::json!({"workId":r.get::<_,String>(0)?,"messageId":r.get::<_,String>(1)?,"state":sandy_core::work::state::WorkState::parse(&state).unwrap_or(sandy_core::work::state::WorkState::NeedsReview).as_str(),"revision":r.get::<_,String>(3)?}); if let Some(reason)=r.get::<_,Option<String>>(5)? { item["reason"]=serde_json::json!(reason); } Ok((item,r.get::<_,String>(4)?)) }).map_err(|_| RefusalCode::StorageUnavailable)?.collect::<Result<Vec<_>,_>>().map_err(|_| RefusalCode::StorageUnavailable)?.into_iter().filter(|(_,channel)| session.grants.contains(channel)).map(|(item,_)| item).collect();
@@ -560,28 +558,28 @@ impl Store {
             target_revision,
         }) = &request.timing
         {
-            let target: Option<(String, String)> = tx
+            let target: Option<(String, String, String)> = tx
                 .query_row(
-                    "SELECT revision,state FROM work WHERE id=?1 AND channel_id=?2",
+                    "SELECT token,revision,state FROM work WHERE id=?1 AND channel_id=?2",
                     params![target_work_id, request.channel_id],
-                    |r| Ok((r.get(0)?, r.get(1)?)),
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
                 )
                 .optional()
                 .map_err(|_| RefusalCode::StorageUnavailable)?;
-            let state = match target {
+            let (direction, state) = match target {
                 None => return Err(RefusalCode::Unavailable),
-                Some((revision, _)) if revision != *target_revision => {
+                Some((token, _, _)) if token != *target_revision => {
                     return Err(RefusalCode::Conflict);
                 }
-                Some((_, state))
+                Some((_, direction, state))
                     if matches!(
                         state.as_str(),
                         "stopped" | "waiting" | "needs_permission" | "changed"
                     ) =>
                 {
-                    "held"
+                    (direction, "held")
                 }
-                _ => "waiting",
+                Some((_, direction, _)) => (direction, "waiting"),
             };
             let queue_id = format!("queue_{}", message.message_id);
             write(
@@ -591,7 +589,7 @@ impl Store {
                     queue_id,
                     message.message_id,
                     target_work_id,
-                    target_revision,
+                    direction,
                     change_id,
                     state
                 ],
@@ -892,11 +890,11 @@ impl Store {
         if attempt.is_some() {
             let channels: std::collections::BTreeSet<_> =
                 [channel.as_str(), "general"].into_iter().collect();
-            for (i, channel) in channels.iter().enumerate() {
+            for channel in channels {
                 write(
                     tx,
                     "INSERT INTO changes(change_id,channel_id) VALUES(?1,?2)",
-                    params![format!("{change}_c{i}"), channel],
+                    params![attempts::change_id(change, channel), channel],
                 )?;
             }
         } else {

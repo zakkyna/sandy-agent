@@ -29,12 +29,14 @@ fn hash(bytes: &[u8]) -> String {
 }
 struct Cancel<'a> {
     workspace: &'a Workspace,
+    session: &'a dyn Fn() -> Session,
     lease: &'a Leased,
 }
 impl Cancellation for Cancel<'_> {
     fn cancelled(&self) -> bool {
         self.workspace.closed.load(Ordering::SeqCst)
             || !self.workspace.store.lease_is_live(
+                &(self.session)(),
                 &self.lease.attempt_id,
                 self.lease.generation,
                 self.workspace.clock.now(),
@@ -54,11 +56,19 @@ fn id(workspace: &Workspace, prefix: &str) -> Result<String, RefusalCode> {
         .id(prefix)
         .map_err(|_| RefusalCode::StorageUnavailable)
 }
+/// What a question is about. Only one about the current request is answered by
+/// replacing that request.
+#[derive(PartialEq, Eq)]
+enum About {
+    Request,
+    Other,
+}
 fn ask(
     workspace: &Workspace,
     session: &dyn Fn() -> Session,
     lease: &Leased,
     question: menu::Question,
+    about: About,
 ) -> Result<Step, RefusalCode> {
     let work = &lease.work_id;
     result(
@@ -67,7 +77,7 @@ fn ask(
             &session(),
             lease,
             workspace.clock.now(),
-            &question.detail(),
+            (&question.detail(), about == About::Request),
             &id(workspace, "qst_")?,
             &id(workspace, "chg_")?,
         ),
@@ -91,6 +101,32 @@ fn fail(
         Step::Unfinished(work.clone()),
     )
 }
+pub(crate) fn source_changed(lease: &Leased, found: Option<&str>) -> Check {
+    let version = |digest: &str| format!("{}@{} {}", lease.source_id, &digest[..16], digest);
+    Check {
+        name: "source_unchanged".into(),
+        outcome: if found.is_some() {
+            CheckOutcome::Fail
+        } else {
+            CheckOutcome::Missing
+        },
+        evidence: sandy_core::work::checks::evidence(
+            None,
+            &version(&lease.digest),
+            &found.map(version).unwrap_or_default(),
+        ),
+    }
+}
+fn release_orphans(workspace: &Workspace) {
+    let Ok(mut orphaned) = workspace.orphaned.lock() else {
+        return;
+    };
+    orphaned.retain(|(attempt, generation)| {
+        id(workspace, "chg_")
+            .and_then(|change| workspace.store.release(attempt, *generation, &change))
+            .is_err()
+    });
+}
 pub fn run_next(
     workspace: &Workspace,
     session: &dyn Fn() -> Session,
@@ -100,6 +136,7 @@ pub fn run_next(
     if workspace.closed.load(Ordering::SeqCst) {
         return Err(RefusalCode::Unavailable);
     }
+    release_orphans(workspace);
     let sources = workspace.store.watched_sources(&session())?;
     let bytes: BTreeMap<_, _> = sources
         .into_iter()
@@ -123,6 +160,24 @@ pub fn run_next(
         return Ok(Step::Idle);
     };
     workspace.store.hook("after_lease");
+    let attempt = (lease.attempt_id.clone(), lease.generation);
+    let step = run_leased(workspace, session, worker, documents, &bytes, lease);
+    if step == Err(RefusalCode::StorageUnavailable) {
+        if let Ok(mut orphaned) = workspace.orphaned.lock() {
+            orphaned.push(attempt);
+        }
+        release_orphans(workspace);
+    }
+    step
+}
+fn run_leased(
+    workspace: &Workspace,
+    session: &dyn Fn() -> Session,
+    worker: &dyn Worker,
+    documents: &dyn Documents,
+    bytes: &BTreeMap<String, Option<Vec<u8>>>,
+    lease: Leased,
+) -> Result<Step, RefusalCode> {
     let Some(Some(source_bytes)) = bytes.get(&lease.source_id) else {
         return Err(RefusalCode::StorageUnavailable);
     };
@@ -138,21 +193,32 @@ pub fn run_next(
         crate::files::price_list::DeclaredFormat::default(),
     ) {
         Ok(v) => v,
-        Err(q) => return ask(workspace, session, &lease, q),
+        Err(q) => return ask(workspace, session, &lease, q, About::Other),
     };
-    let Some((current, earlier)) = lease.instructions.split_last() else {
-        return Err(RefusalCode::StorageUnavailable);
-    };
-    let context = match menu::context_after(list, earlier) {
+    if lease.unfollowed {
+        let question = menu::Question::UnclearOperation {
+            text: String::new(),
+        };
+        return ask(workspace, session, &lease, question, About::Other);
+    }
+    let current = &lease.current;
+    let replay = match menu::replay(list, &lease.earlier, &current.instruction) {
         Ok(v) => v,
-        Err(q) => return ask(workspace, session, &lease, q),
+        Err(q) => return ask(workspace, session, &lease, q, About::Other),
     };
+    let context = replay.context;
+    let applied: Vec<String> = replay
+        .applied
+        .iter()
+        .chain([&lease.earlier.len()])
+        .filter_map(|index| lease.references.get(*index).cloned())
+        .collect();
     if let Err(q) = menu::ground_again(current, &context) {
-        return ask(workspace, session, &lease, q);
+        return ask(workspace, session, &lease, q, About::Request);
     }
     let expected = match ExpectedMenu::from_instruction(&current.instruction, &context) {
         Ok(v) => v.with_title(&lease.title),
-        Err(q) => return ask(workspace, session, &lease, q),
+        Err(q) => return ask(workspace, session, &lease, q, About::Request),
     };
     let (proposal, artifact) = if let Some(saved) = &lease.saved {
         saved.clone()
@@ -168,6 +234,7 @@ pub fn run_next(
                 .approved
                 .clone()
                 .unwrap_or_else(|| context.original.clone()),
+            changes: expected.changes().to_vec(),
             title: lease.title.clone(),
             language: lease.language.clone(),
             deadline: lease.deadline,
@@ -177,11 +244,14 @@ pub fn run_next(
             &assignment,
             &Cancel {
                 workspace,
+                session,
                 lease: &lease,
             },
         );
         let candidate = match reply {
-            WorkerReply::Question(q) => return ask(workspace, session, &lease, q),
+            WorkerReply::Question(q) => {
+                return ask(workspace, session, &lease, q, About::Request);
+            }
             WorkerReply::Failed => return fail(workspace, session, &lease),
             WorkerReply::Proposal(p) => p,
         };
@@ -223,21 +293,8 @@ pub fn run_next(
         Err(_) => return fail(workspace, session, &lease),
     };
     let (checks, passed) = if current_digest.as_deref() != Some(&lease.digest) {
-        let expected = format!("{}@{} {}", source.source_id, source.version, source.digest);
-        let found = current_digest
-            .as_ref()
-            .map(|d| format!("{}@{} {}", source.source_id, &d[..16], d))
-            .unwrap_or_default();
         (
-            vec![Check {
-                name: "source_unchanged".into(),
-                outcome: if current_digest.is_some() {
-                    CheckOutcome::Fail
-                } else {
-                    CheckOutcome::Missing
-                },
-                evidence: sandy_core::work::checks::evidence(None, &expected, &found),
-            }],
+            vec![source_changed(&lease, current_digest.as_deref())],
             false,
         )
     } else {
@@ -275,6 +332,8 @@ pub fn run_next(
             checks,
             passed,
             source: current_digest.as_deref(),
+            reread: &|| documents.read(&lease.source_id).map(|b| hash(&b)),
+            applied: &applied,
             artifact: &artifact,
             files: &workspace.files,
             change: &change,

@@ -1,7 +1,5 @@
 use sandy_core::ports::{Assignment, Cancellation, Documents, Worker, WorkerProposal, WorkerReply};
-use sandy_core::work::menu::{
-    MenuContext, Proposal, ProposedChange, apply_direction, ground_instruction,
-};
+use sandy_core::work::menu::Proposal;
 use sandy_host::files::menu_pdf::{MenuDocument, write_menu_pdf};
 use sha2::{Digest, Sha256};
 use std::{
@@ -46,22 +44,15 @@ impl Worker for FakeWorker<'_> {
     }
 }
 pub fn honest(assignment: &Assignment) -> WorkerReply {
-    let context = MenuContext {
-        original: assignment.base.clone(),
-        approved: None,
-        confirmed: vec![],
-    };
-    let direction = ground_instruction(&assignment.instruction, &context).unwrap();
-    let list = apply_direction(&direction, &context).unwrap();
-    let changes = list
-        .rows
+    let mut list = assignment.base.clone();
+    for change in &assignment.changes {
+        list.rows[change.position as usize].amount = change.amount;
+    }
+    let changes = assignment
+        .changes
         .iter()
-        .zip(&assignment.base.rows)
-        .filter(|(a, b)| a.amount != b.amount)
-        .map(|(a, _)| ProposedChange {
-            position: a.row.position,
-            amount: a.amount,
-        })
+        .filter(|c| assignment.base.rows[c.position as usize].amount != c.amount)
+        .cloned()
         .collect();
     let output = write_menu_pdf(&MenuDocument {
         title: assignment.title.clone(),

@@ -1,6 +1,6 @@
 use super::*;
 use sandy_core::ports::Artifact;
-use sandy_core::work::menu::{Approved, Proposal};
+use sandy_core::work::menu::{Approved, Earlier, Proposal};
 use sandy_core::work::state::WorkState;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -42,7 +42,12 @@ pub(crate) struct Leased {
     pub language: String,
     pub source_id: String,
     pub digest: String,
-    pub instructions: Vec<Approved>,
+    pub current: Approved,
+    /// The instruction reference of each entry in `earlier`, then of `current`.
+    pub references: Vec<String>,
+    pub earlier: Vec<Earlier>,
+    /// The newest direction is one the menu job cannot apply, such as a date.
+    pub unfollowed: bool,
     pub saved: Option<(Proposal, Artifact)>,
 }
 type GuardRow = (String, String, String, String, i64, i64, String, String);
@@ -51,6 +56,9 @@ pub(crate) struct Acceptance<'a> {
     pub checks: Vec<Check>,
     pub passed: bool,
     pub source: Option<&'a str>,
+    /// Reads the source once more, inside the publish transaction.
+    pub reread: &'a dyn Fn() -> Option<String>,
+    pub applied: &'a [String],
     pub artifact: &'a Artifact,
     pub files: &'a crate::files::artifacts::Files,
     pub change: &'a str,
@@ -66,23 +74,30 @@ fn authorize(tx: &Connection, store: &Store, session: &Session) -> Result<(), Re
         .map_err(|_| RefusalCode::StorageUnavailable)?;
     submit_message::authorize(session, &authority)
 }
-fn changes(tx: &Transaction<'_>, channel: &str, change: &str) -> Result<(), RefusalCode> {
-    changes_from(tx, channel, change, &mut 0)
+/// The id of a change in one channel never depends on what else changed, so a
+/// viewer cannot count hidden work from it.
+pub(super) fn change_id(change: &str, channel: &str) -> String {
+    format!("{change}_{channel}")
 }
-fn changes_from(
+fn changes(tx: &Transaction<'_>, channel: &str, change: &str) -> Result<(), RefusalCode> {
+    changes_in(tx, &BTreeSet::from([channel.to_string()]), change)
+}
+fn changes_in(
     tx: &Transaction<'_>,
-    channel: &str,
+    channels: &BTreeSet<String>,
     change: &str,
-    index: &mut usize,
 ) -> Result<(), RefusalCode> {
-    let channels: BTreeSet<_> = [channel, "general"].into_iter().collect();
-    for channel in channels.iter() {
+    if channels.is_empty() {
+        return Ok(());
+    }
+    let mut channels = channels.clone();
+    channels.insert("general".into());
+    for channel in channels {
         write(
             tx,
             "INSERT INTO changes(change_id,channel_id) VALUES(?1,?2)",
-            params![format!("{change}_c{index}"), channel],
+            params![change_id(change, &channel), channel],
         )?;
-        *index += 1;
     }
     Ok(())
 }
@@ -215,7 +230,7 @@ impl Store {
             }))?;
             err(rows.collect::<rusqlite::Result<Vec<_>>>())?
         };
-        let mut change_index = 0;
+        let mut touched = BTreeSet::new();
         for (attempt, work, channel) in expired {
             write(
                 &tx,
@@ -232,10 +247,39 @@ impl Store {
                 "UPDATE work SET state=CASE WHEN (SELECT failures FROM work_jobs WHERE work_id=?1)<?2 THEN 'interrupted' ELSE 'needs_review' END,reason='worker_failed' WHERE id=?1 AND state='running'",
                 params![work, sandy_core::use_cases::accept_result::MAX_FAILURES],
             )?;
-            changes_from(&tx, &channel, change, &mut change_index)?;
+            touched.insert(channel);
         }
         for (source, digest) in seen {
             observed(&tx, source, digest.as_deref())?;
+        }
+        // A question about a file is asked again once the file changes.
+        let answered_by_file = {
+            let mut stmt = err(tx.prepare("SELECT w.id,w.channel_id,a.reference,a.revision FROM work w JOIN (SELECT t.work_id,i.reference,i.revision FROM attempts t JOIN attempt_inputs i ON i.attempt_id=t.id AND i.kind='source' WHERE t.state='asked' AND t.lease_order=(SELECT max(lease_order) FROM attempts WHERE work_id=t.work_id)) a ON a.work_id=w.id WHERE w.state='waiting' AND EXISTS(SELECT 1 FROM clarifications c WHERE c.work_id=w.id AND c.answered=0) AND NOT EXISTS(SELECT 1 FROM decision_memberships m JOIN decisions d ON d.id=m.decision_id WHERE m.work_id=w.id AND m.end_revision IS NULL AND d.state='asked')"))?;
+            let rows = err(stmt.query_map([], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                    r.get::<_, String>(3)?,
+                ))
+            }))?;
+            err(rows.collect::<rusqlite::Result<Vec<_>>>())?
+        };
+        for (work, channel, source, asked_about) in answered_by_file {
+            let changed = seen
+                .get(&source)
+                .and_then(Option::as_ref)
+                .is_some_and(|digest| *digest != asked_about);
+            if !changed || !session.grants.contains(&channel) {
+                continue;
+            }
+            write(
+                &tx,
+                "UPDATE clarifications SET answered=1 WHERE work_id=?1 AND answered=0",
+                [&work],
+            )?;
+            write(&tx, "UPDATE work SET state='pending' WHERE id=?1", [&work])?;
+            touched.insert(channel);
         }
         let leased: u32 = err(tx.query_row(
             "SELECT count(*) FROM attempts WHERE state='leased'",
@@ -248,6 +292,7 @@ impl Store {
             |r| r.get(0),
         ))?;
         if leased >= SLOTS {
+            changes_in(&tx, &touched, change)?;
             err(tx.commit())?;
             return Ok(None);
         }
@@ -291,7 +336,7 @@ impl Store {
                     "UPDATE work SET state='needs_review',reason='input_hidden' WHERE id=?1",
                     [&work],
                 )?;
-                changes_from(&tx, &channel, change, &mut change_index)?;
+                touched.insert(channel);
                 continue;
             };
             let frozen: Option<String>=err(tx.query_row("SELECT s.parts FROM queued_messages q JOIN queue_snapshots s ON s.queue_id=q.id AND s.revision=q.revision WHERE q.claimed_work_id=?1 AND q.state='claimed'",[&work],|r|r.get(0)).optional())?;
@@ -328,12 +373,16 @@ impl Store {
             }))?
             .collect::<rusqlite::Result<Vec<_>>>())?;
             drop(stmt);
+            let mut unfollowed = false;
             for (r, b) in directions {
                 let v: serde_json::Value =
                     serde_json::from_str(&b).map_err(|_| RefusalCode::StorageUnavailable)?;
-                if v["kind"] == "text_choice"
-                    && let Some(t) = v["text"].as_str()
-                {
+                // Publishing writes an empty body, which is no direction.
+                let Some(kind) = v["kind"].as_str() else {
+                    continue;
+                };
+                unfollowed = kind != "text_choice";
+                if let Some(t) = v["text"].as_str().filter(|_| !unfollowed) {
                     entries.push((r, t.into()));
                 }
             }
@@ -341,18 +390,47 @@ impl Store {
                 .last()
                 .map(|x| x.0.clone())
                 .ok_or(RefusalCode::StorageUnavailable)?;
-            let mut instructions = Vec::new();
-            for (reference, text) in &entries {
-                let asked: bool=err(tx.query_row("SELECT EXISTS(SELECT 1 FROM attempts WHERE work_id=?1 AND instruction_ref=?2 AND state='asked')",params![work,reference],|r|r.get(0)))?;
-                if asked && *reference != current_ref {
+            // The file each published instruction was last published from.
+            let published: BTreeMap<String, String> = {
+                let mut stmt = err(tx.prepare("SELECT d.reference,s.revision FROM attempts a JOIN attempt_inputs d ON d.attempt_id=a.id AND d.kind='direction' JOIN attempt_inputs s ON s.attempt_id=a.id AND s.kind='source' WHERE a.work_id=?1 AND a.state='accepted' ORDER BY a.lease_order"))?;
+                let rows = err(stmt.query_map([&work], |r| Ok((r.get(0)?, r.get(1)?))))?;
+                err(rows.collect::<rusqlite::Result<_>>())?
+            };
+            let newest_published = entries
+                .iter()
+                .rposition(|(reference, _)| published.contains_key(reference));
+            let Some((_, current_text)) = entries.pop() else {
+                return Err(RefusalCode::StorageUnavailable);
+            };
+            let mut references = Vec::new();
+            let mut earlier = Vec::new();
+            for (index, (reference, text)) in entries.into_iter().enumerate() {
+                let file = published.get(&reference);
+                // Left out for good: something older than a published result that
+                // is not in it, and a request Sandy already asked about, which
+                // the newer instruction answers.
+                let questioned: bool = err(tx.query_row("SELECT EXISTS(SELECT 1 FROM attempts a JOIN attempt_inputs d ON d.attempt_id=a.id AND d.kind='direction' WHERE a.work_id=?1 AND d.reference=?2 AND a.state='asked')", params![work, reference], |r| r.get(0)))?;
+                if file.is_none()
+                    && (questioned || newest_published.is_some_and(|newest| index < newest))
+                {
                     continue;
                 }
-                let first: Option<String>=err(tx.query_row("SELECT i.revision FROM attempts a JOIN attempt_inputs i ON i.attempt_id=a.id AND i.kind='source' WHERE a.work_id=?1 AND a.instruction_ref=?2 ORDER BY a.rowid LIMIT 1",params![work,reference],|r|r.get(0)).optional())?;
-                instructions.push(Approved {
-                    instruction: text.clone(),
-                    same_source: first.as_ref().is_none_or(|d| d == digest),
+                earlier.push(Earlier {
+                    published: file.is_some(),
+                    entry: Approved {
+                        instruction: text,
+                        same_source: file.is_none_or(|d| d == digest),
+                    },
                 });
+                references.push(reference);
             }
+            references.push(current_ref.clone());
+            // An attempt that only asked took no file as its base.
+            let first: Option<String>=err(tx.query_row("SELECT i.revision FROM attempts a JOIN attempt_inputs i ON i.attempt_id=a.id AND i.kind='source' WHERE a.work_id=?1 AND a.instruction_ref=?2 AND a.state!='asked' ORDER BY a.rowid LIMIT 1",params![work,current_ref],|r|r.get(0)).optional())?;
+            let current = Approved {
+                instruction: current_text,
+                same_source: first.as_ref().is_none_or(|d| d == digest),
+            };
             let reusable: Option<SavedRow>=err(tx.query_row("SELECT a.id,a.generation,a.proposal,a.artifact_digest,a.artifact_size FROM attempts a JOIN attempt_inputs i ON i.attempt_id=a.id AND i.kind='source' WHERE a.work_id=?1 AND a.state='released' AND a.direction_revision=?2 AND i.revision=?3",params![work,revision,digest],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?))).optional())?;
             err(tx.execute("UPDATE attempts SET state='superseded' WHERE work_id=?1 AND state='released' AND id!=?2",params![work,reusable.as_ref().map(|x|x.0.as_str()).unwrap_or("")]))?;
             let deadline = now.0.saturating_add(crate::run_work::LEASE_MS);
@@ -404,7 +482,8 @@ impl Store {
                 "UPDATE work SET state='running',reason=NULL WHERE id=?1",
                 [&work],
             )?;
-            changes_from(&tx, &channel, change, &mut change_index)?;
+            touched.insert(channel);
+            changes_in(&tx, &touched, change)?;
             let lease = Leased {
                 work_id: work,
                 attempt_id: id,
@@ -415,12 +494,16 @@ impl Store {
                 language,
                 source_id: source,
                 digest: digest.clone(),
-                instructions,
+                current,
+                references,
+                earlier,
+                unfollowed,
                 saved,
             };
             err(tx.commit())?;
             return Ok(Some(lease));
         }
+        changes_in(&tx, &touched, change)?;
         err(tx.commit())?;
         Ok(None)
     }
@@ -457,7 +540,7 @@ impl Store {
         session: &Session,
         lease: &Leased,
         now: UnixMillis,
-        detail: &serde_json::Value,
+        (detail, about_request): (&serde_json::Value, bool),
         question: &str,
         change: &str,
     ) -> Result<(), RefusalCode> {
@@ -467,7 +550,15 @@ impl Store {
             .map_err(|_| RefusalCode::StorageUnavailable)?;
         let tx = err(db.transaction_with_behavior(TransactionBehavior::Immediate))?;
         authorize(&tx, self, session)?;
-        let (work, channel, _, _) = guard(&tx, session, &lease.attempt_id, lease.generation, now)?;
+        let (work, channel, _, revision) =
+            guard(&tx, session, &lease.attempt_id, lease.generation, now)?;
+        if about_request && let Some(reference) = lease.references.last() {
+            write(
+                &tx,
+                "INSERT OR REPLACE INTO attempt_inputs VALUES(?1,'direction',?2,'basis',?3)",
+                params![lease.attempt_id, reference, revision],
+            )?;
+        }
         write(
             &tx,
             "UPDATE attempts SET state='asked' WHERE id=?1",
@@ -529,9 +620,11 @@ impl Store {
         acceptance: Acceptance<'_>,
     ) -> Result<bool, RefusalCode> {
         let Acceptance {
-            checks,
+            mut checks,
             passed,
             source,
+            reread,
+            applied,
             artifact,
             files,
             change,
@@ -543,6 +636,14 @@ impl Store {
             .map_err(|_| RefusalCode::StorageUnavailable)?;
         let tx = err(db.transaction_with_behavior(TransactionBehavior::Immediate))?;
         authorize(&tx, self, session)?;
+        let latest_source = reread();
+        if latest_source.as_deref() != source {
+            checks = vec![crate::run_work::source_changed(
+                lease,
+                latest_source.as_deref(),
+            )];
+        }
+        let source = latest_source.as_deref();
         observed(&tx, &lease.source_id, source)?;
         let (work, _channel, message, revision) =
             guard(&tx, session, &lease.attempt_id, lease.generation, now)?;
@@ -597,6 +698,13 @@ impl Store {
             (change, Some(&lease.attempt_id)),
         )?;
         if accepted {
+            for reference in applied {
+                write(
+                    &tx,
+                    "INSERT OR REPLACE INTO attempt_inputs VALUES(?1,'direction',?2,'basis',?3)",
+                    params![lease.attempt_id, reference, result.direction_revision],
+                )?;
+            }
             write(
                 &tx,
                 "UPDATE attempts SET state='accepted' WHERE id=?1",
@@ -646,30 +754,58 @@ impl Store {
         self.hook("after_commit_before_reply");
         Ok(accepted)
     }
-    pub(crate) fn lease_is_live(&self, id: &str, generation: u64, now: UnixMillis) -> bool {
+    pub(crate) fn lease_is_live(
+        &self,
+        session: &Session,
+        id: &str,
+        generation: u64,
+        now: UnixMillis,
+    ) -> bool {
         let Ok(mut db) = self.db.lock() else {
             return false;
         };
         let Ok(tx) = db.transaction_with_behavior(TransactionBehavior::Immediate) else {
             return false;
         };
-        if queue::active(&tx, self).is_err() {
-            return false;
-        }
-        let session = Session::owner();
-        let channel: Option<String> = tx
+        authorize(&tx, self, session).is_ok() && guard(&tx, session, id, generation, now).is_ok()
+    }
+    /// Gives up a lease after a host error, as a restart does. No worker failed,
+    /// so none is counted, and a saved candidate stays for the next lease.
+    pub(crate) fn release(
+        &self,
+        attempt: &str,
+        generation: u64,
+        change: &str,
+    ) -> Result<(), RefusalCode> {
+        let mut db = self
+            .db
+            .lock()
+            .map_err(|_| RefusalCode::StorageUnavailable)?;
+        let tx = err(db.transaction_with_behavior(TransactionBehavior::Immediate))?;
+        queue::active(&tx, self)?;
+        let row: Option<(String, String)> = err(tx
             .query_row(
-                "SELECT w.channel_id FROM attempts a JOIN work w ON w.id=a.work_id WHERE a.id=?1",
-                [id],
-                |r| r.get(0),
+                "SELECT w.id,w.channel_id FROM attempts a JOIN work w ON w.id=a.work_id WHERE a.id=?1 AND a.generation=?2 AND a.state='leased'",
+                params![attempt, generation as i64],
+                |r| Ok((r.get(0)?, r.get(1)?)),
             )
-            .optional()
-            .ok()
-            .flatten();
-        let Some(channel) = channel else { return false };
-        let mut session = session;
-        session.grants.push(channel);
-        guard(&tx, &session, id, generation, now).is_ok()
+            .optional())?;
+        let Some((work, channel)) = row else {
+            return Ok(());
+        };
+        write(
+            &tx,
+            "UPDATE attempts SET state='released' WHERE id=?1",
+            [attempt],
+        )?;
+        write(
+            &tx,
+            "UPDATE work SET state='interrupted' WHERE id=?1 AND state='running'",
+            [&work],
+        )?;
+        changes(&tx, &channel, change)?;
+        err(tx.commit())?;
+        Ok(())
     }
 }
 
@@ -697,12 +833,13 @@ impl Store {
         if !decisions::grants_cover(&tx, session, std::slice::from_ref(&request.work_id))? {
             return Err(RefusalCode::Unavailable);
         }
-        let (channel, revision, state): (String, String, String) = err(tx.query_row(
-            "SELECT channel_id,revision,state FROM work WHERE id=?1",
-            [&request.work_id],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-        ))?;
-        if revision != request.expected_revision {
+        let (channel, revision, token, state): (String, String, String, String) = err(tx
+            .query_row(
+                "SELECT channel_id,revision,token,state FROM work WHERE id=?1",
+                [&request.work_id],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            ))?;
+        if token != request.expected_revision {
             return Err(RefusalCode::Conflict);
         }
         let state = WorkState::parse(&state).ok_or(RefusalCode::StorageUnavailable)?;
@@ -721,6 +858,10 @@ impl Store {
                     "UPDATE pending_work SET state='held' WHERE work_id=?1",
                     [&request.work_id],
                 ))?;
+                err(tx.execute(
+                    "UPDATE clarifications SET answered=1 WHERE work_id=?1 AND answered=0",
+                    [&request.work_id],
+                ))?;
                 WorkState::Stopped
             }
             Outcome::Resumed => {
@@ -729,7 +870,7 @@ impl Store {
                     [&request.work_id],
                 ))?;
                 let waiting: bool = err(tx.query_row(
-                    "SELECT EXISTS(SELECT 1 FROM clarifications WHERE work_id=?1 AND answered=0)",
+                    "SELECT EXISTS(SELECT 1 FROM clarifications WHERE work_id=?1 AND answered=0) OR EXISTS(SELECT 1 FROM decision_memberships m JOIN decisions d ON d.id=m.decision_id WHERE m.work_id=?1 AND m.end_revision IS NULL AND d.state='asked')",
                     [&request.work_id],
                     |r| r.get(0),
                 ))?;
@@ -751,7 +892,9 @@ impl Store {
             }
         };
         if next != state {
-            err(tx.execute("UPDATE work SET state=?2,reason=CASE WHEN ?2 IN ('stopped','pending','pending_inputs','waiting','changed') THEN NULL ELSE reason END WHERE id=?1", params![request.work_id,next.as_str()]))?;
+            // Counting the control moves the revision a client sees, so one sent
+            // before it cannot undo it. The direction revision stays.
+            err(tx.execute("UPDATE work SET state=?2,controls=controls+1,reason=CASE WHEN ?2 IN ('stopped','pending','pending_inputs','waiting','changed') THEN NULL ELSE reason END WHERE id=?1", params![request.work_id,next.as_str()]))?;
         }
         let current: Option<(String, String)> = err(tx
             .query_row(

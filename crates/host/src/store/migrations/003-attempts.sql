@@ -8,3 +8,5 @@ ALTER TABLE work ADD COLUMN reason TEXT CHECK(reason IS NULL OR reason IN ('inpu
 ALTER TABLE results ADD COLUMN attempt_id TEXT REFERENCES attempts(id);
 ALTER TABLE current_results ADD COLUMN standing TEXT NOT NULL DEFAULT 'valid' CHECK(standing IN ('valid','redo','review'));
 ALTER TABLE clarifications ADD COLUMN detail TEXT;
+ALTER TABLE work ADD COLUMN controls INTEGER NOT NULL DEFAULT 0 CHECK(controls>=0);
+ALTER TABLE work ADD COLUMN token TEXT GENERATED ALWAYS AS (CASE controls WHEN 0 THEN revision ELSE revision || '+' || controls END) VIRTUAL;
