@@ -10,13 +10,12 @@ CREATE TABLE directions (work_id TEXT NOT NULL REFERENCES work(id), revision TEX
 CREATE TABLE clarifications (id TEXT PRIMARY KEY, work_id TEXT NOT NULL REFERENCES work(id), body TEXT NOT NULL, answered INTEGER NOT NULL DEFAULT 0 CHECK (answered IN (0,1))) STRICT;
 CREATE TABLE sources (id TEXT NOT NULL, version TEXT NOT NULL, digest TEXT NOT NULL, PRIMARY KEY(id, version)) STRICT;
 CREATE TABLE results (id TEXT NOT NULL, version TEXT NOT NULL, message_id TEXT NOT NULL REFERENCES messages(id), work_id TEXT NOT NULL REFERENCES work(id), source_id TEXT, source_version TEXT, direction_revision TEXT NOT NULL, language TEXT NOT NULL, artifact_ref TEXT NOT NULL, media_type TEXT NOT NULL, purpose TEXT NOT NULL, size INTEGER NOT NULL CHECK(size >= 0), digest TEXT NOT NULL, status TEXT NOT NULL CHECK(status IN ('draft','checked','incomplete','historical','unavailable')), PRIMARY KEY(id, version), UNIQUE(id, version, work_id), FOREIGN KEY(source_id, source_version) REFERENCES sources(id, version), FOREIGN KEY(work_id, direction_revision) REFERENCES directions(work_id, revision), CHECK ((source_id IS NULL) = (source_version IS NULL))) STRICT;
-CREATE TABLE checks (id TEXT PRIMARY KEY, result_id TEXT NOT NULL, result_version TEXT NOT NULL, body TEXT NOT NULL, FOREIGN KEY(result_id, result_version) REFERENCES results(id, version)) STRICT;
+CREATE TABLE checks (id TEXT PRIMARY KEY, result_id TEXT NOT NULL, result_version TEXT NOT NULL, body TEXT NOT NULL CHECK(COALESCE(json_extract(body,'$.outcome') IN ('pass','fail','missing'),0)), FOREIGN KEY(result_id, result_version) REFERENCES results(id, version)) STRICT;
 CREATE TABLE current_results (work_id TEXT PRIMARY KEY REFERENCES work(id), result_id TEXT NOT NULL, result_version TEXT NOT NULL, FOREIGN KEY(result_id, result_version, work_id) REFERENCES results(id, version, work_id)) STRICT;
 CREATE TABLE queued_messages (id TEXT PRIMARY KEY, message_id TEXT NOT NULL UNIQUE REFERENCES messages(id), work_id TEXT NOT NULL REFERENCES work(id), target_revision TEXT NOT NULL, revision TEXT NOT NULL, state TEXT NOT NULL CHECK(state IN ('waiting','held','claimed','removed')), position INTEGER NOT NULL, claimed_work_id TEXT REFERENCES work(id)) STRICT;
 CREATE TABLE queue_snapshots (queue_id TEXT NOT NULL REFERENCES queued_messages(id), revision TEXT NOT NULL, parts TEXT NOT NULL, PRIMARY KEY(queue_id,revision)) STRICT;
 
 CREATE TABLE artifact_holds (digest TEXT PRIMARY KEY) STRICT;
-CREATE TABLE live_artifacts (name TEXT PRIMARY KEY) STRICT;
 CREATE TRIGGER hold_queued_on_work_change AFTER UPDATE OF state,revision ON work WHEN NEW.revision != OLD.revision OR NEW.state IN ('stopped','waiting','needs_permission','changed') BEGIN
     UPDATE queued_messages SET state='held' WHERE work_id=NEW.id AND state='waiting';
 END;

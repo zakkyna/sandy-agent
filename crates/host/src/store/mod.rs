@@ -173,7 +173,7 @@ impl Store {
         let work = work_stmt.query_map([&view_ref], |r| Ok(serde_json::json!({"workId":r.get::<_,String>(0)?,"messageId":r.get::<_,String>(1)?,"state":r.get::<_,String>(2)?,"revision":r.get::<_,String>(3)?}))).map_err(|_| RefusalCode::StorageUnavailable)?.collect::<Result<Vec<_>,_>>().map_err(|_| RefusalCode::StorageUnavailable)?;
         let mut question_stmt = db.prepare("SELECT c.id,c.work_id,w.message_id,c.body FROM clarifications c JOIN work w ON w.id=c.work_id WHERE w.channel_id=?1 AND c.answered=0 ORDER BY c.rowid").map_err(|_| RefusalCode::StorageUnavailable)?;
         let questions = question_stmt.query_map([&view_ref], |r| Ok(serde_json::json!({"questionId":r.get::<_,String>(0)?,"workId":r.get::<_,String>(1)?,"messageId":r.get::<_,String>(2)?,"body":r.get::<_,String>(3)?}))).map_err(|_| RefusalCode::StorageUnavailable)?.collect::<Result<Vec<_>,_>>().map_err(|_| RefusalCode::StorageUnavailable)?;
-        let mut result_stmt = db.prepare("SELECT r.id,r.version FROM results r JOIN work w ON w.id=r.work_id WHERE w.channel_id=?1 ORDER BY r.rowid").map_err(|_| RefusalCode::StorageUnavailable)?;
+        let mut result_stmt = db.prepare("SELECT r.id,r.version FROM results r JOIN work w ON w.id=r.work_id LEFT JOIN current_results c ON c.work_id=r.work_id LEFT JOIN results current ON current.id=c.result_id AND current.version=c.result_version WHERE w.channel_id=?1 AND ((r.id=c.result_id AND r.version=c.result_version) OR (r.status IN ('draft','incomplete') AND (current.rowid IS NULL OR r.rowid>current.rowid))) ORDER BY r.rowid").map_err(|_| RefusalCode::StorageUnavailable)?;
         let results = result_stmt.query_map([&view_ref], |r| Ok(serde_json::json!({"resultId":r.get::<_,String>(0)?,"version":r.get::<_,String>(1)?}))).map_err(|_| RefusalCode::StorageUnavailable)?.collect::<Result<Vec<_>,_>>().map_err(|_| RefusalCode::StorageUnavailable)?;
         let queue = queue::overview_queue(&db, &view_ref)?;
         let mut stmt = db.prepare("SELECT m.id,COALESCE((SELECT s.parts FROM queued_messages q JOIN queue_snapshots s ON s.queue_id=q.id AND s.revision=q.revision WHERE q.message_id=m.id),json_extract(m.body,'$.parts')) FROM messages m WHERE m.channel_id=?1 ORDER BY m.rowid").map_err(|_| RefusalCode::StorageUnavailable)?;
@@ -574,8 +574,14 @@ pub struct PublishResult {
 #[derive(Clone, Debug)]
 pub struct Check {
     pub name: String,
-    pub outcome: String,
+    pub outcome: CheckOutcome,
     pub evidence: String,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CheckOutcome {
+    Pass,
+    Fail,
+    Missing,
 }
 #[derive(Clone, Copy, Debug)]
 pub enum Verdict {
@@ -623,6 +629,7 @@ impl Store {
         result: &PublishResult,
         artifact: &sandy_core::ports::Artifact,
         files: &crate::files::artifacts::Files,
+        change: String,
     ) -> Result<(), RefusalCode> {
         use sandy_core::ports::Artifacts;
         let mut db = self
@@ -667,7 +674,12 @@ impl Store {
             return Err(RefusalCode::Conflict);
         }
         if !matches!(result.verdict, Verdict::Incomplete | Verdict::Draft)
-            && (result.purpose.is_empty() || result.checks.is_empty())
+            && (result.purpose.trim().is_empty()
+                || result.checks.is_empty()
+                || result
+                    .checks
+                    .iter()
+                    .any(|check| check.outcome != CheckOutcome::Pass))
         {
             return Err(RefusalCode::InvalidRequest);
         }
@@ -709,7 +721,14 @@ impl Store {
         };
         tx.execute("INSERT INTO results(id,version,message_id,work_id,source_id,source_version,direction_revision,language,artifact_ref,media_type,purpose,size,digest,status) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?9,?13)", params![result.result_id,result.version,result.message_id,result.outcome_id,result.source_id,result.source_version,result.direction_revision,result.language,artifact.digest,result.media_type,result.purpose,artifact.size as i64,status]).map_err(|_| RefusalCode::Conflict)?;
         for (i, check) in result.checks.iter().enumerate() {
-            let body = serde_json::json!({"name":check.name,"outcome":check.outcome,"evidence":check.evidence}).to_string();
+            let outcome = match check.outcome {
+                CheckOutcome::Pass => "pass",
+                CheckOutcome::Fail => "fail",
+                CheckOutcome::Missing => "missing",
+            };
+            let body =
+                serde_json::json!({"name":check.name,"outcome":outcome,"evidence":check.evidence})
+                    .to_string();
             tx.execute(
                 "INSERT INTO checks(id,result_id,result_version,body) VALUES(?1,?2,?3,?4)",
                 params![
@@ -725,6 +744,12 @@ impl Store {
             tx.execute("UPDATE results SET status='historical' WHERE (id,version) IN (SELECT result_id,result_version FROM current_results WHERE work_id=?1)", [&result.outcome_id]).map_err(|_| RefusalCode::StorageUnavailable)?;
             tx.execute("INSERT INTO current_results(work_id,result_id,result_version) VALUES(?1,?2,?3) ON CONFLICT(work_id) DO UPDATE SET result_id=excluded.result_id,result_version=excluded.result_version", params![result.outcome_id,result.result_id,result.version]).map_err(|_| RefusalCode::StorageUnavailable)?;
         }
+        write(
+            &tx,
+            "INSERT INTO changes(change_id,channel_id) VALUES(?1,?2)",
+            params![change, channel],
+        )?;
+        self.hook("before_publish_commit");
         tx.commit().map_err(|_| RefusalCode::StorageUnavailable)?;
         Ok(())
     }
@@ -842,7 +867,7 @@ impl Store {
                 let Some(name) = name.to_str() else {
                     continue;
                 };
-                let referenced: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM results WHERE digest=?1) OR EXISTS(SELECT 1 FROM artifact_holds WHERE digest=?1) OR EXISTS(SELECT 1 FROM live_artifacts WHERE name=?1)", [name], |r| r.get(0)).map_err(|_| RefusalCode::StorageUnavailable)?;
+                let referenced: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM results WHERE digest=?1) OR EXISTS(SELECT 1 FROM artifact_holds WHERE digest=?1)", [name], |r| r.get(0)).map_err(|_| RefusalCode::StorageUnavailable)?;
                 if referenced {
                     continue;
                 }

@@ -829,7 +829,7 @@ fn result_fixture(
         purpose: "check text".into(),
         checks: vec![Check {
             name: "content".into(),
-            outcome: "passed".into(),
+            outcome: sandy_host::workspace::CheckOutcome::Pass,
             evidence: "matched".into(),
         }],
         verdict: Verdict::Checked,
@@ -1052,7 +1052,8 @@ fn collects_only_real_orphans() {
     let staging = temp.path().join("files/staging");
     std::fs::write(staging.join("stage-old"), b"orphan").unwrap();
     std::fs::write(staging.join("stage-live"), b"live").unwrap();
-    for name in ["stage-old", "stage-live"] {
+    {
+        let name = "stage-old";
         let file = std::fs::OpenOptions::new()
             .write(true)
             .open(staging.join(name))
@@ -1063,15 +1064,11 @@ fn collects_only_real_orphans() {
         )
         .unwrap();
     }
-    for name in ["old", "held", "live", "fresh"] {
+    for name in ["old", "held", "fresh"] {
         std::fs::write(objects.join(name), b"orphan").unwrap();
     }
     let db = rusqlite::Connection::open(temp.path().join("state/workspace.db")).unwrap();
     db.execute("INSERT INTO artifact_holds VALUES('held')", [])
-        .unwrap();
-    db.execute("INSERT INTO live_artifacts VALUES('live')", [])
-        .unwrap();
-    db.execute("INSERT INTO live_artifacts VALUES('stage-live')", [])
         .unwrap();
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -1085,7 +1082,7 @@ fn collects_only_real_orphans() {
     );
     assert!(!staging.join("stage-old").exists());
     assert!(staging.join("stage-live").exists());
-    for name in ["old", "held", "live"] {
+    for name in ["old", "held"] {
         let file = std::fs::OpenOptions::new()
             .write(true)
             .open(objects.join(name))
@@ -1105,7 +1102,6 @@ fn collects_only_real_orphans() {
     );
     assert!(objects.join("fresh").exists());
     assert!(objects.join("held").exists());
-    assert!(objects.join("live").exists());
     assert!(!objects.join("old").exists());
 }
 
@@ -1154,7 +1150,7 @@ fn survives_each_publish_crash_point() {
             purpose: "check text".into(),
             checks: vec![sandy_host::workspace::Check {
                 name: "content".into(),
-                outcome: "passed".into(),
+                outcome: sandy_host::workspace::CheckOutcome::Pass,
                 evidence: "matched".into(),
             }],
             verdict: sandy_host::workspace::Verdict::Checked,
@@ -1166,12 +1162,21 @@ fn survives_each_publish_crash_point() {
     for point in [
         "before_promote",
         "after_promote_before_commit",
+        "before_publish_commit",
         "after_commit_before_reply",
     ] {
         let temp = tempfile::tempdir().unwrap();
         let workspace = open_workspace(temp.path(), FixedClock).unwrap();
         let result = result_fixture(&workspace);
         workspace.publish_result(&Session::owner(), result).unwrap();
+        let before = serde_json::to_value(workspace.query(
+            &Session::owner(),
+            sandy_core::protocol::Query::GetOverview {
+                view_ref: "general".into(),
+            },
+        ))
+        .unwrap()["view"]["revision"]
+            .clone();
         drop(workspace);
         let status = std::process::Command::new(std::env::current_exe().unwrap())
             .args([
@@ -1188,6 +1193,15 @@ fn survives_each_publish_crash_point() {
         let workspace = open_workspace(temp.path(), FixedClock).unwrap();
         let old = query_result(&workspace, &Session::owner(), "1");
         let new = query_result(&workspace, &Session::owner(), "2");
+        let after = serde_json::to_value(workspace.query(
+            &Session::owner(),
+            sandy_core::protocol::Query::GetOverview {
+                view_ref: "general".into(),
+            },
+        ))
+        .unwrap()["view"]["revision"]
+            .clone();
+        assert_eq!(before != after, point == "after_commit_before_reply");
         if point == "after_commit_before_reply" {
             assert_eq!(new["result"]["current"], true);
             assert_eq!(old["result"]["status"], "historical");
@@ -1789,4 +1803,183 @@ fn races_never_start_a_removed_entry() {
             "seed {seed}: {results:?}"
         );
     }
+}
+
+#[test]
+fn a_new_result_moves_the_view_revision() {
+    let temp = tempfile::tempdir().unwrap();
+    let workspace = open_workspace(temp.path(), FixedClock).unwrap();
+    let result = result_fixture(&workspace);
+    let overview = || {
+        serde_json::to_value(workspace.query(
+            &Session::owner(),
+            sandy_core::protocol::Query::GetOverview {
+                view_ref: "general".into(),
+            },
+        ))
+        .unwrap()
+    };
+    let before = overview()["view"]["revision"].clone();
+    workspace
+        .publish_result(&Session::owner(), result.clone())
+        .unwrap();
+    let after = overview()["view"]["revision"].clone();
+    assert_ne!(before, after, "publication must advance the view revision");
+    assert!(workspace.publish_result(&Session::owner(), result).is_err());
+    assert_eq!(overview()["view"]["revision"], after);
+}
+
+#[test]
+fn a_checked_verdict_needs_every_check_to_pass() {
+    let temp = tempfile::tempdir().unwrap();
+    let workspace = open_workspace(temp.path(), FixedClock).unwrap();
+    let mut result = result_fixture(&workspace);
+    let overview = || {
+        serde_json::to_value(workspace.query(
+            &Session::owner(),
+            sandy_core::protocol::Query::GetOverview {
+                view_ref: "general".into(),
+            },
+        ))
+        .unwrap()
+    };
+    workspace
+        .publish_result(&Session::owner(), result.clone())
+        .unwrap();
+    let revision = overview()["view"]["revision"].clone();
+    result.version = "2".into();
+    result.expected_current = Some("1".into());
+    for outcome in [
+        sandy_host::workspace::CheckOutcome::Fail,
+        sandy_host::workspace::CheckOutcome::Missing,
+    ] {
+        result.checks[0].outcome = outcome;
+        assert_eq!(
+            workspace.publish_result(&Session::owner(), result.clone()),
+            Err(sandy_core::protocol::RefusalCode::InvalidRequest)
+        );
+    }
+    result.checks.clear();
+    assert_eq!(
+        workspace.publish_result(&Session::owner(), result.clone()),
+        Err(sandy_core::protocol::RefusalCode::InvalidRequest)
+    );
+    result.checks = vec![sandy_host::workspace::Check {
+        name: "check".into(),
+        outcome: sandy_host::workspace::CheckOutcome::Pass,
+        evidence: "evidence".into(),
+    }];
+    result.purpose = " ".into();
+    assert_eq!(
+        workspace.publish_result(&Session::owner(), result.clone()),
+        Err(sandy_core::protocol::RefusalCode::InvalidRequest)
+    );
+    assert_eq!(overview()["view"]["revision"], revision);
+    assert_eq!(
+        query_result(&workspace, &Session::owner(), "2")["code"],
+        "unavailable"
+    );
+    assert_eq!(
+        query_result(&workspace, &Session::owner(), "1")["result"]["current"],
+        true
+    );
+    for (version, verdict, outcome) in [
+        (
+            "draft",
+            sandy_host::workspace::Verdict::Draft,
+            sandy_host::workspace::CheckOutcome::Fail,
+        ),
+        (
+            "incomplete",
+            sandy_host::workspace::Verdict::Incomplete,
+            sandy_host::workspace::CheckOutcome::Missing,
+        ),
+    ] {
+        result.version = version.into();
+        result.verdict = verdict;
+        result.checks[0].outcome = outcome;
+        workspace
+            .publish_result(&Session::owner(), result.clone())
+            .unwrap();
+        assert_eq!(
+            query_result(&workspace, &Session::owner(), version)["result"]["current"],
+            false
+        );
+    }
+    assert_eq!(overview()["view"]["results"].as_array().unwrap().len(), 3);
+}
+
+#[test]
+fn the_overview_stays_small_with_a_long_history() {
+    let temp = tempfile::tempdir().unwrap();
+    let workspace = open_workspace(temp.path(), FixedClock).unwrap();
+    let mut result = result_fixture(&workspace);
+    for version in 1..=200 {
+        result.version = version.to_string();
+        result.expected_current = (version > 1).then(|| (version - 1).to_string());
+        workspace
+            .publish_result(&Session::owner(), result.clone())
+            .unwrap();
+    }
+    let view = serde_json::to_value(workspace.query(
+        &Session::owner(),
+        sandy_core::protocol::Query::GetOverview {
+            view_ref: "general".into(),
+        },
+    ))
+    .unwrap();
+    assert_eq!(
+        view["view"]["results"].as_array().unwrap().len(),
+        1,
+        "only the current version belongs in overview"
+    );
+    assert!(serde_json::to_vec(&view).unwrap().len() < 65536);
+    assert_eq!(
+        query_result(&workspace, &Session::owner(), "1")["result"]["version"],
+        "1"
+    );
+    let bytes = workspace.query(
+        &Session::owner(),
+        sandy_core::protocol::Query::ReadArtifact {
+            result_id: "result".into(),
+            version: "1".into(),
+            offset: 0,
+            length: 11,
+        },
+    );
+    assert_eq!(
+        serde_json::to_value(bytes).unwrap()["data"],
+        "Zmlyc3QgYnl0ZXM="
+    );
+}
+
+#[test]
+fn a_chosen_reference_keeps_its_kind_and_version() {
+    let temp = tempfile::tempdir().unwrap();
+    let workspace = open_workspace(temp.path(), FixedClock).unwrap();
+    let fixture: Value =
+        serde_json::from_str(include_str!("../../../protocol/fixtures/first-split.json")).unwrap();
+    let mut request = fixture["frozenRequest"].clone();
+    request["parts"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"kind":"reference","target":"skill","id":"skill-1","version":"1"}));
+    let send = |v: &Value| {
+        serde_json::to_value(workspace.submit(&Session::owner(), &serde_json::to_vec(v).unwrap()))
+            .unwrap()
+    };
+    let reply = send(&request);
+    assert_eq!(reply["status"], "ok", "a chosen reference must be accepted");
+    let id = reply["receipt"]["message"]["messageId"].as_str().unwrap();
+    assert_eq!(
+        serde_json::to_value(workspace.read_message(&Session::owner(), id).unwrap()).unwrap(),
+        request["parts"]
+    );
+    request["parts"][4]["version"] = json!("2");
+    assert_eq!(send(&request)["code"], "conflict");
+    request["parts"][4]["target"] = json!("unknown");
+    assert_eq!(send(&request)["code"], "invalid_request");
+    request["parts"][4]["target"] = json!("skill");
+    request["parts"][4]["label"] = json!("extra");
+    assert_eq!(send(&request)["code"], "invalid_request");
 }

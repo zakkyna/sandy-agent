@@ -292,7 +292,7 @@ impl Workspace {
     }
 }
 
-pub use crate::store::{Check, PublishResult, Verdict};
+pub use crate::store::{Check, CheckOutcome, PublishResult, Verdict};
 fn base64(bytes: &[u8]) -> String {
     const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut out = String::new();
@@ -342,8 +342,15 @@ impl Workspace {
             .promote(staged)
             .map_err(|_| RefusalCode::StorageUnavailable)?;
         self.store.hook("after_promote_before_commit");
-        self.store
-            .publish(session, &result, &artifact, &self.files)?;
+        self.store.publish(
+            session,
+            &result,
+            &artifact,
+            &self.files,
+            self.ids
+                .id("chg_")
+                .map_err(|_| RefusalCode::StorageUnavailable)?,
+        )?;
         self.store.hook("after_commit_before_reply");
         Ok(())
     }

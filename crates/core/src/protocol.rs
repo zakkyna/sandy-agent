@@ -121,6 +121,11 @@ pub enum MessagePart {
         text: String,
         marks: Vec<Mark>,
     },
+    Reference {
+        target: ReferenceTarget,
+        id: String,
+        version: String,
+    },
     Attachment {
         item_id: String,
         name: String,
@@ -129,6 +134,18 @@ pub enum MessagePart {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         transfer_state: Option<String>,
     },
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ReferenceTarget {
+    Skill,
+    Result,
+    Source,
+    Project,
+    Conversation,
+    App,
+    Tool,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -213,6 +230,7 @@ fn valid_parts(parts: &[MessagePart]) -> bool {
             } => [item_id, version, digest]
                 .into_iter()
                 .all(|id| valid_id(id)),
+            MessagePart::Reference { id, version, .. } => valid_id(id) && valid_id(version),
             _ => true,
         })
 }

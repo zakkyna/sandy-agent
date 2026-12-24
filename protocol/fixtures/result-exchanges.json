@@ -2,7 +2,7 @@
   {
     "name": "open checked result",
     "request": {"protocol":{"major":1,"minor":0},"operation":"OpenResult","resultId":"result","version":"1"},
-    "reply": {"status":"ok","protocol":{"major":1,"minor":0},"result":{"resultId":"result","version":"1","outcomeId":"work","messageId":"message","status":"checked","language":"en","source":{"sourceId":"source","version":"1","digest":"source-digest"},"directionRevision":"revision","artifact":{"mediaType":"text/plain","size":3,"digest":"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"},"checks":[{"name":"content","outcome":"passed","evidence":"matched"},{"name":"purpose","outcome":"stated","evidence":"check text"}],"current":true}}
+    "reply": {"status":"ok","protocol":{"major":1,"minor":0},"result":{"resultId":"result","version":"1","outcomeId":"work","messageId":"message","status":"checked","language":"en","source":{"sourceId":"source","version":"1","digest":"source-digest"},"directionRevision":"revision","artifact":{"mediaType":"text/plain","size":3,"digest":"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"},"checks":[{"name":"content","outcome":"pass","evidence":"matched"},{"name":"purpose","outcome":"stated","evidence":"check text"}],"current":true}}
   },
   {
     "name": "read result bytes",
