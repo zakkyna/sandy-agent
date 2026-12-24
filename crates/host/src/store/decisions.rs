@@ -53,6 +53,7 @@ pub(super) fn covers(
     Ok(!work.is_empty() && grants_cover(db, session, &work)?)
 }
 /// A receipt names the work it changed, so reading it needs the same channels.
+/// Where it also tells how work stands, it needs whatever that work uses.
 fn readable(db: &Connection, session: &Session, receipt: Receipt) -> Result<Receipt, RefusalCode> {
     let named: Vec<String> = [&receipt.applied, &receipt.held]
         .into_iter()
@@ -60,11 +61,16 @@ fn readable(db: &Connection, session: &Session, receipt: Receipt) -> Result<Rece
         .flatten()
         .cloned()
         .collect();
-    if grants_cover(db, session, &named)? {
-        Ok(receipt)
-    } else {
-        Err(RefusalCode::Unavailable)
+    if !grants_cover(db, session, &named)? {
+        return Err(RefusalCode::Unavailable);
     }
+    for item in &receipt.work {
+        let id = item["workId"].as_str().unwrap_or_default();
+        if !attempts::reads_dependencies(db, session, id)? {
+            return Err(RefusalCode::Unavailable);
+        }
+    }
+    Ok(receipt)
 }
 fn value_json(value: &DecisionValue) -> Result<String, RefusalCode> {
     serde_json::to_string(value).map_err(|_| RefusalCode::InvalidRequest)

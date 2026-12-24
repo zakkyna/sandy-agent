@@ -3968,3 +3968,126 @@ fn a_resume_from_a_pause_does_not_answer_a_question_not_yet_asked() {
     assert_eq!(d.run(&worker), Ok(Step::Idle));
     assert_eq!(d.item()["reason"], "wording_check");
 }
+
+#[test]
+fn the_general_revision_moves_when_only_a_result_status_does() {
+    let d = Desk::new("Change banana bread to 48,000");
+    let worker = FakeWorker::new();
+    assert_eq!(d.run(&worker), Ok(Step::Finished(d.work.clone())));
+    d.revise("Change banana bread to 42,000");
+    assert_eq!(d.control("pause", "pause")["status"], "ok");
+    let seen = || {
+        let query = Query::GetOverview {
+            view_ref: "general".into(),
+        };
+        let view = serde_json::to_value(d.workspace.query(&Session::owner(), query)).unwrap();
+        (
+            view["view"]["results"][0]["status"].clone(),
+            view["view"]["revision"].clone(),
+        )
+    };
+    let before = seen();
+    // The price list changes under paused work, so only the result goes old.
+    edit_price(&d.docs, "bakery", "18000", "21000");
+    assert_eq!(d.run(&worker), Ok(Step::Idle));
+    let old = seen();
+    assert_ne!(old.0, before.0);
+    assert_ne!(old.1, before.1, "the result went old");
+
+    let digest: String = d
+        .db()
+        .query_row("SELECT digest FROM results", [], |r| r.get(0))
+        .unwrap();
+    std::fs::remove_file(d.temp.path().join("workspace/files/objects").join(digest)).unwrap();
+    let lost = seen();
+    assert_eq!(lost.0, "unavailable");
+    assert_ne!(lost.1, old.1, "the file was lost");
+}
+
+#[test]
+fn an_answer_about_an_older_wording_does_not_settle_a_newer_one() {
+    use sandy_core::work::impact::Purpose;
+    let f = launch::Launch::new(true);
+    let (docs, work) = launch_menu(&f, Purpose::Mention);
+    let worker = FakeWorker::new();
+    let run = || run_until_idle(&f.workspace, &launch::owner, &worker, &docs);
+    let owner = launch::owner();
+    run();
+    revise_home(&f);
+    let asked = work_item(&f.workspace, &owner, &work);
+    assert_eq!(asked["reason"], "wording_check");
+
+    // The date moves again before the answer to the first question arrives.
+    let home = work_item(&f.workspace, &owner, "home");
+    let again = json!({"protocol":{"major":1,"minor":0},"operation":"ReviseDirection","commandId":"home-again","authorityGeneration":"1","directionRef":"home","expectedRevision":home["revision"],"scopeRef":home["scopeRef"],"change":launch::march(6)});
+    assert_eq!(f.send(&owner, &again)["status"], "ok");
+
+    let resume = |command: &str| {
+        let item = work_item(&f.workspace, &owner, &work);
+        let request = json!({"protocol":{"major":1,"minor":0},"operation":"ControlWork","commandId":command,"authorityGeneration":"1","workId":work,"expectedRevision":item["revision"],"control":"resume"});
+        assert_eq!(f.send(&owner, &request)["status"], "ok");
+    };
+    resume("late");
+    assert_eq!(run(), vec![]);
+    assert_eq!(
+        work_item(&f.workspace, &owner, &work)["reason"],
+        "wording_check"
+    );
+    resume("seen");
+    assert_eq!(run(), vec![Step::Finished(work.clone())]);
+}
+
+#[test]
+fn a_receipt_needs_everything_the_work_uses() {
+    use sandy_core::work::impact::Purpose;
+    let f = launch::Launch::new(true);
+    let (docs, work) = launch_menu(&f, Purpose::Basis);
+    let owner = launch::owner();
+    run_until_idle(&f.workspace, &launch::owner, &FakeWorker::new(), &docs);
+    let item = work_item(&f.workspace, &owner, &work);
+    let stop = json!({"protocol":{"major":1,"minor":0},"operation":"ControlWork","commandId":"stop","authorityGeneration":"1","workId":work,"expectedRevision":item["revision"],"control":"stop"});
+    assert_eq!(f.send(&owner, &stop)["status"], "ok");
+    let receipt = |session: &Session| {
+        let query = Query::GetReceipt {
+            command_id: "stop".into(),
+        };
+        serde_json::to_value(f.workspace.query(session, query)).unwrap()
+    };
+    assert_eq!(receipt(&owner)["status"], "ok");
+    // General alone cannot read the direction the menu was made from.
+    assert_eq!(
+        receipt(&launch::granted(&["general"]))["code"],
+        "unavailable"
+    );
+}
+
+#[test]
+fn hidden_work_is_refused_like_unknown_work() {
+    let f = launch::Launch::new(true);
+    let (_docs, work) = book_menu(&f, "home", &["store"]);
+    let narrow = launch::granted(&["general"]);
+    let used = json!({"protocol":{"major":1,"minor":0},"operation":"SubmitMessage","commandId":"used","authorityGeneration":"1","channelId":"general","clientMessageId":"used","draft":{"draftId":"used","revision":"1"},"parts":[{"kind":"text","text":"hi","marks":[]}]});
+    assert_eq!(f.send(&narrow, &used)["status"], "ok");
+    for command in ["fresh", "used"] {
+        let pause = |id: &str| {
+            f.send(&narrow, &json!({"protocol":{"major":1,"minor":0},"operation":"ControlWork","commandId":command,"authorityGeneration":"1","workId":id,"expectedRevision":"1","control":"pause"}))
+        };
+        let unknown = pause("nothing");
+        assert_eq!(pause(&work), unknown, "with a hidden input, {command}");
+        assert_eq!(pause("home"), unknown, "without one, {command}");
+    }
+}
+
+#[test]
+fn a_missing_price_list_is_not_asked_about_as_wording() {
+    let d = Desk::new("Change banana bread to 48,000");
+    let worker = FakeWorker::new();
+    assert_eq!(d.run(&worker), Ok(Step::Finished(d.work.clone())));
+    edit_price(&d.docs, "bakery", "18000", "21000");
+    worker.push(|_| Some(WorkerReply::Failed));
+    assert_eq!(d.run(&worker), Ok(Step::Unfinished(d.work.clone())));
+    std::fs::remove_file(d.docs.0.join("bakery")).unwrap();
+    assert_eq!(d.run(&worker), Ok(Step::Idle));
+    assert_eq!(d.item()["state"], "needs_review");
+    assert_eq!(d.item()["reason"], "input_hidden");
+}

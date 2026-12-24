@@ -255,7 +255,7 @@ fn result_inputs(
             Some(current) if current == pinned => Observed::Same,
             Some(current) => {
                 let settled: bool = err(tx.query_row(
-                    "SELECT EXISTS(SELECT 1 FROM settled_inputs WHERE work_id=?1 AND kind=?2 AND reference=?3 AND revision=?4)",
+                    "SELECT EXISTS(SELECT 1 FROM wording_inputs WHERE work_id=?1 AND kind=?2 AND reference=?3 AND answered=?4)",
                     params![work, kind.as_str(), reference, current],
                     |r| r.get(0),
                 ))?;
@@ -268,19 +268,6 @@ fn result_inputs(
         observations.push((purpose, observed));
     }
     Ok(observations)
-}
-/// Remembers what the mentions said when the owner answered the question about
-/// the wording.
-fn settle_mentions(tx: &Connection, session: &Session, work: &str) -> Result<(), RefusalCode> {
-    for (kind, reference) in dependencies(tx, work)? {
-        if let Some(revision) = current_input_revision(tx, Some(session), kind, &reference)? {
-            err(tx.execute(
-                "INSERT OR REPLACE INTO settled_inputs VALUES(?1,?2,?3,?4)",
-                params![work, kind.as_str(), reference, revision],
-            ))?;
-        }
-    }
-    Ok(())
 }
 pub(super) fn recheck(
     tx: &Transaction<'_>,
@@ -1382,14 +1369,14 @@ impl Store {
             .map_err(|_| RefusalCode::StorageUnavailable)?;
         let tx = err(db.transaction_with_behavior(TransactionBehavior::Immediate))?;
         decisions::authorize_tx(&tx, session, &request.authority_generation, self)?;
-        // A control acts on the real state, so it needs every channel the work does.
-        if !reads_dependencies(&tx, session, &request.work_id)? {
-            return Err(RefusalCode::Unavailable);
-        }
         if let Some(receipt) = decisions::replay(&tx, session, &request.command_id, &fingerprint)? {
             return Ok(receipt);
         }
-        if !decisions::grants_cover(&tx, session, std::slice::from_ref(&request.work_id))? {
+        // A control acts on the real state, so it needs every channel the work
+        // does. Hidden and unknown work are refused alike.
+        if !decisions::grants_cover(&tx, session, std::slice::from_ref(&request.work_id))?
+            || !reads_dependencies(&tx, session, &request.work_id)?
+        {
             return Err(RefusalCode::Unavailable);
         }
         type Target = (String, String, String, String, Option<String>);
@@ -1427,7 +1414,10 @@ impl Store {
                 if state == WorkState::NeedsReview
                     && reason.as_deref() == Some(Reason::WordingCheck.as_str())
                 {
-                    settle_mentions(&tx, session, &request.work_id)?;
+                    err(tx.execute(
+                        "UPDATE wording_inputs SET answered=asked WHERE work_id=?1",
+                        [&request.work_id],
+                    ))?;
                 }
                 err(tx.execute(
                     "UPDATE work_jobs SET failures=0,lane='interactive' WHERE work_id=?1",
