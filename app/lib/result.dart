@@ -116,7 +116,8 @@ List<DocketLine> docketLines(List<Check> checks) {
   ];
 }
 
-const _marker = Color(0xFFFFE08A);
+/// The highlighter. It marks what changed or what the answer is.
+const marker = Color(0xFFFFE08A);
 
 /// The page and its docket as one object, with the actions under it.
 class ResultSheet extends StatefulWidget {
@@ -277,6 +278,47 @@ class _ResultSheetState extends State<ResultSheet>
 /// How far the docket reaches over the lower edge of the page.
 const _overlap = 16.0;
 
+/// Paper stays white in the dark theme too.
+const _paper = BoxDecoration(
+  color: Color(0xFFFFFFFF),
+  borderRadius: BorderRadius.all(Radius.circular(2)),
+  boxShadow: [
+    BoxShadow(color: Color(0x26000000), blurRadius: 18, offset: Offset(0, 6)),
+    BoxShadow(color: Color(0x1F000000), blurRadius: 2, offset: Offset(0, 1)),
+  ],
+);
+
+/// A page that Sandy lays out itself, such as a comparison.
+class Paper extends StatelessWidget {
+  const Paper({super.key, required this.child});
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => DecoratedBox(
+    decoration: _paper,
+    child: Material(type: MaterialType.transparency, child: child),
+  );
+}
+
+/// The torn slip under a page.
+class DocketSlip extends StatelessWidget {
+  const DocketSlip({super.key, required this.color, required this.child});
+  final Color color;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => ClipPath(
+    clipper: const _Perforated(),
+    child: ColoredBox(
+      color: color,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(20, 24, 20, 14),
+        child: child,
+      ),
+    ),
+  );
+}
+
 /// The upper part of the real page, or the part that changed.
 class _Page extends StatelessWidget {
   const _Page({
@@ -333,22 +375,7 @@ class _Page extends StatelessWidget {
             width: width,
             height: shown,
             clipBehavior: Clip.hardEdge,
-            decoration: const BoxDecoration(
-              color: Color(0xFFFFFFFF),
-              borderRadius: BorderRadius.all(Radius.circular(2)),
-              boxShadow: [
-                BoxShadow(
-                  color: Color(0x26000000),
-                  blurRadius: 18,
-                  offset: Offset(0, 6),
-                ),
-                BoxShadow(
-                  color: Color(0x1F000000),
-                  blurRadius: 2,
-                  offset: Offset(0, 1),
-                ),
-              ],
-            ),
+            decoration: _paper,
             foregroundDecoration: dimmed
                 ? BoxDecoration(color: c.ground.withValues(alpha: .62))
                 : null,
@@ -397,7 +424,7 @@ class _Marked extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     final paint = Paint()
-      ..color = _marker
+      ..color = marker
       ..blendMode = BlendMode.multiply;
     for (final place in places) {
       final box = Rect.fromLTRB(
@@ -669,76 +696,70 @@ class _Docket extends StatelessWidget {
     );
     final headline = _headline(context);
 
-    return ClipPath(
-      clipper: const _Perforated(),
-      child: ColoredBox(
-        color: ground,
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(20, 24, 20, 14),
-          child: LayoutBuilder(
-            builder: (context, constraints) {
-              final wide = constraints.maxWidth >= scale.scale(500);
-              return Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  if (wide)
-                    Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        SizedBox(
-                          width: constraints.maxWidth * .38,
-                          child: headline,
-                        ),
-                        const SizedBox(width: 20),
-                        Expanded(child: checks),
-                      ],
-                    )
-                  else ...[
-                    headline,
-                    const SizedBox(height: 16),
-                    checks,
+    return DocketSlip(
+      color: ground,
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final wide = constraints.maxWidth >= scale.scale(500);
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              if (wide)
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    SizedBox(
+                      width: constraints.maxWidth * .38,
+                      child: headline,
+                    ),
+                    const SizedBox(width: 20),
+                    Expanded(child: checks),
                   ],
-                  const SizedBox(height: 10),
-                  Wrap(
-                    spacing: 16,
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    children: [
-                      Text(
-                        result.source.isEmpty
-                            ? t.versionNumber(result.version)
-                            : t.versionFrom(result.version, result.source),
-                        style: text.bodySmall!.copyWith(color: c.ink2),
-                      ),
-                      if (onOlder != null)
-                        InkWell(
-                          key: const Key('older-result'),
-                          onTap: onOlder,
-                          child: ConstrainedBox(
-                            constraints: BoxConstraints(
-                              minHeight: isDesktop(Theme.of(context).platform)
-                                  ? 32
-                                  : 48,
-                            ),
-                            child: Center(
-                              widthFactor: 1,
-                              child: Text(
-                                t.olderVersion(result.version - 1),
-                                style: text.bodySmall!.copyWith(
-                                  color: c.accent,
-                                  decoration: TextDecoration.underline,
-                                  decorationColor: c.accent,
-                                ),
-                              ),
+                )
+              else ...[
+                headline,
+                const SizedBox(height: 16),
+                checks,
+              ],
+              const SizedBox(height: 10),
+              Wrap(
+                spacing: 16,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  Text(
+                    result.source.isEmpty
+                        ? t.versionNumber(result.version)
+                        : t.versionFrom(result.version, result.source),
+                    style: text.bodySmall!.copyWith(color: c.ink2),
+                  ),
+                  if (onOlder != null)
+                    InkWell(
+                      key: const Key('older-result'),
+                      onTap: onOlder,
+                      child: ConstrainedBox(
+                        constraints: BoxConstraints(
+                          minHeight: isDesktop(Theme.of(context).platform)
+                              ? 32
+                              : 48,
+                        ),
+                        child: Center(
+                          widthFactor: 1,
+                          child: Text(
+                            t.olderVersion(result.version - 1),
+                            style: text.bodySmall!.copyWith(
+                              color: c.accent,
+                              decoration: TextDecoration.underline,
+                              decorationColor: c.accent,
                             ),
                           ),
                         ),
-                    ],
-                  ),
+                      ),
+                    ),
                 ],
-              );
-            },
-          ),
-        ),
+              ),
+            ],
+          );
+        },
       ),
     );
   }

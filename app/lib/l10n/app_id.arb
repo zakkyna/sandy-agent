@@ -192,5 +192,16 @@
   "newTopic": "Topik baru",
   "topics": "Topik",
   "latest": "Terbaru",
-  "versions": "Versi"
+  "versions": "Versi",
+  "stillUnknown": "Belum diketahui",
+  "askSupplier": "Tulis pertanyaan untuk dikirim",
+  "offerCheaper": "{name} lebih hemat",
+  "offersSame": "Biayanya sama",
+  "offerWinsBelow": "{name} lebih murah kalau {missing} di bawah",
+  "offerTieAt": "Tepat {amount}, keduanya sama",
+  "offersOpen": "Belum bisa dibandingkan",
+  "notStated": "tidak ditulis",
+  "free": "gratis",
+  "writtenIn": "Tertulis di {file}",
+  "pressFigure": "Tekan angka untuk melihat asalnya"
 }

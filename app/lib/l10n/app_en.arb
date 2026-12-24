@@ -425,5 +425,47 @@
   "newTopic": "New topic",
   "topics": "Topics",
   "latest": "Newest",
-  "versions": "Versions"
+  "versions": "Versions",
+  "stillUnknown": "Still unknown",
+  "askSupplier": "Write a question to send",
+  "offerCheaper": "{name} saves you",
+  "@offerCheaper": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "offersSame": "Both cost the same",
+  "offerWinsBelow": "{name} is cheaper if {missing} stays under",
+  "@offerWinsBelow": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      },
+      "missing": {
+        "type": "String"
+      }
+    }
+  },
+  "offerTieAt": "At exactly {amount} both cost the same",
+  "@offerTieAt": {
+    "placeholders": {
+      "amount": {
+        "type": "String"
+      }
+    }
+  },
+  "offersOpen": "These cannot be compared yet",
+  "notStated": "not stated",
+  "free": "free",
+  "writtenIn": "Written in {file}",
+  "@writtenIn": {
+    "placeholders": {
+      "file": {
+        "type": "String"
+      }
+    }
+  },
+  "pressFigure": "Press a figure to see where it was written"
 }
