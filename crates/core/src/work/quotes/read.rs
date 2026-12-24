@@ -9,6 +9,166 @@ const GROUPS: &[&str] = &[
     "dozen", "dozens", "lusin", "selusin", "gross", "kodi", "sekodi", "rim", "serim", "hundred",
     "ratus", "seratus",
 ];
+const DELIVERY: &[&str] = &[
+    "delivery",
+    "shipping",
+    "ongkir",
+    "ongkos kirim",
+    "biaya kirim",
+    "pengiriman",
+];
+// A price or charge is firm only when every other word beside it is one of these.
+const KNOWN: &[&str] = &[
+    "a",
+    "all",
+    "an",
+    "and",
+    "are",
+    "at",
+    "berisi",
+    "biaya",
+    "charge",
+    "charges",
+    "contain",
+    "contains",
+    "contents",
+    "cost",
+    "costs",
+    "dalam",
+    "dan",
+    "delivery",
+    "dengan",
+    "each",
+    "every",
+    "fee",
+    "for",
+    "harga",
+    "hold",
+    "holds",
+    "idr",
+    "in",
+    "is",
+    "isi",
+    "juta",
+    "jt",
+    "k",
+    "kirim",
+    "million",
+    "of",
+    "on",
+    "one",
+    "ongkir",
+    "ongkos",
+    "order",
+    "orders",
+    "our",
+    "pengiriman",
+    "per",
+    "pesanan",
+    "plus",
+    "price",
+    "prices",
+    "rb",
+    "ribu",
+    "rp",
+    "rupiah",
+    "satu",
+    "satuan",
+    "sell",
+    "semua",
+    "setiap",
+    "shipping",
+    "sold",
+    "sudah",
+    "the",
+    "thousand",
+    "tiap",
+    "untuk",
+    "we",
+    "whole",
+    "with",
+];
+const MEASURES: &[&str] = &[
+    "x", "cm", "mm", "m", "gsm", "g", "gr", "kg", "ml", "l", "oz", "inch",
+];
+const NEGATORS: &[&str] = &[
+    "not",
+    "no",
+    "never",
+    "neither",
+    "belum",
+    "blm",
+    "tidak",
+    "tdk",
+    "bukan",
+    "excluding",
+    "excludes",
+    "excluded",
+    "excl",
+];
+const FOREIGN: &[&str] = &[
+    "usd", "eur", "gbp", "jpy", "sgd", "myr", "aud", "cny", "rmb", "rm", "thb", "krw", "vnd",
+    "php", "inr", "hkd", "chf", "dollar", "dollars", "dolar", "ringgit", "baht", "yuan", "peso",
+    "pesos", "rupee", "rupees",
+];
+const MONTHS: &[&str] = &[
+    "january",
+    "february",
+    "march",
+    "april",
+    "may",
+    "june",
+    "july",
+    "august",
+    "september",
+    "october",
+    "november",
+    "december",
+    "januari",
+    "februari",
+    "maret",
+    "mei",
+    "juni",
+    "juli",
+    "agustus",
+    "oktober",
+    "desember",
+    "jan",
+    "feb",
+    "mar",
+    "apr",
+    "jun",
+    "jul",
+    "aug",
+    "agu",
+    "sep",
+    "oct",
+    "okt",
+    "nov",
+    "dec",
+    "des",
+];
+// Words that limit who gets a charge, even when they stand in another sentence.
+const DETACHED: &[&str] = &[
+    "if",
+    "jika",
+    "kalau",
+    "only",
+    "hanya",
+    "khusus",
+    "above",
+    "di atas",
+    "minimum",
+    "minimal",
+    "min",
+    "moq",
+    "or more",
+    "atau lebih",
+    "orders of",
+    "order over",
+    "orders over",
+    "pembelian",
+];
 const ITEMS: &[&[&str]] = &[
     &["box", "boxes", "kotak", "kardus", "boks"],
     &["bag", "bags", "kantong"],
@@ -22,6 +182,68 @@ fn words(s: &str) -> Vec<&str> {
     s.split(|c: char| !c.is_alphanumeric() && c != '_')
         .filter(|w| !w.is_empty())
         .collect()
+}
+fn first_word(s: &str) -> &str {
+    s.split(|c: char| !c.is_alphanumeric() && c != '_')
+        .find(|w| !w.is_empty())
+        .unwrap_or("")
+}
+fn item_word(word: &str, item: &str) -> bool {
+    ITEMS.iter().any(|group| group.contains(&word)) || item_matches(word, item)
+}
+fn number_word(word: &str) -> bool {
+    let digits = word
+        .strip_prefix("rp")
+        .or_else(|| word.strip_prefix("idr"))
+        .unwrap_or(word);
+    digits.starts_with(|c: char| c.is_numeric())
+        && ["", "k", "rb", "jt"].contains(&digits.trim_start_matches(char::is_numeric))
+}
+fn priced_line_understood(s: &str, item: &str) -> bool {
+    let w = words(s);
+    w.iter().enumerate().all(|(i, word)| {
+        KNOWN.contains(word)
+            || number_word(word)
+            || PACK.contains(word)
+            || GROUPS.contains(word)
+            || MEASURES.contains(word)
+            || item_word(word, item)
+            // A description of the counted thing, as in "of 36 paper cups".
+            || (i >= 2
+                && ["of", "isi"].contains(&w[i - 2])
+                && number_word(w[i - 1])
+                && w.get(i + 1).is_some_and(|next| item_word(next, item)))
+    })
+}
+fn bad_delivery_basis(s: &str) -> bool {
+    let order = [
+        "order",
+        "delivery",
+        "shipment",
+        "pesanan",
+        "pengiriman",
+        "kirim",
+    ];
+    words(s)
+        .windows(2)
+        .any(|w| ["per", "tiap", "setiap"].contains(&w[0]) && !order.contains(&w[1]))
+        || s.split_once('/')
+            .is_some_and(|(_, tail)| !order.contains(&first_word(tail)))
+}
+// "include" starts a clause of its own, so what the sentence said before it must be checked.
+fn words_before_include(before: &str, item: &str) -> Vec<String> {
+    let sentence = before
+        .trim_end()
+        .rsplit(['.', ';', '!', '?'])
+        .next()
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    let w = words(&sentence);
+    let from = w
+        .iter()
+        .rposition(|word| number_word(word) || PACK.contains(word) || item_word(word, item))
+        .map_or(0, |i| i + 1);
+    w[from..].iter().map(|word| word.to_string()).collect()
 }
 fn has(s: &str, terms: &[&str]) -> bool {
     let w = words(s);
@@ -230,6 +452,14 @@ fn numbers(s: &str, item: &str) -> Vec<Num> {
     let b = lower.as_bytes();
     let mut out = Vec::new();
     let mut i = 0;
+    let pack = has(&lower, PACK);
+    let money_line = has(&lower, DELIVERY)
+        || has(
+            &lower,
+            &[
+                "price", "prices", "harga", "biaya", "fee", "charge", "cost", "costs", "handling",
+            ],
+        );
     while i < b.len() {
         if !b[i].is_ascii_digit() {
             i += 1;
@@ -264,7 +494,7 @@ fn numbers(s: &str, item: &str) -> Vec<Num> {
         let mark = before.ends_with("rp")
             || before.ends_with("rp.")
             || before.ends_with("idr")
-            || words(after).first() == Some(&"rupiah");
+            || first_word(after) == "rupiah";
         let multiplier = [
             ("thousand", 1000),
             ("million", 1000000),
@@ -283,7 +513,10 @@ fn numbers(s: &str, item: &str) -> Vec<Num> {
         })
         .map(|(_, v)| *v)
         .or_else(|| {
-            if lower[end..].starts_with('k') {
+            if lower[end..]
+                .strip_prefix('k')
+                .is_some_and(|rest| !rest.starts_with(char::is_alphanumeric))
+            {
                 Some(1000)
             } else {
                 None
@@ -323,71 +556,32 @@ fn numbers(s: &str, item: &str) -> Vec<Num> {
             };
             grouped_amount(base).map(|v| v.0)
         };
-        let direct = words(after).first().copied().unwrap_or("");
-        let measure = [
-            "x", "cm", "mm", "m", "gsm", "g", "gr", "kg", "ml", "l", "oz", "inch", "km", "hari",
-            "day", "days", "week", "weeks", "minggu", "hour", "hours", "jam",
-        ]
-        .contains(&direct)
+        let direct = first_word(after);
+        let measure = MEASURES.contains(&direct)
+            || [
+                "km", "hari", "day", "days", "week", "weeks", "minggu", "hour", "hours", "jam",
+            ]
+            .contains(&direct)
             || after.starts_with(['%', '×'])
             || before.ends_with('×')
             || before.ends_with('x');
-        let count_word = PACK.contains(&direct)
-            || ITEMS.iter().any(|g| g.contains(&direct))
-            || item_matches(direct, item);
+        let count_word = PACK.contains(&direct) || item_word(direct, item);
         let value = parse();
+        let after_month = before
+            .rsplit(|c: char| !c.is_alphanumeric())
+            .next()
+            .is_some_and(|word| MONTHS.contains(&word));
         let year = value.is_some_and(|v| (1900..=2099).contains(&v))
             && !count_word
             && !number.contains(['.', ','])
-            && !has(&lower, PACK)
-            && !has(
-                &lower,
-                &[
-                    "delivery",
-                    "shipping",
-                    "ongkir",
-                    "ongkos kirim",
-                    "biaya kirim",
-                    "pengiriman",
-                    "price",
-                    "prices",
-                    "harga",
-                    "biaya",
-                    "fee",
-                    "charge",
-                    "cost",
-                    "costs",
-                    "handling",
-                ],
-            );
+            && (after_month || (!pack && !money_line));
         let amount = mark
             || multiplier.is_some()
             || (!count_word
                 && !measure
                 && !year
                 && (value.is_some_and(|v| number.contains(['.', ',']) || v >= 1000)
-                    || (number.contains(['.', ','])
-                        && (has(&lower, PACK)
-                            || has(
-                                &lower,
-                                &[
-                                    "delivery",
-                                    "shipping",
-                                    "ongkir",
-                                    "ongkos kirim",
-                                    "biaya kirim",
-                                    "pengiriman",
-                                    "price",
-                                    "prices",
-                                    "harga",
-                                    "biaya",
-                                    "fee",
-                                    "charge",
-                                    "cost",
-                                    "costs",
-                                    "handling",
-                                ],
-                            )))));
+                    || (number.contains(['.', ',']) && (pack || money_line))));
         let sign_context = ["rp.", "idr", "rp"]
             .iter()
             .find_map(|mark| before.strip_suffix(mark))
@@ -532,18 +726,27 @@ pub fn read_offer(quote: &QuoteText, item: &str, side: Side) -> Offer {
         });
     let mut foreign = Vec::new();
     let mut amount_places = Vec::new();
+    let detached: Vec<Place> = cs
+        .iter()
+        .filter(|c| {
+            let s = c.text.to_ascii_lowercase();
+            has(&s, DETACHED) && !has(&s, DELIVERY)
+        })
+        .map(Clause::place)
+        .collect();
     for c in &cs {
         let s = c.text.to_ascii_lowercase();
         let mut ns = numbers(&s, &item);
-        let line = quote
+        let whole_line = quote
             .text
             .lines()
             .nth(c.line as usize - 1)
             .unwrap_or("")
+            .to_ascii_lowercase();
+        let line = whole_line
             .trim_start()
             .trim_start_matches(['-', '*', '•'])
-            .trim_start()
-            .to_ascii_lowercase();
+            .trim_start();
         let reference = [
             "phone",
             "tel",
@@ -589,11 +792,9 @@ pub fn read_offer(quote: &QuoteText, item: &str, side: Side) -> Offer {
                 let mark = before.ends_with("rp")
                     || before.ends_with("rp.")
                     || before.ends_with("idr")
-                    || words(after).first() == Some(&"rupiah");
-                let direct = words(after).first().copied().unwrap_or("");
-                let count_word = PACK.contains(&direct)
-                    || ITEMS.iter().any(|group| group.contains(&direct))
-                    || item_matches(direct, &item);
+                    || first_word(after) == "rupiah";
+                let direct = first_word(after);
+                let count_word = PACK.contains(&direct) || item_word(direct, &item);
                 let amount = mark
                     || (!count_word
                         && (has(&s, PACK)
@@ -614,38 +815,22 @@ pub fn read_offer(quote: &QuoteText, item: &str, side: Side) -> Offer {
         if !amounts.is_empty() {
             amount_places.push(c.place());
         }
-        if has(
-            &s,
-            &[
-                "usd", "eur", "gbp", "jpy", "sgd", "myr", "aud", "cny", "dollar", "dollars",
-                "dolar",
-            ],
-        ) || words(&s).iter().any(|word| {
-            ["usd", "eur", "gbp", "jpy", "sgd", "myr", "aud", "cny"]
-                .iter()
-                .any(|code| {
+        if has(&s, FOREIGN)
+            || words(&s).iter().any(|word| {
+                FOREIGN.iter().any(|code| {
                     word.strip_prefix(code)
                         .is_some_and(|rest| rest.starts_with(|ch: char| ch.is_ascii_digit()))
                 })
-        }) || s.contains(['$', '€', '£', '¥', '₹'])
+            })
+            || s.contains(['$', '€', '£', '¥', '₹'])
         {
             foreign.push(c.place());
             continue;
         }
-        let delivery = has(
-            &s,
-            &[
-                "delivery",
-                "shipping",
-                "ongkir",
-                "ongkos kirim",
-                "biaya kirim",
-                "pengiriman",
-            ],
-        );
+        let delivery = has(&s, DELIVERY);
         let pack = has(&s, PACK);
         let condition = has(
-            &s,
+            &whole_line,
             &[
                 "if",
                 "jika",
@@ -665,6 +850,8 @@ pub fn read_offer(quote: &QuoteText, item: &str, side: Side) -> Offer {
                 "minimal",
                 "min",
                 "moq",
+                "orders of",
+                "pembelian",
             ],
         );
         if delivery {
@@ -682,19 +869,14 @@ pub fn read_offer(quote: &QuoteText, item: &str, side: Side) -> Offer {
                     "termasuk",
                 ],
             );
-            let negative = has(
-                &s,
-                &[
-                    "not",
-                    "no",
-                    "belum",
-                    "tidak",
-                    "excluding",
-                    "excludes",
-                    "excluded",
-                    "excl",
-                ],
-            );
+            let lead = if ["include", "includes", "including", "termasuk"].contains(&first_word(&s))
+            {
+                words_before_include(&quote.text[..c.start], &item)
+            } else {
+                Vec::new()
+            };
+            let negative = has(&s, NEGATORS) || lead.iter().any(|w| NEGATORS.contains(&w.as_str()));
+            let unknown_lead = lead.iter().any(|w| !KNOWN.contains(&w.as_str()));
             let extra = words(&s).iter().any(|w| {
                 ![
                     "free",
@@ -737,32 +919,24 @@ pub fn read_offer(quote: &QuoteText, item: &str, side: Side) -> Offer {
                 ]
                 .contains(w)
             });
-            let tokens = words(&s);
-            let bad_basis = tokens.windows(2).any(|w| {
-                ["per", "tiap", "setiap"].contains(&w[0])
-                    && ![
-                        "order",
-                        "delivery",
-                        "shipment",
-                        "pesanan",
-                        "pengiriman",
-                        "kirim",
-                    ]
-                    .contains(&w[1])
-            }) || s.split_once('/').is_some_and(|(_, tail)| {
-                words(tail).first().is_none_or(|w| {
-                    ![
-                        "order",
-                        "delivery",
-                        "shipment",
-                        "pesanan",
-                        "pengiriman",
-                        "kirim",
-                    ]
-                    .contains(w)
-                })
-            });
-            if let Some(range) = free_phrase(&s).filter(|_| !negative && ns.is_empty() && !extra) {
+            // A basis such as "per pack" may stand after a comma or in brackets.
+            let bad_basis = bad_delivery_basis(&s)
+                || cs.iter().any(|other| {
+                    let text = other.text.to_ascii_lowercase();
+                    other.line == c.line
+                        && !text.contains(|ch: char| ch.is_numeric())
+                        && !has(&text, DELIVERY)
+                        && bad_delivery_basis(&text)
+                });
+            if let Some(range) = free_phrase(&s).filter(|_| {
+                !negative
+                    && ns.is_empty()
+                    && !extra
+                    && !unknown_lead
+                    && !condition
+                    && !bad_basis
+                    && detached.is_empty()
+            }) {
                 fact(&mut facts, FactKind::Delivery, 0, c, range);
             } else if free && !negative || !amounts.is_empty() {
                 if !free
@@ -771,6 +945,9 @@ pub fn read_offer(quote: &QuoteText, item: &str, side: Side) -> Offer {
                     && amounts[0].firm
                     && !condition
                     && !bad_basis
+                    && words(&s)
+                        .iter()
+                        .all(|w| KNOWN.contains(w) || number_word(w))
                     && amounts[0].value.is_some_and(|v| v == 0 || v >= 1000)
                 {
                     let n = amounts[0];
@@ -783,6 +960,9 @@ pub fn read_offer(quote: &QuoteText, item: &str, side: Side) -> Offer {
                     );
                 } else {
                     unclear_delivery.push(c.place());
+                    if free {
+                        unclear_delivery.extend(detached.clone());
+                    }
                 }
             }
             continue;
@@ -799,31 +979,38 @@ pub fn read_offer(quote: &QuoteText, item: &str, side: Side) -> Offer {
             let tokens = words(&s);
             let mut pack_basis = false;
             let mut unit_basis = false;
+            // "per box" is a container, not one item, when the person asked for cups.
+            let mut container = false;
             for pair in tokens.windows(2) {
                 if ["per", "tiap", "setiap", "each"].contains(&pair[0]) {
                     pack_basis |= PACK.contains(&pair[1]);
-                    unit_basis |= ITEMS.iter().any(|group| group.contains(&pair[1]))
-                        || item_matches(pair[1], &item);
+                    unit_basis |= item_matches(pair[1], &item);
+                    container |= item_word(pair[1], &item) && !item_matches(pair[1], &item);
                 }
             }
             for part in s.split('/').skip(1) {
-                if let Some(word) = words(part).first() {
-                    pack_basis |= PACK.contains(word);
-                    unit_basis |=
-                        ITEMS.iter().any(|group| group.contains(word)) || item_matches(word, &item);
-                }
+                let word = first_word(part);
+                pack_basis |= PACK.contains(&word);
+                unit_basis |= item_matches(word, &item);
+                container |= item_word(word, &item) && !item_matches(word, &item);
             }
+            let bare_each = tokens.contains(&"each") && !pack_basis && !unit_basis;
             let basis = match (pack_basis, unit_basis) {
+                _ if container => None,
+                // "for Rp60,000 each" prices a pack; any other bare "each" has two readings.
+                _ if bare_each => (pack && tokens.contains(&"for")).then_some(FactKind::PackPrice),
                 (true, false) => Some(FactKind::PackPrice),
                 (false, true) => Some(FactKind::UnitPrice),
                 (true, true) => None,
                 (false, false) if pack => Some(FactKind::PackPrice),
-                (false, false) if unit || item_in(&s, &item) => Some(FactKind::UnitPrice),
+                (false, false) if item_in(&s, &item) || tokens.contains(&"satuan") => {
+                    Some(FactKind::UnitPrice)
+                }
                 _ => None,
             };
-            let multiple_packs = ns.iter().any(|n| {
-                words(&s[n.end..]).first().is_some_and(|w| PACK.contains(w)) && n.value != Some(1)
-            });
+            let multiple_packs = ns
+                .iter()
+                .any(|n| PACK.contains(&first_word(&s[n.end..])) && n.value != Some(1));
             let range = ns.windows(2).any(|pair| {
                 if !s[pair[0].end..pair[1].start].trim().ends_with(['-', '–']) {
                     return false;
@@ -832,11 +1019,8 @@ pub fn read_offer(quote: &QuoteText, item: &str, side: Side) -> Offer {
                     return true;
                 }
                 let other = if pair[0].marked { &pair[1] } else { &pair[0] };
-                let direct = words(&s[other.end..]).first().copied().unwrap_or("");
-                !(other.count
-                    && (PACK.contains(&direct)
-                        || ITEMS.iter().any(|group| group.contains(&direct))
-                        || item_matches(direct, &item)))
+                let direct = first_word(&s[other.end..]);
+                !(other.count && (PACK.contains(&direct) || item_word(direct, &item)))
             });
             // A unit price next to a quantity other than one may be the price of that quantity.
             let several_units = basis == Some(FactKind::UnitPrice)
@@ -850,6 +1034,7 @@ pub fn read_offer(quote: &QuoteText, item: &str, side: Side) -> Offer {
                 && !multiple_packs
                 && !several_units
                 && basis.is_some()
+                && priced_line_understood(&s, &item)
                 && n.value.is_some_and(|v| {
                     v >= if basis == Some(FactKind::PackPrice) {
                         1000
@@ -879,6 +1064,18 @@ pub fn read_offer(quote: &QuoteText, item: &str, side: Side) -> Offer {
                 add_open(&mut open, OpenKind::OtherAmount, side, vec![c.place()]);
             }
         }
+        // "a carton of 10 packs": which pack the price buys is a question.
+        let nested = ns.iter().any(|n| {
+            let counted = first_word(&s[n.end..]);
+            PACK.contains(&counted)
+                && n.value != Some(1)
+                && words(&s).iter().any(|w| {
+                    PACK.contains(w) && w.trim_end_matches('s') != counted.trim_end_matches('s')
+                })
+        });
+        if nested {
+            add_open(&mut open, OpenKind::PackSizeUnclear, side, vec![c.place()]);
+        }
         if pack
             || has(
                 &s,
@@ -889,9 +1086,7 @@ pub fn read_offer(quote: &QuoteText, item: &str, side: Side) -> Offer {
         {
             let counts: Vec<_> = ns
                 .iter()
-                .filter(|n| {
-                    n.count && !words(&s[n.end..]).first().is_some_and(|w| PACK.contains(w))
-                })
+                .filter(|n| n.count && !PACK.contains(&first_word(&s[n.end..])))
                 .collect();
             if counts.len() == 1 && counts[0].firm && counts[0].value.is_some_and(|v| v > 0) {
                 let n = counts[0];
@@ -924,10 +1119,13 @@ pub fn read_offer(quote: &QuoteText, item: &str, side: Side) -> Offer {
                     .map_or(rest.len(), |(i, _)| i);
                 let rest = &rest[..end];
                 if !item_in(rest, &item) {
-                    if ITEMS
-                        .iter()
-                        .take(6)
-                        .any(|g| has(rest, g) && !g.contains(&item.as_str()))
+                    // "each box holds 6 cupcakes": the requested item is the container.
+                    let holds_other = !first_word(rest).is_empty() && item_in(&s[..n.start], &item);
+                    if holds_other
+                        || ITEMS
+                            .iter()
+                            .take(6)
+                            .any(|g| has(rest, g) && !g.contains(&item.as_str()))
                     {
                         add_open(&mut open, OpenKind::DifferentItem, side, vec![c.place()]);
                     } else if !item_in(&quote.text.to_lowercase(), &item) {

@@ -9,6 +9,30 @@ pub enum UnreadableQuote {
     Empty,
 }
 
+// Unicode's default ignorable code points: a reader sees nothing where they stand.
+fn invisible(c: char) -> bool {
+    matches!(
+        c,
+        '\u{ad}'
+            | '\u{34f}'
+            | '\u{61c}'
+            | '\u{115f}'..='\u{1160}'
+            | '\u{17b4}'..='\u{17b5}'
+            | '\u{180b}'..='\u{180f}'
+            | '\u{200b}'..='\u{200f}'
+            | '\u{202a}'..='\u{202e}'
+            | '\u{2060}'..='\u{206f}'
+            | '\u{3164}'
+            | '\u{fe00}'..='\u{fe0f}'
+            | '\u{feff}'
+            | '\u{ffa0}'
+            | '\u{fff0}'..='\u{fff8}'
+            | '\u{1bca0}'..='\u{1bca3}'
+            | '\u{1d173}'..='\u{1d17a}'
+            | '\u{e0000}'..='\u{e0fff}'
+    )
+}
+
 pub fn read_quote(
     bytes: &[u8],
     source_id: &str,
@@ -25,7 +49,16 @@ pub fn read_quote(
         return Err(UnreadableQuote::NotText);
     }
     let text = raw.strip_prefix('\u{feff}').unwrap_or(raw);
-    if text.chars().any(|c| matches!(c, '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{2069}' | '\u{feff}')) { return Err(UnreadableQuote::HiddenCharacters); }
+    let mut previous = None;
+    for c in text.chars() {
+        // U+FE0F after a symbol only chooses the emoji form; after a letter it hides.
+        let emoji_form = c == '\u{fe0f}'
+            && previous.is_some_and(|p: char| !p.is_ascii() && !p.is_alphanumeric());
+        if invisible(c) && !emoji_form {
+            return Err(UnreadableQuote::HiddenCharacters);
+        }
+        previous = Some(c);
+    }
     if text.trim().is_empty() {
         return Err(UnreadableQuote::Empty);
     }

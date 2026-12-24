@@ -503,3 +503,237 @@ fn a_price_for_several_items_is_not_a_price_for_one() {
         );
     }
 }
+
+const BASE: &str = "Packs of 30 boxes.\nRp78,000 per pack.\n";
+const FEE: &str = "Delivery Rp12,000 per order.\n";
+
+fn item_offer(text: &str, item: &str) -> sandy_core::work::quotes::Offer {
+    read_offer(
+        &read_quote(text.as_bytes(), "test", "1").unwrap(),
+        item,
+        Side::Second,
+    )
+}
+fn codes(o: &sandy_core::work::quotes::Offer) -> Vec<&'static str> {
+    o.open.iter().map(|gap| gap.kind.code()).collect()
+}
+fn delivery_stays_unknown(lines: &[&str]) {
+    let mut wrong = Vec::new();
+    for line in lines {
+        let result = offer(&format!("{BASE}{line}\n"));
+        if result.delivery.is_some() || !codes(&result).contains(&"delivery_unknown") {
+            wrong.push((*line, result.delivery, codes(&result)));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:?}");
+}
+fn price_stays_unknown(lines: &[&str]) {
+    let mut wrong = Vec::new();
+    for line in lines {
+        let result = offer(&format!("Packs of 30 boxes.\n{line}\n{FEE}"));
+        if result.pack_price.is_some() || result.open.is_empty() {
+            wrong.push((*line, result.pack_price, codes(&result)));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:?}");
+}
+
+#[test]
+fn a_denied_delivery_is_never_free() {
+    delivery_stays_unknown(&[
+        "Price does not include delivery.",
+        "Prices do not include shipping.",
+        "Price doesn't include delivery.",
+        "Our price never includes delivery.",
+        "Price not yet including delivery.",
+        "Neither price includes delivery.",
+        "Harga tdk termasuk ongkir.",
+        "Harga blm termasuk ongkir.",
+        "Harga belum juga termasuk ongkir.",
+        "Harga bukan termasuk ongkir.",
+        "Harga belum include ongkir.",
+        "Price does not\ninclude delivery.",
+        "Price Rp78,000 does not include delivery.",
+    ]);
+}
+
+#[test]
+fn a_condition_stays_with_its_charge() {
+    delivery_stays_unknown(&[
+        "Free delivery (Jakarta only)",
+        "Gratis ongkir, khusus Jakarta",
+        "Gratis ongkir, khusus Jabodetabek.",
+        "Gratis ongkir (min. 10 pak)",
+        "Gratis ongkir (min. order 10 dus)",
+        "Gratis ongkir, minimal pembelian 10 pak",
+        "Free delivery, orders of 10 packs or more",
+        "Free delivery, Jakarta area only.",
+        "Free delivery. Orders over 10 packs only.",
+        "Free delivery with a minimum order of 10 packs.",
+        "Free delivery\nfor orders of 10 packs or more.",
+        "Gratis ongkir\nuntuk pembelian minimal 10 pak",
+        "Delivery Rp12,000, Jakarta only.",
+        "Delivery Rp12,000 (per pack)",
+        "Ongkir Rp12.000 (per dus)",
+        "Delivery Rp12,000, per box",
+    ]);
+    price_stays_unknown(&[
+        "Rp78,000 per pack (min. 10 packs)",
+        "Rp78,000 per pack, for orders of 10 packs or more",
+        "Rp78,000 per pack for members only",
+    ]);
+}
+
+#[test]
+fn another_currency_is_not_rupiah() {
+    for line in [
+        "RM 1,200 per pack",
+        "1,200 ringgit per pack",
+        "THB 1,200 per pack",
+        "1,200 baht per pack of 30 boxes",
+        "1,200 yuan per pack",
+    ] {
+        let result = offer(&format!("Packs of 30 boxes.\n{line}\n{FEE}"));
+        assert_eq!(result.pack_price, None, "{line}");
+        assert_eq!(codes(&result), ["other_currency"], "{line}");
+    }
+    let result = offer(&format!("{BASE}Delivery RM 1,200 per order\n"));
+    assert_eq!(codes(&result), ["other_currency"]);
+}
+
+#[test]
+fn each_with_two_readings_is_a_question() {
+    price_stays_unknown(&[
+        "Rp78,000 each.",
+        "Packs of 30 boxes, Rp78,000 each.",
+        "30 boxes per pack, Rp78,000 each",
+        "Packs of 30 boxes at Rp2,600 each.",
+    ]);
+}
+
+#[test]
+fn weights_and_counts_are_not_thousands() {
+    for line in ["Shipping weight 25kg per order", "Berat pengiriman 25kg"] {
+        delivery_stays_unknown(&[line]);
+    }
+    let result = offer(&format!("Packs of 30 boxes, 5kg per pack\n{FEE}"));
+    assert_eq!(result.pack_price, None);
+    let result = offer(&format!("Isi 30kotak per pak\n{FEE}"));
+    assert_eq!((result.pack_size, result.pack_price), (Some(30), None));
+    let result = offer(&format!("{BASE}{FEE}Pack weighs 5kg\n"));
+    assert_eq!(result.pack_price.map(|v| v.0), Some(78000));
+    assert!(result.open.is_empty(), "{:?}", result.open);
+}
+
+#[test]
+fn an_amount_with_another_meaning_is_not_a_price_or_charge() {
+    delivery_stays_unknown(&[
+        "Potongan ongkir Rp12.000",
+        "Delivery discount Rp12,000",
+        "Delivery deposit Rp12,000",
+        "Delivery available until June 2027",
+        "Pengiriman mulai bulan Januari 2027",
+        "Pengiriman setelah Lebaran 2027",
+        "Delivery hotline 1500888",
+    ]);
+    price_stays_unknown(&[
+        "Rp78,000 off per pack",
+        "Deposit Rp78,000 per pack",
+        "Price was Rp78,000 per pack",
+        "Not Rp78,000 per pack",
+        "Rp78,000 per half pack",
+        "Rp78,000 per half box",
+        "Rp150,000 for two packs.",
+        "Rp150.000 untuk dua pak.",
+        "Discount Rp5,000 per pack.",
+        "Deposit Rp50,000 per carton.",
+    ]);
+}
+
+#[test]
+fn a_container_is_not_one_item() {
+    for (item, text) in [
+        ("cups", "Isi 30 cups per box.\nRp78,000 per box.\n"),
+        ("botol", "Satu dus isi 24 botol.\nRp120.000 per kardus.\n"),
+        (
+            "boxes",
+            "1 carton = 10 packs of 30 boxes.\nRp500,000 per carton.\n",
+        ),
+        (
+            "boxes",
+            "Carton of 10 packs.\nPacks of 30 boxes.\nRp780,000 per carton.\n",
+        ),
+        (
+            "boxes",
+            "Cupcake boxes, Rp2,500 per box.\nEach box holds 6 cupcakes.\n",
+        ),
+    ] {
+        let result = item_offer(&format!("{text}{FEE}"), item);
+        assert!(
+            result.pack_size.is_none() || result.pack_price.is_none(),
+            "{text}: {result:?}"
+        );
+        assert!(!result.open.is_empty(), "{text}");
+    }
+}
+
+#[test]
+fn a_validity_date_keeps_the_price() {
+    for line in [
+        "Prices valid until 31 January 2027.",
+        "Harga berlaku sampai 31 Januari 2027.",
+    ] {
+        let result = offer(&format!("{BASE}{FEE}{line}\n"));
+        assert_eq!(result.pack_price.map(|v| v.0), Some(78000), "{line}");
+        assert!(result.open.is_empty(), "{line}: {:?}", result.open);
+    }
+}
+
+#[test]
+fn refuses_every_invisible_character_and_control() {
+    for c in [
+        '\u{ad}',
+        '\u{34f}',
+        '\u{61c}',
+        '\u{180e}',
+        '\u{202e}',
+        '\u{2064}',
+        '\u{3164}',
+        '\u{e0041}',
+        '\u{e007f}',
+    ] {
+        assert_eq!(
+            read_quote(format!("Be{c}lum").as_bytes(), "s", "v"),
+            Err(UnreadableQuote::HiddenCharacters),
+            "U+{:04X}",
+            u32::from(c)
+        );
+    }
+    assert_eq!(
+        read_quote(b"Rp60\x08.000", "s", "v"),
+        Err(UnreadableQuote::NotText)
+    );
+    assert!(read_quote("\u{2714}\u{fe0f} Gratis".as_bytes(), "s", "v").is_ok());
+}
+
+#[test]
+fn references_approximations_and_handling_stay_guarded() {
+    let plain = offer(&format!("{BASE}{FEE}"));
+    let phone = offer(&format!("{BASE}{FEE}Phone 6281234567\n"));
+    assert_eq!((phone.facts, phone.open), (plain.facts, plain.open));
+    let about = offer(&format!(
+        "Packs of about 30 boxes.\nRp78,000 per pack.\n{FEE}"
+    ));
+    assert_eq!(about.pack_size, None);
+    assert_eq!(codes(&about), ["pack_size_unclear"]);
+    let handling = offer(&format!("{BASE}{FEE}Handling Rp78,000 per pack\n"));
+    assert_eq!(codes(&handling), ["other_amount"]);
+}
+
+#[test]
+fn a_large_file_is_read_in_reasonable_time() {
+    let text = "1 ".repeat(32_768);
+    let start = std::time::Instant::now();
+    offer(&text);
+    assert!(start.elapsed().as_secs() < 10, "{:?}", start.elapsed());
+}
