@@ -148,7 +148,7 @@ void main() {
     await tester.pumpAndSettle();
     await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
     await expectLater(tester, meetsGuideline(androidTapTargetGuideline));
-    expect(find.byTooltip('Add files'), findsOneWidget);
+    expect(find.text('Add files'), findsOneWidget, reason: 'a visible word');
     expect(find.byTooltip('Language'), findsOneWidget);
     expect(find.bySemanticsLabel(RegExp('Your request')), findsWidgets);
     semantics.dispose();

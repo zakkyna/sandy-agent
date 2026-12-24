@@ -24,6 +24,10 @@ void main() {
     'array instead of object': 'invalid_request',
     'malformed JSON': 'invalid_request',
     'duplicate key': 'invalid_request',
+    'submit missing parts': 'invalid_request',
+    'submit extra actor': 'invalid_request',
+    'receipt missing commandId': 'invalid_request',
+    'receipt extra actor': 'invalid_request',
   };
 
   String describe(HostReply reply) => switch (reply) {
@@ -43,6 +47,25 @@ void main() {
       expect(reply.operationEnabled, entry.value == 'ok');
     });
   }
+
+  test('every refusal the host can send is read as a refusal', () {
+    for (final code in [
+      'invalid_request',
+      'unsupported_operation',
+      'upgrade_required',
+      'unavailable',
+      'conflict',
+      'expired',
+      'storage_unavailable',
+    ]) {
+      final reply = decodeReply({
+        'protocol': {'major': 1, 'minor': 0},
+        'status': 'refused',
+        'code': code,
+      });
+      expect(describe(reply), code, reason: 'not a request to update the app');
+    }
+  });
 
   test('fixture client answers a fixture request', () async {
     final client = FixtureHostClient(exchanges);

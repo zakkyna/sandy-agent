@@ -12,6 +12,7 @@ import 'composer.dart';
 import 'draft.dart';
 import 'l10n/app_localizations.dart';
 import 'theme.dart';
+import 'welcome.dart';
 
 /// Hands over a frozen request. A null reply means no host took it.
 typedef SendHandler = Future<HostReply?> Function(Map<String, Object?> frozen);
@@ -293,21 +294,23 @@ class GeneralScreenState extends State<GeneralScreen>
         child: LayoutBuilder(
           builder: (context, constraints) {
             final wide = constraints.maxWidth >= _wideAt;
-            final main = Padding(
-              padding: EdgeInsets.fromLTRB(
-                wide ? 32 : 12,
-                0,
-                wide ? 32 : 12,
-                wide ? 24 : 12,
-              ),
-              child: Align(
-                alignment: const Alignment(-.5, 0),
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 720),
-                  child: LayoutBuilder(builder: _conversation),
-                ),
-              ),
-            );
+            final main = _pending.isEmpty
+                ? LayoutBuilder(builder: _welcome)
+                : Padding(
+                    padding: EdgeInsets.fromLTRB(
+                      wide ? 32 : 12,
+                      0,
+                      wide ? 32 : 12,
+                      wide ? 24 : 12,
+                    ),
+                    child: Align(
+                      alignment: const Alignment(-.5, 0),
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 720),
+                        child: LayoutBuilder(builder: _conversation),
+                      ),
+                    ),
+                  );
             if (wide) {
               return Row(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -328,24 +331,31 @@ class GeneralScreenState extends State<GeneralScreen>
                     decoration: BoxDecoration(
                       border: Border(bottom: BorderSide(color: c.line)),
                     ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
+                    child: Row(
                       children: [
-                        Semantics(
-                          header: true,
-                          child: Text(
-                            t.general,
-                            style: theme.textTheme.titleMedium,
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Semantics(
+                                header: true,
+                                child: Text(
+                                  t.general,
+                                  style: theme.textTheme.titleMedium,
+                                ),
+                              ),
+                              // Gives its room to the editor under a keyboard.
+                              if (constraints.maxHeight > 500)
+                                Text(
+                                  t.hostNotConnected,
+                                  style: theme.textTheme.bodySmall!.copyWith(
+                                    color: c.muted,
+                                  ),
+                                ),
+                            ],
                           ),
                         ),
-                        // Gives its room to the editor under a keyboard.
-                        if (constraints.maxHeight > 500)
-                          Text(
-                            t.hostNotConnected,
-                            style: theme.textTheme.bodySmall!.copyWith(
-                              color: c.muted,
-                            ),
-                          ),
+                        _languageMenu(context),
                       ],
                     ),
                   ),
@@ -386,10 +396,20 @@ class GeneralScreenState extends State<GeneralScreen>
                 color: c.docket,
                 borderRadius: BorderRadius.circular(10),
               ),
-              child: Text(t.general, style: text.labelLarge),
+              child: Row(
+                children: [
+                  Icon(Icons.chat_bubble_outline, size: 20, color: c.ink2),
+                  const SizedBox(width: 10),
+                  Expanded(child: Text(t.general, style: text.labelLarge)),
+                ],
+              ),
             ),
           ),
           const Spacer(),
+          Align(
+            alignment: AlignmentDirectional.centerStart,
+            child: _languageMenu(context, labelled: true),
+          ),
           Padding(
             padding: const EdgeInsets.all(12),
             child: Text(
@@ -402,66 +422,11 @@ class GeneralScreenState extends State<GeneralScreen>
     );
   }
 
-  /// The composer keeps its place in the tree while its surroundings change.
   Widget _conversation(BuildContext context, BoxConstraints constraints) {
-    final t = AppLocalizations.of(context);
-    final c = SandyColors.of(context);
-    final text = Theme.of(context).textTheme;
     final notice = _noticeView(context);
 
     final scale = MediaQuery.textScalerOf(context);
-    final composerBox = ConstrainedBox(
-      key: _composerKey,
-      // Its own buttons must still fit when large text meets a keyboard.
-      constraints: BoxConstraints(
-        maxHeight: math.max(constraints.maxHeight * .7, scale.scale(220)),
-      ),
-      child: _composerView(context),
-    );
-    final saveState = !_saveFailed
-        ? null
-        : Padding(
-            padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
-            child: Semantics(
-              liveRegion: true,
-              child: Text(
-                t.notSaved,
-                style: text.bodySmall!.copyWith(color: c.error),
-              ),
-            ),
-          );
-
-    if (_pending.isEmpty) {
-      // One scroll view centred on the screen: large text or a small window
-      // scrolls from the question down instead of cutting it off.
-      return Center(
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.symmetric(vertical: 16),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              ?notice,
-              Padding(
-                padding: const EdgeInsets.fromLTRB(4, 12, 4, 12),
-                child: Text(t.emptyPrompt, style: text.titleLarge),
-              ),
-              composerBox,
-              ?saveState,
-              const SizedBox(height: 8),
-              // Keeps its space so the editor does not move on the first key.
-              Visibility(
-                visible: composer.text.isEmpty,
-                maintainSize: true,
-                maintainAnimation: true,
-                maintainState: true,
-                child: _examples(context),
-              ),
-            ],
-          ),
-        ),
-      );
-    }
+    final composerBox = _composerBox(context, constraints);
 
     if (constraints.maxHeight < scale.scale(320)) {
       // Too short to dock: everything scrolls, starting at the editor.
@@ -474,7 +439,6 @@ class GeneralScreenState extends State<GeneralScreen>
             for (final request in _pending) _pendingView(context, request),
             const SizedBox(height: 12),
             composerBox,
-            ?saveState,
           ],
         ),
       );
@@ -496,29 +460,113 @@ class GeneralScreenState extends State<GeneralScreen>
           ),
         ),
         composerBox,
-        ?saveState,
       ],
     );
   }
 
-  Widget _examples(BuildContext context) {
+  /// Nothing asked yet. The question and the editor come first, and everything
+  /// scrolls together when large text or a keyboard leaves little room.
+  Widget _welcome(BuildContext context, BoxConstraints constraints) {
     final t = AppLocalizations.of(context);
     final c = SandyColors.of(context);
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        for (final example in [t.exampleOne, t.exampleTwo])
-          TextButton(
-            onPressed: () {
+    final text = Theme.of(context).textTheme;
+    final wide = constraints.maxWidth >= 640;
+    final inset = wide
+        ? math.max(40.0, (constraints.maxWidth - 720) * .3)
+        : 16.0;
+    final width = math.min(720.0, constraints.maxWidth - inset * 2);
+    final notice = _noticeView(context);
+    const overlap = 40.0;
+    return CustomScrollView(
+      slivers: [
+        SliverToBoxAdapter(
+          child: Align(
+            alignment: Alignment.topLeft,
+            child: Container(
+              width: width + inset * 2,
+              padding: EdgeInsets.fromLTRB(
+                inset,
+                (constraints.maxHeight * .11).clamp(16, 96),
+                inset,
+                0,
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  // Already large, so it need not double as well.
+                  MediaQuery.withClampedTextScaling(
+                    maxScaleFactor: 1.4,
+                    child: Semantics(
+                      header: true,
+                      child: Text(
+                        t.emptyPrompt,
+                        style: wide ? text.displaySmall : text.headlineMedium,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    t.emptyHelp,
+                    style: (wide ? text.titleMedium! : text.bodyLarge!)
+                        .copyWith(color: c.ink2, fontWeight: FontWeight.w400),
+                  ),
+                  ?notice,
+                  SizedBox(height: wide ? 28 : 20),
+                  _composerBox(context, constraints),
+                ],
+              ),
+            ),
+          ),
+        ),
+        SliverFillRemaining(
+          hasScrollBody: false,
+          child: Counter(
+            inset: inset,
+            overlap: overlap,
+            writing: !composer.content.isEmpty,
+            onExample: (example) {
               composer.insertText(example);
               _focus.requestFocus();
             },
-            style: TextButton.styleFrom(
-              foregroundColor: c.ink2,
-              alignment: AlignmentDirectional.centerStart,
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+          ),
+        ),
+      ],
+    );
+  }
+
+  /// The editor with its save warning. It keeps its place in the tree while its
+  /// surroundings change.
+  Widget _composerBox(BuildContext context, BoxConstraints constraints) {
+    final t = AppLocalizations.of(context);
+    final c = SandyColors.of(context);
+    final scale = MediaQuery.textScalerOf(context);
+    return Column(
+      key: _composerKey,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        ConstrainedBox(
+          // Its own buttons must still fit when large text meets a keyboard.
+          constraints: BoxConstraints(
+            maxHeight: math.max(constraints.maxHeight * .7, scale.scale(220)),
+          ),
+          child: _composerView(context),
+        ),
+        if (_saveFailed)
+          Container(
+            margin: const EdgeInsets.only(top: 4),
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+            decoration: BoxDecoration(
+              color: c.attentionGround,
+              borderRadius: BorderRadius.circular(10),
             ),
-            child: Text(example),
+            child: Semantics(
+              liveRegion: true,
+              child: Text(
+                t.notSaved,
+                style: Theme.of(context).textTheme.bodySmall!
+                    .copyWith(color: c.attention),
+              ),
+            ),
           ),
       ],
     );
@@ -531,6 +579,7 @@ class GeneralScreenState extends State<GeneralScreen>
     final reply = widget.settings.replies[scope.channel] as Map?;
     final blocked = composer.content.refs.any((ref) => ref.unavailable);
     final quiet = text.bodySmall!.copyWith(color: c.ink2);
+    void attach() => setState(() => _notice = _Notice.attachUnavailable);
 
     return Composer(
       controller: composer,
@@ -564,18 +613,27 @@ class GeneralScreenState extends State<GeneralScreen>
               ),
             ),
       tools: [
-        IconButton(
-          key: const Key('add'),
-          tooltip: t.attach,
-          icon: const Icon(Icons.add),
-          onPressed: () => setState(() => _notice = _Notice.attachUnavailable),
-        ),
-        _languageMenu(context),
+        // The word goes when large text needs its room for Send.
+        if (MediaQuery.textScalerOf(context).scale(1) <= 1.3)
+          TextButton.icon(
+            key: const Key('add'),
+            style: TextButton.styleFrom(foregroundColor: c.ink2),
+            icon: const Icon(Icons.add, size: 20),
+            label: Text(t.attach),
+            onPressed: attach,
+          )
+        else
+          IconButton(
+            key: const Key('add'),
+            tooltip: t.attach,
+            icon: const Icon(Icons.add),
+            onPressed: attach,
+          ),
       ],
     );
   }
 
-  Widget _languageMenu(BuildContext context) {
+  Widget _languageMenu(BuildContext context, {bool labelled = false}) {
     final t = AppLocalizations.of(context);
     final platform = Theme.of(context).platform;
     final chosen = widget.settings.language;
@@ -636,23 +694,35 @@ class GeneralScreenState extends State<GeneralScreen>
       ],
     ];
 
+    void toggle() => _menu.isOpen ? _menu.close() : _menu.open();
+
     // Not MenuAnchor: it moves focus into the menu as it opens, which would
     // end an active composition just to change the language of the controls.
     return RawMenuAnchor(
       controller: _menu,
       overlayBuilder: (context, info) => _menuPanel(context, info, menu),
       child: TextFieldTapRegion(
-        child: IconButton(
-          key: const Key('language'),
-          tooltip: t.language,
-          icon: const Icon(Icons.language),
-          onPressed: () => _menu.isOpen ? _menu.close() : _menu.open(),
-        ),
+        child: labelled
+            ? TextButton.icon(
+                key: const Key('language'),
+                style: TextButton.styleFrom(
+                  foregroundColor: SandyColors.of(context).ink2,
+                ),
+                icon: const Icon(Icons.language, size: 20),
+                label: Text(t.language),
+                onPressed: toggle,
+              )
+            : IconButton(
+                key: const Key('language'),
+                tooltip: t.language,
+                icon: const Icon(Icons.language),
+                onPressed: toggle,
+              ),
       ),
     );
   }
 
-  /// Opens above its button and stays on screen.
+  /// Opens towards the middle of the screen and stays on it.
   Widget _menuPanel(
     BuildContext context,
     RawMenuOverlayInfo info,
@@ -660,20 +730,23 @@ class GeneralScreenState extends State<GeneralScreen>
   ) {
     final c = SandyColors.of(context);
     final width = math.min(300.0, info.overlaySize.width - 16);
+    final below = info.anchorRect.center.dy < info.overlaySize.height / 2;
+    final room = below
+        ? info.overlaySize.height - info.anchorRect.bottom
+        : info.anchorRect.top;
     return Positioned(
       left: math.max(
         8,
         math.min(info.anchorRect.left, info.overlaySize.width - width - 8),
       ),
-      bottom: info.overlaySize.height - info.anchorRect.top + 4,
+      top: below ? info.anchorRect.bottom + 4 : null,
+      bottom: below ? null : info.overlaySize.height - info.anchorRect.top + 4,
       width: width,
       child: TapRegion(
         groupId: info.tapRegionGroupId,
         child: TextFieldTapRegion(
           child: ConstrainedBox(
-            constraints: BoxConstraints(
-              maxHeight: math.max(48, info.anchorRect.top - 12),
-            ),
+            constraints: BoxConstraints(maxHeight: math.max(48, room - 12)),
             child: Material(
               color: c.raised,
               elevation: 2,

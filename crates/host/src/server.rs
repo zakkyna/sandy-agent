@@ -1,11 +1,11 @@
 use crate::frames::{Frame, Input};
 use crate::workspace::{Workspace, open_workspace};
 use nix::unistd::Uid;
-use sandy_core::ports::{Clock, UnixMillis};
+use sandy_core::ports::{Clock, Session, UnixMillis};
 use sandy_core::protocol::{PROTOCOL, RefusalCode, Reply};
-use std::fs::{self, OpenOptions};
+use std::fs::{self};
 use std::io::{self, Read, Write};
-use std::os::unix::fs::{FileTypeExt, MetadataExt, OpenOptionsExt, PermissionsExt};
+use std::os::unix::fs::{FileTypeExt, MetadataExt, PermissionsExt};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::sync::{
@@ -95,18 +95,13 @@ pub fn serve(
     runtime_path: Option<&Path>,
     deadline: Duration,
 ) -> io::Result<Outcome> {
-    let workspace = Arc::new(open_workspace(workspace_path, SystemClock)?);
-    let lock = OpenOptions::new()
-        .write(true)
-        .create(true)
-        .mode(0o600)
-        .custom_flags(nix::libc::O_NOFOLLOW)
-        .open(workspace_path.join("host.lock"))?;
-    match lock.try_lock() {
-        Ok(()) => {}
-        Err(std::fs::TryLockError::WouldBlock) => return Ok(Outcome::AlreadyRunning),
-        Err(std::fs::TryLockError::Error(e)) => return Err(e),
-    }
+    let workspace = match open_workspace(workspace_path, SystemClock) {
+        Ok(workspace) => Arc::new(workspace),
+        Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
+            return Ok(Outcome::AlreadyRunning);
+        }
+        Err(error) => return Err(error),
+    };
     let runtime = runtime_path
         .map(Path::to_path_buf)
         .unwrap_or_else(default_runtime);
@@ -159,7 +154,6 @@ pub fn serve(
     }
     workspace.close();
     drop(_endpoint);
-    drop(lock);
     Ok(Outcome::Stopped)
 }
 fn refuse(stream: &mut UnixStream) -> io::Result<()> {
@@ -204,7 +198,7 @@ fn connection(
                             started.get_or_insert_with(Instant::now);
                         }
                         Input::Complete(bytes) => {
-                            send(&mut stream, &workspace.submit(&bytes))?;
+                            send(&mut stream, &workspace.submit(&Session::owner(), &bytes))?;
                             started = None;
                         }
                         Input::Invalid => {
