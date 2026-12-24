@@ -1,0 +1,28 @@
+[package]
+name = "t10a-spike"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies]
+iroh = { version = "=1.7.0", default-features = false, features = ["tls-ring"] }
+tokio = { version = "1", features = ["full"] }
+sha2 = "0.10"
+anyhow = "1"
+
+[[bin]]
+name = "t10a-host"
+path = "src/main.rs"
+
+[lib]
+crate-type = ["rlib", "cdylib"]
+
+[profile.phone]
+inherits = "release"
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
