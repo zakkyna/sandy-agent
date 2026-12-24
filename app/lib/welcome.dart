@@ -1,6 +1,7 @@
 /// The empty screen: a counter with sheets that show what each request makes.
 library;
 
+import 'package:intl/intl.dart' show NumberFormat;
 import 'package:material_ui/material_ui.dart';
 
 import 'l10n/app_localizations.dart';
@@ -37,10 +38,11 @@ class Counter extends StatelessWidget {
         ? Duration.zero
         : motionDuration;
 
+    // Three kinds of work, so nobody takes Sandy for a tool of one trade.
     final examples = [
-      (t.exampleList, _PriceSheet(title: t.sampleMenu)),
-      (t.exampleChange, _PriceSheet(title: t.sampleMenu, changed: true)),
-      (t.exampleReminder, _NoteSheet(text: t.sampleNote)),
+      (t.exampleExpenses, const _ExpenseSheet()),
+      (t.exampleCompare, const _QuoteSheet()),
+      (t.exampleInvite, _NoteSheet(text: t.sampleInvite)),
     ];
     return Stack(
       clipBehavior: Clip.none,
@@ -285,71 +287,121 @@ class _Paper extends StatelessWidget {
   );
 }
 
-class _PriceSheet extends StatelessWidget {
-  const _PriceSheet({required this.title, this.changed = false});
-  final String title;
-  final bool changed;
+const _rule = Divider(color: Color(0xFFD5DCD7));
 
-  static const _money = TextStyle(
-    fontSize: 12,
-    fontFeatures: [FontFeature.tabularFigures()],
-  );
+/// An amount as people write it in this language.
+String _amount(BuildContext context, int value) =>
+    NumberFormat.decimalPattern(Localizations.localeOf(context).languageCode)
+        .format(value);
 
-  Widget _row(String name, String amount, [String? before]) => Container(
-    padding: const EdgeInsets.symmetric(vertical: 7),
-    child: Row(
-      crossAxisAlignment: CrossAxisAlignment.baseline,
-      textBaseline: TextBaseline.alphabetic,
-      children: [
-        Expanded(child: Text(name)),
-        if (before != null) ...[
-          Text(
-            before,
-            style: _money.copyWith(
-              fontSize: 11,
-              color: _paperMuted,
-              decoration: TextDecoration.lineThrough,
-            ),
-          ),
-          const SizedBox(width: 6),
-        ],
-        Container(
-          padding: before == null
-              ? EdgeInsets.zero
-              : const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
-          color: before == null ? null : const Color(0xFFFFE08A),
-          child: Text(
-            amount,
-            style: before == null
-                ? _money
-                : _money.copyWith(fontWeight: FontWeight.w600),
-          ),
-        ),
-      ],
-    ),
-  );
+/// What the page is about and the one figure that answers the request.
+class _Answer extends StatelessWidget {
+  const _Answer(this.label, this.value, {this.marked = false});
+  final String label;
+  final int value;
+  final bool marked;
 
   @override
   Widget build(BuildContext context) => Column(
-    crossAxisAlignment: CrossAxisAlignment.stretch,
+    crossAxisAlignment: CrossAxisAlignment.start,
     children: [
-      Text(
-        title,
-        style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w600),
+      Text(label, style: const TextStyle(color: _paperMuted)),
+      Container(
+        margin: const EdgeInsets.only(bottom: 8),
+        color: marked ? const Color(0xFFFFE08A) : null,
+        child: Text(
+          'Rp${_amount(context, value)}',
+          style: const TextStyle(
+            fontSize: 26,
+            height: 1.25,
+            fontWeight: FontWeight.w600,
+            fontFeatures: [FontFeature.tabularFigures()],
+          ),
+        ),
       ),
-      const SizedBox(height: 8),
-      const Divider(color: Color(0xFFD5DCD7)),
-      _row('Banana bread', 'Rp45.000'),
-      _row(
-        'Brownies',
-        changed ? 'Rp33.000' : 'Rp30.000',
-        changed ? '30.000' : null,
-      ),
-      _row('Cinnamon roll', 'Rp18.000'),
-      _row('Lemon tart', 'Rp28.000'),
-      _row('Cheese stick', 'Rp12.000'),
     ],
   );
+}
+
+class _Row extends StatelessWidget {
+  const _Row(this.name, this.cells, {this.strong = false});
+  final String name;
+  final List<String> cells;
+  final bool strong;
+
+  @override
+  Widget build(BuildContext context) {
+    final style = TextStyle(
+      fontWeight: strong ? FontWeight.w600 : null,
+      fontFeatures: const [FontFeature.tabularFigures()],
+    );
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 6),
+      child: Row(
+        children: [
+          Expanded(child: Text(name, style: style)),
+          for (final cell in cells)
+            SizedBox(
+              width: cells.length > 1 ? 60 : null,
+              child: Text(cell, textAlign: TextAlign.end, style: style),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+class _ExpenseSheet extends StatelessWidget {
+  const _ExpenseSheet();
+
+  @override
+  Widget build(BuildContext context) {
+    final t = AppLocalizations.of(context);
+    final spent = [
+      (t.sampleGroceries, 1250000),
+      (t.samplePower, 420000),
+      (t.sampleInternet, 350000),
+      (t.sampleFuel, 300000),
+    ];
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _Answer(
+          t.sampleExpenses,
+          spent.fold(0, (total, line) => total + line.$2),
+        ),
+        _rule,
+        for (final (name, value) in spent)
+          _Row(name, [_amount(context, value)]),
+      ],
+    );
+  }
+}
+
+class _QuoteSheet extends StatelessWidget {
+  const _QuoteSheet();
+
+  @override
+  Widget build(BuildContext context) {
+    final t = AppLocalizations.of(context);
+    const price = [300000, 324000];
+    const delivery = [40000, 0];
+    final totals = [for (var i = 0; i < 2; i++) price[i] + delivery[i]];
+    List<String> cells(List<int> values) => [
+      for (final value in values) _amount(context, value),
+    ];
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _Answer(t.sampleCheaper, totals[0] - totals[1], marked: true),
+        _rule,
+        const _Row('', ['A', 'B'], strong: true),
+        _Row(t.samplePrice, cells(price)),
+        _Row(t.sampleDelivery, cells(delivery)),
+        _Row(t.sampleTotal, cells(totals), strong: true),
+      ],
+    );
+  }
 }
 
 class _NoteSheet extends StatelessWidget {
