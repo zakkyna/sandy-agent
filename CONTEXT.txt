@@ -1,8 +1,8 @@
 SANDY AGENT | Project handoff
-23 December 2026 UTC | Planning handoff for Claude Code | Rust and Flutter
+24 December 2026 UTC | Planning handoff for Claude Code | Rust and Flutter
 
 Current handoff
-- Next session. When the owner starts implementation, Claude Code leads M1 through T21b. This revision contains design, research and delivery instructions only. Start at T01 if no working implementation has appeared since.
+- Next session. Use the single /goal command in CONTRIBUTING.md under “Run M1 through M5 with Claude Code” for owner-authorized implementation. Start at T01 on a documentation-only base. Follow CLAUDE.md through the verified T21b merge and final checks on main. A blocked run stays incomplete.
 - Read CLAUDE.md, ARCHITECTURE.md sections 1–5 and the delivery map in docs/superpowers/plans/2026-12-23-sandy-agent.md. Check Git history, branches, worktrees, open PRs, CI and reviews before creating work. The initial main commit e6044d0 contains no files. Preserve later commits and uncommitted work.
 - First red test in docs/superpowers/plans/2026-12-23-sandy-agent-m1.md. Make opens_general_offline fail for the missing view. Implement only the Rust read and refusals. Verify real headless startup and reconnect. No application test or build has passed in this stack yet.
 - Split after T01. T02 owns Flutter editing, T03 owns durable receipts. Screen the document checker, local model, transport and tool isolation in independent worktrees as capacity allows. A single integrator coordinates shared files, migration order and merges.
