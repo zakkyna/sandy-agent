@@ -18,10 +18,14 @@ impl Clock for TestClock {
         UnixMillis(self.0.load(Ordering::SeqCst))
     }
 }
-struct Ids(AtomicU64);
+struct Ids(AtomicU64, &'static str);
 impl IdSource for Ids {
     fn id(&self, prefix: &str) -> std::io::Result<String> {
-        Ok(format!("{prefix}{}", self.0.fetch_add(1, Ordering::SeqCst)))
+        Ok(format!(
+            "{prefix}{}{}",
+            self.1,
+            self.0.fetch_add(1, Ordering::SeqCst)
+        ))
     }
 }
 struct Desk {
@@ -30,6 +34,7 @@ struct Desk {
     docs: Folder,
     work: String,
     message: String,
+    clock: TestClock,
 }
 impl Desk {
     fn new(text: &str) -> Self {
@@ -37,8 +42,8 @@ impl Desk {
         let clock = TestClock(Arc::new(AtomicU64::new(1234)));
         let workspace = open_workspace_with_ids(
             &temp.path().join("workspace"),
-            clock,
-            Ids(AtomicU64::new(1)),
+            clock.clone(),
+            Ids(AtomicU64::new(1), "initial_"),
         )
         .unwrap();
         let docs = Folder(temp.path().join("documents"));
@@ -94,10 +99,21 @@ impl Desk {
             docs,
             work,
             message,
+            clock,
         }
     }
     fn db(&self) -> rusqlite::Connection {
         rusqlite::Connection::open(self.temp.path().join("workspace/state/workspace.db")).unwrap()
+    }
+    fn add_job(&self, id: &str, lane: &str) {
+        let db = self.db();
+        db.execute("INSERT INTO work(id,message_id,channel_id,state,revision) SELECT ?1,message_id,channel_id,'pending',revision FROM work WHERE id=?2", [id, &self.work]).unwrap();
+        db.execute("INSERT INTO work_jobs(work_id,operation,title,language,lane) VALUES(?1,'menu_pdf','Menu','en',?2)", [id, lane]).unwrap();
+        db.execute(
+            "INSERT INTO work_inputs VALUES(?1,'source','bakery','basis')",
+            [id],
+        )
+        .unwrap();
     }
     fn item(&self) -> Value {
         let v = serde_json::to_value(self.workspace.query(
@@ -165,6 +181,118 @@ impl Desk {
             .into_iter()
             .map(|r| r.amount)
             .collect()
+    }
+}
+
+#[test]
+fn an_expired_worker_cannot_finish() {
+    let d = Desk::new("Change banana bread to 48,000");
+    let second = FakeWorker::new();
+    let first = FakeWorker::new();
+    first.push(|_| {
+        d.clock
+            .0
+            .store(1234 + sandy_host::run_work::LEASE_MS, Ordering::SeqCst);
+        assert_eq!(d.run(&second), Ok(Step::Finished(d.work.clone())));
+        None
+    });
+    assert_eq!(d.run(&first), Ok(Step::Late(d.work.clone())));
+    assert_eq!(d.counts().0, 1);
+    let states: String = d
+        .db()
+        .query_row(
+            "SELECT group_concat(state, ',') FROM attempts ORDER BY rowid",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(states, "expired,accepted");
+
+    let d = Desk::new("Change banana bread to 48,000");
+    let worker = FakeWorker::new();
+    worker.push(|_| {
+        d.clock
+            .0
+            .store(1234 + sandy_host::run_work::LEASE_MS, Ordering::SeqCst);
+        None
+    });
+    assert_eq!(d.run(&worker), Ok(Step::Late(d.work.clone())));
+    assert_eq!(d.counts().1, 0);
+}
+
+#[test]
+fn waiting_work_frees_its_place() {
+    let d = Desk::new("Change banana bread to 48,000");
+    d.add_job("second", "interactive");
+    d.add_job("third", "interactive");
+    let third = FakeWorker::new();
+    let second = FakeWorker::new();
+    second.push(|_| {
+        assert_eq!(d.run(&third), Ok(Step::Idle));
+        Some(WorkerReply::Question(
+            sandy_core::work::menu::Question::UnclearOperation {
+                text: "test".into(),
+            },
+        ))
+    });
+    let first = FakeWorker::new();
+    first.push(|_| {
+        assert_eq!(d.run(&second), Ok(Step::Asked("second".into())));
+        assert_eq!(d.run(&third), Ok(Step::Finished("third".into())));
+        None
+    });
+    assert_eq!(d.run(&first), Ok(Step::Finished(d.work.clone())));
+}
+
+#[test]
+fn background_work_leaves_room_for_the_person() {
+    let d = Desk::new("Change banana bread to 48,000");
+    d.db()
+        .execute(
+            "UPDATE work_jobs SET lane='background' WHERE work_id=?1",
+            [&d.work],
+        )
+        .unwrap();
+    d.add_job("background", "background");
+    let nested = FakeWorker::new();
+    let first = FakeWorker::new();
+    first.push(|_| {
+        assert_eq!(d.run(&nested), Ok(Step::Idle));
+        d.add_job("interactive", "interactive");
+        assert_eq!(d.run(&nested), Ok(Step::Finished("interactive".into())));
+        None
+    });
+    assert_eq!(d.run(&first), Ok(Step::Finished(d.work.clone())));
+}
+
+#[test]
+fn older_work_gets_its_turn() {
+    for with_background in [true, false] {
+        let d = Desk::new("Change banana bread to 48,000");
+        d.db()
+            .execute(
+                "UPDATE work_jobs SET lane='background' WHERE work_id=?1",
+                [&d.work],
+            )
+            .unwrap();
+        if !with_background {
+            d.db()
+                .execute("UPDATE work SET state='stopped' WHERE id=?1", [&d.work])
+                .unwrap();
+        }
+        for n in 1..=6 {
+            d.add_job(&format!("i{n}"), "interactive");
+        }
+        let worker = FakeWorker::new();
+        let mut order = Vec::new();
+        while let Step::Finished(id) = d.run(&worker).unwrap() {
+            order.push(id);
+        }
+        let mut expected: Vec<String> = (1..=6).map(|n| format!("i{n}")).collect();
+        if with_background {
+            expected.insert(3, d.work.clone());
+        }
+        assert_eq!(order, expected);
     }
 }
 #[test]
@@ -476,4 +604,396 @@ fn an_idle_look_writes_nothing() {
         .pragma_query_value(None, "data_version", |r| r.get(0))
         .unwrap();
     assert_eq!(before, after);
+}
+
+#[test]
+fn a_killed_host_finishes_the_same_menu_once() {
+    if let Ok(root) = std::env::var("SANDY_REVISION_CRASH_ROOT") {
+        let point = std::env::var("SANDY_REVISION_CRASH_POINT").unwrap();
+        let root = std::path::Path::new(&root);
+        let workspace = sandy_host::workspace::open_workspace_with_hook(
+            &root.join("workspace"),
+            TestClock(Arc::new(AtomicU64::new(1234))),
+            Ids(AtomicU64::new(1), "child_"),
+            move |hit| {
+                if hit == point {
+                    std::process::abort();
+                }
+            },
+        )
+        .unwrap();
+        run_next(
+            &workspace,
+            &Session::owner,
+            &FakeWorker::new(),
+            &Folder(root.join("documents")),
+        )
+        .unwrap();
+        panic!("crash point was not reached");
+    }
+    for point in [
+        "after_lease",
+        "before_promote",
+        "after_promote_before_candidate",
+        "after_candidate",
+        "before_publish_commit",
+        "after_commit_before_reply",
+    ] {
+        let d = Desk::new("Change banana bread to 42,000");
+        assert_eq!(
+            d.run(&FakeWorker::new()),
+            Ok(Step::Finished(d.work.clone()))
+        );
+        d.revise("Change banana bread to 48,000");
+        let root = d.temp.path().to_path_buf();
+        let work = d.work.clone();
+        drop(d.workspace);
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "a_killed_host_finishes_the_same_menu_once"])
+            .env("SANDY_REVISION_CRASH_ROOT", &root)
+            .env("SANDY_REVISION_CRASH_POINT", point)
+            .status()
+            .unwrap();
+        assert!(!status.success(), "{point}");
+        let workspace = open_workspace_with_ids(
+            &root.join("workspace"),
+            d.clock.clone(),
+            Ids(AtomicU64::new(1), "reopened_"),
+        )
+        .unwrap();
+        let view = serde_json::to_value(workspace.query(
+            &Session::owner(),
+            Query::GetOverview {
+                view_ref: "general".into(),
+            },
+        ))
+        .unwrap();
+        let item = view["view"]["work"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|x| x["workId"] == work)
+            .unwrap();
+        if point != "after_commit_before_reply" {
+            assert_eq!(item["state"], "interrupted", "{point}");
+        }
+        let worker = FakeWorker::new();
+        while run_next(&workspace, &Session::owner, &worker, &d.docs).unwrap() != Step::Idle {}
+        let db = rusqlite::Connection::open(root.join("workspace/state/workspace.db")).unwrap();
+        let (count, current): (i64, i64) = db
+            .query_row(
+                "SELECT (SELECT count(*) FROM results),(SELECT count(*) FROM current_results)",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!((count, current), (2, 1), "{point}");
+        let mut stmt = db
+            .prepare("SELECT digest FROM results ORDER BY rowid")
+            .unwrap();
+        let digests: Vec<String> = stmt
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect();
+        let first = std::fs::read(root.join("workspace/files/objects").join(&digests[0])).unwrap();
+        let second = std::fs::read(root.join("workspace/files/objects").join(&digests[1])).unwrap();
+        assert_eq!(
+            sandy_host::files::inspect_pdf::inspect_pdf(&first)
+                .unwrap()
+                .rows[0]
+                .amount,
+            "Rp42.000"
+        );
+        assert_eq!(
+            sandy_host::files::inspect_pdf::inspect_pdf(&second)
+                .unwrap()
+                .rows[0]
+                .amount,
+            "Rp48.000"
+        );
+        let current_digest: String = db.query_row("SELECT r.digest FROM current_results c JOIN results r ON r.id=c.result_id AND r.version=c.result_version", [], |r| r.get(0)).unwrap();
+        assert_eq!(current_digest, digests[1]);
+    }
+}
+
+#[test]
+fn after_lease_is_observable() {
+    let d = Desk::new("Change banana bread to 48,000");
+    let path = d.temp.path().join("workspace");
+    drop(d.workspace);
+    let hit = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let hit_hook = hit.clone();
+    let workspace = sandy_host::workspace::open_workspace_with_hook(
+        &path,
+        d.clock.clone(),
+        Ids(AtomicU64::new(1), "hook_"),
+        move |point| {
+            if point == "after_lease" {
+                hit_hook.store(true, Ordering::SeqCst);
+            }
+        },
+    )
+    .unwrap();
+    assert!(matches!(
+        run_next(&workspace, &Session::owner, &FakeWorker::new(), &d.docs),
+        Ok(Step::Finished(_))
+    ));
+    assert!(hit.load(Ordering::SeqCst));
+}
+
+#[test]
+fn a_finished_file_is_not_made_twice() {
+    let d = Desk::new("Change banana bread to 48,000");
+    let root = d.temp.path().to_path_buf();
+    drop(d.workspace);
+    let status = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "a_killed_host_finishes_the_same_menu_once"])
+        .env("SANDY_REVISION_CRASH_ROOT", &root)
+        .env("SANDY_REVISION_CRASH_POINT", "after_candidate")
+        .status()
+        .unwrap();
+    assert!(!status.success());
+    let db = rusqlite::Connection::open(root.join("workspace/state/workspace.db")).unwrap();
+    let id: String = db
+        .query_row("SELECT id FROM attempts", [], |r| r.get(0))
+        .unwrap();
+    let workspace = open_workspace_with_ids(
+        &root.join("workspace"),
+        d.clock.clone(),
+        Ids(AtomicU64::new(1), "reopened_"),
+    )
+    .unwrap();
+    let worker = FakeWorker::new();
+    assert_eq!(
+        run_next(&workspace, &Session::owner, &worker, &d.docs),
+        Ok(Step::Finished(d.work.clone()))
+    );
+    assert_eq!(worker.runs.get(), 0);
+    let row: (String, i64, String) = db
+        .query_row("SELECT id,generation,state FROM attempts", [], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+        })
+        .unwrap();
+    assert_eq!(row, (id, 2, "accepted".into()));
+}
+
+#[test]
+fn a_changed_file_after_a_restart_starts_over() {
+    let d = Desk::new("Change banana bread to 48,000");
+    let root = d.temp.path().to_path_buf();
+    drop(d.workspace);
+    let status = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "a_killed_host_finishes_the_same_menu_once"])
+        .env("SANDY_REVISION_CRASH_ROOT", &root)
+        .env("SANDY_REVISION_CRASH_POINT", "after_candidate")
+        .status()
+        .unwrap();
+    assert!(!status.success());
+    let path = d.docs.0.join("bakery");
+    let content = std::fs::read_to_string(&path)
+        .unwrap()
+        .replace("18000", "19000");
+    std::fs::write(path, content).unwrap();
+    let workspace = open_workspace_with_ids(
+        &root.join("workspace"),
+        d.clock.clone(),
+        Ids(AtomicU64::new(1), "reopened_"),
+    )
+    .unwrap();
+    let worker = FakeWorker::new();
+    assert_eq!(
+        run_next(&workspace, &Session::owner, &worker, &d.docs),
+        Ok(Step::Finished(d.work.clone()))
+    );
+    assert_eq!(worker.runs.get(), 1);
+    let db = rusqlite::Connection::open(root.join("workspace/state/workspace.db")).unwrap();
+    let states: String = db
+        .query_row("SELECT group_concat(state, ',') FROM attempts", [], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    assert_eq!(states, "superseded,accepted");
+    let digest: String = db
+        .query_row("SELECT digest FROM results", [], |r| r.get(0))
+        .unwrap();
+    let bytes = std::fs::read(root.join("workspace/files/objects").join(digest)).unwrap();
+    assert_eq!(
+        sandy_host::files::inspect_pdf::inspect_pdf(&bytes)
+            .unwrap()
+            .rows[2]
+            .amount,
+        "Rp19.000"
+    );
+}
+
+#[test]
+fn a_running_worker_learns_that_it_is_no_longer_needed() {
+    for revised in [true, false] {
+        let d = Desk::new("Change banana bread to 48,000");
+        let worker = FakeWorker::new();
+        worker.push_cancellable(|_, cancel| {
+            assert!(!cancel.cancelled());
+            if revised {
+                d.revise("Change banana bread to 42,000");
+            } else {
+                d.clock
+                    .0
+                    .store(1234 + sandy_host::run_work::LEASE_MS, Ordering::SeqCst);
+            }
+            assert!(cancel.cancelled());
+            None
+        });
+        assert_eq!(d.run(&worker), Ok(Step::Late(d.work.clone())));
+    }
+}
+
+#[test]
+fn two_expiries_ask_for_a_look() {
+    let d = Desk::new("Change banana bread to 48,000");
+    let second = FakeWorker::new();
+    second.push(|_| {
+        d.clock
+            .0
+            .store(1234 + 2 * sandy_host::run_work::LEASE_MS, Ordering::SeqCst);
+        assert_eq!(d.run(&FakeWorker::new()), Ok(Step::Idle));
+        None
+    });
+    let first = FakeWorker::new();
+    first.push(|_| {
+        d.clock
+            .0
+            .store(1234 + sandy_host::run_work::LEASE_MS, Ordering::SeqCst);
+        assert_eq!(d.run(&second), Ok(Step::Late(d.work.clone())));
+        None
+    });
+    assert_eq!(d.run(&first), Ok(Step::Late(d.work.clone())));
+    assert_eq!(d.item()["state"], "needs_review");
+    assert_eq!(d.item()["reason"], "worker_failed");
+    assert_eq!(d.run(&FakeWorker::new()), Ok(Step::Idle));
+    d.revise("Change banana bread to 42,000");
+    assert_eq!(
+        d.run(&FakeWorker::new()),
+        Ok(Step::Finished(d.work.clone()))
+    );
+}
+
+#[test]
+fn a_saved_candidate_is_not_collected() {
+    let d = Desk::new("Change banana bread to 48,000");
+    let root = d.temp.path().to_path_buf();
+    drop(d.workspace);
+    let status = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "a_killed_host_finishes_the_same_menu_once"])
+        .env("SANDY_REVISION_CRASH_ROOT", &root)
+        .env("SANDY_REVISION_CRASH_POINT", "after_candidate")
+        .status()
+        .unwrap();
+    assert!(!status.success());
+    let workspace = open_workspace_with_ids(
+        &root.join("workspace"),
+        d.clock.clone(),
+        Ids(AtomicU64::new(1), "reopened_"),
+    )
+    .unwrap();
+    let db = rusqlite::Connection::open(root.join("workspace/state/workspace.db")).unwrap();
+    let digest: String = db
+        .query_row("SELECT artifact_digest FROM attempts", [], |r| r.get(0))
+        .unwrap();
+    let path = root.join("workspace/files/objects").join(digest);
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+    }
+    std::fs::OpenOptions::new()
+        .write(true)
+        .open(&path)
+        .unwrap()
+        .set_times(std::fs::FileTimes::new().set_modified(std::time::UNIX_EPOCH))
+        .unwrap();
+    assert_eq!(
+        workspace.collect_orphans(UnixMillis(1234), std::time::Duration::ZERO),
+        Ok(0)
+    );
+    assert!(path.exists());
+    let view = serde_json::to_value(workspace.query(
+        &Session::owner(),
+        Query::GetOverview {
+            view_ref: "general".into(),
+        },
+    ))
+    .unwrap();
+    let item = view["view"]["work"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|x| x["workId"] == d.work)
+        .unwrap();
+    let req = json!({"protocol":{"major":1,"minor":0},"operation":"ReviseDirection","commandId":"new-direction","authorityGeneration":"1","directionRef":d.work,"expectedRevision":item["revision"],"scopeRef":item["scopeRef"],"change":{"kind":"text_choice","text":"Change banana bread to 42,000"}});
+    let reply = serde_json::to_value(
+        workspace.submit(&Session::owner(), &serde_json::to_vec(&req).unwrap()),
+    )
+    .unwrap();
+    assert_eq!(reply["status"], "ok");
+    assert_eq!(
+        workspace.collect_orphans(UnixMillis(1234), std::time::Duration::ZERO),
+        Ok(1)
+    );
+    assert!(!path.exists());
+}
+
+#[test]
+fn a_missing_saved_candidate_fails_even_if_the_source_changes() {
+    struct Changed<'a> {
+        folder: &'a Folder,
+        artifact: std::path::PathBuf,
+        reads: std::cell::Cell<u32>,
+    }
+    impl sandy_core::ports::Documents for Changed<'_> {
+        fn read(&self, id: &str) -> Option<Vec<u8>> {
+            let n = self.reads.get();
+            self.reads.set(n + 1);
+            let mut bytes = std::fs::read(self.folder.0.join(id)).ok()?;
+            if n > 0 {
+                std::fs::remove_file(&self.artifact).unwrap();
+                bytes.push(b'\n');
+            }
+            Some(bytes)
+        }
+    }
+    let d = Desk::new("Change banana bread to 48,000");
+    let root = d.temp.path().to_path_buf();
+    drop(d.workspace);
+    assert!(
+        !std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "a_killed_host_finishes_the_same_menu_once"])
+            .env("SANDY_REVISION_CRASH_ROOT", &root)
+            .env("SANDY_REVISION_CRASH_POINT", "after_candidate")
+            .status()
+            .unwrap()
+            .success()
+    );
+    let workspace = open_workspace_with_ids(
+        &root.join("workspace"),
+        d.clock.clone(),
+        Ids(AtomicU64::new(1), "reopened_"),
+    )
+    .unwrap();
+    let db = rusqlite::Connection::open(root.join("workspace/state/workspace.db")).unwrap();
+    let digest: String = db
+        .query_row("SELECT artifact_digest FROM attempts", [], |r| r.get(0))
+        .unwrap();
+    let docs = Changed {
+        folder: &d.docs,
+        artifact: root.join("workspace/files/objects").join(digest),
+        reads: std::cell::Cell::new(0),
+    };
+    assert_eq!(
+        run_next(&workspace, &Session::owner, &FakeWorker::new(), &docs),
+        Ok(Step::Unfinished(d.work.clone()))
+    );
+    let state: String = db
+        .query_row("SELECT state FROM attempts", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(state, "failed");
 }

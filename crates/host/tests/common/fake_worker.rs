@@ -10,7 +10,7 @@ use std::{
     path::PathBuf,
 };
 
-type Action<'a> = Box<dyn FnOnce(&Assignment) -> Option<WorkerReply> + 'a>;
+type Action<'a> = Box<dyn FnOnce(&Assignment, &dyn Cancellation) -> Option<WorkerReply> + 'a>;
 pub struct FakeWorker<'a> {
     pub runs: Cell<usize>,
     actions: RefCell<VecDeque<Action<'a>>>,
@@ -23,14 +23,22 @@ impl<'a> FakeWorker<'a> {
         }
     }
     pub fn push(&self, action: impl FnOnce(&Assignment) -> Option<WorkerReply> + 'a) {
+        self.actions
+            .borrow_mut()
+            .push_back(Box::new(move |assignment, _| action(assignment)));
+    }
+    pub fn push_cancellable(
+        &self,
+        action: impl FnOnce(&Assignment, &dyn Cancellation) -> Option<WorkerReply> + 'a,
+    ) {
         self.actions.borrow_mut().push_back(Box::new(action));
     }
 }
 impl Worker for FakeWorker<'_> {
-    fn run(&self, assignment: &Assignment, _: &dyn Cancellation) -> WorkerReply {
+    fn run(&self, assignment: &Assignment, cancellation: &dyn Cancellation) -> WorkerReply {
         self.runs.set(self.runs.get() + 1);
         if let Some(action) = self.actions.borrow_mut().pop_front()
-            && let Some(reply) = action(assignment)
+            && let Some(reply) = action(assignment, cancellation)
         {
             return reply;
         }

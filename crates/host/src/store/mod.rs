@@ -137,6 +137,39 @@ impl Store {
             ));
         }
         migrate::migrate(&mut db, now.0, new_ids, hook.as_ref())?;
+        {
+            let tx = db
+                .transaction_with_behavior(TransactionBehavior::Immediate)
+                .map_err(io::Error::other)?;
+            let channels = {
+                let mut stmt = tx.prepare("SELECT DISTINCT channel_id FROM work WHERE state='running' OR id IN (SELECT work_id FROM attempts WHERE state='leased')").map_err(io::Error::other)?;
+                let rows = stmt
+                    .query_map([], |r| r.get::<_, String>(0))
+                    .map_err(io::Error::other)?;
+                rows.collect::<rusqlite::Result<std::collections::BTreeSet<_>>>()
+                    .map_err(io::Error::other)?
+            };
+            tx.execute(
+                "UPDATE attempts SET state='released' WHERE state='leased'",
+                [],
+            )
+            .map_err(io::Error::other)?;
+            tx.execute(
+                "UPDATE work SET state='interrupted' WHERE state='running'",
+                [],
+            )
+            .map_err(io::Error::other)?;
+            if !channels.is_empty() {
+                for channel in channels
+                    .into_iter()
+                    .chain(std::iter::once("general".to_string()))
+                    .collect::<std::collections::BTreeSet<_>>()
+                {
+                    tx.execute("INSERT INTO changes(change_id,channel_id) VALUES('restart_' || (SELECT COALESCE(MAX(sequence),0)+1 FROM changes),?1)", [&channel]).map_err(io::Error::other)?;
+                }
+            }
+            tx.commit().map_err(io::Error::other)?;
+        }
         let (workspace_id, ownership_generation) = db
             .query_row(
                 "SELECT id,ownership_generation FROM workspace WHERE activation='active'",

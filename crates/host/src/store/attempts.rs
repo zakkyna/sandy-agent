@@ -4,6 +4,15 @@ use sandy_core::work::menu::{Approved, Proposal};
 use sandy_core::work::state::WorkState;
 use std::collections::{BTreeMap, BTreeSet};
 
+pub const SLOTS: u32 = 2;
+pub const INTERACTIVE_TURNS: u32 = 3;
+
+fn background_turn(recent: &[String], background: u32) -> bool {
+    background < SLOTS - 1
+        && recent.len() == INTERACTIVE_TURNS as usize
+        && recent.iter().all(|lane| lane == "interactive")
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Lane {
     Interactive,
@@ -195,11 +204,55 @@ impl Store {
             .map_err(|_| RefusalCode::StorageUnavailable)?;
         let tx = err(db.transaction_with_behavior(TransactionBehavior::Immediate))?;
         authorize(&tx, self, session)?;
+        let expired = {
+            let mut stmt = err(tx.prepare("SELECT a.id,a.work_id,w.channel_id FROM attempts a JOIN work w ON w.id=a.work_id WHERE a.state='leased' AND a.lease_expires<=?1"))?;
+            let rows = err(stmt.query_map([now.0 as i64], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                ))
+            }))?;
+            err(rows.collect::<rusqlite::Result<Vec<_>>>())?
+        };
+        let mut change_index = 0;
+        for (attempt, work, channel) in expired {
+            write(
+                &tx,
+                "UPDATE attempts SET state='expired' WHERE id=?1",
+                [&attempt],
+            )?;
+            write(
+                &tx,
+                "UPDATE work_jobs SET failures=failures+1 WHERE work_id=?1",
+                [&work],
+            )?;
+            write(
+                &tx,
+                "UPDATE work SET state=CASE WHEN (SELECT failures FROM work_jobs WHERE work_id=?1)<?2 THEN 'interrupted' ELSE 'needs_review' END,reason='worker_failed' WHERE id=?1 AND state='running'",
+                params![work, sandy_core::use_cases::accept_result::MAX_FAILURES],
+            )?;
+            changes_from(&tx, &channel, change, &mut change_index)?;
+        }
         for (source, digest) in seen {
             observed(&tx, source, digest.as_deref())?;
         }
+        let leased: u32 = err(tx.query_row(
+            "SELECT count(*) FROM attempts WHERE state='leased'",
+            [],
+            |r| r.get(0),
+        ))?;
+        let background: u32 = err(tx.query_row(
+            "SELECT count(*) FROM attempts WHERE state='leased' AND lane='background'",
+            [],
+            |r| r.get(0),
+        ))?;
+        if leased >= SLOTS {
+            err(tx.commit())?;
+            return Ok(None);
+        }
         let mut stmt=err(tx.prepare("SELECT w.id,w.channel_id,w.message_id,w.revision,j.title,j.language,j.lane,i.reference FROM work w JOIN work_jobs j ON j.work_id=w.id JOIN work_inputs i ON i.work_id=w.id AND i.kind='source' AND i.purpose='basis' WHERE w.state IN ('pending','changed','interrupted') ORDER BY CASE j.lane WHEN 'interactive' THEN 0 ELSE 1 END,w.rowid"))?;
-        let rows = err(err(stmt.query_map([], |r| {
+        let mut rows = err(err(stmt.query_map([], |r| {
             Ok((
                 r.get::<_, String>(0)?,
                 r.get::<_, String>(1)?,
@@ -213,8 +266,19 @@ impl Store {
         }))?
         .collect::<rusqlite::Result<Vec<_>>>())?;
         drop(stmt);
-        let mut change_index = 0;
+        let recent = {
+            let mut stmt =
+                err(tx.prepare("SELECT lane FROM attempts ORDER BY lease_order DESC LIMIT ?1"))?;
+            let rows = err(stmt.query_map([INTERACTIVE_TURNS], |r| r.get::<_, String>(0)))?;
+            err(rows.collect::<rusqlite::Result<Vec<_>>>())?
+        };
+        if background_turn(&recent, background) {
+            rows.sort_by_key(|row| row.6 != "background");
+        }
         for (work, channel, message, revision, title, language, lane, source) in rows {
+            if lane == "background" && background >= SLOTS - 1 {
+                continue;
+            }
             if !session.grants.contains(&channel) {
                 continue;
             }

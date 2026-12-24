@@ -10,6 +10,7 @@ use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::sync::atomic::Ordering;
 
+pub use crate::store::attempts::{INTERACTIVE_TURNS, SLOTS};
 pub const LEASE_MS: u64 = 600_000;
 pub const MAX_OUTPUT_BYTES: usize = 20 * 1024 * 1024;
 #[derive(Debug, PartialEq, Eq)]
@@ -121,6 +122,7 @@ pub fn run_next(
     else {
         return Ok(Step::Idle);
     };
+    workspace.store.hook("after_lease");
     let Some(Some(source_bytes)) = bytes.get(&lease.source_id) else {
         return Err(RefusalCode::StorageUnavailable);
     };
@@ -216,6 +218,10 @@ pub fn run_next(
     };
     let current_bytes = documents.read(&lease.source_id);
     let current_digest = current_bytes.as_ref().map(|b| hash(b));
+    let artifact_bytes = match workspace.files.open(&artifact) {
+        Ok(v) => v,
+        Err(_) => return fail(workspace, session, &lease),
+    };
     let (checks, passed) = if current_digest.as_deref() != Some(&lease.digest) {
         let expected = format!("{}@{} {}", source.source_id, source.version, source.digest);
         let found = current_digest
@@ -235,14 +241,11 @@ pub fn run_next(
             false,
         )
     } else {
-        let bytes = match workspace.files.open(&artifact) {
-            Ok(v) => v,
-            Err(_) => return fail(workspace, session, &lease),
-        };
-        let verification = match crate::files::verify_saved(&bytes, &source, &expected, &proposal) {
-            Some(v) => v,
-            None => return fail(workspace, session, &lease),
-        };
+        let verification =
+            match crate::files::verify_saved(&artifact_bytes, &source, &expected, &proposal) {
+                Some(v) => v,
+                None => return fail(workspace, session, &lease),
+            };
         let passed = matches!(verification.status, VerificationStatus::Checked { .. });
         let checks = verification
             .checks
