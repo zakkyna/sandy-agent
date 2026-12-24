@@ -119,6 +119,37 @@ fn grounds_clear_requests_in_both_languages() {
 }
 
 #[test]
+fn malformed_grouping_is_never_read_as_an_amount() {
+    let ctx = context();
+    for amount in [
+        "4,8.000",
+        "4.8,000",
+        "48,.000",
+        ",48.000",
+        "48.000,",
+        "1,000.000",
+        "1.000,000",
+        "0.048",
+        "048.000",
+        "48..000",
+        "48.00",
+    ] {
+        let question =
+            ground_instruction(&format!("Change banana bread to {amount}"), &ctx).unwrap_err();
+        assert!(
+            matches!(question, Question::UnclearAmount { .. }),
+            "{amount}: {question:?}"
+        );
+        let file = format!("product,price (Rp)\nbanana bread,\"{amount}\"\n");
+        let question = read(file.as_bytes(), "1").unwrap_err();
+        assert!(
+            matches!(question, Question::UnclearAmount { .. }),
+            "{amount}: {question:?}"
+        );
+    }
+}
+
+#[test]
 fn asks_one_question_instead_of_guessing() {
     let ctx = context();
     let key: Value =

@@ -141,6 +141,28 @@ fn find_row<'a>(name: &str, list: &'a PriceList, text: &str) -> Result<&'a Price
     }
 }
 
+/// Reads whole digits, or complete groups of three with one separator, and
+/// returns that separator. Anything else could mean another amount.
+pub fn grouped_amount(number: &str) -> Option<(u64, Option<char>)> {
+    let separator = number.chars().find(|c| matches!(c, '.' | ','));
+    if let Some(separator) = separator {
+        let mut groups = number.split(separator);
+        let first = groups.next()?;
+        if first.is_empty()
+            || first.len() > 3
+            || first.starts_with('0')
+            || groups.any(|g| g.len() != 3)
+        {
+            return None;
+        }
+    }
+    let digits: String = number.chars().filter(|c| Some(*c) != separator).collect();
+    if !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    Some((digits.parse().ok()?, separator))
+}
+
 fn parse_number(s: &str, text: &str) -> Result<u64, Question> {
     let s = s
         .trim()
@@ -148,34 +170,9 @@ fn parse_number(s: &str, text: &str) -> Result<u64, Question> {
         .or_else(|| s.trim().strip_prefix("idr"))
         .unwrap_or(s.trim())
         .trim();
-    if s.is_empty()
-        || s.chars()
-            .any(|c| !c.is_ascii_digit() && c != '.' && c != ',')
-    {
-        return Err(Question::UnclearAmount { text: text.into() });
-    }
-    let sep = if s.contains('.') {
-        Some('.')
-    } else if s.contains(',') {
-        Some(',')
-    } else {
-        None
-    };
-    if let Some(sep) = sep {
-        let parts: Vec<_> = s.split(sep).collect();
-        if parts[0].is_empty()
-            || parts[0].len() > 3
-            || parts
-                .iter()
-                .skip(1)
-                .any(|p| p.len() != 3 || !p.bytes().all(|b| b.is_ascii_digit()))
-        {
-            return Err(Question::UnclearAmount { text: text.into() });
-        }
-    }
-    s.replace(['.', ','], "")
-        .parse()
-        .map_err(|_| Question::UnclearAmount { text: text.into() })
+    grouped_amount(s)
+        .map(|(amount, _)| amount)
+        .ok_or_else(|| Question::UnclearAmount { text: text.into() })
 }
 
 fn base<'a>(
