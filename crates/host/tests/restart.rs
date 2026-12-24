@@ -748,3 +748,504 @@ fn relates_three_outcomes_to_one_message() {
         Err(RefusalCode::Conflict)
     );
 }
+
+#[test]
+fn never_points_at_missing_bytes() {
+    let temp = tempfile::tempdir().unwrap();
+    let workspace = open_workspace(temp.path(), FixedClock).unwrap();
+    let request = json!({"protocol":{"major":1,"minor":0},"operation":"OpenResult","resultId":"missing","version":"1"});
+    let reply = serde_json::to_value(
+        workspace.submit(&Session::owner(), &serde_json::to_vec(&request).unwrap()),
+    )
+    .unwrap();
+    assert_eq!(
+        reply["code"], "unavailable",
+        "missing result must be unavailable"
+    );
+    let result = result_fixture(&workspace);
+    workspace.publish_result(&Session::owner(), result).unwrap();
+    let opened = query_result(&workspace, &Session::owner(), "1");
+    std::fs::remove_file(object_path(temp.path(), &opened)).unwrap();
+    assert_eq!(
+        query_result(&workspace, &Session::owner(), "1")["code"],
+        "unavailable"
+    );
+    let view = serde_json::to_value(workspace.query(
+        &Session::owner(),
+        sandy_core::protocol::Query::GetOverview {
+            view_ref: "general".into(),
+        },
+    ))
+    .unwrap();
+    assert_eq!(view["view"]["results"][0]["status"], "unavailable");
+}
+
+fn result_fixture(
+    workspace: &sandy_host::workspace::Workspace,
+) -> sandy_host::workspace::PublishResult {
+    use sandy_host::workspace::{Check, Interpretation, PublishResult, Verdict};
+    let fixture: Value =
+        serde_json::from_str(include_str!("../../../protocol/fixtures/first-split.json")).unwrap();
+    let reply = serde_json::to_value(workspace.submit(
+        &Session::owner(),
+        &serde_json::to_vec(&fixture["frozenRequest"]).unwrap(),
+    ))
+    .unwrap();
+    let message = reply["receipt"]["message"]["messageId"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    workspace
+        .attach_work(&message, Interpretation::Outcomes(vec![None]))
+        .unwrap();
+    let view = serde_json::to_value(workspace.query(
+        &Session::owner(),
+        sandy_core::protocol::Query::GetOverview {
+            view_ref: "general".into(),
+        },
+    ))
+    .unwrap();
+    PublishResult {
+        result_id: "result".into(),
+        version: "1".into(),
+        outcome_id: view["view"]["work"][0]["workId"].as_str().unwrap().into(),
+        message_id: message,
+        expected_current: None,
+        direction_revision: view["view"]["work"][0]["revision"].as_str().unwrap().into(),
+        source_id: "source".into(),
+        source_version: "1".into(),
+        source_digest: "source-digest".into(),
+        language: "en".into(),
+        media_type: "text/plain".into(),
+        purpose: "check text".into(),
+        checks: vec![Check {
+            name: "content".into(),
+            outcome: "passed".into(),
+            evidence: "matched".into(),
+        }],
+        verdict: Verdict::Checked,
+        bytes: b"first bytes".to_vec(),
+    }
+}
+fn query_result(
+    workspace: &sandy_host::workspace::Workspace,
+    session: &Session,
+    version: &str,
+) -> Value {
+    let req = json!({"protocol":{"major":1,"minor":0},"operation":"OpenResult","resultId":"result","version":version});
+    serde_json::to_value(workspace.submit(session, &serde_json::to_vec(&req).unwrap())).unwrap()
+}
+fn object_path(root: &std::path::Path, response: &Value) -> std::path::PathBuf {
+    root.join("files/objects")
+        .join(response["result"]["artifact"]["digest"].as_str().unwrap())
+}
+
+#[test]
+fn a_failed_flush_publishes_nothing() {
+    let temp = tempfile::tempdir().unwrap();
+    let workspace = open_workspace(temp.path(), FixedClock).unwrap();
+    let result = result_fixture(&workspace);
+    workspace.set_test_flush_failure(true);
+    assert!(
+        workspace
+            .publish_result(&Session::owner(), result.clone())
+            .is_err()
+    );
+    assert_eq!(
+        query_result(&workspace, &Session::owner(), "1")["code"],
+        "unavailable"
+    );
+    let db = rusqlite::Connection::open(temp.path().join("state/workspace.db")).unwrap();
+    assert_eq!(
+        db.query_row("SELECT count(*) FROM current_results", [], |r| r
+            .get::<_, i64>(0))
+            .unwrap(),
+        0
+    );
+    workspace.set_test_flush_failure(false);
+    workspace
+        .publish_result(&Session::owner(), result.clone())
+        .unwrap();
+    let mut next = result;
+    next.version = "2".into();
+    next.expected_current = Some("1".into());
+    workspace.set_test_flush_failure(true);
+    assert!(workspace.publish_result(&Session::owner(), next).is_err());
+    assert_eq!(
+        query_result(&workspace, &Session::owner(), "1")["result"]["current"],
+        true
+    );
+    assert_eq!(
+        query_result(&workspace, &Session::owner(), "2")["code"],
+        "unavailable"
+    );
+}
+#[test]
+fn opens_the_exact_version_or_nothing() {
+    use std::os::unix::fs::PermissionsExt;
+    let temp = tempfile::tempdir().unwrap();
+    let workspace = open_workspace(temp.path(), FixedClock).unwrap();
+    let mut result = result_fixture(&workspace);
+    workspace
+        .publish_result(&Session::owner(), result.clone())
+        .unwrap();
+    let first = query_result(&workspace, &Session::owner(), "1");
+    assert_eq!(
+        std::fs::metadata(object_path(temp.path(), &first))
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777,
+        0o400
+    );
+    for name in ["files", "files/staging", "files/objects"] {
+        assert_eq!(
+            std::fs::metadata(temp.path().join(name))
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777,
+            0o700
+        );
+    }
+    result.version = "2".into();
+    result.expected_current = Some("1".into());
+    result.bytes = vec![b'x'; 40000];
+    workspace
+        .publish_result(&Session::owner(), result.clone())
+        .unwrap();
+    let second = query_result(&workspace, &Session::owner(), "2");
+    assert_eq!(
+        query_result(&workspace, &Session::owner(), "1")["result"]["status"],
+        "historical"
+    );
+    assert_eq!(
+        query_result(&workspace, &Session::owner(), "3")["code"],
+        "unavailable"
+    );
+    let mut other = Session::owner();
+    other.actor = "other".into();
+    assert_eq!(query_result(&workspace, &other, "2")["code"], "unavailable");
+    let request = |offset, length| json!({"protocol":{"major":1,"minor":0},"operation":"ReadArtifact","resultId":"result","version":"2","offset":offset,"length":length});
+    let mut encoded = String::new();
+    for (offset, length) in [(0, 32766), (32766, 7234)] {
+        let reply = serde_json::to_value(workspace.submit(
+            &Session::owner(),
+            &serde_json::to_vec(&request(offset, length)).unwrap(),
+        ))
+        .unwrap();
+        encoded.push_str(reply["data"].as_str().unwrap());
+    }
+    let alphabet = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut decoded = Vec::new();
+    for chunk in encoded.as_bytes().as_chunks::<4>().0 {
+        let mut value = 0u32;
+        for byte in chunk {
+            value = (value << 6)
+                | if *byte == b'=' {
+                    0
+                } else {
+                    alphabet.iter().position(|b| b == byte).unwrap() as u32
+                };
+        }
+        decoded.push((value >> 16) as u8);
+        if chunk[2] != b'=' {
+            decoded.push((value >> 8) as u8);
+        }
+        if chunk[3] != b'=' {
+            decoded.push(value as u8);
+        }
+    }
+    assert_eq!(decoded, result.bytes);
+    let path = object_path(temp.path(), &second);
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+    for bad in [vec![b'y'; 40000], vec![b'x'; 3]] {
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+        std::fs::write(&path, bad).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o400)).unwrap();
+        assert_eq!(
+            query_result(&workspace, &Session::owner(), "2")["code"],
+            "unavailable"
+        );
+        assert_eq!(
+            query_result(&workspace, &Session::owner(), "1")["status"],
+            "ok"
+        );
+    }
+    std::fs::remove_file(&path).unwrap();
+    assert_eq!(
+        query_result(&workspace, &Session::owner(), "2")["code"],
+        "unavailable"
+    );
+    assert!(object_path(temp.path(), &first).exists());
+}
+#[test]
+fn keeps_one_current_pointer_per_outcome() {
+    use std::sync::Arc;
+    let temp = tempfile::tempdir().unwrap();
+    let workspace = Arc::new(open_workspace(temp.path(), FixedClock).unwrap());
+    let result = result_fixture(&workspace);
+    workspace
+        .publish_result(&Session::owner(), result.clone())
+        .unwrap();
+    let threads: Vec<_> = ["2", "3"]
+        .into_iter()
+        .map(|version| {
+            let workspace = Arc::clone(&workspace);
+            let mut result = result.clone();
+            result.version = version.into();
+            result.expected_current = Some("1".into());
+            result.bytes = version.as_bytes().to_vec();
+            std::thread::spawn(move || workspace.publish_result(&Session::owner(), result))
+        })
+        .collect();
+    let results: Vec<_> = threads.into_iter().map(|t| t.join().unwrap()).collect();
+    assert_eq!(results.iter().filter(|r| r.is_ok()).count(), 1);
+    let db = rusqlite::Connection::open(temp.path().join("state/workspace.db")).unwrap();
+    assert_eq!(
+        db.query_row("SELECT count(*) FROM current_results", [], |r| r
+            .get::<_, i64>(0))
+            .unwrap(),
+        1
+    );
+    assert_eq!(
+        query_result(&workspace, &Session::owner(), "1")["result"]["status"],
+        "historical"
+    );
+    let current: String = db
+        .query_row("SELECT result_version FROM current_results", [], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    let mut candidate = result.clone();
+    candidate.version = "incomplete".into();
+    candidate.expected_current = Some(current.clone());
+    candidate.verdict = sandy_host::workspace::Verdict::Incomplete;
+    workspace
+        .publish_result(&Session::owner(), candidate)
+        .unwrap();
+    assert_eq!(
+        query_result(&workspace, &Session::owner(), "incomplete")["result"]["current"],
+        false
+    );
+    assert_eq!(
+        query_result(&workspace, &Session::owner(), &current)["result"]["current"],
+        true
+    );
+}
+#[test]
+fn collects_only_real_orphans() {
+    let temp = tempfile::tempdir().unwrap();
+    let workspace = open_workspace(temp.path(), FixedClock).unwrap();
+    let result = result_fixture(&workspace);
+    workspace.publish_result(&Session::owner(), result).unwrap();
+    let objects = temp.path().join("files/objects");
+    let staging = temp.path().join("files/staging");
+    std::fs::write(staging.join("stage-old"), b"orphan").unwrap();
+    std::fs::write(staging.join("stage-live"), b"live").unwrap();
+    for name in ["stage-old", "stage-live"] {
+        let file = std::fs::OpenOptions::new()
+            .write(true)
+            .open(staging.join(name))
+            .unwrap();
+        file.set_times(
+            std::fs::FileTimes::new()
+                .set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(1)),
+        )
+        .unwrap();
+    }
+    for name in ["old", "held", "live", "fresh"] {
+        std::fs::write(objects.join(name), b"orphan").unwrap();
+    }
+    let db = rusqlite::Connection::open(temp.path().join("state/workspace.db")).unwrap();
+    db.execute("INSERT INTO artifact_holds VALUES('held')", [])
+        .unwrap();
+    db.execute("INSERT INTO live_artifacts VALUES('live')", [])
+        .unwrap();
+    db.execute("INSERT INTO live_artifacts VALUES('stage-live')", [])
+        .unwrap();
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as u64;
+    assert_eq!(
+        workspace
+            .collect_orphans(UnixMillis(now), std::time::Duration::from_secs(60))
+            .unwrap(),
+        1
+    );
+    assert!(!staging.join("stage-old").exists());
+    assert!(staging.join("stage-live").exists());
+    for name in ["old", "held", "live"] {
+        let file = std::fs::OpenOptions::new()
+            .write(true)
+            .open(objects.join(name))
+            .unwrap();
+        file.set_times(
+            std::fs::FileTimes::new().set_modified(
+                std::time::UNIX_EPOCH + std::time::Duration::from_millis(now - 120_000),
+            ),
+        )
+        .unwrap();
+    }
+    assert_eq!(
+        workspace
+            .collect_orphans(UnixMillis(now), std::time::Duration::from_secs(60))
+            .unwrap(),
+        1
+    );
+    assert!(objects.join("fresh").exists());
+    assert!(objects.join("held").exists());
+    assert!(objects.join("live").exists());
+    assert!(!objects.join("old").exists());
+}
+
+#[test]
+fn survives_each_publish_crash_point() {
+    use sandy_core::ports::IdSource;
+    struct Ids;
+    impl IdSource for Ids {
+        fn id(&self, prefix: &str) -> std::io::Result<String> {
+            Ok(format!("{prefix}unused"))
+        }
+    }
+    if let Ok(path) = std::env::var("SANDY_PUBLISH_CRASH_WORKSPACE") {
+        let point = std::env::var("SANDY_PUBLISH_CRASH_POINT").unwrap();
+        let workspace = sandy_host::workspace::open_workspace_with_hook(
+            std::path::Path::new(&path),
+            FixedClock,
+            Ids,
+            move |name| {
+                if name == point {
+                    std::process::abort();
+                }
+            },
+        )
+        .unwrap();
+        let db = rusqlite::Connection::open(std::path::Path::new(&path).join("state/workspace.db"))
+            .unwrap();
+        let (outcome, message, direction): (String, String, String) = db
+            .query_row("SELECT id,message_id,revision FROM work LIMIT 1", [], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+            })
+            .unwrap();
+        drop(db);
+        let result = sandy_host::workspace::PublishResult {
+            result_id: "result".into(),
+            version: "2".into(),
+            outcome_id: outcome,
+            message_id: message,
+            expected_current: Some("1".into()),
+            direction_revision: direction,
+            source_id: "source".into(),
+            source_version: "1".into(),
+            source_digest: "source-digest".into(),
+            language: "en".into(),
+            media_type: "text/plain".into(),
+            purpose: "check text".into(),
+            checks: vec![sandy_host::workspace::Check {
+                name: "content".into(),
+                outcome: "passed".into(),
+                evidence: "matched".into(),
+            }],
+            verdict: sandy_host::workspace::Verdict::Checked,
+            bytes: b"new bytes".to_vec(),
+        };
+        workspace.publish_result(&Session::owner(), result).unwrap();
+        panic!("crash hook was not reached");
+    }
+    for point in [
+        "before_promote",
+        "after_promote_before_commit",
+        "after_commit_before_reply",
+    ] {
+        let temp = tempfile::tempdir().unwrap();
+        let workspace = open_workspace(temp.path(), FixedClock).unwrap();
+        let result = result_fixture(&workspace);
+        workspace.publish_result(&Session::owner(), result).unwrap();
+        drop(workspace);
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "survives_each_publish_crash_point",
+                "--nocapture",
+            ])
+            .env("SANDY_PUBLISH_CRASH_WORKSPACE", temp.path())
+            .env("SANDY_PUBLISH_CRASH_POINT", point)
+            .status()
+            .unwrap();
+        use std::os::unix::process::ExitStatusExt;
+        assert_eq!(status.signal(), Some(nix::libc::SIGABRT));
+        let workspace = open_workspace(temp.path(), FixedClock).unwrap();
+        let old = query_result(&workspace, &Session::owner(), "1");
+        let new = query_result(&workspace, &Session::owner(), "2");
+        if point == "after_commit_before_reply" {
+            assert_eq!(new["result"]["current"], true);
+            assert_eq!(old["result"]["status"], "historical");
+        } else {
+            assert_eq!(old["result"]["current"], true);
+            assert_eq!(new["code"], "unavailable");
+        }
+    }
+}
+
+#[test]
+fn opens_populated_schema_001() {
+    use sandy_core::ports::IdSource;
+    struct FixedIds(std::sync::atomic::AtomicUsize);
+    impl IdSource for FixedIds {
+        fn id(&self, prefix: &str) -> std::io::Result<String> {
+            Ok(format!(
+                "{prefix}{:04}",
+                self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+            ))
+        }
+    }
+    let temp = tempfile::tempdir().unwrap();
+    let workspace = sandy_host::workspace::open_workspace_with_ids(
+        temp.path(),
+        FixedClock,
+        FixedIds(std::sync::atomic::AtomicUsize::new(0)),
+    )
+    .unwrap();
+    let result = result_fixture(&workspace);
+    workspace.publish_result(&Session::owner(), result).unwrap();
+    drop(workspace);
+    let workspace = open_workspace(temp.path(), FixedClock).unwrap();
+    assert_eq!(
+        query_result(&workspace, &Session::owner(), "1")["result"]["current"],
+        true
+    );
+    let db = rusqlite::Connection::open(temp.path().join("state/workspace.db")).unwrap();
+    let (version, created, message): (i64,i64,String) = db.query_row("SELECT (SELECT version FROM schema_migrations),(SELECT created FROM messages),(SELECT id FROM messages)", [], |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?))).unwrap();
+    assert_eq!((version, created, message.as_str()), (1, 1234, "msg_0002"));
+}
+
+#[test]
+fn result_exchange_fixtures_match() {
+    let cases: Vec<Value> = serde_json::from_str(include_str!(
+        "../../../protocol/fixtures/result-exchanges.json"
+    ))
+    .unwrap();
+    let temp = tempfile::tempdir().unwrap();
+    let workspace = open_workspace(temp.path(), FixedClock).unwrap();
+    let mut result = result_fixture(&workspace);
+    result.bytes = b"abc".to_vec();
+    workspace
+        .publish_result(&Session::owner(), result.clone())
+        .unwrap();
+    for case in cases {
+        let request = serde_json::to_vec(&case["request"]).unwrap();
+        assert!(sandy_core::protocol::decode_request(&request).is_ok());
+        let actual = serde_json::to_value(workspace.submit(&Session::owner(), &request)).unwrap();
+        let mut expected = case["reply"].clone();
+        if expected.get("result").is_some() {
+            expected["result"]["outcomeId"] = json!(result.outcome_id);
+            expected["result"]["messageId"] = json!(result.message_id);
+            expected["result"]["directionRevision"] = json!(result.direction_revision);
+        }
+        assert_eq!(actual, expected, "{}", case["name"]);
+        let decoded: sandy_core::protocol::Reply = serde_json::from_value(actual.clone()).unwrap();
+        assert_eq!(serde_json::to_value(decoded).unwrap(), actual);
+    }
+}

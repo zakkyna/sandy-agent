@@ -55,3 +55,16 @@ pub trait Fingerprint {
         value: &serde_json::Value,
     ) -> Result<String, crate::protocol::RefusalCode>;
 }
+
+#[derive(Clone, Debug)]
+pub struct Artifact {
+    pub digest: String,
+    pub size: u64,
+}
+
+pub trait Artifacts {
+    type Staged;
+    fn stage(&self, bytes: &[u8]) -> std::io::Result<Self::Staged>;
+    fn promote(&self, staged: Self::Staged) -> std::io::Result<Artifact>;
+    fn open(&self, artifact: &Artifact) -> std::io::Result<Vec<u8>>;
+}

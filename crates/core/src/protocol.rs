@@ -20,8 +20,22 @@ pub enum Request {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Query {
-    GetOverview { view_ref: String },
-    GetReceipt { command_id: String },
+    GetOverview {
+        view_ref: String,
+    },
+    GetReceipt {
+        command_id: String,
+    },
+    OpenResult {
+        result_id: String,
+        version: String,
+    },
+    ReadArtifact {
+        result_id: String,
+        version: String,
+        offset: u64,
+        length: u64,
+    },
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -157,6 +171,16 @@ pub enum RefusalCode {
     StorageUnavailable,
 }
 
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ResultStatus {
+    Draft,
+    Checked,
+    Incomplete,
+    Historical,
+    Unavailable,
+}
+
 #[derive(Clone, Debug, Serialize, PartialEq, Eq)]
 #[serde(tag = "status", rename_all = "snake_case")]
 pub enum Reply {
@@ -168,6 +192,16 @@ pub enum Reply {
     Accepted {
         protocol: ProtocolVersion,
         receipt: Receipt,
+    },
+    #[serde(rename = "ok")]
+    Result {
+        protocol: ProtocolVersion,
+        result: Value,
+    },
+    #[serde(rename = "ok")]
+    Artifact {
+        protocol: ProtocolVersion,
+        data: String,
     },
     Refused {
         protocol: ProtocolVersion,
@@ -184,6 +218,8 @@ impl<'de> Deserialize<'de> for Reply {
                 protocol: ProtocolVersion,
                 view: Option<Box<View>>,
                 receipt: Option<Box<Receipt>>,
+                result: Option<Value>,
+                data: Option<String>,
             },
             Refused {
                 protocol: ProtocolVersion,
@@ -195,6 +231,8 @@ impl<'de> Deserialize<'de> for Reply {
                 protocol,
                 view: Some(view),
                 receipt: None,
+                result: None,
+                data: None,
             } => Ok(Self::Ok {
                 protocol,
                 view: *view,
@@ -203,10 +241,33 @@ impl<'de> Deserialize<'de> for Reply {
                 protocol,
                 view: None,
                 receipt: Some(receipt),
+                result: None,
+                data: None,
             } => Ok(Self::Accepted {
                 protocol,
                 receipt: *receipt,
             }),
+            WireReply::Ok {
+                protocol,
+                view: None,
+                receipt: None,
+                result: Some(result),
+                data: None,
+            } => {
+                let status = result
+                    .get("status")
+                    .cloned()
+                    .ok_or_else(|| de::Error::custom("missing result status"))?;
+                let _: ResultStatus = serde_json::from_value(status).map_err(de::Error::custom)?;
+                Ok(Self::Result { protocol, result })
+            }
+            WireReply::Ok {
+                protocol,
+                view: None,
+                receipt: None,
+                result: None,
+                data: Some(data),
+            } => Ok(Self::Artifact { protocol, data }),
             WireReply::Refused { protocol, code } => Ok(Self::Refused { protocol, code }),
             _ => Err(de::Error::custom("unsupported reply")),
         }
@@ -248,6 +309,26 @@ pub struct View {
     pub results: Vec<Value>,
     pub questions: Vec<Value>,
     pub work: Vec<Value>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct ReadArtifactRequest {
+    protocol: ProtocolVersion,
+    operation: String,
+    result_id: String,
+    version: String,
+    offset: u64,
+    length: u64,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct OpenResultRequest {
+    protocol: ProtocolVersion,
+    operation: String,
+    result_id: String,
+    version: String,
 }
 
 #[derive(Deserialize)]
@@ -340,6 +421,35 @@ pub fn decode_request(bytes: &[u8]) -> Result<Request, RefusalCode> {
             let _ = (request.protocol, request.operation);
             Ok(Request::Query(Query::GetOverview {
                 view_ref: request.view_ref,
+            }))
+        }
+        "ReadArtifact" => {
+            let request: ReadArtifactRequest =
+                serde_json::from_value(value).map_err(|_| RefusalCode::InvalidRequest)?;
+            let _ = (request.protocol, request.operation);
+            if !valid_id(&request.result_id)
+                || !valid_id(&request.version)
+                || request.length > 32768
+            {
+                return Err(RefusalCode::InvalidRequest);
+            }
+            Ok(Request::Query(Query::ReadArtifact {
+                result_id: request.result_id,
+                version: request.version,
+                offset: request.offset,
+                length: request.length,
+            }))
+        }
+        "OpenResult" => {
+            let request: OpenResultRequest =
+                serde_json::from_value(value).map_err(|_| RefusalCode::InvalidRequest)?;
+            let _ = (request.protocol, request.operation);
+            if !valid_id(&request.result_id) || !valid_id(&request.version) {
+                return Err(RefusalCode::InvalidRequest);
+            }
+            Ok(Request::Query(Query::OpenResult {
+                result_id: request.result_id,
+                version: request.version,
             }))
         }
         "GetReceipt" => {

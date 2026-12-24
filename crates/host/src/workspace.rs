@@ -1,4 +1,6 @@
+use crate::files::artifacts::Files;
 use crate::store::Store;
+use sandy_core::ports::Artifacts;
 use sandy_core::ports::{Clock, IdSource, Session, UnixMillis};
 use sandy_core::protocol::{
     MessagePart, PROTOCOL, Query, RefusalCode, Reply, Request, decode_request,
@@ -7,6 +9,7 @@ use std::fs::{self, DirBuilder, File, OpenOptions};
 use std::io;
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::Path;
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 pub type OpenError = io::Error;
@@ -29,6 +32,8 @@ pub struct Workspace {
     ids: Box<dyn IdSource>,
     closed: AtomicBool,
     store: Store,
+    files: Files,
+    artifact_lock: Mutex<()>,
     _lock: WorkspaceLock,
 }
 
@@ -112,12 +117,15 @@ pub fn open_workspace_with_hook(
         .id("ws_")
         .and_then(|workspace_id| ids.id("host_").map(|host_id| (workspace_id, host_id)));
     let store = Store::open(&path, opened_at, new_ids, Box::new(hook))?;
+    let files = Files::new(directory)?;
     Ok(Workspace {
         opened_at,
         clock: Box::new(clock),
         ids: Box::new(ids),
         closed: AtomicBool::new(false),
         store,
+        files,
+        artifact_lock: Mutex::new(()),
         _lock: WorkspaceLock(lock),
     })
 }
@@ -138,11 +146,48 @@ impl Workspace {
             return Reply::refused(RefusalCode::Unavailable);
         }
         match query {
+            Query::OpenResult { result_id, version } => {
+                match self.result_bytes(session, &result_id, &version) {
+                    Ok((result, _)) => Reply::Result {
+                        protocol: PROTOCOL,
+                        result,
+                    },
+                    Err(_) => Reply::refused(RefusalCode::Unavailable),
+                }
+            }
+            Query::ReadArtifact {
+                result_id,
+                version,
+                offset,
+                length,
+            } => match self.result_bytes(session, &result_id, &version) {
+                Ok((_, bytes)) if length <= 32768 && offset <= bytes.len() as u64 => {
+                    let start = offset as usize;
+                    let end = start.saturating_add(length as usize).min(bytes.len());
+                    Reply::Artifact {
+                        protocol: PROTOCOL,
+                        data: base64(&bytes[start..end]),
+                    }
+                }
+                _ => Reply::refused(RefusalCode::Unavailable),
+            },
             Query::GetOverview { view_ref } => match self.store.overview(session, view_ref) {
-                Ok(view) => Reply::Ok {
-                    protocol: PROTOCOL,
-                    view,
-                },
+                Ok(mut view) => {
+                    for result in &mut view.results {
+                        let id = result["resultId"].as_str().unwrap_or_default().to_owned();
+                        let version = result["version"].as_str().unwrap_or_default().to_owned();
+                        *result = match self.result_bytes(session, &id, &version) {
+                            Ok((value, _)) => value,
+                            Err(_) => {
+                                serde_json::json!({"resultId":id,"version":version,"status":"unavailable"})
+                            }
+                        };
+                    }
+                    Reply::Ok {
+                        protocol: PROTOCOL,
+                        view,
+                    }
+                }
                 Err(code) => Reply::refused(code),
             },
             Query::GetReceipt { command_id } => match self.store.receipt(session, &command_id) {
@@ -213,5 +258,91 @@ impl Workspace {
             .map_err(|_| RefusalCode::StorageUnavailable)?;
         self.store
             .attach_work(message_id, interpretation, change, ids)
+    }
+}
+
+pub use crate::store::{Check, PublishResult, Verdict};
+fn base64(bytes: &[u8]) -> String {
+    const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::new();
+    for chunk in bytes.chunks(3) {
+        let n = ((chunk[0] as u32) << 16)
+            | ((chunk.get(1).copied().unwrap_or(0) as u32) << 8)
+            | chunk.get(2).copied().unwrap_or(0) as u32;
+        out.push(ALPHABET[((n >> 18) & 63) as usize] as char);
+        out.push(ALPHABET[((n >> 12) & 63) as usize] as char);
+        out.push(if chunk.len() > 1 {
+            ALPHABET[((n >> 6) & 63) as usize] as char
+        } else {
+            '='
+        });
+        out.push(if chunk.len() > 2 {
+            ALPHABET[(n & 63) as usize] as char
+        } else {
+            '='
+        });
+    }
+    out
+}
+impl Workspace {
+    pub fn set_test_flush_failure(&self, fail: bool) {
+        self.files.fail_flush(fail);
+    }
+    pub fn publish_result(
+        &self,
+        session: &Session,
+        result: PublishResult,
+    ) -> Result<(), RefusalCode> {
+        if self.closed.load(Ordering::SeqCst) {
+            return Err(RefusalCode::Unavailable);
+        }
+        let _guard = self
+            .artifact_lock
+            .lock()
+            .map_err(|_| RefusalCode::StorageUnavailable)?;
+        self.store.authorize_publish(session, &result)?;
+        let staged = self
+            .files
+            .stage(&result.bytes)
+            .map_err(|_| RefusalCode::StorageUnavailable)?;
+        self.store.hook("before_promote");
+        let artifact = self
+            .files
+            .promote(staged)
+            .map_err(|_| RefusalCode::StorageUnavailable)?;
+        self.store.hook("after_promote_before_commit");
+        self.store
+            .publish(session, &result, &artifact, &self.files)?;
+        self.store.hook("after_commit_before_reply");
+        Ok(())
+    }
+    fn result_bytes(
+        &self,
+        session: &Session,
+        id: &str,
+        version: &str,
+    ) -> Result<(serde_json::Value, Vec<u8>), RefusalCode> {
+        let _guard = self
+            .artifact_lock
+            .lock()
+            .map_err(|_| RefusalCode::Unavailable)?;
+        let (result, artifact) = self.store.result(session, id, version)?;
+        let bytes = self
+            .files
+            .open(&artifact)
+            .map_err(|_| RefusalCode::Unavailable)?;
+        Ok((result, bytes))
+    }
+    pub fn collect_orphans(
+        &self,
+        now: UnixMillis,
+        grace: std::time::Duration,
+    ) -> Result<usize, RefusalCode> {
+        let _guard = self
+            .artifact_lock
+            .lock()
+            .map_err(|_| RefusalCode::StorageUnavailable)?;
+        self.store
+            .collect_orphans(&[&self.files.staging, &self.files.objects], now, grace)
     }
 }
