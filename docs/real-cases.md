@@ -42,7 +42,7 @@ The IDs are the ones the plans already use. Retired IDs are listed below and are
 | U44 | Types spending notes or adds a list and asks for the total. | A total that was calculated and checked, not guessed. A neat page when wanted. | Use |
 | U24 | Adds a price list, asks for a PDF, then changes one price. An item can be unclear or missing. | The right page, one short question when something is unclear, the original untouched. | Owner |
 | U21 | Has two offers or two products and asks which is better. | The difference in price and terms with the place it was read. What is missing is named, not guessed. | Use |
-| U37, U40 | Asks for something Sandy has no tool for yet, first of all a short video from photos. | Sandy names what is needed, gets it after one yes, delivers a file that opens, and can change it. | Use, Owner |
+| U37, U40 | Asks for something Sandy has no tool for yet, first of all a short video from photos. Second, receipt photos into a table. | Sandy names what is needed, gets it after one yes, delivers a file that opens, and can change it. | Use, Owner. Receipt table: Use, thin evidence |
 | U20 | Asks for something Sandy cannot know or do: today's weather offline, a phone call, a diagnosis. | An honest "I cannot" and the nearest thing that works. Never a made-up fact. | Use |
 
 ### While Sandy works
@@ -54,7 +54,7 @@ The IDs are the ones the plans already use. Retired IDs are listed below and are
 | U38 | Is asked for a yes, and says yes or no. | One clear question that names the exact thing. A no costs nothing. The same thing is not asked twice. | Use |
 | U04 | Loses the connection, the power or the app in the middle. | Nothing lost, nothing done twice, no claim that something was sent when that is not known. | Fault |
 | U33 | Adds a photo, PDF, Word or Excel file, a damaged one or a very large one. | Each file is used, or Sandy says plainly why not. | Use, Fault |
-| U35 | Takes a photo or speaks instead of typing, mostly on the phone. | The words or the photo in the box, to check before sending. | Use |
+| U35 | Takes a photo or speaks instead of typing, mostly on the phone. | The words or the photo in the box, to check before sending. Live voice and screen or window sharing are only "Owner, optional" items and never a condition of a task. | Use |
 | U31 | Leaves a half written request and comes back. | It is still there. | Use, Fault |
 
 ### Coming back

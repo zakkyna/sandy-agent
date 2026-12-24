@@ -117,7 +117,7 @@ Revised 25 December 2026: languages that are not shipped are no longer needed, s
 ### T21b Expanded decision
 
 - [ ] U18, U28, U45. Repeat T21a on the expanded build with T15b and T16–T19 for what is claimed. Mark each item passed, failed or not verified. A simulation proves simulated behavior only.
-- [ ] U36. Regular ChatGPT, Claude or WhatsApp users write, add a file and send on desktop, iPhone and Android with the [reference comparison](../../chat-composer.md#how-to-prove-it-feels-right). Record failures and unmeasured platforms in `reports/composer-readiness.md`.
+- [ ] U36. Regular ChatGPT, Claude or WhatsApp users write, add a file and send on desktop, iPhone and Android with the [reference comparison](../../chat-composer.md#reference-coverage). Record failures and unmeasured platforms in `reports/composer-readiness.md`.
 - [ ] U36, U34. A person types and sends while a reply streams. Repeat the [T02 measurements](2026-12-23-sandy-agent-m1.md#exercise-the-editor-in-general) against the [targets](../../chat-composer.md#how-to-prove-it-feels-right). A fast number never excuses lost input.
 - [ ] U26, U29. Decide on the Linux service and Docker separately. Name package, host, storage, connection and AI route. Check the full day run, lost phone and restore. Turn off only unsupported setups.
 - [ ] U01, U10. Review the T11b findings. Fix a return step people miss before claiming it.

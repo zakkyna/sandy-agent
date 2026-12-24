@@ -129,11 +129,13 @@ On an unpaired phone, offer **Scan connection code**. Show the name of the compu
 
 #### Writing to Sandy
 
-Start with a growing text area, **+**, a microphone and the primary action. A person can type a sentence and send it immediately. They can also expand a long draft, paste a screenshot, select a quote, undo edits, dictate a correction, or start a live voice conversation. Keep the keyboard, caret and reading position stable while answers arrive. The same controls work in General and in a project.
+Start with a growing text area, **+**, a microphone and the primary action. A person can type a sentence and send it immediately. They can also expand a long draft, paste a screenshot, select a quote, undo edits, dictate a correction, or start a live voice conversation (Owner, optional). Keep the keyboard, caret and reading position stable while answers arrive. The same controls work in General and in a project.
 
 **A shortcut for a repeat task.** Drop in a spreadsheet, type `/create` and choose PDF. Type `@skill` and choose **Menu layout**. Mention Friday's PDF with `@` and add “Keep the layout. Use today’s prices.” Show the selected skill and exact source versions in the draft. Allow inspection, removal and replacement. The **+** menu exposes the same choices to someone who never uses shortcuts. No selection grants access or executes a command. Ordinary requests use the same selection rules without a shortcut. A deliberate choice takes precedence. If it becomes unavailable, ask before replacing it.
 
 **Bring any file.** Choose multiple files, drop or paste them, take a photo, share from another app or reuse a Library result. Accept any format within stated resource and policy limits. Show upload progress, destination, retry and cancel for each item. Explain which parts can be read, converted or only kept. Never claim to have analyzed an unread file. Keep the draft on the composing device until the user chooses to share it.
+
+Live voice and screen or window sharing are "Owner, optional". No task depends on them. Dictation and photo (U35) are required.
 
 **Keep writing while Sandy works.** Queue the next message by default during a reply, choose **Steer now** to change the active job or press **Stop** independently. Restore unsent drafts after interruption. Voice, screen sharing, tools, model and source choices stay available through the [full interaction design](docs/chat-composer.md#what-the-person-can-do) where supported. Check capability gaps and responsiveness against both reference apps on real devices.
 
@@ -510,11 +512,11 @@ The origin of each case, the research behind it and the retired IDs are in [real
 | U31 | Leaves a half written request and comes back. | It is still there. |
 | U33 | Adds a photo, PDF, Word or Excel file, a damaged one or a very large one. | Each file is used, or Sandy says plainly why not. |
 | U34 | Writes the next thing while Sandy still works, or presses Stop. | The words are kept. Stop stops. Nothing runs twice. |
-| U35 | Takes a photo or speaks instead of typing, mostly on the phone. | The words or the photo in the box, to check before sending. |
+| U35 | Takes a photo or speaks instead of typing, mostly on the phone. | The words or the photo in the box, to check before sending. Live voice and screen or window sharing are only "Owner, optional" items and never a condition of a task. |
 | U36 | Is used to ChatGPT, Claude or WhatsApp. | Writing, adding a file and sending feel the same. |
-| U37 | Asks for something Sandy has no tool for yet, first of all a short video from photos. | Sandy names what is needed, gets it after one yes, delivers a file that opens, and can change it. |
+| U37 | Asks for something Sandy has no tool for yet, first of all a short video from photos. Second, receipt photos into a table. | Sandy names what is needed, gets it after one yes, delivers a file that opens, and can change it. |
 | U38 | Is asked for a yes, and says yes or no. | One clear question that names the exact thing. A no costs nothing. The same thing is not asked twice. |
-| U40 | Asks for something Sandy has no tool for yet, first of all a short video from photos. | Sandy names what is needed, gets it after one yes, delivers a file that opens, and can change it. |
+| U40 | Asks for something Sandy has no tool for yet, first of all a short video from photos. Second, receipt photos into a table. | Sandy names what is needed, gets it after one yes, delivers a file that opens, and can change it. |
 | U41 | Says "shorter", "not that", "one more", "in English" after an answer. | The same text changed. No new start, nothing invented. |
 | U42 | Adds a PDF or a long text and asks what it says, or for one date or amount in it. | The answer and where it stands in the file. "It is not in there" when it is not. |
 | U43 | Asks to have a lesson or a school question explained. | Steps a learner can follow, then practice when wanted. |

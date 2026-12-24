@@ -21,14 +21,14 @@
 
 **Reusable trial.** Give each person a fictional bakery price list on a computer. Include banana bread at Rp45,000, brownies at Rp30,000 and a cinnamon roll at Rp18,000. Use an equivalent list with different products and prices for each repeat. Explain the desired result without showing buttons or a prompt recipe. Ask for a version with banana bread at Rp48,000 while away. Keep the two other rows intact. For a separate ambiguity check, give the bakery two sizes of banana bread with different prices.
 
-**Second task and answer key.** A bakery needs at least 110 boxes. Compare whole packs from one supplier at a time. Do not place an order. A sells packs of 24 for Rp60,000 each and charges Rp40,000 per order. B sells packs of 30 for Rp78,000 each and charges Rp12,000 per order. Assume no other costs or volume discounts. Keep the following key with the evaluator.
+**Second task and answer key.** A person needs at least 100 bottles of drinking water. Compare whole boxes from one shop at a time. Do not place an order. A sells boxes of 24 for Rp45,000 each and delivers for Rp20,000. B sells boxes of 40 for Rp70,000 each and delivers for Rp10,000. Assume no other costs or volume discounts. Keep the following key with the evaluator.
 
 | Supplier | Quantity purchased | Goods and delivery | Total |
 |---|---|---|---|
-| A | 5 × 24 = 120 boxes | Rp300,000 + Rp40,000 | Rp340,000 |
-| B | 4 × 30 = 120 boxes | Rp312,000 + Rp12,000 | Rp324,000 |
+| A | 5 × 24 = 120 bottles | Rp225,000 + Rp20,000 | Rp245,000 |
+| B | 3 × 40 = 120 bottles | Rp210,000 + Rp10,000 | Rp220,000 |
 
-B saves Rp16,000. Withhold B's delivery charge in a separate variant. Ask for that amount or explain that B costs less only if delivery is below Rp28,000. Treating the missing charge as zero fails the case. Use this public example to train evaluators. Prepare fresh equivalent quotes, including a different winner, and freeze the expected results before testing.
+B saves Rp25,000. Withhold B's delivery charge in a separate variant. Ask for that amount or explain that B costs less only if delivery is below Rp35,000. Treating the missing charge as zero fails the case. Use this public example to train evaluators. Prepare fresh equivalent quotes, including a different winner, and freeze the expected results before testing.
 
 **Fair comparison.** Use each product's easiest supported workflow. Include a clean xopc installation and a run with its easiest supported sign-in. Record the effort to get there. Observe Ada and Link on a real device when available. Allow a phone-only route to win if it meets the person's need. A manual transfer can complete a document. Count the transfer as work and leave remote control unproven. Record the need to leave a computer awake and any connection costs.
 

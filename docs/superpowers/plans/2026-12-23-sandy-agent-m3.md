@@ -20,7 +20,7 @@
 
 - [ ] U21. A person has two offers and a minimum quantity and asks which is better. Run `compares whole packs including delivery` with the [supplier key](../../../reports/pilot-baseline.md#the-first-task-and-phone-comparison). Lowest unit price, a missing cost as zero or rounding down must fail.
 - [ ] U21. The person asks in English or Indonesian with no account. The real model finds each amount, unit, delivery term and currency in the offer and shows where. Local code computes whole packs and adds delivery once. No silent currency conversion.
-- [ ] U21, U44. A person needs 110 boxes. A sells 5 packs of 24 for Rp340,000 with delivery, B 4 packs of 30 for Rp324,000. Show the Rp16,000 saving. If B's delivery fee is missing, ask for it or say B wins below Rp28,000. No order is placed.
+- [ ] U21, U44. A person needs at least 100 bottles of water. Shop A sells 24 for Rp45,000 and delivers for Rp20,000: 5 boxes, Rp245,000. Shop B sells 40 for Rp70,000 and delivers for Rp10,000: 3 boxes, Rp220,000. Show the Rp25,000 saving. If B's delivery is missing, ask, or say B wins below Rp35,000. No order is placed.
 - [ ] U21. The person tries fresh offers with another winner, a tie, an exact multiple, a missing charge and a changed file. Grade answer, place and arithmetic separately. Nothing is ordered.
 - [ ] U41, U21. After the comparison the person says “shorter” or asks “what if”. The same answer changes. A what-if changes no file.
 
@@ -61,7 +61,7 @@
 - [ ] U35. A person takes a photo or speaks, denies access, cancels, gets a call or loses the phone connection. Capture stops and temporary input is cleared. The draft stays.
 - [ ] U35. A person dictates offline with a phone or computer. Try [whisper.cpp](https://github.com/ggml-org/whisper.cpp/blob/v1.9.6/README.md#memory-usage), `tiny` first, `base` if errors need it. Check notices, size, memory, battery, time and price errors by language. Typing works without it.
 - [ ] U35, U16. A person dictates Rp45,000 in Indonesian and English, edits it to Rp48,000 and sends. Only the edited text is used. Audio leaving the phone needs a yes first and no leaves the draft.
-- [ ] U35. A person talks live, interrupts, mutes, reads captions and returns to text, or shares a photo or screen where supported. Recording is shown and stops at once. A microphone yes never gives camera or screen access.
+- [ ] Owner, optional, never a condition of this task. A person talks live, interrupts, mutes, reads captions and returns to text, or shares a screen or window. Recording is shown and stops at once. A microphone yes never gives camera or screen access.
 - [ ] U35. Run `flutter test test/capture_test.dart test/composer_test.dart`, then check recording, text and stop on each device and service. No unapproved transfer or lost draft. Record U33–U35 in `reports/composer-readiness.md`. Unproven media stays off.
 
 **Verify** with `cargo test --locked -p sandy-host --test provider --test scope` and `./scripts/check`. Record U08, U09, U19–U25, U33–U35 and U38 where applicable in `reports/m3-services.md`. List version, permissions, actual destination, allowed task, usage certainty, scope, evidence and removal procedure for each route. Label fake checks explicitly. Disable a failing optional adapter without changing the user's selection or erasing work.
@@ -121,10 +121,9 @@ Revised 25 December 2026: the scoring study is no longer needed, see [real cases
 | Task family for fresh briefs | Independent checks |
 |---|---|
 | [Animated social video](../../../reports/pilot-baseline.md#auto-find-the-right-tools-comparison) | Start without a renderer. Use the included model, a real approved download and local processing with no AI account or extra fee. Play the exported MP4 independently, check motion, photos, wording, timing and framing. Repeat after a correction. Reopen both versions. |
-| Reduce noise in a fictional voice recording | Check playback, duration, the retained spoken words and the change in a known noise-only interval against an independent reference. Listen for missing speech. No live microphone permission is needed. |
-| Turn fictional receipt photos into a spreadsheet | Reopen the workbook with an independent reader. Compare rows, dates, currency, amounts and total against the source key. An unreadable amount must remain unresolved. |
+| Turn fictional receipt photos into a table | Reopen the workbook with an independent reader. Compare rows, dates, currency, amounts and total against the source key. An unreadable amount must remain unresolved. |
 
-- [ ] U37, U40. The video must really be made, plus one other row chosen before the run. A demo, a list or a finished setup does not count. A wrong file is rejected even if the tool says success.
+- [ ] U37, U40. The video and the receipt table must really be made. A demo, a list or a finished setup does not count. A wrong file is rejected even if the tool says success.
 - [ ] U40, U25. On the phone the person changes the video, opens it and reuses the tool with no new download. Disabling the tool keeps old files. Nothing is posted or charged.
 
 **Verify** with `cargo test --locked -p sandy-host --test discovery --test capability_install --test tool_result --test provider` and `./scripts/check`. Independently repeat the real packaged runs. In `reports/auto-find.md` record U37, U38 and U40 by host, language, catalog revision, selected components, consent, setup and reuse counts, time, charges, actual file checks and gaps. Separate simulated and live evidence. Label simulated sign-in explicitly. A real connection stays unavailable until [T12c](#t12c-connect-one-eligible-service-at-a-time) passes for that service, including account switching, revocation and return to the job. Record a missing or assisted run as a gap in T20a and T21a. A false success, unauthorized action or leak blocks the affected route until corrected and retested. Neither outcome prevents an honest assessment of the rest of the build.
