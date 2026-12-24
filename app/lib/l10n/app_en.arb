@@ -1,7 +1,7 @@
 {
   "@@locale": "en",
   "appName": "Sandy",
-  "general": "General",
+  "general": "Chat",
   "emptyPrompt": "What do you need done?",
   "emptyHelp": "Write it the way you would ask a person. Sandy does the work and checks the result.",
   "examplesLabel": "Or start from an example",
@@ -255,9 +255,9 @@
       }
     }
   },
-  "openFile": "Open file",
+  "openFile": "Open",
   "saveCopy": "Save",
-  "changeAgain": "Change it again",
+  "changeAgain": "Change",
   "makeAgain": "Make it again",
   "openChecked": "Open the checked version",
   "pageLoading": "Getting the page",
@@ -401,10 +401,6 @@
   "workStopped": "Stopped",
   "stopWork": "Stop",
   "needsYou": "Waiting for you",
-  "ready": "Ready",
-  "underWay": "Under way",
-  "nothingWaiting": "Nothing is waiting for you",
-  "nothingHere": "Nothing here now",
   "showMore": "{count} more",
   "@showMore": {
     "placeholders": {
@@ -417,7 +413,7 @@
   "newSince": "New",
   "look": "Look",
   "notNow": "Not now",
-  "library": "Library",
+  "library": "Files",
   "libraryEmpty": "No files yet",
   "libraryEmptyHint": "Every file Sandy makes for you appears here",
   "allTopics": "All",
@@ -467,5 +463,10 @@
       }
     }
   },
-  "pressFigure": "Press a figure to see where it was written"
+  "pressFigure": "Press a figure to see where it was written",
+  "whileAway": "While you were away",
+  "answerIt": "Answer",
+  "checkedShort": "Checked",
+  "seeDetails": "See details",
+  "hideDetails": "Hide details"
 }

@@ -1,10 +1,9 @@
-/// Where everything stands: what needs the person, what is ready and what is
-/// still going. One line per goal, however often it changed.
+/// What needs the person, what is ready and what still runs. One line per goal,
+/// however often it changed.
 library;
 
 import 'package:material_ui/material_ui.dart';
 
-import 'composer.dart' show isDesktop;
 import 'l10n/app_localizations.dart';
 import 'theme.dart';
 
@@ -38,220 +37,51 @@ List<GoalView> inOrder(Iterable<GoalView> goals) => [
   ...goals.where((g) => !g.urgent && !g.unread),
 ];
 
-class StandingView extends StatefulWidget {
-  const StandingView({super.key, required this.goals, required this.onOpen});
+/// What happened while the person was away, as one short list: questions first,
+/// then finished files, then what still runs. Nothing to tell, nothing shown.
+class Recap extends StatefulWidget {
+  const Recap({super.key, required this.goals, required this.onOpen});
   final List<GoalView> goals;
   final ValueChanged<GoalView> onOpen;
 
   @override
-  State<StandingView> createState() => _StandingViewState();
+  State<Recap> createState() => _RecapState();
 }
 
-class _StandingViewState extends State<StandingView> {
-  static const _few = 3;
-  final _all = <Standing>{};
-
-  /// The group that is open where only one fits.
-  Standing? _picked;
+class _RecapState extends State<Recap> {
+  static const _few = 4;
+  bool _all = false;
 
   @override
   Widget build(BuildContext context) {
-    final groups = [
+    final t = AppLocalizations.of(context);
+    final c = SandyColors.of(context);
+    final text = Theme.of(context).textTheme;
+    final goals = [
       for (final standing in Standing.values)
-        (standing, inOrder(widget.goals.where((g) => g.standing == standing))),
+        ...inOrder(widget.goals.where((g) => g.standing == standing)),
     ];
-    return LayoutBuilder(
-      builder: (context, box) {
-        final beside =
-            box.maxWidth >= MediaQuery.textScalerOf(context).scale(560);
-        if (beside) {
-          return Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              for (final (i, (standing, goals)) in groups.indexed) ...[
-                if (i > 0) const SizedBox(width: 24),
-                Expanded(child: _group(context, standing, goals, true)),
-              ],
-            ],
-          );
-        }
-        // Three words of this size no longer fit in one row.
-        if (box.maxWidth < MediaQuery.textScalerOf(context).scale(300)) {
-          return Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              for (final (standing, goals) in groups)
-                if (goals.isNotEmpty || standing == Standing.needsYou)
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 16),
-                    child: _group(context, standing, goals, true),
-                  ),
-            ],
-          );
-        }
-        final open =
-            _picked ??
-            groups
-                .firstWhere((g) => g.$2.isNotEmpty, orElse: () => groups.first)
-                .$1;
-        return Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                for (final (standing, goals) in groups)
-                  Expanded(child: _tab(context, standing, goals, open)),
-              ],
-            ),
-            _group(
-              context,
-              open,
-              groups.firstWhere((g) => g.$1 == open).$2,
-              false,
-            ),
-          ],
-        );
-      },
-    );
-  }
-
-  String _label(AppLocalizations t, Standing standing) => switch (standing) {
-    Standing.needsYou => t.needsYou,
-    Standing.ready => t.ready,
-    Standing.underWay => t.underWay,
-  };
-
-  Color _color(SandyColors c, Standing standing, List<GoalView> goals) =>
-      goals.isEmpty
-      ? c.muted
-      : standing == Standing.needsYou
-      ? c.attention
-      : c.ink;
-
-  Widget _tab(
-    BuildContext context,
-    Standing standing,
-    List<GoalView> goals,
-    Standing open,
-  ) {
-    final t = AppLocalizations.of(context);
-    final c = SandyColors.of(context);
-    final text = Theme.of(context).textTheme;
-    final color = _color(c, standing, goals);
-    return Semantics(
-      button: true,
-      selected: standing == open,
-      label: '${_label(t, standing)}, ${goals.length}',
-      excludeSemantics: true,
-      onTap: () => setState(() => _picked = standing),
-      child: InkWell(
-        key: Key('tab-${standing.name}'),
-        onTap: () => setState(() => _picked = standing),
-        child: Container(
-          padding: const EdgeInsets.fromLTRB(0, 4, 8, 6),
-          decoration: BoxDecoration(
-            border: Border(
-              bottom: BorderSide(
-                color: standing == open ? color : c.line,
-                width: 2,
-              ),
-            ),
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                '${goals.length}',
-                style: text.headlineMedium!.copyWith(color: color),
-              ),
-              Text(
-                _label(t, standing),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: text.bodySmall!.copyWith(
-                  color: color,
-                  fontWeight: standing == open ? FontWeight.w600 : null,
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _group(
-    BuildContext context,
-    Standing standing,
-    List<GoalView> goals,
-    bool headed,
-  ) {
-    final t = AppLocalizations.of(context);
-    final c = SandyColors.of(context);
-    final text = Theme.of(context).textTheme;
-    final label = _label(t, standing);
-    final calls = standing == Standing.needsYou && goals.isNotEmpty;
-    final color = _color(c, standing, goals);
-    final open = _all.contains(standing);
-    final shown = open ? goals : goals.take(_few);
+    if (goals.isEmpty) return const SizedBox.shrink();
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        if (headed)
-          Semantics(
-            header: true,
-            label: '$label, ${goals.length}',
-            excludeSemantics: true,
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.baseline,
-              textBaseline: TextBaseline.alphabetic,
-              children: [
-                Text(
-                  '${goals.length}',
-                  style: text.headlineMedium!.copyWith(color: color),
-                ),
-                const SizedBox(width: 8),
-                Flexible(
-                  child: Text(
-                    label,
-                    style: text.labelLarge!.copyWith(color: color),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        if (headed) ...[
-          const SizedBox(height: 4),
-          Divider(
-            color: calls ? c.attention : c.line,
-            thickness: calls ? 2 : 1,
-          ),
+        Semantics(
+          header: true,
+          child: Text(t.whileAway, style: text.titleLarge),
+        ),
+        const SizedBox(height: 8),
+        for (final goal in _all ? goals : goals.take(_few)) ...[
+          Divider(color: c.line),
+          _goal(context, goal),
         ],
-        if (goals.isEmpty)
-          Padding(
-            padding: const EdgeInsets.symmetric(vertical: 12),
-            child: Text(
-              standing == Standing.needsYou ? t.nothingWaiting : t.nothingHere,
-              style: text.bodySmall!.copyWith(color: c.muted),
-            ),
-          ),
-        for (final goal in shown) _goal(context, goal),
+        Divider(color: c.line),
         if (goals.length > _few)
           Align(
             alignment: AlignmentDirectional.centerStart,
             child: TextButton(
-              key: Key('all-${standing.name}'),
-              onPressed: () => setState(
-                () => open ? _all.remove(standing) : _all.add(standing),
-              ),
-              style: TextButton.styleFrom(
-                foregroundColor: c.ink2,
-                minimumSize: const Size(48, 48),
-                padding: const EdgeInsetsDirectional.only(end: 12),
-                alignment: AlignmentDirectional.centerStart,
-              ),
-              child: Text(open ? t.showLess : t.showMore(goals.length - _few)),
+              key: const Key('recap-all'),
+              onPressed: () => setState(() => _all = !_all),
+              child: Text(_all ? t.showLess : t.showMore(goals.length - _few)),
             ),
           ),
       ],
@@ -259,43 +89,62 @@ class _StandingViewState extends State<StandingView> {
   }
 
   Widget _goal(BuildContext context, GoalView goal) {
+    final t = AppLocalizations.of(context);
     final c = SandyColors.of(context);
     final text = Theme.of(context).textTheme;
-    return InkWell(
-      key: Key('goal-${goal.id}'),
-      onTap: () => widget.onOpen(goal),
-      child: Container(
-        constraints: BoxConstraints(
-          minHeight: isDesktop(Theme.of(context).platform) ? 44 : 56,
-        ),
-        padding: const EdgeInsets.symmetric(vertical: 8),
-        decoration: BoxDecoration(
-          border: Border(bottom: BorderSide(color: c.line)),
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Text(
-              goal.name,
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-              semanticsLabel: goal.unread
-                  ? '${AppLocalizations.of(context).newSince}, ${goal.name}'
-                  : null,
-              style: text.bodyMedium!.copyWith(
-                fontWeight: goal.unread ? FontWeight.w600 : FontWeight.w400,
+    final asks = goal.standing == Standing.needsYou;
+    final action = switch (goal.standing) {
+      Standing.needsYou => t.answerIt,
+      Standing.ready => t.openFile,
+      Standing.underWay => '',
+    };
+    return MergeSemantics(
+      child: InkWell(
+        key: Key('goal-${goal.id}'),
+        onTap: () => widget.onOpen(goal),
+        child: Container(
+          constraints: const BoxConstraints(minHeight: 60),
+          padding: const EdgeInsets.symmetric(vertical: 8),
+          child: Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      goal.name,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      semanticsLabel: goal.unread
+                          ? '${t.newSince}, ${goal.name}'
+                          : null,
+                      style: text.bodyLarge!.copyWith(
+                        fontWeight: goal.unread ? FontWeight.w600 : null,
+                      ),
+                    ),
+                    Text(
+                      goal.detail,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: text.bodySmall!.copyWith(
+                        color: asks ? c.attention : c.ink2,
+                      ),
+                    ),
+                  ],
+                ),
               ),
-            ),
-            Text(
-              goal.detail,
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-              style: text.bodySmall!.copyWith(
-                color: goal.urgent ? c.attention : c.ink2,
-              ),
-            ),
-          ],
+              if (action.isNotEmpty) ...[
+                const SizedBox(width: 12),
+                Text(
+                  action,
+                  style: text.labelLarge!.copyWith(
+                    color: asks ? c.attention : c.accent,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ],
+            ],
+          ),
         ),
       ),
     );

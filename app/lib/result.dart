@@ -6,7 +6,6 @@ import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 
-import 'composer.dart' show isDesktop;
 import 'l10n/app_localizations.dart';
 import 'theme.dart';
 
@@ -57,6 +56,7 @@ class ResultView {
     this.items = 0,
     this.changes = const [],
     this.checks = const [],
+    this.answer,
     this.pageRatio = 842 / 595,
   });
   final String id;
@@ -69,6 +69,9 @@ class ResultView {
   final int items;
   final List<Change> changes;
   final List<Check> checks;
+
+  /// The figure a person looks for first, such as the total of a list.
+  final ({String label, String value})? answer;
 
   /// Height of the page for a width of one.
   final double pageRatio;
@@ -226,6 +229,7 @@ class _ResultSheetState extends State<ResultSheet>
                           child: _Docket(
                             result: result,
                             onOlder: result.version > 1 ? widget.onOlder : null,
+                            onSave: current ? widget.onSave : null,
                           ),
                         ),
                       ),
@@ -251,12 +255,6 @@ class _ResultSheetState extends State<ResultSheet>
                               ? t.makeAgain
                               : t.openChecked,
                         ),
-                      ),
-                    if (current && widget.onSave != null)
-                      TextButton(
-                        key: const Key('save-result'),
-                        onPressed: widget.onSave,
-                        child: Text(t.saveCopy),
                       ),
                     if (widget.onRevise != null)
                       TextButton(
@@ -663,103 +661,118 @@ class _ResultHistoryState extends State<ResultHistory> {
   }
 }
 
-/// The slip that says what was checked, torn off along its upper edge.
-class _Docket extends StatelessWidget {
-  const _Docket({required this.result, required this.onOlder});
+/// The slip that says what was checked, torn off along its upper edge. It
+/// says the answer and that it was checked. Everything else waits for a press.
+class _Docket extends StatefulWidget {
+  const _Docket({required this.result, required this.onOlder, this.onSave});
   final ResultView result;
   final VoidCallback? onOlder;
+  final VoidCallback? onSave;
+
+  @override
+  State<_Docket> createState() => _DocketState();
+}
+
+class _DocketState extends State<_Docket> {
+  bool _open = false;
 
   @override
   Widget build(BuildContext context) {
+    final result = widget.result;
+    final onOlder = widget.onOlder;
     final t = AppLocalizations.of(context);
     final c = SandyColors.of(context);
     final text = Theme.of(context).textTheme;
-    final scale = MediaQuery.textScalerOf(context);
     final sound = result.state == ResultState.checked;
     final ground = sound ? c.docket : c.attentionGround;
 
+    // A line that is not fine is never folded away.
     final lines = docketLines(result.checks);
-    final checks = Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        if (!sound)
-          Padding(
-            padding: const EdgeInsets.only(bottom: 8),
-            child: Text(switch (result.state) {
-              ResultState.incomplete => t.notAllChecked,
-              ResultState.outdated => t.resultOutdated,
-              _ => t.resultChangedOutside,
-            }, style: text.titleMedium!.copyWith(color: c.attention)),
-          ),
-        for (final line in lines) _LineView(line: line, result: result),
-      ],
-    );
-    final headline = _headline(context);
-
+    final shown = _open
+        ? lines
+        : [
+            for (final line in lines)
+              if (line.state != CheckState.passed) line,
+          ];
+    final scaled = MediaQuery.textScalerOf(context);
     return DocketSlip(
       color: ground,
-      child: LayoutBuilder(
-        builder: (context, constraints) {
-          final wide = constraints.maxWidth >= scale.scale(500);
-          return Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (!sound)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: Text(switch (result.state) {
+                ResultState.incomplete => t.notAllChecked,
+                ResultState.outdated => t.resultOutdated,
+                _ => t.resultChangedOutside,
+              }, style: text.titleMedium!.copyWith(color: c.attention)),
+            ),
+          _headline(context),
+          const SizedBox(height: 4),
+          Wrap(
+            spacing: 4,
+            crossAxisAlignment: WrapCrossAlignment.center,
             children: [
-              if (wide)
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    SizedBox(
-                      width: constraints.maxWidth * .38,
-                      child: headline,
-                    ),
-                    const SizedBox(width: 20),
-                    Expanded(child: checks),
-                  ],
-                )
-              else ...[
-                headline,
-                const SizedBox(height: 16),
-                checks,
-              ],
-              const SizedBox(height: 10),
-              Wrap(
-                spacing: 16,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                children: [
-                  Text(
-                    result.source.isEmpty
-                        ? t.versionNumber(result.version)
-                        : t.versionFrom(result.version, result.source),
-                    style: text.bodySmall!.copyWith(color: c.ink2),
-                  ),
-                  if (onOlder != null)
-                    InkWell(
-                      key: const Key('older-result'),
-                      onTap: onOlder,
-                      child: ConstrainedBox(
-                        constraints: BoxConstraints(
-                          minHeight: isDesktop(Theme.of(context).platform)
-                              ? 32
-                              : 48,
-                        ),
-                        child: Center(
-                          widthFactor: 1,
-                          child: Text(
-                            t.olderVersion(result.version - 1),
-                            style: text.bodySmall!.copyWith(
-                              color: c.accent,
-                              decoration: TextDecoration.underline,
-                              decorationColor: c.accent,
-                            ),
-                          ),
-                        ),
+              if (sound)
+                Padding(
+                  padding: const EdgeInsetsDirectional.only(end: 8),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        Icons.check_circle,
+                        size: scaled.scale(20),
+                        color: c.accent,
                       ),
-                    ),
-                ],
-              ),
+                      const SizedBox(width: 6),
+                      Text(
+                        t.checkedShort,
+                        style: text.labelLarge!.copyWith(color: c.accent),
+                      ),
+                    ],
+                  ),
+                ),
+              if (lines.isNotEmpty)
+                TextButton(
+                  key: const Key('docket-details'),
+                  style: TextButton.styleFrom(
+                    foregroundColor: c.ink2,
+                    padding: const EdgeInsets.symmetric(horizontal: 8),
+                  ),
+                  onPressed: () => setState(() => _open = !_open),
+                  child: Text(_open ? t.hideDetails : t.seeDetails),
+                ),
             ],
-          );
-        },
+          ),
+          for (final line in shown) _LineView(line: line, result: result),
+          if (_open) ...[
+            const SizedBox(height: 10),
+            Text(
+              result.source.isEmpty
+                  ? t.versionNumber(result.version)
+                  : t.versionFrom(result.version, result.source),
+              style: text.bodySmall!.copyWith(color: c.ink2),
+            ),
+            Wrap(
+              children: [
+                if (onOlder != null)
+                  TextButton(
+                    key: const Key('older-result'),
+                    onPressed: onOlder,
+                    child: Text(t.olderVersion(result.version - 1)),
+                  ),
+                if (widget.onSave != null)
+                  TextButton(
+                    key: const Key('save-result'),
+                    onPressed: widget.onSave,
+                    child: Text(t.saveCopy),
+                  ),
+              ],
+            ),
+          ],
+        ],
       ),
     );
   }
@@ -769,7 +782,20 @@ class _Docket extends StatelessWidget {
     final t = AppLocalizations.of(context);
     final c = SandyColors.of(context);
     final text = Theme.of(context).textTheme;
+    final result = widget.result;
     final changes = result.changes;
+    if (result.answer case (:final label, :final value) when changes.isEmpty) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(label, style: text.labelLarge),
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Text(value, style: text.headlineMedium),
+          ),
+        ],
+      );
+    }
     if (changes.isEmpty) {
       return Column(
         crossAxisAlignment: CrossAxisAlignment.start,

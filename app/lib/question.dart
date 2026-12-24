@@ -101,6 +101,8 @@ class _QuestionCardState extends State<QuestionCard> {
     final members = question.members;
     final together = members.where((m) => !_apart.containsKey(m.id)).length;
     final ready = _choice != null && !widget.sending;
+    // One piece of work needs no second press to confirm the first.
+    final direct = members.length < 2;
 
     return Align(
       alignment: AlignmentDirectional.topStart,
@@ -123,7 +125,7 @@ class _QuestionCardState extends State<QuestionCard> {
                 header: true,
                 child: Text(question.text, style: text.titleLarge),
               ),
-              if (members.isNotEmpty)
+              if (!direct)
                 Padding(
                   padding: const EdgeInsets.only(top: 4),
                   child: Text(
@@ -149,7 +151,15 @@ class _QuestionCardState extends State<QuestionCard> {
                           selected: choice.id == _choice,
                           onTap: widget.sending
                               ? null
-                              : () => setState(() => _choice = choice.id),
+                              : () {
+                                  setState(() => _choice = choice.id);
+                                  if (direct) {
+                                    widget.onAnswer((
+                                      choice: choice.id,
+                                      apart: const {},
+                                    ));
+                                  }
+                                },
                         ),
                       ),
                   ],
@@ -170,30 +180,32 @@ class _QuestionCardState extends State<QuestionCard> {
                   for (final member in members) _member(context, member),
                 ],
               ],
-              const SizedBox(height: 12),
-              FilledButton(
-                key: const Key('answer'),
-                style: FilledButton.styleFrom(
-                  minimumSize: const Size(0, 48),
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 24,
-                    vertical: 12,
+              if (!direct) ...[
+                const SizedBox(height: 12),
+                FilledButton(
+                  key: const Key('answer'),
+                  style: FilledButton.styleFrom(
+                    minimumSize: const Size(0, 48),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 24,
+                      vertical: 12,
+                    ),
+                  ),
+                  onPressed: ready && together > 0
+                      ? () => widget.onAnswer((
+                          choice: _choice!,
+                          apart: Map.unmodifiable(_apart),
+                        ))
+                      : null,
+                  child: Text(
+                    _choice == null
+                        ? t.pickAnswer
+                        : together > 1
+                        ? t.useAnswerFor(together)
+                        : t.useAnswer,
                   ),
                 ),
-                onPressed: ready && together > 0 || ready && members.isEmpty
-                    ? () => widget.onAnswer((
-                        choice: _choice!,
-                        apart: Map.unmodifiable(_apart),
-                      ))
-                    : null,
-                child: Text(
-                  _choice == null
-                      ? t.pickAnswer
-                      : together > 1
-                      ? t.useAnswerFor(together)
-                      : t.useAnswer,
-                ),
-              ),
+              ],
             ],
           ),
         ),
