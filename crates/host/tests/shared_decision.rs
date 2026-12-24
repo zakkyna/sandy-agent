@@ -1,0 +1,410 @@
+#[path = "common/launch.rs"]
+mod launch;
+use launch::Launch;
+use sandy_core::ports::Session;
+use sandy_core::protocol::{RefusalCode, Reply};
+
+#[test]
+fn commits_the_split_once() {
+    let fixture = Launch::new(true);
+    let session = Session::owner();
+    let overview = fixture.overview(&session);
+    let scope = overview["view"]["questions"][0]["scopeRef"]
+        .as_str()
+        .unwrap();
+    let answer = fixture.answer(&session, scope, "answer-1");
+    let db = fixture.db();
+    let reply = fixture
+        .workspace
+        .submit(&session, &serde_json::to_vec(&answer).unwrap());
+    let store_revision: String = db
+        .query_row("SELECT revision FROM work WHERE id='store'", [], |row| {
+            row.get(0)
+        })
+        .unwrap();
+    assert_ne!(
+        store_revision, "1",
+        "Store must move with the answered decision"
+    );
+    assert_ne!(reply, Reply::refused(RefusalCode::UnsupportedOperation));
+    assert_eq!(fixture.value("store"), launch::date(26));
+    assert_eq!(fixture.value("app"), launch::date(26));
+    assert_eq!(
+        fixture.value("book"),
+        serde_json::json!({"kind":"month","year":2027,"month":4})
+    );
+    assert_eq!(fixture.value("home"), launch::date(12));
+    assert_eq!(
+        fixture
+            .workspace
+            .submit(&session, &serde_json::to_vec(&answer).unwrap()),
+        reply
+    );
+    let receipt = serde_json::to_value(&reply).unwrap();
+    assert!(receipt["receipt"].get("message").is_none());
+    assert_eq!(
+        receipt["receipt"]["applied"],
+        serde_json::json!(["store", "app"])
+    );
+    assert_eq!(receipt["receipt"]["held"], serde_json::json!(["book"]));
+    assert_eq!(fixture.count("decision_answers"), 1);
+    assert_eq!(fixture.count("pending_work"), 3);
+}
+
+fn question<'a>(view: &'a serde_json::Value, id: &str) -> &'a serde_json::Value {
+    view["view"]["questions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|q| q["decisionId"] == id)
+        .unwrap()
+}
+fn scope(view: &serde_json::Value) -> &str {
+    question(view, "launch")["scopeRef"].as_str().unwrap()
+}
+
+#[test]
+fn a_failure_after_one_member_changes_nothing() {
+    use std::sync::atomic::Ordering;
+    let fixture = Launch::new(true);
+    let owner = Session::owner();
+    let overview = fixture.overview(&owner);
+    let answer = fixture.answer(&owner, scope(&overview), "fault");
+    fixture.fail.store(true, Ordering::SeqCst);
+    assert_eq!(fixture.send(&owner, &answer)["code"], "storage_unavailable");
+    for work in ["store", "app", "book", "home"] {
+        assert_eq!(fixture.value(work), launch::date(12));
+    }
+    assert_eq!(fixture.count("decision_answers"), 0);
+    assert_eq!(fixture.count("pending_work"), 0);
+    assert_eq!(fixture.count("receipts"), 0);
+    let invalid: i64 = fixture
+        .db()
+        .query_row(
+            "SELECT count(*) FROM previews WHERE state='invalidated'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(invalid, 0);
+}
+
+#[test]
+fn applies_the_second_change_to_the_remaining_group() {
+    let fixture = Launch::new(true);
+    let owner = Session::owner();
+    let before = fixture.overview(&owner);
+    let answer = fixture.answer(&owner, scope(&before), "first");
+    assert_eq!(fixture.send(&owner, &answer)["status"], "ok");
+    let current = fixture.overview(&owner);
+    let question = question(&current, "launch");
+    assert_eq!(question["members"], serde_json::json!(["app", "store"]));
+    let revision: String = fixture
+        .db()
+        .query_row("SELECT revision FROM work WHERE id='store'", [], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    let change = serde_json::json!({"protocol":{"major":1,"minor":0},"operation":"ReviseDirection","commandId":"second","authorityGeneration":"1","directionRef":"store","expectedRevision":revision,"scopeRef":question["scopeRef"],"change":launch::march(5)});
+    assert_eq!(fixture.send(&owner, &change)["status"], "ok");
+    assert_eq!(fixture.value("store"), launch::march(5));
+    assert_eq!(fixture.value("app"), launch::march(5));
+    assert_eq!(
+        fixture.value("book"),
+        serde_json::json!({"kind":"month","year":2027,"month":4})
+    );
+    assert_eq!(fixture.value("home"), launch::date(12));
+    let cover: (String, String) = fixture
+        .db()
+        .query_row(
+            "SELECT result_id,result_version FROM current_results WHERE work_id='book'",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(cover, ("cover".into(), "1".into()));
+    let mut book_owner = owner.clone();
+    book_owner.grants.push("book".into());
+    let read = serde_json::json!({"protocol":{"major":1,"minor":0},"operation":"ReadArtifact","resultId":"cover","version":"1","offset":0,"length":100});
+    assert_eq!(
+        fixture.send(&book_owner, &read)["data"],
+        "ZmluaXNoZWQgY292ZXI="
+    );
+    let db = fixture.db();
+    let sends:i64=db.query_row("SELECT count(*) FROM sqlite_schema WHERE type='table' AND name IN ('permissions','outgoing_actions')",[],|r|r.get(0)).unwrap();
+    assert_eq!(sends, 0);
+}
+
+#[test]
+fn equal_dates_do_not_link() {
+    let fixture = Launch::new(true);
+    let owner = Session::owner();
+    let view = fixture.overview(&owner);
+    assert_eq!(
+        fixture.send(&owner, &fixture.answer(&owner, scope(&view), "first"))["status"],
+        "ok"
+    );
+    assert_eq!(fixture.value("home"), launch::date(12));
+    let linked: i64 = fixture
+        .db()
+        .query_row(
+            "SELECT count(*) FROM decision_memberships WHERE work_id='home'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(linked, 0);
+}
+
+#[test]
+fn a_restricted_viewer_cannot_authorize_or_learn_the_hidden_scope() {
+    let worlds = [Launch::new(true), Launch::new(false)];
+    let mut restricted = Session::owner();
+    restricted.actor = "viewer".into();
+    restricted.grants = vec!["general".into(), "summary".into(), "store".into()];
+    let views: Vec<_> = worlds.iter().map(|f| f.overview(&restricted)).collect();
+    assert_eq!(
+        serde_json::to_vec(&views[0]).unwrap(),
+        serde_json::to_vec(&views[1]).unwrap()
+    );
+    let questions = views[0]["view"]["questions"].as_array().unwrap();
+    assert_eq!(questions.len(), 1);
+    assert_eq!(questions[0]["members"], serde_json::json!(["store"]));
+    assert_eq!(questions[0]["value"], launch::date(12));
+    assert!(questions[0].get("scopeRef").is_none());
+    let replies: Vec<_> = worlds
+        .iter()
+        .map(|f| {
+            let view = f.overview(&Session::owner());
+            let answer = f.answer(&restricted, scope(&view), "unauthorized");
+            f.send(&restricted, &answer)
+        })
+        .collect();
+    assert_eq!(
+        serde_json::to_vec(&replies[0]).unwrap(),
+        serde_json::to_vec(&replies[1]).unwrap()
+    );
+    assert_eq!(replies[0]["code"], "unavailable");
+    let stale_replies: Vec<_> = worlds
+        .iter()
+        .map(|f| {
+            let view = f.overview(&Session::owner());
+            let mut answer = f.answer(&restricted, scope(&view), "stale-restricted");
+            answer["expectedRevision"] = serde_json::json!("old");
+            f.send(&restricted, &answer)
+        })
+        .collect();
+    assert_eq!(
+        serde_json::to_vec(&stale_replies[0]).unwrap(),
+        serde_json::to_vec(&stale_replies[1]).unwrap()
+    );
+    assert_eq!(stale_replies[0]["code"], "unavailable");
+    worlds[0].db().execute("UPDATE decision_memberships SET end_revision='1' WHERE decision_id='launch' AND work_id='book'",[]).unwrap();
+    assert_eq!(
+        serde_json::to_vec(&worlds[0].overview(&restricted)).unwrap(),
+        serde_json::to_vec(&views[0]).unwrap()
+    );
+}
+
+#[test]
+fn refuses_a_date_without_a_year_and_a_month_with_a_day() {
+    let fixture = Launch::new(true);
+    let owner = Session::owner();
+    let view = fixture.overview(&owner);
+    let mut answer = fixture.answer(&owner, scope(&view), "invalid-date");
+    answer["value"].as_object_mut().unwrap().remove("year");
+    assert_eq!(fixture.send(&owner, &answer)["code"], "invalid_request");
+    answer["value"] = launch::date(26);
+    answer["exceptions"][0]["value"]["day"] = serde_json::json!(1);
+    assert_eq!(fixture.send(&owner, &answer)["code"], "invalid_request");
+    assert_eq!(fixture.count("decision_answers"), 0);
+}
+
+#[test]
+fn exactly_one_valid_answer_wins() {
+    use std::sync::atomic::Ordering;
+    let started = std::time::Instant::now();
+    std::thread::scope(|threads| {
+        for worker in 0..8u64 {
+            threads.spawn(move || {
+                let fixture=Launch::new(true);
+                let desktop=Session::owner();
+                let mut phone=desktop.clone(); phone.device="phone".into();
+                for iteration in 0..125u64 {
+                    let seed=worker*125+iteration;
+                    fixture.reset_decision();
+                    let old=fixture.overview(&desktop);
+                    let old_scope=scope(&old).to_owned();
+                    fixture.clock.0.store(301_235,Ordering::SeqCst);
+                    let a=fixture.overview(&desktop); let b=fixture.overview(&phone);
+                    let first=fixture.answer(&desktop,scope(&a),&format!("a-{seed}"));
+                    let mut second=fixture.answer(&phone,scope(&b),&format!("b-{seed}"));
+                    second["choiceId"]=serde_json::json!("same-label-other-id");
+                    let mut bad_choice=first.clone(); bad_choice["commandId"]=serde_json::json!(format!("choice-{seed}")); bad_choice["choiceId"]=serde_json::json!("launch.choice");
+                    let mut bad_destination=first.clone(); bad_destination["commandId"]=serde_json::json!(format!("destination-{seed}")); bad_destination["included"]=serde_json::json!(["store","home"]);
+                    let mut changed_retry=first.clone(); changed_retry["included"]=serde_json::json!(["store","home"]);
+                    let mut expired=first.clone(); expired["commandId"]=serde_json::json!(format!("expired-{seed}")); expired["scopeRef"]=serde_json::json!(old_scope);
+                    let mut stale=first.clone(); stale["commandId"]=serde_json::json!(format!("stale-{seed}")); stale["expectedRevision"]=serde_json::json!("old");
+                    let valid=seed%5!=0;
+                    let mut requests=vec![(desktop.clone(),bad_choice),(desktop.clone(),bad_destination),(desktop.clone(),changed_retry),(desktop.clone(),expired),(desktop.clone(),stale)];
+                    if valid { requests.extend([(desktop.clone(),first.clone()),(phone.clone(),second),(desktop.clone(),first)]); }
+                    let mut state=seed.wrapping_add(1);
+                    for i in (1..requests.len()).rev() { state=state.wrapping_mul(6364136223846793005).wrapping_add(1); requests.swap(i,(state as usize)%(i+1)); }
+                    let mut winner=None;
+                    for (session,request) in requests {
+                        let reply=fixture.send(&session,&request);
+                        if reply["status"]=="ok" {
+                            assert!(request["included"] == serde_json::json!(["store","app"]) && (request["commandId"] == format!("a-{seed}") || request["commandId"] == format!("b-{seed}")), "seed={seed} accepted invalid request: {request} answers={} receipts={}",fixture.count("decision_answers"),fixture.count("receipts"));
+                            if winner.is_none() { winner=Some((session,request,reply)); }
+                        }
+                    }
+                    let count=fixture.count("decision_answers");
+                    assert_eq!(count,i64::from(valid),"seed={seed} answers={count} pending={} receipts={}",fixture.count("pending_work"),fixture.count("receipts"));
+                    if let Some((session,request,receipt))=winner {
+                        let view=fixture.overview(&desktop);
+                        let q=question(&view,"launch");
+                        let revision:String=fixture.db().query_row("SELECT revision FROM work WHERE id='store'",[],|r|r.get(0)).unwrap();
+                        let revise=serde_json::json!({"protocol":{"major":1,"minor":0},"operation":"ReviseDirection","commandId":format!("revise-{seed}"),"authorityGeneration":"1","directionRef":"store","expectedRevision":revision,"scopeRef":q["scopeRef"],"change":launch::march(5)});
+                        assert_eq!(fixture.send(&desktop,&revise)["status"],"ok","seed={seed} answers={} pending={} receipts={}",fixture.count("decision_answers"),fixture.count("pending_work"),fixture.count("receipts"));
+                        assert_eq!(fixture.send(&session,&request),receipt,"seed={seed} answers={} pending={} receipts={}",fixture.count("decision_answers"),fixture.count("pending_work"),fixture.count("receipts"));
+                        let lookup=serde_json::json!({"protocol":{"major":1,"minor":0},"operation":"GetReceipt","commandId":request["commandId"]});
+                        assert_eq!(fixture.send(&session,&lookup),receipt,"seed={seed} answers={} pending={} receipts={}",fixture.count("decision_answers"),fixture.count("pending_work"),fixture.count("receipts"));
+                        assert_eq!(fixture.count("decision_answers"),1,"seed={seed} pending={} receipts={}",fixture.count("pending_work"),fixture.count("receipts"));
+                    } else { assert!(!valid,"seed={seed} answers={} pending={} receipts={}",fixture.count("decision_answers"),fixture.count("pending_work"),fixture.count("receipts")); }
+                }
+            });
+        }
+    });
+    assert!(
+        started.elapsed().as_secs() < 60,
+        "1000 schedules took {:?}",
+        started.elapsed()
+    );
+}
+
+#[test]
+fn refuses_stale_changed_and_incomplete_scopes() {
+    let fixture = Launch::new(true);
+    let owner = Session::owner();
+    let first = fixture.overview(&owner);
+    let mut request = fixture.answer(&owner, scope(&first), "missing");
+    request["included"] = serde_json::json!(["store"]);
+    let reply = fixture.send(&owner, &request);
+    assert_eq!(reply["code"], "conflict");
+    assert_eq!(
+        reply["difference"]["members"],
+        serde_json::json!(["app", "book", "store"])
+    );
+    let mut unknown = fixture.answer(&owner, scope(&first), "unknown");
+    unknown["choiceId"] = serde_json::json!("launch.choice");
+    assert_eq!(fixture.send(&owner, &unknown)["code"], "invalid_request");
+    fixture.db().execute("UPDATE decision_memberships SET end_revision='1' WHERE decision_id='launch' AND work_id='book'",[]).unwrap();
+    let mut stale = fixture.answer(&owner, scope(&first), "changed-members");
+    stale["exceptions"] = serde_json::json!([]);
+    let reply = fixture.send(&owner, &stale);
+    assert_eq!(reply["code"], "conflict");
+    assert_eq!(
+        reply["difference"]["members"],
+        serde_json::json!(["app", "store"])
+    );
+    assert_eq!(fixture.count("decision_answers"), 0);
+}
+
+#[test]
+fn revises_one_direction_without_changing_the_group() {
+    let fixture = Launch::new(true);
+    let owner = Session::owner();
+    let view = fixture.overview(&owner);
+    let work = view["view"]["work"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|w| w["workId"] == "home")
+        .unwrap();
+    let request = serde_json::json!({"protocol":{"major":1,"minor":0},"operation":"ReviseDirection","commandId":"home-only","authorityGeneration":"1","directionRef":"home","expectedRevision":"1","scopeRef":work["scopeRef"],"change":launch::march(5)});
+    assert_eq!(fixture.send(&owner, &request)["status"], "ok");
+    assert_eq!(fixture.value("home"), launch::march(5));
+    assert_eq!(fixture.value("store"), launch::date(12));
+    let mut retry = request.clone();
+    retry["commandId"] = serde_json::json!("stale-home");
+    assert_eq!(fixture.send(&owner, &retry)["code"], "conflict");
+}
+
+#[test]
+fn a_value_exception_stays_out_of_later_group_changes() {
+    let fixture = Launch::new(true);
+    let owner = Session::owner();
+    let view = fixture.overview(&owner);
+    let mut answer = fixture.answer(&owner, scope(&view), "value-exception");
+    answer["exceptions"][0]["kind"] = serde_json::json!("value");
+    assert_eq!(fixture.send(&owner, &answer)["status"], "ok");
+    let view = fixture.overview(&owner);
+    assert_eq!(
+        question(&view, "launch")["members"],
+        serde_json::json!(["app", "store"])
+    );
+    let revision: String = fixture
+        .db()
+        .query_row("SELECT revision FROM work WHERE id='store'", [], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    let change = serde_json::json!({"protocol":{"major":1,"minor":0},"operation":"ReviseDirection","commandId":"later","authorityGeneration":"1","directionRef":"store","expectedRevision":revision,"scopeRef":question(&view,"launch")["scopeRef"],"change":launch::march(5)});
+    assert_eq!(fixture.send(&owner, &change)["status"], "ok");
+    assert_eq!(
+        fixture.value("book"),
+        serde_json::json!({"kind":"month","year":2027,"month":4})
+    );
+}
+
+#[test]
+fn a_scope_expires_when_a_member_direction_changes() {
+    let fixture = Launch::new(true);
+    let owner = Session::owner();
+    let before = fixture.overview(&owner);
+    let store = before["view"]["work"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|w| w["workId"] == "store")
+        .unwrap();
+    let single = serde_json::json!({"protocol":{"major":1,"minor":0},"operation":"ReviseDirection","commandId":"single-first","authorityGeneration":"1","directionRef":"store","expectedRevision":"1","scopeRef":store["scopeRef"],"change":launch::march(5)});
+    assert_eq!(fixture.send(&owner, &single)["status"], "ok");
+    let revision: String = fixture
+        .db()
+        .query_row("SELECT revision FROM work WHERE id='store'", [], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    let group = serde_json::json!({"protocol":{"major":1,"minor":0},"operation":"ReviseDirection","commandId":"old-scope","authorityGeneration":"1","directionRef":"store","expectedRevision":revision,"scopeRef":scope(&before),"change":launch::date(26)});
+    assert_eq!(fixture.send(&owner, &group)["code"], "conflict");
+    assert_eq!(fixture.value("app"), launch::date(12));
+}
+
+#[test]
+fn a_summary_needs_explicit_decision_sharing() {
+    let fixture = Launch::new(true);
+    let mut viewer = Session::owner();
+    viewer.actor = "viewer".into();
+    viewer.grants = vec!["general".into(), "summary".into(), "store".into()];
+    assert_eq!(
+        fixture.overview(&viewer)["view"]["questions"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    fixture
+        .db()
+        .execute(
+            "DELETE FROM decision_shares WHERE decision_id='launch' AND channel_id='store'",
+            [],
+        )
+        .unwrap();
+    assert!(
+        fixture.overview(&viewer)["view"]["questions"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+}

@@ -1,3 +1,4 @@
+mod decisions;
 mod migrate;
 mod queue;
 
@@ -149,15 +150,62 @@ impl Store {
             hook,
         })
     }
-    pub fn overview(&self, session: &Session, view_ref: String) -> Result<View, RefusalCode> {
-        let db = self
+    pub fn overview(
+        &self,
+        session: &Session,
+        view_ref: String,
+        ids: &dyn sandy_core::ports::IdSource,
+        now: UnixMillis,
+    ) -> Result<View, RefusalCode> {
+        let mut db = self
             .db
             .lock()
             .map_err(|_| RefusalCode::StorageUnavailable)?;
+        migrate::ensure_decisions(&mut db, now.0).map_err(|_| RefusalCode::StorageUnavailable)?;
         let authority = ReadTx(&db)
             .authority()
             .map_err(|_| RefusalCode::StorageUnavailable)?;
-        submit_message::authorize(session, &authority)?;
+        if session.actor != "owner" && session.grants.iter().any(|grant| grant == "summary") {
+            if session.authority_generation != authority {
+                return Err(RefusalCode::Expired);
+            }
+            if session.device_generation != "1" {
+                return Err(RefusalCode::Unavailable);
+            }
+            if view_ref != "general" || !session.grants.contains(&view_ref) {
+                return Err(RefusalCode::Unavailable);
+            }
+            let mut statement = db
+                .prepare("SELECT id,message_id,state,revision,channel_id FROM work ORDER BY id")
+                .map_err(|_| RefusalCode::StorageUnavailable)?;
+            let rows = statement
+                .query_map([], |r| {
+                    Ok((
+                        r.get::<_, String>(0)?,
+                        r.get::<_, String>(1)?,
+                        r.get::<_, String>(2)?,
+                        r.get::<_, String>(3)?,
+                        r.get::<_, String>(4)?,
+                    ))
+                })
+                .map_err(|_| RefusalCode::StorageUnavailable)?
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(|_| RefusalCode::StorageUnavailable)?;
+            let work: Vec<_> = rows.into_iter().filter(|(_,_,_,_,channel)| session.grants.contains(channel)).map(|(id,message,state,revision,_)| serde_json::json!({"workId":id,"messageId":message,"state":state,"revision":revision})).collect();
+            let questions = decisions::restricted_questions(&db, session)?;
+            let revision = Sha256Fingerprint
+                .fingerprint(&serde_json::json!({"work":work,"questions":questions}))?;
+            return Ok(View {
+                view_ref,
+                revision,
+                results: vec![],
+                questions,
+                work,
+                queue: vec![],
+                messages: vec![],
+            });
+        }
+        decisions::permitted(session, &authority)?;
         if view_ref != "general" || !session.grants.contains(&view_ref) {
             return Err(RefusalCode::Unavailable);
         }
@@ -167,12 +215,36 @@ impl Store {
         ).map_err(|_| RefusalCode::StorageUnavailable)?;
         let mut work_stmt = db
             .prepare(
-                "SELECT id,message_id,state,revision FROM work WHERE channel_id=?1 ORDER BY rowid",
+                "SELECT id,message_id,state,revision FROM work WHERE ?1='general' ORDER BY rowid",
             )
             .map_err(|_| RefusalCode::StorageUnavailable)?;
-        let work = work_stmt.query_map([&view_ref], |r| Ok(serde_json::json!({"workId":r.get::<_,String>(0)?,"messageId":r.get::<_,String>(1)?,"state":r.get::<_,String>(2)?,"revision":r.get::<_,String>(3)?}))).map_err(|_| RefusalCode::StorageUnavailable)?.collect::<Result<Vec<_>,_>>().map_err(|_| RefusalCode::StorageUnavailable)?;
+        let mut work: Vec<serde_json::Value> = work_stmt.query_map([&view_ref], |r| Ok(serde_json::json!({"workId":r.get::<_,String>(0)?,"messageId":r.get::<_,String>(1)?,"state":r.get::<_,String>(2)?,"revision":r.get::<_,String>(3)?}))).map_err(|_| RefusalCode::StorageUnavailable)?.collect::<Result<Vec<_>,_>>().map_err(|_| RefusalCode::StorageUnavailable)?;
         let mut question_stmt = db.prepare("SELECT c.id,c.work_id,w.message_id,c.body FROM clarifications c JOIN work w ON w.id=c.work_id WHERE w.channel_id=?1 AND c.answered=0 ORDER BY c.rowid").map_err(|_| RefusalCode::StorageUnavailable)?;
-        let questions = question_stmt.query_map([&view_ref], |r| Ok(serde_json::json!({"questionId":r.get::<_,String>(0)?,"workId":r.get::<_,String>(1)?,"messageId":r.get::<_,String>(2)?,"body":r.get::<_,String>(3)?}))).map_err(|_| RefusalCode::StorageUnavailable)?.collect::<Result<Vec<_>,_>>().map_err(|_| RefusalCode::StorageUnavailable)?;
+        let mut questions: Vec<serde_json::Value> = question_stmt.query_map([&view_ref], |r| Ok(serde_json::json!({"questionId":r.get::<_,String>(0)?,"workId":r.get::<_,String>(1)?,"messageId":r.get::<_,String>(2)?,"body":r.get::<_,String>(3)?}))).map_err(|_| RefusalCode::StorageUnavailable)?.collect::<Result<Vec<_>,_>>().map_err(|_| RefusalCode::StorageUnavailable)?;
+        db.execute_batch("SAVEPOINT decision_scope_issue")
+            .map_err(|_| RefusalCode::StorageUnavailable)?;
+        let issue = (|| {
+            questions.extend(decisions::questions(&db, session, ids, now)?);
+            if !questions.is_empty()
+                && session.actor == "owner"
+                && db
+                    .query_row("SELECT EXISTS(SELECT 1 FROM decisions)", [], |r| {
+                        r.get::<_, bool>(0)
+                    })
+                    .map_err(|_| RefusalCode::StorageUnavailable)?
+            {
+                decisions::direction_scopes(&db, session, ids, now, &mut work)?;
+            }
+            Ok::<(), RefusalCode>(())
+        })();
+        if issue.is_err() {
+            db.execute_batch("ROLLBACK TO decision_scope_issue; RELEASE decision_scope_issue")
+                .map_err(|_| RefusalCode::StorageUnavailable)?;
+        } else {
+            db.execute_batch("RELEASE decision_scope_issue")
+                .map_err(|_| RefusalCode::StorageUnavailable)?;
+        }
+        issue?;
         let mut result_stmt = db.prepare("SELECT r.id,r.version FROM results r JOIN work w ON w.id=r.work_id LEFT JOIN current_results c ON c.work_id=r.work_id LEFT JOIN results current ON current.id=c.result_id AND current.version=c.result_version WHERE w.channel_id=?1 AND ((r.id=c.result_id AND r.version=c.result_version) OR (r.status IN ('draft','incomplete') AND (current.rowid IS NULL OR r.rowid>current.rowid))) ORDER BY r.rowid").map_err(|_| RefusalCode::StorageUnavailable)?;
         let results = result_stmt.query_map([&view_ref], |r| Ok(serde_json::json!({"resultId":r.get::<_,String>(0)?,"version":r.get::<_,String>(1)?}))).map_err(|_| RefusalCode::StorageUnavailable)?.collect::<Result<Vec<_>,_>>().map_err(|_| RefusalCode::StorageUnavailable)?;
         let queue = queue::overview_queue(&db, &view_ref)?;
@@ -326,7 +398,10 @@ impl Store {
             .db
             .lock()
             .map_err(|_| RefusalCode::StorageUnavailable)?;
-        get_receipt::get_receipt(&ReadTx(&db), session, id)
+        match get_receipt::get_receipt(&ReadTx(&db), session, id) {
+            Err(RefusalCode::Unavailable) => decisions::receipt(&db, session, id),
+            result => result,
+        }
     }
     pub fn submit(
         &self,
@@ -365,7 +440,7 @@ impl Store {
             &message_fingerprint,
         )?;
         let existing = match decision {
-            Decision::Replay(receipt) => return Ok(receipt),
+            Decision::Replay(receipt) => return Ok(*receipt),
             Decision::Accept(existing) => existing,
         };
         if existing.is_some() && matches!(request.timing, Some(SubmissionTiming::QueueNext { .. }))
@@ -484,9 +559,11 @@ impl Store {
         let receipt = Receipt {
             command_id: request.command_id.clone(),
             change: change_id,
-            message,
+            message: Some(message),
             work: vec![],
             interpretation: "pending".into(),
+            applied: None,
+            held: None,
             draft: Some(request.draft.clone()),
             queue,
         };

@@ -171,25 +171,30 @@ impl Workspace {
                 }
                 _ => Reply::refused(RefusalCode::Unavailable),
             },
-            Query::GetOverview { view_ref } => match self.store.overview(session, view_ref) {
-                Ok(mut view) => {
-                    for result in &mut view.results {
-                        let id = result["resultId"].as_str().unwrap_or_default().to_owned();
-                        let version = result["version"].as_str().unwrap_or_default().to_owned();
-                        *result = match self.result_bytes(session, &id, &version) {
-                            Ok((value, _)) => value,
-                            Err(_) => {
-                                serde_json::json!({"resultId":id,"version":version,"status":"unavailable"})
-                            }
-                        };
+            Query::GetOverview { view_ref } => {
+                match self
+                    .store
+                    .overview(session, view_ref, self.ids.as_ref(), self.clock.now())
+                {
+                    Ok(mut view) => {
+                        for result in &mut view.results {
+                            let id = result["resultId"].as_str().unwrap_or_default().to_owned();
+                            let version = result["version"].as_str().unwrap_or_default().to_owned();
+                            *result = match self.result_bytes(session, &id, &version) {
+                                Ok((value, _)) => value,
+                                Err(_) => {
+                                    serde_json::json!({"resultId":id,"version":version,"status":"unavailable"})
+                                }
+                            };
+                        }
+                        Reply::Ok {
+                            protocol: PROTOCOL,
+                            view,
+                        }
                     }
-                    Reply::Ok {
-                        protocol: PROTOCOL,
-                        view,
-                    }
+                    Err(code) => Reply::refused(code),
                 }
-                Err(code) => Reply::refused(code),
-            },
+            }
             Query::GetReceipt { command_id } => match self.store.receipt(session, &command_id) {
                 Ok(receipt) => Reply::Accepted {
                     protocol: PROTOCOL,
@@ -226,6 +231,52 @@ impl Workspace {
                 self.store
                     .edit_queued(session, &request, ids, self.clock.now())
             }
+            Ok(Request::AnswerDecision(request)) => match self.store.answer_decision(
+                session,
+                &request,
+                self.ids.id("chg_"),
+                self.clock.now(),
+            ) {
+                Ok(receipt) => Reply::Accepted {
+                    protocol: PROTOCOL,
+                    receipt,
+                },
+                Err(RefusalCode::Conflict) => self
+                    .store
+                    .decision_difference(session, &request.scope_ref)
+                    .map_or_else(
+                        || Reply::refused(RefusalCode::Conflict),
+                        |difference| Reply::Conflict {
+                            protocol: PROTOCOL,
+                            code: RefusalCode::Conflict,
+                            difference,
+                        },
+                    ),
+                Err(code) => Reply::refused(code),
+            },
+            Ok(Request::ReviseDirection(request)) => match self.store.revise_direction(
+                session,
+                &request,
+                self.ids.id("chg_"),
+                self.clock.now(),
+            ) {
+                Ok(receipt) => Reply::Accepted {
+                    protocol: PROTOCOL,
+                    receipt,
+                },
+                Err(RefusalCode::Conflict) => self
+                    .store
+                    .decision_difference(session, &request.scope_ref)
+                    .map_or_else(
+                        || Reply::refused(RefusalCode::Conflict),
+                        |difference| Reply::Conflict {
+                            protocol: PROTOCOL,
+                            code: RefusalCode::Conflict,
+                            difference,
+                        },
+                    ),
+                Err(code) => Reply::refused(code),
+            },
             Err(code) => Reply::refused(code),
         }
     }
