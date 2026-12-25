@@ -1078,6 +1078,7 @@ void main() {
       'Only these changed:\n1. the date\n\n   in both places\n2. Last words',
       'The totals:\n\n| Totals |\n| --- |\n| Last words |',
       'Run this:\n\n```\nLast words\n```',
+      '**Two steps:**\n1. **Open it**\nPress the date\n2. **Send it**\nLast words',
     ]) {
       await start(
         tester,
@@ -1097,8 +1098,28 @@ void main() {
       double top(String text) =>
           tester.getTopLeft(find.text(text, findRichText: true)).dy;
       expect(card, greaterThan(top('Last words')), reason: words);
-      expect(card, lessThan(top('Anything else?')), reason: words);
     }
+    // A sentence that is complete does not send the file below a long list.
+    await start(
+      tester,
+      turns: [
+        turn(
+          'm1',
+          'Tidy the stock list',
+          work: work('finished'),
+          reply: answer(
+            '**The list is ready.**\n\n- 75 rows\n- Last words',
+            files: [file('stock.csv', 'text/csv')],
+          ),
+        ),
+      ],
+    );
+    expect(
+      tester.getTopLeft(byKey('open-file_stock.csv')).dy,
+      lessThan(
+        tester.getTopLeft(find.text('Last words', findRichText: true)).dy,
+      ),
+    );
   });
 
   // Use: many photos are made smaller at once, and each comes back as a file.

@@ -86,6 +86,8 @@ pub(super) fn run_program(
     let end = match ran.end {
         End::Code(0) => RAN_WELL.trim_end().into(),
         End::Code(code) => format!("exit: {code}"),
+        // The limit of processor time: a script on several cores reaches it first.
+        End::Signal(nix::libc::SIGXCPU) => TIMED_OUT.into(),
         End::Signal(signal) => format!("ended by signal {signal} (a limit was reached)"),
         End::TimedOut => TIMED_OUT.into(),
         End::Stopped => "stopped".into(),

@@ -17,6 +17,8 @@ final _heading = RegExp(r'^#{1,6}\s+(\S.*)?$');
 const _maxCells = 2000;
 // The line under a table's head holds a dash and only these.
 final _rule = RegExp(r'^[\s:|-]*$');
+// Also when the last words are bold.
+final _colon = RegExp(r':[*_`\s]*$');
 final _inline = RegExp(
   // Lengths are bounded, or a long run of brackets is searched again and again.
   r'!?\[([^\]\n]{0,500})\]\(([^)\s]{0,2000})(?:\s[^)\n]{0,500})?\)'
@@ -29,9 +31,9 @@ class AnswerText extends StatelessWidget {
   const AnswerText(this.source, {this.files = const [], super.key});
   final String source;
 
-  /// Stand after the first paragraph, and after a list, table or code that
-  /// follows it. A text that starts with something else stays whole, and they
-  /// follow it.
+  /// Stand after the first paragraph, where a person looks first. A text that
+  /// starts with something else, or whose first paragraph ends in a colon and so
+  /// belongs to what comes next, stays whole, and they follow it.
   final List<Widget> files;
 
   @override
@@ -74,8 +76,7 @@ class AnswerText extends StatelessWidget {
     );
   }
 
-  /// The blocks, and how many of them a first plain paragraph takes with it:
-  /// itself and what it opens. Null when the first one is something else.
+  /// The blocks, and the place after a first paragraph that stands by itself.
   (List<Widget>, int?) _blocks(BuildContext context) {
     final c = SandyColors.of(context);
     final style = Theme.of(context).textTheme.bodyLarge!;
@@ -85,20 +86,13 @@ class AnswerText extends StatelessWidget {
     final lines = source.replaceAll('\r\n', '\n').split('\n');
     final paragraph = <String>[];
     var room = _maxCells;
-    var opens = false;
-    // The lists, tables and code, by their place in blocks.
-    final opened = <int>{};
+    int? opening;
 
     Widget rich(String words, TextStyle base) =>
         Text.rich(TextSpan(children: _spans(words, mono)), style: base);
     void flush() {
       if (paragraph.isEmpty) return;
-      if (blocks.isEmpty) opens = true;
-      // Indented words under an item are still the list's.
-      if (opened.contains(blocks.length - 1) &&
-          paragraph.first.startsWith(RegExp(r'\s'))) {
-        opened.add(blocks.length);
-      }
+      if (blocks.isEmpty && !paragraph.last.contains(_colon)) opening = 1;
       blocks.add(rich(paragraph.join('\n'), style));
       paragraph.clear();
     }
@@ -128,7 +122,6 @@ class AnswerText extends StatelessWidget {
           if (lines[i].trimLeft().startsWith('```')) break;
           code.add(lines[i]);
         }
-        opened.add(blocks.length);
         blocks.add(plain(code));
       } else if (line.contains('|') &&
           i + 1 < lines.length &&
@@ -144,7 +137,6 @@ class AnswerText extends StatelessWidget {
         }
         i--;
         final size = head.length * rows.length;
-        opened.add(blocks.length);
         if (size > room) {
           blocks.add(plain(lines.sublist(start, i + 1)));
           continue;
@@ -186,7 +178,6 @@ class AnswerText extends StatelessWidget {
         flush();
         final mark = match[2]!;
         final number = RegExp(r'^\d').hasMatch(mark);
-        opened.add(blocks.length);
         blocks.add(
           Padding(
             padding: EdgeInsetsDirectional.only(
@@ -214,12 +205,7 @@ class AnswerText extends StatelessWidget {
       }
     }
     flush();
-    if (!opens) return (blocks, null);
-    var taken = 1;
-    while (opened.contains(taken)) {
-      taken++;
-    }
-    return (blocks, taken);
+    return (blocks, opening);
   }
 
   static List<InlineSpan> _spans(String words, TextStyle mono) {

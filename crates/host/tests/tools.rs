@@ -1213,6 +1213,14 @@ $.CGPDFContextClose(ctx);
         assert_eq!(pictures.len(), 1);
     }
 
+    // Fault: a script that computes on several cores uses up its processor time
+    // before its 120 seconds. It may have got further, so it ends the same way.
+    #[test]
+    fn a_script_out_of_processor_time_ends_like_one_out_of_time() {
+        let said = Job::new().sh("kill -XCPU $$");
+        assert!(said.starts_with("stopped after 120 s\n"), "{said}");
+    }
+
     // Use: models write files with here-documents, which the /bin/sh of macOS
     // cannot do inside the confinement: it puts them in /tmp.
     #[test]
