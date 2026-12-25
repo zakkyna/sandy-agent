@@ -6,6 +6,7 @@ use sandy_core::policy::gate::Kind;
 use sandy_core::ports::Cancellation;
 use sandy_core::protocol_chat::{Changed, ChangedLine};
 use serde_json::json;
+use std::cmp::Reverse;
 use std::collections::HashMap;
 use std::ops::Range;
 use std::path::Path;
@@ -125,45 +126,41 @@ fn joined(blocks: Vec<Block>, a: &[usize], b: &[usize]) -> Vec<Block> {
     joined
 }
 
-/// One place where lines of the first file are not in the second, or the other
-/// way round, or both.
-pub(crate) struct Place {
-    pub gone: Vec<usize>,
-    pub new: Vec<usize>,
+/// Lines of the first file that are not in the second, or the other way round,
+/// or both, at one place.
+struct Place {
+    gone: Vec<usize>,
+    new: Vec<usize>,
 }
 
 /// What a person would call different between two files.
 pub(crate) struct Difference {
-    pub places: Vec<Place>,
+    /// One line that differs: as it was and as it is, by its number in each
+    /// file. Both for a changed line, one of the two for a line gone or new.
+    pub lines: Vec<(Option<usize>, Option<usize>)>,
     /// Some lines that the two do not have at the same place are in both all the
     /// same: they stand elsewhere, or only break at other points.
     pub elsewhere: bool,
 }
 
-/// Where the two differ, without what is only somewhere else: a line that is in
-/// both files is neither gone nor new, however far it moved. `wrapped` is for
-/// pages, whose lines end wherever the letters reach the edge: there a place
-/// with the same words on both sides is no difference. None when the two are too
-/// long or too different to compare.
-pub(crate) fn difference(old: &[String], new: &[String], wrapped: bool) -> Option<Difference> {
-    let mut places: Vec<Place> = blocks(old, new)?
-        .into_iter()
-        .map(|block| Place {
-            gone: block.gone.collect(),
-            new: block.new.collect(),
-        })
-        .collect();
-    let lines =
-        |places: &[Place]| -> usize { places.iter().map(|p| p.gone.len() + p.new.len()).sum() };
-    let differing = lines(&places);
-    if wrapped {
-        places.retain(|place| {
-            let words = |lines: &[String], places: &[usize]| {
-                let words = places.iter().flat_map(|&at| lines[at].split_whitespace());
-                words.map(String::from).collect::<Vec<_>>()
-            };
-            words(old, &place.gone) != words(new, &place.new)
-        });
+/// Where the second of the files named `names` differs from the first, without
+/// what is only somewhere else: a line that is in both files is neither gone nor
+/// new, however far it moved. None when the two are too long or too different to
+/// compare.
+pub(crate) fn difference(old: &[String], new: &[String], names: [&str; 2]) -> Option<Difference> {
+    let pages = names.iter().any(|name| wrapped(name));
+    let mut places = Vec::new();
+    let mut differing = 0;
+    for block in blocks(old, new)? {
+        differing += block.gone.len() + block.new.len();
+        if pages {
+            by_words(block, old, new, &mut places);
+        } else {
+            places.push(Place {
+                gone: block.gone.collect(),
+                new: block.new.collect(),
+            });
+        }
     }
     // Every line that is only somewhere else, one for one.
     let mut left: HashMap<&str, usize> = HashMap::new();
@@ -192,17 +189,198 @@ pub(crate) fn difference(old: &[String], new: &[String], wrapped: bool) -> Optio
             stays
         });
     }
-    places.retain(|place| !place.gone.is_empty() || !place.new.is_empty());
-    let elsewhere = lines(&places) < differing;
-    Some(Difference { places, elsewhere })
+    let listed: usize = places.iter().map(|p| p.gone.len() + p.new.len()).sum();
+    let mut lines = Vec::new();
+    for Place { gone, new } in &places {
+        // On a page, two lines may have become one: that one then stands for
+        // both, so that neither is said to be gone.
+        let last = |side: &[usize]| side.last().copied().filter(|_| pages);
+        lines.extend((0..gone.len().max(new.len())).map(|at| {
+            (
+                gone.get(at).copied().or_else(|| last(gone)),
+                new.get(at).copied().or_else(|| last(new)),
+            )
+        }));
+    }
+    let table = names.iter().any(|name| ends(name, &["csv", "tsv", "xlsx"]));
+    changed_and_moved(&mut lines, old, new, table);
+    Some(Difference {
+        lines,
+        elsewhere: listed < differing,
+    })
+}
+
+/// The words of these lines in order, each with the number of its line.
+fn words(lines: &[String], at: Range<usize>) -> (Vec<String>, Vec<usize>) {
+    at.flat_map(|at| {
+        lines[at]
+            .split_whitespace()
+            .map(move |word| (word.into(), at))
+    })
+    .unzip()
+}
+
+/// The lines of one side of a block on a page that differ: those of which
+/// nothing is left in their place, and those that only changed. `out` marks the
+/// words that the other side does not have, `replaced` those that have others in
+/// their place.
+fn lost_and_changed(at: &[usize], out: &[bool], replaced: &[bool]) -> (Vec<usize>, Vec<usize>) {
+    let (mut lost, mut changed) = (Vec::new(), Vec::new());
+    let mut from = 0;
+    for line in at.chunk_by(|a, b| a == b) {
+        let words = from..from + line.len();
+        from = words.end;
+        let gone = out[words.clone()].iter().filter(|out| **out).count();
+        if gone == 0 {
+            continue;
+        }
+        // Most of it, as a word here and there is also in the next line.
+        if 2 * gone > line.len() && !replaced[words].contains(&true) {
+            lost.push(line[0]);
+        } else {
+            changed.push(line[0]);
+        }
+    }
+    (lost, changed)
+}
+
+/// A page breaks its lines wherever the letters reach the edge, so there the
+/// words of a block are compared: a line differs only when it holds a word that
+/// does.
+fn by_words(block: Block, old: &[String], new: &[String], places: &mut Vec<Place>) {
+    let (a, a_at) = words(old, block.gone.clone());
+    let (b, b_at) = words(new, block.new.clone());
+    let Some(found) = blocks(&a, &b) else {
+        places.push(Place {
+            gone: block.gone.collect(),
+            new: block.new.collect(),
+        });
+        return;
+    };
+    let (mut a_out, mut a_replaced) = (vec![false; a.len()], vec![false; a.len()]);
+    let (mut b_out, mut b_replaced) = (vec![false; b.len()], vec![false; b.len()]);
+    for word in found {
+        let both = !word.gone.is_empty() && !word.new.is_empty();
+        a_out[word.gone.clone()].fill(true);
+        a_replaced[word.gone].fill(both);
+        b_out[word.new.clone()].fill(true);
+        b_replaced[word.new].fill(both);
+    }
+    let (lost, mut before) = lost_and_changed(&a_at, &a_out, &a_replaced);
+    let (added, mut after) = lost_and_changed(&b_at, &b_out, &b_replaced);
+    // Words were only taken out of a line, or only put into one: it is shown
+    // with the line that holds the rest of it.
+    let kept = || {
+        let a = (0..a.len()).filter(|&at| !a_out[at]);
+        let b = (0..b.len()).filter(|&at| !b_out[at]);
+        a.zip(b).map(|(a, b)| (a_at[a], b_at[b]))
+    };
+    if after.is_empty() {
+        after = kept()
+            .filter(|k| before.contains(&k.0))
+            .map(|k| k.1)
+            .collect();
+        after.dedup();
+    } else if before.is_empty() {
+        before = kept()
+            .filter(|k| after.contains(&k.1))
+            .map(|k| k.0)
+            .collect();
+        before.dedup();
+    }
+    places.push(Place {
+        gone: lost,
+        new: Vec::new(),
+    });
+    places.push(Place {
+        gone: before,
+        new: after,
+    });
+    places.push(Place {
+        gone: Vec::new(),
+        new: added,
+    });
+}
+
+/// What a line holds: the cells of a row, the words of a text. The first one,
+/// and all of them in order of the alphabet.
+fn parts(line: &str, table: bool) -> (&str, Vec<&str>) {
+    let mut parts: Vec<&str> = if table {
+        let between: &[char] = if line.contains('\t') {
+            &['\t']
+        } else {
+            &[',', ';']
+        };
+        line.split(between)
+            .map(str::trim)
+            .filter(|p| !p.is_empty())
+            .collect()
+    } else {
+        line.split_whitespace().collect()
+    };
+    let first = parts.first().copied().unwrap_or_default();
+    parts.sort_unstable();
+    (first, parts)
+}
+
+/// A line that was changed and moved because of it, as when a list is sorted by
+/// the price that was raised, is one changed line: a line gone and a new one
+/// that hold mostly the same are put together, the closest first. Half is
+/// enough for two rows that begin with the same cell, their name. Only lines
+/// that differ come here, at most `MOST_APART` of them, which bounds the time.
+fn changed_and_moved(
+    lines: &mut Vec<(Option<usize>, Option<usize>)>,
+    old: &[String],
+    new: &[String],
+    table: bool,
+) {
+    let added: Vec<_> = (0..lines.len())
+        .filter(|&at| lines[at].0.is_none())
+        .filter_map(|at| Some((at, parts(&new[lines[at].1?], table))))
+        .collect();
+    let mut close = Vec::new();
+    for (gone, &pair) in lines.iter().enumerate() {
+        let (Some(line), None) = pair else {
+            continue;
+        };
+        let (first, held) = parts(&old[line], table);
+        for (at, (other, there)) in &added {
+            let (mut x, mut y, mut same) = (0, 0, 0);
+            while x < held.len() && y < there.len() {
+                let order = held[x].cmp(there[y]);
+                same += usize::from(order.is_eq());
+                x += usize::from(order.is_le());
+                y += usize::from(order.is_ge());
+            }
+            let most = held.len().max(there.len());
+            if 2 * same > most || table && 2 * same == most && first == *other {
+                close.push((same * 1_000 / most, gone, *at));
+            }
+        }
+    }
+    close.sort_by_key(|&(share, gone, at)| (Reverse(share), gone, at));
+    let mut used = vec![false; lines.len()];
+    for (_, gone, at) in close {
+        if lines[gone].1.is_none() && !used[at] {
+            lines[gone].1 = lines[at].1;
+            used[at] = true;
+        }
+    }
+    let mut used = used.into_iter();
+    lines.retain(|_| used.next() != Some(true));
+}
+
+/// Whether the name of a file ends in one of these.
+fn ends(file: &str, endings: &[&str]) -> bool {
+    Path::new(file)
+        .extension()
+        .is_some_and(|end| endings.iter().any(|one| end.eq_ignore_ascii_case(one)))
 }
 
 /// Whether the lines of this file end where its letters reach the edge of a
 /// page, not where a line of it ends.
 pub(crate) fn wrapped(file: &str) -> bool {
-    Path::new(file)
-        .extension()
-        .is_some_and(|end| end.eq_ignore_ascii_case("pdf"))
+    ends(file, &["pdf"])
 }
 
 /// Which lines of `a` are not in `b` and which of `b` are not in `a`, after
@@ -295,18 +473,16 @@ fn cut(before: Option<&str>, after: Option<&str>) -> (Option<String>, Option<Str
     (before.map(short), after.map(short))
 }
 
-/// The entries of one place: the first line gone stands for the first new one,
-/// and so on.
-fn entries<'a>(
-    place: &'a Place,
-    old: &'a [String],
-    new: &'a [String],
-) -> impl Iterator<Item = (Option<String>, Option<String>)> + 'a {
-    (0..place.gone.len().max(place.new.len())).map(move |at| {
-        let before = place.gone.get(at).map(|&line| old[line].as_str());
-        let after = place.new.get(at).map(|&line| new[line].as_str());
-        cut(before, after)
-    })
+/// A line that differs, as it is listed: before and now.
+fn entry(
+    &(before, after): &(Option<usize>, Option<usize>),
+    old: &[String],
+    new: &[String],
+) -> (Option<String>, Option<String>) {
+    cut(
+        before.map(|line| old[line].as_str()),
+        after.map(|line| new[line].as_str()),
+    )
 }
 
 /// What the card of a file says changed against the file `against`, which the
@@ -316,37 +492,37 @@ pub(crate) fn card(
     given: bool,
     old: &[String],
     new: &[String],
-    places: &[Place],
+    lines: &[(Option<usize>, Option<usize>)],
 ) -> Option<Changed> {
-    let mut card = Changed {
+    let count = |before, after| {
+        let is = |line: &&(Option<usize>, Option<usize>)| {
+            (line.0.is_some(), line.1.is_some()) == (before, after)
+        };
+        lines.iter().filter(is).count() as u32
+    };
+    (!lines.is_empty()).then(|| Changed {
         against,
         given,
-        changed: 0,
-        added: 0,
-        gone: 0,
-        lines: Vec::new(),
-    };
-    for place in places {
-        let both = place.gone.len().min(place.new.len());
-        card.changed += both as u32;
-        card.gone += (place.gone.len() - both) as u32;
-        card.added += (place.new.len() - both) as u32;
-        let room = LISTED - card.lines.len();
-        card.lines.extend(
-            entries(place, old, new)
-                .take(room)
-                .map(|(before, after)| ChangedLine { before, after }),
-        );
-    }
-    (!places.is_empty()).then_some(card)
+        changed: count(true, true),
+        added: count(false, true),
+        gone: count(true, false),
+        lines: lines
+            .iter()
+            .take(LISTED)
+            .map(|line| {
+                let (before, after) = entry(line, old, new);
+                ChangedLine { before, after }
+            })
+            .collect(),
+    })
 }
 
 /// What a comparison comes to, in words for the brain.
 pub(crate) fn said(old: &[String], new: &[String], found: Option<&Difference>) -> String {
-    let Some(Difference { places, elsewhere }) = found else {
+    let Some(Difference { lines, elsewhere }) = found else {
         return "These two files are too long or too different to compare line by line. Read them instead.".into();
     };
-    if places.is_empty() {
+    if lines.is_empty() {
         return if *elsewhere {
             "Every line is in both files. Only their order or the places where they break differ."
                 .into()
@@ -354,7 +530,16 @@ pub(crate) fn said(old: &[String], new: &[String], found: Option<&Difference>) -
             "Every line is the same.".into()
         };
     }
-    let entries: Vec<_> = places.iter().flat_map(|p| entries(p, old, new)).collect();
+    let mut entries: Vec<_> = lines.iter().map(|line| entry(line, old, new)).collect();
+    // A line of a page that stands for two is named once.
+    for at in (1..lines.len()).rev() {
+        if lines[at].0 == lines[at - 1].0 {
+            entries[at].0 = None;
+        }
+        if lines[at].1 == lines[at - 1].1 {
+            entries[at].1 = None;
+        }
+    }
     let mut text = String::new();
     let mut list = |title: &str, lines: &mut dyn Iterator<Item = &String>| {
         let mut left = 0;
@@ -400,9 +585,9 @@ pub(super) fn compare_files(
             format!("{path} cannot be compared line by line: it is a picture, holds no text or could not be read whole.")
         })
     };
-    let pages = wrapped(original) || wrapped(new);
+    let names = [original, new];
     let (old, new) = (lines(original)?, lines(new)?);
-    let found = difference(&old, &new, pages);
+    let found = difference(&old, &new, names);
     Ok(Outcome::Done {
         text: said(&old, &new, found.as_ref()),
         pictures: Vec::new(),

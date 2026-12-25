@@ -722,14 +722,17 @@ fn a_list_emptied_to_its_heading_says_every_row_is_gone() {
 /// A workbook with one sheet, "Sheet1", of one text in each cell.
 fn workbook(rows: &[[&str; 2]]) -> Vec<u8> {
     const OFFICE: &str = "application/vnd.openxmlformats-officedocument.";
-    let cells: String = rows
-        .iter()
-        .map(|row| {
-            let cells: String = row
+    let cells: String = (1..)
+        .zip(rows)
+        .map(|(number, row): (u32, _)| {
+            let cells: String = ["A", "B"]
                 .iter()
-                .map(|text| format!(r#"<c t="inlineStr"><is><t>{text}</t></is></c>"#))
+                .zip(row)
+                .map(|(column, text)| {
+                    format!(r#"<c r="{column}{number}" t="inlineStr"><is><t>{text}</t></is></c>"#)
+                })
                 .collect();
-            format!("<row>{cells}</row>")
+            format!(r#"<row r="{number}">{cells}</row>"#)
         })
         .collect();
     let parts = [
@@ -1081,22 +1084,125 @@ fn a_page_in_other_letters_says_no_line_changed() {
         assert_eq!(turn["reply"]["files"][0]["changed"], Value::Null, "{turn}");
         assert_eq!(brain.requests(), 2, "{from} to {to}");
     }
+}
 
-    // A word that changed is still told.
-    let now: Vec<String> = paragraphs
-        .iter()
-        .map(|p| p.replace("fourteen", "seven"))
-        .collect();
-    let now: Vec<&str> = now.iter().map(String::as_str).collect();
+/// The card and the requests when a PDF of `old` in letters of `from` points is
+/// handed back as `new` in letters of `to` points.
+#[cfg(target_os = "macos")]
+fn page_card(old: &[&str], from: usize, new: &[&str], to: usize) -> (Value, usize) {
+    reader();
     let desk = Desk::new();
-    desk.ask("Other letters", &[("invoice.pdf", &pdf(&paragraphs, 11))]);
-    let made = put_by_script("out/invoice.pdf", &pdf(&now, 18));
+    desk.ask("Change it", &[("invoice.pdf", &pdf(old, from))]);
+    let made = put_by_script("out/invoice.pdf", &pdf(new, to));
     let brain = Seeing::new([made, say("Done."), say("OK")]);
     let turn = work(&desk, 0, &brain);
-    let card = turn["reply"]["files"][0]["changed"].to_string();
-    assert!(
-        card.contains("fourteen") && card.contains("seven") && !card.contains("Invoice 14"),
+    (handed(&desk, &turn).1, brain.requests())
+}
+
+fn counts(card: &Value) -> [&Value; 3] {
+    [&card["changed"], &card["added"], &card["gone"]]
+}
+
+// Use: a person asks for another payment time in a letter, and for larger or
+// smaller letters. The paragraph wraps anew, one word differs and none is lost.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_changed_word_in_a_wrapped_paragraph_is_one_line_changed() {
+    let old = [
+        "Invoice 14 for the work of October and November",
+        "Please pay within fourteen days to the account below and give the number of this invoice with your payment so that we can find it.",
+        "Thank you for your trust.",
+    ];
+    let new = old.map(|p| p.replace("fourteen", "seven"));
+    let new: Vec<&str> = new.iter().map(String::as_str).collect();
+    for (from, to) in [(11, 18), (18, 11)] {
+        let (card, requests) = page_card(&old, from, &new, to);
+        assert_eq!(
+            (counts(&card), requests),
+            ([&json!(1), &json!(0), &json!(0)], 2),
+            "{from} to {to}: {card}"
+        );
+        let said = card["lines"].to_string();
+        assert!(
+            said.contains("fourteen") && said.contains("seven"),
+            "{said}"
+        );
+    }
+}
+
+// Use: a changed price list in a PDF lost a row, next to the row that was to
+// change. The two look alike, and the lost one is still said to be gone.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_row_missing_from_a_table_on_a_page_is_gone() {
+    let old = ["Item Price", "pen blue 10", "pen red 10", "ink black 30"];
+    let new = ["Item Price", "pen red 12", "ink black 30"];
+    let (card, requests) = page_card(&old, 12, &new, 12);
+    assert_eq!(
+        (counts(&card), requests),
+        ([&json!(1), &json!(0), &json!(1)], 3),
         "{card}"
+    );
+}
+
+// Use: a person asks to raise one price and sort the list by price. The row
+// that moved because it changed is one line changed, and costs no second look.
+#[test]
+fn a_row_changed_and_moved_is_one_line_changed() {
+    let list = table(&rows(40));
+    let mut sorted = rows(40);
+    let raised = sorted.remove(7).replace(",80", ",999");
+    sorted.push(raised);
+    let (card, requests) = card_of(
+        &[("list.csv", list.as_bytes())],
+        "list.csv",
+        &table(&sorted),
+    );
+    assert_eq!(
+        (counts(&card), requests),
+        ([&json!(1), &json!(0), &json!(0)], 2),
+        "{card}"
+    );
+
+    // Another thing at the same price is not the row that is gone.
+    let now = "item,price\nsugar,18000\neggs,30000\noil,62000\n";
+    let (card, requests) = card_of(&[("list.csv", LIST)], "list.csv", now);
+    assert_eq!(
+        (counts(&card), requests),
+        ([&json!(0), &json!(1), &json!(1)], 3),
+        "{card}"
+    );
+}
+
+// Use: the same in Excel, in a list of two columns.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_row_changed_and_moved_in_a_workbook_is_one_line_changed() {
+    let old = [
+        ["name", "price"],
+        ["rice", "10"],
+        ["sugar", "20"],
+        ["eggs", "30"],
+    ];
+    let new = [
+        ["name", "price"],
+        ["sugar", "20"],
+        ["eggs", "30"],
+        ["rice", "40"],
+    ];
+    let desk = Desk::new();
+    desk.ask("Raise rice and sort", &[("list.xlsx", &workbook(&old))]);
+    let brain = Seeing::new([
+        put_by_script("out/list.xlsx", &workbook(&new)),
+        say("Done."),
+        say("OK"),
+    ]);
+    let turn = work(&desk, 0, &brain);
+    let card = &turn["reply"]["files"][0]["changed"];
+    assert_eq!(
+        (counts(card), brain.requests()),
+        ([&json!(1), &json!(0), &json!(0)], 2),
+        "{turn}"
     );
 }
 

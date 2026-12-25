@@ -76,14 +76,14 @@ impl Pair {
     fn differs(&self) -> bool {
         self.found
             .as_ref()
-            .is_some_and(|found| !found.places.is_empty())
+            .is_some_and(|found| !found.lines.is_empty())
     }
 
     fn lost(&self) -> bool {
         self.found
             .iter()
-            .flat_map(|found| &found.places)
-            .any(|place| place.gone.len() > place.new.len())
+            .flat_map(|found| &found.lines)
+            .any(|line| line.1.is_none())
     }
 }
 
@@ -234,12 +234,11 @@ impl Turn<'_> {
                 continue;
             };
             let old = read[original].clone().unwrap_or_default();
-            let pages = wrapped(original) || wrapped(&file.name);
             pairs.push(Pair {
                 draft,
                 original: original.into(),
                 new: new.to_string_lossy().into_owned(),
-                found: difference(&old, &lines, pages),
+                found: difference(&old, &lines, [original, &file.name]),
                 old,
                 lines,
             });
@@ -434,7 +433,7 @@ impl Turn<'_> {
                     .map_or(pair.original.clone(), |(_, name)| name.into())
             });
             drafts[pair.draft].1.changed =
-                card(against, persons, &pair.old, &pair.lines, &found.places);
+                card(against, persons, &pair.old, &pair.lines, &found.lines);
         }
     }
 }
