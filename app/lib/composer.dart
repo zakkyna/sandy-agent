@@ -358,7 +358,15 @@ class ComposerController extends TextEditingController {
   }
 
   /// The file a change is about stays behind the attached ones.
-  void addFiles(List<Ref> added) {
+  void addFiles(List<Ref> chosen) {
+    // The same file chosen again is in the list, or in the sentence, already.
+    final there = {
+      for (final f in [..._files, ..._refs]) ?f.handle,
+    };
+    final added = [
+      for (final f in chosen)
+        if (!there.contains(f.handle)) f,
+    ];
     if (added.isEmpty) return;
     bool about(Ref f) => f.target == 'result';
     _change(

@@ -8,11 +8,14 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:sandy/client.dart';
 import 'package:sandy/computer.dart';
+import 'package:sandy/chat.dart';
 import 'package:sandy/draft.dart';
 import 'package:sandy/fixtures.dart';
+import 'package:sandy/l10n/app_localizations.dart';
 import 'package:sandy/markdown.dart';
 import 'package:sandy/theme.dart';
 import 'package:sandy/ports.dart';
+import 'package:sandy/result.dart';
 
 import 'support.dart';
 
@@ -1165,9 +1168,9 @@ void main() {
   testWidgets('many files leave the rest of the answer in reach', (
     tester,
   ) async {
-    for (final (language, more) in const [
-      ('en-US', 'Show 11 more files'),
-      ('id-ID', 'Tampilkan 11 file lainnya'),
+    for (final (language, more, fewer) in const [
+      ('en-US', 'Show 11 more files', 'Show fewer files'),
+      ('id-ID', 'Tampilkan 11 file lainnya', 'Tampilkan lebih sedikit'),
     ]) {
       await start(
         tester,
@@ -1206,6 +1209,17 @@ void main() {
       expect(find.text(more), findsNothing);
       // What is above stays put, so the cards appear where the button was.
       expect(tester.getTopLeft(first).dy, closeTo(before.dy, 1));
+      // And the long list can be put away again.
+      await tester.ensureVisible(byKey('all-files-m1'));
+      await tester.pump();
+      final button = tester.getTopLeft(byKey('all-files-m1')).dy;
+      await tester.tap(find.text(fewer));
+      await tester.pump();
+      await tester.pump();
+      expect(byKey('open-file_photo-12.jpg'), findsNothing);
+      // The button that was pressed is still under the hand.
+      expect(find.text(more), findsOneWidget);
+      expect(tester.getTopLeft(byKey('all-files-m1')).dy, closeTo(button, 1));
     }
   });
 
@@ -1258,8 +1272,8 @@ void main() {
     tester,
   ) async {
     for (final (language, summary, five) in const [
-      ('en-US', '19 files, 3 folders', '5 files'),
-      ('id-ID', '19 file, 3 folder', '5 file'),
+      ('en-US', '19 files: 18 in 3 folders, 1 not in a folder', '5 files'),
+      ('id-ID', '19 file: 18 di 3 folder, 1 di luar folder', '5 file'),
     ]) {
       await start(
         tester,
@@ -1422,6 +1436,13 @@ void main() {
       tester,
       size: const Size(800, 600),
       turns: [
+        // A chat above, so that there is room to keep the button in its place.
+        turn(
+          'm0',
+          'Before',
+          work: work('finished'),
+          reply: answer(List.filled(20, 'Read.').join('\n\n')),
+        ),
         {
           'messageId': 'm1',
           'parts': [
@@ -1435,16 +1456,34 @@ void main() {
               },
           ],
           'work': work('finished'),
-          'reply': answer('Read them.'),
+          // An answer long enough that there is a chat below the button.
+          'reply': answer(List.filled(20, 'Read.').join('\n\n')),
         },
       ],
     );
-    expect(find.text('IMG_1.jpg'), findsOneWidget);
-    expect(find.text('IMG_2.jpg'), findsNothing);
+    expect(find.text('IMG_1.jpg', skipOffstage: false), findsOneWidget);
+    expect(find.text('IMG_2.jpg', skipOffstage: false), findsNothing);
+    await tester.ensureVisible(
+      find.text('Show 17 more files', skipOffstage: false),
+    );
+    await tester.pump();
     await tester.tap(find.text('Show 17 more files'));
     await tester.pump();
     await tester.pump();
     expect(find.text('IMG_18.jpg', skipOffstage: false), findsOneWidget);
+    final fewer = find.text('Show fewer files', skipOffstage: false);
+    await tester.ensureVisible(fewer);
+    await tester.pump();
+    final button = tester.getTopLeft(fewer).dy;
+    await tester.tap(fewer);
+    await tester.pump();
+    await tester.pump();
+    expect(find.text('IMG_2.jpg', skipOffstage: false), findsNothing);
+    expect(
+      tester.getTopLeft(find.text('Show 17 more files')).dy,
+      closeTo(button, 1),
+    );
+    expect(find.text('Show 17 more files'), findsOneWidget);
   });
 
   testWidgets('a long list of added files is folded before sending', (
@@ -1513,6 +1552,87 @@ void main() {
         tester.getBottomLeft(byKey('card')).dy,
         reason: words,
       );
+    }
+  });
+
+  // Use: a program ran once and made a file.
+  test('one run is not said as 1 times', () {
+    for (final (language, words) in const [
+      ('en', 'ran a small program, making a.pdf'),
+      ('id', 'menjalankan program kecil untuk membuat a.pdf'),
+    ]) {
+      final said = didWords(lookupAppLocalizations(Locale(language)), const [
+        Did(ToolKind.run, 1, ['a.pdf']),
+      ]);
+      expect(said, contains(words));
+    }
+  });
+
+  // Use: the temporary folder of a long request is named after its first words.
+  test('a folder name ends with a whole word', () {
+    String named(String words) => folderFor(
+      ChatEntry('m1', [
+        {'kind': 'text', 'text': words, 'marks': <Object?>[]},
+      ]),
+    ).split('/').last;
+    expect(
+      named('Rapikan foto struk yang berantakan. Tolong beri nama'),
+      'Rapikan foto struk yang berantakan',
+    );
+    expect(
+      named('Sort all of my receipts from last year by month'),
+      'Sort all of my receipts from last year',
+    );
+    // A word that ends where the room ends stays.
+    expect(named('${'a' * 35} bcde fgh'), '${'a' * 35} bcde');
+    expect(named('x' * 50), 'x' * 40);
+  });
+
+  // Use: "add" is pressed twice and the same files are chosen again.
+  testWidgets('a file that is in the list is not added again', (tester) async {
+    final state = await pumpApp(tester, DraftStore(tempDir()));
+    const one = IncomingFile('a.jpg', 300, '/march/a.jpg');
+    const namesake = IncomingFile('a.jpg', 300, '/april/a.jpg');
+    state.ingest([one]);
+    state.ingest([one, namesake]);
+    await tester.pumpAndSettle();
+    expect(state.composer.files.map((f) => f.handle), [
+      one.handle,
+      namesake.handle,
+    ]);
+  });
+
+  // Use: the card of made files on a laptop window is as wide as the answer.
+  testWidgets('the made files are as wide as the answer above them', (
+    tester,
+  ) async {
+    for (final size in const [Size(800, 600), Size(390, 844)]) {
+      for (final folder in const [null, '2026-10']) {
+        await start(
+          tester,
+          size: size,
+          turns: [
+            turn(
+              'm1',
+              'Rename these',
+              work: work('finished'),
+              reply: answer(
+                'Done.',
+                files: [file('a.csv', 'text/csv', folder: folder)],
+              ),
+            ),
+          ],
+        );
+        final card = find.descendant(
+          of: find.byType(folder == null ? FileCard : FolderSet),
+          matching: find.byType(ClipRRect),
+        );
+        expect(
+          tester.getSize(card.first).width,
+          tester.getSize(find.byType(AnswerText)).width,
+          reason: '$size $folder',
+        );
+      }
     }
   });
 }

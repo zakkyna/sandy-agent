@@ -378,6 +378,23 @@
       }
     }
   },
+  "filesSomeOutside": "{files} files: {inside} in {folders, plural, one{{folders} folder} other{{folders} folders}}, {outside} not in a folder",
+  "@filesSomeOutside": {
+    "placeholders": {
+      "files": {
+        "type": "int"
+      },
+      "inside": {
+        "type": "int"
+      },
+      "folders": {
+        "type": "int"
+      },
+      "outside": {
+        "type": "int"
+      }
+    }
+  },
   "moreFiles": "Show {count} more files",
   "@moreFiles": {
     "placeholders": {
