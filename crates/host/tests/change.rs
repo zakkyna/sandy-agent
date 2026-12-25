@@ -633,3 +633,19 @@ fn with_no_file_ever_sent_nothing_is_offered() {
     assert_eq!(desk.answer(&weather)["can"], json!([]));
     assert_eq!(desk.answer(&list)["code"], "needs_file");
 }
+
+// Use: a price list is made, and then its sum is asked for.
+#[test]
+fn a_sum_that_cannot_be_added_to_a_list_is_not_reported_as_done() {
+    let desk = Desk::new();
+    desk.start(
+        "warung",
+        b"menu,harga (Rp)\nes teh,5000\n",
+        "buatkan pdf menu",
+    );
+    desk.run();
+    let message = desk.say("second", "jumlahkan");
+    desk.run();
+    assert_eq!(desk.answer(&message)["code"], "cannot_do_yet");
+    assert_eq!(desk.made(), (1, 0));
+}

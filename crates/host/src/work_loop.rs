@@ -13,7 +13,7 @@ use sandy_core::ports::{
 use sandy_core::protocol::RefusalCode;
 use sandy_core::use_cases::choose_target::{Listed, Pointers, Target, choose_target};
 use sandy_core::work::menu::{
-    Asked, PriceList, Question, Rupiah, asked, changes_list, format_rupiah,
+    Asked, PriceList, Question, Rupiah, asked, changes_list, format_rupiah, wants_total,
 };
 use std::sync::atomic::Ordering;
 use std::time::Duration;
@@ -254,7 +254,14 @@ pub fn read_next(
                 heard.files = read_files(workspace, &last);
             }
         }
-        let reading = match made {
+        let reading = match &made {
+            // A list made without a total cannot get one yet.
+            Some(list) if !list.with_total && wants_total(&message.text, &list.name) => {
+                Reading::Say(Said::CannotDoYet {
+                    name: None,
+                    amount: None,
+                })
+            }
             Some(_) => Reading::Change,
             None => interpreter.interpret(&heard),
         };
