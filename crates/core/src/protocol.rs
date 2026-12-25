@@ -167,6 +167,7 @@ pub enum SimpleMark {
     CodeBlock,
     Heading,
     Bullet,
+    Quote,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]

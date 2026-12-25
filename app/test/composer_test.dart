@@ -8,6 +8,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:sandy/client.dart';
 import 'package:sandy/composer.dart';
 import 'package:sandy/draft.dart';
+import 'package:sandy/fixtures.dart';
+import 'package:sandy/ports.dart';
 
 import 'support.dart';
 
@@ -24,8 +26,8 @@ class _FailingStore extends DraftStore {
       !failing && super.save(scope, draft);
 
   @override
-  bool addToOutbox(Map<String, Object?> frozen) {
-    final added = super.addToOutbox(frozen);
+  bool saveOutbox(List<Map<String, Object?>> all) {
+    final added = super.saveOutbox(all);
     failing = failing || failAfterOutbox;
     return added;
   }
@@ -173,10 +175,10 @@ void main() {
     final saved = File(state.widget.store.fileFor(state.scope).path)
         .readAsStringSync();
     expect(saved, isNot(contains(digestB)));
-    expect(
-      tester.widget<ButtonStyleButton>(find.byKey(const Key('send'))).enabled,
-      isFalse,
-    );
+    await tester.tap(find.byKey(const Key('send')));
+    await tester.pumpAndSettle();
+    expect(state.composer.text, content.text);
+    expect(state.outbox.requests, isEmpty);
   });
 
   testWidgets('an older draft format is preserved byte for byte', (
@@ -315,7 +317,7 @@ void main() {
       DraftStore(tempDir()),
       onSend: (frozen) async {
         sent.add(frozen);
-        return null;
+        return const OverviewReply('view', '1');
       },
     );
     Future<void> enter({LogicalKeyboardKey? with_}) async {
@@ -392,7 +394,10 @@ void main() {
     await tester.tap(find.byKey(const Key('send')));
     await tester.pumpAndSettle();
     expect((sent.single['parts']! as List).single['text'], 'latest');
-    expect(find.textContaining('Not sent yet'), findsOneWidget);
+    expect(
+      find.text('Sent, but no answer. It may have arrived'),
+      findsOneWidget,
+    );
     final field = tester.widget<TextField>(find.byKey(const Key('composer')));
     expect(field.controller!.text, '');
   }, variant: TargetPlatformVariant.only(TargetPlatform.android));
@@ -463,10 +468,12 @@ void main() {
       content: const Content('Price list, please'),
     );
     store
-      ..addToOutbox({
-        'draft': {'draftId': 'd1', 'revision': '9'},
-        'parts': <Object?>[],
-      })
+      ..saveOutbox([
+        {
+          'draft': {'draftId': 'd1', 'revision': '9'},
+          'parts': <Object?>[],
+        },
+      ])
       ..save(const DraftScope(), draft);
     final state = await pumpApp(tester, store);
     expect(state.composer.text, 'Price list, please');
@@ -547,14 +554,32 @@ void main() {
     await IOOverrides.runZoned(
       () async {
         final dir = tempDir();
-        await pumpApp(tester, DraftStore(dir));
-        expect(tester.testTextInput.hasAnyClients, isTrue, reason: 'focused');
-        await tester.enterText(
-          find.byKey(const Key('composer')),
-          'https://example.com/menu.png see',
+        final state = await pumpApp(
+          tester,
+          DraftStore(dir),
+          ports: Ports(
+            clipboard: FixtureClipboard(
+              const PasteData(
+                text: ' https://example.com/menu.png',
+                files: [
+                  IncomingFile(
+                    'photo.jpg',
+                    245760,
+                    '/p/photo.jpg',
+                    kind: 'image',
+                  ),
+                ],
+              ),
+            ),
+          ),
         );
+        expect(tester.testTextInput.hasAnyClients, isTrue, reason: 'focused');
+        await tester.enterText(find.byKey(const Key('composer')), 'see');
+        await state.composer.paste();
         await tester.pump(const Duration(seconds: 1));
-        await restart(tester, dir);
+        final back = await restart(tester, dir);
+        expect(back.composer.text, 'see https://example.com/menu.png');
+        expect(back.composer.files.single.label, 'photo.jpg');
         expect(attempts, isEmpty);
         // The guard itself works.
         expect(() => HttpClient(), throwsStateError);

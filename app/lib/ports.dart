@@ -1,0 +1,132 @@
+/// Everything the composer asks of the world. Each port is optional: without it
+/// the matching control is absent or says it is not available.
+library;
+
+import 'package:flutter/services.dart';
+
+import 'catalog.dart';
+
+/// A file as a picker, a drop or a paste hands it over.
+class IncomingFile {
+  const IncomingFile(this.name, this.size, this.handle, {this.kind = 'file'});
+  final String name;
+
+  /// In bytes.
+  final int size;
+
+  /// Where this device finds the bytes.
+  final String handle;
+
+  /// `file` or `image`.
+  final String kind;
+}
+
+/// The system file picker and files dropped on the window.
+abstract interface class FileSource {
+  Future<List<IncomingFile>> browse();
+  Stream<List<IncomingFile>> get drops;
+}
+
+/// News about one file on its way to the computer.
+class TransferUpdate {
+  const TransferUpdate(
+    this.attempt,
+    this.state, {
+    this.progress = 0,
+    this.digest,
+    this.detail,
+  });
+  final String attempt;
+
+  /// transferring, available, readable or failed.
+  final String state;
+  final double progress;
+  final String? digest;
+
+  /// For readable: `all`, `sheets:3`, `textOnly` or `noReader`. For failed:
+  /// `interrupted`, `tooLarge`, `damaged`, `locked` or `missing`.
+  final String? detail;
+}
+
+/// Copies attached files to the computer that does the work.
+abstract interface class Transfer {
+  /// The computer that receives the files.
+  String get computer;
+  Stream<TransferUpdate> get updates;
+  void start(String attempt, IncomingFile file);
+  void cancel(String attempt);
+}
+
+/// What the device clipboard holds.
+class PasteData {
+  const PasteData({this.text, this.html, this.files = const []});
+  final String? text;
+  final String? html;
+  final List<IncomingFile> files;
+}
+
+abstract interface class ClipboardPort {
+  Future<PasteData?> read();
+}
+
+/// Flutter itself reads plain text only.
+class SystemClipboard implements ClipboardPort {
+  const SystemClipboard();
+
+  @override
+  Future<PasteData?> read() async {
+    final data = await Clipboard.getData(Clipboard.kTextPlain);
+    final text = data?.text;
+    return text == null ? null : PasteData(text: text);
+  }
+}
+
+enum CaptureKind { dictation, voice, screen }
+
+enum CapturePhase { idle, recording, paused, cancelled, finished, denied }
+
+class CaptureState {
+  const CaptureState(
+    this.kind,
+    this.phase, {
+    this.transcript = '',
+    this.files = const [],
+  });
+  final CaptureKind kind;
+  final CapturePhase phase;
+  final String transcript;
+  final List<IncomingFile> files;
+}
+
+/// Microphone, live voice and screen capture.
+abstract interface class Capture {
+  Stream<CaptureState> get states;
+  void start(CaptureKind kind);
+  void pause();
+  void resume();
+  void finish();
+  void cancel();
+}
+
+/// One next message worked out on this device from permitted context.
+abstract interface class Suggester {
+  String? suggest(String language);
+}
+
+/// The ports of one running app.
+class Ports {
+  const Ports({
+    this.catalog,
+    this.files,
+    this.transfer,
+    this.clipboard = const SystemClipboard(),
+    this.capture,
+    this.suggester,
+  });
+  final Catalog? catalog;
+  final FileSource? files;
+  final Transfer? transfer;
+  final ClipboardPort clipboard;
+  final Capture? capture;
+  final Suggester? suggester;
+}

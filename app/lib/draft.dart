@@ -5,12 +5,21 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 
+import 'package:flutter/foundation.dart';
+
 /// Stands in the draft text for one attachment or reference, so the caret can
 /// never be inside it.
 const placeholder = '\uFFFC';
 
 /// Version of the stored draft, independent of the editor widget.
 const draftFormatVersion = 1;
+
+/// What one request can hold: `valid_parts` in crates/core/src/protocol.rs and
+/// the 65536 byte line in crates/host/src/frames.rs, of which 1 KiB is kept for
+/// the other fields of a request.
+const maxParts = 200;
+const maxTextBytes = 48 * 1024;
+const maxPartsBytes = 63 * 1024;
 
 final _random = Random.secure();
 
@@ -19,17 +28,22 @@ String newId() => List.generate(
   (_) => _random.nextInt(256).toRadixString(16).padLeft(2, '0'),
 ).join();
 
-/// An attached item or a deliberately picked skill, result or other source.
-/// Identity is [kind], [id] and [version], never the visible label.
+/// An attached file, a deliberately picked skill, result or other source, or a
+/// long paste folded into one label. Identity is [kind], [id] and [version],
+/// never the visible label.
 class Ref {
   const Ref({
     required this.kind,
     required this.id,
     required this.version,
     this.label = '',
-    this.refKind,
+    this.target,
     this.digest,
     this.state = 'attached',
+    this.size,
+    this.detail,
+    this.handle,
+    this.fold,
     this.extra = const {},
   });
   const Ref.attachment(
@@ -44,39 +58,82 @@ class Ref {
         version: version,
         digest: digest,
       );
-  const Ref.reference(String refKind, String id, String version, String label)
+  const Ref.reference(String target, String id, String version, String label)
     : this(
         kind: 'reference',
-        refKind: refKind,
+        target: target,
         id: id,
         version: version,
         label: label,
       );
 
-  /// `attachment` or `reference`.
+  /// `attachment`, `reference` or `paste`.
   final String kind;
 
-  /// For a reference: skill, result and so on.
-  final String? refKind;
+  /// For a reference: skill, result, source, project, conversation, app or tool.
+  final String? target;
   final String id;
   final String version;
   final String label;
   final String? digest;
+
+  /// attached, available, readable or unavailable. A copy under way or failed
+  /// is known only to the outbox.
   final String state;
+
+  /// Size in bytes, of a file or a folded paste.
+  final int? size;
+
+  /// What could be read, as a code from the transfer.
+  final String? detail;
+
+  /// Where this device finds the bytes of a file.
+  final String? handle;
+
+  /// The exact text and formatting of a folded paste.
+  final Content? fold;
 
   /// Fields from a newer client, kept aside.
   final Map<String, Object?> extra;
 
   bool get unavailable => state == 'unavailable';
 
+  /// A finished copy that lies on another computer than [computer].
+  bool elsewhere(String computer) =>
+      digest != null &&
+      extra['computer'] != null &&
+      computer.isNotEmpty &&
+      extra['computer'] != computer;
+  bool get needsCopy => kind == 'attachment' && !unavailable && digest == null;
+
+  /// The words that stand for it in plain text.
+  String plain(String unavailableName) =>
+      unavailable ? unavailableName : fold?.text ?? label;
+
   Ref renamed(String label) => Ref(
     kind: kind,
     id: id,
     version: version,
     label: label,
-    refKind: refKind,
+    target: target,
     digest: digest,
     state: state,
+    size: size,
+    detail: detail,
+    handle: handle,
+    fold: fold,
+    extra: extra,
+  );
+
+  /// The same file or folded text, added a second time as an item of its own.
+  Ref again() => Ref(
+    kind: kind,
+    id: newId(),
+    version: version,
+    label: label,
+    size: size,
+    handle: handle,
+    fold: fold,
     extra: extra,
   );
 
@@ -85,7 +142,7 @@ class Ref {
     kind: kind,
     id: id,
     version: version,
-    refKind: refKind,
+    target: target,
     state: 'unavailable',
   );
 
@@ -93,14 +150,29 @@ class Ref {
     final rest = {...part};
     final kind = rest.remove('kind')! as String;
     final attachment = kind == 'attachment';
+    final stored = rest.remove('state') as String?;
+    final detail = rest.remove('detail') as String?;
+    final fold = rest.remove('parts') as List?;
+    // Drafts saved before the host named this field.
+    final older = rest.remove('refKind');
+    final digest = rest.remove('digest') as String?;
+    final onComputer =
+        digest != null && (stored == 'available' || stored == 'readable');
     return Ref(
       kind: kind,
       id: rest.remove(attachment ? 'itemId' : 'id')! as String,
       version: rest.remove('version')! as String,
       label: rest.remove(attachment ? 'name' : 'label') as String? ?? '',
-      refKind: attachment ? null : rest.remove('refKind')! as String,
-      digest: rest.remove('digest') as String?,
-      state: rest.remove('state') as String? ?? 'attached',
+      target: kind == 'reference'
+          ? (rest.remove('target') ?? older)! as String
+          : null,
+      digest: digest,
+      // A copy under way or failed does not survive the app closing.
+      state: onComputer || stored == 'unavailable' ? stored! : 'attached',
+      size: rest.remove('size') as int?,
+      detail: onComputer ? detail : null,
+      handle: rest.remove('handle') as String?,
+      fold: fold == null ? null : Content.fromParts(fold),
       extra: rest,
     );
   }
@@ -110,18 +182,26 @@ class Ref {
     return {
       if (!forHost) ...extra,
       'kind': kind,
-      'refKind': ?refKind,
+      'target': ?target,
       attachment ? 'itemId' : 'id': id,
-      if (!unavailable) attachment ? 'name' : 'label': label,
+      // A reference's label is private to this device.
+      if (!unavailable && !(forHost && kind == 'reference'))
+        attachment ? 'name' : 'label': label,
       'version': version,
       'digest': ?digest,
-      if (!forHost && state != 'attached') 'state': state,
+      if (!forHost) ...{
+        if (state != 'attached') 'state': state,
+        'size': ?size,
+        'detail': ?detail,
+        'handle': ?handle,
+        'parts': ?fold?.parts(),
+      },
     };
   }
 }
 
-/// A formatted range. [extra] carries run fields such as a link's `href`; an
-/// empty [name] holds fields from a newer client on unmarked text.
+/// A formatted range. [extra] carries mark fields such as a link's `url`; an
+/// empty [name] holds run fields from a newer client.
 class Mark {
   const Mark(this.name, this.start, this.end, [this.extra = const {}]);
   final String name;
@@ -165,11 +245,16 @@ List<Mark> mergeMarks(Iterable<Mark> marks) {
 }
 
 /// Plain UTF-16 text with marks beside it. The nth [placeholder] in [text] is
-/// `refs[n]`.
+/// `refs[n]`. [files] are attached beside the text, in the order they are sent.
 class Content {
-  const Content([this.text = '', this.marks = const [], this.refs = const []]);
+  const Content([
+    this.text = '',
+    this.marks = const [],
+    this.refs = const [],
+    this.files = const [],
+  ]);
 
-  factory Content.fromParts(List<Object?> parts) {
+  factory Content.fromParts(List<Object?> parts, [List<Object?>? files]) {
     final text = StringBuffer();
     final marks = <Mark>[];
     final refs = <Ref>[];
@@ -184,34 +269,118 @@ class Content {
             ..remove('kind')
             ..remove('text')
             ..remove('marks');
-          final names = (map['marks']! as List).cast<String>();
-          for (final name in names) {
-            marks.add(
-              Mark(name, start, end, name == 'link' ? extra : const {}),
-            );
+          for (final mark in map['marks']! as List) {
+            if (mark is Map) {
+              final fields = {...mark.cast<String, Object?>()};
+              final name = fields.remove('kind')! as String;
+              marks.add(Mark(name, start, end, fields));
+            } else {
+              marks.add(Mark(mark as String, start, end));
+            }
           }
-          if (extra.isNotEmpty && !names.contains('link')) {
-            marks.add(Mark('', start, end, extra));
-          }
+          if (extra.isNotEmpty) marks.add(Mark('', start, end, extra));
           text.write(run);
-        case 'attachment' || 'reference':
+        case 'attachment' || 'reference' || 'paste':
           refs.add(Ref.fromPart(map));
           text.write(placeholder);
         default:
           throw FormatException('Unknown part ${map['kind']}');
       }
     }
-    return Content(text.toString(), mergeMarks(marks), refs);
+    return Content(text.toString(), mergeMarks(marks), refs, [
+      for (final file in files ?? const []) Ref.fromPart((file! as Map).cast()),
+    ]);
   }
 
   final String text;
   final List<Mark> marks;
   final List<Ref> refs;
+  final List<Ref> files;
 
-  bool get isEmpty => text.trim().isEmpty;
+  bool get isEmpty => text.trim().isEmpty && files.isEmpty;
+
+  /// The text with every item written out as [label], under a mark 'item'.
+  /// Nothing stays attached.
+  Content spelled(String Function(Ref) label) {
+    final out = StringBuffer();
+    final moved = <int>[];
+    final items = <Mark>[];
+    var ref = 0;
+    for (var i = 0; i < text.length; i++) {
+      moved.add(out.length);
+      if (text[i] != placeholder || ref >= refs.length) {
+        out.write(text[i]);
+        continue;
+      }
+      final item = refs[ref++];
+      final name = label(item);
+      items.add(
+        Mark('item', out.length, out.length + name.length, {
+          if (item.unavailable) 'unavailable': true,
+        }),
+      );
+      out.write(name);
+    }
+    moved.add(out.length);
+    return Content(
+      out.toString(),
+      mergeMarks([
+        for (final m in marks) m.at(moved[m.start], moved[m.end]),
+        ...items,
+      ]),
+    );
+  }
+
+  /// What the host would have to take: parts, bytes of text, and bytes of the
+  /// parts as one line, with room for the digest a copy adds to a file.
+  ({int parts, int text, int line}) measure() {
+    final sent = parts(forHost: true);
+    final uncopied = [...refs, ...files].where((r) => r.needsCopy).length;
+    return (
+      parts: sent.length,
+      text: sent.fold(0, (sum, part) {
+        final run = part['text'];
+        return run is String ? sum + utf8.encode(run).length : sum;
+      }),
+      line: utf8.encode(jsonEncode(sent)).length + 85 * uncopied,
+    );
+  }
+
+  Content mapped(Ref Function(Ref) f) =>
+      Content(text, marks, refs.map(f).toList(), files.map(f).toList());
+
+  Content swapped(String id, Ref next) => mapped((r) => r.id == id ? next : r);
+
+  Content without(String id) {
+    var index = 0;
+    final removed = <int>[];
+    for (var i = 0; i < text.length; i++) {
+      if (text[i] == placeholder && index < refs.length) {
+        if (refs[index].id == id) removed.add(i);
+        index++;
+      }
+    }
+    int shift(int position) =>
+        position - removed.where((i) => i < position).length;
+    return Content(
+      String.fromCharCodes([
+        for (var i = 0; i < text.length; i++)
+          if (!removed.contains(i)) text.codeUnitAt(i),
+      ]),
+      mergeMarks([for (final m in marks) m.at(shift(m.start), shift(m.end))]),
+      [
+        for (final r in refs)
+          if (r.id != id) r,
+      ],
+      [
+        for (final r in files)
+          if (r.id != id) r,
+      ],
+    );
+  }
 
   /// Ordered text runs and items, in the protocol's shape. [forHost] leaves out
-  /// everything the host does not accept.
+  /// everything the host does not accept, opens folded pastes and adds [files].
   List<Map<String, Object?>> parts({bool forHost = false}) {
     final cuts = <int>{
       0,
@@ -224,30 +393,65 @@ class Content {
     final parts = <Map<String, Object?>>[];
     var ref = 0;
     String? previous;
+    // Neighbouring runs that look the same are one run.
+    void add(Map<String, Object?> part) {
+      if (part['kind'] != 'text') {
+        parts.add(part);
+        previous = null;
+        return;
+      }
+      final style = jsonEncode({...part}..remove('text'));
+      if (style == previous) {
+        parts.last['text'] = '${parts.last['text']}${part['text']}';
+      } else {
+        parts.add({...part});
+      }
+      previous = style;
+    }
+
     for (var i = 0; i + 1 < cuts.length; i++) {
       final start = cuts[i];
       final run = text.substring(start, cuts[i + 1]);
       if (run == placeholder) {
         if (ref < refs.length) {
-          parts.add(refs[ref++].toPart(forHost: forHost));
+          final item = refs[ref++];
+          final fold = item.fold;
+          if (forHost && fold != null) {
+            fold.parts(forHost: true).forEach(add);
+          } else {
+            add(item.toPart(forHost: forHost));
+          }
         }
-        previous = null;
         continue;
       }
-      final covering = marks.where((m) => m.start <= start && start < m.end);
-      final names = [
-        for (final m in covering)
-          if (m.name.isNotEmpty) m.name,
-      ]..sort();
-      final extra = <String, Object?>{for (final m in covering) ...m.extra};
-      if (forHost) extra.removeWhere((key, _) => key != 'href');
-      final style = jsonEncode([names, extra]);
-      if (style == previous) {
-        parts.last['text'] = '${parts.last['text']}$run';
-      } else {
-        parts.add({...extra, 'kind': 'text', 'text': run, 'marks': names});
+      final names = <String>[];
+      final detailed = <Map<String, Object?>>[];
+      final extra = <String, Object?>{};
+      for (final m in marks) {
+        if (m.start > start || start >= m.end) continue;
+        if (m.name.isEmpty) {
+          if (!forHost) extra.addAll(m.extra);
+        } else if (m.extra.isEmpty) {
+          names.add(m.name);
+        } else {
+          detailed.add(
+            forHost
+                ? {'kind': m.name, 'url': ?m.extra['url']}
+                : {...m.extra, 'kind': m.name},
+          );
+        }
       }
-      previous = style;
+      add({
+        ...extra,
+        'kind': 'text',
+        'text': run,
+        'marks': [...names..sort(), ...detailed],
+      });
+    }
+    if (forHost) {
+      for (final file in files) {
+        add(file.toPart(forHost: true));
+      }
     }
     return parts;
   }
@@ -289,7 +493,10 @@ class ComposerDraft {
         workspace: rest.remove('workspace') as String? ?? 'local',
         channelId: rest.remove('channelId')! as String,
         replyTo: (rest.remove('replyTo') as Map?)?.cast(),
-        content: Content.fromParts(rest.remove('parts')! as List),
+        content: Content.fromParts(
+          rest.remove('parts')! as List,
+          rest.remove('files') as List?,
+        ),
         tool: rest.remove('tool') as String?,
         aiChoice: rest.remove('aiChoice') as String?,
         outputLanguage: rest.remove('outputLanguage') as String?,
@@ -345,6 +552,8 @@ class ComposerDraft {
     'scrollOffset': scrollOffset,
     'saveStatus': saveStatus,
     'parts': content.parts(),
+    if (content.files.isNotEmpty)
+      'files': [for (final file in content.files) file.toPart()],
   };
 
   /// A copy of this revision as a request; later typing cannot change it.
@@ -360,7 +569,7 @@ class ComposerDraft {
     'channelId': channelId,
     'clientMessageId': clientMessageId,
     'draft': {'draftId': draftId, 'revision': revision},
-    if (replyTo != null) 'replyTo': {...replyTo!},
+    'replyTo': ?replyTo?['id'],
     'outputLanguage': ?outputLanguage,
     'parts': content.parts(forHost: true),
   };
@@ -372,13 +581,20 @@ class DraftScope {
     this.workspace = 'local',
     this.channel = 'general',
     this.replyId,
-  });
+    this.editId,
+  }) : assert(replyId == null || editId == null);
   final String workspace;
   final String channel;
   final String? replyId;
 
-  String get key =>
-      base64Url.encode(utf8.encode(jsonEncode([workspace, channel, replyId])));
+  /// The message ID of the saved request this draft changes.
+  final String? editId;
+
+  String get key => base64Url.encode(
+    utf8.encode(
+      jsonEncode([workspace, channel, replyId, if (editId != null) editId]),
+    ),
+  );
 }
 
 class LoadedDraft {
@@ -394,14 +610,21 @@ class Settings {
   Settings({
     this.language,
     this.enterAddsLine = false,
+    this.suggestions = true,
     String? deviceId,
     Map<String, Object?>? replies,
+    Map<String, Object?>? editing,
   }) : deviceId = deviceId ?? newId(),
-       replies = replies ?? {};
+       replies = replies ?? {},
+       editing = editing ?? {};
+
+  /// Channel to the message ID of the request being changed.
+  final Map<String, Object?> editing;
 
   /// Null follows the device.
   String? language;
   bool enterAddsLine;
+  bool suggestions;
   final String deviceId;
 
   /// Channel to the reply target being written: `{id, excerpt}`.
@@ -418,10 +641,20 @@ class DraftStore {
   /// Files that could be neither read nor moved aside are never overwritten.
   final _locked = <String>{};
 
+  /// Revoked items. No file read or written here keeps their details.
+  late final _revoked = <(Object?, Object?)>{
+    ...?_read(
+      _revocations,
+      (json) => [for (final [id, version] in json! as List) (id, version)],
+    ).$1,
+  };
+  bool _pending = false;
+
   File fileFor(DraftScope scope) =>
       File('${directory.path}/draft-${scope.key}.json');
   File get _settings => File('${directory.path}/settings.json');
   File get _outbox => File('${directory.path}/outbox.json');
+  File get _revocations => File('${directory.path}/revoked.json');
 
   LoadedDraft load(DraftScope scope) {
     final (draft, preserved) = _read(
@@ -434,8 +667,32 @@ class DraftStore {
   bool save(DraftScope scope, ComposerDraft draft) =>
       _write(fileFor(scope), draft.toJson());
 
-  /// Requests saved here that no host has accepted.
-  List<Map<String, Object?>> outbox() =>
+  /// True when the file of [scope] is gone.
+  bool delete(DraftScope scope) {
+    try {
+      final file = fileFor(scope);
+      if (file.existsSync()) file.deleteSync();
+      return true;
+    } on FileSystemException {
+      return false;
+    }
+  }
+
+  /// Requests saved here that no host has accepted. Beside the frozen request,
+  /// `local` keeps what stays on the device: its parts with labels.
+  List<Map<String, Object?>> outbox() {
+    final all = _requests();
+    _seen = (text: _listed);
+    return all;
+  }
+
+  /// The list as this store last knew it. Null before it was ever read.
+  ({String? text})? _seen;
+
+  String? get _listed =>
+      _outbox.existsSync() ? _outbox.readAsStringSync() : null;
+
+  List<Map<String, Object?>> _requests() =>
       _read(
         _outbox,
         (json) => [
@@ -445,12 +702,23 @@ class DraftStore {
       ).$1 ??
       [];
 
-  bool addToOutbox(Map<String, Object?> frozen) =>
-      _write(_outbox, [...outbox(), frozen]);
+  /// False also when another copy of the app changed the list since it was
+  /// read, so that neither erases what the other saved.
+  bool saveOutbox(List<Map<String, Object?>> all) {
+    try {
+      final seen = _seen;
+      if (seen != null && seen.text != _listed) return false;
+      if (!_write(_outbox, all)) return false;
+      _seen = (text: _listed);
+      return true;
+    } on FileSystemException {
+      return false;
+    }
+  }
 
   /// Whether this stored revision was already sent. A crash can leave the draft
   /// file behind after its request reached the outbox. Later edits are new work.
-  bool alreadySent(ComposerDraft draft) => outbox().any((request) {
+  bool alreadySent(ComposerDraft draft) => _requests().any((request) {
     final sent = request['draft'];
     if (sent is! Map || sent['draftId'] != draft.draftId) return false;
     final revision = int.tryParse('${sent['revision']}');
@@ -464,8 +732,10 @@ class DraftStore {
         return Settings(
           language: map['language'] as String?,
           enterAddsLine: map['enterAddsLine'] as bool? ?? false,
+          suggestions: map['suggestions'] as bool? ?? true,
           deviceId: map['deviceId'] as String?,
           replies: (map['replies'] as Map?)?.cast(),
+          editing: (map['editing'] as Map?)?.cast(),
         );
       }).$1 ??
       Settings();
@@ -473,14 +743,97 @@ class DraftStore {
   bool saveSettings(Settings settings) => _write(_settings, {
     'language': settings.language,
     'enterAddsLine': settings.enterAddsLine,
+    'suggestions': settings.suggestions,
     'deviceId': settings.deviceId,
     'replies': settings.replies,
+    'editing': settings.editing,
   });
+
+  /// A revocation is not on disk everywhere yet.
+  bool get pending => _pending;
+
+  /// Taken back and not given again.
+  bool revoked(String id, String version) => _revoked.contains((id, version));
+
+  /// The item may be used again. What was taken out of the files stays out.
+  bool grant(String id, String version) {
+    if (!_revoked.remove((id, version))) return true;
+    _pending = true;
+    return retry();
+  }
+
+  /// Takes the details of an item out of every stored file, drafts that are
+  /// not open included. False when a file could not be written; [retry]
+  /// finishes it.
+  bool revoke(String id, String version) {
+    _revoked.add((id, version));
+    _pending = true;
+    return retry();
+  }
+
+  bool retry() {
+    if (!_pending) return true;
+    var done = write(
+      _revocations,
+      jsonEncode([
+        for (final (id, version) in _revoked) [id, version],
+      ]),
+    );
+    final stored = [
+      _outbox,
+      if (directory.existsSync())
+        for (final file in directory.listSync().whereType<File>())
+          if (file.uri.pathSegments.last.startsWith('draft-') &&
+              file.path.endsWith('.json'))
+            file,
+    ];
+    for (final file in stored) {
+      try {
+        if (!file.existsSync()) continue;
+        final text = file.readAsStringSync();
+        final next = jsonEncode(_forget(jsonDecode(text)));
+        if (next == text) continue;
+        final known = file.path == _outbox.path && _seen?.text == text;
+        if (!write(file, next)) {
+          done = false;
+        } else if (known) {
+          _seen = (text: next);
+        }
+      } on FormatException {
+        // Set aside unchanged when it is next opened.
+      } on FileSystemException {
+        done = false;
+      }
+    }
+    _pending = !done;
+    return done;
+  }
+
+  Object? _forget(Object? json) {
+    if (_revoked.isEmpty) return json;
+    return switch (json) {
+      List() => [for (final item in json) _forget(item)],
+      {'kind': 'attachment' || 'reference' || 'paste'}
+          when _revoked.contains((
+            json['itemId'] ?? json['id'],
+            json['version'],
+          )) =>
+        Ref.fromPart(json.cast()).revoked().toPart(),
+      Map() => {
+        for (final MapEntry(:key, :value) in json.entries)
+          key as String: _forget(value),
+      },
+      _ => json,
+    };
+  }
 
   (T?, File?) _read<T>(File file, T Function(Object?) decode) {
     if (!file.existsSync()) return (null, null);
     try {
-      return (decode(jsonDecode(utf8.decode(file.readAsBytesSync()))), null);
+      var json = jsonDecode(utf8.decode(file.readAsBytesSync()));
+      // The list of revocations is read while it is being built.
+      if (file.path != _revocations.path) json = _forget(json);
+      return (decode(json), null);
     } catch (_) {
       // Any failure to convert keeps the original bytes under a new name.
       return (null, _preserve(file));
@@ -501,11 +854,19 @@ class DraftStore {
   }
 
   bool _write(File file, Object? json) {
+    final written = write(file, jsonEncode(_forget(json)));
+    // The disk takes writes again.
+    if (written) retry();
+    return written;
+  }
+
+  @protected
+  bool write(File file, String text) {
     if (_locked.contains(file.path)) return false;
     try {
       directory.createSync(recursive: true);
       final temp = File('${file.path}.tmp')
-        ..writeAsStringSync(jsonEncode(json), flush: true);
+        ..writeAsStringSync(text, flush: true);
       temp.renameSync(file.path);
       return true;
     } on FileSystemException {

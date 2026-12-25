@@ -126,7 +126,8 @@ void main() {
       final card = tester.getRect(find.byKey(const Key('example-0')));
       final spot = Offset(card.left - 1, card.center.dy);
       final rest = await luminanceAt(tester, spot);
-      // From the editor: Add files, then the first example.
+      // From the editor: Add files, Send, then the first example.
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
       await tester.sendKeyEvent(LogicalKeyboardKey.tab);
       await tester.sendKeyEvent(LogicalKeyboardKey.tab);
       await tester.pumpAndSettle();
@@ -239,4 +240,79 @@ void main() {
       }
     }, variant: TargetPlatformVariant.only(TargetPlatform.android));
   }
+
+  /// A small phone, large text and an open keyboard: 460 points remain.
+  Future<void> cramped(WidgetTester tester) async {
+    tester.view.viewInsets = const FakeViewPadding(bottom: 320);
+    addTearDown(tester.view.resetViewInsets);
+    await tester.pumpAndSettle();
+  }
+
+  final long = 'Please compare both quotes. ' * 8;
+  double sendBottom(WidgetTester tester) =>
+      tester.getRect(find.byKey(const Key('send'))).bottom;
+
+  testWidgets('Send stays above the keyboard at 360 wide with 200% text', (
+    tester,
+  ) async {
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(tester.platformDispatcher.clearAllTestValues);
+    for (final (language, heading) in [
+      ('en-US', 'What do you need done?'),
+      ('id-ID', 'Mau dibantu apa?'),
+    ]) {
+      for (final text in ['', long]) {
+        final reason = '$language ${text.length}';
+        await pumpApp(
+          tester,
+          DraftStore(tempDir()),
+          languages: [language],
+          size: const Size(360, 780),
+        );
+        await cramped(tester);
+        await tester.enterText(find.byKey(const Key('composer')), text);
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull, reason: reason);
+        expect(sendBottom(tester), lessThanOrEqualTo(460), reason: reason);
+        tester.view.resetViewInsets();
+        await tester.pumpAndSettle();
+        expect(find.text(heading), findsOneWidget, reason: reason);
+      }
+    }
+  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
+  testWidgets(
+    'a long request in the conversation keeps Send above the keyboard',
+    (tester) async {
+      tester.platformDispatcher.textScaleFactorTestValue = 2;
+      addTearDown(tester.platformDispatcher.clearAllTestValues);
+      for (final language in ['en-US', 'id-ID']) {
+        final state = await pumpApp(
+          tester,
+          DraftStore(tempDir()),
+          languages: [language],
+          size: const Size(360, 780),
+        );
+        await tester.enterText(find.byKey(const Key('composer')), 'Price list');
+        await tester.pumpAndSettle();
+        await tester.ensureVisible(find.byKey(const Key('send')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('send')));
+        await tester.pumpAndSettle();
+        expect(state.outbox.requests, hasLength(1), reason: language);
+        await cramped(tester);
+        await tester.enterText(find.byKey(const Key('composer')), long);
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull, reason: language);
+        expect(sendBottom(tester), lessThanOrEqualTo(460), reason: language);
+        expect(
+          tester.getRect(find.byKey(const Key('composer'))).top,
+          greaterThan(tester.getRect(find.text('Sandy')).bottom),
+          reason: 'the whole editor, $language',
+        );
+        tester.view.resetViewInsets();
+      }
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.android),
+  );
 }

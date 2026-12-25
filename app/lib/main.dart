@@ -8,6 +8,7 @@ import 'draft.dart';
 import 'general.dart';
 import 'l10n/app_localizations.dart';
 import 'locale.dart';
+import 'ports.dart';
 import 'theme.dart';
 
 Future<void> main() async {
@@ -27,7 +28,9 @@ class SandyApp extends StatefulWidget {
     this.onSend,
     this.deviceLanguages,
     this.themeMode = ThemeMode.system,
+    this.ports = const Ports(),
   });
+  final Ports ports;
   final DraftStore store;
   final HostClient? host;
   final SendHandler? onSend;
@@ -89,6 +92,7 @@ class _SandyAppState extends State<SandyApp> with WidgetsBindingObserver {
         settings: _settings,
         host: widget.host,
         onSend: widget.onSend,
+        ports: widget.ports,
         onLanguage: (language) {
           setState(() => _settings.language = language);
           widget.store.saveSettings(_settings);

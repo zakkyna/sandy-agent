@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -7,6 +8,7 @@ import 'package:sandy/composer.dart';
 import 'package:sandy/draft.dart';
 import 'package:sandy/general.dart';
 import 'package:sandy/main.dart';
+import 'package:sandy/ports.dart';
 
 const digestA =
     'sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
@@ -28,6 +30,7 @@ Future<GeneralScreenState> pumpApp(
   List<String> languages = const ['en-US'],
   SendHandler? onSend,
   Size size = const Size(1280, 800),
+  Ports ports = const Ports(),
   ThemeMode themeMode = ThemeMode.system,
 }) async {
   tester.view.physicalSize = size;
@@ -39,6 +42,7 @@ Future<GeneralScreenState> pumpApp(
       store: store,
       deviceLanguages: languages,
       onSend: onSend,
+      ports: ports,
       themeMode: themeMode,
     ),
   );
@@ -100,4 +104,25 @@ Future<void> typeValue(WidgetTester tester, TextEditingValue value) async {
   await tester.showKeyboard(find.byKey(const Key('composer')));
   tester.testTextInput.updateEditingValue(value);
   await tester.pump();
+}
+
+class ManualTransfer implements Transfer {
+  ManualTransfer({this.onStart});
+  final void Function()? onStart;
+  final started = <(String, IncomingFile)>[];
+  final cancelled = <String>[];
+  final _updates = StreamController<TransferUpdate>.broadcast(sync: true);
+  @override
+  String get computer => 'Test computer';
+  @override
+  Stream<TransferUpdate> get updates => _updates.stream;
+  @override
+  void start(String attempt, IncomingFile file) {
+    started.add((attempt, file));
+    onStart?.call();
+  }
+
+  @override
+  void cancel(String attempt) => cancelled.add(attempt);
+  void tell(TransferUpdate update) => _updates.add(update);
 }
