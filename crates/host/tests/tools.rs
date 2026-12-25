@@ -354,10 +354,13 @@ fn a_made_file_has_to_open_as_what_its_name_says() {
     for name in ["out/a.pdf", "out/a.docx", "out/a.png", "out/cut.docx"] {
         assert!(open(name).is_err(), "{name}");
     }
-    // These get no Open button: opening one can run something.
-    for name in ["out/a.sh", "out/a.html"] {
-        assert_eq!(open(name).unwrap().media_type, "application/octet-stream");
-    }
+    // These get no Open button: opening one can run something. The app has
+    // none for either of these two types.
+    assert_eq!(
+        open("out/a.sh").unwrap().media_type,
+        "application/octet-stream"
+    );
+    assert_eq!(open("out/a.html").unwrap().media_type, "text/html");
     std::os::unix::fs::symlink(job.path("out/a.csv"), job.path("out/l.csv")).unwrap();
     assert!(open("out/l.csv").is_err());
 }

@@ -39,6 +39,11 @@ fn is_svg(mut text: &str) -> bool {
             "?>"
         } else if text.starts_with("<!--") {
             "-->"
+        } else if text
+            .get(..14)
+            .is_some_and(|d| d.eq_ignore_ascii_case("<!doctype html"))
+        {
+            return false;
         } else if text.starts_with("<!") {
             ">"
         } else {
