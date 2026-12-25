@@ -1,5 +1,5 @@
 use serde_json::Value;
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::os::unix::net::UnixStream;
 use std::process::{Child, Command, Stdio};
 
@@ -27,6 +27,35 @@ impl Drop for Host {
     }
 }
 const PROGRAM: &str = env!("CARGO_BIN_EXE_sandy-host");
+/// What a program that must not serve says and exits with. One that serves
+/// anyway is stopped, so that the test fails instead of waiting for ever.
+fn refused(command: &mut Command) -> std::process::Output {
+    let mut child = Host(command.stdout(Stdio::piped()).spawn().unwrap());
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    let status = loop {
+        if let Some(status) = child.0.try_wait().unwrap() {
+            break status;
+        }
+        assert!(
+            std::time::Instant::now() < until,
+            "the program kept serving"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    };
+    let mut stdout = Vec::new();
+    child
+        .0
+        .stdout
+        .take()
+        .unwrap()
+        .read_to_end(&mut stdout)
+        .unwrap();
+    std::process::Output {
+        status,
+        stdout,
+        stderr: Vec::new(),
+    }
+}
 
 fn serve(program: &str, workspace: &std::path::Path, runtime: &std::path::Path) -> Command {
     let mut command = Command::new(program);
@@ -164,13 +193,7 @@ fn a_second_host_cannot_take_the_workspace() {
     let workspace = tempfile::tempdir().unwrap();
     let runtime = private_runtime();
     let (mut host, path) = start(workspace.path(), runtime.path());
-    let output = Command::new(env!("CARGO_BIN_EXE_sandy-host"))
-        .args(["serve", "--workspace"])
-        .arg(workspace.path())
-        .arg("--runtime-dir")
-        .arg(runtime.path())
-        .output()
-        .unwrap();
+    let output = refused(&mut serve(PROGRAM, workspace.path(), runtime.path()));
     assert_eq!(output.status.code(), Some(3));
     assert_eq!(query(&path)["view"]["viewRef"], "general");
     terminate(&mut host, "-KILL");
@@ -221,13 +244,7 @@ fn keeps_the_endpoint_private() {
     let public = tempfile::tempdir_in("/tmp").unwrap();
     std::fs::set_permissions(public.path(), std::fs::Permissions::from_mode(0o755)).unwrap();
     let other = tempfile::tempdir().unwrap();
-    let output = Command::new(env!("CARGO_BIN_EXE_sandy-host"))
-        .args(["serve", "--workspace"])
-        .arg(other.path())
-        .arg("--runtime-dir")
-        .arg(public.path())
-        .output()
-        .unwrap();
+    let output = refused(&mut serve(PROGRAM, other.path(), public.path()));
     assert!(!output.status.success());
 }
 
@@ -404,9 +421,7 @@ fn already_running_names_the_endpoint() {
     let workspace = tempfile::tempdir().unwrap();
     let runtime = private_runtime();
     let (_host, path) = start(workspace.path(), runtime.path());
-    let output = serve(PROGRAM, workspace.path(), runtime.path())
-        .output()
-        .unwrap();
+    let output = refused(&mut serve(PROGRAM, workspace.path(), runtime.path()));
     assert_eq!(output.status.code(), Some(3));
     assert_eq!(
         String::from_utf8(output.stdout).unwrap().trim(),
@@ -460,9 +475,7 @@ fn a_newer_program_takes_over_the_workspace() {
         assert!(std::time::Instant::now() < until, "no checked file: {view}");
         std::thread::sleep(std::time::Duration::from_millis(50));
     }
-    let same = serve(&new, workspace.path(), runtime.path())
-        .output()
-        .unwrap();
+    let same = refused(&mut serve(&new, workspace.path(), runtime.path()));
     assert_eq!(
         same.status.code(),
         Some(3),
@@ -485,9 +498,7 @@ fn an_older_program_does_not_take_over() {
     let workspace = tempfile::tempdir().unwrap();
     let runtime = private_runtime();
     let (mut host, path) = start_program(&new, workspace.path(), runtime.path());
-    let output = serve(&old, workspace.path(), runtime.path())
-        .output()
-        .unwrap();
+    let output = refused(&mut serve(&old, workspace.path(), runtime.path()));
     assert_eq!(output.status.code(), Some(3));
     assert!(host.0.try_wait().unwrap().is_none(), "the newer host stays");
     assert_eq!(query(&path)["view"]["viewRef"], "general");
@@ -499,9 +510,7 @@ fn already_running_names_the_socket_the_holder_listens_on() {
     let workspace = tempfile::tempdir().unwrap();
     let (first, second) = (private_runtime(), private_runtime());
     let (_host, path) = start(workspace.path(), first.path());
-    let output = serve(PROGRAM, workspace.path(), second.path())
-        .output()
-        .unwrap();
+    let output = refused(&mut serve(PROGRAM, workspace.path(), second.path()));
     let line: Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(line["endpoint"], path.as_str());
 }
@@ -540,9 +549,7 @@ fn a_workspace_others_can_write_is_refused_before_anything_is_stopped() {
     for (folder, file) in [(0o777, 0o600), (0o700, 0o666)] {
         open_to_all(workspace.path(), folder);
         open_to_all(&lock, file);
-        let output = serve(PROGRAM, workspace.path(), runtime.path())
-            .output()
-            .unwrap();
+        let output = refused(&mut serve(PROGRAM, workspace.path(), runtime.path()));
         assert_eq!(output.status.code(), Some(1), "{folder:o} {file:o}");
         assert!(bystander.0.try_wait().unwrap().is_none(), "left alone");
     }
