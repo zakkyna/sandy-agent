@@ -2,6 +2,7 @@
 //! ChatGPT account, or for development and tests a program on this computer. One
 //! way is connected at a time.
 mod http;
+mod mend;
 mod openrouter;
 mod responses;
 mod sign_in;
@@ -901,12 +902,12 @@ impl Inner {
             "store": false,
             "stream": true,
         });
-        if let Some(tools) = responses::tools(tools, grouped) {
-            body["tools"] = tools;
+        if let Some(sent) = responses::tools(tools, grouped) {
+            body["tools"] = sent;
         }
         if let Some(base) = &self.test {
             return self
-                .post(base, &body, None, cut)
+                .post(base, &body, None, tools, cut)
                 .map_err(|failure| match failure {
                     Failure::Trouble(trouble) => trouble,
                     Failure::Unauthorized => Trouble::SignedOut,
@@ -926,7 +927,7 @@ impl Inner {
         loop {
             let result = self.model(&token, epoch, cut).and_then(|model| {
                 body["model"] = model.into();
-                self.post(&self.openai.api, &body, Some(&token), cut)
+                self.post(&self.openai.api, &body, Some(&token), tools, cut)
             });
             return match result {
                 Ok(step) => Ok(step),
@@ -968,6 +969,7 @@ impl Inner {
         base: &str,
         body: &Value,
         token: Option<&str>,
+        tools: &[ToolSpec],
         cut: &http::Cut,
     ) -> Result<Step, Failure> {
         let url = http::Url::parse(&format!("{base}/v1/responses")).ok_or(Trouble::Broken)?;
@@ -982,7 +984,7 @@ impl Inner {
             cut,
         )
         .map_err(|_| Trouble::Offline)?;
-        responses::step(response)
+        responses::step(response, tools)
     }
 
     /// The chosen model. The list is read once after the program starts; the

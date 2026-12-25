@@ -498,14 +498,14 @@ impl Asked<'_> {
                     Some("failed") => Err(refusal(None, &response, None, None, used_up)),
                     _ => {
                         let mut step =
-                            responses::whole(items, &response).map_err(
-                                |failure| match failure {
+                            responses::whole(items, &response, self.tools).map_err(|failure| {
+                                match failure {
                                     responses::Failure::Trouble(Trouble::Blocked) => {
                                         No::Trouble(Trouble::Blocked)
                                     }
                                     _ => No::Failed,
-                                },
-                            )?;
+                                }
+                            })?;
                         let cut = step.cut;
                         step.keep = match step.keep {
                             Some(items) => {

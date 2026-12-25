@@ -1854,3 +1854,34 @@ fn the_third_broken_reply_in_a_row_ends_the_job() {
     assert_eq!(state(&turn), ("needs_review", "broken"));
     assert_eq!(tools.ran(), ["write_file b"]);
 }
+
+// Fault: a model names a tool that is not there, or sends arguments that cannot
+// be read. Nothing runs, and it is told what is there and what arrived.
+#[test]
+fn a_call_that_cannot_run_says_why() {
+    let desk = Desk::new();
+    let tools = Bench::default();
+    desk.ask("A list", &[]);
+    let unread = format!("{{start {} the end", "x".repeat(200));
+    let brain = Prepared::new([
+        call("c1", "wipe_disk", json!({})),
+        call("c2", "write_file", Value::String(unread.clone())),
+        say("I could not."),
+    ]);
+    work(&desk, 0, &brain, &tools);
+    assert!(tools.ran().is_empty());
+    let shown = brain.shown.lock().unwrap();
+    let words = |at: usize| match last_outcome(&shown[at]) {
+        Outcome::Refused(words) => words.clone(),
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(
+        words(1),
+        "There is no such tool. The tools are: read_file, write_file, run_program, send_mail."
+    );
+    let tail = &unread[unread.len() - 80..];
+    assert_eq!(
+        words(2),
+        format!("The arguments are not a JSON object. The last characters received: {tail}")
+    );
+}

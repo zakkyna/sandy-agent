@@ -1,6 +1,6 @@
 //! The OpenAI "Responses" format: the talk as a request, the event stream as a
 //! step.
-use super::http;
+use super::{http, mend};
 use crate::workspace::base64;
 use sandy_core::agent::{Call, Entry, Outcome, Step, ToolSpec, Trouble, Usage};
 use sandy_core::ports::UnixMillis;
@@ -318,10 +318,10 @@ pub fn answer(response: http::Response, ends: &[&str]) -> End {
 }
 
 /// The answer of ChatGPT, or of a program on this computer.
-pub fn step(response: http::Response) -> Result<Step, Failure> {
+pub fn step(response: http::Response, tools: &[ToolSpec]) -> Result<Step, Failure> {
     let (status, retry) = (response.status, response.retry_after);
     match answer(response, &["response.completed"]) {
-        End::Done(items, response) => whole(items, &response),
+        End::Done(items, response) => whole(items, &response, tools),
         End::Refused(body) => Err(failure(Some(status), &body["error"], retry)),
         End::Failed(event) => {
             let error = if event["error"].is_object() {
@@ -337,12 +337,12 @@ pub fn step(response: http::Response) -> Result<Step, Failure> {
 
 /// The step of an answer that came to its end, whole or not. One that a content
 /// filter cut off is a refusal.
-pub fn whole(items: Vec<Value>, response: &Value) -> Result<Step, Failure> {
+pub fn whole(items: Vec<Value>, response: &Value, tools: &[ToolSpec]) -> Result<Step, Failure> {
     let cut = response["status"] == "incomplete";
     if cut && response["incomplete_details"]["reason"] == "content_filter" {
         return Err(Trouble::Blocked.into());
     }
-    read(items, usage(response), cut)
+    read(items, usage(response), cut, tools)
 }
 
 pub fn usage(response: &Value) -> Usage {
@@ -353,11 +353,24 @@ pub fn usage(response: &Value) -> Usage {
 }
 
 /// The step that the items of an answer stand for. Of a `cut` one the words
-/// count, and its calls only as far as they can be told apart: none runs.
-fn read(items: Vec<Value>, used: Usage, cut: bool) -> Result<Step, Failure> {
+/// count, and its calls only as far as they can be told apart: none runs. A
+/// call with a small mistake is mended in the items too, so that the mended one
+/// goes back.
+fn read(
+    mut items: Vec<Value>,
+    used: Usage,
+    mut cut: bool,
+    tools: &[ToolSpec],
+) -> Result<Step, Failure> {
+    let names: Vec<&str> = tools.iter().map(|tool| tool.name.as_str()).collect();
+    // Arguments that stop short mean that the reply did, whatever it says.
+    cut |= items.iter().any(|item| {
+        let text = item["arguments"].as_str().unwrap_or_default();
+        item["type"] == "function_call" && mend::arguments(text).is_none() && mend::looks_cut(text)
+    });
     let mut said = Vec::new();
     let mut calls = Vec::new();
-    for item in &items {
+    for item in &mut items {
         match item["type"].as_str() {
             Some("message") => {
                 let text: String = item["content"]
@@ -378,15 +391,26 @@ fn read(items: Vec<Value>, used: Usage, cut: bool) -> Result<Step, Failure> {
                     }
                     return Err(Trouble::Broken.into());
                 };
+                let (id, mut name) = (id.to_owned(), name.to_owned());
+                if let Some(meant) = mend::name(&name, &names).filter(|meant| *meant != name) {
+                    name = meant.to_owned();
+                    item["name"] = meant.into();
+                }
                 let text = item["arguments"].as_str().unwrap_or_default();
-                let arguments = serde_json::from_str::<Value>(text)
-                    .ok()
-                    .filter(Value::is_object)
+                let arguments = match mend::arguments(text) {
+                    Some(meant) => {
+                        if serde_json::from_str::<Value>(text).ok().as_ref() != Some(&meant) {
+                            item["arguments"] = meant.to_string().into();
+                        }
+                        meant
+                    }
                     // What broke off is not sent back: it could be refused.
-                    .unwrap_or_else(|| if cut { json!({}) } else { text.into() });
+                    None if cut => json!({}),
+                    None => text.into(),
+                };
                 calls.push(Call {
-                    id: id.to_owned(),
-                    tool: name.to_owned(),
+                    id,
+                    tool: name,
                     arguments,
                 });
             }

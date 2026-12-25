@@ -28,6 +28,8 @@ const MAX_TIME_MS: u64 = 15 * 60 * 1000;
 /// Older jobs the brain is shown, the one before the current one included.
 const MAX_OLDER: usize = 20;
 const MAX_FOLDER_FILES: usize = 50;
+/// How much of arguments that cannot be read the brain is shown.
+const SHOWN_ARGUMENTS: usize = 80;
 const MAX_HANDED_FILES: usize = 50;
 /// The times a made file that does not open goes back to the brain.
 const MAX_BAD_FILES: usize = 2;
@@ -1124,7 +1126,7 @@ impl Turn<'_> {
             }
             let refusal = self.refusal(row, before + at);
             let (outcome, files) = match refusal {
-                Some(words) => (Outcome::Refused(words.into()), row.files.clone()),
+                Some(words) => (Outcome::Refused(words), row.files.clone()),
                 None => {
                     let mut files = self.tools.about(&self.folder, &row.call);
                     let asked = shown_names(&files);
@@ -1159,23 +1161,36 @@ impl Turn<'_> {
     }
 
     /// Why a call does not run, when it does not.
-    fn refusal(&self, row: &CallRow, number: usize) -> Option<&'static str> {
+    fn refusal(&self, row: &CallRow, number: usize) -> Option<String> {
         if row.begun {
             // It was cut off when the program ended.
-            return (!row.kind.is_some_and(repeats)).then_some(
-                "Not certain: this may have happened before the program stopped. It is not done again.",
-            );
+            return (!row.kind.is_some_and(repeats)).then(|| {
+                "Not certain: this may have happened before the program stopped. It is not done again."
+                    .into()
+            });
         }
         if row.kind.is_none() {
-            return Some("There is no such tool.");
+            let names: Vec<String> = self.tools.specs().into_iter().map(|t| t.name).collect();
+            return Some(format!(
+                "There is no such tool. The tools are: {}.",
+                names.join(", ")
+            ));
         }
         if !allows(row.kind) {
             return Some(
-                "Not allowed: this needs a yes of the person, and there is no way to ask yet.",
+                "Not allowed: this needs a yes of the person, and there is no way to ask yet."
+                    .into(),
             );
         }
+        if let Value::String(unread) = &row.call.arguments {
+            let from = unread.chars().count().saturating_sub(SHOWN_ARGUMENTS);
+            let end: String = unread.chars().skip(from).collect();
+            return Some(format!(
+                "The arguments are not a JSON object. The last characters received: {end}"
+            ));
+        }
         self.at_ceiling(number)
-            .then_some("Not done: the limit of work for one request is reached.")
+            .then(|| "Not done: the limit of work for one request is reached.".into())
     }
 
     /// Checks the made files and gives them to the person. False when the brain
