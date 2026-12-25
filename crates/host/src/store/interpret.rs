@@ -149,7 +149,7 @@ impl Store {
         }
         Ok(unread)
     }
-    /// The lists of a channel, the one made last first.
+    /// The lists of a channel, the one whose file was sent last first.
     pub(crate) fn lists(
         &self,
         session: &Session,
@@ -171,7 +171,7 @@ impl Store {
             Option<String>,
         );
         let rows: Vec<Row> = {
-            let mut stmt = db.prepare("SELECT w.id,w.token,w.state,w.message_id,i.reference,EXISTS(SELECT 1 FROM clarifications q WHERE q.work_id=w.id AND q.answered=0),r.id,r.version,json_extract(r.facts,'$.title') FROM work w JOIN work_jobs j ON j.work_id=w.id JOIN work_inputs i ON i.work_id=w.id AND i.kind='source' AND i.purpose='basis' LEFT JOIN current_results c ON c.work_id=w.id LEFT JOIN results r ON r.id=c.result_id AND r.version=c.result_version WHERE w.channel_id=?1 ORDER BY r.rowid DESC").map_err(|_| RefusalCode::StorageUnavailable)?;
+            let mut stmt = db.prepare("SELECT w.id,w.token,w.state,w.message_id,i.reference,EXISTS(SELECT 1 FROM clarifications q WHERE q.work_id=w.id AND q.answered=0),r.id,r.version,json_extract(r.facts,'$.title') FROM work w JOIN work_jobs j ON j.work_id=w.id JOIN work_inputs i ON i.work_id=w.id AND i.kind='source' AND i.purpose='basis' LEFT JOIN current_results c ON c.work_id=w.id LEFT JOIN results r ON r.id=c.result_id AND r.version=c.result_version WHERE w.channel_id=?1 ORDER BY w.rowid DESC").map_err(|_| RefusalCode::StorageUnavailable)?;
             stmt.query_map([channel], |r| {
                 Ok((
                     r.get(0)?,

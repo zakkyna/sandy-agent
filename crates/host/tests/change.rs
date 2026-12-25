@@ -264,6 +264,32 @@ fn two_possible_lists_are_asked_not_guessed() {
     assert_eq!(changes(&card), one("brownies", "Rp32.000"));
 }
 
+// Use: next week's list is sent under the same file name, and the older one is
+// changed once more. The app labels the first choice as the newest file.
+#[test]
+fn a_change_to_an_older_list_does_not_make_it_the_newest_choice() {
+    let desk = Desk::new();
+    desk.start("last-week", BAKERY, "Change banana bread to 48,000");
+    desk.start("this-week", CAKES, "Change cheesecake to 65,000");
+    desk.run();
+    let cards = desk.results();
+    desk.about("older", "Change banana bread to 49,000", &cards[0]);
+    desk.run();
+    assert_eq!(desk.made(), (3, 1));
+    let asked = desk.say("asked", "Change brownies to 32,000");
+    desk.run();
+    let offered: Vec<_> = desk.answer(&asked)["choices"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|choice| choice["resultId"].clone())
+        .collect();
+    assert_eq!(
+        offered,
+        [cards[1]["resultId"].clone(), cards[0]["resultId"].clone()]
+    );
+}
+
 #[test]
 fn a_sentence_that_is_no_change_leaves_the_list_alone() {
     let (desk, _) = bakery();
