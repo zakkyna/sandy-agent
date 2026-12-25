@@ -301,15 +301,21 @@ impl Store {
         now: UnixMillis,
     ) -> Result<Option<()>, RefusalCode> {
         let files = serde_json::json!(files).to_string();
-        let (text, refused, pictures): (&str, bool, &[Picture]) = match outcome {
-            Outcome::Done { text, pictures, .. } => (text, false, pictures),
-            Outcome::Refused(words) => (words, true, &[]),
+        let (text, refused, pictures, unread): (&str, bool, &[Picture], &[String]) = match outcome {
+            Outcome::Done {
+                text,
+                pictures,
+                unread,
+                ..
+            } => (text, false, pictures, unread),
+            Outcome::Refused(words) => (words, true, &[], &[]),
         };
+        let unread = serde_json::json!(unread).to_string();
         let ended = self.change(job, |tx| {
             write(
                 tx,
-                "UPDATE calls SET ended=?4,outcome=?5,refused=?6,files=?7 WHERE work_id=?1 AND step=?2 AND ordinal=?3 AND ended IS NULL",
-                params![job.id, step, ordinal, now.0 as i64, text, refused, files],
+                "UPDATE calls SET ended=?4,outcome=?5,refused=?6,files=?7,unread=?8 WHERE work_id=?1 AND step=?2 AND ordinal=?3 AND ended IS NULL",
+                params![job.id, step, ordinal, now.0 as i64, text, refused, files, unread],
             )?;
             for (number, picture) in pictures.iter().enumerate() {
                 write(

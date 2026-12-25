@@ -92,7 +92,7 @@ fn keeps_one_receipt_across_crash_points() {
 fn refuses_a_newer_or_altered_schema_without_touching_it() {
     for alteration in [
         "UPDATE schema_migrations SET sha256='altered' WHERE version=1",
-        "INSERT INTO schema_migrations VALUES(4,'future','digest',0)",
+        "INSERT INTO schema_migrations VALUES(5,'future','digest',0)",
         // A workspace of the development builds before the first schema.
         "UPDATE schema_migrations SET name='001-work.sql' WHERE version=1",
     ] {
@@ -556,7 +556,7 @@ fn a_workspace_of_the_version_before_opens_with_its_files() {
     let files = &first[first.find("CREATE TABLE files").unwrap()..];
     db.execute_batch(&format!(
         "DROP TABLE files; {files} DELETE FROM schema_migrations WHERE version>1;
-         ALTER TABLE pictures DROP COLUMN name;
+         ALTER TABLE pictures DROP COLUMN name; ALTER TABLE calls DROP COLUMN unread;
          INSERT INTO messages(id,workspace_id,channel_id,actor,client_message_id,fingerprint,parts,created) SELECT 'm',id,'general','owner','c','f','[]',1 FROM workspace;
          INSERT INTO work(id,message_id,state) VALUES('w','m','finished');
          INSERT INTO files VALUES('file','w','general',0,'March - a.txt',1,'text/plain',NULL,1,'{}');",

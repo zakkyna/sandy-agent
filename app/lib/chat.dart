@@ -114,20 +114,25 @@ String doingWords(AppLocalizations t, Doing? doing) => switch (doing) {
 
 /// What Sandy did, from the program's journal and never from the answer.
 String didWords(AppLocalizations t, List<Did> did) {
-  String names(List<String> files) => files.length > 3
-      ? '${files.take(3).join(', ')} ${t.andMore(files.length - 3)}'
-      : _joined(t, files);
+  // More than three are a number; the cards name them.
+  String names(List<String> files) =>
+      files.length > 3 ? t.fileCount(files.length) : _joined(t, files);
   String ran(int times) => times == 1 ? t.didRunOnce : t.didRun(times);
+  String done(Did entry) => switch (entry.kind) {
+    ToolKind.read when entry.files.isEmpty => t.didLook,
+    ToolKind.read => t.didRead(names(entry.files)),
+    ToolKind.write when entry.files.isEmpty => t.didWriteFile,
+    ToolKind.write => t.didWrite(names(entry.files)),
+    ToolKind.run when entry.files.isEmpty => ran(entry.times),
+    ToolKind.run => t.didRunMade(ran(entry.times), names(entry.files)),
+  };
   final parts = [
     for (final entry in did)
-      switch (entry.kind) {
-        ToolKind.read when entry.files.isEmpty => t.didLook,
-        ToolKind.read => t.didRead(names(entry.files)),
-        ToolKind.write when entry.files.isEmpty => t.didWriteFile,
-        ToolKind.write => t.didWrite(names(entry.files)),
-        ToolKind.run when entry.files.isEmpty => ran(entry.times),
-        ToolKind.run => t.didRunMade(ran(entry.times), names(entry.files)),
-      },
+      [
+        // Nothing opened is not "looked at your files" beside what would not.
+        if (entry.files.isNotEmpty || entry.unread.isEmpty) done(entry),
+        if (entry.unread.isNotEmpty) t.didNotOpen(entry.unread.length),
+      ].join(', '),
   ];
   return '${t.didLine(parts.isEmpty ? t.didOnlyAnswer : _joined(t, parts))}. '
       '${t.didSentNothing}';

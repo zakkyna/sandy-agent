@@ -348,14 +348,6 @@
   "failChanged": "Changed since you added it",
   "earlyNote": "Sandy is still a trial version. Check what it gives you before you rely on it",
   "openFailed": "The file could not be opened. Try again.",
-  "andMore": "and {count} more",
-  "@andMore": {
-    "placeholders": {
-      "count": {
-        "type": "int"
-      }
-    }
-  },
   "showInFinder": "Open its folder",
   "fewerFiles": "Show fewer files",
   "noFolder": "Not in a folder",
@@ -751,5 +743,13 @@
   "saveNotAllowed": "Not saved: Sandy may not write there. Choose another folder",
   "saveFailed": "Not saved. Try again",
   "openOnlyLooks": "Open is only for a look. To keep the file, press Save…",
-  "openOnlyLooksAll": "Open is only for a look. To keep the files, press Save…"
+  "openOnlyLooksAll": "Open is only for a look. To keep the files, press Save…",
+  "didNotOpen": "could not open {count, plural, one{{count} file} other{{count} files}}",
+  "@didNotOpen": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  }
 }

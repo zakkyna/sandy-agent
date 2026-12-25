@@ -119,6 +119,9 @@ pub struct Did {
     pub kind: Kind,
     pub times: u32,
     pub files: Vec<String>,
+    /// Of the files it was to read, those it could not open.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unread: Vec<String>,
 }
 
 /// The state of the connection, with what is true of each way to connect.

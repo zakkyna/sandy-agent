@@ -318,10 +318,13 @@ class Changed {
 
 /// How often a kind of tool ran and the files it read or made.
 class Did {
-  const Did(this.kind, this.times, this.files);
+  const Did(this.kind, this.times, this.files, {this.unread = const []});
   final ToolKind kind;
   final int times;
   final List<String> files;
+
+  /// Of the files it was to read, those it could not open.
+  final List<String> unread;
 }
 
 class Answer {
@@ -620,6 +623,10 @@ Did _did(Map<Object?, Object?> did) => Did(
   _kind(did['kind']),
   _as<int>(did['times']),
   [for (final name in _as<List<Object?>>(did['files'])) _as<String>(name)],
+  unread: [
+    for (final name in _as<List<Object?>?>(did['unread']) ?? const [])
+      _as<String>(name),
+  ],
 );
 
 /// Asks for the whole chat of General.

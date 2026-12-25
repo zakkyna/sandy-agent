@@ -55,6 +55,13 @@
     ]}}
   },
   {
+    "name": "a file could not be opened",
+    "request": {"protocol":{"major":1,"minor":0},"operation":"GetChat","channelId":"general"},
+    "reply": {"status":"ok","protocol":{"major":1,"minor":0},"chat":{"channelId":"general","revision":"c1a4","brain":{"state":"ready","with":"chatgpt"},"turns":[
+      {"messageId":"msg_1","parts":[{"kind":"text","text":"What is the total on these?","marks":[]},{"kind":"attachment","itemId":"item_1","name":"note.txt","version":"1","digest":"sha256:0f2f32739a4a5b01074b1ccc7becf97f45146948d8fc2b57e9c8ad2d84e6c72d"},{"kind":"attachment","itemId":"item_2","name":"bill.pdf","version":"1","digest":"sha256:9b2f32739a4a5b01074b1ccc7becf97f45146948d8fc2b57e9c8ad2d84e6c72d"}],"work":{"workId":"wrk_1","state":"finished","revision":"1"},"reply":{"text":"The note says 40,000. The bill would not open.","files":[],"did":[{"kind":"read","times":1,"files":["note.txt"],"unread":["bill.pdf"]}]}}
+    ]}}
+  },
+  {
     "name": "the limit is reached",
     "request": {"protocol":{"major":1,"minor":0},"operation":"GetChat","channelId":"general"},
     "reply": {"status":"ok","protocol":{"major":1,"minor":0},"chat":{"channelId":"general","revision":"e210","brain":{"state":"ready","with":"chatgpt"},"turns":[

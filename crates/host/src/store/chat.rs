@@ -62,10 +62,12 @@ fn did(db: &Connection, work: &str, handed: &[HandedFile]) -> Result<Vec<Did>, R
     let mut statement = err(db.prepare(
         // A read of nothing but drafts is not a read of the person's files. A
         // file of theirs that could not be read was looked at all the same.
-        "SELECT kind,files FROM calls WHERE work_id=?1 AND refused=0 AND NOT (tool IN ('read_file','compare_files') AND files='[]' AND instr(replace(arguments,'\"./','\"'),'\"attached/')=0 AND instr(replace(arguments,'\"./','\"'),'\"results/')=0) ORDER BY step,ordinal",
+        "SELECT kind,files,unread FROM calls WHERE work_id=?1 AND refused=0 AND NOT (tool IN ('read_file','compare_files') AND files='[]' AND instr(replace(arguments,'\"./','\"'),'\"attached/')=0 AND instr(replace(arguments,'\"./','\"'),'\"results/')=0) ORDER BY step,ordinal",
     ))?;
-    let calls: Vec<(String, String)> =
-        err(err(statement.query_map([work], |r| Ok((r.get(0)?, r.get(1)?))))?.collect())?;
+    let calls: Vec<(String, String, String)> = err(err(
+        statement.query_map([work], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+    )?
+    .collect())?;
     let handed: Vec<String> = handed
         .iter()
         .map(|file| match &file.folder {
@@ -80,15 +82,27 @@ fn did(db: &Connection, work: &str, handed: &[HandedFile]) -> Result<Vec<Did>, R
             kind,
             times: 0,
             files: Vec::new(),
+            unread: Vec::new(),
         };
-        for (_, files) in calls.iter().filter(|(of, _)| of == kind.as_str()) {
-            entry.times += 1;
-            for file in serde_json::from_str::<Vec<String>>(files).unwrap_or_default() {
-                if !entry.files.contains(&file) {
-                    entry.files.push(file);
+        let add = |to: &mut Vec<String>, names: &str| {
+            for name in serde_json::from_str::<Vec<String>>(names).unwrap_or_default() {
+                if !to.contains(&name) {
+                    to.push(name);
                 }
             }
+        };
+        for (_, files, unread) in calls.iter().filter(|(of, ..)| of == kind.as_str()) {
+            entry.times += 1;
+            add(&mut entry.files, files);
+            add(&mut entry.unread, unread);
         }
+        // What another call read was opened after all.
+        entry.unread.retain(|name| {
+            !entry
+                .files
+                .iter()
+                .any(|read| one_name(read) == one_name(name))
+        });
         let named: Vec<_> = entry.files.iter().map(|file| one_name(file)).collect();
         let named = |file: &String| named.contains(&one_name(file));
         match kind {

@@ -57,6 +57,8 @@ fn schema() -> Connection {
         .unwrap();
     db.execute_batch(include_str!("../src/store/migrations/003-changes.sql"))
         .unwrap();
+    db.execute_batch(include_str!("../src/store/migrations/004-unread.sql"))
+        .unwrap();
     job(&db);
     db
 }

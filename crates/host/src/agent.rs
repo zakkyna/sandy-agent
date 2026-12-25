@@ -1412,6 +1412,9 @@ impl Turn<'_> {
                             && (seen || same((call, told), (&row.call, &outcome)))
                     });
             let mut outcome = outcome;
+            if let Outcome::Done { unread, .. } = &mut outcome {
+                *unread = shown_names(unread);
+            }
             if repeats {
                 let (Outcome::Refused(words) | Outcome::Done { text: words, .. }) = &mut outcome;
                 words.push('\n');

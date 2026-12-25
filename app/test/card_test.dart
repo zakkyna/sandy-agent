@@ -424,4 +424,83 @@ void main() {
       expect(tester.getSize(page.first).height, greaterThan(100));
     }
   });
+
+  // Use: a note, a cut-off PDF and a broken photo are sent together.
+  testWidgets('the line of what was done names what could not be opened', (
+    tester,
+  ) async {
+    for (final (language, said) in const [
+      ('en-US', 'What Sandy did: read catatan.txt, could not open 2 files.'),
+      (
+        'id-ID',
+        'Yang Sandy lakukan: membaca catatan.txt, 2 file tidak bisa dibuka.',
+      ),
+    ]) {
+      await start(
+        tester,
+        language: language,
+        turns: [
+          turn(
+            'm1',
+            'What is the total?',
+            work: work('finished'),
+            reply: answer(
+              'One file would not open.',
+              did: [
+                {
+                  'kind': 'read',
+                  'times': 1,
+                  'files': ['catatan.txt'],
+                  'unread': ['nota.pdf', 'foto.jpg'],
+                },
+              ],
+            ),
+          ),
+        ],
+      );
+      expect(find.textContaining(said), findsOneWidget);
+    }
+  });
+
+  // Use: eighteen receipts are read, renamed and listed.
+  testWidgets('more than three files are a number in the line', (tester) async {
+    final names = [for (var i = 1; i <= 18; i++) 'receipt-$i.jpg'];
+    for (final (language, said) in const [
+      (
+        'en-US',
+        'What Sandy did: read 18 files, wrote a.txt, b.txt and c.txt and ran a '
+            'small program, making 4 files.',
+      ),
+      (
+        'id-ID',
+        'Yang Sandy lakukan: membaca 18 file, menulis a.txt, b.txt dan c.txt '
+            'dan menjalankan program kecil untuk membuat 4 file.',
+      ),
+    ]) {
+      await start(
+        tester,
+        language: language,
+        turns: [
+          turn(
+            'm1',
+            'Sort these',
+            work: work('finished'),
+            reply: answer(
+              'Done.',
+              did: [
+                {'kind': 'read', 'times': 3, 'files': names},
+                {
+                  'kind': 'write',
+                  'times': 3,
+                  'files': ['a.txt', 'b.txt', 'c.txt'],
+                },
+                {'kind': 'run', 'times': 1, 'files': names.sublist(0, 4)},
+              ],
+            ),
+          ),
+        ],
+      );
+      expect(find.textContaining(said), findsOneWidget);
+    }
+  });
 }

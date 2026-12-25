@@ -997,7 +997,8 @@ fn a_job_folder_with_closed_folders_is_still_removed() {
 }
 
 // Use: a person sends a file that cannot be read, such as a locked statement.
-// The line of what was done does not say it was read.
+// The line of what was done does not say it was read, and names it as one that
+// could not be opened.
 #[test]
 fn a_file_that_could_not_be_read_is_not_said_to_be_read() {
     let desk = Desk::new();
@@ -1017,7 +1018,7 @@ fn a_file_that_could_not_be_read_is_not_said_to_be_read() {
     // Sandy read them before the first question, and the model asked again.
     assert_eq!(
         desk.turn(0)["reply"]["did"],
-        json!([{"kind":"read","times":2,"files":["good.txt"]}])
+        json!([{"kind":"read","times":2,"files":["good.txt"],"unread":["locked.docx"]}])
     );
 }
 
@@ -2269,7 +2270,7 @@ fn a_file_that_could_not_be_opened_was_looked_at() {
         // Once by Sandy before the first question, once by the model.
         assert_eq!(
             desk.turn(0)["reply"]["did"],
-            json!([{"kind":"read","times":2,"files":[]}]),
+            json!([{"kind":"read","times":2,"files":[],"unread":["locked.docx"]}]),
             "{path}"
         );
     }
