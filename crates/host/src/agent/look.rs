@@ -14,7 +14,7 @@ use sandy_core::ports::Cancellation;
 use sandy_core::protocol::RefusalCode;
 use serde_json::json;
 use std::cmp::Reverse;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs::{self, DirBuilder};
 use std::io;
 use std::os::unix::fs::DirBuilderExt;
@@ -87,44 +87,46 @@ impl Pair {
     }
 }
 
-/// The lines that say something of their own. The program's names of sheets and
-/// slides do not, and the heading at the start of the file and of each of those
-/// is shared by files that have nothing else in common.
-fn own(lines: &[String]) -> impl Iterator<Item = &str> {
+/// The lines that say something of their own. The heading at the start of the file
+/// and of each sheet and slide, which an empty line stands before, is shared by
+/// files that have nothing else in common.
+fn own(lines: &[String], pages: bool) -> impl Iterator<Item = &str> {
     let mut heading = true;
     lines.iter().map(String::as_str).filter(move |line| {
-        let name =
-            (line.starts_with("[sheet ") || line.starts_with("[slide ")) && line.ends_with(']');
-        let own = !name && !heading;
-        heading = name;
+        let own = !line.is_empty() && !heading;
+        heading = line.is_empty() && (heading || !pages);
         own
     })
 }
 
 /// How many of the own lines of one file are in the other too, and how many are
-/// not. A page has no lines of its own, so there the words of a line only have
-/// to stand together in the other.
+/// not. A page has no lines of its own, so there every three words of a line only
+/// have to stand together somewhere in the other.
 fn held(lines: &[String], other: &[String], pages: bool) -> (usize, usize) {
-    let words = |line: &str| {
-        let words: Vec<&str> = line.split_whitespace().collect();
-        format!(" {} ", words.join(" "))
-    };
-    let text = pages.then(|| words(&other.join(" ")));
+    const TOGETHER: usize = 3;
     let mut there: HashMap<&str, usize> = HashMap::new();
-    for line in own(other) {
+    for line in own(other, pages) {
         *there.entry(line).or_default() += 1;
     }
+    let words = |lines: &'_ [String]| -> Vec<String> {
+        let words = lines.iter().flat_map(|line| line.split_whitespace());
+        words.map(String::from).collect()
+    };
+    let text = if pages { words(other) } else { Vec::new() };
+    let together: HashSet<&[String]> = text.windows(TOGETHER).collect();
     let (mut held, mut apart) = (0, 0);
-    for line in own(lines) {
-        let found = match &text {
-            Some(text) => text.contains(&words(line)),
-            None => match there.get_mut(line).filter(|many| **many > 0) {
+    for line in own(lines, pages) {
+        let words = words(&[line.to_string()]);
+        let found = if pages && words.len() >= TOGETHER {
+            words.windows(TOGETHER).all(|few| together.contains(few))
+        } else {
+            match there.get_mut(line).filter(|many| **many > 0) {
                 Some(many) => {
                     *many -= 1;
                     true
                 }
                 None => false,
-            },
+            }
         };
         *if found { &mut held } else { &mut apart } += 1;
     }
@@ -208,6 +210,9 @@ impl Turn<'_> {
             };
             let mut best: Option<(Rank, &str)> = None;
             for original in alike {
+                if self.cancelled() {
+                    break;
+                }
                 let old = read
                     .entry(original)
                     .or_insert_with(|| self.tools.lines(&self.folder.join(original), self));
@@ -238,7 +243,7 @@ impl Turn<'_> {
                 draft,
                 original: original.into(),
                 new: new.to_string_lossy().into_owned(),
-                found: difference(&old, &lines, [original, &file.name]),
+                found: difference(&old, &lines, [original, &file.name], self),
                 old,
                 lines,
             });
@@ -306,10 +311,11 @@ impl Turn<'_> {
             if pair.lost() {
                 told.get_or_insert(row.ordinal);
             }
-            let file: String = pair
-                .lines
-                .join("\n")
-                .chars()
+            // With a sign, so that no line passes for a word of Sandy.
+            let lines = pair.lines.iter().filter(|line| !line.is_empty());
+            let file: String = lines
+                .flat_map(|line| ["- ", line, "\n"])
+                .flat_map(str::chars)
                 .take(MOST_SHOWN / compared.calls.len())
                 .collect();
             text.push_str(&format!(
@@ -346,7 +352,7 @@ impl Turn<'_> {
             .map(|said| {
                 // In front, so that the shorter talk does not cut it away.
                 format!(
-                    "A second look at these changes found: {said}\nIf that is right, mend the file. Then give your whole answer again.\n\n"
+                    "A second look at these changes found: {said}\nIf that is right, mend the file. Nobody has seen your answer, so the person knows nothing of it. Give a whole answer now that stands by itself, without a word about an earlier answer or a correction of it.\n\n"
                 )
             });
         // What there is now is what is handed over if the mend breaks off. With
@@ -435,5 +441,31 @@ impl Turn<'_> {
             drafts[pair.draft].1.changed =
                 card(against, persons, &pair.old, &pair.lines, &found.lines);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::held;
+    use std::time::{Duration, Instant};
+
+    // Use: a person has a page taken out of a book. To find out that the new PDF
+    // was made from it, every line of each was searched for in the whole of the
+    // other, which took minutes for a thousand pages.
+    #[test]
+    fn a_long_book_is_recognized_in_time() {
+        let words = |n: usize| (0..8).map(move |at| format!("w{}", n * 31 % 4_001 + at * 7));
+        let line = |n: usize| {
+            words(n)
+                .chain([n.to_string()])
+                .collect::<Vec<_>>()
+                .join(" ")
+        };
+        let book: Vec<String> = (0..60_000).map(line).collect();
+        let shorter = [&book[..80], &book[120..]].concat();
+        let start = Instant::now();
+        assert_eq!(held(&shorter, &book, true), (59_959, 0));
+        assert_eq!(held(&book, &shorter, true).1, 40);
+        assert!(start.elapsed() < Duration::from_secs(20));
     }
 }
