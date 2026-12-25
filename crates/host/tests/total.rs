@@ -388,6 +388,18 @@ fn a_counted_list_adds_the_line_totals_never_the_unit_prices() {
         "keterangan,berat,harga (Rp),jumlah\ncuci kering,\"2,5 kg\",7000,17500\ncuci setrika,3 kg,10000,30000\nselimut,1 pcs.,107500,107500\n",
         // A rental, by the day.
         "keterangan,hari,harga (Rp),jumlah (Rp)\nsewa tenda,1,150000,150000\nsewa kursi,5,1000,5000\n",
+        // A delivery fee or a bed cover has no count.
+        "nama,qty,harga (Rp),jumlah\nsabun,3,5000,15000\nberas,2,65000,130000\nongkir,,10000,10000\n",
+        "keterangan,berat,harga (Rp),jumlah\ncuci kering,3 kg,7000,21000\nbed cover,-,134000,134000\n",
+        // A market list with half a kilo.
+        "nama,qty,harga (Rp),jumlah\ncabai,1/2 kg,30000,15000\nberas,2,70000,140000\n",
+        // The usual headings of an Indonesian nota.
+        "nama barang,qty,harga,jumlah\nsabun,3,Rp5000,Rp15000\nberas,2,Rp70000,Rp140000\n",
+        "nama barang,qty,harga satuan,jumlah harga\nsabun,3,Rp5000,Rp15000\nberas,2,Rp70000,Rp140000\n",
+        "nama,qty,harga satuan (Rp),total (Rp)\nsabun,3,5000,15000\nberas,2,70000,140000\n",
+        "nama,qty,harga satuan (IDR),jumlah harga (IDR)\nsabun,3,5000,15000\nberas,2,70000,140000\n",
+        "nama,qty,harga (Rp),jumlah harga (Rp)\nsabun,3,5000,15000\nberas,2,70000,140000\n",
+        "nama,qty,harga (Rp),total harga (Rp)\nsabun,3,5000,15000\nberas,2,70000,140000\n",
     ] {
         let desk = Desk::new(
             "december",
@@ -576,6 +588,11 @@ fn a_count_under_any_heading_is_not_ignored() {
         "jumlah (pcs)",
         "kuantiti",
         "porsi",
+        // "number of" in an English order or quotation sheet.
+        "no. of items",
+        "no of pax",
+        "# of items",
+        "no. of nights",
     ] {
         let file = format!("keterangan,{heading},harga (Rp)\nsabun,3,5000\nberas,2 kg,70000\n");
         assert_eq!(

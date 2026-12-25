@@ -180,11 +180,15 @@ fn counts<'a>(heading: &str, cells: impl Iterator<Item = &'a str>) -> bool {
         .split(|c: char| !c.is_alphanumeric() && c != '#')
         .collect();
     let any = |list: &[&str]| words.iter().any(|word| list.contains(word));
+    // In "no. of items" and "# of nights" they mean "number of".
+    let number_of = any(&["of"]);
+    let rules_out =
+        |word: &&str| NOT_COUNTS.contains(word) && !(number_of && matches!(*word, "no" | "#"));
     if any(&["rp", "idr"]) {
         false
     } else if any(&COUNTS) {
         true
-    } else if any(&NOT_COUNTS) {
+    } else if words.iter().any(rules_out) {
         false
     } else {
         let mut cells = cells
@@ -208,6 +212,20 @@ fn quantity(cell: &str) -> bool {
     rest.len() < cell.len() && rest.chars().all(|c| c.is_alphabetic() || c == ' ')
 }
 
+/// How many a cell says, as a fraction: "3 kg" is 300 of 100 and "1/2 kg" is
+/// 1 of 2. A line that says no count, such as a delivery fee, is one.
+fn pieces(cell: &str) -> Option<(u64, u64)> {
+    let cell = cell.trim();
+    if matches!(cell, "" | "-") {
+        return Some((1, 1));
+    }
+    let number = cell.trim_end_matches(|c: char| c.is_alphabetic() || c == ' ' || c == '.');
+    match number.split_once('/') {
+        Some((part, whole)) => Some((grouped_amount(part)?.0, grouped_amount(whole)?.0)),
+        None => Some((in_units(number, 100)?, 100)),
+    }
+}
+
 pub fn read_price_list(
     bytes: &[u8],
     source_id: &str,
@@ -229,6 +247,7 @@ pub fn read_price_list(
         "item",
         "produk",
         "nama produk",
+        "nama barang",
         "nama",
         "barang",
         "expense",
@@ -243,6 +262,9 @@ pub fn read_price_list(
         "harga",
         "harga (rp)",
         "harga (idr)",
+        "harga satuan",
+        "harga satuan (rp)",
+        "harga satuan (idr)",
     ]);
     // "jumlah" and "amount" are money in one sheet and a count in another.
     let amounts = [
@@ -257,7 +279,17 @@ pub fn read_price_list(
     let price = priced.or_else(|| {
         column(&["amount (rp)", "amount (idr)", "jumlah (rp)", "jumlah (idr)"]).or(summed)
     });
-    let total = column(&["total", "total (rp)", "total (idr)", "total harga"]);
+    let total = column(&[
+        "total",
+        "total (rp)",
+        "total (idr)",
+        "total harga",
+        "total harga (rp)",
+        "total harga (idr)",
+        "jumlah harga",
+        "jumlah harga (rp)",
+        "jumlah harga (idr)",
+    ]);
     let dated = column(&["date", "tanggal", "tgl"]);
     let plain = product.is_none() || price.is_none();
     let mut currency = declared.rupiah;
@@ -357,14 +389,10 @@ pub fn read_price_list(
     let multiplies = |sum: usize| {
         counting.iter().any(|&at| {
             records.iter().skip(1).zip(&amounts).all(|(row, &price)| {
-                // The number of "3 kg", in hundredths so that 2,5 is one too.
-                let number = row[at]
-                    .trim()
-                    .trim_end_matches(|c: char| c.is_alphabetic() || c == ' ' || c == '.');
-                in_units(number, 100)
+                pieces(&row[at])
                     .zip(line_amount(&row[sum]))
-                    .is_some_and(|(pieces, line)| {
-                        u128::from(pieces) * u128::from(price) == u128::from(line.0) * 100
+                    .is_some_and(|((count, of), line)| {
+                        u128::from(count) * u128::from(price) == u128::from(line.0) * u128::from(of)
                     })
             })
         })
