@@ -628,6 +628,8 @@ fn what_is_not_known_to_stay_inside_is_refused() {
     assert_eq!(let_through, Vec::<&String>::new());
     for name in [
         xlsx("sum", "SUM(B1:B9)"),
+        // A sheet with a function's name.
+        xlsx("sheetimage", "SUM(Image!A1:A3)"),
         xlsx("words", "\"IMAGE( and WEBSERVICE(\"&amp;MYIMAGE(B1)"),
         // Excel writes an apostrophe in a sheet name twice.
         xlsx(

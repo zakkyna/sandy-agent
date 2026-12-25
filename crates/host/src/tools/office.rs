@@ -675,7 +675,9 @@ fn fetches(formula: &str) -> bool {
             .filter(|(at, _)| !bare[..*at].ends_with(word))
             .map(|(at, _)| &bare[at + name.len()..])
     };
-    let named = |name| after(name).any(|rest| !rest.starts_with(|c| word(c) || c == '.'));
+    // Before a "!" the word names a sheet.
+    let named =
+        |name| after(name).any(|rest| !rest.starts_with(|c| word(c) || c == '.' || c == '!'));
     named("WEBSERVICE")
         || named("IMAGE")
         || (after("FILTERXML").any(|rest| rest.trim_start().starts_with('('))
