@@ -373,3 +373,136 @@ fn a_list_without_a_total_has_the_same_checks_as_before() {
     assert!(card.get("total").is_none(), "{card}");
     assert_eq!(card["state"], "checked");
 }
+
+// Use: an expense table with a count beside the price of one, as shops keep it.
+#[test]
+fn a_counted_list_adds_the_line_totals_never_the_unit_prices() {
+    for (file, text) in [
+        (
+            &b"keterangan,qty,harga (Rp),jumlah (Rp)\nsabun,3,5000,15000\nberas,2,70000,140000\n"[..],
+            "rapikan catatan pengeluaran saya",
+        ),
+        (
+            b"item,qty,price (Rp),amount (Rp)\nsoap,3,5000,15000\nrice,2,70000,140000\n",
+            "tidy up my expenses",
+        ),
+    ] {
+        let desk = Desk::new("december", file, text);
+        desk.run();
+        let card = desk.card();
+        assert_eq!(card["state"], "checked", "{card}");
+        assert_eq!(card["total"], "Rp155.000", "{card}");
+    }
+}
+
+/// The answer to a file that nothing was made of.
+fn refused(file: &[u8], text: &str) -> String {
+    let desk = Desk::new("december", file, text);
+    desk.run();
+    let view = desk.view();
+    assert_eq!(view["work"], json!([]), "{view}");
+    assert_eq!(view["results"], json!([]), "{view}");
+    view["replies"][0]["reason"]
+        .as_str()
+        .unwrap_or_else(|| view["replies"][0]["code"].as_str().unwrap())
+        .to_owned()
+}
+
+// Use: the same table without a column for what each line comes to.
+#[test]
+fn a_counted_list_without_line_totals_is_not_added_up() {
+    let file = b"nama,jumlah,harga (Rp)\nsabun,3,5000\nberas,2,70000\n";
+    assert_eq!(
+        refused(file, "rapikan catatan pengeluaran saya"),
+        "no_line_totals"
+    );
+}
+
+// Use: a stock or price sheet whose count column is called jumlah or amount.
+#[test]
+fn a_price_wins_over_a_count_called_jumlah_or_amount() {
+    for (file, text) in [
+        (
+            &b"nama,jumlah,harga (Rp)\nsabun,3,5000\nberas,2,70000\n"[..],
+            "buat pdf daftar harga",
+        ),
+        (
+            b"item,amount,price (Rp)\nsoap,3,5000\nrice,2,70000\n",
+            "make a price list",
+        ),
+    ] {
+        let desk = Desk::new("december", file, text);
+        desk.run();
+        let card = desk.card();
+        assert_eq!(card["state"], "checked", "{card}");
+        assert_eq!(card["items"], 2, "{card}");
+        assert!(card.get("total").is_none(), "{card}");
+    }
+}
+
+// Use: the other names people give the last line of their own sheet.
+#[test]
+fn a_total_line_under_another_name_is_not_added_again() {
+    for name in [
+        "Jumlah total",
+        "Total belanja",
+        "Total keseluruhan",
+        "TOTAL BULAN INI",
+        "Total (Rp)",
+        "Total =",
+        "Subtotal",
+    ] {
+        let file = format!("keterangan,jumlah (Rp)\nlistrik,400000\nair,100000\n{name},500000\n");
+        let desk = Desk::new(
+            "december",
+            file.as_bytes(),
+            "rapikan catatan pengeluaran saya",
+        );
+        desk.run();
+        let card = desk.card();
+        assert_eq!(card["items"], 2, "{name} {card}");
+        assert_eq!(card["total"], "Rp500.000", "{name}");
+    }
+}
+
+// Use: one sheet that keeps several months.
+#[test]
+fn other_months_are_not_presented_as_this_month() {
+    let file = b"date,description,amount (Rp)\n2026-11-03,rent,400000\n2026-11-20,school,900000\n2026-12-02,groceries,375000\n";
+    assert_eq!(refused(file, TIDY), "several_months");
+    let file =
+        b"tanggal,keterangan,jumlah (Rp)\n30/11/2026,listrik,400000\n02/12/2026,air,100000\n";
+    assert_eq!(
+        refused(file, "rapikan pengeluaran bulan ini"),
+        "several_months"
+    );
+    // One month, or no word about the month, is added up.
+    let one = b"tanggal,keterangan,jumlah (Rp)\n01/12/2026,listrik,400000\n15/12/2026,air,100000\n";
+    for (file, text) in [
+        (&one[..], "rapikan pengeluaran bulan ini"),
+        (&file[..], "rapikan catatan pengeluaran saya"),
+    ] {
+        let desk = Desk::new("december", file, text);
+        desk.run();
+        assert_eq!(desk.card()["total"], "Rp500.000", "{text}");
+    }
+}
+
+// Use: a file shared without words that no button could turn into a list.
+#[test]
+fn an_unreadable_file_without_words_is_named_at_once() {
+    assert_eq!(refused(b"PK\x03\x04\xff\xfe", ""), "unsupported_format");
+}
+
+// Use: a busy month has more lines than the one page holds.
+#[test]
+fn a_list_too_long_for_one_page_is_said() {
+    let mut file = String::from("keterangan,jumlah (Rp)\n");
+    for day in 1..=45 {
+        file.push_str(&format!("belanja {day},10000\n"));
+    }
+    assert_eq!(
+        refused(file.as_bytes(), "rapikan catatan pengeluaran saya"),
+        "too_many_rows"
+    );
+}

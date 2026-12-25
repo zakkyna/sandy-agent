@@ -1,14 +1,15 @@
 //! A scripted stand-in for the model that T08b brings. It understands only the
 //! phrasings Core can ground and writes the list itself. server.rs names it in
 //! exactly one place, which is where the model replaces it.
-use crate::files::menu_pdf::{MenuDocument, write_menu_pdf};
+use crate::files::menu_pdf::{MenuDocument, MenuPdfError, title_for, write_menu_pdf};
 use sandy_core::ports::{
     Assignment, Cancellation, Heard, Interpreter, Reading, Said, Worker, WorkerProposal,
     WorkerReply,
 };
 use sandy_core::work::menu::{
-    Asked, Proposal, Question, asked, reads_as_request, wants_total, without_own_total,
+    Asked, PriceList, Proposal, Rupiah, asked, for_total, reads_as_request, wants_total,
 };
+use serde_json::json;
 use sha2::{Digest, Sha256};
 
 pub struct Scripted;
@@ -24,29 +25,47 @@ impl Interpreter for Scripted {
         let said = match heard.files.as_slice() {
             [] if wanted == Some(Asked::Change) => return Reading::Change,
             [] if asked => Said::NeedsFile,
-            [file] if heard.text.trim().is_empty() => Said::WhatToDo {
-                name: file.name.clone(),
-            },
             [file] => {
-                let with_total = wants_total(&heard.text, name);
-                let unclear = |question: &Question| Said::FileUnclear {
+                let unclear = |reason| Said::FileUnclear {
                     name: file.name.clone(),
-                    reason: question.detail(),
+                    reason,
                 };
                 match &file.list {
+                    // Offering to make a list of an unreadable file would only fail.
+                    Err(question) if heard.text.trim().is_empty() => unclear(question.detail()),
+                    Ok(_) if heard.text.trim().is_empty() => Said::WhatToDo {
+                        name: file.name.clone(),
+                    },
                     Ok(list) if reads_as_request(&heard.text, list) => {
-                        match with_total.then(|| without_own_total(list.clone())) {
-                            Some(Err(question)) => unclear(&question),
-                            _ => {
+                        let with_total = wants_total(&heard.text, name);
+                        let language = language(heard);
+                        let spoken = heard.text.to_lowercase();
+                        let this_month = ["this month", "bulan ini"]
+                            .iter()
+                            .any(|words| spoken.contains(words));
+                        let printed = if with_total {
+                            for_total(list.clone())
+                        } else {
+                            Ok(list.clone())
+                        };
+                        match printed {
+                            Err(question) => unclear(question.detail()),
+                            Ok(_) if this_month && list.several_months => {
+                                unclear(json!({"code":"several_months"}))
+                            }
+                            Ok(printed) if too_long(&printed, with_total, name, language) => {
+                                unclear(json!({"code":"too_many_rows"}))
+                            }
+                            Ok(_) => {
                                 return Reading::MakeList {
                                     source_id: file.source_id.clone(),
-                                    language: language(heard).into(),
+                                    language: language.into(),
                                     with_total,
                                 };
                             }
                         }
                     }
-                    Err(question) if asked => unclear(question),
+                    Err(question) if asked => unclear(question.detail()),
                     _ => Said::CannotDoYet,
                 }
             }
@@ -58,6 +77,23 @@ impl Interpreter for Scripted {
     fn scripted(&self) -> bool {
         true
     }
+}
+
+/// Whether the list does not fit the one page the writer makes.
+fn too_long(list: &PriceList, with_total: bool, name: &str, language: &str) -> bool {
+    let sum = list
+        .rows
+        .iter()
+        .fold(0, |sum: u64, row| sum.saturating_add(row.amount.0));
+    matches!(
+        write_menu_pdf(&MenuDocument {
+            title: title_for(name, language),
+            language: language.into(),
+            total: with_total.then_some(Rupiah(sum)),
+            list: list.clone(),
+        }),
+        Err(MenuPdfError::TooManyRows)
+    )
 }
 
 fn language(heard: &Heard) -> &'static str {

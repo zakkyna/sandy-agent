@@ -63,13 +63,15 @@ Use cases U24 and U44. The app side is not part of this, so no box of T06 is tic
 - A correction makes the next version. The older one still opens.
 - An unclear or missing item gets one question with ready answers.
 - "Tidy up this month's expenses from my file" and "Rapikan pengeluaran bulan ini dari file saya" give a list with the person's own title and a total. Sandy adds the rows, prints the sum, reads it back from the PDF and compares it in the check `total`. A wrong, missing or hidden total is never marked checked.
-- A total line that is already in the file is not added twice. One that does not add up is named with both amounts and nothing is made.
+- A total line that is already in the file is not added twice. It is the last line, with a name that starts with total, subtotal, jumlah, grand total or sub total. One that does not add up is named with both amounts and nothing is made.
+- In a table with a count beside the price of one, the total adds the line totals, never the prices of one. A price list from the same table shows the prices of one.
+- Nothing is made, and the reason is given, when such a table has no line totals (`no_line_totals`), when the sentence says this month and the file's dates fall in more than one month (`several_months`), or when the list does not fit one page (`too_many_rows`).
 
 The page picture of the December list was looked at: the title "December", eight rows, then a bold "Total" with Rp2.685.000. That is the sum in the fixture's key, worked out by hand.
 
 ### Sentences that work
 
-Fixed rules read the sentences until a real model does (T08). A list starts only when every word is known.
+Fixed rules read the sentences until a real model does (T08). A list starts only when every word is known. The attached file's own name may hold any word.
 
 | What the person wants | English | Indonesian |
 |---|---|---|
@@ -78,7 +80,7 @@ Fixed rules read the sentences until a real model does (T08). A list starts only
 | A new amount | change iced tea to 5,000; iced tea is now 5,000; raise iced tea by 25% | es teh jadi 5rb; ganti harga mie ayam ke 13rb; naikkan es teh 25% |
 | Two changes | change iced tea to 5,000 and fried rice to 16,000 | nasi goreng jadi 16rb dan es teh jadi 5rb |
 
-A sentence with any other word starts no list, for example "make a pdf without prices" or "buat pdf hanya untuk es teh". A file sent without a word is answered with `what_to_do` and its name, so that the app can offer the sentence "Buat PDF dari {name}". The app does not draw that button in this change.
+A sentence with any other word starts no list, for example "make a pdf without prices" or "buat pdf hanya untuk es teh". A file sent without a word is answered with `what_to_do` and its name, so that the app can offer the sentence "Buat PDF dari {name}". A file that cannot be read as a list is named as such at once. The app does not draw that button in this change.
 
 ### Command output
 
@@ -98,7 +100,7 @@ A sentence with any other word starts no list, for example "make a pdf without p
 | restart | 40 |
 | revision | 101 |
 | shared_decision | 23 |
-| total | 7 |
+| total | 14 |
 | Flutter | 68 |
 
 `headless` runs the real host process over its private socket. Flutter analyze reported no issues. Schema version is 4 (`004-inputs.sql`). No new direct dependency. Not run on Linux here.
@@ -106,6 +108,9 @@ A sentence with any other word starts no list, for example "make a pdf without p
 ### Gaps
 
 - No real model, no phone and no second computer.
-- Only a total line at the end of the file is recognised, named total, grand total, jumlah or total pengeluaran. A line with another name, such as "Total belanja", is read as an item and added. The person sees it above Sandy's total.
+- A total or subtotal line in the middle of a file is read as an item and added. So is a last line whose name only ends in such a word, such as "Belanja total".
+- A count column is known by the headings qty, quantity, kuantitas, banyak and jml, or as jumlah or amount beside a price. In a table with a count, a total line that leaves the price cell empty is refused as an unclear amount.
+- "This month" is not compared with today's date: a file whose dates all fall in an older month is added up. Dates in numbers are read day first.
+- The app has no words yet for `no_line_totals`, `several_months` and `too_many_rows`. The app side of T06 shows its general line about something unclear in the file.
 - A total cannot be added to a list that was made without one. Sentences such as "add it up" without a file ask for the file.
 - The fixed rules do not read "48k", or a new list and a price change in one sentence. Both are answered with "not yet".

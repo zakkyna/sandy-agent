@@ -2,6 +2,7 @@ use sandy_core::work::menu::{
     PriceList, PriceRow, Question, RowRef, Rupiah, SourceVersion, grouped_amount,
 };
 use sha2::{Digest, Sha256};
+use std::collections::BTreeSet;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct DeclaredFormat {
@@ -68,6 +69,38 @@ fn header(s: &str, names: &[&str]) -> bool {
     names.contains(&s.trim().to_lowercase().as_str())
 }
 
+fn header_has(cell: &str, code: &str) -> bool {
+    cell.to_lowercase().contains(code)
+}
+
+fn line_amount(cell: &str) -> Option<Rupiah> {
+    let lower = cell.trim().to_lowercase();
+    let number = lower
+        .strip_prefix("rp")
+        .or_else(|| lower.strip_prefix("idr"))
+        .unwrap_or(&lower);
+    grouped_amount(number.trim()).map(|(amount, _)| Rupiah(amount))
+}
+
+/// The month and year of a date such as 2026-12-02, 02/12/2026 or 2 Dec 2026.
+/// Numbers are read day first, as they are written in Indonesia.
+fn month(date: &str) -> Option<(String, String)> {
+    let parts: Vec<&str> = date
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|part| !part.is_empty())
+        .collect();
+    let month = parts
+        .iter()
+        .find(|part| part.chars().all(char::is_alphabetic))
+        .or_else(|| parts.get(1))?;
+    let year = parts.iter().find(|part| part.len() == 4);
+    Some((
+        month.trim_start_matches('0').to_lowercase(),
+        year.or_else(|| parts.get(2))
+            .map_or_else(String::new, |year| year.to_string()),
+    ))
+}
+
 pub fn read_price_list(
     bytes: &[u8],
     source_id: &str,
@@ -81,50 +114,49 @@ pub fn read_price_list(
     let bad = || Question::UnsupportedFormat { text: raw.into() };
     let records = csv_records(input).ok_or_else(bad)?;
     let first = records.first().ok_or_else(bad)?;
-    let product = first.iter().position(|h| {
-        header(
-            h,
-            &[
-                "product",
-                "product name",
-                "name",
-                "item",
-                "produk",
-                "nama produk",
-                "nama",
-                "barang",
-                "expense",
-                "description",
-                "pengeluaran",
-                "keterangan",
-            ],
-        )
+    let column = |names: &[&str]| first.iter().position(|h| header(h, names));
+    let product = column(&[
+        "product",
+        "product name",
+        "name",
+        "item",
+        "produk",
+        "nama produk",
+        "nama",
+        "barang",
+        "expense",
+        "description",
+        "pengeluaran",
+        "keterangan",
+    ]);
+    let priced = column(&[
+        "price",
+        "price (rp)",
+        "price (idr)",
+        "harga",
+        "harga (rp)",
+        "harga (idr)",
+    ]);
+    // "jumlah" and "amount" are money in one sheet and a count in another.
+    let amounts = [
+        "amount",
+        "amount (rp)",
+        "amount (idr)",
+        "jumlah",
+        "jumlah (rp)",
+        "jumlah (idr)",
+    ];
+    let summed = column(&amounts[..]);
+    let price = priced.or_else(|| {
+        column(&["amount (rp)", "amount (idr)", "jumlah (rp)", "jumlah (idr)"]).or(summed)
     });
-    let price = first.iter().position(|h| {
-        header(
-            h,
-            &[
-                "price",
-                "price (rp)",
-                "price (idr)",
-                "harga",
-                "harga (rp)",
-                "harga (idr)",
-                "amount",
-                "amount (rp)",
-                "amount (idr)",
-                "jumlah",
-                "jumlah (rp)",
-                "jumlah (idr)",
-            ],
-        )
-    });
+    let counted = column(&["qty", "quantity", "kuantitas", "banyak", "jml"]).is_some();
+    let total = column(&["total", "total (rp)", "total (idr)", "total harga"]);
     let plain = product.is_none() || price.is_none();
     let mut currency = declared.rupiah;
     let mut entries = Vec::new();
     if let (Some(p), Some(a)) = (product, price) {
-        currency |=
-            first[a].to_lowercase().contains("rp") || first[a].to_lowercase().contains("idr");
+        currency |= header_has(&first[a], "rp") || header_has(&first[a], "idr");
         for row in records.iter().skip(1) {
             if row.len() != first.len() {
                 return Err(bad());
@@ -157,6 +189,25 @@ pub fn read_price_list(
     {
         return Err(bad());
     }
+    // Beside the price of one, another column holds the count or what a line comes to.
+    let line_totals = priced
+        .filter(|_| !plain && (counted || summed.is_some() || total.is_some()))
+        .map(|_| {
+            let money = total.or_else(|| {
+                summed.filter(|&at| {
+                    counted || ["(rp)", "(idr)"].iter().any(|c| header_has(&first[at], c))
+                })
+            });
+            money
+                .and_then(|at| {
+                    records
+                        .iter()
+                        .skip(1)
+                        .map(|row| line_amount(&row[at]))
+                        .collect::<Option<Vec<_>>>()
+                })
+                .unwrap_or_default()
+        });
     let mut separator = None;
     let mut amounts = Vec::new();
     for (_, original) in &entries {
@@ -231,5 +282,14 @@ pub fn read_price_list(
         source,
         name: String::new(),
         rows,
+        line_totals,
+        several_months: column(&["date", "tanggal", "tgl"]).is_some_and(|at| {
+            let months: BTreeSet<_> = records
+                .iter()
+                .skip(1)
+                .filter_map(|row| month(row.get(at)?))
+                .collect();
+            months.len() > 1
+        }),
     })
 }

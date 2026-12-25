@@ -225,7 +225,7 @@ fn run_leased(
     };
     let with_total = lease.operation == Operation::ListTotalPdf;
     let list = match if with_total {
-        menu::without_own_total(list)
+        menu::for_total(list)
     } else {
         Ok(list)
     } {
