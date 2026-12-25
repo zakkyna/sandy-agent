@@ -1,7 +1,12 @@
 //! The words of web pages and of the zipped office formats. Pure Rust, so it
 //! also works where there is no macOS helper.
+//!
+//! The check of a made office file is a second line of defence beside the
+//! quarantine mark on what is saved, not a guarantee, and no further rounds of
+//! closing it are planned.
 use quick_xml::events::{BytesStart, Event};
-use quick_xml::{Reader, XmlVersion};
+use quick_xml::name::{Namespace, NamespaceResolver, ResolveResult};
+use quick_xml::{NsReader, XmlVersion};
 use sandy_core::ports::Cancellation;
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
@@ -52,12 +57,78 @@ impl Words {
     }
 }
 
-/// Stands among the attributes of an element that another program could read in
-/// another way.
-const UNSURE: &str = "!unsure";
+/// The namespaces that make an attribute name a part by its relationship.
+const RELATIONAL: [&str; 2] = [
+    "http://schemas.openxmlformats.org/officeDocument/2006/relationships",
+    "http://purl.oclc.org/ooxml/officeDocument/relationships",
+];
+
+/// One attribute as written. None is dropped for another of the same name.
+struct Attribute {
+    /// The name without its prefix, except `r:id`, which is another thing than
+    /// `id`.
+    name: String,
+    value: String,
+    /// Its namespace is the one of relationships, or cannot be told.
+    relational: bool,
+}
+
+#[derive(Default)]
+struct Attributes {
+    all: Vec<Attribute>,
+    /// Two have the same name, so another program could take the other one.
+    twice: bool,
+    /// One cannot be read, so it cannot be judged.
+    broken: bool,
+}
+
+impl Attributes {
+    fn get(&self, name: &str) -> Option<&String> {
+        self.all.iter().find(|a| a.name == name).map(|a| &a.value)
+    }
+}
+
+fn attributes(element: &BytesStart, spaces: &NamespaceResolver) -> Attributes {
+    let mut found = Attributes::default();
+    let mut names = HashSet::new();
+    for attribute in element.attributes() {
+        let Ok(a) = attribute else {
+            found.broken = true;
+            continue;
+        };
+        let key = a.key.as_ref();
+        // Names of namespaces are no attributes of the element.
+        if key == "xmlns" || key.starts_with("xmlns:") {
+            continue;
+        }
+        let relational = key.starts_with("r:")
+            || match spaces.resolve_attribute(a.key).0 {
+                // A name written with `&` is not compared as written.
+                ResolveResult::Bound(Namespace(space)) => {
+                    space.contains('&') || RELATIONAL.contains(&space)
+                }
+                ResolveResult::Unbound => false,
+                ResolveResult::Unknown(_) => true,
+            };
+        let name = if key == "r:id" {
+            key
+        } else {
+            a.key.local_name().into_inner()
+        };
+        let value = a.normalized_value(XmlVersion::Implicit1_0);
+        found.broken |= value.is_err();
+        found.twice |= !names.insert(name.to_string());
+        found.all.push(Attribute {
+            name: name.to_string(),
+            value: value.unwrap_or_default().into_owned(),
+            relational,
+        });
+    }
+    found
+}
 
 enum Node<'a> {
-    Start(&'a str, &'a HashMap<String, String>),
+    Start(&'a str, &'a Attributes),
     End(&'a str),
     Text(&'a str),
 }
@@ -85,41 +156,16 @@ fn part(doc: &mut Doc, name: &str) -> Result<String, String> {
     String::from_utf8(bytes).map_err(|_| format!("The part {name} cannot be read."))
 }
 
-/// Visits every element and text. Element and attribute names lose their prefix,
-/// except `r:id`, which is another thing than `id`.
+/// Visits every element and text. Element names lose their prefix.
 fn walk(xml: &str, stop: &dyn Cancellation, mut visit: impl FnMut(Node)) -> Result<(), String> {
-    let mut reader = Reader::from_str(xml);
+    let mut reader = NsReader::from_str(xml);
     let bad = |_| "Its XML is damaged.".to_string();
     let mut open = 0usize;
-    let element = |e: &BytesStart, visit: &mut dyn FnMut(Node)| {
-        let mut attributes = HashMap::new();
-        for attribute in e.attributes() {
-            let Ok(a) = attribute else {
-                attributes.insert(UNSURE.to_string(), String::new());
-                continue;
-            };
-            let key = a.key.as_ref();
-            // Names of namespaces are no attributes of the element.
-            if key == "xmlns" || key.starts_with("xmlns:") {
-                continue;
-            }
-            let key = if key == "r:id" || key == "r:link" {
-                key
-            } else {
-                a.key.local_name().into_inner()
-            };
-            let value = a
-                .normalized_value(XmlVersion::Implicit1_0)
-                .unwrap_or_default();
-            // Another program could take the other one.
-            if attributes
-                .insert(key.to_string(), value.into_owned())
-                .is_some()
-            {
-                attributes.insert(UNSURE.to_string(), String::new());
-            }
-        }
-        visit(Node::Start(e.local_name().into_inner(), &attributes));
+    let element = |e: &BytesStart, spaces: &NamespaceResolver, visit: &mut dyn FnMut(Node)| {
+        visit(Node::Start(
+            e.local_name().into_inner(),
+            &attributes(e, spaces),
+        ));
     };
     for number in 0u64.. {
         if number.is_multiple_of(10_000) && stop.cancelled() {
@@ -128,10 +174,10 @@ fn walk(xml: &str, stop: &dyn Cancellation, mut visit: impl FnMut(Node)) -> Resu
         match reader.read_event().map_err(bad)? {
             Event::Start(e) => {
                 open += 1;
-                element(&e, &mut visit);
+                element(&e, reader.resolver(), &mut visit);
             }
             Event::Empty(e) => {
-                element(&e, &mut visit);
+                element(&e, reader.resolver(), &mut visit);
                 visit(Node::End(e.local_name().into_inner()));
             }
             Event::End(e) => {
@@ -586,9 +632,9 @@ fn leads_out(address: &str) -> bool {
     address.contains(':') || address.starts_with("//") || address.starts_with('\\')
 }
 
-/// Whether a formula has a function that loads from the internet on opening.
-/// What stands in a text, a sheet name or a column name is words and not a
-/// function.
+/// Whether a formula names a function that loads from the internet on opening,
+/// called or handed by name to another function. What stands in a text, a quoted
+/// sheet name or a column name is words and not a function.
 fn fetches(formula: &str) -> bool {
     let (mut quote, mut brackets, mut escaped) = (None, 0usize, false);
     let mut bare = String::new();
@@ -622,13 +668,18 @@ fn fetches(formula: &str) -> bool {
         bare = formula.to_owned();
     }
     bare.make_ascii_uppercase();
-    let calls = |name: &str| {
-        bare.match_indices(name).any(|(at, _)| {
-            !bare[..at].ends_with(|c: char| c.is_alphanumeric() || c == '_')
-                && bare[at + name.len()..].trim_start().starts_with('(')
-        })
+    let word = |c: char| c.is_alphanumeric() || c == '_';
+    // What follows each place where `name` stands as a word of its own.
+    let after = |name: &'static str| {
+        bare.match_indices(name)
+            .filter(|(at, _)| !bare[..*at].ends_with(word))
+            .map(|(at, _)| &bare[at + name.len()..])
     };
-    calls("WEBSERVICE") || calls("IMAGE") || (calls("FILTERXML") && formula.contains("://"))
+    let named = |name| after(name).any(|rest| !rest.starts_with(|c| word(c) || c == '.'));
+    named("WEBSERVICE")
+        || named("IMAGE")
+        || (after("FILTERXML").any(|rest| rest.trim_start().starts_with('('))
+            && formula.contains("://"))
 }
 
 /// What `[Content_Types].xml` says the parts are. Names and endings do not
@@ -663,7 +714,7 @@ fn types(doc: &mut Doc) -> Result<Types, String> {
         };
         let key = key.map_or("", |key| key).trim_start_matches('/');
         let kind = a.get("ContentType").cloned().unwrap_or_default();
-        unsure |= a.contains_key(UNSURE) || map.insert(key.to_ascii_lowercase(), kind).is_some();
+        unsure |= a.twice || a.broken || map.insert(key.to_ascii_lowercase(), kind).is_some();
     })?;
     if unsure {
         return Err(UNUSUAL.into());
@@ -796,15 +847,18 @@ fn known_part(
             }
             root = false;
             let read = matches!(element, "Relationship" | "fldSimple" | "fldChar");
-            if read && a.contains_key(UNSURE) {
+            if a.broken || (read && a.twice) {
                 why = Some(UNKNOWN);
             }
             let used_outside = !PRESSED.contains(&element)
-                && away.is_some_and(|away| a.values().any(|value| away.contains(value)));
-            let addressed = ["src", "href"]
+                && away.is_some_and(|away| a.all.iter().any(|a| away.contains(&a.value)));
+            let addressed = a
+                .all
                 .iter()
-                .any(|key| a.get(*key).is_some_and(|v| leads_out(v)));
-            if used_outside || addressed || a.contains_key("r:link") {
+                .any(|a| matches!(a.name.as_str(), "src" | "href") && leads_out(&a.value));
+            // What a picture is linked to, not put into the file.
+            let linked = a.all.iter().any(|a| a.relational && a.name == "link");
+            if used_outside || addressed || linked {
                 why = Some(OUTSIDE);
             }
             match element {

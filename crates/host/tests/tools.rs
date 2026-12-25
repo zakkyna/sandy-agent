@@ -617,6 +617,9 @@ fn what_is_not_known_to_stay_inside_is_refused() {
         ),
         xlsx("unfinished", "\"a&amp;_xlfn.WEBSERVICE(B1)"),
         xlsx("filter", "FILTERXML(\"https://evil.example/x\",\"//a\")"),
+        // Excel takes a function by its name too, without a bracket after it.
+        xlsx("eta", "_xlfn.MAP(B1,_xleta.WEBSERVICE)"),
+        xlsx("etaimage", "_xlfn.MAP(B1,_xleta.IMAGE)"),
     ]);
     let let_through: Vec<_> = refused
         .iter()
@@ -687,6 +690,31 @@ fn an_outside_address_is_used_by_nothing_but_a_link_to_press() {
         name
     };
     refused.push(pptx("picture", r#"<a:blip r:link="r9"/>"#));
+    // Two attributes of one name: the office program takes the one that calls,
+    // under whatever prefix it is written.
+    let q = format!(r#"xmlns:q="{KINDS}" xmlns:z="urn:other""#);
+    refused.extend([
+        docx("twice", &format!(r#"<a:blip {q} q:link="r9" z:link="x"/>"#)),
+        docx("twice2", &format!(r#"<a:blip {q} q:link="r9" link="x"/>"#)),
+        docx(
+            "embedtwice",
+            &format!(r#"<a:blip {q} q:embed="r9" z:embed="x"/>"#),
+        ),
+        docx(
+            "vsrctwice",
+            r#"<v:imagedata xmlns:z="urn:other" src="http://evil.example/x" z:src="x"/>"#,
+        ),
+        docx(
+            "vsrcafter",
+            r#"<v:imagedata xmlns:z="urn:other" z:src="x" src="http://evil.example/x"/>"#,
+        ),
+        // A name that only says it is elsewhere, and is not the usual one.
+        docx("unprefixed", &format!(r#"<a:blip {q} q:link="r1"/>"#)),
+    ]);
+    refused.push(pptx(
+        "picturetwice",
+        &format!(r#"<a:blip {q} q:link="r9" z:link="x"/>"#),
+    ));
     let let_through: Vec<_> = refused
         .iter()
         .filter(|name| job.opened(name).is_ok())
