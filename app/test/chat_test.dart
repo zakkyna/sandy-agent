@@ -180,6 +180,15 @@ Future<(FakeHost, Opened)> start(
   return (host, opened);
 }
 
+/// Chooses a way to connect, reads on and opens the browser.
+Future<void> open(WidgetTester tester, String way) async {
+  for (final key in [way, 'open-browser']) {
+    await tester.ensureVisible(byKey(key));
+    await tester.tap(byKey(key));
+    await tester.pumpAndSettle();
+  }
+}
+
 Future<void> say(WidgetTester tester, String words) async {
   await tester.enterText(byKey('composer'), words);
   await tester.pump();
@@ -188,76 +197,140 @@ Future<void> say(WidgetTester tester, String words) async {
 }
 
 void main() {
-  // Use: the first start, before any account is connected.
-  testWidgets('the first screen says who reads what and offers one step', (
+  // Use: the first start. The box, and the one step to connect, are in view on
+  // a laptop and on a phone, and nothing is opened or asked for by itself.
+  testWidgets('the first screen shows the box and two short ways', (
     tester,
   ) async {
-    for (final (language, button, sent, plan) in [
+    for (final size in const [Size(1280, 800), Size(390, 844)]) {
+      for (final (language, free, plan) in [
+        ('en-US', 'Start free', 'Use my ChatGPT plan'),
+        ('id-ID', 'Mulai gratis', 'Pakai paket ChatGPT saya'),
+      ]) {
+        final (host, opened) = await start(
+          tester,
+          language: language,
+          brain: missing,
+          size: size,
+        );
+        final why = '$language $size';
+        expect(find.text(free), findsOneWidget, reason: why);
+        expect(find.text(plan), findsOneWidget, reason: why);
+        expect(
+          tester.getBottomLeft(byKey('composer')).dy,
+          lessThanOrEqualTo(size.height),
+          reason: why,
+        );
+        expect(
+          tester.getBottomLeft(byKey('sign-in')).dy,
+          lessThan(tester.getTopLeft(byKey('composer')).dy),
+          reason: why,
+        );
+        expect(find.textContaining('OpenAI'), findsNothing, reason: why);
+        expect(opened.pages, isEmpty);
+        expect(host.controls, isEmpty);
+      }
+    }
+  });
+
+  // Owner: before anything is sent the person reads who reads it, whether it
+  // is kept, what it costs and what they need, as the program says it.
+  testWidgets('each way says its facts before the browser opens', (
+    tester,
+  ) async {
+    final brain = {
+      'state': 'missing',
+      'ways': {
+        'openrouter': {
+          'readers': ['Relay Co', 'Model Co'],
+          'kept': 'unstated',
+          'learned': 'no',
+          'jobsADay': 7,
+        },
+        'chatgpt': {
+          'readers': ['OpenAI'],
+          'kept': 'unstated',
+          'learned': 'unstated',
+        },
+      },
+    };
+    for (final (language, facts, plan) in [
       (
         'en-US',
-        'Continue with ChatGPT',
-        'sent to OpenAI to be read',
-        'Plus or Pro',
+        [
+          'sent to Relay Co and Model Co to be read',
+          'listed as not learning from it',
+          'how long they keep it',
+          'It costs nothing',
+          'original files stay unchanged',
+          'free OpenRouter account',
+          'About 7 requests a day',
+        ],
+        [
+          'sent to OpenAI to be read',
+          'do not clearly say whether it is kept',
+          'Sandy costs nothing',
+          'original files stay unchanged',
+          'Plus or Pro',
+        ],
       ),
       (
         'id-ID',
-        'Lanjutkan dengan ChatGPT',
-        'dikirim ke OpenAI untuk dibaca',
-        'Plus atau Pro',
+        [
+          'dikirim ke Relay Co dan Model Co untuk dibaca',
+          'tercatat tidak belajar darinya',
+          'Berapa lama disimpan',
+          'Tidak ada biaya',
+          'File asli Anda tetap utuh',
+          'akun OpenRouter gratis',
+          'Sekitar 7 permintaan sehari',
+        ],
+        [
+          'dikirim ke OpenAI untuk dibaca',
+          'tidak menyebutkan dengan jelas apakah itu disimpan',
+          'Sandy tidak memungut biaya',
+          'File asli Anda tetap utuh',
+          'Plus atau Pro',
+        ],
       ),
     ]) {
-      final (_, opened) = await start(
+      final (host, opened) = await start(
         tester,
         language: language,
-        brain: missing,
+        brain: brain,
       );
-      expect(find.text(button), findsOneWidget);
-      expect(find.textContaining(sent), findsOneWidget);
-      expect(find.textContaining(plan), findsOneWidget);
-      expect(byKey('composer'), findsOneWidget);
+      for (final (way, expected, rules) in [
+        ('start-free', facts, 'https://openrouter.ai/privacy'),
+        ('sign-in', plan, 'https://openai.com/policies/privacy-policy/'),
+      ]) {
+        await tester.tap(byKey(way));
+        await tester.pumpAndSettle();
+        for (final words in expected) {
+          expect(find.textContaining(words), findsOneWidget, reason: words);
+        }
+        expect(byKey('open-browser'), findsOneWidget);
+        await tester.tap(byKey('rules'));
+        expect(opened.pages.removeLast(), Uri.parse(rules));
+        await tester.tap(byKey('back'));
+        await tester.pumpAndSettle();
+      }
+      expect(host.controls, isEmpty);
       expect(opened.pages, isEmpty);
     }
   });
 
-  // Owner: free models come first, and the person reads who gets what they send
-  // and whether it may be kept, before anything goes out.
-  testWidgets('free comes first and both ways say who may keep what', (
-    tester,
-  ) async {
-    for (final (language, button, sent, kept, openAi, rules) in [
-      (
-        'en-US',
-        'Start free',
-        'sent to OpenRouter and to the company that runs the model',
-        'not keeping it or learning from it',
-        'do not say whether it is kept',
-        'Read OpenRouter',
-      ),
-      (
-        'id-ID',
-        'Mulai gratis',
-        'dikirim ke OpenRouter dan ke perusahaan yang menjalankan model',
-        'tidak menyimpan atau belajar darinya',
-        'tidak menyebutkan apakah itu disimpan',
-        'Baca aturan privasi OpenRouter',
-      ),
-    ]) {
-      final (_, opened) = await start(
-        tester,
-        language: language,
-        brain: missing,
-      );
-      expect(find.textContaining(sent), findsOneWidget);
-      expect(find.textContaining(kept), findsOneWidget);
-      expect(find.textContaining(openAi), findsOneWidget);
-      expect(
-        tester.getTopLeft(find.text(button)).dy,
-        lessThan(tester.getTopLeft(byKey('sign-in')).dy),
-      );
-      await tester.ensureVisible(find.textContaining(rules));
-      await tester.tap(find.textContaining(rules));
-      expect(opened.pages, [Uri.parse('https://openrouter.ai/privacy')]);
-    }
+  // Fault: a program that says nothing about a way. No company is named and
+  // nothing is promised.
+  testWidgets('without facts nothing is promised', (tester) async {
+    await start(tester, brain: missing);
+    await tester.tap(byKey('start-free'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('the company that runs the AI'), findsOneWidget);
+    expect(
+      find.textContaining('do not clearly say whether it is kept'),
+      findsOneWidget,
+    );
+    expect(find.textContaining('requests a day'), findsNothing);
   });
 
   // Use: a person starts free, sees what is left of the day, and signs out.
@@ -271,9 +344,7 @@ void main() {
       'https://openrouter.ai.example.net/auth?x=1',
     ]) {
       host.signIn = {'state': 'signing_in', 'address': address};
-      await tester.ensureVisible(byKey('start-free'));
-      await tester.tap(byKey('start-free'));
-      await tester.pumpAndSettle();
+      await open(tester, 'start-free');
       await tester.tap(byKey('cancel-sign-in'));
       await tester.pumpAndSettle();
     }
@@ -282,9 +353,7 @@ void main() {
       'state': 'signing_in',
       'address': 'https://openrouter.ai/auth?code_challenge=example',
     };
-    await tester.ensureVisible(byKey('start-free'));
-    await tester.tap(byKey('start-free'));
-    await tester.pumpAndSettle();
+    await open(tester, 'start-free');
     expect(host.asked.last['with'], 'openrouter');
     expect(opened.pages.single.host, 'openrouter.ai');
     host.show(
@@ -340,17 +409,18 @@ void main() {
   // Use: signing in, changing one's mind, saying no, and then yes.
   testWidgets('the sign-in is followed until it is connected', (tester) async {
     final (host, opened) = await start(tester, brain: missing);
-    await tester.tap(byKey('sign-in'));
-    await tester.pumpAndSettle();
+    await open(tester, 'sign-in');
     expect(opened.pages.single.host, 'auth.openai.com');
     expect(find.text('Waiting for your browser'), findsOneWidget);
     await tester.tap(byKey('cancel-sign-in'));
     await tester.pumpAndSettle();
-    expect(find.text('Continue with ChatGPT'), findsOneWidget);
+    expect(find.text('Use my ChatGPT plan'), findsOneWidget);
+    await open(tester, 'sign-in');
     host.show(brain: {'state': 'missing', 'problem': 'declined'});
     await tester.pumpAndSettle();
     expect(find.textContaining('you said no in the browser'), findsOneWidget);
-    await tester.tap(byKey('sign-in'));
+    // The way that was chosen stays on the screen, one press from trying again.
+    await tester.tap(byKey('open-browser'));
     await tester.pumpAndSettle();
     host.show(brain: ready);
     await tester.pumpAndSettle();
@@ -364,7 +434,7 @@ void main() {
     await tester.tap(byKey('sign-out'));
     await tester.pumpAndSettle();
     expect(host.controls.last, 'sign_out');
-    expect(find.text('Continue with ChatGPT'), findsOneWidget);
+    expect(find.text('Use my ChatGPT plan'), findsOneWidget);
     expect(find.text('Using your ChatGPT plan'), findsNothing);
   });
 
@@ -377,7 +447,8 @@ void main() {
       'file:///Applications/Calculator.app',
     ]) {
       host.signIn = {'state': 'signing_in', 'address': address};
-      await tester.tap(byKey('sign-in'));
+      await open(tester, 'sign-in');
+      await tester.tap(byKey('cancel-sign-in'));
       await tester.pumpAndSettle();
     }
     expect(opened.pages, isEmpty);
@@ -406,7 +477,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Make this more polite'), findsOneWidget);
     expect(find.textContaining('once you connect'), findsOneWidget);
-    expect(find.text('Continue with ChatGPT'), findsOneWidget);
+    expect(find.text('Use my ChatGPT plan'), findsOneWidget);
     expect(byKey('retry'), findsNothing);
   });
 

@@ -2467,6 +2467,9 @@ class GeneralScreenState extends State<GeneralScreen>
   /// The word that the sign-in worked is said once, until it is closed.
   bool _signingIn = false, _connected = false;
 
+  /// The way to connect whose facts are on the screen.
+  BrainMaker? _way;
+
   void _tellConnected() {
     final status = _chat.brain?.status;
     if (status == BrainStatus.signingIn) _signingIn = true;
@@ -2474,6 +2477,7 @@ class GeneralScreenState extends State<GeneralScreen>
       _signingIn = false;
       _connected = true;
     }
+    if (status == BrainStatus.ready) _way = null;
     if (status != BrainStatus.ready) _connected = false;
   }
 
@@ -2483,6 +2487,8 @@ class GeneralScreenState extends State<GeneralScreen>
     if (brain.status == BrainStatus.ready && !_connected) return null;
     return ConnectCard(
       brain: brain,
+      way: _way,
+      onWay: (way) => setState(() => _way = way),
       onControl: _controlBrain,
       onPage: widget.ports.browse,
       onDismiss: () => setState(() => _connected = false),
@@ -2507,6 +2513,8 @@ class GeneralScreenState extends State<GeneralScreen>
       return;
     }
     if (!mounted || reply is! BrainReply) return;
+    // Changing one's mind goes back to the choice.
+    if (control != BrainControl.signIn) _way = null;
     _chat.takeBrain(reply.brain);
     _tellConnected();
     // Only the answer to a press opens anything, and only the maker's own page.

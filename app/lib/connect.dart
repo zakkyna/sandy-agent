@@ -30,10 +30,16 @@ class ConnectCard extends StatelessWidget {
     super.key,
     required this.brain,
     required this.onControl,
+    required this.onWay,
+    this.way,
     this.onPage,
     this.onDismiss,
   });
   final Brain brain;
+
+  /// The way whose facts are being read. Null while the two are offered.
+  final BrainMaker? way;
+  final ValueChanged<BrainMaker?> onWay;
   final void Function(BrainControl control, [BrainMaker maker]) onControl;
 
   /// Opens a page of rules or of keys, where the computer can.
@@ -41,6 +47,47 @@ class ConnectCard extends StatelessWidget {
 
   /// Only for the word that it is now connected.
   final VoidCallback? onDismiss;
+
+  /// Who reads it, whether it stays with them, what it costs, what happens to
+  /// the person's files and what they need.
+  List<(IconData, String)> _facts(AppLocalizations t, BrainMaker way) {
+    final free = way == BrainMaker.openrouter;
+    final facts = brain.ways[way] ?? const WayFacts();
+    final names = facts.readers;
+    final sent = names.isEmpty
+        ? (free ? t.factFreeSentUnnamed : t.factSent('OpenAI'))
+        : t.factSent(
+            names.length == 1
+                ? names.single
+                : t.listLast(
+                    names.sublist(0, names.length - 1).join(', '),
+                    names.last,
+                  ),
+          );
+    return [
+      (Icons.send_outlined, sent),
+      (
+        Icons.history,
+        switch ((facts.notKept, facts.notLearned)) {
+          (true, true) => t.factNotKeptNorLearned,
+          (false, true) => t.factNotLearned,
+          (true, false) => t.factNotKept,
+          (false, false) => t.factKeptUnknown,
+        },
+      ),
+      (Icons.payments_outlined, free ? t.factFreeCost : t.factPlanCost),
+      (Icons.lock_outline, t.factOriginals),
+      (
+        Icons.badge_outlined,
+        !free
+            ? t.factPlan
+            : switch (facts.jobsADay) {
+                null => t.factFreeAccount,
+                final jobs => '${t.factFreeAccount}. ${t.factJobsADay(jobs)}',
+              },
+      ),
+    ];
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -55,6 +102,8 @@ class ConnectCard extends StatelessWidget {
         ? BrainMaker.openrouter
         : BrainMaker.chatgpt;
     final title = switch (brain.status) {
+      BrainStatus.missing || BrainStatus.signedOut when way != null =>
+        way == BrainMaker.openrouter ? t.connectFree : t.planButton,
       BrainStatus.ready when brain.free => t.connectedFreeTitle,
       BrainStatus.ready => t.connectedTitle,
       BrainStatus.signingIn => t.waitingBrowser,
@@ -176,41 +225,99 @@ class ConnectCard extends StatelessWidget {
                   ),
                 ],
               ),
-            ] else ...[
-              fact(Icons.lock_outline, t.factOriginals),
-              const Divider(height: 25),
-              Text(t.freeHeading, style: text.titleMedium),
-              fact(Icons.badge_outlined, t.factFreeCost),
-              fact(Icons.send_outlined, t.factFreeSent),
-              fact(Icons.history, t.factFreeKept),
-              page(t.readOpenRouter, _openRouterRules),
-              FilledButton(
-                key: const Key('start-free'),
-                onPressed: () =>
-                    onControl(BrainControl.signIn, BrainMaker.openrouter),
-                child: Text(t.connectFree),
+            ] else if (way case final way?) ...[
+              for (final (icon, words) in _facts(t, way)) fact(icon, words),
+              const SizedBox(height: 4),
+              page(
+                way == BrainMaker.openrouter ? t.readOpenRouter : t.readOpenAi,
+                way == BrainMaker.openrouter ? _openRouterRules : _openAiRules,
+                key: const Key('rules'),
               ),
-              const Divider(height: 33),
-              Text(t.planHeading, style: text.titleMedium),
-              fact(Icons.badge_outlined, t.factPlan),
-              fact(Icons.send_outlined, t.factSent),
-              fact(Icons.history, t.factKept),
-              page(t.readOpenAi, _openAiRules),
-              OutlinedButton(
-                key: const Key('sign-in'),
-                style: OutlinedButton.styleFrom(
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(10),
+              const SizedBox(height: 4),
+              Wrap(
+                spacing: 8,
+                runSpacing: 4,
+                children: [
+                  FilledButton(
+                    key: const Key('open-browser'),
+                    onPressed: () => onControl(BrainControl.signIn, way),
+                    child: Text(
+                      way == BrainMaker.openrouter
+                          ? t.openOpenRouter
+                          : t.openChatGpt,
+                    ),
                   ),
-                ),
-                onPressed: () =>
-                    onControl(BrainControl.signIn, BrainMaker.chatgpt),
-                child: Text(t.connectButton),
+                  TextButton(
+                    key: const Key('back'),
+                    onPressed: () => onWay(null),
+                    child: Text(t.back),
+                  ),
+                ],
               ),
+            ] else ...[
+              const SizedBox(height: 12),
+              _Ways(onWay: onWay),
             ],
           ],
         ],
       ),
+    );
+  }
+}
+
+/// The two ways, each a short button with one line under it.
+class _Ways extends StatelessWidget {
+  const _Ways({required this.onWay});
+  final ValueChanged<BrainMaker?> onWay;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = AppLocalizations.of(context);
+    final c = SandyColors.of(context);
+    final text = Theme.of(context).textTheme;
+    Widget line(String words) => Padding(
+      padding: const EdgeInsets.only(top: 4),
+      child: Text(words, style: text.bodySmall!.copyWith(color: c.ink2)),
+    );
+    final free = [
+      FilledButton(
+        key: const Key('start-free'),
+        onPressed: () => onWay(BrainMaker.openrouter),
+        child: Text(t.connectFree),
+      ),
+      line(t.freeLine),
+    ];
+    final plan = [
+      OutlinedButton(
+        key: const Key('sign-in'),
+        style: OutlinedButton.styleFrom(
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(10),
+          ),
+          // The theme's hairline would make it read as a field to write in.
+          side: BorderSide(color: c.accent),
+        ),
+        onPressed: () => onWay(BrainMaker.chatgpt),
+        child: Text(t.planButton),
+      ),
+      line(t.planLine),
+    ];
+    Widget column(List<Widget> children) => Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: children,
+    );
+    return LayoutBuilder(
+      builder: (context, constraints) =>
+          constraints.maxWidth < MediaQuery.textScalerOf(context).scale(440)
+          ? column([...free, const SizedBox(height: 12), ...plan])
+          : Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Expanded(child: column(free)),
+                const SizedBox(width: 16),
+                Expanded(child: column(plan)),
+              ],
+            ),
     );
   }
 }

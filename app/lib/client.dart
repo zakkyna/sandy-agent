@@ -157,6 +157,24 @@ enum SignInProblem {
 /// Whose brain it is. `test` is a program on this computer that stands in.
 enum BrainMaker { chatgpt, openrouter, test }
 
+/// What the program says of one way to connect, before anything is sent. What
+/// it does not say is not promised.
+class WayFacts {
+  const WayFacts({
+    this.readers = const [],
+    this.notKept = false,
+    this.notLearned = false,
+    this.jobsADay,
+  });
+
+  /// The companies that read what is sent.
+  final List<String> readers;
+  final bool notKept, notLearned;
+
+  /// About how many requests fit in a day.
+  final int? jobsADay;
+}
+
 class Brain {
   const Brain(
     this.status, {
@@ -164,7 +182,9 @@ class Brain {
     this.maker = BrainMaker.chatgpt,
     this.freeLeft,
     this.problem,
+    this.ways = const {},
   });
+  final Map<BrainMaker, WayFacts> ways;
   final BrainStatus status;
 
   /// Where the person signs in, while they do.
@@ -455,8 +475,26 @@ Brain _brain(Object? json) {
     problem: brain['problem'] == null
         ? null
         : _problems[brain['problem']] ?? SignInProblem.failed,
+    ways: {
+      for (final MapEntry(:key, :value)
+          in (_as<Map<Object?, Object?>?>(brain['ways']) ?? const {}).entries)
+        ?BrainMaker.values.asNameMap()[key]: _way(
+          _as<Map<Object?, Object?>>(value),
+        ),
+    },
   );
 }
+
+WayFacts _way(Map<Object?, Object?> way) => WayFacts(
+  readers: [
+    for (final name in _as<List<Object?>?>(way['readers']) ?? const [])
+      _as<String>(name),
+  ],
+  // Only a plain no is a promise.
+  notKept: way['kept'] == 'no',
+  notLearned: way['learned'] == 'no',
+  jobsADay: _as<int?>(way['jobsADay']),
+);
 
 ToolKind _kind(Object? name) =>
     _as<ToolKind>(ToolKind.values.asNameMap()[name]);
