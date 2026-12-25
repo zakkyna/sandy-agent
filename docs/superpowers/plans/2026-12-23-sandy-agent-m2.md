@@ -71,7 +71,7 @@ Stays.
 
 - **Goal.** A person moves to a new computer or puts a backup back and loses nothing.
 - **Adds.** Backup and restore of chat, journal and files.
-- **Rules.** A restored copy starts held. Removed phones stay removed, forgotten text stays forgotten, old requests are refused and an old yes does not count. A send without an outcome stays "not certain".
+- **Rules.** A restored copy starts held. Removed phones stay removed, forgotten text stays forgotten, old requests are refused and an old yes does not count. A backup never holds `brain/` or any credential, and a test shows it. A send without an outcome stays "not certain".
 - **Shown in the app.** Back up, forget something and remove a phone, restore, and check both.
 - **Not proven** without a second computer: a real move.
 
@@ -81,10 +81,14 @@ Stays.
 
 Screened, not proven. The open items need a physical phone, an operator, a spending cap and an independent reviewer.
 
+- [ ] U25. A person installs once on the computer and pairs their phone. They enter no server address and change no router. Record the computer, one Android phone, OS and network types.
+- [ ] U25, U17. On the phone, lock and unlock, open a file, share one and use a screen reader and the keyboard. Use a synthetic host. Keep unproven features off on that platform.
+- [ ] U11. A stranger holds the lost phone. Check on the phone where the pairing key is kept, that it sits in the protected storage of the phone system and in no backup, log or plain file, and that saved chats and files can be deleted from the phone.
+- [ ] U25, U11. Record who runs the relay, what it can see, retention, removal of a phone, traffic, payer, spending cap and shutdown. It must not read content or issue commands. No deployment, paid relay or production endpoint under this plan.
 - [x] Evaluate one existing, reviewed device transport first. A candidate is [WebRTC data channels](https://developer.mozilla.org/en-US/docs/Web/API/WebRTC_API/Using_data_channels) with authenticated device binding. Screen [webrtc-rs](https://github.com/webrtc-rs/webrtc) with [Flutter WebRTC](https://pub.dev/packages/flutter_webrtc) on the same control and transfer fixtures. Confirm interoperability, platform permissions and upgrade support before selection. Identify how [signaling](https://webrtc.org/getting-started/peer-connections) and [TURN relay traffic](https://webrtc.org/getting-started/turn-server) are handled. Encryption alone cannot decide which device the owner trusted. Use established implementations and an independently reviewed pairing mechanism.
 - [x] Test a large transfer alongside a Stop request. Keep control traffic on a separate bounded channel, limit in-flight chunks and handle backpressure. Force loss during a chunk, after upload acceptance and after command commit. Recheck grants, resume by verified offset and return the same receipt without duplicate work. Confirm Stop is processed before the transfer finishes. Repeat with real `StageAttachment` and `ControlWork` at T10b.
 - [x] In `reports/m2-phone.md`, name the proposed client, transport, trust boundary and operating cap. Record the reviewer verdict and any missing prerequisites. If no acceptable route exists, continue isolated local checks only. Record the specific blocker and keep remote use unavailable. Local network success alone cannot support the T11 off-site claim.
-**Evidence, 24 December 2026.** Decision: revise. [`reports/m2-phone.md`](../../../reports/m2-phone.md) proposes iroh 1.7.0 with a thin bridge of our own, because the Flutter WebRTC plugin cannot set the certificate that pins a phone. A loopback spike in `spikes/t10a` passed the transfer, Stop, resume, lost receipt, torn receipt and wrong device checks. The library compiles for Android and iOS and has run on neither. The two open items need a physical phone, an operator, an approved spending cap and an independent reviewer. Remote use stays unavailable. T10b may start against loopback.
+**Evidence, 24 December 2026.** Decision: revise. [`reports/m2-phone.md`](../../../reports/m2-phone.md) proposes iroh 1.7.0 with a thin bridge of our own, because the Flutter WebRTC plugin cannot set the certificate that pins a phone. A loopback spike in `spikes/t10a` passed the transfer, Stop, resume, lost receipt, torn receipt and wrong device checks. The library compiles for Android and iOS and has run on neither. The open items need a physical phone, an operator, an approved spending cap and an independent reviewer. Remote use stays unavailable. T10b may start against loopback.
 
 ### T10b Pair, revise and stop
 
@@ -92,13 +96,16 @@ Stays.
 
 - **Goal.** A person uses the same chat and answers the same questions from their phone.
 - **Adds.** One more way in: pairing and a protected channel carrying the same messages. No second work database on the phone.
-- **Rules.** A single-use code confirmed on the computer. A lost reply is looked up, not repeated. A yes is never queued offline. A removed phone gets nothing and deletes its saved copies at next contact.
+- **Rules.** A single-use code confirmed on the computer. A lost reply is looked up, not repeated. A yes is never queued offline. A removed phone gets nothing and deletes its saved copies at next contact. While it stays offline, the computer says that this phone may still hold older copies. The pairing key is kept in the protected storage of the phone system and of the computer. No file content or credential is in the code. Before confirming, the person is told that this phone sees everything until it is removed.
 - **Shown in the app.** Over mobile data, ask for a file, change it, open it and press Stop while the network drops.
 - **Not proven** without a physical phone, a relay and an operator. Remote use stays off until then.
 
 ### T10c Pair with a fresh server
 
-Stays, late. Needs T08d and T10b. The same pairing against a new server that starts empty. Not proven without a server and a phone.
+Stays, late. Needs T08d and T10b. The same pairing against a new server that starts empty.
+
+- **Shown.** Pair a phone with a fresh server, let a code expire, reuse one, then remove the phone.
+- **Not proven** without a server and a phone.
 
 ## T11 Observe first use and an unaided return
 

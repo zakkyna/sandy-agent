@@ -22,13 +22,13 @@ There is no list of supported tasks. These are examples of what the same few too
 
 ## Start free or use your own AI
 
-Free AI models come first. Signing in with ChatGPT is a second way. Which free model becomes the default is still being measured. In our trials the small free models that run on a computer did 0 or 1 of 14 requests and sometimes claimed things that had not happened, so without an account they can only help with words. A stronger model did 12 to 14 of the same requests. Sandy tells you who will read your files before the first one leaves your computer. Extra charges are off by default.
+Free AI models come first. Signing in with ChatGPT is a second way. Which free model becomes the default is still being measured. In a [throwaway trial](reports/general-loop-trial.md), not Sandy itself, the small free models that run on a computer passed 0 or 1 of 14 requests and sometimes claimed things that had not happened, so without an account they can only help with words. A paid Claude model inside Claude Code passed 12 to 14 of the same requests, one run each on clean made-up files; neither way Sandy will connect to AI has been measured. Before your first words or files go to an online AI, Sandy tells you who will read them. Extra charges are off by default.
 
 ## Write, speak or show Sandy what you mean
 
 Drop in a spreadsheet, paste a screenshot or take a photo on your phone. Dictate a correction and edit it before sending. You can attach any file type within the stated limits. Sandy shows what it can read and which files need a different tool.
 
-Use **+** to explore, type **/** to find an action or **@** to mention a skill, file or earlier result. You can keep writing while Sandy works, queue a follow-up or change course right away. The [chat design](docs/chat-composer.md) sets out how we’ll compare the experience with ChatGPT and Claude.
+Use **+** to explore, type **/** to find an action or **@** to mention a skill, file or earlier result. You can keep writing while Sandy works, send the next message, which waits its turn, or press Stop. The [chat design](docs/chat-composer.md) sets out how we’ll compare the experience with ChatGPT and Claude.
 
 ## Take Sandy with you
 

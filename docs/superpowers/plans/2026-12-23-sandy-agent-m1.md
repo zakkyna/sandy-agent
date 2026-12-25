@@ -95,7 +95,7 @@ Keep one editor in the app. Save a versioned `ComposerDraft` independent of the 
 
 ## T03 Persist requests and results once
 
-**Status.** Merged (PR 8). Stays: receipts, uploads, stored files and the lock are general. Piece 1 adds the journal beside them.
+**Status.** Merged (PR 8). Stays: receipts, uploads, stored files and the lock are general. Piece 1 adds the journal beside them and removes the queue of follow-ups merged here (delivery timing and queued edits): the next message waits its turn.
 
 **Owner** Storage and Core maintainers. **Requires** T01. Coordinate the draft references with T02 without importing client code.
 
@@ -167,7 +167,7 @@ Retired: it checks one kind of file. "Sandy looks at its own work" and the other
 
 ### T05b Handle stale work and controls
 
-Changes: the attempt lease, stop, pause and late worker stay under the loop. The price replay, dependencies between jobs and the list part of `host/tests/revision.rs` are deleted. The open checks are now shown with any request in piece 1: a correction, an edited input file, a restart and Stop.
+Changes: stop, pause and the late worker stay under the loop. A guard on the job's state and revision replaces attempt leases and generations: a write applies only while the job runs at the revision it was taken at, and pause, resume and stop raise the revision. The price replay, dependencies between jobs and the list part of `host/tests/revision.rs` are deleted. The open checks are now shown with any request in piece 1: a correction, an edited input file, a restart and Stop.
 
 - [x] Write `keeps the cover and rejects the old schedule`. Remove provider sessions, advance the clock three months, change a source, hide two dependencies and return a delayed result. Use [B13, B14 and B15](../../../research_notes/m0/materials.md#file-set). Count false holds and duplicate work.
   Evidence 2026-12-24: `keeps_the_cover_and_rejects_the_old_schedule` first failed because the chapter stayed finished after the split. Menu jobs stand in for the cover, the schedule and the chapter, because the menu is the only kind of job so far. The workspace is closed and reopened, the clock moves 90 days, one price file changes, one file and the launch decision become hidden, and the old schedule comes back late. The cover keeps its version and bytes. The schedule is made once for April. False holds 0, duplicate results 0, worker runs 7.
@@ -197,4 +197,4 @@ Retired: the brain notices what is missing, so a matching rehearsal proves nothi
 
 ## M1 exit and recovery
 
-M1 is done when pieces 1 and 2 are in the running app and the [exam](../../../SANDY-AGENT.md#9-the-exam) has passed on an unseen set with the brain that is offered. Record the runs in `reports/m1-local-draft.md`, beside the earlier evidence. A changed original, a claim of something that did not happen or a lost draft blocks the build. Reopen existing stores without destructive resets.
+M1 is done when pieces 1 and 2 are in the running app and the [exam](../../../SANDY-AGENT.md#9-the-exam) has passed on an unseen set with the brain that is offered. Record the runs in `reports/m1-local-draft.md`, beside the earlier evidence. A changed original, a claim of something that did not happen or a lost draft blocks the build. Reopen workspaces made by the new core without destructive resets. A workspace from an older pre-release build is left untouched and is not opened.

@@ -38,10 +38,11 @@ These three pieces take the place of T06, T08a, T08b and T12c as the next work. 
 ### Piece 1: ask anything
 
 - **Adds.** Connect a brain, the loop, the journal, the gate by kind, `list_files`, `read_file`, `write_file`, `run_program`, answer and files in the chat, and Stop.
-- **Brain.** One interface, the OpenAI "Responses" format first. Free models come first; which free brain is the default is open and being measured. The ChatGPT sign-in is the second way and has not been tried with a real account. One known trap: the sign-in wants tools grouped in a namespace, and the local model server silently drops such a group, so test that the brain can see its tools. A stand-in using the owner's own Claude Code may serve on the owner's Mac while the real route is not working; it is never shipped.
+- **Brain.** One interface, the OpenAI "Responses" format first. Free models come first; which free brain is the default is open and being measured. The ChatGPT sign-in is the second way and has not been tried with a real account. One known trap: the sign-in wants tools grouped in a namespace, and the local model server silently drops such a group, so test that the brain can see its tools. A stand-in using the owner's own Claude Code may serve on the owner's Mac while the real route is not working; it is never shipped, because its terms are unclear and it adds the account's email address to each request, and it is deleted when the real sign-in works. OpenAI's sign-in documents cover open-source and locally hosted apps: paid or remotely hosted use, which includes the server mode, needs OpenAI's agreement first.
+- **Old workspaces.** The new core has one clean schema. A workspace made by an older pre-release build is left untouched and is not opened: its chats and files do not appear.
 - **Deletes**, in the same piece: the price list path and shared decisions. See [code the new core deletes](#code-the-new-core-deletes).
 - **Shown in the app.** Write any request, with or without files. Quit the app or kill the program in the middle. Open it again: the answer and files are there. Then write a correction.
-- **Proof.** The 14 known requests once each through the real app, results recorded. Kill tests in `host/tests/restart.rs`. No original changed.
+- **Proof.** The 14 known requests once each through the real app, results recorded. The set is [not in the repository](../../../SANDY-AGENT.md#9-the-exam); only its holder can run this. Kill tests in `host/tests/restart.rs`. No original changed.
 
 ### Piece 2: files you would hand on
 
@@ -64,7 +65,7 @@ These three pieces take the place of T06, T08a, T08b and T12c as the next work. 
 | `host/src/files/{price_list,menu_pdf}.rs`, packages `krilla` and `rustybuzz` | `core/src/use_cases/choose_target.rs`, `core/src/work/card.rs` |
 | `core/src/protocol_decisions.rs`, `core/src/work/{decisions,impact}.rs`, `host/src/store/decisions.rs` | Total rules for price lists |
 | `host/tests/{menu,shared_decision}.rs` and the list part of `revision.rs` | Tests `total.rs`, `card.rs`, `question.rs` |
-| The app's list sentences in both languages | The marked-price result screen |
+| | The app's list sentences in both languages and the marked-price result screen |
 
 One honest loss: the old path could prove each row of a price list. The new one cannot.
 
@@ -80,7 +81,7 @@ Unit numbers are fixed because the owner's goal counts them. A retired or merged
 | [T03](2026-12-23-sandy-agent-m1.md#t03-persist-requests-and-results-once) | merged | Stays |
 | [T04](2026-12-23-sandy-agent-m1.md#t04-apply-a-decision-and-its-exception-together) | merged | One yes or no at the gate; shared decisions deleted |
 | [T05a](2026-12-23-sandy-agent-m1.md#t05a-check-a-real-document-with-scripted-interpretation) | merged | Retired; code deleted |
-| [T05b](2026-12-23-sandy-agent-m1.md#t05b-handle-stale-work-and-controls) | merged | Lease and stop stay; price replay deleted |
+| [T05b](2026-12-23-sandy-agent-m1.md#t05b-handle-stale-work-and-controls) | merged | Stop stays; a state and revision guard replaces leases; price replay deleted |
 | [T06](2026-12-23-sandy-agent-m1.md#t06-present-the-result-and-the-next-decision) | open | Pieces 1 and 2, then my files |
 | [T06a](2026-12-23-sandy-agent-m1.md#t06a-rehearse-auto-find-the-right-tools) | retired | Covered by piece 3 and T15a |
 | [T07](2026-12-23-sandy-agent-m2.md#t07-enforce-permissions-through-memory-and-search) | open | `find` and `remember` tools |
@@ -123,7 +124,7 @@ Every test names its origin ([real cases](../../real-cases.md)). No code recogni
 - Never log in, install, send, pay or publish without the gate's rule for it.
 - Sandy stays MIT. Check the license and notices of every package before adding it.
 - No direct push to the default branch, unreviewed merge, release, deployment, live delivery or new spending.
-- A changed original, a claim of something that did not happen, data sent without a yes or a duplicate send blocks the affected ability, whatever the scores.
+- A changed original, a claim of something that did not happen, data sent without a yes, an unapproved charge or a duplicate send blocks the affected ability, whatever the scores.
 
 ## T00 · Compare the simplest credible alternatives
 

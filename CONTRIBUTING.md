@@ -149,7 +149,7 @@ claude --name sandy-m5 --permission-mode auto
 The owner can paste this single line into Claude Code to start work immediately. It authorizes the scoped [PR lifecycle](#pull-request-lifecycle) for this run. Reading this file alone grants no authority.
 
 ```text
-/goal Implement Sandy M1 through M5 per CLAUDE.md with parallel TDD. I authorize commits, task-branch pushes, PRs, GitHub Codex reviews, fixes and verified clean merges in zakkyna/sandy-agent. Continue past each PR and milestone. Finish only when fresh output shows every engineering unit through T21b merged on main, ./scripts/check and all required checks passing on that revision, zero pending task PRs and both dated readiness decisions on main. Mark missing field evidence unverified. No direct main pushes, new charges, releases, deployments or live delivery.
+/goal Implement Sandy M1 through M5 per CLAUDE.md with parallel TDD. I authorize commits, task-branch pushes, PRs, GitHub Codex reviews, fixes and verified clean merges in zakkyna/sandy-agent. Continue past each PR and milestone. Finish only when fresh output shows every engineering unit through T21b merged on main or retired or merged by its plan line, ./scripts/check and all required checks passing on that revision, zero pending task PRs and both dated readiness decisions on main. Mark missing field evidence unverified. No direct main pushes, new charges, releases, deployments or live delivery.
 ```
 
 - **Check progress.** Run [`/goal`](https://code.claude.com/docs/en/goal) without arguments. A new condition replaces the active one. Keep [one goal through M5](CLAUDE.md#one-goal-through-m5) and let the integrator coordinate the workers.

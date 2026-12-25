@@ -20,6 +20,7 @@ Changes.
 
 - **Goal.** A person never gets a surprise bill.
 - **Adds.** A rule: count what each step used and stop before the next one when a limit would be crossed. No paid route by itself.
+- **Rules.** A route whose extra cost cannot be ruled out or capped is not called: check for purchased credits, automatic reloads, paid fallback models and inherited API billing. A local-only choice never leaves the computer. Before the first text or file goes to any online brain, Sandy says who reads it and whether they may log or train on it. A free service with unsuitable terms is not offered.
 - **Falls away.** Reservation ledgers across parallel branches and routing by task type.
 - **Shown in the app.** With a prepared brain at its limit, the job stops, keeps its work, says when it can go on and charges nothing.
 - **Not proven** without a real account: real quota and billing.
@@ -61,9 +62,9 @@ Changes, and takes in T08e.
 - **Goal.** A person asks for something the computer cannot do yet, such as a video, says yes once and gets the file.
 - **Adds.** The kind **install** at the gate, private storage for a reviewed package, and `run_program` using it.
 - **Falls away.** The matcher, the scripted catalog and catalog shuffling.
-- **Rules.** One question with computer, purpose, size, cost, access, publisher and version. Changed content voids the yes. No means zero downloads. All or nothing. Removing the tool keeps made files.
+- **Rules.** One question with computer, purpose, size, cost, access, publisher and version. Changed content voids the yes. No means zero downloads. All or nothing. Removing the tool keeps made files. The package's digest must match the reviewed one. A second maintainer checks publisher, source, license, pinned versions and isolation before a tool is offered; unknown or withdrawn trust is refused. Before the first run, show that the tool can read only the chosen files and reach nothing else. If that cannot be shown, the tool stays off.
 - **Shown in the app.** Ask for a video, say yes, play it, change it and make another with no new install. Refuse once and get an honest answer.
-- **Not proven** without an approved real package and a network download. Trust in a package needs a second maintainer.
+- **Not proven** without an approved real package and a network download. No package is offered before that second review.
 
 ### T15b Schedule a draft
 

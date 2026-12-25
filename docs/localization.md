@@ -70,6 +70,6 @@ Use [Flutter localization generation](https://docs.flutter.dev/ui/internationali
 
 **Tool setup.** For U37, U38 and U40, verify the same installation decision, exact host, download size, price, access, decline path and sign-in return in English and Indonesian. Keep an approved installation distinct from a finished job. Check an unavailable tool and a partial result. Preserve package identities when changing the interface language.
 
-Distinguish **Not sent yet**, **Received by server**, **Server unreachable**, **Queue next**, **Steer now** and **Stop pending** in both primary languages. A lost connection must never sound like confirmation. Test a removed phone (U11) and a server restart (U29).
+Distinguish **Not sent yet**, **Received by server**, **Server unreachable**, **Waiting its turn** and **Stop pending** in both primary languages. A lost connection must never sound like confirmation. Test a removed phone (U11) and a server restart (U29).
 
 The [implementation plan](superpowers/plans/2026-12-23-sandy-agent.md) starts with [language selection and draft continuity](superpowers/plans/2026-12-23-sandy-agent-m1.md#t02-start-in-general-in-either-language). Grade [exam requests](../SANDY-AGENT.md#9-the-exam) by language. Record [L1–L7 at T18](superpowers/plans/2026-12-23-sandy-agent-m5.md#t18-verify-both-languages-and-accessibility) for each claimed pack. The cases are defined in [real cases](real-cases.md).

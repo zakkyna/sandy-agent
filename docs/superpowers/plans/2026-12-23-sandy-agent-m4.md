@@ -26,6 +26,7 @@ Stays: "begun without an outcome", with a request counter outside the program th
 - **Goal.** A lost answer shows "not certain".
 - **Adds.** The send tool writes "begun" before handing over. After a restart it is never repeated by itself.
 - **Shown.** Kill the program before the yes, after the yes, after "begun", after the service accepted and before the outcome was written. The counter never exceeds one, and a separate approved message still goes through.
+- **Not proven:** how a real service reports or repeats a send.
 
 ### T17b Resolve overlapping recipients without guessing
 
@@ -33,11 +34,17 @@ Revised 25 December 2026: overlapping recipient versions are gone, see [real cas
 
 ### T17c Reconcile restored history
 
-After an older backup returns, sends that may have happened show "not certain", removed phones stay removed and nothing is sent or installed until checked. Shown with the fake service and counter.
+After an older backup returns, sends that may have happened show "not certain", removed phones stay removed and nothing is sent or installed until checked.
+
+- **Shown** with the fake service and counter.
+- **Not proven:** a restore on a second computer, and any real service.
 
 ### T17d Restart or restore a home server safely
 
 Stays, late. Needs T10c. A reboot or an old backup on the server resumes no held send, upload or queued item.
+
+- **Shown.** Reboot a server, then restore an old backup, with a held send at the fake service: the counter does not move.
+- **Not proven** without a test server and a phone.
 
 ## M4 exit and recovery
 
