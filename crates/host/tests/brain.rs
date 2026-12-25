@@ -441,3 +441,60 @@ fn another_spelling_of_a_tool_is_that_tool() {
         assert_eq!(step.calls[0].tool, name);
     }
 }
+
+/// The replies of a recorded exchange with OpenRouter, as they arrived.
+fn recorded(exchange: &str) -> Vec<String> {
+    let exchange: Value = serde_json::from_str(exchange).unwrap();
+    exchange["interactions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|one| {
+            let body = one["response"]["body"].as_str().unwrap();
+            format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\n\r\n{body}",
+                body.len()
+            )
+        })
+        .collect()
+}
+
+// Use: what OpenRouter really sends on the route the free models are asked on:
+// a call that arrives in pieces, then words after its outcome.
+#[test]
+fn recorded_replies_of_openrouter_are_read() {
+    let mut replies = recorded(include_str!(
+        "fixtures/openrouter-responses/continues-a-tool-call.json"
+    ));
+    replies.extend(recorded(include_str!(
+        "fixtures/openrouter-responses/streams-text.json"
+    )));
+    let turn = std::sync::atomic::AtomicUsize::new(0);
+    let maker =
+        Maker::serve(move |_| Reply::Raw(replies[turn.fetch_add(1, Ordering::SeqCst)].clone()));
+    let (_folder, brain) = open(&maker.url);
+    let first = ask(&brain, &[person("What is the weather in Paris?")]).unwrap();
+    assert_eq!(first.calls[0].tool, "get_weather");
+    assert_eq!(first.calls[0].arguments, json!({"city":"Paris"}));
+    assert!(!first.cut && first.used.input > 0);
+    let talk = [
+        person("What is the weather in Paris?"),
+        Entry::Said {
+            text: first.say,
+            files: vec![],
+            keep: first.keep,
+        },
+        Entry::Call(first.calls[0].clone()),
+        Entry::Outcome {
+            call: first.calls[0].id.clone(),
+            outcome: Outcome::Refused("Sunny.".into()),
+        },
+    ];
+    let second = ask(&brain, &talk).unwrap();
+    assert!(
+        second.say.starts_with("Paris is currently sunny"),
+        "{}",
+        second.say
+    );
+    assert_eq!(ask(&brain, &talk).unwrap().say, "OK");
+}
