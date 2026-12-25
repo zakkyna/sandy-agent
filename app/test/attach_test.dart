@@ -95,7 +95,7 @@ void main() {
       ),
       onSend: (frozen) async {
         sent.add(frozen);
-        return const OverviewReply('view', '1');
+        return const ChatReply('1');
       },
     );
   }

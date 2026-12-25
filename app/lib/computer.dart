@@ -141,20 +141,18 @@ Future<HostReply> submit(HostClient host, Map<String, Object?> frozen) async {
   }
 }
 
-/// The whole of a finished file, or with [page] the picture of that page. Null
-/// when the program does not serve it.
+/// The whole of a file Sandy made, or with [page] the picture of that page.
+/// Null when the program does not serve it.
 Future<Uint8List?> readWhole(
   HostClient host,
-  String resultId,
-  String version, {
+  String fileId, {
   int? page,
 }) async {
   final bytes = BytesBuilder();
   while (true) {
     final reply = await host.exchange(
-      readArtifact(
-        resultId: resultId,
-        version: version,
+      readFile(
+        fileId: fileId,
         offset: bytes.length,
         length: _pieceBytes,
         page: page,
@@ -166,23 +164,61 @@ Future<Uint8List?> readWhole(
   }
 }
 
-/// Writes a finished file into [folder], which only this user may enter, and
-/// shows it with the Mac's own viewer. It never writes over another file.
-Opener opensIn(Directory folder, {Future<void> Function(String path)? show}) =>
-    (title, version, bytes) async {
-      folder.createSync(recursive: true);
-      Process.runSync('/bin/chmod', ['700', folder.path]);
-      var name = title.replaceAll(RegExp(r'[/:\\]'), ' ').trim();
-      if (name.isEmpty || name.startsWith('.')) name = 'Sandy';
-      var file = File('${folder.path}/$name.pdf');
-      for (
-        var n = 1;
-        file.existsSync() && !listEquals(file.readAsBytesSync(), bytes);
-        n++
-      ) {
-        final again = n > 1 ? ' ($n)' : '';
-        file = File('${folder.path}/$name $version$again.pdf');
-      }
-      file.writeAsBytesSync(bytes, flush: true);
-      await (show ?? (path) => Process.run('/usr/bin/open', [path]))(file.path);
-    };
+/// The types of file that opening cannot run, with the endings macOS may open
+/// for them. Any other file is only shown in its folder.
+const _openable = {
+  'application/pdf': ['pdf'],
+  'text/plain': ['txt', 'text', 'log'],
+  'text/csv': ['csv'],
+  'text/markdown': ['md', 'markdown'],
+  'image/png': ['png'],
+  'image/jpeg': ['jpg', 'jpeg'],
+  'image/gif': ['gif'],
+  'image/heic': ['heic'],
+  'image/tiff': ['tif', 'tiff'],
+  'image/webp': ['webp'],
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document': [
+    'docx',
+  ],
+  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': ['xlsx'],
+  'application/vnd.openxmlformats-officedocument.presentationml.presentation': [
+    'pptx',
+  ],
+  'application/rtf': ['rtf'],
+};
+
+/// Both must agree: macOS picks what opens a file by the ending of its name.
+bool mayOpen(MadeFile file) =>
+    _openable[file.mediaType]?.contains(
+      file.name.split('.').last.toLowerCase(),
+    ) ??
+    false;
+
+/// Writes a copy of a made file into [folder], which only this user may enter,
+/// and opens it, or with [reveal] shows it in the Finder. It never writes over
+/// another file.
+Opener opensIn(
+  Directory folder, {
+  Future<void> Function(List<String> arguments)? run,
+}) => (name, bytes, {reveal = false}) async {
+  folder.createSync(recursive: true);
+  Process.runSync('/bin/chmod', ['700', folder.path]);
+  var safe = name.replaceAll(RegExp(r'[/:\\\x00-\x1f]'), ' ').trim();
+  if (safe.isEmpty || safe.startsWith('.')) safe = 'Sandy $safe';
+  final dot = safe.lastIndexOf('.');
+  final stem = dot > 0 ? safe.substring(0, dot) : safe;
+  final ending = dot > 0 ? safe.substring(dot) : '';
+  var file = File('${folder.path}/$safe');
+  for (
+    var n = 2;
+    file.existsSync() && !listEquals(file.readAsBytesSync(), bytes);
+    n++
+  ) {
+    file = File('${folder.path}/$stem ($n)$ending');
+  }
+  file.writeAsBytesSync(bytes, flush: true);
+  await (run ?? (args) => Process.run('/usr/bin/open', args))([
+    if (reveal) '-R',
+    file.path,
+  ]);
+};

@@ -1,0 +1,183 @@
+/// The brain's answer: paragraphs, lists, bold, code and small tables. Nothing
+/// is loaded from it and no address in it can be pressed: an address can carry
+/// a file's contents out.
+library;
+
+import 'package:material_ui/material_ui.dart';
+
+import 'theme.dart';
+
+final _item = RegExp(r'^(\s*)([-*+•]|\d{1,9}[.)])\s+(.*)$');
+final _heading = RegExp(r'^#{1,6}\s+(.*)$');
+final _rule = RegExp(r'^\s*\|?[\s:|-]*-[\s:|-]*$');
+final _inline = RegExp(
+  r'!?\[([^\]\n]*)\]\(([^)\s]*)[^)\n]*\)'
+  r'|\*\*(.+?)\*\*'
+  r'|`([^`\n]+)`'
+  r'|(?<![\w*])\*(?![\s*])([^*\n]+?)(?<![\s*])\*(?![\w*])',
+);
+
+class AnswerText extends StatelessWidget {
+  const AnswerText(this.source, {super.key});
+  final String source;
+
+  @override
+  Widget build(BuildContext context) => SelectionArea(
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        for (final (i, block) in _blocks(context).indexed)
+          Padding(
+            padding: EdgeInsets.only(top: i == 0 ? 0 : 8),
+            child: block,
+          ),
+      ],
+    ),
+  );
+
+  List<Widget> _blocks(BuildContext context) {
+    final c = SandyColors.of(context);
+    final style = Theme.of(context).textTheme.bodyLarge!;
+    final strong = style.copyWith(fontWeight: FontWeight.w600);
+    final mono = style.copyWith(fontFamily: monoFamily, fontSize: 13);
+    final blocks = <Widget>[];
+    final lines = source.replaceAll('\r\n', '\n').split('\n');
+    final paragraph = <String>[];
+
+    Widget rich(String words, TextStyle base) =>
+        Text.rich(TextSpan(children: _spans(words, mono)), style: base);
+    void flush() {
+      if (paragraph.isEmpty) return;
+      blocks.add(rich(paragraph.join('\n'), style));
+      paragraph.clear();
+    }
+
+    List<String> cells(String line) {
+      var row = line.trim();
+      if (row.startsWith('|')) row = row.substring(1);
+      if (row.endsWith('|')) row = row.substring(0, row.length - 1);
+      return [for (final cell in row.split('|')) cell.trim()];
+    }
+
+    for (var i = 0; i < lines.length; i++) {
+      final line = lines[i];
+      if (line.trimLeft().startsWith('```')) {
+        flush();
+        final code = <String>[];
+        for (i++; i < lines.length; i++) {
+          if (lines[i].trimLeft().startsWith('```')) break;
+          code.add(lines[i]);
+        }
+        blocks.add(
+          Container(
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: c.docket,
+              borderRadius: BorderRadius.circular(8),
+            ),
+            child: Text(code.join('\n'), style: mono),
+          ),
+        );
+      } else if (line.contains('|') &&
+          i + 1 < lines.length &&
+          lines[i + 1].contains('|') &&
+          _rule.hasMatch(lines[i + 1])) {
+        flush();
+        final head = cells(line);
+        final rows = <List<String>>[head];
+        for (i += 2; i < lines.length && lines[i].contains('|'); i++) {
+          rows.add(cells(lines[i]));
+        }
+        i--;
+        blocks.add(
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Table(
+              defaultColumnWidth: const IntrinsicColumnWidth(),
+              border: TableBorder(
+                horizontalInside: BorderSide(color: c.line),
+                bottom: BorderSide(color: c.line),
+              ),
+              children: [
+                for (final (r, row) in rows.indexed)
+                  TableRow(
+                    children: [
+                      for (var n = 0; n < head.length; n++)
+                        Padding(
+                          padding: const EdgeInsetsDirectional.fromSTEB(
+                            0,
+                            6,
+                            20,
+                            6,
+                          ),
+                          child: rich(
+                            n < row.length ? row[n] : '',
+                            r == 0 ? strong : style,
+                          ),
+                        ),
+                    ],
+                  ),
+              ],
+            ),
+          ),
+        );
+      } else if (_item.firstMatch(line) case final match?) {
+        flush();
+        final mark = match[2]!;
+        final number = RegExp(r'^\d').hasMatch(mark);
+        blocks.add(
+          Padding(
+            padding: EdgeInsetsDirectional.only(
+              start: match[1]!.length >= 2 ? 24 : 0,
+            ),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                SizedBox(
+                  width: 24,
+                  child: Text(number ? mark : '•', style: style),
+                ),
+                Expanded(child: rich(match[3]!, style)),
+              ],
+            ),
+          ),
+        );
+      } else if (_heading.firstMatch(line) case final match?) {
+        flush();
+        blocks.add(rich(match[1]!, strong));
+      } else if (line.trim().isEmpty) {
+        flush();
+      } else {
+        paragraph.add(line);
+      }
+    }
+    flush();
+    return blocks;
+  }
+
+  static List<InlineSpan> _spans(String words, TextStyle mono) {
+    final spans = <InlineSpan>[];
+    var at = 0;
+    for (final match in _inline.allMatches(words)) {
+      spans.add(TextSpan(text: words.substring(at, match.start)));
+      at = match.end;
+      spans.add(switch (match) {
+        // A link or a picture is its words and, in plain sight, its address.
+        _ when match[2] != null => TextSpan(
+          text: match[1]!.isEmpty ? match[2] : '${match[1]} (${match[2]})',
+        ),
+        _ when match[3] != null => TextSpan(
+          style: const TextStyle(fontWeight: FontWeight.w600),
+          children: _spans(match[3]!, mono),
+        ),
+        _ when match[4] != null => TextSpan(text: match[4], style: mono),
+        _ => TextSpan(
+          text: match[5],
+          style: const TextStyle(fontStyle: FontStyle.italic),
+        ),
+      });
+    }
+    spans.add(TextSpan(text: words.substring(at)));
+    return spans;
+  }
+}

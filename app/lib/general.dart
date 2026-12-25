@@ -15,6 +15,7 @@ import 'chat.dart';
 import 'client.dart';
 import 'composer.dart';
 import 'computer.dart';
+import 'connect.dart';
 import 'draft.dart';
 import 'files.dart';
 import 'l10n/app_localizations.dart';
@@ -22,7 +23,6 @@ import 'outbox.dart';
 import 'paste.dart';
 import 'picker.dart';
 import 'ports.dart';
-import 'result.dart';
 import 'saved.dart';
 import 'theme.dart';
 import 'welcome.dart';
@@ -450,23 +450,23 @@ class GeneralScreenState extends State<GeneralScreen>
 
   /// Takes a host update. It never touches what is being written.
   void receive(HostReply reply) {
-    if (reply is UnreachableReply || reply is OverviewReply) {
+    if (reply is UnreachableReply || reply is ChatReply) {
       final down = reply is UnreachableReply;
       if (down != _helperDown && mounted) setState(() => _helperDown = down);
     }
-    if (reply is OverviewReply && mounted) {
+    if (reply is ChatReply && mounted) {
       _chat.take(reply);
       outbox
-        ..shown(reply.messages.map((m) => m.messageId))
+        ..shown(reply.turns.map((turn) => turn.messageId))
         ..reached();
+      _tellConnected();
     }
     final notice = switch (reply) {
       UpdateNeededReply() ||
       RefusedReply(code: 'upgrade_required') => _Notice.updateNeeded,
       RefusedReply() => _Notice.refused,
-      OverviewReply() => null,
-      ControlReply() => null,
-      InputReply() || ResultReply() || ArtifactReply() || SentReply() => null,
+      ChatReply() || BrainReply() || ControlReply() => null,
+      InputReply() || ArtifactReply() || SentReply() => null,
       UnreachableReply() => null,
     };
     if (notice != null && mounted) setState(() => _notice = notice);
@@ -474,7 +474,7 @@ class GeneralScreenState extends State<GeneralScreen>
 
   Future<void> _tryHelperAgain() async {
     try {
-      receive(await widget.host!.exchange(getGeneral));
+      receive(await widget.host!.exchange(getChat));
     } catch (_) {
       // The sentence stays.
     }
@@ -487,16 +487,7 @@ class GeneralScreenState extends State<GeneralScreen>
       composer.files.isEmpty;
 
   bool get _canSend =>
-      !composer.content.isEmpty &&
-      // Which file is meant says nothing about what to change.
-      !(_about != null && composer.text.trim().isEmpty && _attached.isEmpty) &&
-      !_unavailable &&
-      _stale == null &&
-      _fits;
-
-  /// The finished file that the next message is about.
-  Ref? get _about =>
-      composer.files.where((f) => f.target == 'result').firstOrNull;
+      !composer.content.isEmpty && !_unavailable && _stale == null && _fits;
 
   /// The files listed beside the text.
   List<Ref> get _attached => [
@@ -1243,7 +1234,7 @@ class GeneralScreenState extends State<GeneralScreen>
             final main =
                 outbox.requests.isEmpty &&
                     outbox.removed == null &&
-                    (_chat.view?.messages.isEmpty ?? true) &&
+                    _chat.turns.isEmpty &&
                     !_expanded
                 ? LayoutBuilder(builder: _welcome)
                 : Padding(
@@ -1301,6 +1292,8 @@ class GeneralScreenState extends State<GeneralScreen>
                             ),
                           ),
                         ),
+                        if (_chat.brain?.status == BrainStatus.ready)
+                          _brainMenu(context),
                         _languageMenu(context),
                       ],
                     ),
@@ -1359,7 +1352,12 @@ class GeneralScreenState extends State<GeneralScreen>
         else
           _savedView(i),
     ];
-    final chat = [for (final turn in _chat.turns.reversed) _turnView(turn)];
+    final chat = [
+      // Nearest the box, where the person looks.
+      if (_connectCard() case final card?)
+        Padding(padding: const EdgeInsets.only(top: 16), child: card),
+      for (final turn in _chat.turns.reversed) _turnView(turn),
+    ];
     if (constraints.maxHeight < scale.scale(320)) {
       // Too short to dock: everything scrolls, starting at the editor.
       return CustomScrollView(
@@ -1755,6 +1753,16 @@ class GeneralScreenState extends State<GeneralScreen>
                   ],
                   ?notice,
                   if (!cramped) SizedBox(height: wide ? 28 : 20),
+                  if (_connectCard() case final card?) ...[
+                    card,
+                    Padding(
+                      padding: const EdgeInsets.only(top: 12, bottom: 8),
+                      child: Text(
+                        t.connectKept,
+                        style: text.bodySmall!.copyWith(color: c.ink2),
+                      ),
+                    ),
+                  ],
                   _composerBox(
                     context,
                     constraints,
@@ -1783,11 +1791,11 @@ class GeneralScreenState extends State<GeneralScreen>
             // The composer lies across the edge unless something follows it.
             overlap: beside.isEmpty ? 40 : -16,
             writing: !_blank,
-            onExample: (example) {
+            onExample: (example, files) {
               composer.insertText(example);
               _focus.requestFocus();
-              // It needs a file, so the file window opens right away.
-              browse();
+              // The file window opens right away when it needs a file.
+              if (files) browse();
             },
           ),
         ),
@@ -1811,6 +1819,9 @@ class GeneralScreenState extends State<GeneralScreen>
       mainAxisSize: _expanded ? MainAxisSize.max : MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        if (_chat.brain case final brain?
+            when brain.status == BrainStatus.ready)
+          _planLine(context, brain),
         // One tree in every mode, so growing keeps an active composition.
         Flexible(
           fit: _expanded ? FlexFit.tight : FlexFit.loose,
@@ -1910,7 +1921,7 @@ class GeneralScreenState extends State<GeneralScreen>
       focusNode: _focus,
       scrollController: _scroll,
       label: t.composerLabel,
-      hint: _about == null ? t.composerHint : t.changeHint,
+      hint: t.composerHint,
       sendLabel: t.send,
       onSend: send,
       enterAddsLine: widget.settings.enterAddsLine,
@@ -1920,11 +1931,7 @@ class GeneralScreenState extends State<GeneralScreen>
       onExpand: _toggleExpanded,
       onAttach: widget.ports.files == null ? null : browse,
       onSuggestion: _takeSuggestion,
-      header:
-          scope.replyId == null &&
-              scope.editId == null &&
-              problem == null &&
-              _about == null
+      header: scope.replyId == null && scope.editId == null && problem == null
           ? null
           : Padding(
               padding: const EdgeInsets.fromLTRB(16, 8, 8, 0),
@@ -1963,30 +1970,6 @@ class GeneralScreenState extends State<GeneralScreen>
                           t.cancel,
                           () {
                             setReplyTarget(null);
-                            _focus.requestFocus();
-                          },
-                          alwaysNamed: true,
-                        ),
-                      ],
-                    ),
-                  if (_about case final about?)
-                    Row(
-                      children: [
-                        Expanded(
-                          child: Text(
-                            t.aboutFile(about.label),
-                            style: quiet,
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        ),
-                        _tool(
-                          context,
-                          'cancel-about',
-                          Icons.close,
-                          t.cancel,
-                          () {
-                            composer.removeFile(about.id);
                             _focus.requestFocus();
                           },
                           alwaysNamed: true,
@@ -2405,7 +2388,7 @@ class GeneralScreenState extends State<GeneralScreen>
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          RequestBubble(requestContent(request), _chat),
+          RequestBubble(requestContent(request)),
           if (copying.isNotEmpty)
             _Late(
               child: Padding(
@@ -2424,15 +2407,21 @@ class GeneralScreenState extends State<GeneralScreen>
           Padding(
             padding: const EdgeInsets.only(top: 12),
             child: WorkLine(
-              state: WorkState.running,
+              t.workSending,
+              live: true,
               // Only the copying can still be stopped here.
-              onStop: copying.isEmpty
-                  ? null
-                  : () {
+              steps: [
+                if (copying.isNotEmpty)
+                  (
+                    'stop',
+                    t.stopWork,
+                    () {
                       for (final id in copying.keys) {
                         _change(request, () => outbox.stop(request.key, id));
                       }
                     },
+                  ),
+              ],
             ),
           ),
         ],
@@ -2440,157 +2429,75 @@ class GeneralScreenState extends State<GeneralScreen>
     );
   }
 
-  Widget _turnView(Turn turn) => ChatTurn(
-    key: ValueKey(turn.message.messageId),
+  Widget _turnView(ChatEntry turn) => ChatTurn(
+    key: ValueKey(turn.messageId),
     turn: turn,
     chat: _chat,
-    onSentence: (sentence) {
-      composer.insertText(sentence);
-      _focus.requestFocus();
-    },
-    onAddFile: widget.ports.files == null ? null : browse,
-    onChoose: _latest(turn)
-        ? (choice) => _sendAbout(turn.message, choice)
-        : null,
-    onOffer: _latest(turn)
-        ? (sentence) => _sendOffered(turn.message, sentence)
-        : null,
-    onOpen: _openFile,
-    onRevise: _askChange,
-    onVersions: _openVersions,
-    onAnswer: _answer,
-    answering: _answering,
-    onStop: (work) => _control(work, WorkControl.pause),
-    onResume: (work) => _control(work, WorkControl.resume),
+    onOpen: (file) => _openFile(file),
+    onReveal: (file) => _openFile(file, reveal: true),
+    onControl: _control,
+    onUsage: widget.ports.browse == null
+        ? null
+        : () => widget.ports.browse!(usagePage),
   );
 
-  /// Nothing was sent after this message, so a press on its answer is taken
-  /// once.
-  bool _latest(Turn turn) =>
-      outbox.requests.isEmpty &&
-      turn.message.messageId == _chat.view?.messages.lastOrNull?.messageId;
+  /// The word that the sign-in worked is said once, until the next request.
+  bool _signingIn = false, _connected = false;
 
-  /// The next message is about this file.
-  void _askChange(ResultCard card) {
-    if (_about case final old?) composer.removeFile(old.id);
-    composer.addFiles([
-      Ref.reference('result', card.id, card.version, card.title),
-    ]);
-    _focus.requestFocus();
-  }
-
-  /// Questions whose answer is on its way.
-  final _answering = <String>{};
-
-  /// What an answer may change is only offered for a few minutes, so it is
-  /// asked for at the press.
-  Future<void> _answer(SandyQuestion question, String choiceId) async {
-    final host = widget.host!;
-    final choice = question.choices.firstWhere((c) => c.choiceId == choiceId);
-    setState(() => _answering.add(question.questionId));
-    try {
-      final now = await host.exchange(getGeneral);
-      final work = now is OverviewReply
-          ? now.work.where((w) => w.workId == question.workId).firstOrNull
-          : null;
-      if (work?.scopeRef != null) {
-        final reply = await host.exchange(
-          answerQuestion(
-            commandId: newId(),
-            authorityGeneration: localAuthority,
-            work: work!,
-            choice: choice,
-          ),
-        );
-        if (reply is! RefusedReply) return;
-      }
-    } on Exception {
-      // Not taken, so it can be pressed again.
+  void _tellConnected() {
+    final status = _chat.brain?.status;
+    if (status == BrainStatus.signingIn) _signingIn = true;
+    if (status == BrainStatus.ready && _signingIn) {
+      _signingIn = false;
+      _connected = true;
     }
-    if (mounted) setState(() => _answering.remove(question.questionId));
+    if (status != BrainStatus.ready) _connected = false;
   }
 
-  /// Every version of a file, opened at the one that [card] is.
-  void _openVersions(ResultCard card) {
-    Navigator.of(context).push(
-      MaterialPageRoute<void>(
-        builder: (context) => Scaffold(
-          appBar: AppBar(title: Text(card.title)),
-          body: ListenableBuilder(
-            listenable: _chat,
-            builder: (context, _) {
-              final versions = _chat.versionsOf(card.id);
-              ResultCard of(ResultView view) =>
-                  versions.firstWhere((v) => v.version == '${view.version}');
-              return SingleChildScrollView(
-                padding: const EdgeInsets.all(16),
-                // One column, as wide as a card.
-                child: Center(
-                  child: SizedBox(
-                    width: 640,
-                    child: ResultHistory(
-                      versions: [for (final v in versions) resultView(v)],
-                      pages: {
-                        for (final v in versions)
-                          resultView(v).version:
-                              ?_chat.pages[(v.id, v.version)],
-                      },
-                      selected: resultView(card).version,
-                      onOpen: (view) => _openFile(of(view)),
-                      onRevise: () {
-                        Navigator.of(context).pop();
-                        _askChange(versions.first);
-                      },
-                    ),
-                  ),
-                ),
-              );
-            },
-          ),
-        ),
-      ),
+  Widget? _connectCard() {
+    final brain = _chat.brain;
+    if (brain == null) return null;
+    if (brain.status == BrainStatus.ready && !_connected) return null;
+    return ConnectCard(
+      brain: brain,
+      onControl: _controlBrain,
+      onDismiss: () => setState(() => _connected = false),
     );
   }
 
-  /// The same words again, now about the file the person pointed at.
-  void _sendAbout(SentMessage message, FileChoice choice) {
-    final words = Content.fromParts(message.parts);
-    _sendNow(
-      Content(words.text, words.marks, words.refs, [
-        ...words.files,
-        Ref.reference('result', choice.resultId, choice.version, choice.title),
-      ]),
-    );
-  }
-
-  /// The files of [message] again, with [sentence].
-  void _sendOffered(SentMessage message, String sentence) {
-    final words = Content.fromParts(message.parts);
-    _sendNow(
-      Content(sentence, const [], const [], [...words.refs, ...words.files]),
-    );
-  }
-
-  /// A request the person made with one press. What is being written stays.
-  void _sendNow(Content content) {
-    final kept = outbox.add(
-      (_newDraft()..content = content).freeze(
-        commandId: newId(),
-        authorityGeneration: localAuthority,
-        clientMessageId: newId(),
-      ),
-      content,
-    );
-    if (!kept) setState(() => _saveFailed = true);
+  Future<void> _controlBrain(BrainControl control) async {
+    final HostReply reply;
+    try {
+      reply = await widget.host!.exchange(
+        controlBrain(control, authorityGeneration: localAuthority),
+      );
+    } on Exception {
+      // The card stays and can be pressed again.
+      return;
+    }
+    if (!mounted || reply is! BrainReply) return;
+    _chat.takeBrain(reply.brain);
+    _tellConnected();
+    // Only the answer to a press opens anything, and only OpenAI's own page.
+    final address = reply.brain.address;
+    if (control == BrainControl.signIn &&
+        address != null &&
+        address.startsWith(signInSite)) {
+      await widget.ports.browse?.call(Uri.parse(address));
+    }
   }
 
   /// Stop, or go on. The revision is asked for now, so the press is never late.
   Future<void> _control(WorkItem work, WorkControl control) async {
     final host = widget.host!;
     try {
-      final now = await host.exchange(getGeneral);
-      if (now is! OverviewReply) return;
-      final fresh = now.work.where((w) => w.workId == work.workId).firstOrNull;
+      final now = await host.exchange(getChat);
+      if (now is! ChatReply) return;
+      final fresh = now.turns
+          .map((turn) => turn.work)
+          .nonNulls
+          .where((w) => w.workId == work.workId)
+          .firstOrNull;
       if (fresh == null) return;
       await host.exchange(
         controlWork(
@@ -2606,34 +2513,96 @@ class GeneralScreenState extends State<GeneralScreen>
     }
   }
 
-  /// The program checks the file again, then a verified copy is opened.
-  Future<void> _openFile(ResultCard card) async {
-    final host = widget.host!;
+  /// A copy of the bytes the program holds, opened or shown in its folder.
+  Future<void> _openFile(MadeFile file, {bool reveal = false}) async {
     final open = widget.ports.open;
     if (open == null) return;
     final t = AppLocalizations.of(context);
     final messenger = ScaffoldMessenger.of(context);
-    String? problem;
     try {
-      final checked = await host.exchange(
-        openResult(resultId: card.id, version: card.version),
-      );
-      final sound =
-          checked is ResultReply &&
-          (checked.card.state == CardState.checked ||
-              checked.card.state == CardState.incomplete);
-      final bytes = sound ? await readWhole(host, card.id, card.version) : null;
-      if (bytes == null) {
-        problem = t.resultChangedOutside;
-      } else {
-        await open(card.title, card.version, bytes);
-      }
+      final bytes = await readWhole(widget.host!, file.fileId);
+      if (bytes == null) throw const FormatException('not served');
+      await open(file.name, bytes, reveal: reveal || !mayOpen(file));
     } on Exception {
-      problem = t.openFailed;
+      messenger.showSnackBar(SnackBar(content: Text(t.openFailed)));
     }
-    if (problem != null) {
-      messenger.showSnackBar(SnackBar(content: Text(problem)));
-    }
+  }
+
+  Widget _planLine(BuildContext context, Brain brain) {
+    final t = AppLocalizations.of(context);
+    final c = SandyColors.of(context);
+    final style = Theme.of(context).textTheme.bodySmall!
+        .copyWith(color: c.muted);
+    final browse = widget.ports.browse;
+    return Align(
+      alignment: AlignmentDirectional.centerEnd,
+      child: brain.test || browse == null
+          ? Padding(
+              padding: const EdgeInsets.symmetric(vertical: 4, horizontal: 8),
+              child: Text(brain.test ? t.usingTest : t.usingPlan, style: style),
+            )
+          : TextButton(
+              key: const Key('plan'),
+              onPressed: () => browse(usagePage),
+              style: TextButton.styleFrom(
+                foregroundColor: c.muted,
+                textStyle: style,
+                minimumSize: const Size(40, 32),
+                padding: const EdgeInsets.symmetric(horizontal: 8),
+              ),
+              child: Text(t.usingPlan),
+            ),
+    );
+  }
+
+  /// Which brain is connected, and the way out.
+  Widget _brainMenu(BuildContext context) {
+    final t = AppLocalizations.of(context);
+    final c = SandyColors.of(context);
+    final brain = _chat.brain!;
+    final name = brain.test ? t.testBrain : 'ChatGPT';
+    final wide = MediaQuery.sizeOf(context).width >= 520;
+    return MenuAnchor(
+      menuChildren: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
+          child: Text(
+            brain.test ? t.usingTest : t.connectedTitle,
+            style: Theme.of(context).textTheme.bodySmall,
+          ),
+        ),
+        if (!brain.test && widget.ports.browse != null)
+          MenuItemButton(
+            key: const Key('usage'),
+            onPressed: () => widget.ports.browse!(usagePage),
+            child: Text(t.seeUsage),
+          ),
+        if (!brain.test)
+          MenuItemButton(
+            key: const Key('sign-out'),
+            onPressed: () => _controlBrain(BrainControl.signOut),
+            child: Text(t.signOut),
+          ),
+      ],
+      builder: (context, menu, _) {
+        void toggle() => menu.isOpen ? menu.close() : menu.open();
+        final icon = Icon(Icons.check_circle, size: 20, color: c.accent);
+        return wide
+            ? TextButton.icon(
+                key: const Key('brain'),
+                style: TextButton.styleFrom(foregroundColor: c.ink2),
+                icon: icon,
+                label: Text(name),
+                onPressed: toggle,
+              )
+            : IconButton(
+                key: const Key('brain'),
+                tooltip: name,
+                icon: icon,
+                onPressed: toggle,
+              );
+      },
+    );
   }
 
   Widget _savedView(int index) {

@@ -105,7 +105,7 @@ void main() {
       onSend: (f) async {
         sent.add(f['clientMessageId'] as String);
         if (f['clientMessageId'] == 'm') await pending.future;
-        return const OverviewReply('view', '1');
+        return const ChatReply('1');
       },
     );
     addTearDown(box.dispose);
@@ -511,7 +511,7 @@ void main() {
   const named = Content(placeholder, [], [skill]);
 
   for (final (reply, status) in const [
-    (OverviewReply('view', '1'), RequestStatus.sent),
+    (ChatReply('1'), RequestStatus.sent),
     (null, RequestStatus.unknown),
   ]) {
     test('a request that may have arrived never says it was not sent '
@@ -527,7 +527,7 @@ void main() {
   }
 
   for (final (reply, status) in const [
-    (OverviewReply('view', '1'), RequestStatus.sent),
+    (ChatReply('1'), RequestStatus.sent),
     (null, RequestStatus.unknown),
   ]) {
     test('a request that may have arrived loses no item and keeps its ID '
@@ -549,9 +549,8 @@ void main() {
     var asked = 0;
     final box = Outbox(
       DraftStore(tempDir()),
-      onSend: (_) => ++asked == 1
-          ? answer.future
-          : Future.value(const OverviewReply('view', '1')),
+      onSend: (_) =>
+          ++asked == 1 ? answer.future : Future.value(const ChatReply('1')),
     );
     addTearDown(box.dispose);
     box.add(request, const Content('A'));
@@ -559,7 +558,7 @@ void main() {
     final [first, second] = box.requests;
     box.remove(second.key);
     box.undoRemove();
-    answer.complete(const OverviewReply('view', '1'));
+    answer.complete(const ChatReply('1'));
     await Future<void>.delayed(Duration.zero);
     box.add({'clientMessageId': 'c'}, const Content('C'));
     expect(box.statusOf(first), RequestStatus.sent);
@@ -579,7 +578,7 @@ void main() {
       DraftStore(dir),
       onSend: (_) async {
         asked++;
-        return const OverviewReply('view', '1');
+        return const ChatReply('1');
       },
     );
     final box = open();

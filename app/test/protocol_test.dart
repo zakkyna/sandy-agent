@@ -14,7 +14,6 @@ void main() {
       exchanges.firstWhere((e) => e['name'] == name);
 
   const expected = {
-    'read general': 'ok',
     'actor claimed': 'invalid_request',
     'role claimed': 'invalid_request',
     'incompatible write': 'upgrade_required',
@@ -34,10 +33,10 @@ void main() {
   };
 
   String describe(HostReply reply) => switch (reply) {
-    OverviewReply() => 'ok',
+    ChatReply() => 'ok',
+    BrainReply() => 'ok',
     ControlReply() => 'ok',
     InputReply() => 'ok',
-    ResultReply() => 'ok',
     ArtifactReply() => 'ok',
     SentReply() => 'ok',
     RefusedReply(:final code) => code,
@@ -61,11 +60,7 @@ void main() {
     expect((decodeReply(cases[0]['reply']) as ControlReply).state, 'paused');
     expect((decodeReply(cases[1]['reply']) as ControlReply).state, 'pending');
     expect((decodeReply(cases[2]['reply']) as RefusedReply).code, 'conflict');
-    final finished = decodeReply(cases[3]['reply']) as ControlReply;
-    expect(
-      (finished.state, finished.resultId, finished.resultVersion),
-      ('finished', 'result', '1'),
-    );
+    expect((decodeReply(cases[3]['reply']) as ControlReply).state, 'finished');
     final bad =
         jsonDecode(jsonEncode(cases[0]['reply'])) as Map<String, dynamic>;
     bad['receipt']['work'][0]['state'] = 'unknown';
@@ -119,323 +114,100 @@ void main() {
     }
   });
 
-  test('replies decode, unknown code included', () {
-    final cases = (fixture('reply-overview.json')! as List<Object?>)
-        .cast<Map<String, Object?>>();
-    final reply = cases[0]['reply'];
-    final overview = decodeReply(reply) as OverviewReply;
-    expect(
-      [for (final r in overview.replies) (r.messageId, r.code, r.scripted)],
-      [
-        ('needs-file', SandyReplyCode.needsFile, true),
-        ('weather', SandyReplyCode.cannotDoYet, true),
-        ('two-files', SandyReplyCode.oneFileOnly, true),
-        ('unclear', SandyReplyCode.fileUnclear, true),
-      ],
-    );
-    expect(overview.replies[1].can, isEmpty);
-    expect(
-      (overview.replies[3].name, overview.replies[3].reason),
-      ('notes.txt', 'unsupported_format'),
-    );
-    Map<String, dynamic> changed(String field, Object? value) {
-      final copy = jsonDecode(jsonEncode(reply)) as Map<String, dynamic>;
-      copy['view']['replies'][0][field] = value;
-      return copy;
-    }
+  final chats = (fixture('chat-exchanges.json')! as List<Object?>)
+      .cast<Map<String, Object?>>();
+  Map<String, Object?> chat(String name) =>
+      chats.firstWhere((e) => e['name'] == name);
 
-    final newer = decodeReply(changed('code', 'sent_a_bill')) as OverviewReply;
-    expect(newer.replies[0].code, SandyReplyCode.other);
-    for (final (field, value) in [
-      ('messageId', null),
-      ('code', 3),
-      ('scripted', 'yes'),
+  test('the app builds the chat requests of the contract', () {
+    expect(getChat, chat('a new chat without a brain')['request']);
+    for (final (name, control) in [
+      ('start the sign-in', BrainControl.signIn),
+      ('cancel the sign-in', BrainControl.cancel),
+      ('sign out', BrainControl.signOut),
     ]) {
       expect(
-        decodeReply(changed(field, value)),
-        isA<UpdateNeededReply>(),
-        reason: field,
+        controlBrain(control, authorityGeneration: '1'),
+        chat(name)['request'],
       );
     }
-  });
-
-  test('a file without words is answered with its name', () {
-    final overview = decodeReply({
-      'protocol': {'major': 1, 'minor': 0},
-      'status': 'ok',
-      'view': {
-        'viewRef': 'general',
-        'revision': 'r',
-        'results': <Object?>[],
-        'questions': <Object?>[],
-        'work': <Object?>[],
-        'replies': [
-          {
-            'messageId': 'msg_1',
-            'code': 'what_to_do',
-            'name': 'warung.csv',
-            'scripted': true,
-          },
-        ],
-      },
-    }) as OverviewReply;
-    final reply = overview.replies.single;
-    expect((reply.code, reply.name), (SandyReplyCode.whatToDo, 'warung.csv'));
-  });
-
-  test('which file and stopped decode', () {
-    final cases = (fixture('reply-overview.json')! as List<Object?>)
-        .cast<Map<String, Object?>>();
-    final reply = cases[1]['reply'];
-    final replies = (decodeReply(reply) as OverviewReply).replies;
     expect(
-      [for (final r in replies) r.code],
-      [SandyReplyCode.whichFile, SandyReplyCode.listStopped],
+      readFile(fileId: 'file_2', offset: 0, length: 32768),
+      chat('part of a file')['request'],
     );
     expect(
-      [
-        for (final c in replies.first.choices)
-          (c.resultId, c.version, c.title, c.name),
-      ],
-      [
-        ('res_1', '1', 'Cakes', 'cakes.csv'),
-        ('res_2', '1', 'Bakery', 'bakery.csv'),
-      ],
+      readFile(fileId: 'file_1', page: 1, offset: 0, length: 32768),
+      chat('part of the picture of its first page')['request'],
     );
-    expect(replies.last.choices, isEmpty);
-    for (final (field, value) in [
-      ('resultId', null),
-      ('version', 1),
-      ('title', null),
-      ('name', 3),
-    ]) {
-      final copy = jsonDecode(jsonEncode(reply)) as Map<String, dynamic>;
-      copy['view']['replies'][0]['choices'][0][field] = value;
-      expect(decodeReply(copy), isA<UpdateNeededReply>(), reason: field);
+  });
+
+  test('every chat reply of the contract is read', () {
+    for (final exchange in chats) {
+      final reply = decodeReply(exchange['reply']);
+      final refused = (exchange['reply']! as Map)['status'] == 'refused';
+      expect(
+        describe(reply),
+        refused ? 'unavailable' : 'ok',
+        reason: '${exchange['name']}',
+      );
+    }
+    final long = decodeReply(
+      chat(
+        'an answer with two files, a correction at work and a message '
+        'that waits',
+      )['reply'],
+    ) as ChatReply;
+    final [first, second, third] = long.turns;
+    expect(first.reply!.files.first.pages, 1);
+    expect(first.reply!.files.last.pages, isNull);
+    expect(first.reply!.did.map((d) => d.kind), ToolKind.values);
+    expect((second.work!.state, second.work!.doing), ('running', null));
+    expect((third.queued, third.work), (true, null));
+    final limit =
+        decodeReply(chat('the limit is reached')['reply']) as ChatReply;
+    expect(limit.turns.single.work!.trouble, Trouble.limit);
+    expect(limit.turns.single.work!.until, isNotNull);
+  });
+
+  // Fault: an app older than the program it talks to.
+  test(
+    'a state, a tool or a trouble this app does not know is not guessed',
+    () {
+      final reply = chat('reading a file')['reply']!;
+      Object? changed(void Function(Map<String, dynamic> work) change) {
+        final copy = jsonDecode(jsonEncode(reply)) as Map<String, dynamic>;
+        change(copy['chat']['turns'][0]['work'] as Map<String, dynamic>);
+        return copy;
+      }
+
+      for (final change in <void Function(Map<String, dynamic>)>[
+        (work) => work['state'] = 'needs_permission',
+        (work) => work['doing'] = {'kind': 'send'},
+        (work) => work['trouble'] = {'code': 'moon'},
+      ]) {
+        expect(decodeReply(changed(change)), isA<UpdateNeededReply>());
+      }
+      expect(
+        decodeReply({
+          'protocol': {'major': 1, 'minor': 0},
+          'status': 'ok',
+          'data': 'not base64!',
+        }),
+        isA<UpdateNeededReply>(),
+      );
+    },
+  );
+
+  test('the table covers every refusal fixture', () {
+    // What answers with a view belongs to the operation that is going.
+    for (final exchange in exchanges) {
+      if ((exchange['reply'] as Map?)?.containsKey('view') ?? false) continue;
+      final name = exchange['name']! as String;
+      final reply = decodeReply(exchange['reply']);
+      expect(describe(reply), expected[name], reason: name);
+      expect(reply.operationEnabled, expected[name] == 'ok', reason: name);
     }
   });
-
-  test('questions and work decode, an answer builds', () {
-    final cases = (fixture('question-overview.json')! as List<Object?>)
-        .cast<Map<String, Object?>>();
-    final reply = cases[0]['reply'];
-    final overview = decodeReply(reply) as OverviewReply;
-    final question = overview.questions.single;
-    expect(
-      (question.questionId, question.workId, question.messageId),
-      ('question', 'work', 'message'),
-    );
-    expect((question.code, question.named), ('duplicate_name', 'bread'));
-    expect(
-      [
-        for (final c in question.choices)
-          (c.choiceId, c.name, c.row, c.amount, c.text),
-      ],
-      [
-        ('row_1', 'bread', 1, 'Rp30.000', 'change bread #1 to 48,000'),
-        ('row_2', 'bread', 2, 'Rp45.000', 'change bread #2 to 48,000'),
-      ],
-    );
-    final work = overview.work.single;
-    expect(
-      (work.workId, work.state, work.revision, work.scopeRef, work.reason),
-      ('work', 'waiting', 'revision', 'scope', null),
-    );
-    expect(
-      answerQuestion(
-        commandId: 'answer',
-        authorityGeneration: '1',
-        work: work,
-        choice: question.choices[1],
-      ),
-      cases[1]['request'],
-    );
-    expect(
-      () => answerQuestion(
-        commandId: 'answer',
-        authorityGeneration: '1',
-        work: const WorkItem('work', 'message', 'waiting', 'revision'),
-        choice: question.choices[1],
-      ),
-      throwsArgumentError,
-    );
-
-    Map<String, dynamic> copy() =>
-        jsonDecode(jsonEncode(reply)) as Map<String, dynamic>;
-    final shared = copy();
-    shared['view']['questions'].add({'decisionId': 'launch', 'revision': '1'});
-    expect((decodeReply(shared) as OverviewReply).questions, hasLength(1));
-    final older = copy();
-    older['view']['questions'][0]
-      ..remove('detail')
-      ..['body'] = 'which_one';
-    final kept = (decodeReply(older) as OverviewReply).questions.single;
-    expect((kept.code, kept.named), ('which_one', ''));
-    expect(kept.choices, isEmpty);
-    for (final (change, reason) in [
-      ((Map<String, dynamic> v) => v['work'][0]['state'] = 'done', 'state'),
-      ((Map<String, dynamic> v) => v['work'][0].remove('revision'), 'work'),
-      (
-        (Map<String, dynamic> v) => v['questions'][0].remove('workId'),
-        'question',
-      ),
-      (
-        (Map<String, dynamic> v) =>
-            v['questions'][0]['detail']['choices'][0]['change']['text'] = 1,
-        'choice',
-      ),
-    ]) {
-      final bad = copy();
-      change(bad['view'] as Map<String, dynamic>);
-      expect(decodeReply(bad), isA<UpdateNeededReply>(), reason: reason);
-    }
-  });
-
-  test('cards decode strictly', () {
-    final cases = (fixture('card-exchanges.json')! as List<Object?>)
-        .cast<Map<String, Object?>>();
-    Map<String, Object?> request(int i) =>
-        cases[i]['request']! as Map<String, Object?>;
-    final id = request(0)['resultId']! as String;
-    expect(openResult(resultId: id, version: '2'), request(0));
-    expect(
-      readArtifact(resultId: id, version: '2', offset: 0, length: 12, page: 1),
-      request(2),
-    );
-    expect(
-      readArtifact(resultId: id, version: '2', offset: 0, length: 12),
-      Map.of(request(2))..remove('page'),
-    );
-
-    final opened = cases[0]['reply']! as Map<String, Object?>;
-    final card = (decodeReply(opened) as ResultReply).card;
-    expect(
-      (card.id, card.version, card.state, card.current),
-      (id, '2', CardState.checked, true),
-    );
-    expect(
-      (card.title, card.items, card.sourceName, card.othersMatch),
-      ('Bakery', 3, 'bakery.csv', false),
-    );
-    expect((card.olderVersions.single, card.scripted), ('1', true));
-    expect((card.pageWidth! < card.pageHeight!, card.size > 0), (true, true));
-    final change = card.changes.single;
-    expect(
-      (change.name, change.before, change.after, change.at!.length),
-      ('brownies', 'Rp30.000', 'Rp35.000', 4),
-    );
-    final amounts = card.checks.firstWhere((c) => c.name == 'amounts');
-    expect(
-      (amounts.outcome, amounts.item, amounts.expected, amounts.found),
-      (CheckOutcome.pass, 'brownies', 'Rp35.000', 'Rp35.000'),
-    );
-    expect(card.checks.last.outcome, CheckOutcome.stated);
-
-    final changed = (decodeReply(cases[1]['reply']) as OverviewReply).results;
-    expect(
-      (changed.single.state, changed.single.title),
-      (CardState.changedOutside, 'Bakery'),
-    );
-    expect((decodeReply(cases[2]['reply']) as ArtifactReply).bytes, [
-      137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, //
-    ]);
-    expect((decodeReply(cases[3]['reply']) as RefusedReply).code, isNotEmpty);
-
-    // What the host sends when it cannot describe a result at all.
-    final bare = (decodeReply({
-      'protocol': {'major': 1, 'minor': 0},
-      'status': 'ok',
-      'view': {
-        'viewRef': 'general',
-        'revision': 'r',
-        'questions': <Object?>[],
-        'work': <Object?>[],
-        'results': [
-          {
-            'resultId': 'a',
-            'version': '1',
-            'status': 'unavailable',
-            'state': 'changed_outside',
-          },
-        ],
-      },
-    }) as OverviewReply).results.single;
-    expect((bare.state, bare.workId), (CardState.changedOutside, ''));
-
-    void refused(String why, void Function(Map<String, dynamic>) change) {
-      final copy = jsonDecode(jsonEncode(opened)) as Map<String, dynamic>;
-      change(copy['result'] as Map<String, dynamic>);
-      expect(decodeReply(copy), isA<UpdateNeededReply>(), reason: why);
-    }
-
-    refused('no state', (r) => r.remove('state'));
-    refused('new state', (r) => r['state'] = 'mostly_checked');
-    refused('new outcome', (r) => r['checks'][0]['outcome'] = 'probably');
-    refused('no work', (r) => r.remove('outcomeId'));
-    refused('items', (r) => r['items'] = '3');
-    refused('at outside', (r) => r['changes'][0]['at'][2] = 1.5);
-    refused('at short', (r) => r['changes'][0]['at'] = [0.1]);
-    refused('older', (r) => r['olderVersions'] = [1]);
-    expect(
-      decodeReply({
-        'protocol': {'major': 1, 'minor': 0},
-        'status': 'ok',
-        'data': 'not base64!',
-      }),
-      isA<UpdateNeededReply>(),
-    );
-  });
-
-  test('a total decodes and a wrong type is refused', () {
-    final cases = (fixture('card-exchanges.json')! as List<Object?>)
-        .cast<Map<String, Object?>>();
-    final reply = cases[4]['reply']! as Map<String, Object?>;
-    expect((decodeReply(reply) as ResultReply).card.total, 'Rp715.000');
-    final plain = cases[0]['reply'];
-    expect((decodeReply(plain) as ResultReply).card.total, isNull);
-    final copy = jsonDecode(jsonEncode(reply)) as Map<String, dynamic>;
-    copy['result']['total'] = 715000;
-    expect(decodeReply(copy), isA<UpdateNeededReply>());
-
-    final unclear = (decodeReply({
-      'protocol': {'major': 1, 'minor': 0},
-      'status': 'ok',
-      'view': {
-        'viewRef': 'general',
-        'revision': 'r',
-        'results': <Object?>[],
-        'questions': <Object?>[],
-        'work': <Object?>[],
-        'replies': [
-          {
-            'messageId': 'msg_1',
-            'code': 'file_unclear',
-            'name': 'december.csv',
-            'reason': 'total_in_file',
-            'stated': 'Rp800.000',
-            'sum': 'Rp825.000',
-            'scripted': true,
-          },
-        ],
-      },
-    }) as OverviewReply).replies.single;
-    expect(
-      (unclear.reason, unclear.stated, unclear.sum),
-      ('total_in_file', 'Rp800.000', 'Rp825.000'),
-    );
-  });
-
-  test('the table covers every fixture exchange', () {
-    expect(expected.keys, exchanges.map((e) => e['name']));
-  });
-
-  for (final entry in expected.entries) {
-    test('decodes "${entry.key}"', () {
-      final reply = decodeReply(named(entry.key)['reply']);
-      expect(describe(reply), entry.value);
-      expect(reply.operationEnabled, entry.value == 'ok');
-    });
-  }
 
   test('every refusal the host can send is read as a refusal', () {
     for (final code in [
@@ -457,20 +229,18 @@ void main() {
   });
 
   test('fixture client answers a fixture request', () async {
-    final client = FixtureHostClient(exchanges);
-    final reply = await client.exchange(
-      (named('read general')['request']! as Map).cast(),
-    );
+    final client = FixtureHostClient(chats);
+    final reply = await client.exchange(getChat);
     expect(describe(reply), 'ok');
   });
 
   Map<String, Object?> okReply() =>
-      jsonDecode(jsonEncode(named('read general')['reply']))
+      jsonDecode(jsonEncode(chat('a new chat without a brain')['reply']))
           as Map<String, Object?>;
 
   test('an unknown informational field is ignored', () {
     final reply = okReply()..['hint'] = 'new in 1.1';
-    (reply['view']! as Map)['badge'] = 3;
+    (reply['chat']! as Map)['badge'] = 3;
     expect(describe(decodeReply(reply)), 'ok');
   });
 
@@ -479,7 +249,7 @@ void main() {
       okReply()..['status'] = 'probably_ok',
       {...okReply(), 'status': 'refused', 'code': 'new_reason'},
       okReply()..['protocol'] = {'major': 2, 'minor': 0},
-      okReply()..remove('view'),
+      okReply()..remove('chat'),
       <Object?>[],
       null,
     ]) {

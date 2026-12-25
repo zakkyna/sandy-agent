@@ -1,111 +1,87 @@
-/// What happens to a request after it was sent, in one line.
+/// What happens to a request after it was sent: one line, and the steps the
+/// person can take.
 library;
 
 import 'package:material_ui/material_ui.dart';
 
-import 'l10n/app_localizations.dart';
 import 'theme.dart';
 
-/// The host's closed set. Anything this app does not know needs a look.
-enum WorkState {
-  pending('pending'),
-  pendingInputs('pending_inputs'),
-  running('running'),
-  waiting('waiting'),
-  needsPermission('needs_permission'),
-  changed('changed'),
-  paused('paused'),
-  interrupted('interrupted'),
-  needsReview('needs_review'),
-  finished('finished'),
-  stopped('stopped');
-
-  const WorkState(this.wire);
-  final String wire;
-
-  static WorkState of(String wire) =>
-      values.firstWhere((s) => s.wire == wire, orElse: () => needsReview);
-
-  /// Sandy may do more here without the person.
-  bool get active => const {
-    pending,
-    pendingInputs,
-    running,
-    changed,
-    interrupted,
-  }.contains(this);
-
-  /// The next step belongs to the person.
-  bool get asks => const {waiting, needsPermission, needsReview}.contains(this);
-}
+/// One thing the person can do here: its key, its word and what it does.
+typedef WorkStep = (String, String, VoidCallback);
 
 class WorkLine extends StatelessWidget {
-  const WorkLine({super.key, required this.state, this.onResume, this.onStop});
-  final WorkState state;
-  final VoidCallback? onResume;
-  final VoidCallback? onStop;
+  const WorkLine(
+    this.label, {
+    super.key,
+    this.live = false,
+    this.attention = false,
+    this.steps = const [],
+  });
+  final String label;
+
+  /// Sandy is at work on it now.
+  final bool live;
+
+  /// It stands still until something happens.
+  final bool attention;
+  final List<WorkStep> steps;
 
   @override
   Widget build(BuildContext context) {
-    final t = AppLocalizations.of(context);
     final c = SandyColors.of(context);
     final text = Theme.of(context).textTheme;
-    final label = switch (state) {
-      WorkState.pending => t.workPending,
-      WorkState.pendingInputs => t.workPendingInputs,
-      WorkState.running => t.workRunning,
-      WorkState.waiting => t.workWaiting,
-      WorkState.needsPermission => t.workNeedsPermission,
-      WorkState.changed => t.workChanged,
-      WorkState.paused => t.workPaused,
-      WorkState.interrupted => t.workInterrupted,
-      WorkState.needsReview => t.workNeedsReview,
-      WorkState.finished => t.workFinished,
-      WorkState.stopped => t.workStopped,
-    };
-    Widget action(String key, String label, VoidCallback run) => TextButton(
-      key: Key(key),
-      onPressed: run,
-      style: TextButton.styleFrom(foregroundColor: c.ink2),
-      child: Text(label),
+    final tone = attention ? c.attention : c.ink2;
+    final words = Semantics(
+      liveRegion: true,
+      child: Text(
+        label,
+        style: text.bodyMedium!.copyWith(
+          color: tone,
+          fontWeight: attention || live ? FontWeight.w600 : null,
+        ),
+      ),
     );
-    final live = state == WorkState.running;
-    final still = MediaQuery.disableAnimationsOf(context);
+    final buttons = Wrap(
+      spacing: 4,
+      children: [
+        for (final (key, word, run) in steps)
+          TextButton(
+            key: Key(key),
+            onPressed: run,
+            style: TextButton.styleFrom(foregroundColor: tone),
+            child: Text(word),
+          ),
+      ],
+    );
+    final row = Wrap(
+      alignment: WrapAlignment.spaceBetween,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      spacing: 12,
+      children: [words, buttons],
+    );
+    if (attention) {
+      return Container(
+        padding: const EdgeInsetsDirectional.fromSTEB(16, 12, 8, 8),
+        decoration: BoxDecoration(
+          color: c.attentionGround,
+          borderRadius: BorderRadius.circular(12),
+        ),
+        child: row,
+      );
+    }
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Wrap(
-          alignment: WrapAlignment.spaceBetween,
-          crossAxisAlignment: WrapCrossAlignment.center,
-          spacing: 12,
-          children: [
-            Semantics(
-              liveRegion: true,
-              child: Text(
-                label,
-                style: text.bodyMedium!.copyWith(
-                  color: state.asks ? c.attention : c.ink2,
-                  fontWeight: state.asks ? FontWeight.w600 : null,
-                ),
-              ),
-            ),
-            Wrap(
-              children: [
-                if (state == WorkState.paused && onResume != null)
-                  action('resume', t.resume, onResume!),
-                if ((state.active || state == WorkState.paused || state.asks) &&
-                    onStop != null)
-                  action('stop', t.stopWork, onStop!),
-              ],
-            ),
-          ],
+        ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 40),
+          child: row,
         ),
         SizedBox(
           height: 2,
           child: live
               ? ExcludeSemantics(
                   child: LinearProgressIndicator(
-                    value: still ? 1 : null,
+                    value: MediaQuery.disableAnimationsOf(context) ? 1 : null,
                     minHeight: 2,
                     color: c.accent,
                     backgroundColor: c.line,

@@ -2,7 +2,7 @@
   "@@locale": "en",
   "appName": "Sandy",
   "emptyPrompt": "What do you need done?",
-  "emptyHelp": "Write it like a normal message. Sandy does it for you.",
+  "emptyHelp": "Sandy writes and explains, reads your documents and photos, and makes files for you",
   "examplesLabel": "Or try one of these",
   "composerLabel": "Your request",
   "composerHint": "Write your request",
@@ -199,7 +199,6 @@
     }
   },
   "suggestions": "Suggestions",
-  "reply": "Reply",
   "quoteMessage": "Quote",
   "edit": "Edit",
   "removedRequest": "Request removed",
@@ -217,9 +216,6 @@
   "addShort": "Add files",
   "more": "More",
   "move": "Move",
-  "exampleExpenses": "Tidy up my expense notes",
-  "exampleMenuGives": "From a price list file, a page ready to print",
-  "exampleExpensesGives": "From a file of notes, a list with its total",
   "tryIt": "Try it",
   "tagline": "Your AI assistant",
   "statusNeedsYou": "Not sent. {count, plural, one{{count} file needs you} other{{count} files need you}}",
@@ -256,25 +252,62 @@
   "changingRequest": "Changing your request",
   "statusChanging": "You are changing this",
   "tooLong": "This is {size} long. One request can hold {limit}",
-  "@tooLong": {"placeholders": {"size": {"type": "String"}, "limit": {"type": "String"}}},
+  "@tooLong": {
+    "placeholders": {
+      "size": {
+        "type": "String"
+      },
+      "limit": {
+        "type": "String"
+      }
+    }
+  },
   "tooManyParts": "This has {count} separate pieces. One request can hold {limit}. Fewer files or less formatting helps",
-  "@tooManyParts": {"placeholders": {"count": {"type": "int"}, "limit": {"type": "int"}}},
+  "@tooManyParts": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      },
+      "limit": {
+        "type": "int"
+      }
+    }
+  },
   "shorten": "Shorten it",
   "labelChanged": "Changed: {name}",
-  "@labelChanged": {"placeholders": {"name": {"type": "String"}}},
+  "@labelChanged": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
   "labelGone": "Not available: {name}",
-  "@labelGone": {"placeholders": {"name": {"type": "String"}}},
+  "@labelGone": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
   "itemChanged": "{name} has changed since you chose it",
-  "@itemChanged": {"placeholders": {"name": {"type": "String"}}},
+  "@itemChanged": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
   "useNew": "Use the new one",
   "itemGone": "{name} is no longer available",
-  "@itemGone": {"placeholders": {"name": {"type": "String"}}},
-  "openFile": "Open file",
-  "saveCopy": "Save",
-  "changeAgain": "Ask for a change",
-  "makeAgain": "Make it again",
-  "openChecked": "Open the checked version",
-  "pageLoading": "Getting the page",
+  "@itemGone": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "openFile": "Open",
   "pageUnavailable": "The picture of this page is not available. The file still opens",
   "pagePicture": "Picture of a page of {title}",
   "@pagePicture": {
@@ -284,96 +317,11 @@
       }
     }
   },
-  "pageNumber": "Page {page} of {pages}",
-  "@pageNumber": {
-    "placeholders": {
-      "page": {"type": "int"},
-      "pages": {"type": "int"}
-    }
-  },
   "versionNumber": "Version {version}",
   "@versionNumber": {
     "placeholders": {
       "version": {
         "type": "int"
-      }
-    }
-  },
-  "versionFrom": "Version {version}, made from {source}",
-  "@versionFrom": {
-    "placeholders": {
-      "version": {
-        "type": "int"
-      },
-      "source": {
-        "type": "String"
-      }
-    }
-  },
-  "olderVersion": "See version {version}",
-  "@olderVersion": {
-    "placeholders": {
-      "version": {
-        "type": "int"
-      }
-    }
-  },
-  "itemsInList": "{count, plural, one{{count} item on the list} other{{count} items on the list}}",
-  "@itemsInList": {
-    "placeholders": {
-      "count": {
-        "type": "int"
-      }
-    }
-  },
-  "wasAmount": "was {amount}",
-  "@wasAmount": {
-    "placeholders": {
-      "amount": {
-        "type": "String"
-      }
-    }
-  },
-  "moreChanges": "{count, plural, one{{count} more change} other{{count} more changes}}",
-  "@moreChanges": {
-    "placeholders": {
-      "count": {
-        "type": "int"
-      }
-    }
-  },
-  "notAllChecked": "Not everything could be checked",
-  "resultOutdated": "Your request changed after this file was made",
-  "resultChangedOutside": "This file was changed outside Sandy",
-  "checkRequest": "Changed as you asked",
-  "checkSamePrices": "Prices match your list",
-  "checkTotal": "The total adds up",
-  "checkOthers": "Other prices stayed the same",
-  "checkComplete": "Every item is there",
-  "checkReadable": "The file opens and reads well",
-  "checkOriginal": "Your own list was not touched",
-  "checkMore": "Other checks",
-  "countOf": "{found} of {expected}",
-  "@countOf": {
-    "placeholders": {
-      "found": {
-        "type": "String"
-      },
-      "expected": {
-        "type": "String"
-      }
-    }
-  },
-  "checkNotRun": "not checked",
-  "checkFailed": "does not match",
-  "checkMismatch": "should be {expected}, is {found}",
-  "@checkMismatch": {
-    "placeholders": {
-      "expected": {
-        "type": "String"
-      },
-      "found": {
-        "type": "String"
       }
     }
   },
@@ -388,284 +336,16 @@
       }
     }
   },
-  "waitingForAnswer": "Waiting for this: {names}",
-  "@waitingForAnswer": {
-    "placeholders": {
-      "names": {
-        "type": "String"
-      }
-    }
-  },
-  "makeOneDifferent": "Make one different",
-  "followsAnswer": "Same answer",
-  "leftOut": "Leave it out for now",
-  "pickAnswer": "Pick an answer",
-  "useAnswer": "Use this answer",
-  "useAnswerFor": "Use for {count} tasks",
-  "@useAnswerFor": {
-    "placeholders": {
-      "count": {
-        "type": "int"
-      }
-    }
-  },
   "workPending": "Waiting for its turn",
   "workPendingInputs": "Waiting for your file",
-  "workRunning": "Sandy is working on it",
-  "workWaiting": "Needs your answer",
-  "workNeedsPermission": "Needs your permission",
-  "workChanged": "Your request changed, doing it again",
-  "workPaused": "Stopped",
   "workInterrupted": "Was interrupted, will continue",
-  "workNeedsReview": "Could not finish. Please take a look",
   "workFinished": "Done",
-  "workStopped": "Stopped",
+  "workStopped": "You stopped this",
   "stopWork": "Stop",
-  "needsYou": "Waiting for you",
-  "library": "My files",
-  "resultChecked": "Checked",
-  "latest": "Newest",
-  "versions": "Versions",
-  "checkedShort": "Sandy checked this file",
-  "checkedAgainst": "The numbers match {source}",
-  "@checkedAgainst": {
-    "placeholders": {
-      "source": {
-        "type": "String"
-      }
-    }
-  },
-  "othersMatch": "Every other number still matches {source}",
-  "@othersMatch": {
-    "placeholders": {
-      "source": {
-        "type": "String"
-      }
-    }
-  },
-  "resultAnswer": "Done. {label} {value}",
-  "@resultAnswer": {
-    "placeholders": {
-      "label": {
-        "type": "String"
-      },
-      "value": {
-        "type": "String"
-      }
-    }
-  },
-  "resultOne": "Done. {name} is now {after}, was {before}",
-  "@resultOne": {
-    "placeholders": {
-      "name": {
-        "type": "String"
-      },
-      "after": {
-        "type": "String"
-      },
-      "before": {
-        "type": "String"
-      }
-    }
-  },
-  "resultMany": "{count, plural, one{{count} number changed} other{{count} numbers changed}}",
-  "@resultMany": {
-    "placeholders": {
-      "count": {
-        "type": "int"
-      }
-    }
-  },
-  "resultItems": "Done. {count, plural, one{{count} item} other{{count} items}}, at the prices you gave",
-  "@resultItems": {
-    "placeholders": {
-      "count": {
-        "type": "int"
-      }
-    }
-  },
   "thisComputer": "this computer",
   "failChanged": "Changed since you added it",
-  "earlyNote": "Sandy is still a trial version. What works: tidying a list from one file, adding up spending and changing prices.",
-  "exampleMenu": "Make the menu PDF",
-  "sentenceChange": "Change {name} to {amount}",
-  "@sentenceChange": {
-    "placeholders": {
-      "name": {
-        "type": "String"
-      },
-      "amount": {
-        "type": "String"
-      }
-    }
-  },
-  "replyNeedsFile": "Add your price list file and send it again.",
-  "replyCannot": "Sandy cannot do that yet. These work today:",
-  "replyOneFile": "Send one file at a time.",
-  "replyFileUnreadable": "Sandy could not read {name} as a price list. Send a CSV or text file with a name and a price on each line.",
-  "@replyFileUnreadable": {
-    "placeholders": {
-      "name": {
-        "type": "String"
-      }
-    }
-  },
-  "replyFileCurrency": "{name} does not say the currency of its prices. Write Rp beside the price heading and send it again.",
-  "@replyFileCurrency": {
-    "placeholders": {
-      "name": {
-        "type": "String"
-      }
-    }
-  },
-  "replyFileUnclear": "Something in {name} is unclear. Check the prices and send it again.",
-  "@replyFileUnclear": {
-    "placeholders": {
-      "name": {
-        "type": "String"
-      }
-    }
-  },
-  "replyWhichFile": "Which file do you mean?",
-  "newestFile": "{file} (newest)",
-  "olderFile": "{n, plural, =1{{file} (older)} other{{file} (older, {n})}}",
-  "@newestFile": {
-    "placeholders": {
-      "file": {
-        "type": "String"
-      }
-    }
-  },
-  "@olderFile": {
-    "placeholders": {
-      "file": {
-        "type": "String"
-      },
-      "n": {
-        "type": "int"
-      }
-    }
-  },
-  "replyListStopped": "You stopped that list. Add its file again to make a new one.",
-  "replyOther": "Sandy answered, but this app cannot show the answer yet. Update Sandy.",
-  "askMissing": "There is no {named} in that list. Which one do you mean?",
-  "@askMissing": {
-    "placeholders": {
-      "named": {
-        "type": "String"
-      }
-    }
-  },
-  "askWhich": "There is more than one {named}. Which one?",
-  "@askWhich": {
-    "placeholders": {
-      "named": {
-        "type": "String"
-      }
-    }
-  },
-  "askAmount": "What is the new price? Write it in figures, such as 48,000.",
-  "askCurrency": "Write the price in rupiah.",
-  "askBase": "Which price of {named} should Sandy count from?",
-  "@askBase": {
-    "placeholders": {
-      "named": {
-        "type": "String"
-      }
-    }
-  },
-  "askTarget": "Which item should change?",
-  "askRounding": "That does not come out as a whole number. Write the new price.",
-  "askChange": "What should change? Write it like: change brownies to 35,000",
-  "aboutFile": "Changing: {title}",
-  "@aboutFile": {
-    "placeholders": {
-      "title": {
-        "type": "String"
-      }
-    }
-  },
+  "earlyNote": "Sandy is still a trial version. Check what it gives you before you rely on it",
   "openFailed": "The file could not be opened. Try again.",
-  "changeHint": "What should change?",
-  "@changeHint": {"description": "Hint in the box while a change to a file is being written"},
-  "newVersionComing": "A new version is being made",
-  "@newVersionComing": {"description": "Above a file while a newer version of it is being made"},
-  "previousVersion": "Previous version",
-  "@previousVersion": {"description": "Opens the version a newer one replaced"},
-  "replyWhatToDo": "What should I do with {name}?",
-  "@replyWhatToDo": {
-    "placeholders": {
-      "name": {
-        "type": "String"
-      }
-    }
-  },
-  "sentenceFromFile": "Make a PDF from {name}",
-  "@sentenceFromFile": {
-    "placeholders": {
-      "name": {
-        "type": "String"
-      }
-    }
-  },
-  "replyAlready": "{name} is already {amount}. Nothing was changed.",
-  "@replyAlready": {
-    "placeholders": {
-      "name": {
-        "type": "String"
-      },
-      "amount": {
-        "type": "String"
-      }
-    }
-  },
-  "replyTotalDiffers": "The total in your file is {stated}, but its lines add up to {sum}. Correct the file, then send it again.",
-  "@replyTotalDiffers": {
-    "placeholders": {
-      "stated": {
-        "type": "String"
-      },
-      "sum": {
-        "type": "String"
-      }
-    }
-  },
-  "replyNoLineTotals": "This file says how many of each, but has no total for each line. Add a column with the total of each line, then send it again.",
-  "replySeveralMonths": "The dates in this file may cover more than one month. Send a file with this month only, or write dates like 2 Dec 2026.",
-  "resultTotal": "Done. {count, plural, one{{count} line} other{{count} lines}}, {total} in total",
-  "@resultTotal": {
-    "placeholders": {
-      "count": {
-        "type": "int"
-      },
-      "total": {
-        "type": "String"
-      }
-    }
-  },
-  "replyUnprintable": "Sandy cannot print a sign in \"{item}\" from {name} yet. Remove the sign, then send the file again.",
-  "@replyUnprintable": {
-    "placeholders": {
-      "item": {
-        "type": "String"
-      },
-      "name": {
-        "type": "String"
-      }
-    }
-  },
-  "replyCannotNoFile": "Sandy cannot do that yet. Start with the file of your list.",
-  "nthItem": "{n, select, 1{{name}, the first one} 2{{name}, the second one} 3{{name}, the third one} 4{{name}, the fourth one} 5{{name}, the fifth one} other{{name}, the sixth one}}",
-  "@nthItem": {
-    "placeholders": {
-      "n": {
-        "type": "String"
-      },
-      "name": {
-        "type": "String"
-      }
-    }
-  },
   "andMore": "and {count} more",
   "@andMore": {
     "placeholders": {
@@ -674,14 +354,125 @@
       }
     }
   },
-  "replyCannotHere": "Sandy cannot do that yet.",
-  "replyAlreadyMade": "The list from {name} is already made. Nothing was changed.",
-  "@replyAlreadyMade": {
+  "showInFinder": "Show in Finder",
+  "connectTitle": "Connect your ChatGPT to start",
+  "connectButton": "Continue with ChatGPT",
+  "factSent": "What you write and the files you add are sent to OpenAI to be read",
+  "factOriginals": "Your original files stay unchanged on this computer",
+  "factPlan": "You need a ChatGPT Plus or Pro plan",
+  "connectKept": "You can write your request first. It is kept until you connect",
+  "waitingBrowser": "Waiting for your browser",
+  "finishInBrowser": "Finish signing in there, then come back here",
+  "openPageAgain": "Open the page again",
+  "connectedTitle": "Connected to ChatGPT",
+  "connectedBody": "Sandy can work now",
+  "signedOutTitle": "Sign in to ChatGPT again",
+  "problemDeclined": "Nothing was connected, because you said no in the browser",
+  "problemNotAllowed": "Sandy may not use this account. A ChatGPT Plus or Pro plan is needed",
+  "problemTimedOut": "The sign-in was not finished in time",
+  "problemOffline": "There was no internet connection",
+  "problemFailed": "The sign-in did not work",
+  "usingPlan": "Using your ChatGPT plan",
+  "usingTest": "Using a test program on this computer",
+  "testBrain": "Test",
+  "seeUsage": "See your usage",
+  "signOut": "Sign out",
+  "doingThinking": "Sandy is thinking",
+  "doingLook": "Looking at your files",
+  "doingRead": "Reading {file}",
+  "doingWrite": "Making {file}",
+  "doingWriteFile": "Making a file",
+  "doingRun": "Working with a small program",
+  "workSending": "Sending to Sandy",
+  "workQueued": "Sandy takes this after the one above",
+  "troubleNeedsBrain": "Sandy starts on this once you connect. Your request is kept",
+  "troubleSignedOut": "Sandy goes on once you sign in again",
+  "troubleLimit": "Your ChatGPT plan has reached its limit",
+  "troubleLimitUntil": "Your ChatGPT plan has reached its limit. Sandy goes on by itself at {time}",
+  "troubleOffline": "No internet connection. Sandy tries again by itself",
+  "troubleTooLong": "This is more than Sandy can take in at once. Write again with a shorter part or fewer files",
+  "troubleBroken": "Something went wrong and Sandy could not finish",
+  "didLine": "What Sandy did: {list}",
+  "didOnlyAnswer": "only wrote this answer",
+  "didLook": "looked at your files",
+  "didRead": "read {names}",
+  "didWrite": "wrote {names}",
+  "didWriteFile": "wrote a file",
+  "didRun": "ran a small program {count} times",
+  "didRunMade": "{ran} and made {names}",
+  "didSentNothing": "Sandy sent and posted nothing for you",
+  "pageCount": "{count, plural, one{{count} page} other{{count} pages}}",
+  "exampleWrite": "Write a polite message asking my landlord to fix a leaking tap",
+  "exampleWriteGives": "No file needed: a message ready to send",
+  "exampleSheet": "Add up this sheet and tell me what stands out",
+  "exampleSheetGives": "From a sheet or a document: an answer with the figures",
+  "examplePhotos": "Make these photos small enough to send",
+  "examplePhotosGives": "From many photos at once: smaller ones",
+  "@doingRead": {
     "placeholders": {
-      "name": {
+      "file": {
         "type": "String"
       }
     }
   },
-  "replyStillAsking": "Sandy is still waiting for your answer. Nothing was changed."
+  "@doingWrite": {
+    "placeholders": {
+      "file": {
+        "type": "String"
+      }
+    }
+  },
+  "@troubleLimitUntil": {
+    "placeholders": {
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "@didLine": {
+    "placeholders": {
+      "list": {
+        "type": "String"
+      }
+    }
+  },
+  "@didRead": {
+    "placeholders": {
+      "names": {
+        "type": "String"
+      }
+    }
+  },
+  "@didWrite": {
+    "placeholders": {
+      "names": {
+        "type": "String"
+      }
+    }
+  },
+  "@didRunMade": {
+    "placeholders": {
+      "ran": {
+        "type": "String"
+      },
+      "names": {
+        "type": "String"
+      }
+    }
+  },
+  "@didRun": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "@pageCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "didRunOnce": "ran a small program"
 }

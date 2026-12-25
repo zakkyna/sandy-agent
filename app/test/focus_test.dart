@@ -682,7 +682,7 @@ void main() {
       tester,
       DraftStore(tempDir()),
       onSend: (_) => switch (++asked) {
-        1 => Future.value(const OverviewReply('view', '1')),
+        1 => Future.value(const ChatReply('1')),
         2 => answer.future,
         _ => Completer<HostReply?>().future,
       },
@@ -692,7 +692,7 @@ void main() {
     }
     final key = state.outbox.requests.last.key;
     await tabTo(tester, 'edit $key');
-    answer.complete(const OverviewReply('view', '1'));
+    answer.complete(const ChatReply('1'));
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('edit-2')), findsNothing);
     await press(tester, LogicalKeyboardKey.enter);
@@ -714,7 +714,7 @@ void main() {
         onSend: (frozen) {
           sent.add(frozen);
           return ++asked == 1
-              ? Future.value(const OverviewReply('view', '1'))
+              ? Future.value(const ChatReply('1'))
               : Completer<HostReply?>().future;
         },
       );

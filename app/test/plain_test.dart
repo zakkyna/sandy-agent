@@ -485,7 +485,7 @@ void main() {
         DraftStore(tempDir()),
         languages: [language],
         ports: Ports(files: files, transfer: transfer),
-        onSend: (_) async => const OverviewReply('view', '1'),
+        onSend: (_) async => const ChatReply('1'),
       );
       Future<void> send(String words, [IncomingFile? file]) async {
         await tester.enterText(find.byKey(const Key('composer')), words);
@@ -563,7 +563,7 @@ void main() {
         languages: [language],
         onSend: (_) async {
           sent++;
-          return const OverviewReply('view', '1');
+          return const ChatReply('1');
         },
       );
       state.outbox.add(
