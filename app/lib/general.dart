@@ -349,7 +349,11 @@ class GeneralScreenState extends State<GeneralScreen>
       _holdEnter = false;
       _draft.revision = '${int.parse(_draft.revision) + 1}';
       if (_offer?.version != composer.version) _offer = null;
-      if (_item(_removedFile?.file.id) != null) _removedFile = null;
+      // It is back, by undo or because the same file was added again.
+      final gone = _removedFile?.file;
+      bool back(Ref f) =>
+          f.id == gone?.id || (f.handle != null && f.handle == gone?.handle);
+      if ([...composer.files, ...composer.refs].any(back)) _removedFile = null;
       if (composer.text.isNotEmpty) _suggestionDismissed = true;
     }
     // A selection alone decides whether Format shows.

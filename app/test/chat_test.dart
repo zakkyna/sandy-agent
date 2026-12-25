@@ -1627,6 +1627,22 @@ void main() {
     await tester.pumpAndSettle();
   });
 
+  // Use: a person removes a file, corrects it and adds it again. The offer to
+  // bring the removed one back would undo the correction, so it is gone.
+  testWidgets('a removed file added again is not offered back', (tester) async {
+    final state = await pumpApp(tester, DraftStore(tempDir()));
+    state.ingest([const IncomingFile('a.csv', 3, '/a.csv')]);
+    await tester.pumpAndSettle();
+    final id = state.composer.files.single.id;
+    await tester.tap(find.byKey(Key('remove-$id')));
+    await tester.pumpAndSettle();
+    expect(find.text('Removed a.csv'), findsOneWidget);
+    state.ingest([const IncomingFile('a.csv', 14, '/a.csv')]);
+    await tester.pumpAndSettle();
+    expect(find.text('Removed a.csv'), findsNothing);
+    expect(state.composer.files.single.size, 14);
+  });
+
   // Use: the card of made files on a laptop window is as wide as the answer.
   testWidgets('the made files are as wide as the answer above them', (
     tester,
