@@ -190,6 +190,14 @@ Tools get copies of the files, permitted kinds of action, limits and a deadline.
 
 **What counts as a correct result.** No rule can know this for every request. Today the host compares the originals and opens each made file, and the prompt asks the brain to look at its result. Showing the brain its made pages once, tracing figures to something read or calculated and naming what was not checked are not built. See [honest results](SANDY-AGENT.md#honest-results). This does not prove an answer right.
 
+**The first step.** Before the brain is first asked about a message, the loop writes one `read_file` call for the files that came with it (at most 20, and a picture only when it is the only file). It passes the gate and the journal like any call, so what a file says stays the outcome of a call and is never Sandy's word to the brain.
+
+**What changed.** Before made files are handed over, the program compares each with a file of the same kind in `attached/` or `results/` that has its name or holds at least half of what the new one says of its own; headings and the names of sheets and slides do not count. A line that only moved is neither gone nor new, and in a PDF neither are words that only break at other places. The card of a file is written from this comparison, not from what the brain says.
+
+**The fresh look.** Only when a line is gone and nothing stands in its place, one separate request without tools gets the request, the answer, the comparison and the new file. A reply that begins with OK changes nothing. Otherwise the finding goes back once. The look never fails a job: when the mend breaks off, the first answer is handed over with the files from before it, a copy of which is kept beside the job folder.
+
+**First text recognition.** macOS builds its recognition model at first use, which can take longer than one reading may. The host therefore reads a picture of its own once for each version of the reader, in the background, and gives way to every reading a person waits for.
+
 **Artifact consistency.** Write to a temporary file on the managed volume, finish and verify the bytes, then promote to a new immutable location before committing its metadata. Keep the current pointer and evidence in one transaction. A crash before commit can leave an unreferenced file. Collect it only after checking live work, backup references and a grace period. A missing or corrupt referenced file makes the result unavailable until verified recovery. Never silently point to an older file as current.
 
 ### Auto-Find the Right Tools
