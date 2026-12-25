@@ -151,6 +151,8 @@ pub trait Tools: Send + Sync {
 
 /// How the outcome of a program begins that ran to its end without an error.
 pub const RAN_WELL: &str = "exit: 0\n";
+/// How it begins when the time limit ended the program.
+pub const TIMED_OUT: &str = "stopped after 120 s";
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Outcome {

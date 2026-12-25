@@ -3,7 +3,9 @@
 use crate::names::one_name;
 use crate::store::journal::{Asked, Attached, CallRow, Handed, Job, LEFT_OUT, NewFile, StepRow};
 use crate::workspace::Workspace;
-use sandy_core::agent::{Brain, Entry, Outcome, RAN_WELL, Step, ToolSpec, Tools, Trouble};
+use sandy_core::agent::{
+    Brain, Entry, Outcome, RAN_WELL, Step, TIMED_OUT, ToolSpec, Tools, Trouble,
+};
 use sandy_core::policy::gate::{Kind, allows, repeats};
 use sandy_core::ports::{Artifact, Artifacts, Cancellation, UnixMillis};
 use sandy_core::protocol::{MessagePart, ReferenceTarget, RefusalCode};
@@ -401,6 +403,26 @@ fn flat_name(out: &Path, file: &Path) -> String {
     parts.join(" - ")
 }
 
+/// Every path of an attached file with its name. Files that share a name keep
+/// the number their path has, which alone tells them apart.
+fn attached_as_seen(attached: &HashMap<(String, String), String>) -> Vec<(String, String)> {
+    let same = |name: &str| one_name(&clean_name(name));
+    let mut count = HashMap::new();
+    for (name, _) in attached.keys() {
+        *count.entry(same(name)).or_insert(0) += 1;
+    }
+    attached
+        .iter()
+        .map(|((name, _), path)| {
+            let shown = match path.rsplit_once('/') {
+                Some((_, numbered)) if count[&same(name)] > 1 => numbered.into(),
+                _ => clean_name(name),
+            };
+            (path.clone(), shown)
+        })
+        .collect()
+}
+
 /// `say` with every path of a file of this job replaced by the name the person
 /// sees that file under. The brain is told paths and repeats them.
 fn as_seen(say: &str, mut files: Vec<(String, String)>) -> String {
@@ -568,11 +590,14 @@ fn person(asked: &Asked, paths: &Paths, talk: &mut Vec<Entry>) {
 }
 
 /// Whether a call cannot have got the job further: it only read, it did not run,
-/// or its program ended with an error.
+/// or its program ended with an error. One that the time limit ended may have got
+/// further.
 fn got_nowhere(row: &CallRow) -> bool {
     match (&row.outcome, row.kind) {
         (Some(Outcome::Refused(_)), _) | (_, Some(Kind::Read)) => true,
-        (Some(Outcome::Done { text, .. }), Some(Kind::Run)) => !text.starts_with(RAN_WELL),
+        (Some(Outcome::Done { text, .. }), Some(Kind::Run)) => {
+            !text.starts_with(RAN_WELL) && !text.starts_with(TIMED_OUT)
+        }
         _ => false,
     }
 }
@@ -1057,11 +1082,7 @@ impl Turn<'_> {
                     .map_err(|_| RefusalCode::StorageUnavailable)?;
                 let mut files = Vec::new();
                 // Every path of a file of this job, with the name the person sees.
-                let mut seen: Vec<(String, String)> = paths
-                    .attached
-                    .iter()
-                    .map(|((name, _), path)| (path.clone(), clean_name(name)))
-                    .collect();
+                let mut seen = attached_as_seen(&paths.attached);
                 seen.extend(handed_before.iter().filter_map(|file| {
                     Some((paths.results.get(&file.id)?.clone(), file.name.clone()))
                 }));

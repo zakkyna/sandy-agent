@@ -29,13 +29,14 @@ class AnswerText extends StatelessWidget {
   const AnswerText(this.source, {this.files = const [], super.key});
   final String source;
 
-  /// Stand after the first paragraph. A text that starts with something else
-  /// stays whole, and they follow it.
+  /// Stand after the first paragraph, and after a list, table or code that
+  /// follows it. A text that starts with something else stays whole, and they
+  /// follow it.
   final List<Widget> files;
 
   @override
   Widget build(BuildContext context) {
-    final (blocks, opens) = _blocks(context);
+    final (blocks, opening) = _blocks(context);
     final children = <Widget>[
       for (final (i, block) in blocks.indexed)
         Padding(
@@ -43,7 +44,7 @@ class AnswerText extends StatelessWidget {
           child: block,
         ),
     ];
-    final at = opens ? 1 : children.length;
+    final at = opening ?? children.length;
     if (files.isNotEmpty) {
       children.insert(
         at,
@@ -73,8 +74,9 @@ class AnswerText extends StatelessWidget {
     );
   }
 
-  /// The blocks, and whether the first one is a plain paragraph.
-  (List<Widget>, bool) _blocks(BuildContext context) {
+  /// The blocks, and how many of them a first plain paragraph takes with it:
+  /// itself and what it opens. Null when the first one is something else.
+  (List<Widget>, int?) _blocks(BuildContext context) {
     final c = SandyColors.of(context);
     final style = Theme.of(context).textTheme.bodyLarge!;
     final strong = style.copyWith(fontWeight: FontWeight.w600);
@@ -84,12 +86,19 @@ class AnswerText extends StatelessWidget {
     final paragraph = <String>[];
     var room = _maxCells;
     var opens = false;
+    // The lists, tables and code, by their place in blocks.
+    final opened = <int>{};
 
     Widget rich(String words, TextStyle base) =>
         Text.rich(TextSpan(children: _spans(words, mono)), style: base);
     void flush() {
       if (paragraph.isEmpty) return;
       if (blocks.isEmpty) opens = true;
+      // Indented words under an item are still the list's.
+      if (opened.contains(blocks.length - 1) &&
+          paragraph.first.startsWith(RegExp(r'\s'))) {
+        opened.add(blocks.length);
+      }
       blocks.add(rich(paragraph.join('\n'), style));
       paragraph.clear();
     }
@@ -119,6 +128,7 @@ class AnswerText extends StatelessWidget {
           if (lines[i].trimLeft().startsWith('```')) break;
           code.add(lines[i]);
         }
+        opened.add(blocks.length);
         blocks.add(plain(code));
       } else if (line.contains('|') &&
           i + 1 < lines.length &&
@@ -134,6 +144,7 @@ class AnswerText extends StatelessWidget {
         }
         i--;
         final size = head.length * rows.length;
+        opened.add(blocks.length);
         if (size > room) {
           blocks.add(plain(lines.sublist(start, i + 1)));
           continue;
@@ -175,6 +186,7 @@ class AnswerText extends StatelessWidget {
         flush();
         final mark = match[2]!;
         final number = RegExp(r'^\d').hasMatch(mark);
+        opened.add(blocks.length);
         blocks.add(
           Padding(
             padding: EdgeInsetsDirectional.only(
@@ -202,7 +214,12 @@ class AnswerText extends StatelessWidget {
       }
     }
     flush();
-    return (blocks, opens);
+    if (!opens) return (blocks, null);
+    var taken = 1;
+    while (opened.contains(taken)) {
+      taken++;
+    }
+    return (blocks, taken);
   }
 
   static List<InlineSpan> _spans(String words, TextStyle mono) {

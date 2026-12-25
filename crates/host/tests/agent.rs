@@ -178,6 +178,24 @@ fn a_second_file_of_the_same_name_is_numbered() {
     assert_eq!(last_outcome(&shown[1]), &done("second", &[]));
 }
 
+// Use: a person adds two files of the same name, such as two photos called
+// image.jpg by the phone. The answer has to say which one it means.
+#[test]
+fn the_answer_tells_two_files_of_one_name_apart() {
+    let desk = Desk::new();
+    desk.ask(
+        "Which first?",
+        &[("bill.txt", b"10"), ("bill.txt", b"20"), ("note.txt", b"x")],
+    );
+    let brain = Prepared::new([say(
+        "attached/bill.txt is 10. attached/bill (2).txt is 20. See attached/note.txt.",
+    )]);
+    assert_eq!(
+        work(&desk, 0, &brain, &Bench::default())["reply"]["text"],
+        "bill.txt is 10. bill (2).txt is 20. See note.txt."
+    );
+}
+
 // Fault: the file is still on its way when the message arrives.
 #[test]
 fn a_job_waits_for_its_file() {
@@ -468,6 +486,27 @@ fn a_program_that_ran_well_is_not_taken_for_a_circle() {
     assert_eq!(state(&turn).0, "finished");
     assert_eq!(tools.ran().len(), 5);
     assert_eq!(desk.file_bytes(&turn["reply"]["files"][0]), b"01234");
+}
+
+// Fault: long work that does not watch its own time. The time limit ends every
+// run with the same words while a file grows.
+#[test]
+fn a_program_ended_by_the_time_limit_is_not_taken_for_a_circle() {
+    let desk = Desk::new();
+    desk.ask("A long book", &[]);
+    let parts = std::sync::atomic::AtomicUsize::new(0);
+    let tools = Bench::running(move |folder, _, _| {
+        let part = parts.fetch_add(1, Ordering::SeqCst);
+        let book = folder.join("out/book.txt");
+        let had = std::fs::read_to_string(&book).unwrap_or_default();
+        std::fs::write(book, format!("{had}{part}")).unwrap();
+        Some(done("stopped after 120 s\nstdout:\n", &["book.txt"]))
+    });
+    let brain = Prepared::new([run("a"), run("b"), run("c"), run("d"), say("Done.")]);
+    let turn = work(&desk, 0, &brain, &tools);
+    assert_eq!(state(&turn).0, "finished");
+    assert_eq!(tools.ran().len(), 4);
+    assert_eq!(desk.file_bytes(&turn["reply"]["files"][0]), b"0123");
 }
 
 // Use: a person lets a script be run again and again while it gets further.

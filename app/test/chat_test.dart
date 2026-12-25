@@ -1068,6 +1068,39 @@ void main() {
     }
   });
 
+  // Use: an answer says that three things were changed and lists them, or names
+  // the totals and shows them in a table. A file in between cuts them apart.
+  testWidgets('a made file does not part a sentence from what it opens', (
+    tester,
+  ) async {
+    for (final words in const [
+      'Only these changed:\n\n- the date\n- Last words',
+      'Only these changed:\n1. the date\n\n   in both places\n2. Last words',
+      'The totals:\n\n| Totals |\n| --- |\n| Last words |',
+      'Run this:\n\n```\nLast words\n```',
+    ]) {
+      await start(
+        tester,
+        turns: [
+          turn(
+            'm1',
+            'Change the invitation',
+            work: work('finished'),
+            reply: answer(
+              '$words\n\nAnything else?',
+              files: [file('invite.csv', 'text/csv')],
+            ),
+          ),
+        ],
+      );
+      final card = tester.getTopLeft(byKey('open-file_invite.csv')).dy;
+      double top(String text) =>
+          tester.getTopLeft(find.text(text, findRichText: true)).dy;
+      expect(card, greaterThan(top('Last words')), reason: words);
+      expect(card, lessThan(top('Anything else?')), reason: words);
+    }
+  });
+
   // Use: many photos are made smaller at once, and each comes back as a file.
   // Twelve cards put the rest of the answer ten screens down.
   testWidgets('many files leave the rest of the answer in reach', (
