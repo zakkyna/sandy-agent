@@ -31,6 +31,10 @@ const MAX_CALLS: usize = 60;
 const MAX_TIME_MS: u64 = 15 * 60 * 1000;
 /// The most characters of an outcome of this job in the shorter talk.
 const SHORTER: usize = 30_000;
+/// The most pictures of a talk, and how many stay when there are more. Taking
+/// some out seldom keeps the start of the talk as it was.
+const MOST_PICTURES: usize = 12;
+const PICTURES_LEFT: usize = 9;
 /// Older jobs the brain is shown, the one before the current one included.
 const MAX_OLDER: usize = 20;
 const MAX_FOLDER_FILES: usize = 50;
@@ -995,6 +999,11 @@ impl Turn<'_> {
                 )?;
                 continue;
             }
+            // Old pictures make room before the talk is sent, and the steps are
+            // read again without them.
+            if self.drop_pictures()? {
+                continue;
+            }
             let specs = if ceiling || again {
                 Vec::new()
             } else {
@@ -1139,6 +1148,17 @@ impl Turn<'_> {
             .add_brain_step(&self.job, &step, &known, None, now);
         self.kept(added)?;
         Ok(true)
+    }
+
+    /// Of the job before and this one, the two the brain is shown in full.
+    fn drop_pictures(&self) -> Result<bool, RefusalCode> {
+        let store = &self.workspace.store;
+        let shown: Vec<String> = store
+            .asked(&self.job, 2)?
+            .into_iter()
+            .map(|asked| asked.work_id)
+            .collect();
+        store.drop_pictures(&self.job, &shown, MOST_PICTURES, PICTURES_LEFT)
     }
 
     fn trouble(&self, trouble: Trouble) -> Result<(), RefusalCode> {

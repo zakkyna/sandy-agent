@@ -314,8 +314,8 @@ impl Store {
             for (number, picture) in pictures.iter().enumerate() {
                 write(
                     tx,
-                    "INSERT INTO pictures(work_id,step,call,ordinal,media_type,bytes) VALUES(?1,?2,?3,?4,?5,?6)",
-                    params![job.id, step, ordinal, number as i64, picture.media_type, picture.bytes],
+                    "INSERT INTO pictures(work_id,step,call,ordinal,media_type,bytes,name) VALUES(?1,?2,?3,?4,?5,?6,?7)",
+                    params![job.id, step, ordinal, number as i64, picture.media_type, picture.bytes, picture.name],
                 )?;
             }
             Ok(())
@@ -415,6 +415,48 @@ impl Store {
         self.hook("after_look");
         Ok(noted)
     }
+    /// When the pictures of these jobs are more than `most`, takes the oldest
+    /// out for good until `left` are left, and notes it in what came of their
+    /// calls. Those of this job's last step of the brain stay: it has not seen
+    /// them. True when one was taken out.
+    pub(crate) fn drop_pictures(
+        &self,
+        job: &Job,
+        works: &[String],
+        most: usize,
+        left: usize,
+    ) -> Result<bool, RefusalCode> {
+        let works = serde_json::json!(works).to_string();
+        let dropped = self.change(job, |tx| {
+            let mut statement = err(tx.prepare("SELECT p.work_id,p.step,p.call,p.ordinal,p.name,p.work_id=?2 AND p.step=(SELECT MAX(seq) FROM steps WHERE work_id=?2 AND speaker='brain') FROM pictures p JOIN work w ON w.id=p.work_id JOIN messages m ON m.id=w.message_id WHERE p.work_id IN (SELECT value FROM json_each(?1)) ORDER BY m.seq,p.step,p.call,p.ordinal"))?;
+            type Row = (String, i64, i64, i64, String, bool);
+            let pictures: Vec<Row> = err(err(statement.query_map(params![works, job.id], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?))
+            }))?
+            .collect())?;
+            if pictures.len() <= most {
+                return Ok(false);
+            }
+            let mut dropped = false;
+            let old = pictures.iter().filter(|picture| !picture.5);
+            for (work, step, call, ordinal, name, _) in old.take(pictures.len() - left) {
+                write(
+                    tx,
+                    "DELETE FROM pictures WHERE work_id=?1 AND step=?2 AND call=?3 AND ordinal=?4",
+                    params![work, step, call, ordinal],
+                )?;
+                let name = if name.is_empty() { "of an earlier step" } else { name };
+                write(
+                    tx,
+                    "UPDATE calls SET outcome=outcome||?4 WHERE work_id=?1 AND step=?2 AND ordinal=?3",
+                    params![work, step, call, format!("\n(Picture {name} was taken out to save room. Do not say anything about it from memory. Read the file again to see it.)")],
+                )?;
+                dropped = true;
+            }
+            Ok(dropped)
+        })?;
+        Ok(dropped.unwrap_or(false))
+    }
     /// Throws away the steps of a job that goes on, because the files they were
     /// made with have changed. Nothing a step does reaches outside the job
     /// folder; once something can be sent, what was sent has to stay.
@@ -496,7 +538,7 @@ impl Store {
         }))?
         .collect())?;
         let mut calls = err(db.prepare("SELECT ordinal,call_id,tool,arguments,kind,begun IS NOT NULL,files,outcome,refused FROM calls WHERE work_id=?1 AND step=?2 ORDER BY ordinal"))?;
-        let mut pictures = err(db.prepare("SELECT media_type,bytes FROM pictures WHERE work_id=?1 AND step=?2 AND call=?3 ORDER BY ordinal"))?;
+        let mut pictures = err(db.prepare("SELECT media_type,bytes,name FROM pictures WHERE work_id=?1 AND step=?2 AND call=?3 ORDER BY ordinal"))?;
         for step in &mut steps {
             step.calls = err(err(calls.query_map(params![work_id, step.seq], |r| {
                 let kind = r
@@ -538,6 +580,7 @@ impl Store {
                         params![work_id, step.seq, call.ordinal],
                         |r| {
                             Ok(Picture {
+                                name: r.get(2)?,
                                 media_type: r.get(0)?,
                                 bytes: r.get(1)?,
                             })

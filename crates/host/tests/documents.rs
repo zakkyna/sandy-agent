@@ -7,9 +7,9 @@ mod desk;
 #[path = "common/prepared.rs"]
 mod prepared;
 
-use desk::Desk;
+use desk::{Bench, Desk};
 use prepared::{Prepared, call, say};
-use sandy_core::agent::{Brain, Call, Entry, Outcome, Step, ToolSpec, Trouble};
+use sandy_core::agent::{Brain, Call, Entry, Outcome, Picture, Step, ToolSpec, Trouble};
 use sandy_core::ports::{Cancellation, IdSource};
 use sandy_host::agent::run_until_idle;
 use sandy_host::tools::Toolbox;
@@ -494,4 +494,101 @@ fn the_fresh_look_survives_a_kill_at_every_point() {
         killed += 1;
     }
     assert!(killed > 12, "{killed}");
+}
+
+/// A tool that makes as many pictures as its call asks for.
+fn pictures() -> Bench {
+    Bench::running(|_, call, _| {
+        let many = call.arguments["many"].as_u64().unwrap();
+        Some(Outcome::Done {
+            text: "Looked.".into(),
+            pictures: (0..many)
+                .map(|at| Picture {
+                    name: format!("attached/{}-{at}.jpg", call.id),
+                    media_type: "image/jpeg".into(),
+                    bytes: vec![1],
+                })
+                .collect(),
+            made: Vec::new(),
+            unread: Vec::new(),
+        })
+    })
+}
+
+fn photos(id: &str, many: u64) -> Result<Step, Trouble> {
+    call(id, "run_program", json!({"many": many}))
+}
+
+/// The names of the pictures the brain is shown, and every outcome's text.
+fn seen(shown: &[Entry]) -> (Vec<String>, String) {
+    let (mut names, mut words) = (Vec::new(), String::new());
+    for entry in shown {
+        if let Entry::Outcome {
+            outcome: Outcome::Done { text, pictures, .. },
+            ..
+        } = entry
+        {
+            names.extend(pictures.iter().map(|picture| picture.name.clone()));
+            words.push_str(text);
+        }
+    }
+    (names, words)
+}
+
+// Use: a job on photos looks at many of them, and every one was sent again with
+// every step. Past 12 the oldest are taken out until 9 are left, for good, and a
+// note says so. Seldom, so that the start of the talk stays as it was.
+#[test]
+fn old_pictures_are_taken_out_when_a_talk_holds_too_many() {
+    let mut desk = Desk::new();
+    desk.ask("Sort my photos", &[]);
+    let brain = Prepared::new([
+        photos("a", 5),
+        photos("b", 5),
+        photos("c", 3),
+        photos("d", 2),
+        say("Sorted."),
+    ]);
+    run_until_idle(desk.workspace(), &brain, &pictures());
+    let shown = brain.shown.lock().unwrap();
+    assert_eq!(seen(&shown[2]).0.len(), 10);
+    let (names, words) = seen(&shown[3]);
+    assert_eq!(names.len(), 9);
+    assert_eq!(names[0], "attached/a-4.jpg");
+    assert!(
+        words.contains("(Picture attached/a-0.jpg was taken out to save room. Do not say anything about it from memory. Read the file again to see it.)"),
+        "{words}"
+    );
+    assert_eq!(seen(&shown[4]).0.len(), 11);
+    drop(shown);
+    desk.reopen();
+    desk.ask("And these", &[]);
+    let brain = Prepared::new([photos("e", 2), say("Done.")]);
+    run_until_idle(desk.workspace(), &brain, &pictures());
+    let shown = brain.shown.lock().unwrap();
+    let (names, words) = seen(&shown[0]);
+    assert_eq!(names.len(), 11);
+    assert!(!names.contains(&"attached/a-0.jpg".to_string()));
+    assert_eq!(words.matches("attached/a-0.jpg was taken out").count(), 1);
+    // The next step brings them past 12 again.
+    let names = seen(&shown[1]).0;
+    assert_eq!((names.len(), names[8].as_str()), (9, "attached/e-1.jpg"));
+}
+
+// Use: one step reads fourteen photos at once. The model has not seen any of
+// them, so none of them is taken out before it has.
+#[test]
+fn pictures_the_model_has_not_seen_are_not_taken_out() {
+    let desk = Desk::new();
+    desk.ask("Which is sharpest?", &[]);
+    let brain = Prepared::new([
+        photos("a", 2),
+        photos("b", 14),
+        photos("c", 1),
+        say("The third."),
+    ]);
+    run_until_idle(desk.workspace(), &brain, &pictures());
+    let shown = brain.shown.lock().unwrap();
+    assert_eq!(seen(&shown[2]).0.len(), 14);
+    assert_eq!(seen(&shown[3]).0.len(), 9);
 }

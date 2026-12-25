@@ -52,6 +52,12 @@ pub(super) fn read_file(
         if !text.ends_with('\n') {
             text.push('\n');
         }
+        // Each picture is named by its file, and by its page when it is one.
+        for picture in &mut pictures[before.1..] {
+            picture
+                .name
+                .insert_str(0, path.strip_prefix("./").unwrap_or(path));
+        }
         let more: usize = pictures[before.1..].iter().map(|p| p.bytes.len()).sum();
         if held + text.len() - before.0 + more > HELD {
             text.truncate(before.0);
@@ -136,6 +142,7 @@ fn picture(answer: &Value) -> Result<Picture, String> {
         .as_str()
         .and_then(crate::workspace::decode_base64)
         .map(|bytes| Picture {
+            name: String::new(),
             media_type: "image/jpeg".into(),
             bytes,
         })
@@ -255,7 +262,10 @@ fn one(
     }
     if look && matches!(extension, "pdf" | "docx" | "doc" | "rtf" | "odt") {
         let seen = reader::ask("look", file, Some(page), stop)?;
-        pictures.push(picture(&seen)?);
+        pictures.push(Picture {
+            name: format!(", page {}", seen["page"]),
+            ..picture(&seen)?
+        });
         let rough = if extension == "pdf" {
             "as it looks"
         } else {

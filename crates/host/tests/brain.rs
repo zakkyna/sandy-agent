@@ -144,6 +144,7 @@ fn a_call_goes_back_with_its_reasoning_and_its_picture() {
             outcome: Outcome::Done {
                 text: "page 1".into(),
                 pictures: vec![Picture {
+                    name: "attached/bill.pdf, page 1".into(),
                     media_type: "image/png".into(),
                     bytes: b"abc".to_vec(),
                 }],
@@ -161,6 +162,7 @@ fn a_call_goes_back_with_its_reasoning_and_its_picture() {
     assert_eq!(
         input[3]["output"],
         json!([{"type":"input_text","text":"page 1"},
+               {"type":"input_text","text":"Picture: attached/bill.pdf, page 1"},
                {"type":"input_image","image_url":"data:image/png;base64,YWJj"}])
     );
     assert_eq!(input.as_array().unwrap().len(), 4);

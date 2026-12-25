@@ -129,13 +129,20 @@ pub fn input(talk: &[Entry], way: Way) -> Vec<Value> {
                         text.clone().into()
                     }
                     Outcome::Done { text, pictures, .. } => {
-                        let shown = pictures.iter().map(|picture| {
+                        // The name right before each picture, so that no model
+                        // takes one for another.
+                        let shown = pictures.iter().flat_map(|picture| {
                             let mut part = json!({"type":"input_image","image_url":format!(
                                 "data:{};base64,{}", picture.media_type, base64(&picture.bytes))});
                             if matches!(way, Way::Openrouter { .. }) {
                                 part["detail"] = "auto".into();
                             }
-                            part
+                            // One stored before pictures had names has none.
+                            let name = (!picture.name.is_empty()).then(|| {
+                                let name = format!("Picture: {}", picture.name);
+                                json!({"type":"input_text","text":name})
+                            });
+                            name.into_iter().chain([part])
                         });
                         if apart {
                             held.extend(shown);

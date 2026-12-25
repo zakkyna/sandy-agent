@@ -202,6 +202,9 @@ pub enum Outcome {
 /// A picture for the brain to look at.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Picture {
+    /// What it shows: a path in the job folder, with the page when it is one of
+    /// a file, such as "attached/bill.pdf, page 2". Said right before it.
+    pub name: String,
     pub media_type: String,
     pub bytes: Vec<u8>,
 }
