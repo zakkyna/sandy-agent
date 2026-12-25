@@ -59,7 +59,7 @@ fn did(db: &Connection, work: &str, handed: &[HandedFile]) -> Result<Vec<Did>, R
     let mut statement = err(db.prepare(
         // A read of nothing but drafts is not a read of the person's files. A
         // file of theirs that could not be read was looked at all the same.
-        "SELECT kind,files FROM calls WHERE work_id=?1 AND refused=0 AND NOT (tool='read_file' AND files='[]' AND instr(replace(arguments,'\"./','\"'),'\"attached/')=0 AND instr(replace(arguments,'\"./','\"'),'\"results/')=0) ORDER BY step,ordinal",
+        "SELECT kind,files FROM calls WHERE work_id=?1 AND refused=0 AND NOT (tool IN ('read_file','compare_files') AND files='[]' AND instr(replace(arguments,'\"./','\"'),'\"attached/')=0 AND instr(replace(arguments,'\"./','\"'),'\"results/')=0) ORDER BY step,ordinal",
     ))?;
     let calls: Vec<(String, String)> =
         err(err(statement.query_map([work], |r| Ok((r.get(0)?, r.get(1)?))))?.collect())?;

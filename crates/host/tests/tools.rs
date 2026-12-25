@@ -268,6 +268,92 @@ fn what_is_read_before_the_first_question() {
     assert_eq!(first(&many).len(), 20);
 }
 
+// Use, U21: a person has two versions of a list and asks what changed.
+#[test]
+fn two_files_are_compared_line_by_line() {
+    let job = Job::new()
+        .with(
+            "attached/old.csv",
+            "item,price\nrice,62000\nsugar,18000\neggs,30000\n",
+        )
+        .with(
+            "out/new.csv",
+            "item,price\r\nrice,65000\r\neggs,30000\r\noil,20000",
+        );
+    let compare = |new: &str| {
+        let arguments = json!({"original":"attached/old.csv","new":new});
+        job.done("compare_files", arguments).0
+    };
+    assert_eq!(
+        compare("out/new.csv"),
+        "Lines of the original that are no longer there:\nrice,62000\nsugar,18000\nLines that are new:\nrice,65000\noil,20000\nAll other lines are the same."
+    );
+    assert_eq!(compare("attached/old.csv"), "Every line is the same.");
+    let about = call(
+        "compare_files",
+        json!({"original":"attached/old.csv","new":"out/new.csv"}),
+    );
+    assert_eq!(Toolbox::new().about(job.0.path(), &about), ["old.csv"]);
+    let word = |text: &str| {
+        format!(
+            "<w:document><w:body><w:p><w:r><w:t>Invitation</w:t></w:r></w:p><w:p><w:r><w:t>{text}</w:t></w:r></w:p></w:body></w:document>"
+        )
+    };
+    zipped(
+        &job.path("attached/a.docx"),
+        &[("word/document.xml", &word("Saturday 9 January"))],
+    );
+    zipped(
+        &job.path("out/b.docx"),
+        &[("word/document.xml", &word("Saturday 16 January"))],
+    );
+    let text = job
+        .done(
+            "compare_files",
+            json!({"original":"attached/a.docx","new":"out/b.docx"}),
+        )
+        .0;
+    assert!(
+        text.starts_with("Lines of the original that are no longer there:\nSaturday 9 January\n"),
+        "{text}"
+    );
+}
+
+// Fault: two files that are very long, or share almost nothing, or one that is
+// no text. Sandy says so and does not work on for minutes.
+#[test]
+fn files_that_cannot_be_compared_are_said_to_be_so() {
+    let lines = |from: usize, many: usize| -> String {
+        (from..from + many).map(|n| format!("row {n}\n")).collect()
+    };
+    let changed = lines(0, 40_000).replace("row 7\n", "row seven\n");
+    let job = Job::new()
+        .with("attached/long.txt", lines(0, 40_000))
+        .with("attached/longer.txt", lines(0, 60_000))
+        .with("attached/other.txt", lines(100_000, 40_000))
+        .with("out/long.txt", changed.replace("row 39000\n", ""))
+        .with("attached/a.zip", b"PK\0\0");
+    let compare = |original: &str, new: &str| {
+        let arguments = json!({"original":original,"new":new});
+        job.done("compare_files", arguments).0
+    };
+    assert_eq!(
+        compare("attached/long.txt", "out/long.txt"),
+        "Lines of the original that are no longer there:\nrow 7\nrow 39000\nLines that are new:\nrow seven\nAll other lines are the same."
+    );
+    let started = std::time::Instant::now();
+    for new in ["attached/other.txt", "attached/longer.txt"] {
+        let said = compare("attached/long.txt", new);
+        assert!(said.contains("too long or too different"), "{said}");
+    }
+    assert!(started.elapsed() < std::time::Duration::from_secs(30));
+    let why = job.refused(
+        "compare_files",
+        json!({"original":"attached/a.zip","new":"out/long.txt"}),
+    );
+    assert!(why.contains("cannot be compared"), "{why}");
+}
+
 // Use: a cheap model behind the running app sent the list of files as a text,
 // was told to send a list 31 times and got nowhere.
 #[test]

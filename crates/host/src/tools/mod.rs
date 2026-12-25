@@ -1,4 +1,5 @@
 //! The general tools. Everything they touch lies in the folder of one job.
+mod compare;
 #[cfg(target_os = "macos")]
 mod confine;
 mod office;
@@ -364,6 +365,7 @@ fn dispatch(folder: &Path, call: &Call, stop: &dyn Cancellation) -> Result<Outco
     };
     match call.tool.as_str() {
         "list_files" => Ok(list_files(&job, stop)),
+        compare::NAME => compare::compare_files(&job, text("original")?, text("new")?, stop),
         "read_file" => {
             let paths: Vec<&str> = arguments["paths"]
                 .as_array()
@@ -432,6 +434,7 @@ impl Tools for Toolbox {
                 &["language", "code"],
             ));
         }
+        specs.push(compare::tool());
         specs
     }
 
@@ -440,15 +443,17 @@ impl Tools for Toolbox {
         // A call that does not fit does not run; its names are read as they came.
         let call = self.fitted(call).unwrap_or_else(|_| call.clone());
         match call.tool.as_str() {
-            "read_file" => {
+            "read_file" | compare::NAME => {
                 let Ok(job) = Job::new(folder) else {
                     return Vec::new();
                 };
+                let compared = ["original", "new"].map(|name| &call.arguments[name]);
                 call.arguments["paths"]
                     .as_array()
                     .into_iter()
                     .flatten()
                     .take(20)
+                    .chain(compared)
                     .filter_map(|p| job.file(p.as_str()?).ok())
                     // A draft read back is not a file the person knows.
                     .filter(|p| {

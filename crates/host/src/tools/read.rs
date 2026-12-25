@@ -183,6 +183,55 @@ fn plain(file: &Path) -> Result<Option<String>, String> {
     Ok(Some(String::from_utf8_lossy(&bytes).into_owned()))
 }
 
+/// The text of a file that has no pages, or None when it is not text.
+fn text_of(
+    file: &Path,
+    extension: &str,
+    stop: &dyn Cancellation,
+) -> Result<Option<String>, String> {
+    Ok(if ZIPPED.contains(&extension) {
+        Some(office::text(file, extension, stop)?)
+    } else if matches!(extension, "doc" | "rtf" | "odt") {
+        Some(words(&reader::ask("text", file, None, stop)?).to_string())
+    } else {
+        plain(file)?.map(|found| match extension {
+            "html" | "htm" => office::html(&found),
+            _ => found,
+        })
+    })
+}
+
+/// Whether a page of a PDF was left out or could not be recognised.
+fn not_read(page: &Value) -> bool {
+    page["skipped"] == true || page["unreadable"] == true
+}
+
+/// The text of a file line by line, for comparing: what read_file gives, without
+/// what it says about the file, and without empty lines. None for a picture, for
+/// what is no text and for a PDF that was not read whole.
+pub(super) fn lines(file: &Path, stop: &dyn Cancellation) -> Option<Vec<String>> {
+    let extension = extension(file);
+    let text = match extension.as_str() {
+        picture if PICTURES.contains(&picture) => return None,
+        "pdf" => {
+            let read = reader::ask("pdf", file, None, stop).ok()?;
+            let pages = read["pages"].as_array()?;
+            if pages.iter().any(not_read) {
+                return None;
+            }
+            pages.iter().map(words).collect::<Vec<_>>().join("\n")
+        }
+        other => text_of(file, other, stop).ok()??,
+    };
+    let lines = text.lines().map(str::trim_end);
+    Some(
+        lines
+            .filter(|line| !line.is_empty())
+            .map(String::from)
+            .collect(),
+    )
+}
+
 fn one(
     file: &Path,
     look: bool,
@@ -231,7 +280,6 @@ fn one(
             read["height"]
         ));
         // Said first, so that a cut answer still holds it.
-        let not_read = |page: &Value| page["skipped"] == true || page["unreadable"] == true;
         let skipped: Vec<String> = (1..)
             .zip(&pages)
             .filter(|(_, page)| not_read(page))
@@ -255,16 +303,7 @@ fn one(
         }
         return Ok(());
     }
-    let found = if ZIPPED.contains(&extension) {
-        Some(office::text(file, extension, stop)?)
-    } else if matches!(extension, "doc" | "rtf" | "odt") {
-        Some(words(&reader::ask("text", file, None, stop)?).to_string())
-    } else {
-        plain(file)?.map(|found| match extension {
-            "html" | "htm" => office::html(&found),
-            _ => found,
-        })
-    };
+    let found = text_of(file, extension, stop)?;
     text.push('\n');
     match found {
         Some(found) if found.trim().is_empty() => text.push_str("(no text)"),
