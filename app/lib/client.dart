@@ -171,7 +171,7 @@ class WayFacts {
   final List<String> readers;
   final bool notKept, notLearned;
 
-  /// About how many requests fit in a day.
+  /// About how many small jobs fit in a day.
   final int? jobsADay;
 }
 

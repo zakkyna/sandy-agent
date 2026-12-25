@@ -242,7 +242,7 @@ void main() {
       'state': 'missing',
       'ways': {
         'openrouter': {
-          'readers': ['Relay Co', 'Model Co'],
+          'readers': ['Model Co', 'Other Co'],
           'kept': 'unstated',
           'learned': 'no',
           'jobsADay': 7,
@@ -258,13 +258,13 @@ void main() {
       (
         'en-US',
         [
-          'sent to Relay Co and Model Co to be read',
+          'OpenRouter and to the company that runs the AI, Model Co or Other Co',
           'listed as not learning from it',
           'how long they keep it',
           'It costs nothing',
           'original files stay unchanged',
           'free OpenRouter account',
-          'About 7 requests a day',
+          'About 7 small jobs a day',
         ],
         [
           'sent to OpenAI to be read',
@@ -277,13 +277,13 @@ void main() {
       (
         'id-ID',
         [
-          'dikirim ke Relay Co dan Model Co untuk dibaca',
+          'perusahaan yang menjalankan AI-nya, Model Co atau Other Co',
           'tercatat tidak belajar darinya',
           'Berapa lama disimpan',
           'Tidak ada biaya',
           'File asli Anda tetap utuh',
           'akun OpenRouter gratis',
-          'Sekitar 7 permintaan sehari',
+          'Sekitar 7 pekerjaan kecil sehari',
         ],
         [
           'dikirim ke OpenAI untuk dibaca',
@@ -330,7 +330,7 @@ void main() {
       find.textContaining('do not clearly say whether it is kept'),
       findsOneWidget,
     );
-    expect(find.textContaining('requests a day'), findsNothing);
+    expect(find.textContaining('jobs a day'), findsNothing);
   });
 
   // Use: a person starts free, sees what is left of the day, and signs out.

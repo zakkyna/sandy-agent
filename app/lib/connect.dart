@@ -54,12 +54,15 @@ class ConnectCard extends StatelessWidget {
     final free = way == BrainMaker.openrouter;
     final facts = brain.ways[way] ?? const WayFacts();
     final names = facts.readers;
-    final sent = names.isEmpty
-        ? (free ? t.factFreeSentUnnamed : t.factSent('OpenAI'))
-        : t.factSent(
+    // The free way goes through OpenRouter, to one of the companies named.
+    final sent = !free
+        ? t.factSent(names.isEmpty ? 'OpenAI' : names.join(', '))
+        : names.isEmpty
+        ? t.factFreeSentUnnamed
+        : t.factFreeSent(
             names.length == 1
                 ? names.single
-                : t.listLast(
+                : t.listOr(
                     names.sublist(0, names.length - 1).join(', '),
                     names.last,
                   ),
