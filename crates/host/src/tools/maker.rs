@@ -155,8 +155,8 @@ fn render(
             return Err(format!("Nothing was made: {why}."));
         }
     }
-    let info = serde_json::from_slice(&ran.output.shown)
-        .map_err(|_| "Sandy's maker gave no answer.")?;
+    let info =
+        serde_json::from_slice(&ran.output.shown).map_err(|_| "Sandy's maker gave no answer.")?;
     let size = fs::symlink_metadata(&result).map_err(failed)?;
     if !size.is_file() || size.len() > LARGEST {
         return Err("Nothing was made: the file is larger than 100 MB.".into());

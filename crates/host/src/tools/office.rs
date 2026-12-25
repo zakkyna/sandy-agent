@@ -387,12 +387,14 @@ fn sheets(doc: &mut Doc) -> Result<String, String> {
     let mut out = Words::default();
     for (title, name) in listed(doc, "xl/workbook.xml", "sheet")? {
         out.push_str(&format!("[sheet {title}]\n"));
-        let (mut at, mut kind, mut dated) = (0, String::new(), false);
+        let (mut at, mut next, mut kind, mut dated) = (0, 1, String::new(), false);
         let (mut value, mut formula, mut inside) = (String::new(), String::new(), "");
         walk(&part(doc, &name)?, doc.stop, |node| match node {
-            Node::Start("row", _) => at = 1,
+            Node::Start("row", _) => (at, next) = (1, 1),
             Node::Start("c", a) => {
-                let here = a.get("r").map_or(at, |r| column(r));
+                // Without a place of its own a cell follows the one before it.
+                let here = a.get("r").map_or(next, |r| column(r));
+                next = here + 1;
                 while at < here && !out.over {
                     out.push('\t');
                     at += 1;

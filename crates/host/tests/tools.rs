@@ -170,7 +170,7 @@ fn office_files_are_read_as_text() {
             ("xl/sharedStrings.xml", "<sst><si><t>Rice</t></si></sst>"),
             (
                 "xl/worksheets/sheet1.xml",
-                r#"<worksheet><sheetData><row><c r="A1" t="s"><v>0</v></c><c r="C1" s="1"><v>46381</v></c><c r="D1"><f>SUM(A1:B1)</f></c></row></sheetData></worksheet>"#,
+                r#"<worksheet><sheetData><row><c r="A1" t="s"><v>0</v></c><c r="C1" s="1"><v>46381</v></c><c r="D1"><f>SUM(A1:B1)</f></c></row><row><c><v>1</v></c><c><v>2</v></c><c r="E2"><v>3</v></c><c><v>4</v></c></row></sheetData></worksheet>"#,
             ),
         ],
     );
@@ -201,6 +201,8 @@ fn office_files_are_read_as_text() {
         sheet.contains("[sheet Stock]\nRice\t\t2026-12-25\t=SUM(A1:B1)"),
         "{sheet}"
     );
+    // Some programs leave out where a cell stands: it is the next one.
+    assert!(sheet.contains("\n1\t2\t\t\t3\t4"), "{sheet}");
     assert!(
         job.read("attached/plan.pptx")
             .contains("[slide 1]\nOpening day")
