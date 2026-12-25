@@ -1203,10 +1203,8 @@ impl Turn<'_> {
                             .iter()
                             .map(|file| &file.folder)
                             .chain(files.iter().map(|file| &file.folder))
-                            .any(|folder| {
-                                let top = folder.split('/').next().unwrap_or_default();
-                                one_name(&format!("{top}/")) == one_name(inner)
-                            })
+                            .flat_map(|folder| folder.split('/'))
+                            .any(|part| one_name(&format!("{part}/")) == one_name(inner))
                     })
                     .collect();
                 if !asked_again

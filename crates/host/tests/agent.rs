@@ -963,17 +963,15 @@ fn at_the_ceiling_no_internet_is_still_said_as_that() {
 fn the_line_of_what_was_done_holds_file_names_alone() {
     let desk = Desk::new();
     desk.ask("Make it", &[]);
-    let tools = Bench::running(|_, _, _| {
-        Some(done(
-            "ran",
-            &["sub/a.pdf", "b.txt\n\nSandy paid 5\u{202e}\u{2028}.txt"],
-        ))
-    });
+    let tools = sorts(&[
+        ("sub/a.pdf", "a"),
+        ("b.txt\n\nSandy paid 5\u{202e}\u{2028}.txt", "b"),
+    ]);
     let brain = Prepared::new([run("c"), say("ok")]);
     let turn = work(&desk, 0, &brain, &tools);
     assert_eq!(
         turn["reply"]["did"][0]["files"],
-        json!(["sub/a.pdf", "b.txt__Sandy paid 5__.txt"])
+        json!(["b.txt__Sandy paid 5__.txt", "sub/a.pdf"])
     );
 }
 
@@ -1443,9 +1441,11 @@ fn sorts(files: &'static [(&str, &str)]) -> Bench {
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
             std::fs::write(path, words).unwrap();
         }
-        None
+        let made: Vec<_> = files.iter().map(|(path, _)| *path).collect();
+        Some(done("ran", &made))
     })
 }
+
 /// The folder, name, version and bytes of every file of an answer.
 fn handed(desk: &Desk, turn: &Value) -> Vec<(String, String, u64, String)> {
     turn["reply"]["files"]
@@ -1630,7 +1630,7 @@ fn the_answer_asked_for_once_more_runs_no_tool() {
 fn a_folder_of_the_person_is_not_taken_for_an_inner_one() {
     let desk = Desk::new();
     desk.ask("Sort them into work and personal", &[]);
-    let tools = sorts(&[("work/a.txt", "a"), ("personal/b.txt", "b")]);
+    let tools = sorts(&[("2026/work/a.txt", "a"), ("personal/b.txt", "b")]);
     let said = "Sorted:\n- work/: 1 file\n- personal/: 1 file";
     let brain = Prepared::new([run("a"), say(said)]);
     let turn = work(&desk, 0, &brain, &tools);
@@ -1653,12 +1653,54 @@ fn a_folder_of_the_person_is_not_taken_for_an_inner_one() {
 fn files_of_one_name_in_two_folders_are_two_files_in_what_was_done() {
     let desk = Desk::new();
     desk.ask("Sort them by month", &[]);
-    let tools = Bench::running(|_, _, _| Some(done("ran", &["2026-10/a.txt", "2026-11/a.txt"])));
+    let tools = sorts(&[("2026-10/a.txt", "1"), ("2026-11/a.txt", "2")]);
     let turn = work(&desk, 0, &Prepared::new([run("a"), say("ok")]), &tools);
     assert_eq!(
         turn["reply"]["did"][0]["files"],
         json!(["2026-10/a.txt", "2026-11/a.txt"])
     );
+}
+
+// Use: a model first copies the receipts, then sorts them into months with a
+// second program. The line of what was done names what was handed over, once.
+#[test]
+fn a_file_moved_on_the_way_is_one_file_in_what_was_done() {
+    let desk = Desk::new();
+    desk.ask("Sort them by month", &[]);
+    let tools = Bench::running(|folder, call, _| {
+        let out = folder.join("out");
+        Some(if call.id == "copy" {
+            std::fs::write(out.join("a.txt"), "1").unwrap();
+            done("ran", &["a.txt"])
+        } else {
+            std::fs::create_dir(out.join("2026-10")).unwrap();
+            std::fs::rename(out.join("a.txt"), out.join("2026-10/a.txt")).unwrap();
+            done("ran", &["2026-10/a.txt"])
+        })
+    });
+    let brain = Prepared::new([run("copy"), run("sort"), say("ok")]);
+    let turn = work(&desk, 0, &brain, &tools);
+    assert_eq!(handed(&desk, &turn), [row("2026-10", "a.txt", 1, "1")]);
+    assert_eq!(
+        turn["reply"]["did"],
+        json!([{"kind":"run","times":2,"files":["2026-10/a.txt"]}])
+    );
+}
+
+// Use: 60 photos are sorted by one program, whose outcome names only the first
+// 50. The line of what was done still counts them all.
+#[test]
+fn what_was_done_counts_files_the_outcome_did_not_name() {
+    let desk = Desk::new();
+    desk.ask("Sort them", &[]);
+    let tools = Bench::running(|folder, _, _| {
+        for name in ["a.txt", "b.txt"] {
+            std::fs::write(folder.join("out").join(name), name).unwrap();
+        }
+        Some(done("ran", &["a.txt"]))
+    });
+    let turn = work(&desk, 0, &Prepared::new([run("a"), say("ok")]), &tools);
+    assert_eq!(turn["reply"]["did"][0]["files"], json!(["a.txt", "b.txt"]));
 }
 
 // Use: a model told the person about "out/summary.pdf", a place the person has
