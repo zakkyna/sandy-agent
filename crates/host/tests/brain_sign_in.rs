@@ -1,0 +1,622 @@
+//! "Sign in with ChatGPT" against a pretend OpenAI that behaves as its pages
+//! say. Nothing here reaches OpenAI.
+#[path = "common/maker.rs"]
+mod maker;
+
+use maker::{Maker, Reply, Seen, events};
+use sandy_core::agent::{Brain, Entry, Step, ToolSpec, Trouble};
+use sandy_core::policy::gate::Kind;
+use sandy_core::ports::Cancellation;
+use sandy_core::protocol_chat::{BrainControl, BrainMaker, BrainState, SignInProblem};
+use sandy_host::brains::{Connection, OpenAi};
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use std::collections::HashMap;
+use std::io::{Read, Write};
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+fn base64url(bytes: &[u8]) -> String {
+    const A: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+    let mut out = String::new();
+    for chunk in bytes.chunks(3) {
+        let mut n = 0u32;
+        for i in 0..3 {
+            n = (n << 8) | u32::from(*chunk.get(i).unwrap_or(&0));
+        }
+        for i in 0..=chunk.len() {
+            out.push(A[((n >> (18 - 6 * i)) & 63) as usize] as char);
+        }
+    }
+    out
+}
+
+fn openssl(args: &[&str], input: &[u8]) -> Vec<u8> {
+    let mut child = Command::new("openssl")
+        .args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("openssl makes the test key");
+    child.stdin.take().unwrap().write_all(input).unwrap();
+    let out = child.wait_with_output().unwrap();
+    assert!(out.status.success(), "openssl {args:?}");
+    out.stdout
+}
+
+/// A signing key made for this run.
+struct Key(PathBuf);
+
+impl Key {
+    fn new(folder: &Path, name: &str) -> Self {
+        let path = folder.join(name);
+        openssl(&["genrsa", "-out", path.to_str().unwrap(), "2048"], b"");
+        Self(path)
+    }
+    fn jwks(&self) -> Value {
+        let text = openssl(
+            &["rsa", "-in", self.0.to_str().unwrap(), "-noout", "-modulus"],
+            b"",
+        );
+        let hex = String::from_utf8(text).unwrap();
+        let hex = hex.trim().strip_prefix("Modulus=").unwrap();
+        let n: Vec<u8> = (0..hex.len())
+            .step_by(2)
+            .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap())
+            .collect();
+        json!({"keys":[{"kty":"RSA","use":"sig","alg":"RS256","kid":"k1",
+            "n":base64url(&n),"e":"AQAB"}]})
+    }
+    fn token(&self, claims: &Value) -> String {
+        let head = base64url(br#"{"alg":"RS256","kid":"k1"}"#);
+        let signed = format!("{head}.{}", base64url(claims.to_string().as_bytes()));
+        let signature = openssl(
+            &["dgst", "-sha256", "-sign", self.0.to_str().unwrap()],
+            signed.as_bytes(),
+        );
+        format!("{signed}.{}", base64url(&signature))
+    }
+}
+
+#[derive(Default)]
+struct World {
+    /// From the address of the attempt under way.
+    nonce: String,
+    challenge: String,
+    redirect: String,
+    client: String,
+    /// What is wrong with the next ID token.
+    forged: bool,
+    claims: Value,
+    scope: String,
+    expires_in: u64,
+    refreshes: usize,
+    refresh_error: Option<&'static str>,
+    models: Vec<(&'static str, &'static str)>,
+    answer: Option<(u16, &'static str)>,
+    revoked: Vec<String>,
+}
+
+struct Pretend {
+    maker: Maker,
+    world: Arc<Mutex<World>>,
+    folder: tempfile::TempDir,
+    changes: Arc<AtomicUsize>,
+}
+
+fn form(body: &str) -> HashMap<String, String> {
+    body.split('&')
+        .filter_map(|p| p.split_once('='))
+        .map(|(k, v)| (k.to_owned(), unescape(v)))
+        .collect()
+}
+
+fn unescape(text: &str) -> String {
+    let mut out = Vec::new();
+    let mut bytes = text.bytes();
+    while let Some(b) = bytes.next() {
+        out.push(if b == b'%' {
+            let hex = [bytes.next().unwrap(), bytes.next().unwrap()];
+            u8::from_str_radix(std::str::from_utf8(&hex).unwrap(), 16).unwrap()
+        } else {
+            b
+        });
+    }
+    String::from_utf8(out).unwrap()
+}
+
+impl Pretend {
+    fn new() -> Self {
+        let folder = tempfile::tempdir().unwrap();
+        let real = Key::new(folder.path(), "real.pem");
+        let other = Key::new(folder.path(), "other.pem");
+        let world = Arc::new(Mutex::new(World {
+            scope: "chatgpt.tokens.use.direct email offline_access openid profile resource.invoke"
+                .into(),
+            expires_in: 3600,
+            models: vec![("hidden", "hide"), ("first", "list"), ("second", "list")],
+            ..World::default()
+        }));
+        let issuer: Arc<Mutex<String>> = Arc::default();
+        let (shared, known) = (world.clone(), issuer.clone());
+        let maker = Maker::serve(move |seen: &Seen| {
+            let issuer = known.lock().unwrap().clone();
+            let mut world = shared.lock().unwrap();
+            match (seen.method.as_str(), seen.path.as_str()) {
+                ("GET", "/.well-known/jwks.json") => Reply::Json(200, real.jwks()),
+                ("GET", "/.well-known/openid-configuration") => Reply::Json(
+                    200,
+                    json!({"revocation_endpoint":format!("{issuer}/revoke")}),
+                ),
+                ("POST", "/revoke") => {
+                    world.revoked.push(form(&seen.body)["token"].clone());
+                    Reply::Raw("HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n".into())
+                }
+                ("POST", "/api/accounts/oauth/token") => {
+                    let form = form(&seen.body);
+                    assert_eq!(form["resource"], "https://api.openai.com/v1");
+                    assert_eq!(form["client_id"], world.client);
+                    assert!(!form.contains_key("client_secret"));
+                    if form["grant_type"] == "refresh_token" {
+                        assert_eq!(form["refresh_token"], format!("r{}", world.refreshes));
+                        if let Some(code) = world.refresh_error {
+                            return Reply::Json(400, json!({"error":code}));
+                        }
+                        world.refreshes += 1;
+                        world.expires_in = 3600;
+                    } else {
+                        assert_eq!(form["code"], "the-code");
+                        assert_eq!(form["redirect_uri"], world.redirect);
+                        assert_eq!(
+                            base64url(&Sha256::digest(form["code_verifier"].as_bytes())),
+                            world.challenge
+                        );
+                        world.refreshes = 0;
+                    }
+                    let now = std::time::UNIX_EPOCH.elapsed().unwrap().as_secs();
+                    let mut claims = json!({"iss":issuer,"aud":world.client,"sub":"person-1",
+                        "exp":now + 600,"nonce":world.nonce});
+                    for (name, value) in world.claims.as_object().into_iter().flatten() {
+                        claims[name] = value.clone();
+                    }
+                    let key = if world.forged { &other } else { &real };
+                    Reply::Json(
+                        200,
+                        json!({"access_token":format!("a{}", world.refreshes),
+                            "refresh_token":format!("r{}", world.refreshes),
+                            "id_token":key.token(&claims),"token_type":"Bearer",
+                            "expires_in":world.expires_in,"scope":world.scope}),
+                    )
+                }
+                ("GET", "/v1/models") => {
+                    let models: Vec<Value> = world
+                        .models
+                        .iter()
+                        .map(|(slug, visibility)| json!({"slug":slug,"visibility":visibility}))
+                        .collect();
+                    Reply::Json(200, json!({"models":models}))
+                }
+                ("POST", "/v1/responses") => match world.answer {
+                    Some((status, code)) => Reply::Json(status, json!({"error":{"code":code}})),
+                    None => Reply::Events(events(
+                        &[json!({"type":"message","content":[{"type":"output_text","text":"hi"}]})],
+                        1,
+                        1,
+                    )),
+                },
+                other => panic!("unexpected {other:?}"),
+            }
+        });
+        *issuer.lock().unwrap() = maker.url.clone();
+        Self {
+            maker,
+            world,
+            folder,
+            changes: Arc::default(),
+        }
+    }
+
+    fn private(&self) -> PathBuf {
+        self.folder.path().join("brain")
+    }
+
+    fn open(&self) -> Connection {
+        let changes = self.changes.clone();
+        let openai = OpenAi {
+            issuer: self.maker.url.clone(),
+            api: self.maker.url.clone(),
+        };
+        Connection::open_with(
+            &self.private(),
+            None,
+            openai,
+            Box::new(move || {
+                changes.fetch_add(1, Ordering::SeqCst);
+            }),
+        )
+        .unwrap()
+    }
+
+    fn account(&self) -> Value {
+        serde_json::from_slice(&std::fs::read(self.private().join("account.json")).unwrap())
+            .unwrap()
+    }
+
+    /// Starts to sign in and remembers what the address asks for.
+    fn begin(&self, brain: &Connection) -> HashMap<String, String> {
+        let BrainState::SigningIn { address } = brain.control(BrainControl::SignIn) else {
+            panic!("signing in");
+        };
+        let (start, query) = address.split_once('?').unwrap();
+        assert_eq!(start, format!("{}/api/accounts/authorize", self.maker.url));
+        let query = form(query);
+        let mut world = self.world.lock().unwrap();
+        world.nonce = query["nonce"].clone();
+        world.challenge = query["code_challenge"].clone();
+        world.redirect = query["redirect_uri"].clone();
+        world.client = match query["client_id"].as_str() {
+            "dynamic_agent_client" => "oaiapp_1".into(),
+            issued => issued.into(),
+        };
+        query
+    }
+
+    /// The browser comes back with these parameters. The answer is the status line.
+    fn back(&self, query: &str) -> String {
+        let redirect = self.world.lock().unwrap().redirect.clone();
+        let (authority, path) = redirect
+            .strip_prefix("http://")
+            .unwrap()
+            .split_once('/')
+            .unwrap();
+        let mut stream = std::net::TcpStream::connect(authority).unwrap();
+        write!(
+            stream,
+            "GET /{path}?{query} HTTP/1.1\r\nHost: {authority}\r\n\r\n"
+        )
+        .unwrap();
+        let mut reply = String::new();
+        stream.read_to_string(&mut reply).unwrap();
+        reply.lines().next().unwrap().to_owned()
+    }
+
+    /// A whole sign-in, and the state it ends in.
+    fn sign_in(&self, brain: &Connection) -> BrainState {
+        let asked = self.begin(brain);
+        let client = self.world.lock().unwrap().client.clone();
+        let before = self.changes.load(Ordering::SeqCst);
+        self.back(&format!(
+            "code=the-code&state={}&client_id={client}",
+            asked["state"]
+        ));
+        until(|| self.changes.load(Ordering::SeqCst) > before);
+        brain.state()
+    }
+
+    fn asked(&self, path: &str) -> Vec<Seen> {
+        let all = self.maker.requests();
+        all.into_iter().filter(|s| s.path == path).collect()
+    }
+}
+
+fn until(mut done: impl FnMut() -> bool) {
+    let started = Instant::now();
+    while !done() {
+        assert!(
+            started.elapsed() < Duration::from_secs(10),
+            "waited too long"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+struct Never;
+impl Cancellation for Never {
+    fn cancelled(&self) -> bool {
+        false
+    }
+}
+
+fn ask(brain: &Connection) -> Result<Step, Trouble> {
+    let tool = ToolSpec {
+        name: "list_files".into(),
+        description: "Lists files.".into(),
+        parameters: json!({"type":"object","properties":{}}),
+        kind: Kind::Read,
+    };
+    let talk = [Entry::Person {
+        text: "Hi".into(),
+        files: vec![],
+    }];
+    brain.next("Be Sandy.", &talk, &[tool], &Never)
+}
+
+const READY: BrainState = BrainState::Ready {
+    with: BrainMaker::Chatgpt,
+};
+
+fn missing(problem: SignInProblem) -> BrainState {
+    BrainState::Missing {
+        problem: Some(problem),
+    }
+}
+
+// Fault: a job was stopped and Sandy tells the model so.
+#[test]
+fn chatgpt_hears_sandy_as_the_developer() {
+    let openai = Pretend::new();
+    let brain = openai.open();
+    openai.sign_in(&brain);
+    let talk = [Entry::Sandy("This was stopped.".into())];
+    brain.next("Be Sandy.", &talk, &[], &Never).unwrap();
+    let body = openai.asked("/v1/responses")[0].json();
+    assert_eq!(body["input"][0]["role"], "developer");
+    assert!(body.get("tools").is_none());
+}
+
+// Use: a person signs in once, asks, closes the program and asks again.
+#[test]
+fn signing_in_once_is_enough() {
+    let openai = Pretend::new();
+    let brain = openai.open();
+    assert_eq!(brain.state(), BrainState::Missing { problem: None });
+    assert!(!brain.ready());
+    assert_eq!(ask(&brain), Err(Trouble::NeedsBrain));
+
+    let asked = openai.begin(&brain);
+    assert_eq!(asked["client_id"], "dynamic_agent_client");
+    assert_eq!(asked["agent_name_hint"], "Sandy");
+    assert!(asked["ext_agent_host_id"].starts_with("urn:uuid:"));
+    assert_eq!(asked["response_type"], "code");
+    assert_eq!(asked["code_challenge_method"], "S256");
+    assert_eq!(asked["resource"], "https://api.openai.com/v1");
+    assert_eq!(
+        asked["scope"],
+        "openid profile email offline_access resource.invoke chatgpt.tokens.use.direct"
+    );
+    assert!(asked["redirect_uri"].starts_with("http://127.0.0.1:"));
+    assert!(asked["redirect_uri"].ends_with("/auth/callback"));
+    assert!(!asked.contains_key("id_token_hint") && !asked.contains_key("login_hint"));
+    // A second press gives the attempt under way.
+    let BrainState::SigningIn { address } = brain.control(BrainControl::SignIn) else {
+        panic!("signing in");
+    };
+    assert!(address.contains(&asked["state"]));
+    openai.back(&format!(
+        "code=the-code&state={}&client_id=oaiapp_1",
+        asked["state"]
+    ));
+    until(|| openai.changes.load(Ordering::SeqCst) == 1);
+    assert_eq!(brain.state(), READY);
+
+    let file = openai.private().join("account.json");
+    assert_eq!(
+        std::fs::metadata(&file).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+    let folder = std::fs::metadata(openai.private()).unwrap();
+    assert_eq!(folder.permissions().mode() & 0o777, 0o700);
+    assert_eq!(std::fs::read_dir(openai.private()).unwrap().count(), 1);
+
+    assert_eq!(ask(&brain).unwrap().say, "hi");
+    let sent = openai.asked("/v1/responses").remove(0);
+    assert_eq!(sent.bearer.as_deref(), Some("a0"));
+    let body = sent.json();
+    assert_eq!(body["model"], "first");
+    // ChatGPT takes function tools only in a group.
+    assert_eq!(body["tools"][0]["type"], "namespace");
+    assert_eq!(body["tools"][0]["tools"][0]["name"], "list_files");
+    assert_eq!(body["tools"].as_array().unwrap().len(), 1);
+
+    let brain = openai.open();
+    assert_eq!(brain.state(), READY);
+    assert_eq!(ask(&brain).unwrap().say, "hi");
+}
+
+// Use: OpenAI changes which models an account has.
+#[test]
+fn the_model_stays_until_the_list_drops_it() {
+    let openai = Pretend::new();
+    let brain = openai.open();
+    openai.sign_in(&brain);
+    ask(&brain).unwrap();
+    openai.world.lock().unwrap().models = vec![("newer", "list"), ("first", "list")];
+    ask(&openai.open()).unwrap();
+    openai.world.lock().unwrap().models = vec![("newer", "list"), ("first", "hide")];
+    ask(&openai.open()).unwrap();
+    let models: Vec<_> = openai
+        .asked("/v1/responses")
+        .iter()
+        .map(|s| s.json()["model"].clone())
+        .collect();
+    assert_eq!(models, ["first", "first", "newer"]);
+}
+
+// Misuse: another program on the computer, or a forged answer, tries to put its
+// own account in place.
+#[test]
+fn only_the_answer_to_this_attempt_signs_in() {
+    let openai = Pretend::new();
+    let brain = openai.open();
+    let asked = openai.begin(&brain);
+    assert!(
+        openai
+            .back("code=x&state=guess&client_id=oaiapp_9")
+            .contains("404")
+    );
+    assert!(matches!(brain.state(), BrainState::SigningIn { .. }));
+    assert!(openai.asked("/api/accounts/oauth/token").is_empty());
+    brain.control(BrainControl::Cancel);
+    assert_ne!(asked["state"], openai.begin(&brain)["state"]);
+    brain.control(BrainControl::Cancel);
+
+    let now = std::time::UNIX_EPOCH.elapsed().unwrap().as_secs();
+    let wrong = [
+        json!({"nonce":"old"}),
+        json!({"aud":"oaiapp_other"}),
+        json!({"iss":"https://elsewhere.example"}),
+        json!({"exp":now - 60}),
+        json!({"sub":""}),
+    ];
+    for claims in wrong {
+        openai.world.lock().unwrap().claims = claims.clone();
+        assert_eq!(
+            openai.sign_in(&brain),
+            missing(SignInProblem::Failed),
+            "{claims}"
+        );
+    }
+    openai.world.lock().unwrap().claims = Value::Null;
+    openai.world.lock().unwrap().forged = true;
+    assert_eq!(openai.sign_in(&brain), missing(SignInProblem::Failed));
+    assert!(openai.account()["access_token"].is_null());
+}
+
+// Use: the person says no in the browser, or yes to signing in and no to the
+// use of their plan, and may change their mind.
+#[test]
+fn saying_no_leaves_no_brain() {
+    let openai = Pretend::new();
+    let brain = openai.open();
+    let asked = openai.begin(&brain);
+    openai.back(&format!("error=access_denied&state={}", asked["state"]));
+    until(|| openai.changes.load(Ordering::SeqCst) == 1);
+    assert_eq!(brain.state(), missing(SignInProblem::Declined));
+
+    openai.world.lock().unwrap().scope = "email offline_access openid profile".into();
+    assert_eq!(openai.sign_in(&brain), missing(SignInProblem::Declined));
+    assert!(openai.account()["access_token"].is_null());
+    openai.world.lock().unwrap().scope = "chatgpt.tokens.use.direct".into();
+    let again = openai.begin(&brain);
+    assert_eq!(again["client_id"], "oaiapp_1");
+    assert_eq!(again["prompt"], "consent");
+    brain.control(BrainControl::Cancel);
+    assert_eq!(openai.sign_in(&brain), READY);
+}
+
+// Fault: the hour of the token is over while two things ask at once. A refresh
+// token works only once.
+#[test]
+fn an_old_token_is_refreshed_once_and_the_new_one_kept() {
+    let openai = Pretend::new();
+    let brain = openai.open();
+    openai.world.lock().unwrap().expires_in = 1;
+    openai.sign_in(&brain);
+    std::thread::scope(|scope| {
+        let both = [scope.spawn(|| ask(&brain)), scope.spawn(|| ask(&brain))];
+        for one in both {
+            assert_eq!(one.join().unwrap().unwrap().say, "hi");
+        }
+    });
+    assert_eq!(openai.world.lock().unwrap().refreshes, 1);
+    assert_eq!(openai.account()["refresh_token"], "r1");
+    ask(&openai.open()).unwrap();
+    assert!(
+        openai
+            .asked("/v1/responses")
+            .iter()
+            .all(|s| s.bearer.as_deref() == Some("a1"))
+    );
+}
+
+// Fault: the person disconnected Sandy in ChatGPT, or was away for a month.
+#[test]
+fn a_dead_token_asks_to_sign_in_again() {
+    let openai = Pretend::new();
+    let brain = openai.open();
+    openai.sign_in(&brain);
+    {
+        let mut world = openai.world.lock().unwrap();
+        world.answer = Some((401, "subscription_sharing_invalid_user"));
+        world.refresh_error = Some("invalid_grant");
+    }
+    assert_eq!(ask(&brain), Err(Trouble::SignedOut));
+    assert!(!brain.ready());
+    let brain = openai.open();
+    assert_eq!(brain.state(), BrainState::SignedOut { problem: None });
+    assert!(openai.account()["refresh_token"].is_null());
+    assert_eq!(ask(&brain), Err(Trouble::SignedOut));
+    {
+        let mut world = openai.world.lock().unwrap();
+        world.answer = None;
+        world.refresh_error = None;
+    }
+    // The same registration on the same computer.
+    let host = openai.account()["host_id"].clone();
+    let asked = openai.begin(&brain);
+    assert_eq!(asked["client_id"], "oaiapp_1");
+    assert_eq!(asked["ext_agent_host_id"], host);
+    assert!(!asked.contains_key("agent_name_hint"));
+    brain.control(BrainControl::Cancel);
+    assert_eq!(openai.sign_in(&brain), READY);
+}
+
+// Fault: a request is refused although the token looked good.
+#[test]
+fn a_refused_token_is_refreshed_once_before_giving_up() {
+    let openai = Pretend::new();
+    let brain = openai.open();
+    openai.sign_in(&brain);
+    openai.world.lock().unwrap().answer = Some((401, "invalid_token"));
+    assert_eq!(ask(&brain), Err(Trouble::SignedOut));
+    assert_eq!(openai.world.lock().unwrap().refreshes, 1);
+    assert_eq!(openai.asked("/v1/responses").len(), 2);
+}
+
+// Use: the account may not let other apps use its plan.
+#[test]
+fn an_account_that_is_not_eligible_is_said_so() {
+    let openai = Pretend::new();
+    let brain = openai.open();
+    openai.sign_in(&brain);
+    openai.world.lock().unwrap().answer = Some((403, "subscription_sharing_user_not_eligible"));
+    assert_eq!(ask(&brain), Err(Trouble::NeedsBrain));
+    assert_eq!(brain.state(), missing(SignInProblem::NotAllowed));
+    assert_eq!(ask(&brain), Err(Trouble::NeedsBrain));
+    assert_eq!(openai.asked("/v1/responses").len(), 1);
+}
+
+// Use: the person signs out.
+#[test]
+fn signing_out_ends_the_session_at_openai_and_here() {
+    let openai = Pretend::new();
+    let brain = openai.open();
+    openai.sign_in(&brain);
+    assert_eq!(
+        brain.control(BrainControl::SignOut),
+        BrainState::Missing { problem: None }
+    );
+    let account = openai.account();
+    for gone in ["access_token", "refresh_token"] {
+        assert!(account[gone].is_null(), "{gone}");
+    }
+    assert_eq!(account["client_id"], "oaiapp_1");
+    until(|| openai.world.lock().unwrap().revoked == ["r0"]);
+    assert_eq!(ask(&openai.open()), Err(Trouble::NeedsBrain));
+}
+
+// Fault: the browser never comes back and the person gives up.
+#[test]
+fn cancel_stops_listening() {
+    let openai = Pretend::new();
+    let brain = openai.open();
+    openai.begin(&brain);
+    let redirect = openai.world.lock().unwrap().redirect.clone();
+    assert_eq!(
+        brain.control(BrainControl::Cancel),
+        BrainState::Missing { problem: None }
+    );
+    let address = redirect
+        .strip_prefix("http://")
+        .unwrap()
+        .split('/')
+        .next()
+        .unwrap()
+        .to_owned();
+    until(|| std::net::TcpStream::connect(&address).is_err());
+}
