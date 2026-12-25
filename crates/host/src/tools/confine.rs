@@ -116,8 +116,10 @@ pub(super) fn sweep(mark: &Path) -> bool {
                 continue;
             }
             // A process without a sandbox may read both files, so it never
-            // matches.
-            if may_read(pid, &ours) && !may_read(pid, &other) {
+            // matches. The twin is asked about first: a process can get a sandbox
+            // between the two questions and never loses it, so this order cannot
+            // take one that is just being confined for one of ours.
+            if !may_read(pid, &other) && may_read(pid, &ours) {
                 // Stopped at once, so that it starts nothing meanwhile.
                 let _ = kill(Pid::from_raw(pid), Signal::SIGSTOP);
                 stopped.insert(pid);
@@ -226,4 +228,50 @@ pub(super) fn run(job: Run, stop: &dyn Cancellation) -> io::Result<Ran> {
         output: read(output),
         errors: read(errors),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    // Fault: a script of one job ends while the reader of another starts. The
+    // search for leftovers took the starting reader for one and killed it, so
+    // that a PDF could not be read, without a word why.
+    #[test]
+    fn ending_leftovers_spares_a_program_that_is_just_being_confined() {
+        let folder = tempfile::tempdir().unwrap();
+        let mark = mark(folder.path()).unwrap();
+        let marks = mark.parent().unwrap();
+        let profile = format!(
+            "(version 1)(allow default)(deny file-read-data (subpath {marks:?}))"
+        );
+        let done = AtomicBool::new(false);
+        let killed = thread::scope(|scope| {
+            scope.spawn(|| {
+                while !done.load(Ordering::SeqCst) {
+                    sweep(&mark);
+                }
+            });
+            let starting: Vec<_> = (0..8)
+                .map(|_| {
+                    scope.spawn(|| {
+                        (0..1000)
+                            .filter(|_| {
+                                let status = Command::new("/usr/bin/sandbox-exec")
+                                    .args(["-p", &profile, "/usr/bin/true"])
+                                    .status()
+                                    .unwrap();
+                                !status.success()
+                            })
+                            .count()
+                    })
+                })
+                .collect();
+            let killed: usize = starting.into_iter().map(|t| t.join().unwrap()).sum();
+            done.store(true, Ordering::SeqCst);
+            killed
+        });
+        assert_eq!(killed, 0, "of 8000");
+    }
 }
