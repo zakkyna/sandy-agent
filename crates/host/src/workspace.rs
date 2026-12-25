@@ -48,6 +48,9 @@ pub struct Workspace {
     upload_lock: Mutex<()>,
     /// The last page picture: its file's digest, the page and the PNG.
     picture: Mutex<Option<(String, u64, Vec<u8>)>>,
+    /// The last file that was given out, by its digest. It is read and checked
+    /// once for all its pieces.
+    given_out: Mutex<Option<(String, Vec<u8>)>>,
     /// Counts what the work loop should look at again.
     signal: Arc<Signal>,
     connection: Connection,
@@ -225,6 +228,7 @@ fn open(
         artifact_lock: Mutex::new(()),
         upload_lock: Mutex::new(()),
         picture: Mutex::new(None),
+        given_out: Mutex::new(None),
         signal,
         connection,
         jobs,
@@ -332,18 +336,27 @@ impl Workspace {
         let Ok(artifact) = self.store.file(session, id) else {
             return refused();
         };
-        let Ok(bytes) = self.files.open(&artifact) else {
+        let Ok(mut given_out) = self.given_out.lock() else {
+            return refused();
+        };
+        if !matches!(&*given_out, Some((of, _)) if *of == artifact.digest) {
+            let Ok(bytes) = self.files.open(&artifact) else {
+                return refused();
+            };
+            *given_out = Some((artifact.digest.clone(), bytes));
+        }
+        let Some((_, bytes)) = &*given_out else {
             return refused();
         };
         let Some(page) = page else {
-            return chunk(&bytes, offset, length);
+            return chunk(bytes, offset, length);
         };
         let Ok(mut last) = self.picture.lock() else {
             return refused();
         };
         let digest = artifact.digest;
         if !matches!(&*last, Some((of, number, _)) if *of == digest && *number == page) {
-            match self.page_picture(&digest, &bytes, page) {
+            match self.page_picture(&digest, bytes, page) {
                 Some(png) if png.len() <= MAX_PICTURE_BYTES => {
                     *last = Some((digest, page, png));
                 }
