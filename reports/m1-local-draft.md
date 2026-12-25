@@ -64,8 +64,8 @@ Use cases U24 and U44. This part was made and reviewed on its own, before it was
 - An unclear or missing item gets one question with ready answers.
 - "Tidy up this month's expenses from my file" and "Rapikan pengeluaran bulan ini dari file saya" give a list with the person's own title and a total. Sandy adds the rows, prints the sum, reads it back from the PDF and compares it in the check `total`. A wrong, missing or hidden total is never marked checked.
 - Last line: a name that starts with total, subtotal, jumlah, grand total or sub total is left out when it equals the sum above. Otherwise both amounts are asked about, also for a shop called Total Buah Segar.
-- Count column: a heading such as qty, pcs, unit, banyaknya, jumlah, berat or weight counts, whatever the cells hold. A heading with Rp or IDR, or such as ukuran, isi, tahun, date, no, kode or catatan, never does. Any other heading counts when every filled cell is a quantity. Under hari, day, bulan and month a date such as 1 Des is not one.
-- With a count, the line totals are added, never the prices of one: a total column, or a jumlah or amount column that is not a count itself. A jumlah or amount column without Rp is taken when another count column times the price gives it on every line. A price list shows the prices of one.
+- Count column: a heading such as qty, pcs, unit, banyaknya, jumlah, berat or weight counts, whatever the cells hold. A heading with Rp or IDR, or such as ukuran, isi, tahun, date, nota, kode or catatan, never does, and neither does a row number (no, nomor, #, no. urut). "# Items" and "No. Pax" count. Any other heading counts when every filled cell is a quantity, also 1/2. Under hari, day, bulan and month a date such as 1 Des or 1/12 is not one.
+- With a count, the line totals are added, never the prices of one: a total column, or a jumlah or amount column that is not a count itself. A jumlah or amount column without Rp is taken when another count column times the price gives it on every line. There a line with an empty or dash count is one, and 1/2 is a half. A price list shows the prices of one.
 - Without a count, a total or jumlah (Rp) column that repeats the price or keeps a running total is left out, and the prices are added.
 - A clause that begins with a product's name and a new amount changes that product, also when the name starts like a verb, such as Ganti oli.
 - Numbers in dates are read day first. "This month" also needs one month when numbers that could be either way are read month first.
@@ -112,7 +112,7 @@ A sentence with any other word starts no list, for example "make a pdf without p
 ### Gaps
 
 - No real model, no phone and no second computer.
-- A total or subtotal line in the middle of a file is read as an item and added. So is a last line whose name only ends in such a word, such as "Belanja total".
+- A sum inside a file is left out when it adds up. One that does not add up is asked about when it is the last line or is called only total, subtotal or jumlah. "Total minggu 1" with a wrong sum in the middle is still read as an item.
 - A column of numbers under an unlisted heading, such as a phone number, is taken as a count, and the total is refused (`no_line_totals`). So is a unit column that holds "pcs" or "kg".
 - A column headed hari or bulan that holds day or month numbers, or one headed berat that holds the size of a pack, is taken as a count, and the total is refused.
 - In a table with a count, a total line that leaves the price cell empty is refused as an unclear amount.

@@ -173,9 +173,11 @@ const COUNTS: [&str; 16] = [
 ];
 /// Headings of a column that never counts pieces, whatever it holds.
 const NOT_COUNTS: [&str; 15] = [
-    "ukuran", "size", "isi", "tahun", "year", "date", "tanggal", "tgl", "no", "nomor", "#", "kode",
-    "code", "catatan", "note",
+    "ukuran", "size", "isi", "tahun", "year", "date", "tanggal", "tgl", "waktu", "nota", "invoice",
+    "kode", "code", "catatan", "note",
 ];
+/// All that the heading of a row number says. "# Items" says how many.
+const ROW_NUMBER: [&str; 4] = ["no", "nomor", "#", "urut"];
 /// Headings under which a cell is either how long, such as 3, or when, such as 1 Des.
 const TIMES: [&str; 4] = ["hari", "day", "bulan", "month"];
 
@@ -185,13 +187,14 @@ fn counts<'a>(heading: &str, cells: impl Iterator<Item = &'a str>) -> bool {
     let heading = heading.to_lowercase();
     let words: Vec<&str> = heading
         .split(|c: char| !c.is_alphanumeric() && c != '#')
+        .filter(|word| !word.is_empty())
         .collect();
     let any = |list: &[&str]| words.iter().any(|word| list.contains(word));
     if any(&["rp", "idr"]) {
         false
     } else if any(&COUNTS) {
         true
-    } else if any(&NOT_COUNTS) {
+    } else if any(&NOT_COUNTS) || words.iter().all(|word| ROW_NUMBER.contains(word)) {
         false
     } else {
         let mut cells = cells
@@ -199,7 +202,9 @@ fn counts<'a>(heading: &str, cells: impl Iterator<Item = &'a str>) -> bool {
             .filter(|cell| !matches!(*cell, "" | "-"))
             .peekable();
         let timed = any(&TIMES);
-        cells.peek().is_some() && cells.all(|cell| quantity(cell) && !(timed && names_month(cell)))
+        cells.peek().is_some()
+            && cells
+                .all(|cell| quantity(cell) && !(timed && (cell.contains('/') || names_month(cell))))
     }
 }
 
@@ -209,10 +214,27 @@ fn names_month(cell: &str) -> bool {
         .any(|word| MONTHS.iter().any(|month| word.starts_with(month)))
 }
 
-/// Whether a cell says how many, such as 3, 2,5 or "3 pcs". A date does not.
+/// Whether a cell says how many, such as 3, 2,5, 1/2 or "3 pcs". A date does not.
 fn quantity(cell: &str) -> bool {
+    if cell.contains('/') {
+        return pieces(cell).is_some();
+    }
     let rest = cell.trim_start_matches(|c: char| c.is_ascii_digit() || c == '.' || c == ',');
     rest.len() < cell.len() && rest.chars().all(|c| c.is_alphabetic() || c == ' ')
+}
+
+/// How many a cell says, as a fraction: "3 kg" is 300 of 100 and "1/2 kg" is
+/// 1 of 2. A line that says no count, such as a delivery fee, is one.
+fn pieces(cell: &str) -> Option<(u64, u64)> {
+    let cell = cell.trim();
+    if matches!(cell, "" | "-") {
+        return Some((1, 1));
+    }
+    let number = cell.trim_end_matches(|c: char| c.is_alphabetic() || c == ' ' || c == '.');
+    match number.split_once('/') {
+        Some((part, whole)) => Some((grouped_amount(part)?.0, grouped_amount(whole)?.0)),
+        None => Some((in_units(number, 100)?, 100)),
+    }
 }
 
 pub fn read_price_list(
@@ -236,6 +258,7 @@ pub fn read_price_list(
         "item",
         "produk",
         "nama produk",
+        "nama barang",
         "nama",
         "barang",
         "expense",
@@ -250,6 +273,9 @@ pub fn read_price_list(
         "harga",
         "harga (rp)",
         "harga (idr)",
+        "harga satuan",
+        "harga satuan (rp)",
+        "harga satuan (idr)",
     ]);
     // "jumlah" and "amount" are money in one sheet and a count in another.
     let amounts = [
@@ -264,7 +290,17 @@ pub fn read_price_list(
     let price = priced.or_else(|| {
         column(&["amount (rp)", "amount (idr)", "jumlah (rp)", "jumlah (idr)"]).or(summed)
     });
-    let total = column(&["total", "total (rp)", "total (idr)", "total harga"]);
+    let total = column(&[
+        "total",
+        "total (rp)",
+        "total (idr)",
+        "total harga",
+        "total harga (rp)",
+        "total harga (idr)",
+        "jumlah harga",
+        "jumlah harga (rp)",
+        "jumlah harga (idr)",
+    ]);
     let dated = column(&["date", "tanggal", "tgl"]);
     let plain = product.is_none() || price.is_none();
     let mut currency = declared.rupiah;
@@ -364,14 +400,10 @@ pub fn read_price_list(
     let multiplies = |sum: usize| {
         counting.iter().any(|&at| {
             records.iter().skip(1).zip(&amounts).all(|(row, &price)| {
-                // The number of "3 kg", in hundredths so that 2,5 is one too.
-                let number = row[at]
-                    .trim()
-                    .trim_end_matches(|c: char| c.is_alphabetic() || c == ' ' || c == '.');
-                in_units(number, 100)
+                pieces(&row[at])
                     .zip(line_amount(&row[sum]))
-                    .is_some_and(|(pieces, line)| {
-                        u128::from(pieces) * u128::from(price) == u128::from(line.0) * 100
+                    .is_some_and(|((count, of), line)| {
+                        u128::from(count) * u128::from(price) == u128::from(line.0) * u128::from(of)
                     })
             })
         })
