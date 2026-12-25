@@ -4,7 +4,8 @@
 // own confinement (crates/host/src/tools/maker.sb).
 // usage: sandy-maker <job folder> <page .html|.svg> <output .pdf|.png> <A4|Letter> <portrait|landscape> <png width>
 // The page is read from where it lies, but every address in it is a path of the
-// job folder. On success one line of JSON goes to the standard output.
+// job folder. A page from outside gets none: its job folder is "-". On success one
+// line of JSON goes to the standard output.
 import AppKit
 import WebKit
 import PDFKit
@@ -20,7 +21,8 @@ let a = CommandLine.arguments
 if a.count != 7 { fail("usage: sandy-maker <job> <input> <output> <A4|Letter> <portrait|landscape> <width>", 2) }
 func real(_ p: String) -> String? { guard let r = realpath(p, nil) else { return nil }; defer { free(r) }; return String(cString: r) }
 func jobFolder() -> String { guard let r = real(a[1]) else { fail("no job folder", 2) }; return r }
-let job = jobFolder()
+let alone = a[1] == "-"
+let job = alone ? "" : jobFolder()
 guard let input = real(a[2]) else { fail("no page", 2) }
 let out = URL(fileURLWithPath: a[3])
 let png = out.pathExtension.lowercased() == "png"
@@ -53,12 +55,12 @@ let csp = "default-src 'none'; img-src sandy-doc: data:; style-src sandy-doc: da
 let types = ["html": "text/html", "htm": "text/html", "css": "text/css", "svg": "image/svg+xml", "png": "image/png", "jpg": "image/jpeg", "jpeg": "image/jpeg", "gif": "image/gif", "webp": "image/webp", "heic": "image/heic", "tif": "image/tiff", "tiff": "image/tiff", "bmp": "image/bmp", "ttf": "font/ttf", "otf": "font/otf", "woff": "font/woff", "woff2": "font/woff2"]
 
 // What was not loaded, each with why and what to change.
-var refused = [String]()
+var refused = [[String]]()
 var named = Set<String>()
 func refuse(_ address: String, _ why: String) {
     let short = address.replacingOccurrences(of: "sandy-doc://job/", with: "").replacingOccurrences(of: "sandy-doc:", with: "")
-    let a = String(short.prefix(120))
-    if refused.count < 20, named.insert(a).inserted { refused.append("\(a): \(why)") }
+    let a = String(short.prefix(200))
+    if refused.count < 20, named.insert(a).inserted { refused.append([a, why]) }
 }
 let offline = "nothing from the internet loads; take it out, or use a file of this job"
 let elsewhere = "only files of this job load, by their path such as attached/photo.jpg, and data: addresses"
@@ -96,11 +98,14 @@ final class Files: NSObject, WKURLSchemeHandler {
     var total = 0, count = 0
     // What the style sheets of the job say.
     var styles = ""
+    // The files of the job that went into the page, by their path.
+    var loaded = [String]()
     // The drawings with a gradient that something may be seen through, by address.
     var fading = [String: String]()
     // A file of the job, or why it is not given.
     func load(_ url: URL) -> (Data?, String, String) {
         guard url.host == "job" else { return (nil, "", elsewhere) }
+        if alone { return (nil, "", "a page from outside loads no other file of this job; when the person wants it in, write a page of your own that names it") }
         var path = url.path, p = real(job + path)
         // A # or ? in a file's name reads as the end of its address.
         if p == nil, url.query != nil || url.fragment != nil,
@@ -119,6 +124,8 @@ final class Files: NSObject, WKURLSchemeHandler {
         if total + Int(st.st_size) > 120_000_000 { return (nil, type, "the files of one page are over 120 MB together; make smaller copies with run_program") }
         guard let d = FileManager.default.contents(atPath: file) else { return (nil, type, "it could not be read") }
         total += d.count
+        let name = String(file.dropFirst(job.count + 1))
+        if !loaded.contains(name) { loaded.append(name) }
         return (d, type, "")
     }
     func webView(_ w: WKWebView, start task: WKURLSchemeTask) {
@@ -332,6 +339,7 @@ let paginate = #"""
     // A heading goes with the first line below it.
     titles = titles.filter(t => { if (strip[0] < t[1] - 1) return true; tied.push([t[0], strip[1]]); return false; });
   };
+  const pseudo = e => ['::before', '::after'].some(part => !/^(none|normal)$/.test(getComputedStyle(e, part).content));
   // Rows that share a line: how much of it lies below the end of the upper one.
   const under = row => row && row.cells && row.cells[0] && getComputedStyle(row).borderCollapse === 'collapse' ? Math.ceil(parseFloat(getComputedStyle(row.cells[0]).borderBottomWidth) / 2) : 0;
   const visit = (e, clip) => {
@@ -373,9 +381,8 @@ let paginate = #"""
         }
       }
     }
-    const own = part => !/^(none|normal)$/.test(getComputedStyle(e, part).content);
     const page = e === root || e === body;
-    const box = shown && r.width && r.height && (s.boxShadow !== 'none' || ['Top', 'Right', 'Bottom', 'Left'].some(side => parseFloat(s['border' + side + 'Width'])) || (!page && (s.backgroundImage !== 'none' || ![bare, paint].includes(s.backgroundColor) || own('::before') || own('::after'))));
+    const box = shown && r.width && r.height && (s.boxShadow !== 'none' || ['Top', 'Right', 'Bottom', 'Left'].some(side => parseFloat(s['border' + side + 'Width'])) || (!page && (s.backgroundImage !== 'none' || ![bare, paint].includes(s.backgroundColor) || pseudo(e))));
     if (box) {
       // Something one can see: an edge stays with what is next to it inside,
       // across its padding and a margin. More empty room than that, as in the
@@ -439,7 +446,6 @@ let paginate = #"""
   // screen: a line of text is then found in front of it.
   const touch = document.head.appendChild(document.createElement('style'));
   touch.textContent = '* { pointer-events: auto !important }';
-  const solidly = e => { const s = getComputedStyle(e); return s.opacity === '1' && (s.backgroundColor.startsWith('rgb(') || s.backgroundImage.includes('gradient')); };
   for (const e of root.querySelectorAll('[data-sandy-fixed]')) {
     let below = parseFloat(getComputedStyle(e).zIndex) < 0;
     for (const l of lines) {
@@ -448,7 +454,6 @@ let paginate = #"""
       const hit = document.elementsFromPoint(l.x, (l.from + l.to) / 2), text = hit.indexOf(l.of), at = hit.findIndex(h => e.contains(h));
       if (text < 0 || at < 0) continue;
       if (text < at) below = true;
-      else if (hit.slice(at, text).some(h => e.contains(h) && solidly(h))) notes.hidden = true;
     }
     e.dataset.sandyFixed = below ? 'under' : 'over';
   }
@@ -497,6 +502,17 @@ let paginate = #"""
   const spared = first < head ? head + apart : Math.min(first, head + apart);
   if (foot) foot += apart;
   if (head) head += apart;
+  // A box with a line around it, whose empty end passes `goal`, still gets its lower
+  // line: where to leave out some of that room, and where the box goes on and ends.
+  // A picture behind it would show the gap.
+  const shorter = goal => {
+    const open = boxes.filter(([, bottom]) => bottom > goal), ends = open.map(box => box[1]), looks = open.map(box => getComputedStyle(box[3]));
+    if (!looks.some(s => px(s.borderBottomWidth)) || looks.concat(getComputedStyle(root), getComputedStyle(body)).some(s => s.backgroundImage !== 'none')) return;
+    const on = Math.min(...ends) - Math.max(...looks.map(s => Math.max(px(s.borderBottomWidth), px(s.borderBottomLeftRadius)))), off = on - (Math.max(...ends) - goal);
+    if (!shown.some(([, bottom]) => bottom <= goal && bottom > off)) return [off, on, Math.max(...ends)];
+  };
+  // Half of a table's outer lines lies outside the table, so in the margin.
+  const spill = 3;
   const pages = [];
   for (let y = 0, on = false; y < Infinity && pages.length <= 200;) {
     // The heads of the tables that go on here are drawn again.
@@ -515,8 +531,7 @@ let paginate = #"""
     let limit = y + room - top + 1;
     const asked = forced.find(f => f > y + 1 && f <= limit && !within(solid, f) && !within(rows, f) && left(f));
     if (asked && !holding(y, asked)) { y = next(asked); on = false; continue; }
-    const last = !asked && !left(limit) && !(low && end > limit - taken);
-    let to = asked || limit, line;
+    let last = !asked && !left(limit) && !(low && end > limit - taken), to = asked || limit, line, shut;
     if (!asked && !last) {
       to = lowest(y, limit - low);
       if (rim > low && to !== null && !torn(to) && mine.some(l => l.to <= to + 0.5 && margin + room - top - (l.to - y) < edge / 3)) {
@@ -531,13 +546,16 @@ let paginate = #"""
         to = lowest(y, limit - low) ?? (through ? through.to : limit - low);
       }
       if (ink.some(l => l.from < to - 1 && l.to > to + 1)) notes.cut = true;
+      if (kept.some(([top, bottom]) => bottom - top <= room && top < to - 1 && bottom > to + 1)) notes.torn = true;
       line = rows.find(row => row[2] && Math.abs(row[1] - to) < 1);
       if (line) to += Math.max(line[2], dot);
+      // The empty end of a box needs no sheet of its own.
+      if (!solid.some(([, bottom]) => bottom > to + 1) && !boxes.some(([, bottom, , e]) => bottom > to + 1 && pseudo(e))) { last = notes.rest = true; to = limit; shut = shorter(limit - foot); }
     }
     const strips = again.map(h => {
       // With what lies behind it, unless something else stands beside it.
       const wide = !solid.some(([a, b, left, right]) => b > h.top + 1 && a < h.top + h.height - 1 && (left < h.x - 1 || right > h.x + h.width + 1));
-      return [wide ? 0 : h.x, h.top, wide ? innerWidth : h.width, h.height + h.line, wide ? 0 : h.x, top - h.height];
+      return [wide ? -spill : h.x, h.top, wide ? innerWidth + 2 * spill : h.width, h.height + h.line, wide ? -spill : h.x, top - h.height];
     });
     // WebKit also draws what only touches the strip: a line would be in its text,
     // though not seen, and a picture can show as a hair.
@@ -550,7 +568,8 @@ let paginate = #"""
       if (l.from >= y - 0.5 && l.high < a && l.from < a + 9) a = Math.floor(l.high / dot) * dot;
       if (l.to <= to + 0.5 && l.low > b && l.to > b - 9) b = Math.ceil(l.low / dot) * dot;
     }
-    strips.push([0, a, innerWidth, b - a, 0, top + a - y]);
+    if (shut) { strips.push([-spill, shut[1], innerWidth + 2 * spill, shut[2] - shut[1], -spill, top + shut[0] - y]); b = shut[0] + 1; }
+    strips.push([-spill, a, innerWidth + 2 * spill, b - a, -spill, top + a - y]);
     // A box of which only an edge or its padding would show, before the end or
     // after it, is not painted on that sheet. WebKit draws a hair even of one that
     // begins just at the end.
@@ -628,8 +647,8 @@ let settle = #"""
 if (drawing !== null) {
   const d = new DOMParser().parseFromString(drawing, 'image/svg+xml');
   const wrong = d.querySelector('parsererror');
-  if (wrong) return { fault: 'not well formed (' + ((wrong.textContent.match(/error on line[^\n]*/) || ['it cannot be read'])[0]) + '); in that place write & as &amp; and < as &lt; in text, and close every tag' };
-  if (d.documentElement.localName !== 'svg' || d.documentElement.namespaceURI !== 'http://www.w3.org/2000/svg') return { fault: 'its first tag has to be <svg xmlns="http://www.w3.org/2000/svg" ...>' };
+  if (wrong) return { fault: (wrong.textContent.match(/error on line[^\n]*/) || ['it cannot be read'])[0] };
+  if (d.documentElement.localName !== 'svg' || d.documentElement.namespaceURI !== 'http://www.w3.org/2000/svg') return { fault: '' };
 }
 const load = i => i.complete ? i : new Promise(r => { i.addEventListener('load', () => r(i)); i.addEventListener('error', () => r(i)); });
 // A lazy picture waits to be scrolled to, which never happens here.
@@ -647,17 +666,73 @@ if (document.documentElement.scrollWidth > innerWidth) for (const i of document.
 return { broken };
 """#
 
+// The words down to this height that are there to be seen, each with whether it is
+// fixed to the page and where it begins and ends, as [x, y, width, height].
+let words = #"""
+((until, margin) => {
+  const found = [], views = new Map(), range = document.createRange(), root = document.documentElement;
+  // The part of the page where what is in an element can show.
+  const view = e => {
+    if (e === root || !e) return [0, 0, innerWidth, Infinity];
+    if (!views.has(e)) {
+      const r = e.getBoundingClientRect(), [a, b, c, d] = view(e.parentElement);
+      views.set(e, getComputedStyle(e).overflow === 'visible' || e === document.body ? [a, b, c, d] : [Math.max(a, r.left), Math.max(b, r.top), Math.min(c, r.right), Math.min(d, r.bottom)]);
+    }
+    return views.get(e);
+  };
+  const texts = document.createTreeWalker(document.body || root, NodeFilter.SHOW_TEXT);
+  for (let t; found.length < 5000 && (t = texts.nextNode());) {
+    const e = t.parentElement;
+    if (!/[\p{L}\p{N}]/u.test(t.data) || e.closest('svg')) continue;
+    range.selectNodeContents(t);
+    if (!(range.getBoundingClientRect().top + scrollY < until)) continue;
+    // Letters without a colour are filled with a background, which is no text here.
+    const s = getComputedStyle(e);
+    if (/^rgba.*, 0\)$/.test(s.webkitTextFillColor) || s.visibility !== 'visible' || (e.checkVisibility && !e.checkVisibility({ opacityProperty: true }))) continue;
+    // On a sheet what is fixed may also show in the margin.
+    const fixed = !!e.closest('[data-sandy-fixed]'), [a, b, c, d] = fixed ? [0, -margin, innerWidth, innerHeight + margin] : view(e);
+    // A number on a key is a picture, which has no colour to take away.
+    for (const word of t.data.matchAll(/[\p{L}\p{N}](?![\uFE0F\u20E3])[\p{L}\p{M}\p{N}]*/gu)) {
+      range.setStart(t, word.index); range.setEnd(t, word.index + word[0].length);
+      for (const r of range.getClientRects()) {
+        if (!r.width || r.left < a - 1 || r.right > c + 1 || r.top < b - 1 || r.bottom > d + 1) continue;
+        // About a letter at each end is looked for: something may cover half a word.
+        const letter = r.height * 0.6 + (parseFloat(s.letterSpacing) || 0), at = [r.top + scrollY, Math.min(r.width, letter), r.height];
+        found.push([word[0], fixed, [r.left, ...at], [r.right - at[1], ...at]]);
+      }
+    }
+  }
+  return found;
+})
+"""#
+// Every look at a page adds this when its words are to be left out.
+let speechless = " *:not(#sandy#sandy) { -webkit-text-fill-color: transparent !important; -webkit-text-stroke-color: transparent !important; text-shadow: none !important }"
 
-// Whether nothing shows on a page.
-func white(_ page: PDFPage) -> Bool {
+// A picture of this size, white where nothing is drawn.
+func bitmap(_ width: Int, _ height: Int, _ draw: (CGContext) -> Void) -> NSBitmapImageRep {
+    guard let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: width, pixelsHigh: height, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0),
+          let g = NSGraphicsContext(bitmapImageRep: rep) else { fail("no picture") }
+    NSGraphicsContext.current = g
+    NSColor.white.setFill(); NSRect(x: 0, y: 0, width: width, height: height).fill()
+    draw(g.cgContext)
+    g.flushGraphics()
+    return rep
+}
+func bitmap(_ page: PDFPage) -> NSBitmapImageRep {
     let box = page.bounds(for: .mediaBox)
-    let (w, h) = (Int(box.width / 2), Int(box.height / 2))
-    guard let g = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue), let data = g.data else { return false }
-    g.setFillColor(gray: 1, alpha: 1); g.fill(CGRect(x: 0, y: 0, width: w, height: h))
-    g.scaleBy(x: 0.5, y: 0.5)
-    page.draw(with: .mediaBox, to: g)
-    let p = data.bindMemory(to: UInt8.self, capacity: w * h)
-    return (0..<w * h).allSatisfy { p[$0] >= 250 }
+    return bitmap(Int(box.width), Int(box.height)) { page.draw(with: .mediaBox, to: $0) }
+}
+// Whether nothing shows on it.
+func white(_ rep: NSBitmapImageRep) -> Bool {
+    let p = rep.bitmapData!
+    return stride(from: 0, to: rep.pixelsHigh, by: 2).allSatisfy { y in stride(from: y * rep.bytesPerRow, to: y * rep.bytesPerRow + rep.pixelsWide * 4, by: 8).allSatisfy { p[$0] >= 250 && p[$0 + 1] >= 250 && p[$0 + 2] >= 250 } }
+}
+// Whether two pictures differ inside this part, counted from the top left.
+func differ(_ one: NSBitmapImageRep, _ other: NSBitmapImageRep, _ part: CGRect) -> Bool {
+    let r = part.intersection(CGRect(x: 0, y: 0, width: one.pixelsWide, height: one.pixelsHigh)).integral, p = one.bitmapData!, q = other.bitmapData!
+    return !r.isEmpty && (Int(r.minY)..<min(Int(r.maxY), one.pixelsHigh)).contains { y in
+        (y * one.bytesPerRow + Int(r.minX) * 4..<y * one.bytesPerRow + min(Int(r.maxX), one.pixelsWide) * 4).contains { abs(Int(p[$0]) - Int(q[$0])) > 4 }
+    }
 }
 
 final class Maker: NSObject, WKNavigationDelegate, WKUIDelegate {
@@ -670,6 +745,10 @@ final class Maker: NSObject, WKNavigationDelegate, WKUIDelegate {
     // under the content and what lies over it, taken anew for each sheet when
     // it counts the pages.
     var paint = CGColor.white, layers = [String](), numbered = false, fixed = [String: CGPDFPage]()
+    // The first sheets once more without their words: a word that makes no
+    // difference there does not show.
+    var found = [[Any]](), wordless: NSMutableData?
+    let checked = 3
     func start() {
         let rules = #"[{"trigger":{"url-filter":".*"},"action":{"type":"block"}},{"trigger":{"url-filter":"^sandy-doc:"},"action":{"type":"ignore-previous-rules"}},{"trigger":{"url-filter":"^data:"},"action":{"type":"ignore-previous-rules"}}]"#
         let store = URL(fileURLWithPath: ProcessInfo.processInfo.environment["TMPDIR"] ?? NSTemporaryDirectory()).appendingPathComponent("rules")
@@ -760,7 +839,10 @@ final class Maker: NSObject, WKNavigationDelegate, WKUIDelegate {
     func settled() {
         web.callAsyncJavaScript(settle, arguments: ["drawing": svg ? decoded(source) : NSNull()], in: nil, in: .defaultClient) { r in
             guard case .success(let v) = r, let found = v as? [String: Any] else { fail("the page could not be read: \(r)") }
-            if let fault = found["fault"] as? String { fail("the drawing is not valid SVG: \(fault)", 3) }
+            if let fault = found["fault"] as? String {
+                if fault.isEmpty { fail("the drawing is not valid SVG: its first tag has to be <svg xmlns=\"http://www.w3.org/2000/svg\" ...>", 3) }
+                FileHandle.standardOutput.write(try! JSONSerialization.data(withJSONObject: ["fault": String(fault.prefix(200))])); exit(0)
+            }
             for a in found["broken"] as? [String] ?? [] {
                 let kind = (a as NSString).pathExtension.lowercased()
                 refuse(a, a.hasPrefix("data:") ? "the data in it is not a picture; name a file of this job instead"
@@ -771,7 +853,7 @@ final class Maker: NSObject, WKNavigationDelegate, WKUIDelegate {
         }
     }
     func size(_ then: @escaping (CGFloat, CGFloat) -> Void) {
-        web.evaluateJavaScript("[Math.ceil(Math.max(document.documentElement.getBoundingClientRect().height, document.body ? document.body.scrollHeight : 0)), Math.ceil(document.documentElement.scrollWidth)]") { v, e in
+        web.evaluateJavaScript("[Math.ceil(Math.max(document.documentElement.getBoundingClientRect().height, document.body ? document.body.getBoundingClientRect().top + document.body.scrollHeight : 0)), Math.ceil(document.documentElement.scrollWidth)]") { v, e in
             guard let n = v as? [NSNumber] else { fail("could not measure: \(String(describing: e))") }
             then(CGFloat(n[0].doubleValue), CGFloat(n[1].doubleValue))
         }
@@ -802,43 +884,60 @@ final class Maker: NSObject, WKNavigationDelegate, WKUIDelegate {
                 guard case .success(let v) = r, let cut = v as? [String: Any], let pages = cut["pages"] as? [[String: Any]] else { fail("pages: \(r)") }
                 if pages.count > maxPages { fail("too long: more than \(maxPages) pages", 3) }
                 self.notes.merge(cut["notes"] as? [String: Any] ?? [:]) { a, _ in a }
-                var all = CGRect(origin: .zero, size: paper)
-                guard let pdf = CGContext(out as CFURL, mediaBox: &all, [kCGPDFContextTitle: cut["title"] as? String ?? ""] as CFDictionary) else { fail("no PDF was made") }
                 let paint = (cut["paint"] as? [NSNumber] ?? []).map { CGFloat($0.doubleValue) / 255 }
                 self.paint = CGColor(srgbRed: paint[0], green: paint[1], blue: paint[2], alpha: 1)
                 self.layers = cut["layers"] as? [String] ?? []
                 self.numbered = cut["numbered"] as? Bool ?? false
-                self.compose(pages, 0, pdf)
+                let end = pages[min(pages.count, self.checked) - 1]["end"]!
+                self.web.evaluateJavaScript(words + "(\(end), \(margins.top / pixel))", in: nil, in: .defaultClient) { r in
+                    self.found = (try? r.get()) as? [[Any]] ?? []
+                    var all = CGRect(origin: .zero, size: paper)
+                    guard let pdf = CGContext(out as CFURL, mediaBox: &all, [kCGPDFContextTitle: cut["title"] as? String ?? ""] as CFDictionary) else { fail("no PDF was made") }
+                    self.compose(pages, 0, pdf)
+                }
             }
         }
     }
+    // Asked for a size, WebKit lays the page out by the new rule at once. Without
+    // that it takes the next strip with the page's old background in it.
     func look(_ rule: String) {
-        web.evaluateJavaScript("{ const s = document.querySelector('style[data-sandy]') || document.head.appendChild(document.createElement('style')); s.dataset.sandy = ''; s.textContent = '\(rule)' }", in: nil, in: .defaultClient) { _ in }
+        web.evaluateJavaScript("{ const s = document.querySelector('style[data-sandy]') || document.head.appendChild(document.createElement('style')); s.dataset.sandy = ''; s.textContent = '\(rule)\(wordless == nil ? "" : speechless)'; document.documentElement.offsetHeight }", in: nil, in: .defaultClient) { _ in }
     }
     // What is fixed and lies under or over the content, and all that is inside.
     func pinned(_ which: String) -> String {
         "[data-sandy-fixed\(which)], [data-sandy-fixed\(which)] *"
     }
-    // Takes each of these layers by itself, the page's number set if it asks.
+    // Takes each of these layers by itself, the page's number set if it asks. What
+    // is fixed may lie in the margins, so the whole paper is taken, and the sheet
+    // between its margins is what it is fixed to.
     func take(_ which: [String], _ count: String, _ then: @escaping () -> Void) {
         guard let one = which.first else { then(); return }
-        look("* { visibility: hidden !important } \(pinned("=" + one)) { visibility: visible !important } html, body { background: none !important } \(count)")
-        strip(CGRect(x: 0, y: 0, width: web.frame.width, height: web.frame.height)) { layer in
+        let sheet = "html { width: \(width)px !important; height: \(web.frame.height / zoom)px !important; transform: translate(\(margins.left / pixel)px, \(margins.top / pixel)px) !important }"
+        look("* { visibility: hidden !important } \(pinned("=" + one)) { visibility: visible !important } html, body { background: none !important } \(sheet) \(count)")
+        strip(CGRect(x: 0, y: 0, width: (paper.width / pixel * zoom).rounded(.up), height: (paper.height / pixel * zoom).rounded(.up))) { layer in
             self.fixed[one] = layer
             self.take(Array(which.dropFirst()), count, then)
         }
     }
     // Draws one sheet, and then the next one.
     func compose(_ pages: [[String: Any]], _ page: Int, _ pdf: CGContext) {
-        if page == pages.count { pdf.closePDF(); drawn(); return }
+        if page == (wordless == nil ? pages.count : min(pages.count, checked)) {
+            pdf.closePDF()
+            if wordless != nil { drawn(pages); return }
+            let data = NSMutableData()
+            var all = CGRect(origin: .zero, size: paper)
+            guard let bare = CGDataConsumer(data: data).flatMap({ CGContext(consumer: $0, mediaBox: &all, nil) }) else { fail("no PDF was made") }
+            wordless = data
+            compose(pages, 0, bare)
+            return
+        }
         let count = numbered ? "html { counter-reset: page \(page + 1) pages \(pages.count) !important }" : ""
         take(page == 0 || numbered ? layers : [], count) {
             // What is fixed is drawn by itself, and the sheet has its colour.
             let hidden = (self.layers.isEmpty ? "" : self.pinned("") + ", ") + "[data-sandy-off~=\"\(page)\"]"
-            let clear = self.layers.contains("under") ? "html, body { background-color: transparent !important }" : ""
-            self.look("\(hidden) { visibility: hidden !important } \(clear)")
+            self.look("\(hidden) { visibility: hidden !important } html, body { background-color: transparent !important }")
             pdf.beginPDFPage(nil); pdf.setFillColor(self.paint); pdf.fill(CGRect(origin: .zero, size: paper))
-            if let under = self.fixed["under"] { self.lay(under, 0, 0, pdf) }
+            if let under = self.fixed["under"] { self.lay(under, -margins.left / pixel * zoom, -margins.top / pixel * zoom, pdf) }
             self.draw(pages, page, 0, pdf)
         }
     }
@@ -873,7 +972,7 @@ final class Maker: NSObject, WKNavigationDelegate, WKUIDelegate {
             }
             return
         }
-        if let over = fixed["over"] { lay(over, 0, 0, pdf) }
+        if let over = fixed["over"] { lay(over, -margins.left / pixel * zoom, -margins.top / pixel * zoom, pdf) }
         for link in pages[page]["links"] as? [[String: Any]] ?? [] {
             let b = (link["box"] as! [NSNumber]).map { CGFloat($0.doubleValue) * pixel }
             let box = CGRect(x: margins.left + b[0], y: paper.height - margins.top - b[1] - b[3], width: b[2], height: b[3])
@@ -886,10 +985,27 @@ final class Maker: NSObject, WKNavigationDelegate, WKUIDelegate {
         pdf.endPDFPage()
         compose(pages, page + 1, pdf)
     }
-    func drawn() {
-        guard let pdf = PDFDocument(url: out), pdf.pageCount > 0 else { fail("no PDF was made") }
+    // Notes the words that are the same dots with and without them.
+    func unseen(_ dots: [(NSBitmapImageRep, NSBitmapImageRep)], _ place: (Bool, CGRect) -> (Int, CGRect)?) {
+        let hidden = found.filter { word in
+            word[2...].contains { end in
+                let r = (end as! [NSNumber]).map { CGFloat($0.doubleValue) }
+                guard let (at, part) = place(word[1] as! Bool, CGRect(x: r[0], y: r[1], width: r[2], height: r[3])) else { return false }
+                return !differ(dots[at].0, dots[at].1, part)
+            }
+        }
+        if !hidden.isEmpty { notes["unseen"] = hidden.prefix(8).map { String(($0[0] as! String).prefix(40)) }.joined(separator: " ") }
+    }
+    func drawn(_ pages: [[String: Any]]) {
+        guard let pdf = PDFDocument(url: out), pdf.pageCount > 0, let bare = PDFDocument(data: wordless! as Data) else { fail("no PDF was made") }
+        let ends = pages.map { page in ["from", "end", "top"].map { CGFloat((page[$0] as! NSNumber).doubleValue) } }
+        unseen((0..<bare.pageCount).map { (bitmap(pdf.page(at: $0)!), bitmap(bare.page(at: $0)!)) }) { fixed, r in
+            guard let at = fixed ? 0 : ends.prefix(bare.pageCount).firstIndex(where: { r.midY >= $0[0] - 1 && r.midY < $0[1] }) else { return nil }
+            let y = fixed ? r.minY : r.minY - ends[at][0] + ends[at][2]
+            return (at, CGRect(x: margins.left + r.minX * pixel, y: margins.top + y * pixel, width: r.width * pixel, height: r.height * pixel))
+        }
         let name = papers.first { abs($0.1 - min(paper.width, paper.height)) < 1 && abs($0.2 - max(paper.width, paper.height)) < 1 }.map { "\($0.0) \(paper.width > paper.height ? "landscape" : "portrait")" }
-        done(["pages": pdf.pageCount, "paper": name ?? "a size of its own", "width": Int(paper.width.rounded()), "height": Int(paper.height.rounded()), "blank": (0..<pdf.pageCount).allSatisfy { white(pdf.page(at: $0)!) }])
+        done(["pages": pdf.pageCount, "paper": name ?? "a size of its own", "width": Int(paper.width.rounded()), "height": Int(paper.height.rounded()), "blank": (0..<pdf.pageCount).allSatisfy { white(bitmap(pdf.page(at: $0)!)) }])
     }
     func done(_ info: [String: Any]) -> Never {
         var i = info.merging(notes) { a, _ in a }
@@ -900,7 +1016,9 @@ final class Maker: NSObject, WKNavigationDelegate, WKUIDelegate {
             i["boxes"] = !matches(#"@(top|bottom|left|right)-(left|center|right|top|middle|bottom)(-corner)?\s*\{"#, css).isEmpty
             i["selected"] = !matches(#"@page\s*[^\s{]"#, css).isEmpty
         }
-        i["refused"] = refused; i["watched"] = watch(web)
+        i["refused"] = refused
+        let loaded = files.loaded.filter { file in !named.contains { $0 == file || $0.removingPercentEncoding == file } }
+        i["loaded"] = Array(loaded.prefix(10)); i["more"] = loaded.count - 10; i["watched"] = watch(web)
         // Scripts are off and WebKit drops them before anything here sees them.
         let code = decoded(source).replacingOccurrences(of: "<!--[\\s\\S]*?-->", with: "", options: .regularExpression)
         i["scripts"] = matches(#"<script\b([^>]*)>"#, code).contains { !$0[1].lowercased().contains("type=") || $0[1].lowercased().contains("javascript") || $0[1].lowercased().contains("module") }
@@ -926,20 +1044,26 @@ final class Maker: NSObject, WKNavigationDelegate, WKUIDelegate {
             }
         }
     }
-    func snapshot(_ height: CGFloat) {
-        let s = WKSnapshotConfiguration(); s.rect = NSRect(x: 0, y: 0, width: width, height: height)
-        self.web.takeSnapshot(with: s) { image, error in
-            guard let image = image, let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(width), pixelsHigh: Int(height), bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0),
-                  let g = NSGraphicsContext(bitmapImageRep: rep) else { fail("no picture: \(String(describing: error))") }
-            NSGraphicsContext.current = g
-            NSColor.white.setFill(); NSRect(x: 0, y: 0, width: width, height: height).fill()
-            image.draw(in: NSRect(x: 0, y: 0, width: width, height: height))
-            g.flushGraphics()
-            var blank = true
-            if let p = rep.bitmapData { for y in stride(from: 0, to: rep.pixelsHigh, by: 2) where blank { for x in stride(from: 0, to: rep.pixelsWide, by: 2) { let o = y * rep.bytesPerRow + x * 4; if p[o] < 250 || p[o + 1] < 250 || p[o + 2] < 250 { blank = false; break } } } }
+    func snapshot(_ height: CGFloat, _ first: NSBitmapImageRep? = nil) {
+        let whole = NSRect(x: 0, y: 0, width: width, height: height), s = WKSnapshotConfiguration()
+        s.rect = whole
+        web.takeSnapshot(with: s) { image, error in
+            guard let image = image else { fail("no picture: \(String(describing: error))") }
+            let rep = bitmap(Int(width), Int(height)) { _ in image.draw(in: whole) }
+            if let first = first {
+                // Where the picture ends too early is said already.
+                self.unseen([(first, rep)]) { _, r in r.maxY > height && self.notes["tall"] != nil ? nil : (0, r) }
+                self.done(["width": Int(width), "height": Int(height), "blank": white(first)])
+            }
             guard let data = rep.representation(using: .png, properties: [:]) else { fail("no picture") }
             do { try data.write(to: out) } catch { fail("write: \(error.localizedDescription)") }
-            self.done(["width": Int(width), "height": Int(height), "blank": blank])
+            self.web.evaluateJavaScript(words + "(\(height), 0)", in: nil, in: .defaultClient) { r in
+                self.found = (try? r.get()) as? [[Any]] ?? []
+                // From here the words are left out.
+                self.wordless = NSMutableData()
+                self.look("")
+                self.snapshot(height, rep)
+            }
         }
     }
 }
