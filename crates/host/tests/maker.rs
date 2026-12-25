@@ -668,7 +668,7 @@ mod mac {
 
     // Fault: a page that asks for far too much.
     #[test]
-    fn what_is_too_big_is_refused_and_leaves_no_draft() {
+    fn what_is_too_big_is_refused_and_adds_no_draft() {
         let job = Job::new()
             .with("out/big.pdf", "an earlier draft")
             .with("attached/heavy.html", vec![b'a'; 5_000_001]);
