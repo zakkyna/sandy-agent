@@ -71,6 +71,10 @@ impl Tools for Bench {
         ["path", "name"]
             .into_iter()
             .filter_map(|key| call.arguments[key].as_str())
+            // Like the real tools, a read names no draft.
+            .filter(|path| {
+                call.tool != "read_file" || !(path.starts_with("out/") || path.starts_with("work/"))
+            })
             .map(|path| path.rsplit('/').next().unwrap_or(path).into())
             .collect()
     }

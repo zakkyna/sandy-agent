@@ -289,6 +289,29 @@ fn a_text_is_saved_as_a_draft_and_listed() {
     assert_eq!(about("write_file", json!({"name": "list.md"})), ["list.md"]);
 }
 
+// Use: Sandy reads what it has just made, to check it. That is not a file the
+// person gave or was given before.
+#[test]
+fn only_files_the_person_knows_are_named_as_read() {
+    let job = Job::new();
+    for folder in ["results/2026-03", "work"] {
+        fs::create_dir_all(job.path(folder)).unwrap();
+    }
+    let job = job
+        .with("attached/a.txt", "a")
+        .with("results/2026-03/b.txt", "b")
+        .with("out/c.txt", "c")
+        .with("work/d.txt", "d");
+    let paths = [
+        "./attached/a.txt",
+        "results/2026-03/b.txt",
+        "out/c.txt",
+        "work/d.txt",
+    ];
+    let about = Toolbox::new().about(job.0.path(), &call("read_file", json!({"paths": paths})));
+    assert_eq!(about, ["a.txt", "b.txt"]);
+}
+
 // Use: a person corrects a file that was sorted into a folder.
 #[test]
 fn a_text_is_saved_into_a_folder_of_the_drafts() {
@@ -1175,6 +1198,43 @@ $.CGPDFContextClose(ctx);
         );
         let opened = Toolbox::new().open(&job.path("out/photo.png"), &Stop::default());
         assert!(opened.is_ok(), "{opened:?}");
+    }
+
+    // Use: a person asks for a Word file. What the tool says textutil can read
+    // is what it can read here.
+    #[test]
+    fn the_formats_offered_for_a_word_file_are_those_that_work() {
+        reader();
+        let job = Job::new()
+            .with("attached/a.txt", "Saturday\n")
+            .with("attached/a.html", "<p>Saturday</p>");
+        let (text, made) = job.script(
+            "shell",
+            "set -e
+             for kind in rtf doc odt; do
+               textutil -convert $kind -output work/a.$kind attached/a.txt
+               textutil -convert docx -output out/$kind.docx work/a.$kind
+             done
+             textutil -convert docx -output out/txt.docx attached/a.txt
+             textutil -convert docx -output out/html.docx attached/a.html",
+        );
+        assert_eq!(
+            made,
+            ["doc.docx", "odt.docx", "rtf.docx", "txt.docx"],
+            "{text}"
+        );
+        let specs = Toolbox::new().specs();
+        let says = &specs
+            .iter()
+            .find(|s| s.name == "run_program")
+            .unwrap()
+            .description;
+        assert!(
+            says.contains(
+                "plain text, RTF, .doc or .odt into a Word file; it cannot read HTML here"
+            ),
+            "{says}"
+        );
     }
 
     // Use: a person sends a Word letter and asks for a change that keeps it.
