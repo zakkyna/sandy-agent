@@ -1400,8 +1400,10 @@ impl Turn<'_> {
                 return Ok(());
             }
             // Only since the last call that did get somewhere: after a change,
-            // the same check is rightly made again.
-            let repeats = got_nowhere(&outcome, row.kind)
+            // the same check is rightly made again. What the loop runs itself
+            // is no circle of the brain.
+            let repeats = !look::compares(step)
+                && got_nowhere(&outcome, row.kind)
                 && ended(steps)
                     .map(|(row, told)| (&row.call, row.kind, told))
                     .chain(new.iter().map(|(call, kind, told)| (*call, *kind, told)))

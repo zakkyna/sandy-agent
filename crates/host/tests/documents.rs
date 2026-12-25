@@ -592,3 +592,27 @@ fn pictures_the_model_has_not_seen_are_not_taken_out() {
     assert_eq!(seen(&shown[2]).0.len(), 14);
     assert_eq!(seen(&shown[3]).0.len(), 9);
 }
+
+// Fault: in a real run the model compared the files itself before it answered.
+// The program's own comparison was then told that it was the same call again,
+// which is said to a model that goes in a circle.
+#[test]
+fn the_programs_comparison_is_not_taken_for_a_repeat() {
+    let desk = Desk::new();
+    asked_to_raise(&desk);
+    let compared = json!({"original":"attached/list.csv","new":"out/list.csv"});
+    let brain = Seeing::new([
+        write("a", "list.csv", LOST),
+        call("b", "compare_files", compared),
+        say("Changed."),
+        say("The rice line is missing."),
+        say("It was to go."),
+    ]);
+    work(&desk, 0, &brain);
+    let shown = brain.0.shown.lock().unwrap();
+    let found = last_text(&shown[4]);
+    assert!(
+        found.contains("The rice line is missing.") && !found.contains("Same call"),
+        "{found}"
+    );
+}
