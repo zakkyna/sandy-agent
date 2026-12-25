@@ -76,9 +76,9 @@ typedef Opener = Future<void> Function(
 });
 
 /// Where saved files went: the name of the folder as the person knows it, the
-/// name one file got when it is not the one it was made with, and what to show
-/// of it.
-typedef SavedPlace = ({String folder, String? name, String show});
+/// files that got another name than they were made with, each as it is called
+/// now and with its folder, and what to show of it.
+typedef SavedPlace = ({String folder, List<String> renamed, String show});
 
 /// What came of saving: a place, or what stood in the way.
 typedef Kept = ({SavedPlace? place, Object? trouble});

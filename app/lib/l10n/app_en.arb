@@ -351,7 +351,7 @@
   "showInFinder": "Open its folder",
   "fewerFiles": "Show fewer files",
   "noFolder": "Not in a folder",
-  "lookAll": "Look at them in Finder",
+  "lookAll": "Look without saving",
   "filesInFolders": "{files, plural, one{{files} file} other{{files} files}}, {folders, plural, one{{folders} folder} other{{folders} folders}}",
   "@filesInFolders": {
     "placeholders": {
@@ -463,7 +463,7 @@
   "seeUsage": "See your usage",
   "signOut": "Sign out",
   "doingThinking": "Sandy is thinking",
-  "doingLook": "Looking at your files",
+  "doingLook": "Looking at files",
   "doingRead": "Reading {file}",
   "doingWrite": "Making {file}",
   "doingWriteFile": "Making a file",
@@ -478,7 +478,7 @@
   "troubleBroken": "Something went wrong and Sandy could not finish",
   "didLine": "What Sandy did: {list}",
   "didOnlyAnswer": "only wrote this answer",
-  "didLook": "looked at your files",
+  "didLook": "looked at files",
   "didRead": "read {names}",
   "didWrite": "wrote {names}",
   "didWriteFile": "wrote a file",
@@ -635,7 +635,7 @@
   "saving": "Saving…",
   "savedGone": "It is no longer there. Save it again",
   "openOnlyLooksSaved": "Open is only for a look. Changes made there do not reach the saved file",
-  "openOnlyLooksSavedAll": "Open is only for a look. Changes made there do not reach the saved files",
+  "openOnlyLooksSavedAll": "What you see without saving is not the saved file. Changes made there do not reach the saved files",
   "countedSinceVersion": "Sandy counted: {counts} since the version before",
   "@countedSinceVersion": {
     "placeholders": {
@@ -682,12 +682,23 @@
       }
     }
   },
+  "savedRenamed": "{count, plural, one{{count} file got another name, as its own was taken: {names}} other{{count} files got other names, as their own were taken: {names}}}",
+  "@savedRenamed": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      },
+      "names": {
+        "type": "String"
+      }
+    }
+  },
   "showSaved": "Show in Finder",
   "saveNoRoom": "Not saved: there is no room left there",
   "saveNotAllowed": "Not saved: Sandy may not write there. Choose another folder",
   "saveFailed": "Not saved. Try again",
   "openOnlyLooks": "Open is only for a look. To keep the file, press Save…",
-  "openOnlyLooksAll": "Open is only for a look. To keep the files, press Save…",
+  "openOnlyLooksAll": "Looking does not keep them. To keep the files, press Save…",
   "didNotOpen": "could not open {count, plural, one{{count} file} other{{count} files}}",
   "@didNotOpen": {
     "placeholders": {

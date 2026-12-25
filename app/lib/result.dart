@@ -646,7 +646,7 @@ class _AfterSave extends StatelessWidget {
       return note == null ? const SizedBox.shrink() : say(note!);
     }
     final place = came.place;
-    final String words;
+    String words;
     if (place == null) {
       final code = switch (came.trouble) {
         FileSystemException(:final osError) => osError?.errorCode,
@@ -661,7 +661,12 @@ class _AfterSave extends StatelessWidget {
       };
     } else if (count > 1) {
       words = t.savedMany(count, place.folder);
-    } else if (place.name case final name?) {
+      // Named, so that the file that was there is not handed on for this one.
+      if (place.renamed case final renamed when renamed.isNotEmpty) {
+        final names = [...renamed.take(3), if (renamed.length > 3) '…'];
+        words = '$words\n${t.savedRenamed(renamed.length, names.join(', '))}';
+      }
+    } else if (place.renamed case [final name, ...]) {
       words = t.savedAs(place.folder, name);
     } else {
       words = t.savedIn(place.folder);

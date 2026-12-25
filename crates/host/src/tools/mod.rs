@@ -44,6 +44,42 @@ const RUNS: [&str; 11] = [
     "pkg",
     "dmg",
 ];
+/// Endings of folders that macOS takes for one thing to open, beside those of
+/// `RUNS`.
+const PACKAGES: [&str; 16] = [
+    "app",
+    "bundle",
+    "prefpane",
+    "scptd",
+    "plugin",
+    "saver",
+    "framework",
+    "kext",
+    "appex",
+    "action",
+    "mpkg",
+    "qlgenerator",
+    "mdimporter",
+    "service",
+    "wdgt",
+    "xpc",
+];
+
+fn runs(kind: &str) -> String {
+    format!(
+        "A .{kind} file runs or installs something when it is opened, so it cannot be handed over."
+    )
+}
+
+/// Why nothing in this folder of a made file can be handed over: macOS would
+/// show it, or one above it, as one thing that runs or installs.
+pub(crate) fn one_thing(folder: &str) -> Option<String> {
+    folder.split('/').find_map(|part| {
+        let kind = extension(Path::new(part));
+        (PACKAGES.contains(&kind.as_str()) || RUNS.contains(&kind.as_str())).then(|| runs(&kind))
+    })
+}
+
 /// Names that promise a format which plain text is not.
 const NOT_TEXT: [&str; 16] = [
     "pdf", "docx", "doc", "xlsx", "xls", "pptx", "ppt", "odt", "ods", "odp", "pages", "numbers",
@@ -600,9 +636,7 @@ fn opened(file: &Path, stop: &dyn Cancellation) -> Result<Opened, String> {
     }
     let kind = extension(file);
     if RUNS.contains(&kind.as_str()) {
-        return Err(format!(
-            "A .{kind} file runs or installs something when it is opened, so it cannot be handed over."
-        ));
+        return Err(runs(&kind));
     }
     let mut head = [0; 32];
     let read = fs::File::open(file)

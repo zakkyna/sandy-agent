@@ -1170,6 +1170,55 @@ fn an_ending_cannot_be_hidden_from_the_check() {
     }
 }
 
+// Misuse: a hidden order makes a folder that macOS shows as one thing to open,
+// such as an app, out of files that each pass the check.
+#[test]
+fn a_folder_that_opens_as_one_thing_is_not_handed_over() {
+    for name in [
+        "Letter.app/Contents/MacOS/Letter",
+        "Invoice.workflow/Contents/document.wflow",
+        "March/Tools.bundle/a.txt",
+        "Look.prefPane/a.txt",
+        "Open.scptd/a.txt",
+        "Add.plugin/a.txt",
+        "Rest.SAVER/a.txt",
+    ] {
+        let desk = Desk::new();
+        desk.ask("Make it", &[]);
+        let brain = Prepared::new([run("c"), say("ok"), say("ok"), say("ok")]);
+        let writes = Bench::running(move |folder, _, _| {
+            let path = folder.join("out").join(name);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, "x").unwrap();
+            None
+        });
+        run_until_idle(desk.workspace(), &brain, &Checked(writes));
+        let turn = desk.turn(0);
+        assert_eq!(state(&turn), ("needs_review", "broken"), "{name}");
+        let words = sandy_words(&brain.shown.lock().unwrap()[2]);
+        assert!(
+            words.contains("file runs or installs something when it is opened"),
+            "{words}"
+        );
+    }
+}
+
+// Use: a person has files sorted into folders with a full stop in their names.
+#[test]
+fn a_folder_with_a_full_stop_is_still_a_folder() {
+    let desk = Desk::new();
+    desk.ask("Sort them", &[]);
+    let brain = Prepared::new([run("c"), say("Sorted.")]);
+    let tools = sorts(&[("2026.10/a.txt", "a"), ("P.T. Maju/b.txt", "b")]);
+    run_until_idle(desk.workspace(), &brain, &Checked(tools));
+    let turn = desk.turn(0);
+    assert_eq!(
+        turn["reply"]["files"].as_array().unwrap().len(),
+        2,
+        "{turn}"
+    );
+}
+
 // Use: a script leaves a space or a colon in a name. The person gets the name
 // that was checked.
 #[test]
@@ -1468,6 +1517,33 @@ fn row(folder: &str, name: &str, version: u64, words: &str) -> (String, String, 
     (folder.into(), name.into(), version, words.into())
 }
 
+// Use: an answer of a free model ends with a line naming a path the person
+// cannot see. Words with a slash are only words.
+#[test]
+fn a_path_below_an_inner_folder_is_asked_to_go() {
+    for (said, again) in [
+        ("Files handed over: results/daftar-harga-minuman.xlsx", true),
+        ("It is in `out/2026-03/`.", true),
+        ("See work/notes.md.", true),
+        (
+            "A good work/life balance, and the in/out results/outcomes.",
+            false,
+        ),
+        ("Saved at /tmp/out/a.txt on your server.", false),
+    ] {
+        let desk = Desk::new();
+        desk.ask("Where is it?", &[]);
+        let mut steps = vec![say(said)];
+        if again {
+            steps.push(say("It is ready."));
+        }
+        let brain = Prepared::new(steps);
+        let turn = work(&desk, 0, &brain, &Bench::default());
+        let wanted = if again { "It is ready." } else { said };
+        assert_eq!(turn["reply"]["text"], wanted, "{said}");
+    }
+}
+
 // Use: a person asks for files sorted into a folder for each month, two months
 // have a file of the same name, and then one of them is corrected.
 #[test]
@@ -1717,15 +1793,17 @@ fn the_answer_names_files_as_the_person_sees_them() {
         std::fs::write(folder.join("out/summary.txt"), "10").unwrap();
         None
     });
-    let brain = Prepared::new([
-        run("a"),
+    // out/other.txt is a place the person cannot see either, so the answer is
+    // asked for once more, and then taken as it is.
+    let answer = || {
         say(
             "From attached/bill.txt I made out/summary.txt and `out/march/list.txt`.\n\
              ```\nout/summary.txt\n```\n\
              Not mine: out/other.txt, workout/summary.txt, /tmp/out/summary.txt, \
              out/summary.txt.bak. Saved: out/summary.txt.",
-        ),
-    ]);
+        )
+    };
+    let brain = Prepared::new([run("a"), answer(), answer()]);
     let turn = work(&desk, 0, &brain, &tools);
     assert_eq!(
         turn["reply"]["text"],

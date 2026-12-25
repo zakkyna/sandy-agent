@@ -244,6 +244,7 @@ class LocalKeeper implements Keeper {
     final slash = chosen.lastIndexOf('/');
     final into = one ? chosen.substring(0, slash) : chosen;
     final written = <File>[];
+    final renamed = <String>[];
     final made = <Directory>[];
     try {
       for (final (:folder, :name, :bytes) in files) {
@@ -256,9 +257,16 @@ class LocalKeeper implements Keeper {
             made.add(Directory(place)..createSync());
           }
         }
-        written.add(
-          await _put(place, one ? chosen.substring(slash + 1) : name, bytes),
+        final file = await _put(
+          place,
+          one ? chosen.substring(slash + 1) : name,
+          bytes,
         );
+        written.add(file);
+        final got = file.path.substring(file.parent.path.length + 1);
+        if (got != name) {
+          renamed.add(one || folder.isEmpty ? got : '$folder/$got');
+        }
       }
     } on Object {
       // All or nothing, so that what is said is true: what this save wrote is
@@ -272,16 +280,13 @@ class LocalKeeper implements Keeper {
       }
       rethrow;
     }
-    final saved = written.first.path.substring(
-      written.first.parent.path.length + 1,
-    );
     final first = files.first.folder.split('/').first;
     final called = await nameOf(into);
     return (
       folder: called != null && called.isNotEmpty
           ? called
           : into.split('/').lastWhere((p) => p.isNotEmpty, orElse: () => '/'),
-      name: one && saved != files.single.name ? saved : null,
+      renamed: renamed,
       // Of several, the first folder or file in the chosen one.
       show: one || first.isEmpty ? written.first.path : '$into/$first',
     );
