@@ -1787,22 +1787,24 @@ fn a_failing_server_is_waited_for_longer_and_then_given_up() {
     assert_eq!(turn["reply"]["text"], "Back.");
 }
 
-// Fault: there is no internet for hours. Nothing is used up, so the job goes on
-// asking, at most once an hour.
+// Fault: there is no internet for hours. Nothing of a free day is used up, so
+// the job asks every minute for as long as it lasts, and goes on within a minute
+// of the connection coming back.
 #[test]
-fn without_internet_the_waits_grow_to_an_hour_and_never_stop() {
-    let desk = Desk::new();
+fn without_internet_it_asks_every_minute_for_as_long_as_it_lasts() {
+    let mut desk = Desk::new();
     let tools = Bench::default();
     desk.ask("Hello", &[]);
     let mut steps: Vec<_> = std::iter::repeat_n(Err(Trouble::Offline), 9).collect();
     steps.push(say("Back."));
     let brain = Prepared::new(steps);
     work(&desk, 0, &brain, &tools);
-    for minutes in [1, 2, 4, 8, 16, 32, 60, 60] {
-        let turn = after_minutes(&desk, minutes, &brain, &tools);
-        assert_eq!(state(&turn), ("needs_review", "offline"), "{minutes}");
+    for tried in 1..9 {
+        desk.reopen();
+        let turn = after_minutes(&desk, 1, &brain, &tools);
+        assert_eq!(state(&turn), ("needs_review", "offline"), "{tried}");
     }
-    let turn = after_minutes(&desk, 60, &brain, &tools);
+    let turn = after_minutes(&desk, 1, &brain, &tools);
     assert_eq!(turn["reply"]["text"], "Back.");
 }
 
