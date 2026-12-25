@@ -6,7 +6,7 @@ use sandy_core::ports::Cancellation;
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::fs::File;
-use std::io::Read;
+use std::io::{BufRead, Read};
 use std::path::Path;
 use zip::ZipArchive;
 
@@ -52,6 +52,10 @@ impl Words {
     }
 }
 
+/// Stands among the attributes of an element that another program could read in
+/// another way.
+const UNSURE: &str = "!unsure";
+
 enum Node<'a> {
     Start(&'a str, &'a HashMap<String, String>),
     End(&'a str),
@@ -88,22 +92,33 @@ fn walk(xml: &str, stop: &dyn Cancellation, mut visit: impl FnMut(Node)) -> Resu
     let bad = |_| "Its XML is damaged.".to_string();
     let mut open = 0usize;
     let element = |e: &BytesStart, visit: &mut dyn FnMut(Node)| {
-        let attributes = e
-            .attributes()
-            .flatten()
-            .map(|a| {
-                let key = a.key.as_ref();
-                let key = if key == "r:id" {
-                    key
-                } else {
-                    a.key.local_name().into_inner()
-                };
-                let value = a
-                    .normalized_value(XmlVersion::Implicit1_0)
-                    .unwrap_or_default();
-                (key.to_string(), value.into_owned())
-            })
-            .collect();
+        let mut attributes = HashMap::new();
+        for attribute in e.attributes() {
+            let Ok(a) = attribute else {
+                attributes.insert(UNSURE.to_string(), String::new());
+                continue;
+            };
+            let key = a.key.as_ref();
+            // Names of namespaces are no attributes of the element.
+            if key == "xmlns" || key.starts_with("xmlns:") {
+                continue;
+            }
+            let key = if key == "r:id" {
+                key
+            } else {
+                a.key.local_name().into_inner()
+            };
+            let value = a
+                .normalized_value(XmlVersion::Implicit1_0)
+                .unwrap_or_default();
+            // Another program could take the other one.
+            if attributes
+                .insert(key.to_string(), value.into_owned())
+                .is_some()
+            {
+                attributes.insert(UNSURE.to_string(), String::new());
+            }
+        }
         visit(Node::Start(e.local_name().into_inner(), &attributes));
     };
     for number in 0u64.. {
@@ -135,6 +150,18 @@ fn walk(xml: &str, stop: &dyn Cancellation, mut visit: impl FnMut(Node)) -> Resu
             }
             Event::Eof if open == 0 => return Ok(()),
             Event::Eof => return Err("Its XML is cut off.".into()),
+            // Office files have neither: with them the text read here would not
+            // be the text another program reads.
+            Event::DocType(_) => return Err("Its XML declares a document type.".into()),
+            Event::Decl(d) => {
+                if let Some(Ok(encoding)) = d.encoding()
+                    && !["utf-8", "us-ascii", "ascii"]
+                        .iter()
+                        .any(|known| encoding.eq_ignore_ascii_case(known))
+                {
+                    return Err("Its XML is not written in UTF-8.".into());
+                }
+            }
             _ => {}
         }
     }
@@ -400,13 +427,93 @@ pub(super) fn opens(path: &Path, extension: &str, stop: &dyn Cancellation) -> Re
         .map_err(|_| "It has no [Content_Types].xml.".to_string())?;
     read(&mut doc, extension)?;
     doc.left = ALL;
-    nothing_from_elsewhere(&mut doc, extension == "docx")
+    only_what_is_known(&mut doc, extension)
 }
 
 const OUTSIDE: &str = "Opening it would load something from elsewhere. Put pictures and other content inside the file; only links that the person presses may point outside it.";
 const FIELD: &str = "It holds a field that could load or run something. Only page numbers, dates, tables of contents, references, hyperlinks and form fields may be fields; write everything else as plain text.";
 const DATA: &str = "It has a data connection or a link to another workbook. Put the values themselves into the sheets instead.";
+const FETCH: &str = "A formula in it loads from the internet when the file is opened. Put the values themselves into the cells instead of WEBSERVICE, IMAGE or FILTERXML.";
+const UNKNOWN: &str = "It holds something that cannot be checked before it is handed over. Make it with only text, tables, pictures (PNG or JPEG), charts, comments and links, or make a PDF instead.";
+const UNUSUAL: &str = "It is not put together like an ordinary Word, Excel or PowerPoint file. Make it again with an ordinary program or library, without macros, or make a PDF instead.";
 const RICH: &str = "Its rich text holds a field, an object, a template or raw binary data, which could load from elsewhere. Write rich text without them, with addresses as ordinary text, or make a .docx.";
+
+/// The kinds of relationship that may be in a made file: the last word of their
+/// type. An embedded package, which holds the numbers of a chart, is allowed to
+/// a chart only.
+const RELATIONS: [&str; 71] = [
+    "officeDocument",
+    "core-properties",
+    "extended-properties",
+    "custom-properties",
+    "thumbnail",
+    "classificationlabels",
+    "customXml",
+    "customXmlProps",
+    "customProperty",
+    "printerSettings",
+    "theme",
+    "themeOverride",
+    "styles",
+    "stylesWithEffects",
+    "settings",
+    "webSettings",
+    "fontTable",
+    "font",
+    "numbering",
+    "header",
+    "footer",
+    "footnotes",
+    "endnotes",
+    "glossaryDocument",
+    "comments",
+    "commentsExtended",
+    "commentsIds",
+    "commentsExtensible",
+    "commentAuthors",
+    "authors",
+    "people",
+    "person",
+    "threadedComment",
+    "image",
+    "hdphoto",
+    "drawing",
+    "vmlDrawing",
+    "chart",
+    "chartEx",
+    "chartStyle",
+    "chartColorStyle",
+    "chartUserShapes",
+    "diagramData",
+    "diagramLayout",
+    "diagramQuickStyle",
+    "diagramColors",
+    "diagramDrawing",
+    "worksheet",
+    "chartsheet",
+    "sharedStrings",
+    "calcChain",
+    "sheetMetadata",
+    "table",
+    "pivotTable",
+    "pivotCacheDefinition",
+    "pivotCacheRecords",
+    "slide",
+    "slideLayout",
+    "slideMaster",
+    "notesSlide",
+    "notesMaster",
+    "handoutMaster",
+    "presProps",
+    "viewProps",
+    "tableStyles",
+    "slicer",
+    "slicerCache",
+    "tags",
+    "revisionInfo",
+    "changesInfo",
+    "hyperlink",
+];
 
 /// The fields of a Word file that may be handed over.
 const FIELDS: [&str; 19] = [
@@ -440,52 +547,261 @@ fn allowed(instruction: &str) -> bool {
     FIELDS.iter().any(|field| name.eq_ignore_ascii_case(field))
 }
 
-fn nothing_from_elsewhere(doc: &mut Doc, word: bool) -> Result<(), String> {
-    // Part names do not depend on capitals.
-    let names: Vec<String> = doc
-        .zip
-        .file_names()
-        .flatten()
-        .filter(|n| {
-            let n = n.to_ascii_lowercase();
-            n.ends_with(".rels") || (word && n.ends_with(".xml"))
+/// Whether an address inside the file leads out of it.
+fn leads_out(address: &str) -> bool {
+    address.contains(':') || address.starts_with("//") || address.starts_with('\\')
+}
+
+/// Whether a formula has a function that loads from the internet on opening.
+/// What stands between quotes is words and not a function.
+fn fetches(formula: &str) -> bool {
+    let mut quoted = false;
+    let bare: String = formula
+        .chars()
+        .filter(|c| {
+            quoted ^= *c == '"';
+            !quoted && *c != '"'
         })
-        .map(String::from)
-        .collect();
-    for name in names {
-        let mut why = None;
-        // The instructions of the fields that are still open, and of those done.
-        let (mut open, mut fields) = (Vec::<String>::new(), Vec::<String>::new());
-        let mut inside = false;
-        walk(&part(doc, &name)?, doc.stop, |node| match node {
-            Node::Start("Relationship", a) => {
-                let kind = a.get("Type").map_or("", |kind| kind);
-                let kind = kind.rsplit('/').next().unwrap_or_default();
-                let external = a
-                    .get("TargetMode")
-                    .is_some_and(|mode| mode.eq_ignore_ascii_case("external"));
-                if external && kind != "hyperlink" {
-                    why = Some(OUTSIDE);
-                }
-                if matches!(kind, "connections" | "externalLink" | "queryTable") {
-                    why = Some(DATA);
-                }
+        .collect::<String>()
+        .to_ascii_uppercase();
+    let calls = |name: &str| {
+        bare.match_indices(name).any(|(at, _)| {
+            !bare[..at].ends_with(|c: char| c.is_alphanumeric() || c == '_')
+                && bare[at + name.len()..].trim_start().starts_with('(')
+        })
+    };
+    calls("WEBSERVICE") || calls("IMAGE") || (calls("FILTERXML") && formula.contains("://"))
+}
+
+/// What `[Content_Types].xml` says the parts are. Names and endings do not
+/// depend on capitals.
+#[derive(Default)]
+struct Types {
+    parts: HashMap<String, String>,
+    endings: HashMap<String, String>,
+}
+
+impl Types {
+    fn of(&self, name: &str) -> &str {
+        let name = name.to_ascii_lowercase();
+        let ending = name.rsplit('.').next().unwrap_or_default();
+        self.parts
+            .get(&name)
+            .or_else(|| self.endings.get(ending))
+            .map_or("", String::as_str)
+    }
+}
+
+fn types(doc: &mut Doc) -> Result<Types, String> {
+    let mut types = Types::default();
+    let mut unsure = false;
+    walk(&part(doc, "[Content_Types].xml")?, doc.stop, |node| {
+        let Node::Start(element @ ("Default" | "Override"), a) = node else {
+            return;
+        };
+        let (map, key) = match element {
+            "Default" => (&mut types.endings, a.get("Extension")),
+            _ => (&mut types.parts, a.get("PartName")),
+        };
+        let key = key.map_or("", |key| key).trim_start_matches('/');
+        let kind = a.get("ContentType").cloned().unwrap_or_default();
+        unsure |= a.contains_key(UNSURE) || map.insert(key.to_ascii_lowercase(), kind).is_some();
+    })?;
+    if unsure {
+        return Err(UNUSUAL.into());
+    }
+    Ok(types)
+}
+
+/// The program that opens the file finds the main part where the reader here
+/// did, and takes it for the same kind of document.
+fn ordinary_main(doc: &mut Doc, types: &Types, extension: &str) -> Result<(), String> {
+    let (main, kind) = match extension {
+        "docx" => ("word/document.xml", "wordprocessingml.document"),
+        "xlsx" => ("xl/workbook.xml", "spreadsheetml.sheet"),
+        _ => ("ppt/presentation.xml", "presentationml.presentation"),
+    };
+    let mut found = Vec::new();
+    walk(&part(doc, "_rels/.rels")?, doc.stop, |node| {
+        if let Node::Start("Relationship", a) = node
+            && a.get("Type")
+                .is_some_and(|kind| kind.ends_with("/officeDocument"))
+        {
+            found.push(
+                a.get("Target")
+                    .map(|t| t.trim_start_matches('/').to_string()),
+            );
+        }
+    })?;
+    let kind = format!("application/vnd.openxmlformats-officedocument.{kind}.main+xml");
+    if found != [Some(main.to_string())] || types.of(main) != kind {
+        return Err(UNUSUAL.into());
+    }
+    Ok(())
+}
+
+/// Whether a part that is not said to be XML starts like XML all the same.
+fn starts_like_xml(doc: &mut Doc, name: &str) -> Result<bool, String> {
+    let cannot = |_| format!("The part {name} cannot be read.");
+    let entry = doc
+        .zip
+        .by_name(name)
+        .map_err(|_| format!("The part {name} is missing."))?;
+    let mut bytes = std::io::BufReader::new(entry.take(PART));
+    let start = bytes.fill_buf().map_err(cannot)?;
+    // UTF-16, which is then refused for not being UTF-8.
+    if start.starts_with(b"\xff\xfe") || start.starts_with(b"\xfe\xff") {
+        return Ok(true);
+    }
+    if start.starts_with(b"\xef\xbb\xbf") {
+        bytes.consume(3);
+    }
+    loop {
+        let piece = bytes.fill_buf().map_err(cannot)?;
+        match piece
+            .iter()
+            .position(|b| !b.is_ascii_whitespace() && *b != 0)
+        {
+            Some(at) => return Ok(piece[at] == b'<'),
+            None if piece.is_empty() => return Ok(false),
+            None => {
+                let blank = piece.len();
+                doc.left = doc.left.checked_sub(blank as u64).ok_or(TOO_MUCH)?;
+                bytes.consume(blank);
             }
-            Node::Start("fldSimple", a) => fields.extend(a.get("instr").cloned()),
-            Node::Start("fldChar", a) => match a.get("fldCharType").map(String::as_str) {
-                Some("begin") => {
-                    // A field inside another may not write the outer one's name.
-                    if open.last().is_some_and(|outer| outer.trim().is_empty()) {
-                        why = Some(FIELD);
+        }
+    }
+}
+
+/// Every part that is or may be XML holds only what is known to load nothing.
+/// What is not known is refused.
+fn only_what_is_known(doc: &mut Doc, extension: &str) -> Result<(), String> {
+    let types = types(doc)?;
+    ordinary_main(doc, &types, extension)?;
+    let mut names: Vec<String> = doc.zip.file_names().flatten().map(String::from).collect();
+    // A part whose name cannot be read cannot be checked.
+    if names.len() != doc.zip.len() {
+        return Err(UNKNOWN.into());
+    }
+    // What the parts are to each other first: it says best what is wrong.
+    names.sort_by_key(|name| (!name.to_ascii_lowercase().ends_with(".rels"), name.clone()));
+    for name in names {
+        if name.ends_with('/') {
+            continue;
+        }
+        let lower = name.to_ascii_lowercase();
+        let declared = types.of(&name);
+        // A drawing may name pictures and styles anywhere.
+        if declared.starts_with("image/svg") || lower.ends_with(".svg") {
+            return Err(UNKNOWN.into());
+        }
+        let xml = declared.ends_with("xml")
+            || [".xml", ".rels", ".vml"]
+                .iter()
+                .any(|ending| lower.ends_with(ending));
+        if xml || starts_like_xml(doc, &name)? {
+            let text = part(doc, &name)?;
+            known_part(&text, &lower, doc.stop)?;
+        }
+    }
+    Ok(())
+}
+
+fn known_part(xml: &str, name: &str, stop: &dyn Cancellation) -> Result<(), String> {
+    if xml.contains('\0') {
+        return Err(UNKNOWN.into());
+    }
+    let relations = name.ends_with(".rels");
+    let chart = name.contains("/charts/_rels/");
+    let mut why = None;
+    // The instructions of the fields that are still open, and of those done.
+    let (mut open, mut fields) = (Vec::<String>::new(), Vec::<String>::new());
+    let (mut inside, mut formula) = (false, None::<String>);
+    let mut root = true;
+    walk(xml, stop, |node| match node {
+        Node::Start(element, a) => {
+            if root && element == "svg" {
+                why = Some(UNKNOWN);
+            }
+            root = false;
+            let read = matches!(
+                element,
+                "Relationship" | "fldSimple" | "fldChar" | "imagedata" | "fill" | "stroke"
+            );
+            if read && a.contains_key(UNSURE) {
+                why = Some(UNKNOWN);
+            }
+            match element {
+                "Relationship" if relations => {
+                    let kind = a.get("Type").map_or("", |kind| kind);
+                    let kind = kind.rsplit('/').next().unwrap_or_default();
+                    let external = a
+                        .get("TargetMode")
+                        .is_some_and(|mode| mode.eq_ignore_ascii_case("external"));
+                    let known = RELATIONS.contains(&kind) || (chart && kind == "package");
+                    if matches!(kind, "connections" | "externalLink" | "queryTable") {
+                        why = Some(DATA);
+                    } else if kind != "hyperlink"
+                        && (external || a.get("Target").is_some_and(|t| leads_out(t)))
+                    {
+                        why = Some(OUTSIDE);
+                    } else if !known {
+                        why = Some(UNKNOWN);
                     }
-                    open.push(String::new());
                 }
-                Some("end") => fields.extend(open.pop()),
+                // A part of another kind, such as a web page, taken into the text.
+                "altChunk" => why = Some(UNKNOWN),
+                "imagedata" | "fill" | "stroke" => {
+                    if ["src", "href"]
+                        .iter()
+                        .any(|key| a.get(*key).is_some_and(|v| leads_out(v)))
+                    {
+                        why = Some(OUTSIDE);
+                    }
+                }
+                "fldSimple" => fields.extend(a.get("instr").cloned()),
+                "fldChar" => match a.get("fldCharType").map(String::as_str) {
+                    Some("begin") => {
+                        // A field inside another may not write the outer one's name.
+                        if open.last().is_some_and(|outer| outer.trim().is_empty()) {
+                            why = Some(FIELD);
+                        }
+                        open.push(String::new());
+                    }
+                    Some("end") => fields.extend(open.pop()),
+                    _ => {}
+                },
+                "instrText" | "delInstrText" => inside = true,
+                "f"
+                | "definedName"
+                | "formula"
+                | "formula1"
+                | "formula2"
+                | "calculatedColumnFormula"
+                | "totalsRowFormula" => formula = Some(String::new()),
                 _ => {}
-            },
-            Node::Start("instrText" | "delInstrText", _) => inside = true,
-            Node::End("instrText" | "delInstrText") => inside = false,
-            Node::Text(text) if inside => {
+            }
+        }
+        Node::End("instrText" | "delInstrText") => inside = false,
+        Node::End(
+            "f"
+            | "definedName"
+            | "formula"
+            | "formula1"
+            | "formula2"
+            | "calculatedColumnFormula"
+            | "totalsRowFormula",
+        ) => {
+            if formula.take().is_some_and(|formula| fetches(&formula)) {
+                why = Some(FETCH);
+            }
+        }
+        Node::End(_) => {}
+        Node::Text(text) => {
+            if let Some(formula) = &mut formula {
+                formula.push_str(text);
+            }
+            if inside {
                 if open.is_empty() {
                     open.push(String::new());
                 }
@@ -493,14 +809,13 @@ fn nothing_from_elsewhere(doc: &mut Doc, word: bool) -> Result<(), String> {
                     field.push_str(text);
                 }
             }
-            _ => {}
-        })?;
-        if let Some(why) = why {
-            return Err(why.into());
         }
-        if !fields.iter().chain(&open).all(|field| allowed(field)) {
-            return Err(FIELD.into());
-        }
+    })?;
+    if let Some(why) = why {
+        return Err(why.into());
+    }
+    if !fields.iter().chain(&open).all(|field| allowed(field)) {
+        return Err(FIELD.into());
     }
     Ok(())
 }
