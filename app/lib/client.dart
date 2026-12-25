@@ -311,7 +311,17 @@ class MadeFile {
 /// Counts are of all lines. [lines] holds the first of them: a line that is
 /// only new has no line before, one that is only gone no line after.
 class Changed {
-  const Changed(this.against, this.changed, this.added, this.gone, this.lines);
+  const Changed(
+    this.against,
+    this.changed,
+    this.added,
+    this.gone,
+    this.lines, {
+    this.given = false,
+  });
+
+  /// [against] is a file the person gave, not one Sandy made before.
+  final bool given;
 
   /// The name the person knows the other file by.
   final String against;
@@ -624,6 +634,7 @@ Changed? _changed(Map<Object?, Object?>? changed) => changed == null
               _as<String?>(_as<Map<Object?, Object?>>(line)['after']),
             ),
         ],
+        given: _as<bool?>(changed['given']) ?? false,
       );
 
 Did _did(Map<Object?, Object?> did) => Did(

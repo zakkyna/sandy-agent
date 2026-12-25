@@ -85,12 +85,16 @@ typedef Kept = ({SavedPlace? place, Object? trouble});
 
 /// Puts made files where the person says, for them to keep.
 abstract interface class Keeper {
-  /// Asks for a place and puts copies there: one file by a name, several into a
-  /// folder, each in its folders. Null when the person chose no place.
-  Future<SavedPlace?> save(List<MadeCopy> files);
+  /// Asks for a place for the files of these [names] and then puts the
+  /// [copies] of them there: one file by a name, several into a folder, each in
+  /// its folders. Null when the person chose no place.
+  Future<SavedPlace?> save(
+    List<String> names,
+    Future<List<MadeCopy>> Function() copies,
+  );
 
-  /// Shows [SavedPlace.show] in its folder.
-  Future<void> show(String place);
+  /// Shows [SavedPlace.show] in its folder. False when it is not there.
+  Future<bool> show(String place);
 }
 
 /// Copies attached files to the computer that does the work.

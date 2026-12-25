@@ -351,14 +351,7 @@
   "showInFinder": "Open its folder",
   "fewerFiles": "Show fewer files",
   "noFolder": "Not in a folder",
-  "openAll": "Open {count} files",
-  "@openAll": {
-    "placeholders": {
-      "count": {
-        "type": "int"
-      }
-    }
-  },
+  "lookAll": "Look at them in Finder",
   "filesInFolders": "{files, plural, one{{files} file} other{{files} files}}, {folders, plural, one{{folders} folder} other{{folders} folders}}",
   "@filesInFolders": {
     "placeholders": {
@@ -639,6 +632,26 @@
     }
   },
   "save": "Save…",
+  "saving": "Saving…",
+  "savedGone": "It is no longer there. Save it again",
+  "openOnlyLooksSaved": "Open is only for a look. Changes made there do not reach the saved file",
+  "openOnlyLooksSavedAll": "Open is only for a look. Changes made there do not reach the saved files",
+  "countedSinceVersion": "Sandy counted: {counts} since the version before",
+  "@countedSinceVersion": {
+    "placeholders": {
+      "counts": {
+        "type": "String"
+      }
+    }
+  },
+  "countedAgainstYours": "Sandy counted: {counts} compared with your file",
+  "@countedAgainstYours": {
+    "placeholders": {
+      "counts": {
+        "type": "String"
+      }
+    }
+  },
   "savedIn": "Saved in {folder}",
   "@savedIn": {
     "placeholders": {

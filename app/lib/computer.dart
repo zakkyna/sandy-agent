@@ -11,6 +11,7 @@ import 'dart:typed_data';
 import 'package:crypto/crypto.dart';
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 
 import 'client.dart';
 import 'ports.dart';
@@ -201,6 +202,7 @@ class LocalKeeper implements Keeper {
   const LocalKeeper({
     this.askFile = _askFile,
     this.askFolder = getDirectoryPath,
+    this.nameOf = _nameOnMac,
   });
 
   /// The place for one file, offered as [name].
@@ -209,17 +211,36 @@ class LocalKeeper implements Keeper {
   /// The folder for several files.
   final Future<String?> Function() askFolder;
 
+  /// What the Mac calls the folder at a path, such as "iCloud Drive". Null when
+  /// it says nothing.
+  final Future<String?> Function(String path) nameOf;
+
   static Future<String?> _askFile(String name) async =>
       (await getSaveLocation(suggestedName: name))?.path;
 
+  static Future<String?> _nameOnMac(String path) async {
+    try {
+      return await const MethodChannel('sandy/files')
+          .invokeMethod<String>('displayName', path);
+    } on MissingPluginException {
+      return null;
+    } on PlatformException {
+      return null;
+    }
+  }
+
   @override
-  Future<SavedPlace?> save(List<MadeCopy> files) async {
-    _checkNames(files);
-    final one = files.length == 1;
+  Future<SavedPlace?> save(
+    List<String> names,
+    Future<List<MadeCopy>> Function() copies,
+  ) async {
+    final one = names.length == 1;
     final String? chosen = one
-        ? await askFile(files.single.name)
+        ? await askFile(names.single)
         : await askFolder();
     if (chosen == null) return null;
+    final files = await copies();
+    _checkNames(files);
     final slash = chosen.lastIndexOf('/');
     final into = one ? chosen.substring(0, slash) : chosen;
     final written = <File>[];
@@ -255,8 +276,11 @@ class LocalKeeper implements Keeper {
       written.first.parent.path.length + 1,
     );
     final first = files.first.folder.split('/').first;
+    final called = await nameOf(into);
     return (
-      folder: into.split('/').lastWhere((p) => p.isNotEmpty, orElse: () => '/'),
+      folder: called != null && called.isNotEmpty
+          ? called
+          : into.split('/').lastWhere((p) => p.isNotEmpty, orElse: () => '/'),
       name: one && saved != files.single.name ? saved : null,
       // Of several, the first folder or file in the chosen one.
       show: one || first.isEmpty ? written.first.path : '$into/$first',
@@ -264,8 +288,12 @@ class LocalKeeper implements Keeper {
   }
 
   @override
-  Future<void> show(String place) async {
-    await Process.run('/usr/bin/open', ['-R', place]);
+  Future<bool> show(String place) async {
+    try {
+      return (await Process.run('/usr/bin/open', ['-R', place])).exitCode == 0;
+    } on ProcessException {
+      return false;
+    }
   }
 }
 

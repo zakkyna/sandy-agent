@@ -10,6 +10,17 @@ class MainFlutterWindow: NSWindow {
 
     RegisterGeneratedPlugins(registry: flutterViewController)
 
+    // The Mac's own name for a folder, such as "iCloud Drive".
+    FlutterMethodChannel(
+      name: "sandy/files",
+      binaryMessenger: flutterViewController.engine.binaryMessenger
+    ).setMethodCallHandler { call, result in
+      guard call.method == "displayName", let path = call.arguments as? String else {
+        return result(FlutterMethodNotImplemented)
+      }
+      result(FileManager.default.displayName(atPath: path))
+    }
+
     super.awakeFromNib()
   }
 }

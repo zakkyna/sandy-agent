@@ -46,12 +46,27 @@ class Chat extends ChangeNotifier {
 
   /// What came of saving, by the file, or by the message for all its files.
   final kept = <String, Kept>{};
+
+  /// What is being saved just now, named as in [kept].
+  final saving = <String>{};
   bool _disposed = false;
 
   void keep(String key, Kept came) {
     if (_disposed) return;
     kept[key] = came;
     notifyListeners();
+  }
+
+  /// False when [key] is being saved already.
+  bool startSaving(String key) {
+    if (!saving.add(key)) return false;
+    notifyListeners();
+    return true;
+  }
+
+  void endSaving(String key) {
+    saving.remove(key);
+    if (!_disposed) notifyListeners();
   }
 
   void take(ChatReply next) {
@@ -240,6 +255,8 @@ class ChatTurn extends StatelessWidget {
                         onSave: save,
                         onShow: onShow,
                         kept: (file) => chat.kept[file?.fileId ?? id],
+                        saving: (file) =>
+                            chat.saving.contains(file?.fileId ?? id),
                         // What the chat shows, above the box.
                         room: room - 150,
                         listOpen: chat.unfolded.contains(('list', id)),
@@ -253,6 +270,7 @@ class ChatTurn extends StatelessWidget {
                           onSave: save == null ? null : () => save(null),
                           onShow: onShow,
                           kept: chat.kept[id],
+                          saving: chat.saving.contains(id),
                         ),
                       for (final file in folded ? files.take(1) : files)
                         FileCard(
@@ -275,6 +293,7 @@ class ChatTurn extends StatelessWidget {
                           onSave: save == null ? null : () => save(file),
                           onShow: onShow,
                           kept: chat.kept[file.fileId],
+                          saving: chat.saving.contains(file.fileId),
                           // Said once for a set, above its cards.
                           saysOpenOnlyLooks: files.length == 1,
                         ),

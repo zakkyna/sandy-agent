@@ -2553,7 +2553,7 @@ class GeneralScreenState extends State<GeneralScreen>
     onOpen: (file) => _openFiles(turn, file: file),
     onReveal: (file) => _openFiles(turn, file: file, reveal: true),
     onSave: widget.ports.keep == null ? null : (file) => _keep(turn, file),
-    onShow: (place) => widget.ports.keep?.show(place),
+    onShow: _showSaved,
     onControl: _control,
     onUnfold: (what) {
       // What comes in goes below what was pressed, which stays put. A long
@@ -2704,15 +2704,32 @@ class GeneralScreenState extends State<GeneralScreen>
   }
 
   /// Puts copies where the person says, to keep: one file, or without [file]
-  /// all of the answer. The card then says where they are, or why not.
+  /// all of the answer. The card then says where they are, or why not. A press
+  /// while that goes on does nothing.
   Future<void> _keep(ChatEntry turn, MadeFile? file) async {
     final key = file?.fileId ?? turn.messageId;
+    if (!_chat.startSaving(key)) return;
+    final files = file == null ? turn.reply!.files : [file];
     try {
-      final copies = await _copies(file == null ? turn.reply!.files : [file]);
-      final place = await widget.ports.keep!.save(copies);
+      // The place is asked for first, so that the Mac's window comes at once.
+      final place = await widget.ports.keep!.save([
+        for (final made in files) made.name,
+      ], () => _copies(files));
       if (place != null) _chat.keep(key, (place: place, trouble: null));
     } on Exception catch (trouble) {
       _chat.keep(key, (place: null, trouble: trouble));
+    } finally {
+      _chat.endSaving(key);
+    }
+  }
+
+  Future<void> _showSaved(String place) async {
+    final keeper = widget.ports.keep;
+    if (keeper == null) return;
+    final t = AppLocalizations.of(context);
+    final messenger = ScaffoldMessenger.of(context);
+    if (!await keeper.show(place)) {
+      messenger.showSnackBar(SnackBar(content: Text(t.savedGone)));
     }
   }
 

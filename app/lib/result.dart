@@ -27,6 +27,7 @@ class FileCard extends StatelessWidget {
     this.onSave,
     this.onShow,
     this.kept,
+    this.saving = false,
     this.saysOpenOnlyLooks = true,
   });
 
@@ -35,6 +36,9 @@ class FileCard extends StatelessWidget {
   final VoidCallback? onSave;
   final ValueChanged<String>? onShow;
   final Kept? kept;
+
+  /// Whether the file is being saved just now.
+  final bool saving;
 
   /// Whether this card is the one to say that Open does not keep the file.
   final bool saysOpenOnlyLooks;
@@ -67,7 +71,7 @@ class FileCard extends StatelessWidget {
       if ((file.pages ?? 1) > 1) t.pageCount(file.pages!),
     ];
     // Saving comes first. Without it, the copy can be shown in its folder.
-    Widget button(String what, String word, VoidCallback run, bool first) {
+    Widget button(String what, String word, VoidCallback? run, bool first) {
       final key = Key('$what-${file.fileId}');
       return first
           ? FilledButton(key: key, onPressed: run, child: Text(word))
@@ -76,16 +80,49 @@ class FileCard extends StatelessWidget {
 
     final save = onSave;
     final actions = [
-      if (save != null) button('save', t.save, save, true),
+      if (save != null)
+        button('save', saving ? t.saving : t.save, saving ? null : save, true),
       if (openable) button('open', t.openFile, onOpen, save == null),
       if (save == null) button('reveal', t.showInFinder, onReveal, !openable),
+    ];
+    // In a low window the page lies beside the name, as tall as that and the
+    // buttons, and no mat takes room from them.
+    final beside = hasPicture && pageHeight < 200;
+    final about = <Widget>[
+      Text(file.name, style: text.titleMedium),
+      if (file.version > 1)
+        Text(
+          t.versionNumber(file.version),
+          style: text.bodyMedium!.copyWith(
+            color: c.accent,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+      Text(
+        facts.join(', '),
+        style: text.bodySmall!.copyWith(color: c.muted, fontFamily: monoFamily),
+      ),
+    ];
+    // The buttons stand above the changes, which can be a long list.
+    final below = <Widget>[
+      const SizedBox(height: 12),
+      Wrap(spacing: 8, runSpacing: 4, children: actions),
+      if (save != null)
+        _AfterSave(
+          id: file.fileId,
+          kept: kept,
+          count: 1,
+          note: saysOpenOnlyLooks && openable ? t.openOnlyLooks : null,
+          savedNote: openable ? t.openOnlyLooksSaved : null,
+          onShow: onShow,
+        ),
     ];
     final slip = Material(
       color: c.raised,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          if (hasPicture)
+          if (hasPicture && !beside)
             CustomPaint(
               size: const Size.fromHeight(1),
               painter: _TearLine(c.muted),
@@ -95,57 +132,54 @@ class FileCard extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Icon(fileIcon(file.name), size: 24, color: c.accent),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(file.name, style: text.titleMedium),
-                          if (file.version > 1)
-                            Text(
-                              t.versionNumber(file.version),
-                              style: text.bodyMedium!.copyWith(
-                                color: c.accent,
-                                fontWeight: FontWeight.w600,
-                              ),
-                            ),
-                          Text(
-                            facts.join(', '),
-                            style: text.bodySmall!.copyWith(
-                              color: c.muted,
-                              fontFamily: monoFamily,
-                            ),
-                          ),
-                        ],
+                if (beside)
+                  Stack(
+                    children: [
+                      Padding(
+                        padding: const EdgeInsetsDirectional.only(start: 136),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [...about, ...below],
+                        ),
                       ),
-                    ),
-                  ],
-                ),
+                      PositionedDirectional(
+                        start: 0,
+                        top: 0,
+                        bottom: 0,
+                        width: 120,
+                        child: _Page(
+                          picture: picture,
+                          label: t.pagePicture(file.name),
+                          onOpen: openable ? onOpen : null,
+                        ),
+                      ),
+                    ],
+                  )
+                else ...[
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Icon(fileIcon(file.name), size: 24, color: c.accent),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: about,
+                        ),
+                      ),
+                    ],
+                  ),
+                  ...below,
+                ],
                 if (file.changed case final changed?)
                   Padding(
                     padding: const EdgeInsets.only(top: 8),
                     child: _Changes(
                       changed,
-                      fileId: file.fileId,
+                      file: file,
                       open: changesOpen,
                       onToggle: onChanges,
                     ),
-                  ),
-                const SizedBox(height: 12),
-                Wrap(spacing: 8, runSpacing: 4, children: actions),
-                if (save != null)
-                  _AfterSave(
-                    id: file.fileId,
-                    kept: kept,
-                    count: 1,
-                    note: saysOpenOnlyLooks && openable
-                        ? t.openOnlyLooks
-                        : null,
-                    onShow: onShow,
                   ),
               ],
             ),
@@ -154,7 +188,7 @@ class FileCard extends StatelessWidget {
       ),
     );
     return _Paper([
-      if (hasPicture)
+      if (hasPicture && !beside)
         _Page(
           picture: picture,
           label: t.pagePicture(file.name),
@@ -234,6 +268,7 @@ class FolderSet extends StatelessWidget {
     this.onSave,
     required this.onShow,
     required this.kept,
+    required this.saving,
     required this.room,
     required this.listOpen,
     required this.onList,
@@ -251,6 +286,9 @@ class FolderSet extends StatelessWidget {
 
   /// What came of saving one file, or with null all of them.
   final Kept? Function(MadeFile? file) kept;
+
+  /// Whether that is being saved just now.
+  final bool Function(MadeFile? file) saving;
   final List<MadeFile> files;
   final bool Function(String folder) isOpen;
   final bool Function(MadeFile file) changesOpen;
@@ -360,6 +398,7 @@ class FolderSet extends StatelessWidget {
                       onSave: onSave == null ? null : () => onSave!(null),
                       onShow: onShow,
                       kept: kept(null),
+                      saving: saving(null),
                     ),
                   ],
                 ),
@@ -418,6 +457,7 @@ class FolderSet extends StatelessWidget {
     final c = SandyColors.of(context);
     final text = Theme.of(context).textTheme;
     final openable = mayOpen(file);
+    final busy = saving(file);
     final row = Padding(
       padding: EdgeInsetsDirectional.fromSTEB(20 + indent, 4, 8, 4),
       child: Row(
@@ -443,23 +483,24 @@ class FolderSet extends StatelessWidget {
             ),
           ),
           if (onSave case final save?) ...[
-            if (openable) ...[
+            if (openable)
               TextButton(
                 key: Key('open-${file.fileId}'),
                 onPressed: () => onOpen(file),
                 child: Text(t.openFile),
               ),
+            if (openable && !busy)
               IconButton(
                 key: Key('save-${file.fileId}'),
                 tooltip: t.save,
                 onPressed: () => save(file),
                 icon: const Icon(Icons.save_alt),
-              ),
-            ] else
+              )
+            else
               TextButton(
                 key: Key('save-${file.fileId}'),
-                onPressed: () => save(file),
-                child: Text(t.save),
+                onPressed: busy ? null : () => save(file),
+                child: Text(busy ? t.saving : t.save),
               ),
           ] else if (openable) ...[
             TextButton(
@@ -495,19 +536,21 @@ class FolderSet extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              if (changed != null)
-                _Changes(
-                  changed,
-                  fileId: file.fileId,
-                  open: changesOpen(file),
-                  onToggle: () => onChanges(file),
-                ),
+              // Above the changes, which can be a long list.
               if (came != null)
                 _AfterSave(
                   id: file.fileId,
                   kept: came,
                   count: 1,
+                  savedNote: openable ? t.openOnlyLooksSaved : null,
                   onShow: onShow,
+                ),
+              if (changed != null)
+                _Changes(
+                  changed,
+                  file: file,
+                  open: changesOpen(file),
+                  onToggle: () => onChanges(file),
                 ),
             ],
           ),
@@ -526,17 +569,19 @@ class AllFiles extends StatelessWidget {
     required this.onSave,
     required this.onShow,
     required this.kept,
+    required this.saving,
   });
   final int count;
   final VoidCallback onOpen;
   final VoidCallback? onSave;
   final ValueChanged<String> onShow;
   final Kept? kept;
+  final bool saving;
 
   @override
   Widget build(BuildContext context) {
     final t = AppLocalizations.of(context);
-    final open = Text(t.openAll(count));
+    final open = Text(t.lookAll);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -547,8 +592,8 @@ class AllFiles extends StatelessWidget {
             if (onSave case final save?) ...[
               FilledButton(
                 key: const Key('save-all'),
-                onPressed: save,
-                child: Text(t.save),
+                onPressed: saving ? null : save,
+                child: Text(saving ? t.saving : t.save),
               ),
               TextButton(onPressed: onOpen, child: open),
             ] else
@@ -561,6 +606,7 @@ class AllFiles extends StatelessWidget {
             kept: kept,
             count: count,
             note: t.openOnlyLooksAll,
+            savedNote: t.openOnlyLooksSavedAll,
             onShow: onShow,
           ),
       ],
@@ -569,7 +615,7 @@ class AllFiles extends StatelessWidget {
 }
 
 /// Below the buttons: where the saved files are or why they were not saved, and
-/// before that [note].
+/// before that [note]. Once they are saved, [savedNote] says what Open shows.
 class _AfterSave extends StatelessWidget {
   const _AfterSave({
     required this.id,
@@ -577,26 +623,27 @@ class _AfterSave extends StatelessWidget {
     required this.count,
     required this.onShow,
     this.note,
+    this.savedNote,
   });
   final String id;
   final Kept? kept;
   final int count;
   final ValueChanged<String>? onShow;
   final String? note;
+  final String? savedNote;
 
   @override
   Widget build(BuildContext context) {
     final t = AppLocalizations.of(context);
     final c = SandyColors.of(context);
     final style = Theme.of(context).textTheme.bodySmall!;
+    Widget say(String words) => Padding(
+      padding: const EdgeInsets.only(top: 8),
+      child: Text(words, style: style.copyWith(color: c.muted)),
+    );
     final came = kept;
     if (came == null) {
-      return note == null
-          ? const SizedBox.shrink()
-          : Padding(
-              padding: const EdgeInsets.only(top: 8),
-              child: Text(note!, style: style.copyWith(color: c.muted)),
-            );
+      return note == null ? const SizedBox.shrink() : say(note!);
     }
     final place = came.place;
     final String words;
@@ -619,7 +666,7 @@ class _AfterSave extends StatelessWidget {
     } else {
       words = t.savedIn(place.folder);
     }
-    return Padding(
+    final saved = Padding(
       padding: const EdgeInsets.only(top: 4),
       child: Wrap(
         spacing: 8,
@@ -644,6 +691,11 @@ class _AfterSave extends StatelessWidget {
         ],
       ),
     );
+    if (place == null || savedNote == null) return saved;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [saved, say(savedNote!)],
+    );
   }
 }
 
@@ -652,12 +704,12 @@ class _AfterSave extends StatelessWidget {
 class _Changes extends StatelessWidget {
   const _Changes(
     this.changed, {
-    required this.fileId,
+    required this.file,
     required this.open,
     required this.onToggle,
   });
   final Changed changed;
-  final String fileId;
+  final MadeFile file;
   final bool open;
   final VoidCallback? onToggle;
 
@@ -673,6 +725,18 @@ class _Changes extends StatelessWidget {
       if (gone > 0) other > 0 ? t.alsoGone(gone) : t.linesGone(gone),
       if (added > 0) other + gone > 0 ? t.alsoNew(added) : t.linesNew(added),
     ].join(', ');
+    // A file is not said to be compared with one of its own name: that is what
+    // it was before, the person's own or an earlier version.
+    final same =
+        against ==
+        (changed.given || file.folder.isEmpty
+            ? file.name
+            : '${file.folder}/${file.name}');
+    final said = !same
+        ? t.changesFound(against, counts)
+        : changed.given
+        ? t.countedAgainstYours(counts)
+        : t.countedSinceVersion(counts);
 
     List<Widget> line(String word, String words, Color color) => [
       Text(
@@ -698,7 +762,7 @@ class _Changes extends StatelessWidget {
             child: Semantics(
               expanded: open,
               child: TextButton(
-                key: Key('changes-$fileId'),
+                key: Key('changes-${file.fileId}'),
                 onPressed: onToggle,
                 style: TextButton.styleFrom(
                   foregroundColor: c.ink,
@@ -709,7 +773,7 @@ class _Changes extends StatelessWidget {
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    Flexible(child: Text(t.changesFound(against, counts))),
+                    Flexible(child: Text(said)),
                     const SizedBox(width: 4),
                     Icon(
                       open ? Icons.expand_less : Icons.expand_more,
@@ -769,12 +833,15 @@ class _Page extends StatelessWidget {
     required this.picture,
     required this.label,
     required this.onOpen,
-    required this.height,
+    this.height,
   });
   final ImageProvider? picture;
   final String label;
   final VoidCallback? onOpen;
-  final double height;
+
+  /// How high the picture and its mat are. Null where it lies beside the text:
+  /// then it has no mat, and a line around the paper instead.
+  final double? height;
 
   @override
   Widget build(BuildContext context) => Semantics(
@@ -789,26 +856,38 @@ class _Page extends StatelessWidget {
         onTap: onOpen,
         child: Container(
           height: height,
-          // A low page keeps its size by a narrower mat.
-          padding: EdgeInsets.all(height < 200 ? 8 : 16),
-          color: SandyColors.of(context).muted.withValues(alpha: .14),
+          padding: height == null ? null : const EdgeInsets.all(16),
+          color: height == null
+              ? null
+              : SandyColors.of(context).muted.withValues(alpha: .14),
           child: picture == null
               ? null
-              : Center(
+              : Align(
+                  alignment: height == null
+                      ? AlignmentDirectional.topStart
+                      : Alignment.center,
                   // Paper stays white in the dark theme too.
-                  child: ColoredBox(
-                    color: const Color(0xFFFFFFFF),
-                    child: Image(
-                      image: picture!,
-                      fit: BoxFit.contain,
-                      filterQuality: FilterQuality.medium,
-                      errorBuilder: (context, _, _) => Padding(
-                        padding: const EdgeInsets.all(20),
-                        child: Text(
-                          AppLocalizations.of(context).pageUnavailable,
-                          textAlign: TextAlign.center,
-                          style: Theme.of(context).textTheme.bodySmall!
-                              .copyWith(color: const Color(0xFF5C6B64)),
+                  child: DecoratedBox(
+                    position: DecorationPosition.foreground,
+                    decoration: BoxDecoration(
+                      border: height == null
+                          ? Border.all(color: SandyColors.of(context).line)
+                          : null,
+                    ),
+                    child: ColoredBox(
+                      color: const Color(0xFFFFFFFF),
+                      child: Image(
+                        image: picture!,
+                        fit: BoxFit.contain,
+                        filterQuality: FilterQuality.medium,
+                        errorBuilder: (context, _, _) => Padding(
+                          padding: const EdgeInsets.all(20),
+                          child: Text(
+                            AppLocalizations.of(context).pageUnavailable,
+                            textAlign: TextAlign.center,
+                            style: Theme.of(context).textTheme.bodySmall!
+                                .copyWith(color: const Color(0xFF5C6B64)),
+                          ),
                         ),
                       ),
                     ),

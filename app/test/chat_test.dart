@@ -1451,8 +1451,8 @@ void main() {
     tester,
   ) async {
     for (final (language, label) in const [
-      ('en-US', 'Open 19 files'),
-      ('id-ID', 'Buka 19 file'),
+      ('en-US', 'Look at them in Finder'),
+      ('id-ID', 'Lihat di Finder'),
     ]) {
       final (_, opened) = await start(
         tester,
@@ -1503,7 +1503,7 @@ void main() {
         ),
       ],
     );
-    await tester.tap(find.text('Open 2 files'));
+    await tester.tap(find.text('Look at them in Finder'));
     await tester.pumpAndSettle();
     expect(opened.sets.single.$2, ['a.csv', 'b.csv']);
     await tester.tap(byKey('reveal-file_b.csv'));

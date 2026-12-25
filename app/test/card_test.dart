@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -40,11 +41,23 @@ class _Keeper implements Keeper {
   final saved = <List<String>>[];
   final shown = <String>[];
 
+  /// How often the Mac's window was asked for.
+  int asked = 0;
+
+  /// Holds the Mac's window back while set, as a large file does.
+  Completer<void>? slow;
+
   /// What the next save comes to: a place, nothing, or a failure.
   Object? next = (folder: 'Documents', name: null, show: '/d/a.pdf');
 
   @override
-  Future<SavedPlace?> save(List<MadeCopy> files) async {
+  Future<SavedPlace?> save(
+    List<String> names,
+    Future<List<MadeCopy>> Function() copies,
+  ) async {
+    asked++;
+    await slow?.future;
+    final files = await copies();
     saved.add([
       for (final f in files)
         f.folder.isEmpty ? f.name : '${f.folder}/${f.name}',
@@ -53,8 +66,14 @@ class _Keeper implements Keeper {
     return next as SavedPlace?;
   }
 
+  /// Whether a place that is shown is still there.
+  bool there = true;
+
   @override
-  Future<void> show(String place) async => shown.add(place);
+  Future<bool> show(String place) async {
+    shown.add(place);
+    return there;
+  }
 }
 
 Future<_Keeper> _keeping(
@@ -82,6 +101,9 @@ Future<_Keeper> _keeping(
 
 MadeCopy _copy(String folder, String name, String words) =>
     (folder: folder, name: name, bytes: Uint8List.fromList(utf8.encode(words)));
+
+Future<SavedPlace?> _save(LocalKeeper keeper, List<MadeCopy> files) =>
+    keeper.save([for (final file in files) file.name], () async => files);
 
 /// Everything below [root], by its path inside it.
 List<String> _below(Directory root) => [
@@ -186,8 +208,8 @@ void main() {
     final keeper = LocalKeeper(
       askFile: (name) async => '${documents.path}/$name',
     );
-    final first = await keeper.save([_copy('', 'Report.pdf', 'one')]);
-    final second = await keeper.save([_copy('', 'Report.pdf', 'two')]);
+    final first = await _save(keeper, [_copy('', 'Report.pdf', 'one')]);
+    final second = await _save(keeper, [_copy('', 'Report.pdf', 'two')]);
     expect(first!.name, 'Report 2.pdf');
     expect(second!.name, 'Report 3.pdf');
     expect(first.folder, documents.path.split('/').last);
@@ -204,7 +226,7 @@ void main() {
     Directory('${chosen.path}/2026-10').createSync();
     File('${chosen.path}/2026-10/a.txt').writeAsStringSync('mine');
     final keeper = LocalKeeper(askFolder: () async => chosen.path);
-    final place = await keeper.save([
+    final place = await _save(keeper, [
       _copy('2026-10', 'a.txt', 'one'),
       _copy('Receipts/2026-11', 'b.txt', 'two'),
       _copy('', 'c.txt', 'three'),
@@ -227,7 +249,7 @@ void main() {
     addTearDown(() => Process.runSync('/bin/chmod', ['700', closed.path]));
     final keeper = LocalKeeper(askFolder: () async => chosen.path);
     await expectLater(
-      keeper.save([
+      _save(keeper, [
         _copy('new', 'a.txt', 'one'),
         _copy('closed', 'b.txt', 'two'),
       ]),
@@ -244,6 +266,78 @@ void main() {
     expect(closed.existsSync(), isTrue);
   });
 
+  // Use: a person saves a large file. The Mac's window comes at once, and the
+  // bytes are fetched when the place is chosen.
+  test('the place is asked for before the file is fetched', () async {
+    final documents = tempDir();
+    final order = <String>[];
+    final keeper = LocalKeeper(
+      askFile: (name) async {
+        order.add('asked');
+        return '${documents.path}/$name';
+      },
+    );
+    await keeper.save(['a.txt'], () async {
+      order.add('fetched');
+      return [_copy('', 'a.txt', 'one')];
+    });
+    expect(order, ['asked', 'fetched']);
+  });
+
+  // Use: a person picks iCloud Drive in the Mac's window. The card names it as
+  // the Mac does, not by the folder's name on the disk.
+  test('the folder is named as the Mac names it', () async {
+    final cloud = Directory('${tempDir().path}/com~apple~CloudDocs')
+      ..createSync();
+    for (final (called, said) in const [
+      ('iCloud Drive', 'iCloud Drive'),
+      (null, 'com~apple~CloudDocs'),
+    ]) {
+      final keeper = LocalKeeper(
+        askFile: (name) async => '${cloud.path}/$name',
+        nameOf: (path) async => path == cloud.path ? called : null,
+      );
+      final place = await _save(keeper, [_copy('', 'a.txt', 'one')]);
+      expect(place!.folder, said);
+    }
+  });
+
+  // Use: a person moves the saved file away, then presses Show in Finder.
+  testWidgets('a saved file that is gone is said to be gone', (tester) async {
+    for (final (language, save, show, gone) in const [
+      (
+        'en-US',
+        'Save…',
+        'Show in Finder',
+        'It is no longer there. Save it again',
+      ),
+      (
+        'id-ID',
+        'Simpan…',
+        'Tampilkan di Finder',
+        'File itu tidak ada lagi di sana. Simpan lagi',
+      ),
+    ]) {
+      final keeper = await _keeping(
+        tester,
+        answered('Done.', [file('a.pdf', 'application/pdf')]),
+        language: language,
+      );
+      keeper.there = false;
+      await tester.tap(find.text(save));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(show));
+      await tester.pump();
+      expect(find.text(gone), findsOneWidget);
+    }
+  });
+
+  // Use: the same on the Mac itself. Only a path that is not there is asked
+  // for, so that no window of the Finder opens.
+  test('the Mac says when there is nothing to show', () async {
+    expect(await const LocalKeeper().show('${tempDir().path}/no.pdf'), isFalse);
+  }, skip: !Platform.isMacOS);
+
   // Misuse: a made file that runs something is saved and opened from there.
   // macOS warns only for a file marked as coming from elsewhere.
   test('a saved file is marked as not made on this computer', () async {
@@ -251,7 +345,7 @@ void main() {
     final keeper = LocalKeeper(
       askFile: (name) async => '${documents.path}/$name',
     );
-    await keeper.save([_copy('', 'run.command', 'echo')]);
+    await _save(keeper, [_copy('', 'run.command', 'echo')]);
     final mark = Process.runSync('/usr/bin/xattr', [
       '-p',
       'com.apple.quarantine',
@@ -286,14 +380,14 @@ void main() {
     for (final (language, line, before, now, gone) in const [
       (
         'en-US',
-        'Sandy compared it with Prices.xlsx: 3 lines changed, 1 gone',
+        'Sandy counted: 3 lines changed, 1 gone since the version before',
         'Before',
         'Now',
         'Taken out',
       ),
       (
         'id-ID',
-        'Sandy membandingkannya dengan Prices.xlsx: 3 baris diubah, 1 hilang',
+        'Hitungan Sandy: 3 baris diubah, 1 hilang sejak versi sebelumnya',
         'Sebelumnya',
         'Sekarang',
         'Dibuang',
@@ -307,7 +401,7 @@ void main() {
       );
       await tester.pumpAndSettle();
       // Only the file that was compared says anything.
-      expect(find.textContaining('Prices.xlsx: '), findsOneWidget);
+      expect(find.textContaining(line.split(':').first), findsOneWidget);
       expect(find.text(line), findsOneWidget);
       expect(find.text('salt   5,000'), findsNothing);
       expect(
@@ -340,6 +434,223 @@ void main() {
       await tester.sendKeyEvent(LogicalKeyboardKey.enter);
       await tester.pumpAndSettle();
       expect(find.text('salt   5,000'), findsOneWidget);
+    }
+  });
+
+  // Use, U24: a person changes their own list, then changes it once more. The
+  // card names the other file only when its name is another one, and never
+  // reads as if a file was compared with itself.
+  testWidgets('a file of the same name is told against what it was', (
+    tester,
+  ) async {
+    Map<String, Object?> compared(String against, {bool given = false}) => {
+      ...file('Prices.csv', 'text/csv', version: 2),
+      'changed': {
+        'against': against,
+        if (given) 'given': true,
+        'changed': 1,
+        'added': 0,
+        'gone': 0,
+        'lines': [
+          {'before': 'a', 'after': 'b'},
+        ],
+      },
+    };
+    for (final (language, made, line) in [
+      (
+        'en-US',
+        compared('Prices.csv'),
+        'Sandy counted: 1 line changed since the version before',
+      ),
+      (
+        'en-US',
+        compared('Prices.csv', given: true),
+        'Sandy counted: 1 line changed compared with your file',
+      ),
+      (
+        'id-ID',
+        compared('Prices.csv', given: true),
+        'Hitungan Sandy: 1 baris diubah dibanding file Anda',
+      ),
+      (
+        'en-US',
+        compared('January.csv', given: true),
+        'Sandy compared it with January.csv: 1 line changed',
+      ),
+    ]) {
+      await start(tester, language: language, turns: answered('Done.', [made]));
+      expect(find.text(line), findsOneWidget);
+    }
+  });
+
+  // Use: a person saves a list and then presses Open beside "Saved in". What
+  // opens is not the saved file, and the card goes on saying so.
+  testWidgets('after Save the card still says that Open is only for a look', (
+    tester,
+  ) async {
+    for (final (files, language, said) in [
+      (
+        [file('a.csv', 'text/csv')],
+        'en-US',
+        'Open is only for a look. Changes made there do not reach the saved file',
+      ),
+      (
+        [file('a.csv', 'text/csv')],
+        'id-ID',
+        'Buka hanya untuk melihat. Perubahan di situ tidak masuk ke file yang disimpan',
+      ),
+      (
+        [file('a.csv', 'text/csv'), file('b.csv', 'text/csv')],
+        'en-US',
+        'Open is only for a look. Changes made there do not reach the saved files',
+      ),
+    ]) {
+      await _keeping(tester, answered('Done.', files), language: language);
+      expect(find.text(said), findsNothing);
+      await tester.tap(find.byType(FilledButton).first);
+      await tester.pumpAndSettle();
+      expect(find.text(said), findsOneWidget);
+    }
+  });
+
+  // Use: a person has all prices of a long list raised, opens the changes and
+  // then wants to save.
+  testWidgets('Save and Open stand above an opened list of changes', (
+    tester,
+  ) async {
+    final list = {
+      ...file('Prices.csv', 'text/csv'),
+      'changed': {
+        'against': 'Old.csv',
+        'changed': 100,
+        'added': 0,
+        'gone': 0,
+        'lines': [
+          for (var i = 0; i < 100; i++) {'before': 'a$i', 'after': 'b$i'},
+        ],
+      },
+    };
+    for (final files in [
+      [list],
+      // In a set of files, the row of the file holds its buttons.
+      [list, file('note.txt', 'text/plain')],
+      [
+        {...list, 'fileId': 'file_x', 'folder': 'x'},
+        file('note.txt', 'text/plain'),
+      ],
+    ]) {
+      await _keeping(tester, answered('Done.', files));
+      if (byKey('folder-x').evaluate().isNotEmpty) {
+        await tester.tap(byKey('folder-x'));
+        await tester.pumpAndSettle();
+      }
+      final line = find.textContaining('100 lines changed');
+      await tester.tap(line);
+      await tester.pumpAndSettle();
+      final below = tester.getTopLeft(line).dy;
+      final id = (files.first)['fileId'];
+      for (final button in [byKey('save-$id'), byKey('open-$id')]) {
+        expect(tester.getTopLeft(button).dy, lessThan(below), reason: '$id');
+      }
+      // Where a saved file is, is said above the list too.
+      await tester.tap(byKey('save-$id'));
+      await tester.pumpAndSettle();
+      expect(
+        tester.getTopLeft(find.text('Saved in Documents')).dy,
+        lessThan(tester.getTopLeft(line).dy),
+      );
+    }
+  });
+
+  // Use: a person with many sorted receipts fears that as many windows open.
+  testWidgets('the button for all files says that it shows them', (
+    tester,
+  ) async {
+    for (final (language, said) in const [
+      ('en-US', 'Look at them in Finder'),
+      ('id-ID', 'Lihat di Finder'),
+    ]) {
+      await _keeping(
+        tester,
+        answered('Sorted.', [
+          for (var i = 0; i < 31; i++) file('$i.jpg', 'image/jpeg'),
+        ]),
+        language: language,
+      );
+      expect(find.text(said), findsOneWidget);
+    }
+  });
+
+  // Use: a person double-clicks Save, or presses again because the Mac's window
+  // does not come at once.
+  testWidgets('Save pressed again while saving saves once', (tester) async {
+    for (final (files, language, busy) in [
+      ([file('a.pdf', 'application/pdf')], 'en-US', 'Saving…'),
+      ([file('a.pdf', 'application/pdf')], 'id-ID', 'Menyimpan…'),
+      (
+        [file('a.pdf', 'application/pdf'), file('b.pdf', 'application/pdf')],
+        'en-US',
+        'Saving…',
+      ),
+    ]) {
+      final keeper = await _keeping(
+        tester,
+        answered('Done.', files),
+        language: language,
+      );
+      keeper.slow = Completer();
+      final save = find.byType(FilledButton).first;
+      await tester.tap(save);
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.tap(save, warnIfMissed: false);
+      await tester.pump();
+      expect(keeper.asked, 1);
+      expect(find.text(busy), findsOneWidget);
+      expect(tester.widget<FilledButton>(save).onPressed, isNull);
+      keeper.slow!.complete();
+      await tester.pumpAndSettle();
+      expect(keeper.saved, hasLength(1));
+      expect(find.text(busy), findsNothing);
+      expect(tester.widget<FilledButton>(save).onPressed, isNotNull);
+    }
+  });
+
+  // Use: on a small laptop window a PDF was a stamp in a wide grey band. There
+  // the page lies beside the name; a tall window keeps it above.
+  testWidgets('a low window puts the page beside the name', (tester) async {
+    for (final (size, beside) in const [
+      (Size(800, 600), true),
+      (Size(800, 1200), false),
+    ]) {
+      await start(
+        tester,
+        size: size,
+        turns: answered('Done.', [
+          file('Invoice.pdf', 'application/pdf', pages: 1),
+        ]),
+      );
+      await tester.pumpAndSettle();
+      // The room of the page, with its mat.
+      final page = tester.getRect(
+        find
+            .ancestor(
+              of: find.byType(Image),
+              matching: find.byType(GestureDetector),
+            )
+            .first,
+      );
+      final name = tester.getRect(find.text('Invoice.pdf'));
+      final open = tester.getRect(byKey('open-file_Invoice.pdf'));
+      if (beside) {
+        expect(page.right, lessThan(name.left));
+        // As tall as the name and the buttons beside it.
+        expect(page.top, lessThanOrEqualTo(name.top));
+        expect(page.height, greaterThan(100));
+        expect(page.bottom, greaterThanOrEqualTo(open.bottom - 1));
+      } else {
+        expect(page.bottom, lessThan(name.top));
+      }
+      expect(tester.takeException(), isNull);
     }
   });
 
