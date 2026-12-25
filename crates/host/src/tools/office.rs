@@ -400,57 +400,86 @@ pub(super) fn opens(path: &Path, extension: &str, stop: &dyn Cancellation) -> Re
         .map_err(|_| "It has no [Content_Types].xml.".to_string())?;
     read(&mut doc, extension)?;
     doc.left = ALL;
-    nothing_from_elsewhere(&mut doc)
+    nothing_from_elsewhere(&mut doc, extension == "docx")
 }
 
-const FETCHES: &str = "Opening it would load something from elsewhere. Only links that the person presses may point outside the file.";
+const OUTSIDE: &str = "Opening it would load something from elsewhere. Put pictures and other content inside the file; only links that the person presses may point outside it.";
+const FIELD: &str = "It holds a field that could load or run something. Only page numbers, dates, tables of contents, references, hyperlinks and form fields may be fields; write everything else as plain text.";
+const DATA: &str = "It has a data connection or a link to another workbook. Put the values themselves into the sheets instead.";
+const RICH: &str = "Its rich text holds a field, an object, a template or raw binary data, which could load from elsewhere. Write rich text without them, with addresses as ordinary text, or make a .docx.";
 
-/// The fields of a Word or rich text file that fetch something when it is opened.
-fn fetches(instruction: &str) -> bool {
+/// The fields of a Word file that may be handed over.
+const FIELDS: [&str; 19] = [
+    "PAGE",
+    "NUMPAGES",
+    "SECTION",
+    "SECTIONPAGES",
+    "DATE",
+    "TIME",
+    "CREATEDATE",
+    "SAVEDATE",
+    "PRINTDATE",
+    "TOC",
+    "TC",
+    "SEQ",
+    "REF",
+    "PAGEREF",
+    "NOTEREF",
+    "HYPERLINK",
+    "FORMTEXT",
+    "FORMCHECKBOX",
+    "FORMDROPDOWN",
+];
+
+fn allowed(instruction: &str) -> bool {
     let name = instruction
-        .split_whitespace()
+        .trim_start()
+        .split(|c: char| c.is_whitespace() || c == '\\' || c == '"')
         .next()
-        .unwrap_or_default()
-        .to_ascii_uppercase();
-    matches!(
-        name.as_str(),
-        "INCLUDEPICTURE"
-            | "INCLUDETEXT"
-            | "INCLUDE"
-            | "IMPORT"
-            | "LINK"
-            | "DDE"
-            | "DDEAUTO"
-            | "DATABASE"
-    )
+        .unwrap_or_default();
+    FIELDS.iter().any(|field| name.eq_ignore_ascii_case(field))
 }
 
-fn nothing_from_elsewhere(doc: &mut Doc) -> Result<(), String> {
+fn nothing_from_elsewhere(doc: &mut Doc, word: bool) -> Result<(), String> {
+    // Part names do not depend on capitals.
     let names: Vec<String> = doc
         .zip
         .file_names()
         .flatten()
-        .filter(|n| n.ends_with(".rels") || (n.starts_with("word/") && n.ends_with(".xml")))
+        .filter(|n| {
+            let n = n.to_ascii_lowercase();
+            n.ends_with(".rels") || (word && n.ends_with(".xml"))
+        })
         .map(String::from)
         .collect();
     for name in names {
-        let mut outside = false;
+        let mut why = None;
         // The instructions of the fields that are still open, and of those done.
         let (mut open, mut fields) = (Vec::<String>::new(), Vec::<String>::new());
         let mut inside = false;
         walk(&part(doc, &name)?, doc.stop, |node| match node {
             Node::Start("Relationship", a) => {
+                let kind = a.get("Type").map_or("", |kind| kind);
+                let kind = kind.rsplit('/').next().unwrap_or_default();
                 let external = a
                     .get("TargetMode")
                     .is_some_and(|mode| mode.eq_ignore_ascii_case("external"));
-                let pressed = a
-                    .get("Type")
-                    .is_some_and(|kind| kind.ends_with("/hyperlink"));
-                outside |= external && !pressed;
+                if external && kind != "hyperlink" {
+                    why = Some(OUTSIDE);
+                }
+                if matches!(kind, "connections" | "externalLink" | "queryTable") {
+                    why = Some(DATA);
+                }
             }
             Node::Start("fldSimple", a) => fields.extend(a.get("instr").cloned()),
             Node::Start("fldChar", a) => match a.get("fldCharType").map(String::as_str) {
-                Some("begin") => open.push(String::new()),
+                Some("begin") => {
+                    // A field inside another may not write the outer one's name.
+                    if open.last().is_some_and(|outer| outer.trim().is_empty()) {
+                        why = Some(FIELD);
+                    }
+                    open.push(String::new());
+                }
                 Some("end") => fields.extend(open.pop()),
                 _ => {}
             },
@@ -466,24 +495,27 @@ fn nothing_from_elsewhere(doc: &mut Doc) -> Result<(), String> {
             }
             _ => {}
         })?;
-        if outside || fields.iter().chain(&open).any(|field| fetches(field)) {
-            return Err(FETCHES.into());
+        if let Some(why) = why {
+            return Err(why.into());
+        }
+        if !fields.iter().chain(&open).all(|field| allowed(field)) {
+            return Err(FIELD.into());
         }
     }
     Ok(())
 }
 
-/// A rich text file that fetches nothing when it is opened.
+/// A rich text file with no field, object or template. Control words cannot be
+/// written in another way, so what they hold need not be read.
 pub(super) fn rtf_opens(bytes: &[u8]) -> Result<(), String> {
     let mut at = 0;
     while let Some(found) = bytes[at..].iter().position(|b| *b == b'\\') {
         at += found;
         let (word, after) = control(bytes, at);
         at = after;
-        match word {
-            b"template" | b"objautlink" | b"objupdate" => return Err(FETCHES.into()),
-            b"fldinst" if fetches(&instruction(bytes, at)) => return Err(FETCHES.into()),
-            _ => {}
+        // Raw bytes after `bin` could hide the control word that follows them.
+        if matches!(word, b"field" | b"object" | b"template" | b"bin") {
+            return Err(RICH.into());
         }
     }
     Ok(())
@@ -515,37 +547,6 @@ fn control(bytes: &[u8], at: usize) -> (&[u8], usize) {
         end += 1;
     }
     (word, end)
-}
-
-/// The plain text of the group from `at`, as far as a field name can reach.
-fn instruction(bytes: &[u8], mut at: usize) -> String {
-    let (mut depth, mut text) = (0usize, String::new());
-    while at < bytes.len() && text.trim_start().len() < 64 {
-        match bytes[at] {
-            b'{' => depth += 1,
-            b'}' if depth == 0 => break,
-            b'}' => depth -= 1,
-            b'\\' => {
-                let (word, after) = control(bytes, at);
-                at = after;
-                // A letter written as its number.
-                if word == b"'" {
-                    let hex = bytes
-                        .get(at..at + 2)
-                        .and_then(|h| std::str::from_utf8(h).ok());
-                    if let Some(byte) = hex.and_then(|h| u8::from_str_radix(h, 16).ok()) {
-                        text.push(char::from(byte));
-                    }
-                    at += 2;
-                }
-                continue;
-            }
-            b'\r' | b'\n' => {}
-            byte => text.push(char::from(byte)),
-        }
-        at += 1;
-    }
-    text
 }
 
 /// A web page as text: rows stay rows, scripts and styles are left out.

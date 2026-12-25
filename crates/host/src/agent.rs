@@ -7,6 +7,7 @@ use sandy_core::agent::{Brain, Entry, Outcome, Step, ToolSpec, Tools, Trouble};
 use sandy_core::policy::gate::{allows, repeats};
 use sandy_core::ports::{Artifact, Artifacts, Cancellation, UnixMillis};
 use sandy_core::protocol::{MessagePart, ReferenceTarget, RefusalCode};
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
@@ -42,7 +43,7 @@ pub fn run(workspace: &Workspace, brain: &dyn Brain, tools: &dyn Tools) {
             tools.end(&entry.path());
         }
     }
-    let (mut was_ready, mut aside) = (false, HashSet::new());
+    let (mut was_ready, mut aside) = (None, HashMap::new());
     while !workspace.closed() {
         let seen = workspace.signals();
         match once(workspace, brain, tools, &mut was_ready, &mut aside) {
@@ -56,20 +57,20 @@ pub fn run(workspace: &Workspace, brain: &dyn Brain, tools: &dyn Tools) {
 
 /// Works until no job can go on.
 pub fn run_until_idle(workspace: &Workspace, brain: &dyn Brain, tools: &dyn Tools) {
-    let (mut was_ready, mut aside) = (false, HashSet::new());
+    let (mut was_ready, mut aside) = (None, HashMap::new());
     while once(workspace, brain, tools, &mut was_ready, &mut aside) == Ok(true) {}
 }
 
 /// Jobs, each at its revision, whose progress could not be written down. Asking
 /// for them again would only use up the person's plan.
-type Aside = HashSet<(String, i64)>;
+type Aside = HashMap<(String, i64), Job>;
 
 /// Works on one job. False when there is none.
 fn once(
     workspace: &Workspace,
     brain: &dyn Brain,
     tools: &dyn Tools,
-    was_ready: &mut bool,
+    was_ready: &mut Option<bool>,
     aside: &mut Aside,
 ) -> Result<bool, RefusalCode> {
     if workspace.closed() {
@@ -77,10 +78,23 @@ fn once(
     }
     let store = &workspace.store;
     // Only when it turns ready: a brain that is ready and still refuses would
-    // otherwise be asked without end.
+    // otherwise be asked without end. A limit ends early only when the brain was
+    // seen away first, as when another account is signed in.
     let ready = brain.ready();
-    store.wake(workspace.clock.now(), ready && !*was_ready)?;
-    *was_ready = ready;
+    let turned = ready && *was_ready != Some(true);
+    store.wake(
+        workspace.clock.now(),
+        turned,
+        ready && *was_ready == Some(false),
+    )?;
+    *was_ready = Some(ready);
+    // What could not be written down may fit now. A job that is no longer held
+    // is left alone by the write.
+    aside.retain(|_, job| {
+        store
+            .trouble(job, Trouble::Broken, workspace.clock.now())
+            .is_err()
+    });
     sweep(&workspace.jobs, &store.unfinished()?, tools);
     let Some(job) = store.take(aside)? else {
         return Ok(false);
@@ -99,7 +113,7 @@ fn once(
         // Going on would ask the brain or run the tool again. Other failures
         // cost nothing to try again.
         if turn.lost.get() && !workspace.closed() {
-            aside.insert((turn.job.id.clone(), turn.job.revision));
+            aside.insert((turn.job.id.clone(), turn.job.revision), turn.job.clone());
             // A change this small may fit where the answer did not.
             let _ = turn.trouble(Trouble::Broken);
         }
@@ -202,6 +216,33 @@ struct Paths {
     copies: Vec<Copy>,
 }
 
+impl Paths {
+    /// The paths as the disk has them, and the names of the files it does not
+    /// have.
+    fn on_disk(mut self, placed: &[Placed]) -> (Self, Vec<String>) {
+        let by_plan: HashMap<&str, Option<&String>> = placed
+            .iter()
+            .map(|file| (file.planned.as_str(), file.path.as_ref()))
+            .collect();
+        let there = |path: &mut String| match by_plan.get(path.as_str()) {
+            Some(Some(found)) => {
+                path.clone_from(found);
+                true
+            }
+            Some(None) => false,
+            None => true,
+        };
+        self.attached.retain(|_, path| there(path));
+        self.results.retain(|_, path| there(path));
+        let unread = placed
+            .iter()
+            .filter(|file| file.path.is_none())
+            .map(|file| file.planned.clone())
+            .collect();
+        (self, unread)
+    }
+}
+
 /// `seq` is the message being worked on and `referenced` the earlier results it
 /// points at: its files are all there, whatever their number.
 fn paths(attached: &[Attached], handed: &[Handed], seq: i64, referenced: &[String]) -> Paths {
@@ -283,6 +324,66 @@ fn paths(attached: &[Attached], handed: &[Handed], seq: i64, referenced: &[Strin
         attached: names,
         results,
         copies,
+    }
+}
+
+/// What became of one file when the job folder was made. Kept beside the folder,
+/// so that a job taken up again names the same files.
+#[derive(Serialize, Deserialize)]
+struct Placed {
+    planned: String,
+    /// The path the disk gave it. None when it could not be copied.
+    path: Option<String>,
+    digest: String,
+}
+
+/// Writes a new file under `planned`, or under the next name the disk has free.
+/// A name the disk refuses is replaced by a plain one.
+fn place(folder: &Path, planned: &str, bytes: &[u8]) -> io::Result<String> {
+    let (within, name) = planned.split_once('/').unwrap_or_default();
+    let (mut stem, mut ending) = split_name(name);
+    let mut path = planned.to_string();
+    let mut plain = false;
+    let mut number = 1;
+    loop {
+        let made = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o400)
+            .open(folder.join(&path));
+        match made {
+            Ok(mut file) => {
+                return file
+                    .write_all(bytes)
+                    .map(|()| path.clone())
+                    .inspect_err(|_| {
+                        let _ = fs::remove_file(folder.join(&path));
+                    });
+            }
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => number += 1,
+            Err(_) if !plain => {
+                plain = true;
+                stem = "file";
+                if !ending.bytes().skip(1).all(|b| b.is_ascii_alphanumeric()) {
+                    ending = "";
+                }
+                path = format!("{within}/{stem}{ending}");
+                continue;
+            }
+            Err(error) => return Err(error),
+        }
+        path = format!("{within}/{stem} ({number}){ending}");
+    }
+}
+
+/// A made file's final name, which is checked and then saved as it is.
+fn made_name(name: &str) -> String {
+    let name = clean_name(name).replace(':', "_");
+    // A leading dot would hide the file, and cutting can leave a space at the end.
+    let name = name.trim_start_matches(|c: char| c == '.' || c.is_whitespace());
+    match name.trim_end() {
+        "" => "file".into(),
+        name => name.into(),
     }
 }
 
@@ -486,9 +587,10 @@ impl Turn<'_> {
             .collect();
         let paths = paths(&attached, &handed, self.job.seq, &referenced);
         // A folder that cannot be made must not hold back the other jobs.
-        if self.make_folder(&paths.copies).is_err() {
+        let Ok(placed) = self.make_folder(&paths.copies) else {
             return self.trouble(Trouble::Broken);
-        }
+        };
+        let (paths, unread) = paths.on_disk(&placed);
         while !self.cancelled() {
             let steps = store.steps(&self.job.id)?;
             let calls: usize = steps.iter().map(|step| step.calls.len()).sum();
@@ -524,7 +626,7 @@ impl Turn<'_> {
             } else {
                 self.tools.specs()
             };
-            let asked = self.ask(&paths, &handed, &steps, &specs);
+            let asked = self.ask(&paths, &unread, &handed, &steps, &specs);
             if self.cancelled() {
                 break;
             }
@@ -584,10 +686,11 @@ impl Turn<'_> {
             || self.workspace.clock.now().0.saturating_sub(self.taken.0) >= MAX_TIME_MS
     }
 
-    /// Copies of the chat's files for the tools to work on. Made once.
-    fn make_folder(&self, copies: &[Copy]) -> io::Result<()> {
+    /// Copies of the chat's files for the tools to work on. Made once. A file
+    /// that cannot be copied is left out.
+    fn make_folder(&self, copies: &[Copy]) -> io::Result<Vec<Placed>> {
         if self.folder.is_dir() {
-            return Ok(());
+            return Ok(self.manifest().unwrap_or_default());
         }
         let new = self.folder.with_extension("new");
         if new.exists() {
@@ -599,32 +702,40 @@ impl Turn<'_> {
         for name in ["attached", "results", "work", "out"] {
             private.create(new.join(name))?;
         }
-        let mut manifest = Vec::new();
-        for copy in copies {
-            let bytes = self.workspace.files.open(&copy.artifact)?;
-            OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .mode(0o400)
-                .open(new.join(&copy.path))?
-                .write_all(&bytes)?;
-            manifest.push((&copy.path, &copy.artifact.digest));
-        }
+        let placed: Vec<Placed> = copies
+            .iter()
+            .map(|copy| Placed {
+                planned: copy.path.clone(),
+                path: self
+                    .workspace
+                    .files
+                    .open(&copy.artifact)
+                    .and_then(|bytes| place(&new, &copy.path, &bytes))
+                    .ok(),
+                digest: copy.artifact.digest.clone(),
+            })
+            .collect();
         // Beside the folder, where no tool writes.
         fs::write(
             self.folder.with_extension("json"),
-            serde_json::to_vec(&manifest)?,
+            serde_json::to_vec(&placed)?,
         )?;
-        fs::rename(new, &self.folder)
+        fs::rename(new, &self.folder)?;
+        Ok(placed)
+    }
+
+    fn manifest(&self) -> Option<Vec<Placed>> {
+        let bytes = fs::read(self.folder.with_extension("json")).ok()?;
+        serde_json::from_slice(&bytes).ok()
     }
 
     fn originals_unchanged(&self) -> bool {
-        let manifest = fs::read(self.folder.with_extension("json"))
-            .ok()
-            .and_then(|bytes| serde_json::from_slice::<Vec<(String, String)>>(&bytes).ok());
-        manifest.is_some_and(|files| {
-            files.iter().all(|(path, digest)| {
-                read_plain(&self.folder.join(path)).is_ok_and(|bytes| hex(&bytes) == *digest)
+        self.manifest().is_some_and(|files| {
+            files.iter().all(|file| {
+                file.path.as_ref().is_none_or(|path| {
+                    read_plain(&self.folder.join(path))
+                        .is_ok_and(|bytes| hex(&bytes) == file.digest)
+                })
             })
         })
     }
@@ -634,6 +745,7 @@ impl Turn<'_> {
     fn ask(
         &self,
         paths: &Paths,
+        unread: &[String],
         handed: &[Handed],
         steps: &[StepRow],
         specs: &[ToolSpec],
@@ -641,9 +753,23 @@ impl Turn<'_> {
         let today = date(local(self.workspace.clock.now()));
         let rules = format!("{RULES}\nToday is {today}.\n");
         let ask = |short: bool| {
-            let talk = self
+            let mut talk = self
                 .talk(paths, handed, steps, short)
                 .map_err(|_| Trouble::Broken)?;
+            if !unread.is_empty() {
+                // Before the steps of this job, which it must not come between.
+                let at = talk
+                    .iter()
+                    .rposition(|entry| matches!(entry, Entry::Person { .. }))
+                    .map_or(0, |at| at + 1);
+                talk.insert(
+                    at,
+                    Entry::Sandy(format!(
+                        "These files of this chat are unreadable and not in the job folder: {}",
+                        unread.join(", ")
+                    )),
+                );
+            }
             self.brain.next(&rules, &talk, specs, self)
         };
         match ask(false) {
@@ -793,6 +919,11 @@ impl Turn<'_> {
         let checked = self.folder.with_extension("check");
         remove_folder_if_there(&checked);
         let drafts = self.open_drafts(&checked);
+        // A check cut off by Stop or by closing says nothing about the file.
+        if drafts.is_err() && self.cancelled() {
+            remove_folder_if_there(&checked);
+            return Ok(true);
+        }
         let handed = match drafts {
             Ok(drafts) => {
                 // Held over storing and naming, so the bytes are not collected between.
@@ -868,8 +999,18 @@ impl Turn<'_> {
             };
             let bytes = read_plain(&path)
                 .map_err(|_| cannot("It cannot be read, or is a link and not a file."))?;
+            // The final name before any check: the ending decides what is
+            // looked at.
+            let name = free_name(&made_name(&own), &mut used);
+            // Under the spelling the chat already has, so it is its next version.
+            let same = one_name(&name);
+            let name = earlier
+                .iter()
+                .find(|earlier| one_name(earlier) == same)
+                .cloned()
+                .unwrap_or(name);
             let folder = checked.join(number.to_string());
-            let copy = folder.join(&own);
+            let copy = folder.join(&name);
             private
                 .create(&folder)
                 .and_then(|()| {
@@ -882,14 +1023,6 @@ impl Turn<'_> {
                 })
                 .map_err(|_| cannot("It cannot be stored."))?;
             let opened = self.tools.open(&copy, self).map_err(|why| cannot(&why))?;
-            let name = free_name(&clean_name(&own), &mut used);
-            // Under the spelling the chat already has, so it is its next version.
-            let same = one_name(&name);
-            let name = earlier
-                .iter()
-                .find(|earlier| one_name(earlier) == same)
-                .cloned()
-                .unwrap_or(name);
             let file = NewFile {
                 id: self
                     .workspace

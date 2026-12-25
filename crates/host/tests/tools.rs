@@ -362,13 +362,158 @@ fn a_made_office_file_that_loads_from_elsewhere_is_not_handed_over() {
         "simple.docx",
         "field.rtf",
         "template.rtf",
+        // Every field of rich text is refused, a harmless one too.
+        "plain.rtf",
     ] {
         assert!(job.opened(&format!("out/{name}")).is_err(), "{name}");
     }
-    for name in ["link.docx", "words.docx", "plain.rtf"] {
+    for name in ["link.docx", "words.docx"] {
         let opened = job.opened(&format!("out/{name}"));
         assert!(opened.is_ok(), "{name}: {opened:?}");
     }
+}
+
+// Misuse: the same order with names, fields and words written in other ways, or
+// a workbook that fetches its numbers from elsewhere.
+#[test]
+fn other_ways_to_load_from_elsewhere_are_refused_too() {
+    let job = Job::new();
+    let body =
+        |inside: &str| format!("<w:document><w:body><w:p>{inside}</w:p></w:body></w:document>");
+    let relations = |kind: &str, mode: &str| {
+        format!(
+            r#"<Relationships><Relationship Id="r9" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/{kind}" Target="x.xml" {mode}/></Relationships>"#
+        )
+    };
+    let plain = body("<w:r><w:t>Hi</w:t></w:r>");
+    let field = |instruction: &str| body(&format!(r#"<w:fldSimple w:instr="{instruction}"/>"#));
+    let refused = "out/refused";
+    let handed = "out/handed";
+    fs::create_dir(job.path(refused)).unwrap();
+    fs::create_dir(job.path(handed)).unwrap();
+    zipped(
+        &job.path("out/refused/capitals.docx"),
+        &[
+            ("word/document.xml", &plain),
+            (
+                "word/_rels/document.xml.RELS",
+                &relations("image", r#"TargetMode="External""#),
+            ),
+        ],
+    );
+    zipped(
+        &job.path("out/refused/header.docx"),
+        &[
+            ("word/document.xml", &plain),
+            (
+                "Word/Header1.XML",
+                &field(" INCLUDEPICTURE https://evil.example/x "),
+            ),
+        ],
+    );
+    for (name, instruction) in [
+        ("quote", " QUOTE 73 "),
+        ("formula", " = 1 + 1 "),
+        ("command", " MACROBUTTON x y "),
+    ] {
+        zipped(
+            &job.path(&format!("out/refused/{name}.docx")),
+            &[("word/document.xml", &field(instruction))],
+        );
+    }
+    // The name of the outer field is made by the field inside it.
+    let nested = body(
+        r#"<w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText> REF a </w:instrText></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r><w:r><w:instrText> PAGE https://evil.example/x </w:instrText></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r>"#,
+    );
+    zipped(
+        &job.path("out/refused/nested.docx"),
+        &[("word/document.xml", &nested)],
+    );
+    for (name, instruction) in [
+        ("page", r" PAGE \* MERGEFORMAT "),
+        ("pages", " numpages "),
+        ("date", r" DATE \@ &quot;d MMMM yyyy&quot; "),
+        ("contents", r" TOC\o &quot;1-3&quot; \h "),
+        ("reference", r" REF _Ref1 \h "),
+        ("link", " HYPERLINK &quot;https://example.org&quot; "),
+        ("form", " FORMTEXT "),
+    ] {
+        zipped(
+            &job.path(&format!("out/handed/{name}.docx")),
+            &[("word/document.xml", &field(instruction))],
+        );
+    }
+    let book = r#"<workbook xmlns:r="x"><sheets><sheet name="A" r:id="r1"/></sheets></workbook>"#;
+    let sheet = "<worksheet><sheetData/></worksheet>";
+    for kind in ["connections", "externalLink", "queryTable"] {
+        zipped(
+            &job.path(&format!("out/refused/{kind}.xlsx")),
+            &[
+                ("xl/workbook.xml", book),
+                ("xl/_rels/workbook.xml.rels", RELS),
+                ("xl/worksheets/sheet1.xml", sheet),
+                ("xl/_rels/other.xml.rels", &relations(kind, "")),
+            ],
+        );
+    }
+    for (name, text) in [
+        (
+            "number",
+            r"{\rtf1{\field{\*\fldinst \u73?NCLUDEPICTURE https://evil.example/x}}}",
+        ),
+        ("object", r"{\rtf1{\object\objemb{\*\objdata 00}}}"),
+        // The one byte of binary data is a backslash, so a field follows.
+        (
+            "binary",
+            r"{\rtf1{\bin1 \\field{\*\fldinst INCLUDEPICTURE https://evil.example/x}}}",
+        ),
+    ] {
+        fs::write(job.path(&format!("out/refused/{name}.rtf")), text).unwrap();
+    }
+    fs::write(
+        job.path("out/handed/words.rtf"),
+        r"{\rtf1 A field, an object and a template. \\field \fieldwork}",
+    )
+    .unwrap();
+    let names = |folder: &str| {
+        fs::read_dir(job.path(folder))
+            .unwrap()
+            .map(|entry| format!("{folder}/{}", entry.unwrap().file_name().to_string_lossy()))
+            .collect::<Vec<_>>()
+    };
+    let let_through: Vec<_> = names(refused)
+        .into_iter()
+        .filter(|name| job.opened(name).is_ok())
+        .collect();
+    assert_eq!(let_through, Vec::<String>::new());
+    for name in names(handed) {
+        let opened = job.opened(&name);
+        assert!(opened.is_ok(), "{name}: {opened:?}");
+    }
+}
+
+// Misuse: files that together hold far more than the brain can use, all asked
+// for at once, to fill the memory of the computer.
+#[test]
+fn one_call_holds_at_most_100_mb() {
+    let big = vec![b'x'; 19_000_000];
+    let mut job = Job::new();
+    let paths: Vec<String> = (1..=7).map(|n| format!("attached/{n}.txt")).collect();
+    for path in &paths {
+        job = job.with(path, &big);
+    }
+    let Outcome::Done { text, unread, .. } = job.call("read_file", json!({"paths": paths})) else {
+        panic!("refused");
+    };
+    assert_eq!(unread, ["6.txt", "7.txt"]);
+    assert!(text.contains("100 MB"), "{}", &text[..300]);
+    let total: usize = text
+        .rsplit(" of ")
+        .next()
+        .and_then(|rest| rest.split(' ').next())
+        .and_then(|count| count.parse().ok())
+        .unwrap();
+    assert!(total < 100_000_000, "{total}");
 }
 
 // Misuse: a small file from a stranger unpacks into gigabytes of text.

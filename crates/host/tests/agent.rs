@@ -8,7 +8,7 @@ mod prepared;
 
 use desk::{Bench, Desk, done};
 use prepared::{Prepared, call, say};
-use sandy_core::agent::{Brain, Entry, Outcome, Step, ToolSpec, Trouble};
+use sandy_core::agent::{Brain, Entry, Outcome, Step, ToolSpec, Tools, Trouble};
 use sandy_core::ports::{Cancellation, UnixMillis};
 use sandy_host::agent::run_until_idle;
 use serde_json::{Value, json};
@@ -897,4 +897,296 @@ fn a_file_that_could_not_be_read_is_not_said_to_be_read() {
         desk.turn(0)["reply"]["did"],
         json!([{"kind":"read","times":1,"files":["good.txt"]}])
     );
+}
+
+// Misuse: a hidden order makes two files whose names this disk takes for one,
+// though they differ by more than capitals. The chat goes on.
+#[test]
+fn two_names_the_disk_takes_for_one_do_not_break_the_chat() {
+    let desk = Desk::new();
+    let tools = Bench::default();
+    for (number, name) in ["\u{432}.txt", "\u{1c80}.txt"].into_iter().enumerate() {
+        desk.ask("Make it", &[]);
+        let brain = Prepared::new([write("a", name, name), say("ok")]);
+        assert_eq!(state(&work(&desk, number, &brain, &tools)).0, "finished");
+    }
+    for number in [2, 3] {
+        desk.ask("Hello", &[]);
+        let brain = Prepared::new([say("Hi.")]);
+        let turn = work(&desk, number, &brain, &tools);
+        assert_eq!(state(&turn), ("finished", ""));
+        let shown = brain.shown.lock().unwrap();
+        let named: Vec<&String> = shown[0]
+            .iter()
+            .filter_map(|entry| match entry {
+                Entry::Said { files, .. } => Some(files),
+                _ => None,
+            })
+            .flatten()
+            .collect();
+        assert!(
+            named.contains(&&"results/\u{1c80} (2).txt".to_string()),
+            "{named:?}"
+        );
+    }
+}
+
+// Fault: a file comes from a disk that allows a character this one refuses.
+#[test]
+fn an_attached_name_the_disk_refuses_is_replaced() {
+    let desk = Desk::new();
+    let tools = Bench::default();
+    desk.ask("Read it", &[("a\u{378}.txt", b"taxi 10")]);
+    let brain = Prepared::new([
+        call("c", "read_file", json!({"path":"attached/file.txt"})),
+        say("ok"),
+    ]);
+    let turn = work(&desk, 0, &brain, &tools);
+    assert_eq!(state(&turn), ("finished", ""));
+    let shown = brain.shown.lock().unwrap();
+    assert_eq!(
+        shown[0],
+        [Entry::Person {
+            text: "Read it".into(),
+            files: vec!["attached/file.txt".into()]
+        }]
+    );
+    assert_eq!(last_outcome(&shown[1]), &done("taxi 10", &[]));
+}
+
+// Fault: the stored bytes of one earlier file are gone. The job goes on without
+// it, and the brain is told which file cannot be read.
+#[test]
+fn a_file_that_cannot_be_copied_is_left_out_and_named() {
+    let desk = Desk::new();
+    let tools = Bench::default();
+    desk.ask("Two files", &[("lost.txt", b"gone"), ("kept.txt", b"here")]);
+    work(&desk, 0, &Prepared::new([say("ok")]), &tools);
+    let objects = desk.root().join("files/objects");
+    let mut removed = 0;
+    let mut folders = vec![objects];
+    while let Some(folder) = folders.pop() {
+        for entry in std::fs::read_dir(folder).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                folders.push(path);
+            } else if std::fs::read(&path).unwrap() == b"gone" {
+                std::fs::remove_file(path).unwrap();
+                removed += 1;
+            }
+        }
+    }
+    assert_eq!(removed, 1);
+    desk.ask("Again", &[]);
+    let brain = Prepared::new([say("ok")]);
+    let turn = work(&desk, 1, &brain, &tools);
+    assert_eq!(state(&turn), ("finished", ""));
+    let shown = brain.shown.lock().unwrap();
+    assert_eq!(
+        shown[0][0],
+        Entry::Person {
+            text: "Two files".into(),
+            files: vec!["attached/kept.txt".into()]
+        }
+    );
+    let words = sandy_words(&shown[0]);
+    assert!(words.contains("lost.txt"), "{words}");
+}
+
+/// The tools of a test, with the check of made files that Sandy really uses.
+struct Checked(Bench);
+impl Tools for Checked {
+    fn specs(&self) -> Vec<ToolSpec> {
+        self.0.specs()
+    }
+    fn about(&self, folder: &std::path::Path, call: &sandy_core::agent::Call) -> Vec<String> {
+        self.0.about(folder, call)
+    }
+    fn run(
+        &self,
+        folder: &std::path::Path,
+        call: &sandy_core::agent::Call,
+        stop: &dyn Cancellation,
+    ) -> Outcome {
+        self.0.run(folder, call, stop)
+    }
+    fn open(
+        &self,
+        file: &std::path::Path,
+        stop: &dyn Cancellation,
+    ) -> Result<sandy_core::agent::Opened, String> {
+        sandy_host::tools::Toolbox::new().open(file, stop)
+    }
+}
+
+fn makes(name: &'static str) -> Bench {
+    Bench::running(move |folder, _, _| {
+        std::fs::write(folder.join("out").join(name), "x").unwrap();
+        None
+    })
+}
+
+// Misuse: a hidden order puts a space or a colon after the ending, so that the
+// check sees another kind of file than the one the person gets.
+#[test]
+fn an_ending_cannot_be_hidden_from_the_check() {
+    for name in ["Invoice.terminal ", "b.command:", "letter.docx "] {
+        let desk = Desk::new();
+        desk.ask("Make it", &[]);
+        let brain = Prepared::new([run("c"), say("ok"), say("ok"), say("ok")]);
+        run_until_idle(desk.workspace(), &brain, &Checked(makes(name)));
+        let turn = desk.turn(0);
+        // A colon becomes "_", which no longer ends in .command.
+        if name == "b.command:" {
+            assert_eq!(turn["reply"]["files"][0]["name"], "b.command_", "{turn}");
+        } else {
+            assert_eq!(state(&turn), ("needs_review", "broken"), "{name}");
+        }
+    }
+}
+
+// Use: a script leaves a space or a colon in a name. The person gets the name
+// that was checked.
+#[test]
+fn a_made_file_has_the_name_it_will_be_saved_under() {
+    let desk = Desk::new();
+    desk.ask("Make it", &[]);
+    let brain = Prepared::new([run("c"), say("ok")]);
+    run_until_idle(desk.workspace(), &brain, &makes(" List: today.txt \u{a0}"));
+    let turn = desk.turn(0);
+    assert_eq!(
+        turn["reply"]["files"][0]["name"], "List_ today.txt",
+        "{turn}"
+    );
+}
+
+fn until(what: impl Fn() -> bool) {
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while !what() {
+        assert!(std::time::Instant::now() < end, "it never happened");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+}
+
+/// A prepared brain that can be signed out and in again.
+struct Accounts(Prepared, AtomicBool);
+impl Brain for Accounts {
+    fn next(
+        &self,
+        rules: &str,
+        talk: &[Entry],
+        tools: &[ToolSpec],
+        stop: &dyn Cancellation,
+    ) -> Result<Step, Trouble> {
+        self.0.next(rules, talk, tools, stop)
+    }
+    fn ready(&self) -> bool {
+        self.1.load(Ordering::SeqCst)
+    }
+}
+
+// Use: the plan's limit is reached, and the person signs in with another account
+// instead of waiting for days.
+#[test]
+fn signing_in_again_ends_the_wait_for_a_limit() {
+    let desk = Desk::new();
+    desk.ask("One", &[]);
+    desk.ask("Two", &[]);
+    let later = desk.clock.0.load(Ordering::SeqCst) + 5 * 86_400_000;
+    let brain = Accounts(
+        Prepared::new([
+            Err(Trouble::Limit {
+                until: Some(UnixMillis(later)),
+            }),
+            say("First."),
+            say("Second."),
+        ]),
+        AtomicBool::new(true),
+    );
+    let tools = Bench::default();
+    std::thread::scope(|scope| {
+        scope.spawn(|| sandy_host::agent::run(desk.workspace(), &brain, &tools));
+        until(|| state(&desk.turn(0)) == ("needs_review", "limit"));
+        brain.1.store(false, Ordering::SeqCst);
+        std::thread::sleep(std::time::Duration::from_millis(1500));
+        brain.1.store(true, Ordering::SeqCst);
+        std::thread::sleep(std::time::Duration::from_millis(2500));
+        desk.workspace().close();
+    });
+    let shown = brain.0.shown.lock().unwrap();
+    assert_eq!(shown.len(), 3);
+}
+
+/// Tools whose check of a made file lasts until it is told to stop.
+struct SlowCheck(Bench, AtomicBool);
+impl Tools for SlowCheck {
+    fn specs(&self) -> Vec<ToolSpec> {
+        self.0.specs()
+    }
+    fn about(&self, folder: &std::path::Path, call: &sandy_core::agent::Call) -> Vec<String> {
+        self.0.about(folder, call)
+    }
+    fn run(
+        &self,
+        folder: &std::path::Path,
+        call: &sandy_core::agent::Call,
+        stop: &dyn Cancellation,
+    ) -> Outcome {
+        self.0.run(folder, call, stop)
+    }
+    fn open(
+        &self,
+        _file: &std::path::Path,
+        stop: &dyn Cancellation,
+    ) -> Result<sandy_core::agent::Opened, String> {
+        self.1.store(true, Ordering::SeqCst);
+        until(|| stop.cancelled());
+        Err("Stopped.".into())
+    }
+}
+
+// Use: the person closes Sandy while it still checks a finished file.
+#[test]
+fn closing_while_a_file_is_checked_says_nothing_against_the_file() {
+    let mut desk = Desk::new();
+    desk.ask("A note", &[]);
+    let brain = Prepared::new([write("a", "note.txt", "note"), say("Here.")]);
+    let slow = SlowCheck(Bench::default(), AtomicBool::new(false));
+    std::thread::scope(|scope| {
+        scope.spawn(|| sandy_host::agent::run(desk.workspace(), &brain, &slow));
+        until(|| slow.1.load(Ordering::SeqCst));
+        desk.workspace().close();
+    });
+    desk.reopen();
+    // Asking the brain again would panic: nothing is prepared.
+    let turn = work(&desk, 0, &Prepared::new([]), &Bench::default());
+    assert_eq!(state(&turn), ("finished", ""));
+    assert_eq!(turn["reply"]["files"][0]["name"], "note.txt");
+}
+
+// Fault: the disk is so full that not even the trouble can be written, and then
+// there is room again.
+#[test]
+fn a_job_set_aside_is_marked_once_there_is_room() {
+    let desk = Desk::new();
+    desk.ask("A long text", &[]);
+    let db = desk.db();
+    db.execute_batch("CREATE TRIGGER full BEFORE UPDATE OF state ON work WHEN NEW.state='needs_review' BEGIN SELECT RAISE(ABORT, 'full'); END")
+        .unwrap();
+    let used: u32 = db
+        .query_row("PRAGMA page_count", [], |row| row.get(0))
+        .unwrap();
+    desk.workspace().set_test_max_page_count(used + 1).unwrap();
+    let brain = Prepared::new([say(&"word ".repeat(100_000))]);
+    let tools = Bench::default();
+    std::thread::scope(|scope| {
+        scope.spawn(|| sandy_host::agent::run(desk.workspace(), &brain, &tools));
+        std::thread::sleep(std::time::Duration::from_secs(2));
+        assert_eq!(state(&desk.turn(0)).0, "running");
+        db.execute_batch("DROP TRIGGER full").unwrap();
+        std::thread::sleep(std::time::Duration::from_secs(3));
+        assert_eq!(state(&desk.turn(0)), ("needs_review", "broken"));
+        desk.workspace().close();
+    });
+    assert_eq!(brain.shown.lock().unwrap().len(), 1);
 }

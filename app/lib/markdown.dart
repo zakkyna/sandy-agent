@@ -7,13 +7,15 @@ import 'package:material_ui/material_ui.dart';
 
 import 'theme.dart';
 
-final _item = RegExp(r'^(\s*)([-*+•]|\d{1,9}[.)])\s+(.*)$');
-final _heading = RegExp(r'^#{1,6}\s+(.*)$');
+// The words start at the first letter after the space, so that a long run of
+// spaces can be split in one way only. The same holds for the link below.
+final _item = RegExp(r'^(\s*)([-*+•]|\d{1,9}[.)])\s+(\S.*)?$');
+final _heading = RegExp(r'^#{1,6}\s+(\S.*)?$');
 // The line under a table's head holds a dash and only these.
 final _rule = RegExp(r'^[\s:|-]*$');
 final _inline = RegExp(
   // Lengths are bounded, or a long run of brackets is searched again and again.
-  r'!?\[([^\]\n]{0,500})\]\(([^)\s]{0,2000})[^)\n]{0,500}\)'
+  r'!?\[([^\]\n]{0,500})\]\(([^)\s]{0,2000})(?:\s[^)\n]{0,500})?\)'
   r'|\*\*(.+?)\*\*'
   r'|`([^`\n]+)`'
   r'|(?<![\w*])\*(?![\s*])([^*\n]+?)(?<![\s*])\*(?![\w*])',
@@ -140,14 +142,14 @@ class AnswerText extends StatelessWidget {
                   width: 24,
                   child: Text(number ? mark : '•', style: style),
                 ),
-                Expanded(child: rich(match[3]!, style)),
+                Expanded(child: rich(match[3] ?? '', style)),
               ],
             ),
           ),
         );
       } else if (_heading.firstMatch(line) case final match?) {
         flush();
-        blocks.add(rich(match[1]!, strong));
+        blocks.add(rich(match[1] ?? '', strong));
       } else if (line.trim().isEmpty) {
         flush();
       } else {

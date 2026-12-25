@@ -4,7 +4,7 @@ use super::*;
 use sandy_core::agent::{Call, Outcome, Picture, Trouble, Usage};
 use sandy_core::policy::gate::Kind;
 use serde_json::Value;
-use std::collections::HashSet;
+use std::collections::HashMap;
 
 /// A job this program took, at the revision it had then.
 #[derive(Clone, Debug)]
@@ -89,15 +89,25 @@ const RETRY_WAIT: u64 = 60_000;
 
 impl Store {
     /// Lets work in trouble go on when its time has come, or a brain is there.
-    pub(crate) fn wake(&self, now: UnixMillis, ready: bool) -> Result<(), RefusalCode> {
+    /// `again`: a brain is back, perhaps with another account, so a limit is
+    /// asked about again.
+    pub(crate) fn wake(
+        &self,
+        now: UnixMillis,
+        ready: bool,
+        again: bool,
+    ) -> Result<(), RefusalCode> {
         let mut db = self.db()?;
         let tx = self.write_tx(&mut db)?;
-        err(tx.execute("UPDATE work SET state='pending',trouble=NULL,go_on_at=NULL WHERE state='needs_review' AND (go_on_at<=?1 OR (?2 AND trouble IN ('needs_brain','signed_out')))", params![now.0 as i64, ready]))?;
+        err(tx.execute("UPDATE work SET state='pending',trouble=NULL,go_on_at=NULL WHERE state='needs_review' AND (go_on_at<=?1 OR (?2 AND trouble IN ('needs_brain','signed_out')) OR (?3 AND trouble='limit'))", params![now.0 as i64, ready, again]))?;
         err(tx.commit())
     }
     /// Takes the job of the oldest message that can go on. There is one worker,
     /// so a job still running was left by a failed write.
-    pub(crate) fn take(&self, aside: &HashSet<(String, i64)>) -> Result<Option<Job>, RefusalCode> {
+    pub(crate) fn take(
+        &self,
+        aside: &HashMap<(String, i64), Job>,
+    ) -> Result<Option<Job>, RefusalCode> {
         let mut db = self.db()?;
         let tx = self.write_tx(&mut db)?;
         // A message that goes on by itself is finished first: its answer must not
@@ -114,8 +124,9 @@ impl Store {
             }))?;
             err(waiting
                 .find(|job| {
-                    job.as_ref()
-                        .map_or(true, |job| !aside.contains(&(job.id.clone(), job.revision)))
+                    job.as_ref().map_or(true, |job| {
+                        !aside.contains_key(&(job.id.clone(), job.revision))
+                    })
                 })
                 .transpose())?
         };

@@ -464,6 +464,10 @@ void main() {
       );
       expect(find.textContaining(words), findsOneWidget, reason: '$trouble');
       expect(byKey(step), findsOneWidget, reason: '$trouble');
+      // Use: another account may be signed in before the time has come.
+      if (trouble['code'] == 'limit') {
+        expect(byKey('retry'), findsOneWidget, reason: '$trouble');
+      }
       if (step == 'retry') {
         await tester.tap(byKey('retry'));
         await tester.pump();
@@ -603,13 +607,27 @@ void main() {
     await open('Ana.pdf', bytes('one'));
     await open('Ana.pdf', bytes('one'), reveal: true);
     await open('Ana.pdf', bytes('two'));
-    // Misuse: a name that leads out of the folder.
-    await open('../../x.txt', bytes('three'));
+    // Misuse: a name that leads out of the folder, or onto the list of copies.
+    for (final name in ['../../x.txt', '..', '.sandy.json', '']) {
+      await expectLater(
+        open(name, bytes('three')),
+        throwsA(isA<FileSystemException>()),
+        reason: name,
+      );
+    }
     expect(
       [for (final run in runs) run.map((a) => a.split('/').last).join(' ')],
-      ['Ana.pdf', '-R Ana.pdf', 'Ana (2).pdf', 'Sandy .. .. x.txt'],
+      ['Ana.pdf', '-R Ana.pdf', 'Ana (2).pdf'],
     );
     expect(File('${folder.path}/Ana.pdf').readAsStringSync(), 'one');
+  });
+  // Use: the name the program checked is the name of the copy.
+  test('a copy has exactly the name the program gave it', () async {
+    final folder = Directory('${tempDir().path}/opened');
+    final open = opensIn(folder, run: (args) async {});
+    await open('Invoice.terminal ', Uint8List.fromList([1]), reveal: true);
+    expect(File('${folder.path}/Invoice.terminal ').existsSync(), isTrue);
+    expect(File('${folder.path}/Invoice.terminal').existsSync(), isFalse);
   });
   // Misuse: a made file that runs something is opened from the Finder. macOS
   // warns only for a file marked as coming from elsewhere.
@@ -645,7 +663,14 @@ void main() {
   testWidgets('an answer made to be slow to draw is drawn at once', (
     tester,
   ) async {
-    for (final answer in ['[' * 40000, '|a|\n${'-' * 40000}|x']) {
+    for (final answer in [
+      '[' * 40000,
+      '|a|\n${'-' * 40000}|x',
+      '[a](' * 10000,
+      '[a]( ' * 10000,
+      '- ${' ' * 40000}x\u2028y',
+      '# ${' ' * 40000}x\u2028y',
+    ]) {
       final watch = Stopwatch()..start();
       await tester.pumpWidget(
         MaterialApp(

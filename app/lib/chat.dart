@@ -218,6 +218,7 @@ class ChatTurn extends StatelessWidget {
           Trouble.needsBrain || Trouble.signedOut => [stop],
           Trouble.limit when work.until != null => [
             if (onUsage case final usage?) ('usage', t.seeUsage, usage),
+            retry(),
             stop,
           ],
           _ => [retry(), stop],

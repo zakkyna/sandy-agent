@@ -9,6 +9,8 @@ use std::path::Path;
 
 /// Characters of text in one answer.
 const AT_ONCE: usize = 30_000;
+/// The most bytes of text and pictures one call holds in memory.
+const HELD: usize = 100_000_000;
 /// The most bytes of one plain file that are read.
 const PLAIN: u64 = 20_000_000;
 
@@ -29,10 +31,12 @@ pub(super) fn read_file(
         .collect::<Result<Vec<_>, _>>()?;
     let (mut text, mut pictures) = (String::new(), Vec::new());
     let mut unread = Vec::new();
+    let (mut held, mut left_out) = (0, Vec::new());
     for (path, file) in files {
         if stop.cancelled() {
             return Err("Stopped.".into());
         }
+        let before = (text.len(), pictures.len());
         text.push_str(&format!("== {path}"));
         if let Err(why) = one(&file, look, page, stop, &mut text, &mut pictures) {
             text.push_str(&format!("\nIt could not be read: {why}"));
@@ -44,6 +48,26 @@ pub(super) fn read_file(
         if !text.ends_with('\n') {
             text.push('\n');
         }
+        let more: usize = pictures[before.1..].iter().map(|p| p.bytes.len()).sum();
+        if held + text.len() - before.0 + more > HELD {
+            text.truncate(before.0);
+            pictures.truncate(before.1);
+            left_out.push(path);
+            unread.extend(
+                file.file_name()
+                    .map(|name| name.to_string_lossy().into_owned()),
+            );
+        } else {
+            held += text.len() - before.0 + more;
+        }
+    }
+    // Said first, so that a cut answer still holds it.
+    if !left_out.is_empty() {
+        let names = left_out.join(", ");
+        text.insert_str(
+            0,
+            &format!("Not read, because one call holds at most 100 MB: {names}. Read them in another call.\n"),
+        );
     }
     // Pictures come once, with the first part of the text.
     if offset > 0 {

@@ -208,12 +208,15 @@ Opener opensIn(
   return (name, bytes, {reveal = false}) async {
     folder.createSync(recursive: true);
     Process.runSync('/bin/chmod', ['700', folder.path]);
-    var safe = name.replaceAll(RegExp(r'[/:\\\x00-\x1f]'), ' ').trim();
-    if (safe.isEmpty || safe.startsWith('.')) safe = 'Sandy $safe';
-    final dot = safe.lastIndexOf('.');
-    final stem = dot > 0 ? safe.substring(0, dot) : safe;
-    final ending = dot > 0 ? safe.substring(dot) : '';
-    var file = File('${folder.path}/$safe');
+    // The program checked the file under this name, so it is not changed. A
+    // name that leads elsewhere, or onto the list of copies, is not written.
+    if (name.isEmpty || name.startsWith('.') || name.contains('/')) {
+      throw FileSystemException('Not the name of a file', name);
+    }
+    final dot = name.lastIndexOf('.');
+    final stem = dot > 0 ? name.substring(0, dot) : name;
+    final ending = dot > 0 ? name.substring(dot) : '';
+    var file = File('${folder.path}/$name');
     for (
       var n = 2;
       file.existsSync() && !listEquals(file.readAsBytesSync(), bytes);
