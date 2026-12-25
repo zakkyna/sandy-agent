@@ -305,8 +305,11 @@ fn inspect(bytes: &[u8]) -> Result<ObservedDocument, InspectError> {
         }
         let mut prices = Vec::new();
         let mut names = Vec::new();
+
         for fragment in fragments {
-            if fragment.text.starts_with("Rp") {
+            // Every line of a name starts at the left margin, also one that
+            // starts with "Rp". A price never does.
+            if fragment.text.starts_with("Rp") && fragment.bounds.x0 > 70.0 {
                 prices.push(fragment);
             } else if index > 0 || fragment.bounds.y0 > 105.0 {
                 names.push(fragment);
@@ -363,7 +366,7 @@ fn read_rows(
             })
             .min_by(|a, b| a.1.total_cmp(&b.1))
             .map(|(i, _)| i);
-        if match_index.is_none() && rows.len() > above && name.bounds.y0 - previous_y < 24.0 {
+        if match_index.is_none() && rows.len() > above && name.bounds.y0 - previous_y < 34.0 {
             if let Some(row) = rows.last_mut() {
                 row.name.push_str(&name.text);
                 row.bounds[2] = row.bounds[2].max(name.bounds.x1 as f32);

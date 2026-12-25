@@ -18,6 +18,9 @@ const UNDER_TITLE: f32 = 130.0;
 const BOTTOM: f32 = HEIGHT - MARGIN;
 const SMALLEST_SIZE: u8 = 11;
 const FOOT_SIZE: f32 = 9.0;
+/// From one line of a name to the next, in text sizes. Brackets and accents
+/// reach past one size, and lines that touch read as hidden.
+const LEADING: f32 = 1.25;
 
 pub struct MenuDocument {
     pub title: String,
@@ -141,7 +144,7 @@ fn name_lines<'a>(
 }
 
 fn row_height(lines: &[&str], size: f32) -> f32 {
-    size * (lines.len() as f32 + row_gap(size))
+    size * ((lines.len() - 1) as f32 * LEADING + 1.0 + row_gap(size))
 }
 
 /// Where the rows of a page start: under the title, or at the top margin.
@@ -261,7 +264,7 @@ pub fn write_menu_pdf(menu: &MenuDocument) -> Result<Vec<u8>, MenuPdfError> {
             let font = if strong { &bold } else { &regular };
             for (i, line) in lines.iter().enumerate() {
                 surface.draw_text(
-                    Point::from_xy(MARGIN, y + i as f32 * size),
+                    Point::from_xy(MARGIN, y + i as f32 * size * LEADING),
                     font.clone(),
                     size,
                     line,
@@ -277,7 +280,7 @@ pub fn write_menu_pdf(menu: &MenuDocument) -> Result<Vec<u8>, MenuPdfError> {
                 false,
                 TextDirection::Auto,
             );
-            let separator_y = y + size * (lines.len() as f32 - 0.75 + gap / 2.0);
+            let separator_y = y + size * ((lines.len() - 1) as f32 * LEADING + 0.25 + gap / 2.0);
             y += heights[index];
             // No line under the last row of a page.
             let mut path = PathBuilder::new();

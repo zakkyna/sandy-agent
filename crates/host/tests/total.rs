@@ -1007,3 +1007,40 @@ fn a_name_the_page_cannot_print_is_named() {
     assert_eq!(answer["item"], "nasi goreng \u{1f336}\u{fe0f}");
     assert_eq!(desk.view()["work"], json!([]));
 }
+
+// Use: bank app transfer texts and shopping notes, with brackets and amounts
+// in the name itself.
+#[test]
+fn a_name_with_brackets_or_rupiah_in_it_is_checked() {
+    let names = [
+        "TRSF E-BANKING DB 0112/FTFVA/WS95031 (TOKOPEDIA) PEMBAYARAN BELANJA BULANAN DAPUR (REF 2212039)",
+        "Paket nasi box (ayam goreng, tempe, sambal, lalapan) dengan kerupuk dan air mineral untuk rapat kantor",
+        "Pembayaran tagihan listrik rumah bulan Desember Rp100.000",
+        "Transfer ke rekening ibu untuk belanja bulanan Rp1.000.000",
+        "Rp10.000 pulsa",
+    ];
+    // A short list takes large print, a long one the smallest.
+    for filler in [0, 40] {
+        let mut file = String::from("keterangan,jumlah (Rp)\n");
+        for name in names {
+            file.push_str(&format!("\"{name}\",25000\n"));
+        }
+        for day in 0..filler {
+            file.push_str(&format!("belanja dapur {day},25000\n"));
+        }
+        let desk = Desk::new(
+            "pengeluaran",
+            file.as_bytes(),
+            "rapikan catatan pengeluaran saya",
+        );
+        desk.run();
+        let card = desk.card();
+        assert_eq!(card["state"], "checked", "{filler} {card}");
+        let read = pdf_of(&desk, &card);
+        let printed: Vec<&str> = read.rows[..names.len()]
+            .iter()
+            .map(|row| row.name.as_str())
+            .collect();
+        assert_eq!(printed, names);
+    }
+}
