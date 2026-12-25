@@ -80,6 +80,9 @@ class GeneralScreenState extends State<GeneralScreen>
   final _newestAnswer = GlobalKey();
   String? _answered;
 
+  /// The heights before what no frame has drawn yet.
+  Map<String, double>? _undrawn;
+
   /// By message, to measure how much one grows.
   final _turnKeys = <String, GlobalKey>{};
 
@@ -471,17 +474,25 @@ class GeneralScreenState extends State<GeneralScreen>
           .height;
 
   /// The chat is built from its end, so what grows there pushes everything
-  /// above it up. A person who reads further up keeps their place.
+  /// above it up. A person who reads further up keeps their place. Several
+  /// updates may come before a frame, so the heights of the first one count,
+  /// and the place is put right once.
   void _keepPlace(Map<String, double> before) {
-    if (!mounted || !_chatScroll.hasClients) return;
-    final position = _chatScroll.position;
-    // A hand that scrolls is not interrupted.
-    if (position.isScrollingNotifier.value) return;
-    var grown = 0.0;
-    for (final MapEntry(key: id, value: height) in before.entries) {
-      grown += (_heightOf(id) ?? height) - height;
-    }
-    if (grown != 0) position.jumpTo(position.pixels + grown);
+    if (_undrawn != null) return;
+    _undrawn = before;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final before = _undrawn!;
+      _undrawn = null;
+      if (!mounted || !_chatScroll.hasClients) return;
+      final position = _chatScroll.position;
+      // A hand that scrolls is not interrupted.
+      if (position.isScrollingNotifier.value) return;
+      var grown = 0.0;
+      for (final MapEntry(key: id, value: height) in before.entries) {
+        grown += (_heightOf(id) ?? height) - height;
+      }
+      if (grown != 0) position.jumpTo(position.pixels + grown);
+    });
   }
 
   /// A long answer is read from its start, not from where it ends.
@@ -518,9 +529,7 @@ class GeneralScreenState extends State<GeneralScreen>
       if (opening || (watching && arrived != null)) {
         WidgetsBinding.instance.addPostFrameCallback((_) => _showAnswer());
       } else if (!watching) {
-        WidgetsBinding.instance.addPostFrameCallback(
-          (_) => _keepPlace(waiting),
-        );
+        _keepPlace(waiting);
       }
       outbox
         ..shown(reply.turns.map((turn) => turn.messageId))
@@ -2509,6 +2518,11 @@ class GeneralScreenState extends State<GeneralScreen>
     onOpen: (file) => _openFile(file),
     onReveal: (file) => _openFile(file, reveal: true),
     onControl: _control,
+    onAllFiles: () {
+      // The cards come in above the rest of the answer, which stays put.
+      _keepPlace({turn.messageId: ?_heightOf(turn.messageId)});
+      _chat.unfold(turn.messageId);
+    },
     answerKey: turn.messageId == _answered ? _newestAnswer : null,
     free: _chat.brain?.free ?? false,
     onUsage: widget.ports.browse == null

@@ -26,24 +26,55 @@ final _inline = RegExp(
 );
 
 class AnswerText extends StatelessWidget {
-  const AnswerText(this.source, {super.key});
+  const AnswerText(this.source, {this.files = const [], super.key});
   final String source;
 
-  @override
-  Widget build(BuildContext context) => SelectionArea(
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        for (final (i, block) in _blocks(context).indexed)
-          Padding(
-            padding: EdgeInsets.only(top: i == 0 ? 0 : 8),
-            child: block,
-          ),
-      ],
-    ),
-  );
+  /// Stand after the first paragraph. A text that starts with something else
+  /// stays whole, and they follow it.
+  final List<Widget> files;
 
-  List<Widget> _blocks(BuildContext context) {
+  @override
+  Widget build(BuildContext context) {
+    final (blocks, opens) = _blocks(context);
+    final children = <Widget>[
+      for (final (i, block) in blocks.indexed)
+        Padding(
+          padding: EdgeInsets.only(top: i == 0 ? 0 : 8),
+          child: block,
+        ),
+    ];
+    final at = opens ? 1 : children.length;
+    if (files.isNotEmpty) {
+      children.insert(
+        at,
+        // A card is not part of the words a person selects and copies.
+        SelectionContainer.disabled(
+          child: Padding(
+            padding: EdgeInsets.only(bottom: at < blocks.length ? 8 : 0),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                for (final (i, file) in files.indexed)
+                  Padding(
+                    padding: EdgeInsets.only(top: at + i == 0 ? 0 : 16),
+                    child: file,
+                  ),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
+    return SelectionArea(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: children,
+      ),
+    );
+  }
+
+  /// The blocks, and whether the first one is a plain paragraph.
+  (List<Widget>, bool) _blocks(BuildContext context) {
     final c = SandyColors.of(context);
     final style = Theme.of(context).textTheme.bodyLarge!;
     final strong = style.copyWith(fontWeight: FontWeight.w600);
@@ -52,11 +83,13 @@ class AnswerText extends StatelessWidget {
     final lines = source.replaceAll('\r\n', '\n').split('\n');
     final paragraph = <String>[];
     var room = _maxCells;
+    var opens = false;
 
     Widget rich(String words, TextStyle base) =>
         Text.rich(TextSpan(children: _spans(words, mono)), style: base);
     void flush() {
       if (paragraph.isEmpty) return;
+      if (blocks.isEmpty) opens = true;
       blocks.add(rich(paragraph.join('\n'), style));
       paragraph.clear();
     }
@@ -169,7 +202,7 @@ class AnswerText extends StatelessWidget {
       }
     }
     flush();
-    return blocks;
+    return (blocks, opens);
   }
 
   static List<InlineSpan> _spans(String words, TextStyle mono) {

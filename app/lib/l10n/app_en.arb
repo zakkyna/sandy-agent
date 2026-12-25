@@ -357,6 +357,14 @@
     }
   },
   "showInFinder": "Open its folder",
+  "moreFiles": "Show {count} more files",
+  "@moreFiles": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
   "freeLine": "No payment. You make a free account",
   "planButton": "Use my ChatGPT plan",
   "planLine": "For ChatGPT Plus or Pro",

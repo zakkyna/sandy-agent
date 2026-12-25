@@ -963,11 +963,12 @@ void main() {
     }
   });
 
-  // Use: a person reads something further up while the answer arrives.
+  // Use: a person reads something further up while the answer arrives. With
+  // the window hidden, several updates come before the next frame.
   testWidgets('an answer that arrives does not move a person who reads', (
     tester,
   ) async {
-    for (final up in const [150.0, 500.0]) {
+    for (final (up, lines) in const [(150.0, 0), (500.0, 0), (150.0, 2)]) {
       final (host, _) = await start(
         tester,
         size: const Size(800, 600),
@@ -989,10 +990,153 @@ void main() {
             .toPlainText(),
       );
       final before = tester.getTopLeft(read);
+      // Changes of the working line, which no frame draws.
+      for (var i = 0; i < lines; i++) {
+        host.show(turns: asked());
+        await tester.idle();
+      }
       host.show(turns: asked(answered: true));
       await tester.pump();
       await tester.pump();
-      expect(tester.getTopLeft(read).dy, closeTo(before.dy, 1), reason: '$up');
+      expect(
+        tester.getTopLeft(read).dy,
+        closeTo(before.dy, 1),
+        reason: '$up, $lines lines before the answer',
+      );
     }
+  });
+
+  // Use: the app is opened again after a file was made. The person saw only the
+  // long text, and the file stood below the edge.
+  testWidgets('a made file stands after the first paragraph', (tester) async {
+    for (final size in const [Size(800, 600), Size(390, 844)]) {
+      await start(
+        tester,
+        size: size,
+        turns: [
+          turn(
+            'm1',
+            'Plan the week',
+            work: work('finished'),
+            reply: longAnswer(),
+          ),
+        ],
+      );
+      await tester.pump();
+      final card = byKey('open-file_plan.pdf');
+      expect(opening.hitTestable(), findsOneWidget, reason: '$size');
+      expect(
+        tester.getTopLeft(card).dy,
+        inExclusiveRange(
+          tester.getTopLeft(opening).dy,
+          tester.getTopLeft(find.text('Day 1', findRichText: true)).dy,
+        ),
+        reason: '$size',
+      );
+    }
+  });
+
+  // Use: an answer that begins with its heading, a list or a table. None of
+  // them is taken apart to make room for a file.
+  testWidgets('a text without an opening paragraph stays whole', (
+    tester,
+  ) async {
+    for (final words in const [
+      '# Costs\n\nLast words',
+      '- Costs\n\nLast words',
+      '| Costs |\n| --- |\n\nLast words',
+      '```\nCosts\n```\nLast words',
+    ]) {
+      await start(
+        tester,
+        turns: [
+          turn(
+            'm1',
+            'Add it up',
+            work: work('finished'),
+            reply: answer(words, files: [file('costs.csv', 'text/csv')]),
+          ),
+        ],
+      );
+      expect(
+        tester.getTopLeft(byKey('open-file_costs.csv')).dy,
+        greaterThan(
+          tester.getTopLeft(find.text('Last words', findRichText: true)).dy,
+        ),
+        reason: words,
+      );
+    }
+  });
+
+  // Use: many photos are made smaller at once, and each comes back as a file.
+  // Twelve cards put the rest of the answer ten screens down.
+  testWidgets('many files leave the rest of the answer in reach', (
+    tester,
+  ) async {
+    for (final (language, more) in const [
+      ('en-US', 'Show 11 more files'),
+      ('id-ID', 'Tampilkan 11 file lainnya'),
+    ]) {
+      await start(
+        tester,
+        language: language,
+        size: const Size(390, 844),
+        turns: [
+          turn(
+            'm1',
+            'Make these photos smaller',
+            work: work('finished'),
+            reply: answer(
+              'Twelve photos are ready.\n\nTwo were already small.',
+              files: [
+                for (var i = 1; i <= 12; i++)
+                  file('photo-$i.jpg', 'image/jpeg'),
+              ],
+            ),
+          ),
+        ],
+      );
+      await tester.pump();
+      final first = byKey('open-file_photo-1.jpg');
+      final rest = find.text('Two were already small.', findRichText: true);
+      // Both start within the first window's height, one short scroll away.
+      for (final near in [find.text(more), rest]) {
+        expect(tester.getTopLeft(near).dy, lessThan(844), reason: language);
+      }
+      expect(byKey('open-file_photo-2.jpg'), findsNothing);
+      await tester.ensureVisible(find.text(more));
+      await tester.pump();
+      final before = tester.getTopLeft(first);
+      await tester.tap(find.text(more));
+      await tester.pump();
+      await tester.pump();
+      expect(byKey('open-file_photo-12.jpg'), findsOneWidget);
+      expect(find.text(more), findsNothing);
+      // What is above stays put, so the cards appear where the button was.
+      expect(tester.getTopLeft(first).dy, closeTo(before.dy, 1));
+    }
+  });
+
+  // Use: one file for each of three months.
+  testWidgets('three files are all shown', (tester) async {
+    await start(
+      tester,
+      turns: [
+        turn(
+          'm1',
+          'One list for each month',
+          work: work('finished'),
+          reply: answer(
+            'Three lists are ready.',
+            files: [
+              for (final month in const ['jan', 'feb', 'mar'])
+                file('$month.csv', 'text/csv'),
+            ],
+          ),
+        ),
+      ],
+    );
+    expect(byKey('open-file_mar.csv'), findsOneWidget);
+    expect(byKey('all-files-m1'), findsNothing);
   });
 }

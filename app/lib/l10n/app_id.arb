@@ -151,6 +151,7 @@
   "openFailed": "File itu belum bisa dibuka. Coba lagi.",
   "andMore": "dan {count} file lainnya",
   "showInFinder": "Buka foldernya",
+  "moreFiles": "Tampilkan {count} file lainnya",
   "freeLine": "Tanpa bayar. Anda membuat akun gratis",
   "planButton": "Pakai paket ChatGPT saya",
   "planLine": "Untuk ChatGPT Plus atau Pro",

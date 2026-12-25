@@ -17,6 +17,10 @@ import 'result.dart';
 import 'theme.dart';
 import 'work.dart';
 
+/// An answer with more files than this shows the first one and how many more
+/// there are, so that the rest of its text stays in reach.
+const _filesShown = 3;
+
 /// Picture files that can be shown as they are.
 const _shownTypes = {'image/png', 'image/jpeg', 'image/gif', 'image/webp'};
 
@@ -33,6 +37,9 @@ class Chat extends ChangeNotifier {
   /// By file. An empty one reads as a picture that is not available.
   final pictures = <String, ImageProvider>{};
   final _asked = <String>{};
+
+  /// The answers, by message, whose files are all asked to be shown.
+  final unfolded = <String>{};
   bool _disposed = false;
 
   void take(ChatReply next) {
@@ -51,6 +58,11 @@ class Chat extends ChangeNotifier {
   /// Whether the card of this file shows a picture.
   static bool hasPicture(MadeFile file) =>
       file.pages != null || _shownTypes.contains(file.mediaType);
+
+  void unfold(String messageId) {
+    unfolded.add(messageId);
+    notifyListeners();
+  }
 
   void takeBrain(Brain next) {
     brain = next;
@@ -123,6 +135,7 @@ class ChatTurn extends StatelessWidget {
     required this.onReveal,
     required this.onControl,
     required this.onUsage,
+    required this.onAllFiles,
     this.free = false,
     this.answerKey,
   });
@@ -131,6 +144,9 @@ class ChatTurn extends StatelessWidget {
   final ValueChanged<MadeFile> onOpen;
   final ValueChanged<MadeFile> onReveal;
   final void Function(WorkItem work, WorkControl control) onControl;
+
+  /// Asked for where an answer has more files than it shows.
+  final VoidCallback onAllFiles;
 
   /// Put on the start of the answer, to open the chat there.
   final Key? answerKey;
@@ -147,6 +163,9 @@ class ChatTurn extends StatelessWidget {
     final c = SandyColors.of(context);
     final text = Theme.of(context).textTheme;
     final t = AppLocalizations.of(context);
+    final files = reply?.files ?? const <MadeFile>[];
+    final folded =
+        files.length > _filesShown && !chat.unfolded.contains(turn.messageId);
     Widget below(Widget child, [double gap = 12]) => Padding(
       padding: EdgeInsets.only(top: gap),
       child: child,
@@ -159,16 +178,30 @@ class ChatTurn extends StatelessWidget {
           RequestBubble(_said(turn)),
           if (reply != null) ...[
             SizedBox(key: answerKey),
-            if (reply.text.trim().isNotEmpty) below(AnswerText(reply.text), 16),
-            for (final file in reply.files)
+            if (reply.text.trim().isNotEmpty || reply.files.isNotEmpty)
               below(
-                FileCard(
-                  key: ValueKey(file.fileId),
-                  file: file,
-                  hasPicture: Chat.hasPicture(file),
-                  picture: chat.pictures[file.fileId],
-                  onOpen: () => onOpen(file),
-                  onReveal: () => onReveal(file),
+                AnswerText(
+                  reply.text,
+                  files: [
+                    for (final file in folded ? files.take(1) : files)
+                      FileCard(
+                        key: ValueKey(file.fileId),
+                        file: file,
+                        hasPicture: Chat.hasPicture(file),
+                        picture: chat.pictures[file.fileId],
+                        onOpen: () => onOpen(file),
+                        onReveal: () => onReveal(file),
+                      ),
+                    if (folded)
+                      Align(
+                        alignment: AlignmentDirectional.centerStart,
+                        child: TextButton(
+                          key: Key('all-files-${turn.messageId}'),
+                          onPressed: onAllFiles,
+                          child: Text(t.moreFiles(files.length - 1)),
+                        ),
+                      ),
+                  ],
                 ),
                 16,
               ),
