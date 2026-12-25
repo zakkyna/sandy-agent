@@ -15,10 +15,21 @@ pub fn get_receipt<T: StoreTx>(
         .receipt(&authority, &session.actor, command_id)
         .map_err(|_| RefusalCode::StorageUnavailable)?
         .ok_or(RefusalCode::Unavailable)?;
-    if !receipt
-        .channel_id()
-        .is_some_and(|channel| session.grants.iter().any(|grant| grant == channel))
-    {
+    // A control carries no message, so its channel is that of its work.
+    let channel = match receipt.channel_id() {
+        Some(channel) => Some(channel.to_string()),
+        None => match receipt
+            .work
+            .first()
+            .and_then(|work| work["workId"].as_str())
+        {
+            Some(work) => tx
+                .work_channel(work)
+                .map_err(|_| RefusalCode::StorageUnavailable)?,
+            None => None,
+        },
+    };
+    if !channel.is_some_and(|channel| session.grants.contains(&channel)) {
         return Err(RefusalCode::Unavailable);
     }
     Ok(receipt)

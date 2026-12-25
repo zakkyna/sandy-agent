@@ -413,8 +413,12 @@ class ChoiceMenu extends StatefulWidget {
     required this.language,
     required this.commands,
     required this.onChoose,
+    required this.connects,
   });
   final CatalogSnapshot snapshot;
+
+  /// Whether connecting a computer would bring what is greyed out.
+  final bool connects;
   final List<Ref> files;
   final String language;
   final List<MenuAction> commands;
@@ -472,7 +476,7 @@ class _ChoiceMenuState extends State<ChoiceMenu> {
             language,
             perGroup: actions.length,
           );
-    final unavailable = inside != null
+    final unavailable = inside != null || !widget.connects
         ? const <CatalogItem>[]
         : rank(
             actions.where((a) => !widget.snapshot.actions.contains(a.id)),

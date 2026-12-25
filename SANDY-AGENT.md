@@ -116,7 +116,7 @@ One line says what is happening, such as "Reading bill.pdf", with **Stop**. The 
 5. **Sandy says what was done.** Under each answer it writes from the journal: files made, sites opened, nothing sent. A model can claim anything; this line can contradict it.
 6. **Gaps are named**, such as "looked at pages 1 and 3 of 3" or "not opened in Word". Never a bare "checked".
 
-Results appear as files of the answer: a picture of the first page, the name, **Open** and **Show in Finder**. A new version never writes over an older one.
+Results appear as files of the answer: a picture of the first page, the name, **Open** and **Open its folder**. A new version never writes over an older one.
 
 ## 4. What becomes possible
 

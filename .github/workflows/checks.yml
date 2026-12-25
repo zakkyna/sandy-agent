@@ -39,6 +39,8 @@ jobs:
           git clone --quiet --depth 1 --branch "$FLUTTER_VERSION" https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
           test "$(git -C "$RUNNER_TEMP/flutter" rev-parse HEAD)" = "$FLUTTER_COMMIT"
           echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
+      - run: rustup toolchain install
+      - run: cargo fetch --locked
       - run: ./scripts/check app
   checks:
     needs: [rust, app]

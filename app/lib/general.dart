@@ -11,8 +11,11 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'catalog.dart';
+import 'chat.dart';
 import 'client.dart';
 import 'composer.dart';
+import 'computer.dart';
+import 'connect.dart';
 import 'draft.dart';
 import 'files.dart';
 import 'l10n/app_localizations.dart';
@@ -23,6 +26,7 @@ import 'ports.dart';
 import 'saved.dart';
 import 'theme.dart';
 import 'welcome.dart';
+import 'work.dart';
 
 export 'outbox.dart' show SendHandler;
 
@@ -70,6 +74,20 @@ class GeneralScreenState extends State<GeneralScreen>
   final composer = ComposerController();
   final _focus = FocusNode(debugLabel: 'composer');
   final _scroll = ScrollController();
+  final _chatScroll = ScrollController();
+
+  /// Stands where the newest answer starts, which is under [_answered].
+  final _newestAnswer = GlobalKey();
+  String? _answered;
+
+  /// The heights before what no frame has drawn yet.
+  Map<String, double>? _undrawn;
+
+  /// By message, to measure how much one grows.
+  final _turnKeys = <String, GlobalKey>{};
+
+  /// The box scrolls with the chat, in a window too short to hold it still.
+  bool _boxScrolls = false;
   final _composerKey = GlobalKey();
   final _menu = MenuController();
   final _plus = MenuController();
@@ -108,11 +126,17 @@ class GeneralScreenState extends State<GeneralScreen>
 
   bool _expanded = false;
 
+  /// A long list of added files is shown whole.
+  bool _allAdded = false;
+
   late DraftScope scope;
   late ComposerDraft _draft;
 
   /// Requests that left the composer and wait here.
   late final Outbox outbox;
+
+  /// What the program holds of General, shown as the chat.
+  late final Chat _chat;
   int _seenVersion = 0;
   bool _opening = false;
   TextSelection _seenSelection = const TextSelection.collapsed(offset: -1);
@@ -120,14 +144,21 @@ class GeneralScreenState extends State<GeneralScreen>
   bool _saveFailed = false;
   _Notice? _notice;
 
+  /// The program that does the work could not be started.
+  bool _helperDown = false;
+
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    final host = widget.host;
+    _chat = Chat(host)..addListener(_redraw);
     outbox = Outbox(
       widget.store,
       transfer: widget.ports.transfer,
-      onSend: widget.onSend,
+      onSend:
+          widget.onSend ??
+          (host == null ? null : (frozen) => submit(host, frozen)),
       onReply: receive,
     )..addListener(_redraw);
     final editing = widget.settings.editing['general'] as String?;
@@ -249,7 +280,7 @@ class GeneralScreenState extends State<GeneralScreen>
         !outbox.add(
           draft.freeze(
             commandId: newId(),
-            authorityGeneration: '0',
+            authorityGeneration: localAuthority,
             clientMessageId: newId(),
           ),
           draft.content,
@@ -276,6 +307,7 @@ class GeneralScreenState extends State<GeneralScreen>
     _offer = null;
     _removedFile = null;
     _suggestionDismissed = false;
+    _allAdded = false;
     picker.close();
     _rename();
   }
@@ -317,7 +349,11 @@ class GeneralScreenState extends State<GeneralScreen>
       _holdEnter = false;
       _draft.revision = '${int.parse(_draft.revision) + 1}';
       if (_offer?.version != composer.version) _offer = null;
-      if (_item(_removedFile?.file.id) != null) _removedFile = null;
+      // It is back, by undo or because the same file was added again.
+      final gone = _removedFile?.file;
+      bool back(Ref f) =>
+          f.id == gone?.id || (f.handle != null && f.handle == gone?.handle);
+      if ([...composer.files, ...composer.refs].any(back)) _removedFile = null;
       if (composer.text.isNotEmpty) _suggestionDismissed = true;
     }
     // A selection alone decides whether Format shows.
@@ -433,16 +469,98 @@ class GeneralScreenState extends State<GeneralScreen>
     WidgetsBinding.instance.scheduleFrame();
   }
 
+  /// The person looks at the end of the chat, and is not writing in a box
+  /// that would leave with it.
+  bool get _atEnd =>
+      _chatScroll.hasClients &&
+      _chatScroll.position.pixels <= 24 &&
+      !(_boxScrolls && _focus.hasFocus);
+
+  double? _heightOf(String messageId) =>
+      (_turnKeys[messageId]?.currentContext?.findRenderObject() as RenderBox?)
+          ?.size
+          .height;
+
+  /// The chat is built from its end, so what grows there pushes everything
+  /// above it up. A person who reads further up keeps their place. Several
+  /// updates may come before a frame, so the heights of the first one count,
+  /// and the place is put right once.
+  void _keepPlace(Map<String, double> before) {
+    if (_undrawn != null) return;
+    _undrawn = before;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final before = _undrawn!;
+      _undrawn = null;
+      if (!mounted || !_chatScroll.hasClients) return;
+      final position = _chatScroll.position;
+      // A hand that scrolls is not interrupted.
+      if (position.isScrollingNotifier.value) return;
+      var grown = 0.0;
+      for (final MapEntry(key: id, value: height) in before.entries) {
+        grown += (_heightOf(id) ?? height) - height;
+      }
+      if (grown != 0) position.jumpTo(position.pixels + grown);
+    });
+  }
+
+  /// A long answer is read from its start, not from where it ends.
+  void _showAnswer() {
+    final answer = _newestAnswer.currentContext;
+    if (mounted && answer != null) {
+      Scrollable.ensureVisible(answer, alignment: 1);
+    }
+  }
+
   /// Takes a host update. It never touches what is being written.
   void receive(HostReply reply) {
+    if (reply is UnreachableReply || reply is ChatReply) {
+      final down = reply is UnreachableReply;
+      if (down != _helperDown && mounted) setState(() => _helperDown = down);
+    }
+    if (reply is ChatReply && mounted) {
+      final opening = _chat.turns.isEmpty;
+      final watching = _atEnd;
+      final answered = {
+        for (final turn in _chat.turns)
+          if (turn.reply != null) turn.messageId,
+      };
+      // What an answer can still grow.
+      final waiting = {
+        for (final turn in _chat.turns)
+          if (turn.reply == null) turn.messageId: ?_heightOf(turn.messageId),
+      };
+      _chat.take(reply);
+      final arrived = reply.turns
+          .where((t) => t.reply != null && !answered.contains(t.messageId))
+          .lastOrNull;
+      _answered = arrived?.messageId ?? _answered;
+      if (opening || (watching && arrived != null)) {
+        WidgetsBinding.instance.addPostFrameCallback((_) => _showAnswer());
+      } else if (!watching) {
+        _keepPlace(waiting);
+      }
+      outbox
+        ..shown(reply.turns.map((turn) => turn.messageId))
+        ..reached();
+      _tellConnected();
+    }
     final notice = switch (reply) {
       UpdateNeededReply() ||
       RefusedReply(code: 'upgrade_required') => _Notice.updateNeeded,
       RefusedReply() => _Notice.refused,
-      OverviewReply() => null,
-      ControlReply() => null,
+      ChatReply() || BrainReply() || ControlReply() => null,
+      InputReply() || ArtifactReply() || SentReply() => null,
+      UnreachableReply() => null,
     };
     if (notice != null && mounted) setState(() => _notice = notice);
+  }
+
+  Future<void> _tryHelperAgain() async {
+    try {
+      receive(await widget.host!.exchange(getChat));
+    } catch (_) {
+      // The sentence stays.
+    }
   }
 
   /// Nothing written and nothing attached.
@@ -453,6 +571,12 @@ class GeneralScreenState extends State<GeneralScreen>
 
   bool get _canSend =>
       !composer.content.isEmpty && !_unavailable && _stale == null && _fits;
+
+  /// The files listed beside the text.
+  List<Ref> get _attached => [
+    for (final f in composer.files)
+      if (f.target != 'result') f,
+  ];
 
   @visibleForTesting
   bool get canSend => _canSend;
@@ -573,8 +697,7 @@ class GeneralScreenState extends State<GeneralScreen>
     _focus.requestFocus();
     final frozen = snapshot().freeze(
       commandId: newId(),
-      // No host has granted any authority yet.
-      authorityGeneration: '0',
+      authorityGeneration: localAuthority,
       clientMessageId: newId(),
     );
     // On disk first, so a stopped process cannot lose the words.
@@ -590,6 +713,8 @@ class GeneralScreenState extends State<GeneralScreen>
       return;
     }
     if (editId != null) return _finishEdit();
+    // What was just sent stands above the box, also after reading further up.
+    if (_chatScroll.hasClients) _chatScroll.jumpTo(0);
     setState(() {
       _draft = _newDraft();
       _load(const Content());
@@ -632,15 +757,14 @@ class GeneralScreenState extends State<GeneralScreen>
     }
     final query = picker.query(composer.text, composer.selection);
     // Without an index or a file there is nothing to suggest.
-    if (query == null ||
-        (widget.ports.catalog == null && composer.files.isEmpty)) {
+    if (query == null || (widget.ports.catalog == null && _attached.isEmpty)) {
       return _closePicker();
     }
     picker.show(
       picker.results(
         query,
         _catalog ?? const CatalogSnapshot(),
-        composer.files,
+        _attached,
         _language,
       ),
     );
@@ -813,8 +937,9 @@ class GeneralScreenState extends State<GeneralScreen>
 
   Widget _choiceMenu(VoidCallback close) => ChoiceMenu(
     snapshot: _catalog ?? const CatalogSnapshot(),
-    files: composer.files,
+    files: _attached,
     language: _language,
+    connects: widget.ports.catalog != null,
     commands: _menuCommands(close),
     onChoose: (item) {
       close();
@@ -929,6 +1054,8 @@ class GeneralScreenState extends State<GeneralScreen>
   }
 
   void _moveFile(String id, int to) {
+    // A row moved by key stays in sight.
+    _allAdded = true;
     composer.moveFile(id, to);
     // Focus follows the row it was on.
     _moveFocus('file $id');
@@ -1148,9 +1275,11 @@ class GeneralScreenState extends State<GeneralScreen>
     }
     _transcript.dispose();
     outbox.dispose();
+    _chat.dispose();
     composer.dispose();
     _focus.dispose();
     _scroll.dispose();
+    _chatScroll.dispose();
     super.dispose();
   }
 
@@ -1188,7 +1317,10 @@ class GeneralScreenState extends State<GeneralScreen>
           builder: (context, constraints) {
             final wide = constraints.maxWidth >= _wideAt;
             final main =
-                outbox.requests.isEmpty && outbox.removed == null && !_expanded
+                outbox.requests.isEmpty &&
+                    outbox.removed == null &&
+                    _chat.turns.isEmpty &&
+                    !_expanded
                 ? LayoutBuilder(builder: _welcome)
                 : Padding(
                     padding: EdgeInsets.fromLTRB(
@@ -1245,6 +1377,8 @@ class GeneralScreenState extends State<GeneralScreen>
                             ),
                           ),
                         ),
+                        if (_chat.brain?.status == BrainStatus.ready)
+                          _brainMenu(context),
                         _languageMenu(context),
                       ],
                     ),
@@ -1272,6 +1406,7 @@ class GeneralScreenState extends State<GeneralScreen>
           slivers: slivers,
         );
     Widget box(Widget child) => SliverToBoxAdapter(child: child);
+    _boxScrolls = false;
 
     if (_expanded) {
       return Column(
@@ -1295,17 +1430,31 @@ class GeneralScreenState extends State<GeneralScreen>
       ?notice,
       if (outbox.removed != null) _removedLine(context),
     ];
+    // Newest first, as both lists below are built from the composer upwards.
+    final waiting = [
+      for (var i = outbox.requests.length - 1; i >= 0; i--)
+        if (_onItsWay(outbox.requests[i]))
+          _workingView(outbox.requests[i])
+        else
+          _savedView(i),
+    ];
+    final chat = [
+      // Nearest the box, where the person looks.
+      if (_connectCard() case final card?)
+        Padding(padding: const EdgeInsets.only(top: 16), child: card),
+      for (final turn in _chat.turns.reversed) _turnView(turn),
+    ];
     if (constraints.maxHeight < scale.scale(320)) {
       // Too short to dock: everything scrolls, starting at the editor.
+      _boxScrolls = true;
       return CustomScrollView(
+        controller: _chatScroll,
         reverse: true,
         slivers: [
           box(composerBox),
           const SliverToBoxAdapter(child: SizedBox(height: 12)),
           ...extras.reversed,
-          for (var i = outbox.requests.length - 1; i >= 0; i--)
-            box(_savedView(i)),
-          for (final line in history) box(line),
+          for (final line in [...history, ...waiting, ...chat]) box(line),
         ],
       );
     }
@@ -1314,15 +1463,16 @@ class GeneralScreenState extends State<GeneralScreen>
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Expanded(
-          child: ListView(
-            // Reversed: the first child sits nearest the composer.
-            reverse: true,
-            padding: const EdgeInsets.symmetric(vertical: 12),
-            children: [
-              ...history,
-              for (var i = outbox.requests.length - 1; i >= 0; i--)
-                _savedView(i),
-            ],
+          child: ClipRect(
+            clipper: const _RoomBeside(),
+            child: ListView(
+              controller: _chatScroll,
+              // Reversed: the first child sits nearest the composer.
+              reverse: true,
+              clipBehavior: Clip.none,
+              padding: const EdgeInsets.symmetric(vertical: 12),
+              children: [...history, ...waiting, ...chat],
+            ),
           ),
         ),
         if (extras.isNotEmpty || _suggestion != null)
@@ -1345,7 +1495,7 @@ class GeneralScreenState extends State<GeneralScreen>
     final t = AppLocalizations.of(context);
     final c = SandyColors.of(context);
     final text = Theme.of(context).textTheme;
-    final files = composer.files;
+    final files = _attached;
     final transfer = widget.ports.transfer;
     final computer = transfer?.computer ?? '';
     final muted = text.bodySmall!.copyWith(color: c.muted);
@@ -1415,24 +1565,38 @@ class GeneralScreenState extends State<GeneralScreen>
           ],
         ),
       if (_capture != null) _captureView(context),
-      if (files.isNotEmpty)
-        Padding(
-          padding: const EdgeInsetsDirectional.fromSTEB(_textInset, 8, 4, 4),
-          child: Text(
+      if (files.length > 1)
+        line(
+          Text(
             [
               t.fileCount(files.length),
-              if (transfer != null) t.filesGoTo(computer),
+              if (transfer != null)
+                computer == thisComputer
+                    ? t.filesReadAfterSend
+                    : t.filesGoTo(computer),
             ].join('. '),
             style: muted,
           ),
+          [
+            if (files.length > 3 && !_unavailable)
+              action(
+                'fold-files',
+                _allAdded ? t.fewerFiles : t.moreFiles(files.length - 1),
+                () => setState(() => _allAdded = !_allAdded),
+              ),
+          ],
         ),
     ];
+    // A long list is folded, unless one of them has to be found and removed.
+    final rows = files.length > 3 && !_allAdded && !_unavailable
+        ? 1
+        : files.length;
 
     return [
       for (final widget in widgets) SliverToBoxAdapter(child: widget),
       if (files.isNotEmpty)
         SliverReorderableList(
-          itemCount: files.length,
+          itemCount: rows,
           onReorderItem: (from, to) => _moveFile(files[from].id, to),
           itemBuilder: (context, i) {
             final file = files[i];
@@ -1440,7 +1604,7 @@ class GeneralScreenState extends State<GeneralScreen>
               key: ValueKey(file.id),
               file: file,
               index: i,
-              count: files.length,
+              count: rows,
               computer: computer,
               focusNode: _node('file ${file.id}'),
               onMenu: _fileMenu,
@@ -1690,6 +1854,18 @@ class GeneralScreenState extends State<GeneralScreen>
                   ],
                   ?notice,
                   if (!cramped) SizedBox(height: wide ? 28 : 20),
+                  if (_connectCard() case final card?) ...[
+                    card,
+                    const SizedBox(height: 12),
+                    if (_chat.brain?.status != BrainStatus.ready)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 8),
+                        child: Text(
+                          t.connectKept,
+                          style: text.bodySmall!.copyWith(color: c.ink2),
+                        ),
+                      ),
+                  ],
                   _composerBox(
                     context,
                     constraints,
@@ -1718,9 +1894,11 @@ class GeneralScreenState extends State<GeneralScreen>
             // The composer lies across the edge unless something follows it.
             overlap: beside.isEmpty ? 40 : -16,
             writing: !_blank,
-            onExample: (example) {
+            onExample: (example, files) {
               composer.insertText(example);
               _focus.requestFocus();
+              // The file window opens right away when it needs a file.
+              if (files) browse();
             },
           ),
         ),
@@ -1744,6 +1922,9 @@ class GeneralScreenState extends State<GeneralScreen>
       mainAxisSize: _expanded ? MainAxisSize.max : MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        if (_chat.brain case final brain?
+            when brain.status == BrainStatus.ready)
+          _planLine(context, brain),
         // One tree in every mode, so growing keeps an active composition.
         Flexible(
           fit: _expanded ? FlexFit.tight : FlexFit.loose,
@@ -1843,7 +2024,7 @@ class GeneralScreenState extends State<GeneralScreen>
       focusNode: _focus,
       scrollController: _scroll,
       label: t.composerLabel,
-      hint: t.composerHint,
+      hint: _chat.turns.isEmpty ? t.composerHint : t.composerHintNext,
       sendLabel: t.send,
       onSend: send,
       enterAddsLine: widget.settings.enterAddsLine,
@@ -1936,6 +2117,12 @@ class GeneralScreenState extends State<GeneralScreen>
       tooltip: t.attach,
       alwaysNamed: true,
     );
+    // With nothing but files to add, a menu would only hold that one choice.
+    if (widget.ports.files != null &&
+        widget.ports.catalog == null &&
+        widget.ports.capture == null) {
+      return button(browse);
+    }
     if (!desktop) return button(_openSheet);
     return RawMenuAnchor(
       controller: _plus,
@@ -2200,14 +2387,16 @@ class GeneralScreenState extends State<GeneralScreen>
 
   Widget? _noticeView(BuildContext context) {
     final notice = _notice;
-    if (notice == null) return null;
+    if (notice == null && !_helperDown) return null;
     final t = AppLocalizations.of(context);
     final c = SandyColors.of(context);
-    final message = switch (notice) {
-      _Notice.preserved => t.preservedDraft,
-      _Notice.updateNeeded => t.updateNeeded,
-      _Notice.refused => t.refused,
-    };
+    final message = _helperDown
+        ? t.helperDown
+        : switch (notice!) {
+            _Notice.preserved => t.preservedDraft,
+            _Notice.updateNeeded => t.updateNeeded,
+            _Notice.refused => t.refused,
+          };
     return Semantics(
       liveRegion: true,
       container: true,
@@ -2230,12 +2419,19 @@ class GeneralScreenState extends State<GeneralScreen>
                 ),
               ),
             ),
-            IconButton(
-              tooltip: t.dismiss,
-              color: c.attention,
-              icon: const Icon(Icons.close),
-              onPressed: () => setState(() => _notice = null),
-            ),
+            if (_helperDown)
+              TextButton(
+                style: TextButton.styleFrom(foregroundColor: c.attention),
+                onPressed: _tryHelperAgain,
+                child: Text(t.retry),
+              )
+            else
+              IconButton(
+                tooltip: t.dismiss,
+                color: c.attention,
+                icon: const Icon(Icons.close),
+                onPressed: () => setState(() => _notice = null),
+              ),
           ],
         ),
       ),
@@ -2267,6 +2463,322 @@ class GeneralScreenState extends State<GeneralScreen>
     );
   }
 
+  /// Sandy is at work on it as far as the person can tell.
+  bool _onItsWay(SavedRequest request) =>
+      widget.host != null &&
+      !_helperDown &&
+      const {
+        RequestStatus.copying,
+        RequestStatus.sending,
+        // Held by the program, and about to stand in the chat.
+        RequestStatus.sent,
+      }.contains(outbox.statusOf(request));
+
+  /// A request on its way, in the form it keeps once it is in the chat, so
+  /// nothing jumps when it gets there.
+  Widget _workingView(SavedRequest request) {
+    final t = AppLocalizations.of(context);
+    final c = SandyColors.of(context);
+    final copying = {
+      for (final ref in request.files)
+        if (outbox.copyOf(request, ref) case final copy
+            when copy.state == CopyState.copying)
+          ref.id: copy.progress,
+    };
+    return Padding(
+      key: ValueKey(request.key),
+      padding: const EdgeInsets.only(top: 16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          RequestBubble(
+            requestContent(request),
+            all: _chat.unfolded.contains(('said', request.key)),
+            onAll: () => _chat.toggle(('said', request.key)),
+          ),
+          if (copying.isNotEmpty)
+            _Late(
+              child: Padding(
+                padding: const EdgeInsets.only(top: 4),
+                child: Text(
+                  t.stateCopying(
+                    computerName(t, outbox.transfer?.computer ?? ''),
+                    '${(copying.values.reduce((a, b) => a + b) / copying.length * 100).round()}',
+                  ),
+                  textAlign: TextAlign.end,
+                  style: Theme.of(context).textTheme.bodySmall!
+                      .copyWith(color: c.ink2),
+                ),
+              ),
+            ),
+          Padding(
+            padding: const EdgeInsets.only(top: 12),
+            child: WorkLine(
+              t.workSending,
+              live: true,
+              // Only the copying can still be stopped here.
+              steps: [
+                if (copying.isNotEmpty)
+                  (
+                    'stop',
+                    t.stopWork,
+                    () {
+                      for (final id in copying.keys) {
+                        _change(request, () => outbox.stop(request.key, id));
+                      }
+                    },
+                  ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _turnView(ChatEntry turn) => ChatTurn(
+    key: _turnKeys.putIfAbsent(turn.messageId, GlobalKey.new),
+    turn: turn,
+    chat: _chat,
+    onOpen: (file) => _openFiles(turn, file: file),
+    onReveal: (file) => _openFiles(turn, file: file, reveal: true),
+    onControl: _control,
+    onUnfold: (what) {
+      // What comes in goes below what was pressed, which stays put. A long
+      // list has its button below it, so folding one already leaves it there.
+      final closesList =
+          what is! (String, String, String) && _chat.unfolded.contains(what);
+      if (!closesList) {
+        _keepPlace({turn.messageId: ?_heightOf(turn.messageId)});
+      }
+      _chat.toggle(what);
+    },
+    onAll: () => _openFiles(turn),
+    answerKey: turn.messageId == _answered ? _newestAnswer : null,
+    free: _chat.brain?.free ?? false,
+    onUsage: widget.ports.browse == null
+        ? null
+        : () => widget.ports.browse!(
+            _chat.brain?.free ?? false ? freeUsagePage : usagePage,
+          ),
+  );
+
+  /// The word that the sign-in worked is said once, until it is closed.
+  bool _signingIn = false, _connected = false;
+
+  /// The way to connect whose facts are on the screen.
+  BrainMaker? _way;
+
+  void _tellConnected() {
+    final status = _chat.brain?.status;
+    if (status == BrainStatus.signingIn) _signingIn = true;
+    if (status == BrainStatus.ready && _signingIn) {
+      _signingIn = false;
+      _connected = true;
+    }
+    if (status == BrainStatus.ready) _way = null;
+    if (status != BrainStatus.ready) _connected = false;
+  }
+
+  Widget? _connectCard() {
+    final brain = _chat.brain;
+    if (brain == null) return null;
+    if (brain.status == BrainStatus.ready && !_connected) return null;
+    return ConnectCard(
+      brain: brain,
+      way: _way,
+      onWay: (way) => setState(() => _way = way),
+      onControl: _controlBrain,
+      onPage: widget.ports.browse,
+      onDismiss: () => setState(() => _connected = false),
+    );
+  }
+
+  Future<void> _controlBrain(
+    BrainControl control, [
+    BrainMaker maker = BrainMaker.chatgpt,
+  ]) async {
+    final HostReply reply;
+    try {
+      reply = await widget.host!.exchange(
+        controlBrain(
+          control,
+          authorityGeneration: localAuthority,
+          with_: maker,
+        ),
+      );
+    } on Exception {
+      // The card stays and can be pressed again.
+      return;
+    }
+    if (!mounted || reply is! BrainReply) return;
+    // Changing one's mind goes back to the choice.
+    if (control != BrainControl.signIn) _way = null;
+    _chat.takeBrain(reply.brain);
+    _tellConnected();
+    // Only the answer to a press opens anything, and only the maker's own page.
+    final address = reply.brain.address;
+    if (control == BrainControl.signIn &&
+        address != null &&
+        address.startsWith(signInSites[maker]!)) {
+      await widget.ports.browse?.call(Uri.parse(address));
+    }
+  }
+
+  /// Stop, or go on. The revision is asked for now, so the press is never late.
+  Future<void> _control(WorkItem work, WorkControl control) async {
+    final host = widget.host!;
+    try {
+      final now = await host.exchange(getChat);
+      if (now is! ChatReply) return;
+      final fresh = now.turns
+          .map((turn) => turn.work)
+          .nonNulls
+          .where((w) => w.workId == work.workId)
+          .firstOrNull;
+      if (fresh == null) return;
+      await host.exchange(
+        controlWork(
+          commandId: newId(),
+          authorityGeneration: localAuthority,
+          workId: fresh.workId,
+          expectedRevision: fresh.revision,
+          control: control,
+        ),
+      );
+    } on Exception {
+      // The line stays as it is and the button can be pressed again.
+    }
+  }
+
+  /// Copies of the bytes the program holds, in their folders: one file that is
+  /// opened, or all files of its answer, so that showing one in its folder shows
+  /// it among the others. Without [file] the folder with all of them is shown.
+  Future<void> _openFiles(
+    ChatEntry turn, {
+    MadeFile? file,
+    bool reveal = false,
+  }) async {
+    final open = widget.ports.open;
+    if (open == null) return;
+    final t = AppLocalizations.of(context);
+    final messenger = ScaffoldMessenger.of(context);
+    final show = file != null && (reveal || !mayOpen(file));
+    final wanted = file == null || show ? turn.reply!.files : [file];
+    try {
+      final copies = <MadeCopy>[];
+      for (final made in wanted) {
+        final bytes = await readWhole(widget.host!, made.fileId);
+        if (bytes == null) throw const FormatException('not served');
+        copies.add((folder: made.folder, name: made.name, bytes: bytes));
+      }
+      await open(
+        folderFor(turn),
+        copies,
+        pick: file == null
+            ? null
+            : wanted.indexWhere((made) => made.fileId == file.fileId),
+        reveal: show,
+      );
+    } on Exception {
+      messenger.showSnackBar(SnackBar(content: Text(t.openFailed)));
+    }
+  }
+
+  Widget _planLine(BuildContext context, Brain brain) {
+    final t = AppLocalizations.of(context);
+    final c = SandyColors.of(context);
+    final style = Theme.of(context).textTheme.bodySmall!
+        .copyWith(color: c.muted);
+    final browse = widget.ports.browse;
+    final left = brain.freeLeft;
+    final words = brain.test
+        ? t.usingTest
+        : !brain.free
+        ? t.usingPlan
+        : left == null
+        ? t.freeName
+        : t.usingFreeLeft(left);
+    return Align(
+      alignment: AlignmentDirectional.centerEnd,
+      child: brain.test || browse == null
+          ? Padding(
+              padding: const EdgeInsets.symmetric(vertical: 4, horizontal: 8),
+              child: Text(words, style: style),
+            )
+          : TextButton(
+              key: const Key('plan'),
+              onPressed: () => browse(brain.free ? freeUsagePage : usagePage),
+              style: TextButton.styleFrom(
+                foregroundColor: c.muted,
+                textStyle: style,
+                minimumSize: const Size(40, 32),
+                padding: const EdgeInsets.symmetric(horizontal: 8),
+              ),
+              child: Text(words),
+            ),
+    );
+  }
+
+  /// Which brain is connected, and the way out.
+  Widget _brainMenu(BuildContext context) {
+    final t = AppLocalizations.of(context);
+    final c = SandyColors.of(context);
+    final brain = _chat.brain!;
+    final name = brain.test
+        ? t.testBrain
+        : brain.free
+        ? t.freeName
+        : 'ChatGPT';
+    final wide = MediaQuery.sizeOf(context).width >= 520;
+    return MenuAnchor(
+      menuChildren: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
+          child: Text(
+            brain.test
+                ? t.usingTest
+                : brain.free
+                ? t.connectedFreeTitle
+                : t.connectedTitle,
+            style: Theme.of(context).textTheme.bodySmall,
+          ),
+        ),
+        if (!brain.test && widget.ports.browse != null)
+          MenuItemButton(
+            key: const Key('usage'),
+            onPressed: () =>
+                widget.ports.browse!(brain.free ? freeUsagePage : usagePage),
+            child: Text(t.seeUsage),
+          ),
+        if (!brain.test)
+          MenuItemButton(
+            key: const Key('sign-out'),
+            onPressed: () => _controlBrain(BrainControl.signOut),
+            child: Text(t.signOut),
+          ),
+      ],
+      builder: (context, menu, _) {
+        void toggle() => menu.isOpen ? menu.close() : menu.open();
+        final icon = Icon(Icons.check_circle, size: 20, color: c.accent);
+        return wide
+            ? TextButton.icon(
+                key: const Key('brain'),
+                style: TextButton.styleFrom(foregroundColor: c.ink2),
+                icon: icon,
+                label: Text(name),
+                onPressed: toggle,
+              )
+            : IconButton(
+                key: const Key('brain'),
+                tooltip: name,
+                icon: icon,
+                onPressed: toggle,
+              );
+      },
+    );
+  }
+
   Widget _savedView(int index) {
     final request = outbox.requests[index];
     return SavedRequestView(
@@ -2295,6 +2807,38 @@ class GeneralScreenState extends State<GeneralScreen>
       onRemoveFile: (id) => _removeSavedFile(request, id),
     );
   }
+}
+
+/// Shows [child] only after a second, so what is quick says nothing.
+class _Late extends StatefulWidget {
+  const _Late({required this.child});
+  final Widget child;
+
+  @override
+  State<_Late> createState() => _LateState();
+}
+
+class _LateState extends State<_Late> {
+  late final Timer _timer;
+  bool _due = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _timer = Timer(const Duration(seconds: 1), () {
+      setState(() => _due = true);
+    });
+  }
+
+  @override
+  void dispose() {
+    _timer.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) =>
+      _due ? widget.child : const SizedBox.shrink();
 }
 
 /// Asks for the address of a link.
@@ -2351,4 +2895,15 @@ class _LinkDialogState extends State<_LinkDialog> {
       ],
     );
   }
+}
+
+/// Cuts the chat above and below only, so the shadow of a card, which stands at
+/// the very edge, is drawn whole beside it.
+class _RoomBeside extends CustomClipper<Rect> {
+  const _RoomBeside();
+  @override
+  Rect getClip(Size size) =>
+      Rect.fromLTRB(-24, 0, size.width + 24, size.height);
+  @override
+  bool shouldReclip(_RoomBeside old) => false;
 }

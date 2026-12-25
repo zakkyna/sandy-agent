@@ -1,4 +1,5 @@
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, serde::Deserialize, serde::Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
 pub enum WorkState {
     /// Work is ready to start.
     Pending,
@@ -6,12 +7,8 @@ pub enum WorkState {
     PendingInputs,
     /// Work is currently running.
     Running,
-    /// Work is waiting for a response.
-    Waiting,
     /// Work needs permission.
     NeedsPermission,
-    /// Work changed and needs attention.
-    Changed,
     /// Work is paused.
     Paused,
     /// Work was interrupted.
@@ -25,13 +22,11 @@ pub enum WorkState {
 }
 
 impl WorkState {
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 9] = [
         Self::Pending,
         Self::PendingInputs,
         Self::Running,
-        Self::Waiting,
         Self::NeedsPermission,
-        Self::Changed,
         Self::Paused,
         Self::Interrupted,
         Self::NeedsReview,
@@ -44,9 +39,7 @@ impl WorkState {
             Self::Pending => "pending",
             Self::PendingInputs => "pending_inputs",
             Self::Running => "running",
-            Self::Waiting => "waiting",
             Self::NeedsPermission => "needs_permission",
-            Self::Changed => "changed",
             Self::Paused => "paused",
             Self::Interrupted => "interrupted",
             Self::NeedsReview => "needs_review",
@@ -75,36 +68,5 @@ mod tests {
         }
         assert_eq!(WorkState::parse("ready"), None);
         assert_eq!(WorkState::parse(""), None);
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Reason {
-    InputChanged,
-    InputHidden,
-    WordingCheck,
-    ChecksFailed,
-    WorkerFailed,
-}
-impl Reason {
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::InputChanged => "input_changed",
-            Self::InputHidden => "input_hidden",
-            Self::WordingCheck => "wording_check",
-            Self::ChecksFailed => "checks_failed",
-            Self::WorkerFailed => "worker_failed",
-        }
-    }
-    pub fn parse(value: &str) -> Option<Self> {
-        [
-            Self::InputChanged,
-            Self::InputHidden,
-            Self::WordingCheck,
-            Self::ChecksFailed,
-            Self::WorkerFailed,
-        ]
-        .into_iter()
-        .find(|reason| reason.as_str() == value)
     }
 }

@@ -1,0 +1,95 @@
+/// What happens to a request after it was sent: one line, and the steps the
+/// person can take.
+library;
+
+import 'package:material_ui/material_ui.dart';
+
+import 'theme.dart';
+
+/// One thing the person can do here: its key, its word and what it does.
+typedef WorkStep = (String, String, VoidCallback);
+
+class WorkLine extends StatelessWidget {
+  const WorkLine(
+    this.label, {
+    super.key,
+    this.live = false,
+    this.attention = false,
+    this.steps = const [],
+  });
+  final String label;
+
+  /// Sandy is at work on it now.
+  final bool live;
+
+  /// It stands still until something happens.
+  final bool attention;
+  final List<WorkStep> steps;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = SandyColors.of(context);
+    final text = Theme.of(context).textTheme;
+    final tone = attention ? c.attention : c.ink2;
+    final words = Semantics(
+      liveRegion: true,
+      child: Text(
+        label,
+        style: text.bodyMedium!.copyWith(
+          color: tone,
+          fontWeight: attention || live ? FontWeight.w600 : null,
+        ),
+      ),
+    );
+    final buttons = Wrap(
+      spacing: 4,
+      children: [
+        for (final (key, word, run) in steps)
+          TextButton(
+            key: Key(key),
+            onPressed: run,
+            style: TextButton.styleFrom(foregroundColor: tone),
+            child: Text(word),
+          ),
+      ],
+    );
+    final row = Wrap(
+      alignment: WrapAlignment.spaceBetween,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      spacing: 12,
+      children: [words, buttons],
+    );
+    if (attention) {
+      return Container(
+        padding: const EdgeInsetsDirectional.fromSTEB(16, 12, 8, 8),
+        decoration: BoxDecoration(
+          color: c.attentionGround,
+          borderRadius: BorderRadius.circular(12),
+        ),
+        child: row,
+      );
+    }
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 40),
+          child: row,
+        ),
+        SizedBox(
+          height: 2,
+          child: live
+              ? ExcludeSemantics(
+                  child: LinearProgressIndicator(
+                    value: MediaQuery.disableAnimationsOf(context) ? 1 : null,
+                    minHeight: 2,
+                    color: c.accent,
+                    backgroundColor: c.line,
+                  ),
+                )
+              : ColoredBox(color: c.line),
+        ),
+      ],
+    );
+  }
+}

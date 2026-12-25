@@ -2,10 +2,11 @@
   "@@locale": "en",
   "appName": "Sandy",
   "emptyPrompt": "What do you need done?",
-  "emptyHelp": "Write it like a normal message. Your computer is not connected yet, so your request is kept here for now.",
+  "emptyHelp": "Sandy writes and explains, reads your documents and photos, and makes files for you",
   "examplesLabel": "Or try one of these",
   "composerLabel": "Your request",
   "composerHint": "Write your request",
+  "composerHintNext": "Write a change or something new",
   "attach": "Add files",
   "attachUnavailable": "Adding files is not available yet.",
   "language": "Language",
@@ -22,10 +23,10 @@
   "send": "Send",
   "statusSending": "Sending",
   "statusUnknown": "Sent, but no answer. It may have arrived",
-  "savedNotSent": "Not sent yet. Your computer is not connected",
   "statusSent": "Sent",
   "statusWaiting": "Not sent yet",
   "notSaved": "Not saved yet",
+  "helperDown": "Sandy could not start its helper. Press Try again.",
   "updateNeeded": "Update Sandy to send this. Your request is kept on this device.",
   "refused": "Your computer did not accept this request. It is kept here. Press Edit to check it, then Send",
   "preservedDraft": "Something you wrote earlier could not be opened. It is kept unchanged on this device.",
@@ -91,6 +92,7 @@
       }
     }
   },
+  "filesReadAfterSend": "Sandy reads them after you press Send",
   "fileCount": "{count, plural, one{{count} file} other{{count} files}}",
   "@fileCount": {
     "placeholders": {
@@ -131,6 +133,7 @@
   "coverageTextOnly": "Text only, charts skipped",
   "coverageNoReader": "Kept, no reader available",
   "failInterrupted": "Sending stopped",
+  "failEmpty": "This file is empty",
   "failTooLarge": "Too large to send",
   "failDamaged": "Damaged file",
   "failLocked": "Password protected",
@@ -198,7 +201,6 @@
     }
   },
   "suggestions": "Suggestions",
-  "reply": "Reply",
   "quoteMessage": "Quote",
   "edit": "Edit",
   "removedRequest": "Request removed",
@@ -216,9 +218,6 @@
   "addShort": "Add files",
   "more": "More",
   "move": "Move",
-  "exampleExpenses": "Tidy up my expense notes",
-  "exampleCompare": "Compare two price quotes",
-  "exampleInvite": "Write a family lunch invitation",
   "tryIt": "Try it",
   "tagline": "Your AI assistant",
   "statusNeedsYou": "Not sent. {count, plural, one{{count} file needs you} other{{count} files need you}}",
@@ -255,17 +254,327 @@
   "changingRequest": "Changing your request",
   "statusChanging": "You are changing this",
   "tooLong": "This is {size} long. One request can hold {limit}",
-  "@tooLong": {"placeholders": {"size": {"type": "String"}, "limit": {"type": "String"}}},
+  "@tooLong": {
+    "placeholders": {
+      "size": {
+        "type": "String"
+      },
+      "limit": {
+        "type": "String"
+      }
+    }
+  },
   "tooManyParts": "This has {count} separate pieces. One request can hold {limit}. Fewer files or less formatting helps",
-  "@tooManyParts": {"placeholders": {"count": {"type": "int"}, "limit": {"type": "int"}}},
+  "@tooManyParts": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      },
+      "limit": {
+        "type": "int"
+      }
+    }
+  },
   "shorten": "Shorten it",
   "labelChanged": "Changed: {name}",
-  "@labelChanged": {"placeholders": {"name": {"type": "String"}}},
+  "@labelChanged": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
   "labelGone": "Not available: {name}",
-  "@labelGone": {"placeholders": {"name": {"type": "String"}}},
+  "@labelGone": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
   "itemChanged": "{name} has changed since you chose it",
-  "@itemChanged": {"placeholders": {"name": {"type": "String"}}},
+  "@itemChanged": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
   "useNew": "Use the new one",
   "itemGone": "{name} is no longer available",
-  "@itemGone": {"placeholders": {"name": {"type": "String"}}}
+  "@itemGone": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "openFile": "Open",
+  "pageUnavailable": "The picture of this page is not available. The file still opens",
+  "pagePicture": "Picture of a page of {title}",
+  "@pagePicture": {
+    "placeholders": {
+      "title": {
+        "type": "String"
+      }
+    }
+  },
+  "versionNumber": "Version {version}",
+  "@versionNumber": {
+    "placeholders": {
+      "version": {
+        "type": "int"
+      }
+    }
+  },
+  "listLast": "{first} and {last}",
+  "@listLast": {
+    "placeholders": {
+      "first": {
+        "type": "String"
+      },
+      "last": {
+        "type": "String"
+      }
+    }
+  },
+  "workPending": "Waiting for its turn",
+  "workPendingInputs": "Waiting for your file",
+  "workInterrupted": "Was interrupted, will continue",
+  "workFinished": "Done",
+  "workStopped": "You stopped this",
+  "stopWork": "Stop",
+  "thisComputer": "this computer",
+  "failChanged": "Changed since you added it",
+  "earlyNote": "Sandy is still a trial version. Check what it gives you before you rely on it",
+  "openFailed": "The file could not be opened. Try again.",
+  "andMore": "and {count} more",
+  "@andMore": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "showInFinder": "Open its folder",
+  "fewerFiles": "Show fewer files",
+  "noFolder": "Not in a folder",
+  "openAll": "Open {count} files in a temporary folder",
+  "@openAll": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "filesInFolders": "{files, plural, one{{files} file} other{{files} files}}, {folders, plural, one{{folders} folder} other{{folders} folders}}",
+  "@filesInFolders": {
+    "placeholders": {
+      "files": {
+        "type": "int"
+      },
+      "folders": {
+        "type": "int"
+      }
+    }
+  },
+  "filesSomeOutside": "{files} files: {inside} in {folders, plural, one{{folders} folder} other{{folders} folders}}, {outside} not in a folder",
+  "@filesSomeOutside": {
+    "placeholders": {
+      "files": {
+        "type": "int"
+      },
+      "inside": {
+        "type": "int"
+      },
+      "folders": {
+        "type": "int"
+      },
+      "outside": {
+        "type": "int"
+      }
+    }
+  },
+  "moreFiles": "Show {count} more files",
+  "@moreFiles": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "freeLine": "No payment. You make a free account",
+  "planButton": "Use my ChatGPT plan",
+  "planLine": "For ChatGPT Plus or Pro",
+  "back": "Back",
+  "openOpenRouter": "Open OpenRouter in the browser",
+  "openChatGpt": "Open ChatGPT in the browser",
+  "connectFree": "Start free",
+  "readOpenRouter": "Read OpenRouter's privacy rules",
+  "readOpenAi": "Read OpenAI's privacy rules",
+  "connectedFreeTitle": "Connected to a free AI",
+  "signedOutFreeTitle": "Sign in to OpenRouter again",
+  "freeName": "Free AI",
+  "usingFreeLeft": "Free AI, steps left today: {left}",
+  "@usingFreeLeft": {"placeholders": {"left": {"type": "int"}}},
+  "problemKeyRemains": "Sandy has forgotten its key. To end it at OpenRouter too, delete the key named Sandy there",
+  "openKeys": "Open my OpenRouter keys",
+  "problemCharged": "OpenRouter reported a price, so Sandy disconnected. Look at your OpenRouter account",
+  "troubleLimitFree": "You have used today's free steps",
+  "troubleLimitFreeUntil": "You have used today's free steps. Sandy goes on by itself at {time}",
+  "@troubleLimitFreeUntil": {"placeholders": {"time": {"type": "String"}}},
+  "troubleMinute": "Too many requests in one minute",
+  "troubleMinuteUntil": "Too many requests in one minute. Sandy goes on by itself at {time}",
+  "@troubleMinuteUntil": {"placeholders": {"time": {"type": "String"}}},
+  "troubleBusy": "The free AI is busy now",
+  "troubleBusyUntil": "The free AI is busy now. Sandy goes on by itself at {time}",
+  "@troubleBusyUntil": {"placeholders": {"time": {"type": "String"}}},
+  "troubleNoModel": "No free AI can take this right now",
+  "troubleNoModelUntil": "No free AI can take this right now. Sandy tries again by itself at {time}",
+  "@troubleNoModelUntil": {"placeholders": {"time": {"type": "String"}}},
+  "troubleNoCredit": "OpenRouter wants money before it goes on. Sandy never pays. Look at your OpenRouter account",
+  "troubleBlocked": "The free AI would not answer this request",
+  "troubleOfflineFree": "Sandy cannot reach the free AI right now and tries again by itself",
+  "connectTitle": "Sandy needs an AI to work with. Choose one",
+  "factSent": "What you write and the files you add are sent to {names} to be read",
+  "factFreeSentUnnamed": "What you write and the files you add are read by the free AI. They go through OpenRouter to the company that runs it",
+  "factNotKeptNorLearned": "OpenRouter says it is not kept and not used to train AI",
+  "factNotLearned": "OpenRouter says it is not used to train AI. How long it is kept is not clearly said, so leave out anything very private",
+  "factNotKept": "OpenRouter says it is not kept. Whether it is used to train AI is not clearly said, so leave out anything very private",
+  "factKeptUnknown": "Their pages do not clearly say whether it is kept or learned from",
+  "factFreeCost": "It costs nothing. No card is needed, so do not enter one",
+  "factPlanCost": "Sandy costs nothing. It uses the ChatGPT plan you already pay for",
+  "factFreeAccount": "You need a free account at OpenRouter, a site that passes requests on to free AI. For people 18 and older",
+  "factJobsADay": "Enough for about {count} small requests a day",
+  "@factSent": {"placeholders": {"names": {"type": "String"}}},
+  "@factJobsADay": {"placeholders": {"count": {"type": "int"}}},
+  "factFreeSent": "What you write and the files you add are read by the free AI. They go through OpenRouter to the company that runs it, {names}",
+  "listOr": "{first} or {last}",
+  "@factFreeSent": {"placeholders": {"names": {"type": "String"}}},
+  "@listOr": {"placeholders": {"first": {"type": "String"}, "last": {"type": "String"}}},
+  "factOriginals": "Your original files stay unchanged on this computer",
+  "factPlan": "You need a ChatGPT Plus or Pro plan",
+  "connectKept": "You can write your request first. Sandy starts on it once an AI is connected",
+  "waitingBrowser": "Waiting for you to finish in the browser",
+  "finishInBrowser": "Sign in on the page that opened, then come back here. What you wrote stays",
+  "openPageAgain": "Open the page again",
+  "connectedTitle": "Connected to ChatGPT",
+  "connectedBody": "Sandy can work now",
+  "signedOutTitle": "Sign in to ChatGPT again",
+  "problemDeclined": "Nothing was connected, because you said no in the browser",
+  "problemNotAllowed": "Sandy may not use this account. A ChatGPT Plus or Pro plan is needed",
+  "problemTimedOut": "The sign-in was not finished in time",
+  "problemOffline": "There was no internet connection",
+  "problemFailed": "The sign-in did not work",
+  "problemSignOut": "You are signed out here, but ChatGPT has not confirmed it. Sandy tries again the next time it starts",
+  "usingPlan": "Using your ChatGPT plan",
+  "usingTest": "Using a test program on this computer",
+  "testBrain": "Test",
+  "seeUsage": "See your usage",
+  "signOut": "Sign out",
+  "doingThinking": "Sandy is thinking",
+  "doingLook": "Looking at your files",
+  "doingRead": "Reading {file}",
+  "doingWrite": "Making {file}",
+  "doingWriteFile": "Making a file",
+  "doingRun": "Working with a small program",
+  "workSending": "Sending to Sandy",
+  "troubleNeedsBrain": "Sandy starts on this once an AI is connected. Your request is kept",
+  "troubleSignedOut": "Sandy goes on once you sign in again",
+  "troubleLimit": "Your ChatGPT plan has reached its limit",
+  "troubleLimitUntil": "Your ChatGPT plan has reached its limit. Sandy goes on by itself at {time}",
+  "troubleOffline": "Sandy cannot reach ChatGPT right now and tries again by itself",
+  "troubleTooLong": "This is more than Sandy can take in at once. Write again with a shorter part or fewer files",
+  "troubleBroken": "Something went wrong and Sandy could not finish",
+  "didLine": "What Sandy did: {list}",
+  "didOnlyAnswer": "only wrote this answer",
+  "didLook": "looked at your files",
+  "didRead": "read {names}",
+  "didWrite": "wrote {names}",
+  "didWriteFile": "wrote a file",
+  "didRun": "ran a small program {count} times",
+  "didRunMade": "{ran}, making {names}",
+  "leftOut": "Sandy could not give you these files, so they are left out: {names}",
+  "@leftOut": {
+    "placeholders": {
+      "names": {
+        "type": "String"
+      }
+    }
+  },
+  "didSentNothing": "Nothing was sent to anyone except the AI you connected",
+  "pageCount": "{count, plural, one{{count} page} other{{count} pages}}",
+  "exampleWrite": "Write a polite message asking my landlord to fix a leaking tap",
+  "exampleWriteGives": "No file needed: a message ready to send",
+  "exampleSheet": "Add up this sheet and tell me what stands out",
+  "exampleSheetGives": "From a sheet or a document: an answer with the figures",
+  "examplePhotos": "Make these photos small enough to send",
+  "examplePhotosGives": "From many photos at once: smaller ones",
+  "@doingRead": {
+    "placeholders": {
+      "file": {
+        "type": "String"
+      }
+    }
+  },
+  "@doingWrite": {
+    "placeholders": {
+      "file": {
+        "type": "String"
+      }
+    }
+  },
+  "@troubleLimitUntil": {
+    "placeholders": {
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "@didLine": {
+    "placeholders": {
+      "list": {
+        "type": "String"
+      }
+    }
+  },
+  "@didRead": {
+    "placeholders": {
+      "names": {
+        "type": "String"
+      }
+    }
+  },
+  "@didWrite": {
+    "placeholders": {
+      "names": {
+        "type": "String"
+      }
+    }
+  },
+  "@didRunMade": {
+    "placeholders": {
+      "ran": {
+        "type": "String"
+      },
+      "names": {
+        "type": "String"
+      }
+    }
+  },
+  "@didRun": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "@pageCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "didRunOnce": "ran a small program"
 }

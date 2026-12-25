@@ -1,0 +1,185 @@
+//! What the loop, a brain and the tools hand to one another.
+use crate::policy::gate::Kind;
+use crate::ports::{Cancellation, UnixMillis};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::path::Path;
+
+/// The model that decides the next step. It keeps nothing between two steps.
+pub trait Brain: Send + Sync {
+    /// `rules` is the general prompt, the same for every request. Every call in
+    /// `talk` is followed by its outcome. A step without words and calls is
+    /// [`Trouble::Broken`]. Once `stop` is set the result does not matter, but it
+    /// has to come within a second.
+    fn next(
+        &self,
+        rules: &str,
+        talk: &[Entry],
+        tools: &[ToolSpec],
+        stop: &dyn Cancellation,
+    ) -> Result<Step, Trouble>;
+
+    /// Whether work that waits for a brain may go on. False after `next` said
+    /// [`Trouble::SignedOut`] or [`Trouble::NeedsBrain`], until the person acts.
+    fn ready(&self) -> bool;
+}
+
+/// One line of the conversation, as a brain is shown it.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Entry {
+    /// What the person wrote. Files are paths in the job folder.
+    Person {
+        text: String,
+        files: Vec<String>,
+    },
+    /// What the brain said, with the files that were handed over with it.
+    Said {
+        text: String,
+        files: Vec<String>,
+        keep: Option<String>,
+    },
+    Call(Call),
+    /// What came of the call with this id.
+    Outcome {
+        call: String,
+        outcome: Outcome,
+    },
+    /// Sandy's own words to the brain, such as a made file that does not open.
+    Sandy(String),
+}
+
+/// One step of a brain. Without calls, `say` is the answer.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Step {
+    pub say: String,
+    pub calls: Vec<Call>,
+    /// What the brain's maker wants back unchanged with the next request, such as
+    /// sealed reasoning. Only the adapter that wrote it reads it.
+    pub keep: Option<String>,
+    pub used: Usage,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Call {
+    pub id: String,
+    pub tool: String,
+    /// The object the brain sent. One that cannot be read stays the text it was.
+    pub arguments: Value,
+}
+
+/// Tokens of one step.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Usage {
+    pub input: u64,
+    pub output: u64,
+}
+
+/// Why there is no step. The app writes the sentence.
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(tag = "code", rename_all = "snake_case")]
+pub enum Trouble {
+    /// No brain is connected, or the connected account may not be used for this.
+    NeedsBrain,
+    /// The account has to be signed in again.
+    SignedOut,
+    /// The maker's limit is reached, until this time when the maker says it.
+    /// For free models it is the day's limit.
+    Limit {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        until: Option<UnixMillis>,
+    },
+    /// Too many requests within one minute.
+    MinuteLimit {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        until: Option<UnixMillis>,
+    },
+    /// Whoever runs the model has no room for it now.
+    Busy {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        until: Option<UnixMillis>,
+    },
+    /// No model that Sandy may use can take the request.
+    NoModel {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        until: Option<UnixMillis>,
+    },
+    /// The maker wants money first.
+    NoCredit,
+    /// The maker would not answer this request.
+    Blocked,
+    /// A price was reported where none may be.
+    Charged,
+    Offline,
+    /// More than the brain or one job can hold.
+    TooLong,
+    Broken,
+}
+
+/// A tool as the brain is told about it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ToolSpec {
+    pub name: String,
+    pub description: String,
+    /// A JSON Schema of the arguments.
+    pub parameters: Value,
+    pub kind: Kind,
+}
+
+/// The general tools. The loop asks the gate first, so a tool only guards its
+/// paths: everything it touches lies in the job folder.
+pub trait Tools: Send + Sync {
+    fn specs(&self) -> Vec<ToolSpec>;
+
+    /// The files a call is about, for the line "Reading bill.pdf": names alone,
+    /// and for reading only names that are in the folder, so that no sentence of
+    /// a brain gets there.
+    fn about(&self, folder: &Path, call: &Call) -> Vec<String>;
+
+    /// Runs one call. When `stop` is set it ends everything it started and
+    /// returns. The outcome is then not used.
+    fn run(&self, folder: &Path, call: &Call, stop: &dyn Cancellation) -> Outcome;
+
+    /// Opens a made file before the person gets it. The error is for the brain.
+    fn open(&self, file: &Path, stop: &dyn Cancellation) -> Result<Opened, String>;
+
+    /// Ends whatever still runs for this job folder. False when something could
+    /// not be ended.
+    fn end(&self, _folder: &Path) -> bool {
+        true
+    }
+}
+
+/// How the outcome of a program begins that ran to its end without an error.
+pub const RAN_WELL: &str = "exit: 0\n";
+/// How it begins when the time limit ended the program.
+pub const TIMED_OUT: &str = "stopped after 120 s";
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Outcome {
+    /// It ran, also when a program ended with an error.
+    Done {
+        text: String,
+        pictures: Vec<Picture>,
+        /// The drafts it made or changed, as names in `out/`.
+        made: Vec<String>,
+        /// Of the files the call is about, those that could not be read.
+        unread: Vec<String>,
+    },
+    /// It did not run. In words for the brain.
+    Refused(String),
+}
+
+/// A picture for the brain to look at.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Picture {
+    pub media_type: String,
+    pub bytes: Vec<u8>,
+}
+
+/// What a file turned out to be when it was opened.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Opened {
+    pub media_type: String,
+    /// How many pages can be pictured. None for a file without pages.
+    pub pages: Option<u32>,
+}

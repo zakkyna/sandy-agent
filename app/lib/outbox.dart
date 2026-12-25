@@ -89,6 +89,9 @@ class SavedRequest {
 
   /// The host answered and did not turn it down.
   bool get delivered => _local['delivered'] == true;
+
+  /// What the host calls it, once the host said that it holds it.
+  String? get messageId => _local['messageId'] as String?;
 }
 
 class RemovedRequest {
@@ -212,7 +215,13 @@ class Outbox extends ChangeNotifier {
     } else {
       transfer!.start(
         copy.attempt,
-        IncomingFile(f.label, f.size ?? 0, f.handle!),
+        IncomingFile(
+          f.label,
+          f.size ?? 0,
+          f.handle!,
+          id: f.id,
+          version: f.version,
+        ),
       );
     }
   }
@@ -473,6 +482,39 @@ class Outbox extends ChangeNotifier {
     return r.wanted ? RequestStatus.behind : RequestStatus.saved;
   }
 
+  /// The messages the screen shows now.
+  Set<String> _shown = const {};
+
+  /// Their requests are in the chat, so they leave this list.
+  void shown(Iterable<String> messageIds) {
+    _shown = messageIds.toSet();
+    if (_leave()) _changed();
+  }
+
+  bool _leave() {
+    final left = [
+      for (final r in requests)
+        if (!_shown.contains(r.messageId)) r,
+    ];
+    if (left.length == requests.length || !_write(left)) return false;
+    requests
+      ..clear()
+      ..addAll(left);
+    return true;
+  }
+
+  /// The program answers, so what was on its way to it goes again, under the
+  /// same IDs.
+  void reached() {
+    var any = false;
+    for (final r in requests) {
+      if (r.handed && !r.delivered && !r.sending && r.answer == null) {
+        any = r.wanted = true;
+      }
+    }
+    if (any) _changed();
+  }
+
   void _changed() {
     if (!_disposed) {
       notifyListeners();
@@ -487,7 +529,9 @@ class Outbox extends ChangeNotifier {
       if (r.delivered || r.content == null) continue;
       // Only the first one of a channel that nobody has received may go.
       final first = channels.add(r.channel);
-      if (statusOf(r) != RequestStatus.behind) continue;
+      // One that may have arrived goes again only when [reached] asked for it.
+      final again = r.handed && r.wanted;
+      if (!again && statusOf(r) != RequestStatus.behind) continue;
       if (onSend == null) {
         r.wanted = false;
       } else if (first) {
@@ -522,8 +566,12 @@ class Outbox extends ChangeNotifier {
     } else if (reply != null) {
       final json = _marked(r, true);
       (json['local']! as Map)['delivered'] = true;
+      if (reply is SentReply) {
+        (json['local']! as Map)['messageId'] = reply.messageId;
+      }
       r.json = json;
       _write(requests);
+      _leave();
     }
     if (reply != null) onReply?.call(reply);
     _changed();

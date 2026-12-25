@@ -12,12 +12,19 @@ publish.workspace = true
 getrandom = "0.4.4"
 hayro = "0.10.0"
 hayro-interpret = "0.10.0"
-krilla = "0.8.2"
-rustybuzz = "0.20.1"
-nix = { version = "0.32.0", features = ["fs", "socket", "user"] }
+rustls = { version = "0.23", default-features = false, features = ["logging", "ring", "std", "tls12"] }
+rustls-native-certs = "0.8"
+nix = { version = "0.32.0", features = ["fs", "signal", "socket", "user"] }
+ring = "0.17.14"
 rusqlite = { version = "0.44.0", features = ["backup", "bundled"] }
 sandy-core.workspace = true
+serde.workspace = true
 serde_json.workspace = true
 sha2 = "0.11.3"
 signal-hook = "0.4.6"
 tempfile = "3.27.0"
+zip = { version = "9.10.1", default-features = false, features = ["deflate"] }
+quick-xml = "0.43.0"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+core-foundation-sys = "0.8"

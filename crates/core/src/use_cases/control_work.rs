@@ -13,9 +13,7 @@ pub fn control_work(state: WorkState, control: WorkControl) -> Outcome {
     use WorkControl::*;
     use WorkState::*;
     match (state, control) {
-        (Pending | PendingInputs | Running | Waiting | Changed | Interrupted, Pause) => {
-            Outcome::Paused
-        }
+        (Pending | PendingInputs | Running | Interrupted, Pause) => Outcome::Paused,
         (Paused | NeedsReview, Resume) => Outcome::Resumed,
         (Finished | Stopped, Stop) => Outcome::Unchanged,
         (_, Stop) => Outcome::Stopped,
@@ -34,9 +32,7 @@ mod tests {
             [Paused, Unchanged, Stopped],
             [Paused, Unchanged, Stopped],
             [Paused, Unchanged, Stopped],
-            [Paused, Unchanged, Stopped],
             [Unchanged, Unchanged, Stopped],
-            [Paused, Unchanged, Stopped],
             [Unchanged, Resumed, Stopped],
             [Paused, Unchanged, Stopped],
             [Unchanged, Resumed, Stopped],

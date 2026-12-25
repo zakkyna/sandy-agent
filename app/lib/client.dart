@@ -1,17 +1,19 @@
 import 'dart:async';
+import 'dart:convert';
+import 'dart:typed_data';
 
 /// The protocol major this client can read.
 const protocolMajor = 1;
+
+/// The authority of a program on this computer. A restore (T09) changes it.
+const localAuthority = '1';
 
 const workStates = {
   'pending',
   'pending_inputs',
   'running',
-  'waiting',
-  'needs_permission',
-  'changed',
-  'paused',
   'interrupted',
+  'paused',
   'needs_review',
   'finished',
   'stopped',
@@ -36,15 +38,40 @@ Map<String, Object?> controlWork({
 };
 
 class ControlReply extends HostReply {
-  const ControlReply(
-    this.commandId,
-    this.workId,
-    this.state,
-    this.resultId,
-    this.resultVersion,
-  );
+  const ControlReply(this.commandId, this.workId, this.state);
   final String commandId, workId, state;
-  final String? resultId, resultVersion;
+  @override
+  bool get operationEnabled => true;
+}
+
+Map<String, Object?> putInput({
+  required String authorityGeneration,
+  required String itemId,
+  required String version,
+  required String name,
+  required int size,
+  required String digest,
+  required int offset,
+  required String data,
+}) => {
+  'protocol': {'major': 1, 'minor': 0},
+  'operation': 'PutInput',
+  'authorityGeneration': authorityGeneration,
+  'itemId': itemId,
+  'version': version,
+  'name': name,
+  'size': size,
+  'digest': digest,
+  'offset': offset,
+  'data': data,
+};
+
+/// How much of an attached file the host holds.
+class InputReply extends HostReply {
+  const InputReply(this.itemId, this.version, this.received, this.available);
+  final String itemId, version;
+  final int received;
+  final bool available;
   @override
   bool get operationEnabled => true;
 }
@@ -66,10 +93,243 @@ sealed class HostReply {
   bool get operationEnabled => false;
 }
 
-class OverviewReply extends HostReply {
-  const OverviewReply(this.viewRef, this.revision);
-  final String viewRef;
+/// The program holds the request under [messageId].
+class SentReply extends HostReply {
+  const SentReply(this.commandId, this.messageId);
+  final String commandId, messageId;
+  @override
+  bool get operationEnabled => true;
+}
+
+/// Asks what became of a command whose reply was lost.
+Map<String, Object?> getReceipt(String commandId) => {
+  'protocol': {'major': 1, 'minor': 0},
+  'operation': 'GetReceipt',
+  'commandId': commandId,
+};
+
+/// A request as the program holds it.
+class SentMessage {
+  const SentMessage(this.messageId, this.parts);
+  final String messageId;
+  final List<Object?> parts;
+}
+
+/// A part of a file or of the picture of its first page.
+class ArtifactReply extends HostReply {
+  const ArtifactReply(this.bytes);
+  final Uint8List bytes;
+  @override
+  bool get operationEnabled => true;
+}
+
+/// Asks for part of a file Sandy made, or with [page] for part of that page's
+/// picture.
+Map<String, Object?> readFile({
+  required String fileId,
+  required int offset,
+  required int length,
+  int? page,
+}) => {
+  'protocol': {'major': 1, 'minor': 0},
+  'operation': 'ReadFile',
+  'fileId': fileId,
+  'page': ?page,
+  'offset': offset,
+  'length': length,
+};
+
+/// The connection to the brain.
+enum BrainStatus { missing, signingIn, ready, signedOut }
+
+/// Why the last sign-in came to nothing.
+enum SignInProblem {
+  declined,
+  notAllowed,
+  timedOut,
+  offline,
+  failed,
+  signOutUnconfirmed,
+  keyRemains,
+  charged,
+}
+
+/// Whose brain it is. `test` is a program on this computer that stands in.
+enum BrainMaker { chatgpt, openrouter, test }
+
+/// What the program says of one way to connect, before anything is sent. What
+/// it does not say is not promised.
+class WayFacts {
+  const WayFacts({
+    this.readers = const [],
+    this.notKept = false,
+    this.notLearned = false,
+    this.jobsADay,
+  });
+
+  /// The companies that read what is sent.
+  final List<String> readers;
+  final bool notKept, notLearned;
+
+  /// About how many small jobs fit in a day.
+  final int? jobsADay;
+}
+
+class Brain {
+  const Brain(
+    this.status, {
+    this.address,
+    this.maker = BrainMaker.chatgpt,
+    this.freeLeft,
+    this.problem,
+    this.ways = const {},
+  });
+  final Map<BrainMaker, WayFacts> ways;
+  final BrainStatus status;
+
+  /// Where the person signs in, while they do.
+  final String? address;
+
+  /// Connected, or to be signed in again.
+  final BrainMaker maker;
+
+  /// The free requests left today, when the maker counts them.
+  final int? freeLeft;
+  final SignInProblem? problem;
+
+  bool get test => maker == BrainMaker.test;
+  bool get free => maker == BrainMaker.openrouter;
+}
+
+enum BrainControl { signIn, cancel, signOut }
+
+Map<String, Object?> controlBrain(
+  BrainControl control, {
+  required String authorityGeneration,
+
+  /// Which way to sign in. Named with [BrainControl.signIn] and nothing else.
+  BrainMaker with_ = BrainMaker.chatgpt,
+}) => {
+  'protocol': {'major': 1, 'minor': 0},
+  'operation': 'ControlBrain',
+  if (control == BrainControl.signIn) 'with': with_.name,
+  'authorityGeneration': authorityGeneration,
+  'control': switch (control) {
+    BrainControl.signIn => 'sign_in',
+    BrainControl.cancel => 'cancel',
+    BrainControl.signOut => 'sign_out',
+  },
+};
+
+class BrainReply extends HostReply {
+  const BrainReply(this.brain);
+  final Brain brain;
+  @override
+  bool get operationEnabled => true;
+}
+
+/// What Sandy does now, or did. The kinds that have a tool.
+enum ToolKind { read, write, run }
+
+class Doing {
+  const Doing(this.kind, [this.file]);
+  final ToolKind kind;
+  final String? file;
+}
+
+/// Why a job stands still.
+enum Trouble {
+  needsBrain,
+  signedOut,
+  limit,
+  minuteLimit,
+  busy,
+  noModel,
+  noCredit,
+  blocked,
+  charged,
+  offline,
+  tooLong,
+  broken,
+}
+
+class WorkItem {
+  const WorkItem(
+    this.workId,
+    this.state,
+    this.revision, {
+    this.doing,
+    this.trouble,
+    this.until,
+  });
+  final String workId, state, revision;
+  final Doing? doing;
+  final Trouble? trouble;
+
+  /// When a limit ends, if the maker says.
+  final DateTime? until;
+}
+
+/// A file Sandy made. Every version has its own id.
+class MadeFile {
+  const MadeFile(
+    this.fileId,
+    this.name,
+    this.mediaType, {
+    this.version = 1,
+    this.size = 0,
+    this.pages,
+    this.folder = '',
+  });
+  final String fileId, name, mediaType;
+
+  /// The folder the brain sorted it into, with "/" between levels. Empty when
+  /// it lies in none.
+  final String folder;
+  final int version, size;
+
+  /// There only when the program can picture the first page.
+  final int? pages;
+}
+
+/// How often a kind of tool ran and the files it read or made.
+class Did {
+  const Did(this.kind, this.times, this.files);
+  final ToolKind kind;
+  final int times;
+  final List<String> files;
+}
+
+class Answer {
+  const Answer(this.text, this.files, this.did, {this.leftOut = const []});
+  final String text;
+  final List<MadeFile> files;
+  final List<Did> did;
+
+  /// The made files that could not be handed over.
+  final List<String> leftOut;
+}
+
+/// One message and what came of it.
+class ChatEntry {
+  const ChatEntry(this.messageId, this.parts, {this.work, this.reply});
+  final String messageId;
+  final List<Object?> parts;
+  final WorkItem? work;
+
+  final Answer? reply;
+}
+
+/// The chat as the program holds it, oldest message first.
+class ChatReply extends HostReply {
+  const ChatReply(
+    this.revision, {
+    this.brain = const Brain(BrainStatus.ready),
+    this.turns = const [],
+  });
   final String revision;
+  final Brain brain;
+  final List<ChatEntry> turns;
   @override
   bool get operationEnabled => true;
 }
@@ -83,10 +343,24 @@ class UpdateNeededReply extends HostReply {
   const UpdateNeededReply();
 }
 
+/// The program that does the work could not be started or reached.
+class UnreachableReply extends HostReply {
+  const UnreachableReply();
+}
+
 /// Decodes a protocol 1.0 reply. Unknown informational fields are ignored.
 HostReply decodeReply(Object? json) {
   const update = UpdateNeededReply();
   if (json case {'protocol': {'major': protocolMajor}}) {
+    if (json case {
+      'status': 'ok',
+      'receipt': {
+        'commandId': final String commandId,
+        'message': {'messageId': final String messageId},
+      },
+    }) {
+      return SentReply(commandId, messageId);
+    }
     if (json case {
       'status': 'ok',
       'receipt': {
@@ -100,31 +374,44 @@ HostReply decodeReply(Object? json) {
           'state': final String state,
         }) {
           if (!workStates.contains(state)) return update;
-          final item = work.single as Map;
-          if (!item.containsKey('result')) {
-            return ControlReply(commandId, workId, state, null, null);
-          }
-          if (item['result'] case {
-            'resultId': final String id,
-            'version': final String version,
-          }) {
-            return ControlReply(commandId, workId, state, id, version);
-          }
-          return update;
+          return ControlReply(commandId, workId, state);
         }
       }
     }
+    if (json
+        case {
+          'status': 'ok',
+          'input': {
+            'itemId': final String itemId,
+            'version': final String version,
+            'received': final int received,
+            'state': final String state,
+          },
+        }
+        when received >= 0 && (state == 'pending' || state == 'available')) {
+      return InputReply(itemId, version, received, state == 'available');
+    }
+    if (json case {'status': 'ok', 'data': final String data}) {
+      return _readable(() => ArtifactReply(base64.decode(data)));
+    }
+    if (json case {'status': 'ok', 'brain': final Object? brain}) {
+      return _readable(() => BrainReply(_brain(brain)));
+    }
     if (json case {
       'status': 'ok',
-      'view': {
-        'viewRef': final String viewRef,
+      'chat': {
         'revision': final String revision,
-        'results': List<Object?> _,
-        'questions': List<Object?> _,
-        'work': List<Object?> _,
+        'brain': final Object? brain,
+        'turns': final List<Object?> turns,
       },
     }) {
-      return OverviewReply(viewRef, revision);
+      return _readable(
+        () => ChatReply(
+          revision,
+          brain: _brain(brain),
+          turns: [for (final turn in turns) _entry(turn)],
+        ),
+      );
     }
     if (json case {'status': 'refused', 'code': final String code}
         when _refusals.contains(code)) {
@@ -134,7 +421,161 @@ HostReply decodeReply(Object? json) {
   return update;
 }
 
-/// The host as the client sees it. T02 has no transport.
+HostReply _readable(HostReply Function() decode) {
+  try {
+    return decode();
+  } on FormatException {
+    return const UpdateNeededReply();
+  }
+}
+
+T _as<T>(Object? value) =>
+    value is T ? value : throw const FormatException('unreadable field');
+
+const _trouble = {
+  'needs_brain': Trouble.needsBrain,
+  'signed_out': Trouble.signedOut,
+  'limit': Trouble.limit,
+  'minute_limit': Trouble.minuteLimit,
+  'busy': Trouble.busy,
+  'no_model': Trouble.noModel,
+  'no_credit': Trouble.noCredit,
+  'blocked': Trouble.blocked,
+  'charged': Trouble.charged,
+  'offline': Trouble.offline,
+  'too_long': Trouble.tooLong,
+  'broken': Trouble.broken,
+};
+
+const _problems = {
+  'declined': SignInProblem.declined,
+  'not_allowed': SignInProblem.notAllowed,
+  'timed_out': SignInProblem.timedOut,
+  'offline': SignInProblem.offline,
+  'failed': SignInProblem.failed,
+  'sign_out_unconfirmed': SignInProblem.signOutUnconfirmed,
+  'key_remains': SignInProblem.keyRemains,
+  'charged': SignInProblem.charged,
+};
+
+Brain _brain(Object? json) {
+  final brain = _as<Map<Object?, Object?>>(json);
+  final status = switch (brain['state']) {
+    'missing' => BrainStatus.missing,
+    'signing_in' => BrainStatus.signingIn,
+    'ready' => BrainStatus.ready,
+    'signed_out' => BrainStatus.signedOut,
+    _ => throw const FormatException('unknown state'),
+  };
+  final free = _as<Map<Object?, Object?>?>(brain['free']);
+  return Brain(
+    status,
+    address: status == BrainStatus.signingIn
+        ? _as<String>(brain['address'])
+        : null,
+    // A maker this app does not know is worded as ChatGPT was before.
+    maker: BrainMaker.values.asNameMap()[brain['with']] ?? BrainMaker.chatgpt,
+    freeLeft: free == null ? null : _as<int>(free['left']),
+    // A reason this app does not know is still a sign-in that failed.
+    problem: brain['problem'] == null
+        ? null
+        : _problems[brain['problem']] ?? SignInProblem.failed,
+    ways: {
+      for (final MapEntry(:key, :value)
+          in (_as<Map<Object?, Object?>?>(brain['ways']) ?? const {}).entries)
+        ?BrainMaker.values.asNameMap()[key]: _way(
+          _as<Map<Object?, Object?>>(value),
+        ),
+    },
+  );
+}
+
+WayFacts _way(Map<Object?, Object?> way) => WayFacts(
+  readers: [
+    for (final name in _as<List<Object?>?>(way['readers']) ?? const [])
+      _as<String>(name),
+  ],
+  // Only a plain no is a promise.
+  notKept: way['kept'] == 'no',
+  notLearned: way['learned'] == 'no',
+  jobsADay: _as<int?>(way['jobsADay']),
+);
+
+ToolKind _kind(Object? name) =>
+    _as<ToolKind>(ToolKind.values.asNameMap()[name]);
+
+ChatEntry _entry(Object? json) {
+  final turn = _as<Map<Object?, Object?>>(json);
+  final work = _as<Map<Object?, Object?>?>(turn['work']);
+  final reply = _as<Map<Object?, Object?>?>(turn['reply']);
+  return ChatEntry(
+    _as<String>(turn['messageId']),
+    _as<List<Object?>>(turn['parts']),
+    work: work == null ? null : _workItem(work),
+    reply: reply == null ? null : _answer(reply),
+  );
+}
+
+WorkItem _workItem(Map<Object?, Object?> item) {
+  final state = _as<String>(item['state']);
+  if (!workStates.contains(state)) {
+    throw const FormatException('unknown state');
+  }
+  final doing = _as<Map<Object?, Object?>?>(item['doing']);
+  final trouble = _as<Map<Object?, Object?>?>(item['trouble']);
+  final until = _as<int?>(trouble?['until']);
+  return WorkItem(
+    _as<String>(item['workId']),
+    state,
+    _as<String>(item['revision']),
+    doing: doing == null
+        ? null
+        : Doing(_kind(doing['kind']), _as<String?>(doing['file'])),
+    trouble: trouble == null ? null : _as<Trouble>(_trouble[trouble['code']]),
+    until: until == null ? null : DateTime.fromMillisecondsSinceEpoch(until),
+  );
+}
+
+Answer _answer(Map<Object?, Object?> reply) => Answer(
+  _as<String>(reply['text']),
+  [
+    for (final file in _as<List<Object?>>(reply['files']))
+      _file(_as<Map<Object?, Object?>>(file)),
+  ],
+  [
+    for (final entry in _as<List<Object?>>(reply['did']))
+      _did(_as<Map<Object?, Object?>>(entry)),
+  ],
+  leftOut: [
+    for (final name in _as<List<Object?>?>(reply['leftOut']) ?? const [])
+      _as<String>(name),
+  ],
+);
+
+MadeFile _file(Map<Object?, Object?> file) => MadeFile(
+  _as<String>(file['fileId']),
+  _as<String>(file['name']),
+  _as<String>(file['mediaType']),
+  version: _as<int>(file['version']),
+  size: _as<int>(file['size']),
+  pages: _as<int?>(file['pages']),
+  folder: _as<String?>(file['folder']) ?? '',
+);
+
+Did _did(Map<Object?, Object?> did) => Did(
+  _kind(did['kind']),
+  _as<int>(did['times']),
+  [for (final name in _as<List<Object?>>(did['files'])) _as<String>(name)],
+);
+
+/// Asks for the whole chat of General.
+const getChat = {
+  'protocol': {'major': 1, 'minor': 0},
+  'operation': 'GetChat',
+  'channelId': 'general',
+};
+
+/// The host as the client sees it.
 abstract interface class HostClient {
   Future<HostReply> exchange(Map<String, Object?> request);
   Stream<HostReply> get updates;

@@ -1,3 +1,7 @@
+use crate::protocol_chat::{
+    BrainControl, BrainMaker, BrainView, ChatView, ControlBrain, GetChat, ReadFile,
+};
+pub use crate::protocol_input::{InputState, PutInput, TransferState};
 use serde::de::{self, MapAccess, SeqAccess, Visitor};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value};
@@ -15,28 +19,24 @@ pub const PROTOCOL: ProtocolVersion = ProtocolVersion { major: 1, minor: 0 };
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Request {
     Query(Query),
+    PutInput(Box<PutInput>),
     SubmitMessage(Box<SubmitMessage>),
-    EditQueued(Box<EditQueued>),
-    AnswerDecision(Box<crate::protocol_decisions::AnswerDecision>),
-    ReviseDirection(Box<crate::protocol_decisions::ReviseDirection>),
     ControlWork(Box<crate::protocol_control::ControlWork>),
+    ControlBrain(Box<ControlBrain>),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Query {
-    GetOverview {
-        view_ref: String,
-    },
     GetReceipt {
         command_id: String,
     },
-    OpenResult {
-        result_id: String,
-        version: String,
+    GetChat {
+        channel_id: String,
     },
-    ReadArtifact {
-        result_id: String,
-        version: String,
+    /// Part of a file Sandy made, or with `page` of that page's picture.
+    ReadFile {
+        file_id: String,
+        page: Option<u64>,
         offset: u64,
         length: u64,
     },
@@ -59,50 +59,6 @@ pub struct SubmitMessage {
     pub output_language: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub intent: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub timing: Option<SubmissionTiming>,
-}
-
-#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
-#[serde(
-    tag = "kind",
-    rename_all = "snake_case",
-    rename_all_fields = "camelCase",
-    deny_unknown_fields
-)]
-pub enum SubmissionTiming {
-    Now,
-    QueueNext {
-        target_work_id: String,
-        target_revision: String,
-    },
-}
-
-#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
-#[serde(deny_unknown_fields, rename_all = "camelCase")]
-pub struct EditQueued {
-    pub protocol: ProtocolVersion,
-    pub operation: String,
-    pub command_id: String,
-    pub authority_generation: String,
-    pub queue_entry_id: String,
-    pub expected_revision: String,
-    pub change: QueueChange,
-}
-
-#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
-#[serde(
-    tag = "kind",
-    rename_all = "snake_case",
-    rename_all_fields = "camelCase",
-    deny_unknown_fields
-)]
-pub enum QueueChange {
-    ReplaceParts { parts: Vec<MessagePart> },
-    MoveBefore { queue_entry_id: String },
-    MoveToEnd,
-    Remove,
-    SendNow,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -190,7 +146,7 @@ pub struct GetReceipt {
     pub command_id: String,
 }
 
-fn valid_id(s: &str) -> bool {
+pub(crate) fn valid_id(s: &str) -> bool {
     (1..=128).contains(&s.len()) && s.bytes().all(|b| (0x21..=0x7e).contains(&b))
 }
 
@@ -205,13 +161,6 @@ fn valid_message(r: &SubmitMessage) -> bool {
     ];
     ids.into_iter().all(|id| valid_id(id))
         && r.reply_to.as_deref().is_none_or(valid_id)
-        && r.timing.as_ref().is_none_or(|t| match t {
-            SubmissionTiming::Now => true,
-            SubmissionTiming::QueueNext {
-                target_work_id,
-                target_revision,
-            } => valid_id(target_work_id) && valid_id(target_revision),
-        })
         && valid_parts(&r.parts)
 }
 
@@ -251,54 +200,37 @@ pub enum RefusalCode {
     StorageUnavailable,
 }
 
-#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
-pub enum ResultStatus {
-    Draft,
-    Checked,
-    Incomplete,
-    Historical,
-    Unavailable,
-}
-
 #[derive(Clone, Debug, Serialize, PartialEq, Eq)]
 #[serde(tag = "status", rename_all = "snake_case")]
 pub enum Reply {
-    Ok {
-        protocol: ProtocolVersion,
-        view: View,
-    },
     #[serde(rename = "ok")]
     Accepted {
         protocol: ProtocolVersion,
         receipt: Receipt,
     },
     #[serde(rename = "ok")]
-    Result {
-        protocol: ProtocolVersion,
-        result: Value,
-    },
-    #[serde(rename = "ok")]
     Artifact {
         protocol: ProtocolVersion,
         data: String,
     },
+    #[serde(rename = "ok")]
+    Input {
+        protocol: ProtocolVersion,
+        input: InputState,
+    },
+    #[serde(rename = "ok")]
+    Chat {
+        protocol: ProtocolVersion,
+        chat: ChatView,
+    },
+    #[serde(rename = "ok")]
+    Brain {
+        protocol: ProtocolVersion,
+        brain: BrainView,
+    },
     Refused {
         protocol: ProtocolVersion,
         code: RefusalCode,
-    },
-    #[serde(rename = "refused")]
-    Conflict {
-        protocol: ProtocolVersion,
-        code: RefusalCode,
-        difference: Value,
-    },
-    #[serde(rename = "refused")]
-    Started {
-        protocol: ProtocolVersion,
-        code: RefusalCode,
-        started: bool,
-        work: Value,
     },
 }
 
@@ -309,94 +241,65 @@ impl<'de> Deserialize<'de> for Reply {
         enum WireReply {
             Ok {
                 protocol: ProtocolVersion,
-                view: Option<Box<View>>,
                 receipt: Option<Box<Receipt>>,
-                result: Option<Value>,
                 data: Option<String>,
+                input: Option<InputState>,
+                chat: Option<Box<ChatView>>,
+                brain: Option<BrainView>,
             },
             Refused {
                 protocol: ProtocolVersion,
                 code: RefusalCode,
-                #[serde(default)]
-                started: bool,
-                #[serde(default)]
-                work: Option<Value>,
-                #[serde(default)]
-                difference: Option<Value>,
             },
         }
         match WireReply::deserialize(deserializer)? {
             WireReply::Ok {
                 protocol,
-                view: Some(view),
-                receipt: None,
-                result: None,
-                data: None,
-            } => Ok(Self::Ok {
-                protocol,
-                view: *view,
-            }),
-            WireReply::Ok {
-                protocol,
-                view: None,
                 receipt: Some(receipt),
-                result: None,
                 data: None,
+                input: None,
+                chat: None,
+                brain: None,
             } => Ok(Self::Accepted {
                 protocol,
                 receipt: *receipt,
             }),
             WireReply::Ok {
                 protocol,
-                view: None,
                 receipt: None,
-                result: Some(result),
-                data: None,
-            } => {
-                let status = result
-                    .get("status")
-                    .cloned()
-                    .ok_or_else(|| de::Error::custom("missing result status"))?;
-                let _: ResultStatus = serde_json::from_value(status).map_err(de::Error::custom)?;
-                Ok(Self::Result { protocol, result })
-            }
+                data: Some(data),
+                input: None,
+                chat: None,
+                brain: None,
+            } => Ok(Self::Artifact { protocol, data }),
             WireReply::Ok {
                 protocol,
-                view: None,
                 receipt: None,
-                result: None,
-                data: Some(data),
-            } => Ok(Self::Artifact { protocol, data }),
-            WireReply::Refused {
+                data: None,
+                input: Some(input),
+                chat: None,
+                brain: None,
+            } => Ok(Self::Input { protocol, input }),
+            WireReply::Ok {
                 protocol,
-                code,
-                started: true,
-                work: Some(work),
-                difference: None,
-            } => Ok(Self::Started {
+                receipt: None,
+                data: None,
+                input: None,
+                chat: Some(chat),
+                brain: None,
+            } => Ok(Self::Chat {
                 protocol,
-                code,
-                started: true,
-                work,
+                chat: *chat,
             }),
-            WireReply::Refused {
+            WireReply::Ok {
                 protocol,
-                code,
-                started: false,
-                work: None,
-                difference: None,
-            } => Ok(Self::Refused { protocol, code }),
-            WireReply::Refused {
-                protocol,
-                code: RefusalCode::Conflict,
-                started: false,
-                work: None,
-                difference: Some(difference),
-            } => Ok(Self::Conflict {
-                protocol,
-                code: RefusalCode::Conflict,
-                difference,
-            }),
+                receipt: None,
+                data: None,
+                input: None,
+                chat: None,
+                brain: Some(brain),
+            } => Ok(Self::Brain { protocol, brain }),
+            WireReply::Refused { protocol, code } => Ok(Self::Refused { protocol, code }),
             _ => Err(de::Error::custom("unsupported reply")),
         }
     }
@@ -426,13 +329,10 @@ pub struct Receipt {
     pub held: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub draft: Option<DraftRef>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub queue: Vec<Value>,
 }
 
 impl Receipt {
-    /// The channel of the stored message. A decision has none: its work may
-    /// belong to several channels.
+    /// The channel of the stored message. A receipt for a control has none.
     pub fn channel_id(&self) -> Option<&str> {
         self.message
             .as_ref()
@@ -448,48 +348,11 @@ pub struct MessageRef {
     pub client_message_id: String,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
-pub struct View {
-    pub view_ref: String,
-    pub revision: String,
-    pub results: Vec<Value>,
-    pub questions: Vec<Value>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub decisions: Vec<Value>,
-    pub work: Vec<Value>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub queue: Vec<Value>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub messages: Vec<Value>,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields, rename_all = "camelCase")]
-struct ReadArtifactRequest {
-    protocol: ProtocolVersion,
-    operation: String,
-    result_id: String,
-    version: String,
-    offset: u64,
-    length: u64,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields, rename_all = "camelCase")]
-struct OpenResultRequest {
-    protocol: ProtocolVersion,
-    operation: String,
-    result_id: String,
-    version: String,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields, rename_all = "camelCase")]
-struct OverviewRequest {
-    protocol: ProtocolVersion,
-    operation: String,
-    view_ref: String,
+/// A field that may be left out, but not sent as null.
+pub(crate) fn not_null<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<u64>, D::Error> {
+    u64::deserialize(deserializer).map(Some)
 }
 
 // Preserve duplicate-key errors at every nesting level before schema validation.
@@ -568,6 +431,14 @@ pub fn decode_request(bytes: &[u8]) -> Result<Request, RefusalCode> {
         return Err(RefusalCode::UpgradeRequired);
     }
     match operation {
+        "PutInput" => {
+            let request: PutInput =
+                serde_json::from_value(value).map_err(|_| RefusalCode::InvalidRequest)?;
+            if !request.valid() {
+                return Err(RefusalCode::InvalidRequest);
+            }
+            Ok(Request::PutInput(Box::new(request)))
+        }
         "ControlWork" => {
             let request: crate::protocol_control::ControlWork =
                 serde_json::from_value(value).map_err(|_| RefusalCode::InvalidRequest)?;
@@ -584,42 +455,43 @@ pub fn decode_request(bytes: &[u8]) -> Result<Request, RefusalCode> {
             }
             Ok(Request::ControlWork(Box::new(request)))
         }
-        "GetOverview" => {
-            let request: OverviewRequest =
+        "GetChat" => {
+            let request: GetChat =
                 serde_json::from_value(value).map_err(|_| RefusalCode::InvalidRequest)?;
-            let _ = (request.protocol, request.operation);
-            Ok(Request::Query(Query::GetOverview {
-                view_ref: request.view_ref,
-            }))
-        }
-        "ReadArtifact" => {
-            let request: ReadArtifactRequest =
-                serde_json::from_value(value).map_err(|_| RefusalCode::InvalidRequest)?;
-            let _ = (request.protocol, request.operation);
-            if !valid_id(&request.result_id)
-                || !valid_id(&request.version)
-                || request.length > 32768
-            {
+            if !valid_id(&request.channel_id) {
                 return Err(RefusalCode::InvalidRequest);
             }
-            Ok(Request::Query(Query::ReadArtifact {
-                result_id: request.result_id,
-                version: request.version,
+            Ok(Request::Query(Query::GetChat {
+                channel_id: request.channel_id,
+            }))
+        }
+        "ReadFile" => {
+            let request: ReadFile =
+                serde_json::from_value(value).map_err(|_| RefusalCode::InvalidRequest)?;
+            if !valid_id(&request.file_id) || request.length > 32768 || request.page == Some(0) {
+                return Err(RefusalCode::InvalidRequest);
+            }
+            Ok(Request::Query(Query::ReadFile {
+                file_id: request.file_id,
+                page: request.page,
                 offset: request.offset,
                 length: request.length,
             }))
         }
-        "OpenResult" => {
-            let request: OpenResultRequest =
+        "ControlBrain" => {
+            let request: ControlBrain =
                 serde_json::from_value(value).map_err(|_| RefusalCode::InvalidRequest)?;
-            let _ = (request.protocol, request.operation);
-            if !valid_id(&request.result_id) || !valid_id(&request.version) {
+            let named = matches!(
+                request.with,
+                Some(BrainMaker::Chatgpt | BrainMaker::Openrouter)
+            );
+            if !valid_id(&request.authority_generation)
+                || named != (request.control == BrainControl::SignIn)
+                || (!named && request.with.is_some())
+            {
                 return Err(RefusalCode::InvalidRequest);
             }
-            Ok(Request::Query(Query::OpenResult {
-                result_id: request.result_id,
-                version: request.version,
-            }))
+            Ok(Request::ControlBrain(Box::new(request)))
         }
         "GetReceipt" => {
             let request: GetReceipt =
@@ -631,80 +503,6 @@ pub fn decode_request(bytes: &[u8]) -> Result<Request, RefusalCode> {
             Ok(Request::Query(Query::GetReceipt {
                 command_id: request.command_id,
             }))
-        }
-        "EditQueued" => {
-            let request: EditQueued =
-                serde_json::from_value(value).map_err(|_| RefusalCode::InvalidRequest)?;
-            if ![
-                &request.command_id,
-                &request.authority_generation,
-                &request.queue_entry_id,
-                &request.expected_revision,
-            ]
-            .into_iter()
-            .all(|id| valid_id(id))
-            {
-                return Err(RefusalCode::InvalidRequest);
-            }
-            match &request.change {
-                QueueChange::MoveBefore { queue_entry_id } if !valid_id(queue_entry_id) => {
-                    return Err(RefusalCode::InvalidRequest);
-                }
-                QueueChange::ReplaceParts { parts } if !valid_parts(parts) => {
-                    return Err(RefusalCode::InvalidRequest);
-                }
-                _ => {}
-            }
-            Ok(Request::EditQueued(Box::new(request)))
-        }
-        "AnswerDecision" => {
-            let request: crate::protocol_decisions::AnswerDecision =
-                serde_json::from_value(value).map_err(|_| RefusalCode::InvalidRequest)?;
-            if ![
-                &request.command_id,
-                &request.authority_generation,
-                &request.decision_id,
-                &request.expected_revision,
-                &request.scope_ref,
-                &request.choice_id,
-            ]
-            .into_iter()
-            .all(|id| valid_id(id))
-                || !request.value.valid()
-                || !request.included.iter().all(|id| valid_id(id))
-                || !request.exceptions.iter().all(|exception| {
-                    let id = match exception {
-                        crate::protocol_decisions::DecisionException::Detach {
-                            work_ref, ..
-                        }
-                        | crate::protocol_decisions::DecisionException::Value {
-                            work_ref, ..
-                        } => work_ref,
-                    };
-                    valid_id(id) && exception.value().valid()
-                })
-            {
-                return Err(RefusalCode::InvalidRequest);
-            }
-            Ok(Request::AnswerDecision(Box::new(request)))
-        }
-        "ReviseDirection" => {
-            let request: crate::protocol_decisions::ReviseDirection =
-                serde_json::from_value(value).map_err(|_| RefusalCode::InvalidRequest)?;
-            if ![
-                &request.command_id,
-                &request.authority_generation,
-                &request.direction_ref,
-                &request.expected_revision,
-                &request.scope_ref,
-            ]
-            .into_iter()
-            .all(|id| valid_id(id))
-                || !request.change.valid()
-            {
-                return Err(RefusalCode::InvalidRequest);
-            }
-            Ok(Request::ReviseDirection(Box::new(request)))
         }
         "SubmitMessage" => {
             let request: SubmitMessage =

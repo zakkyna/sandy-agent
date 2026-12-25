@@ -1,0 +1,247 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:sandy/client.dart';
+import 'package:sandy/computer.dart';
+import 'package:sandy/draft.dart';
+import 'package:sandy/host.dart';
+import 'package:sandy/launcher.dart';
+import 'package:sandy/ports.dart';
+
+import 'support.dart';
+
+/// Answers General once it has been asked to try again.
+class DownHost implements HostClient {
+  final news = StreamController<HostReply>.broadcast();
+  int asked = 0;
+
+  @override
+  Stream<HostReply> get updates => news.stream;
+
+  @override
+  Future<HostReply> exchange(Map<String, Object?> request) async {
+    asked++;
+    return const ChatReply('1');
+  }
+}
+
+void main() {
+  // These run the real program, which SANDY_HOST names. A socket path has to be
+  // short, which the usual temporary directory is not.
+  late Directory dir;
+  int running() =>
+      (jsonDecode(File('${dir.path}/workspace/host.lock').readAsStringSync())
+              as Map)['pid']
+          as int;
+  SocketHost app() => SocketHost(
+    () => launchHost(
+      Directory('${dir.path}/workspace'),
+      Directory('${dir.path}/run'),
+    ),
+  );
+  setUp(() => dir = Directory('/tmp').createTempSync('sandy'));
+  tearDown(() {
+    if (File('${dir.path}/workspace/host.lock').existsSync()) {
+      Process.killPid(running());
+    }
+    dir.deleteSync(recursive: true);
+  });
+
+  Matcher answered() => isA<ChatReply>();
+
+  // Use: the person opens the app and the chat is there.
+  test('starts the program and asks for General', () async {
+    expect(await app().exchange(getChat), answered());
+  });
+
+  // Use: the answer appears while the person waits for it.
+  test('the chat is asked for again and told only when it changed', () async {
+    final path = '${dir.path}/chat.sock';
+    final server = await ServerSocket.bind(
+      InternetAddress(path, type: InternetAddressType.unix),
+      0,
+    );
+    addTearDown(server.close);
+    var asked = 0;
+    server.listen(
+      (client) => client
+          .cast<List<int>>()
+          .transform(utf8.decoder)
+          .transform(const LineSplitter())
+          .listen((line) {
+            expect(jsonDecode(line), getChat);
+            final running = ++asked < 3;
+            client.write(
+              '${jsonEncode({
+                'protocol': {'major': 1, 'minor': 0},
+                'status': 'ok',
+                'chat': {
+                  'channelId': 'general',
+                  'revision': running ? '1' : '2',
+                  'brain': {'state': 'ready', 'with': 'test'},
+                  'turns': [
+                    {
+                      'messageId': 'm1',
+                      'parts': <Object?>[],
+                      'work': {'workId': 'w', 'state': running ? 'running' : 'finished', 'revision': '1'},
+                    },
+                  ],
+                },
+              })}\n',
+            );
+          }),
+    );
+    final told = await SocketHost(() async => path).updates
+        .take(2)
+        .cast<ChatReply>()
+        .toList()
+        .timeout(const Duration(seconds: 5));
+    expect(told.map((r) => r.revision), ['1', '2']);
+  });
+
+  // Use: the app is opened while its program is already running.
+  test('a second app uses the same program', () async {
+    expect(await app().exchange(getChat), answered());
+    final first = running();
+    expect(await app().exchange(getChat), answered());
+    expect(running(), first);
+  });
+
+  // Fault: the program is killed while the app is open.
+  test(
+    'a killed program is started again and the next request answers',
+    () async {
+      final host = app();
+      expect(await host.exchange(getChat), answered());
+      final first = running();
+      Process.killPid(first, ProcessSignal.sigkill);
+      // Until the app has heard that the connection is gone.
+      await Future<void>.delayed(const Duration(milliseconds: 500));
+      expect(await host.exchange(getChat), answered());
+      expect(running(), isNot(first));
+    },
+  );
+
+  // Fault: the program stops in the middle of a reply.
+  test('a reply that ends in the middle is an error, never success', () async {
+    final path = '${dir.path}/cut.sock';
+    final server = await ServerSocket.bind(
+      InternetAddress(path, type: InternetAddressType.unix),
+      0,
+    );
+    addTearDown(server.close);
+    server.listen(
+      (client) => client.first.then((_) async {
+        // Everything but the end of the line.
+        client.write(
+          '{"protocol":{"major":1,"minor":0},"status":"ok","chat":{"revision":'
+          '"1","brain":{"state":"missing"},"turns":[]}}',
+        );
+        await client.close();
+      }),
+    );
+    await expectLater(
+      SocketHost(() async => path).exchange(getChat),
+      throwsA(isA<SocketException>()),
+    );
+  });
+
+  /// The last news of a copy of [bytes] under [name], or null when it never
+  /// ends.
+  Future<TransferUpdate?> copy(
+    HostClient host,
+    String name,
+    String bytes, {
+    void Function()? meanwhile,
+  }) async {
+    final file = File('${dir.path}/picked')..writeAsStringSync(bytes);
+    final transfer = HostTransfer(host);
+    final ended = transfer.updates
+        .firstWhere((u) => u.state != 'transferring')
+        .then<TransferUpdate?>((u) => u)
+        .timeout(const Duration(seconds: 10), onTimeout: () => null);
+    transfer.start(
+      'a1',
+      IncomingFile(name, bytes.length, file.path, id: 'i1', version: '1'),
+    );
+    meanwhile?.call();
+    return ended;
+  }
+
+  // Fault: the program stops before it says where it listens, as with a full
+  // disk, and works again later.
+  test('a copy goes on when the program can start again', () async {
+    final state = Directory('${dir.path}/workspace/state')
+      ..createSync(recursive: true);
+    Process.runSync('chmod', ['700', '${dir.path}/workspace']);
+    Process.runSync('chmod', ['755', state.path]);
+    final end = await copy(
+      app(),
+      'harga.csv',
+      'kopi Rp1000\n',
+      meanwhile: () => Timer(
+        const Duration(seconds: 2),
+        () => Process.runSync('chmod', ['700', state.path]),
+      ),
+    );
+    expect(end?.state, 'available');
+  });
+
+  // Fault: the wrong file, saved before anything was written in it.
+  test('an empty file is called empty', () async {
+    final end = await copy(app(), 'harga.csv', '');
+    expect((end?.state, end?.detail), ('failed', 'empty'));
+  });
+
+  // Fault: a name that an archive made on Windows left behind.
+  test('a file with a backslash in its name is copied', () async {
+    final end = await copy(app(), '2026\\harga.csv', 'kopi Rp1000\n');
+    expect(end?.state, 'available');
+  });
+
+  // Fault: the program cannot be started.
+  test('a program that cannot start is told to the screen', () async {
+    final host = SocketHost(
+      () async => throw const ProcessException('sandy-host', []),
+    );
+    expect(await host.updates.first, isA<UnreachableReply>());
+  });
+
+  // Fault: the program cannot be started, and the person tries again.
+  testWidgets('the screen says that the helper did not start and tries again', (
+    tester,
+  ) async {
+    for (final (language, sentence, again) in [
+      (
+        'en-US',
+        'Sandy could not start its helper. Press Try again.',
+        'Try again',
+      ),
+      (
+        'id-ID',
+        'Sandy gagal menyalakan program pembantunya. Tekan Coba lagi.',
+        'Coba lagi',
+      ),
+    ]) {
+      final host = DownHost();
+      await pumpApp(
+        tester,
+        DraftStore(tempDir()),
+        languages: [language],
+        host: host,
+      );
+      host.news.add(const UnreachableReply());
+      await tester.pumpAndSettle();
+      expect(find.text(sentence), findsOneWidget);
+      await tester.enterText(find.byKey(const Key('composer')), 'Hello');
+      await tester.tap(find.text(again));
+      await tester.pumpAndSettle();
+      expect(host.asked, 1);
+      expect(find.text(sentence), findsNothing);
+      expect(find.text('Hello'), findsOneWidget);
+    }
+  });
+}

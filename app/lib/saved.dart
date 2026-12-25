@@ -183,16 +183,13 @@ class SavedRequestView extends StatelessWidget {
       RequestStatus.updateNeeded => (t.statusUpdate, true),
       RequestStatus.stopped => (t.statusStopped, true),
       RequestStatus.copying => (
-        t.statusCopying(outbox.transfer?.computer ?? ''),
+        t.statusCopying(computerName(t, outbox.transfer?.computer ?? '')),
         false,
       ),
       RequestStatus.sending => (t.statusSending, false),
       RequestStatus.unknown => (t.statusUnknown, true),
       RequestStatus.behind => (t.statusBehind, false),
-      RequestStatus.saved => (
-        outbox.onSend == null ? t.savedNotSent : t.statusWaiting,
-        false,
-      ),
+      RequestStatus.saved => (t.statusWaiting, false),
       RequestStatus.sent => (t.statusSent, false),
     };
     // Nobody can change one that cannot be read, and one change at a time.
@@ -279,8 +276,14 @@ class SavedRequestView extends StatelessWidget {
         : copy.state;
     final status = switch (state) {
       CopyState.copying => sized(
-        t.stateCopying(computer, '${(copy.progress * 100).round()}'),
+        t.stateCopying(
+          computerName(t, computer),
+          '${(copy.progress * 100).round()}',
+        ),
       ),
+      // With one file the line under the card says it already.
+      CopyState.stopped when request.files.length == 1 =>
+        (ref.size ?? 0) > 1024 * 1024 ? size! : '',
       CopyState.stopped => sized(t.stateStopped),
       // A failure needs the words more than the size.
       CopyState.failed => failureReason(t, copy.reason),

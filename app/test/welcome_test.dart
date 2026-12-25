@@ -6,8 +6,22 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:sandy/draft.dart';
+import 'package:sandy/ports.dart';
 
 import 'support.dart';
+
+class CountingFiles implements FileSource {
+  int asked = 0;
+
+  @override
+  Future<List<IncomingFile>> browse() async {
+    asked++;
+    return const [];
+  }
+
+  @override
+  Stream<List<IncomingFile>> get drops => const Stream.empty();
+}
 
 Future<double> luminanceAt(WidgetTester tester, Offset spot) async {
   final view = tester.binding.renderViews.single;
@@ -42,43 +56,58 @@ void main() {
       },
     );
     expect(find.text('Mau dibantu apa?'), findsOneWidget);
-    await tester.tap(find.byKey(const Key('example-1')));
+    await tester.tap(find.byKey(const Key('example-0')));
     await tester.pumpAndSettle();
-    expect(state.composer.text, 'Bandingkan dua penawaran harga');
+    const words =
+        'Tulis pesan sopan meminta pemilik kos memperbaiki keran yang bocor';
+    expect(state.composer.text, words);
     expect(sent, isEmpty);
 
     // The examples give way, so a second tap cannot add to the request.
-    await tester.tap(find.byKey(const Key('example-2')), warnIfMissed: false);
+    await tester.tap(find.byKey(const Key('example-0')), warnIfMissed: false);
     await tester.pumpAndSettle();
-    expect(state.composer.text, 'Bandingkan dua penawaran harga');
-
-    state.composer.clear();
-    await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const Key('example-2')));
-    await tester.pumpAndSettle();
-    expect(state.composer.text, 'Buat undangan kumpul keluarga');
+    expect(state.composer.text, words);
   });
 
-  testWidgets('an example says that it can be tried, until something is '
-      'written', (tester) async {
+  // Owner: before trying an example a person reads what comes out of it.
+  testWidgets('an example says what comes out, until something is written', (
+    tester,
+  ) async {
     final handle = tester.ensureSemantics();
     await pumpApp(tester, DraftStore(tempDir()));
-    final example = find.semantics.byLabel(
-      RegExp(r'^Compare two price quotes\s+Try it$'),
+    final works = find.semantics.byLabel(
+      RegExp(
+        r'^Add up this sheet and tell me what stands out\s+From a sheet or a '
+        r'document: an answer with the figures\s+Try it$',
+      ),
     );
-    expect(example, findsOne);
+    expect(works, findsOne);
     await tester.enterText(find.byKey(const Key('composer')), 'Hello');
     await tester.pumpAndSettle();
-    expect(example, findsNothing);
+    expect(works, findsNothing);
     handle.dispose();
   });
 
-  testWidgets('the screen says that nothing reaches the computer yet', (
+  // Use: a first look at Sandy.
+  testWidgets('the examples ask for a file only when they need one', (
     tester,
   ) async {
+    for (final (example, asks) in [(0, 0), (1, 1), (2, 1)]) {
+      final files = CountingFiles();
+      await pumpApp(tester, DraftStore(tempDir()), ports: Ports(files: files));
+      await tester.ensureVisible(find.byKey(Key('example-$example')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(Key('example-$example')));
+      await tester.pumpAndSettle();
+      expect(files.asked, asks, reason: 'example $example');
+    }
+  });
+
+  // Owner: the person knows this is a trial version before relying on it.
+  testWidgets('the screen says that it is an early version', (tester) async {
     for (final (language, before, after) in [
-      ('en-US', 'computer is not connected yet', 'Not sent yet'),
-      ('id-ID', 'Komputer Anda belum tersambung', 'Belum terkirim'),
+      ('en-US', 'still a trial version', 'Not sent yet'),
+      ('id-ID', 'masih versi percobaan', 'Belum terkirim'),
     ]) {
       await pumpApp(tester, DraftStore(tempDir()), languages: [language]);
       expect(find.textContaining(before), findsOneWidget);
@@ -144,8 +173,8 @@ void main() {
       tester,
     ) async {
       for (final (language, example) in [
-        ('en-US', 'Write a family lunch invitation'),
-        ('id-ID', 'Buat undangan kumpul keluarga'),
+        ('en-US', 'From many photos at once: smaller ones'),
+        ('id-ID', 'Dari banyak foto sekaligus: foto yang lebih kecil'),
       ]) {
         tester.platformDispatcher.textScaleFactorTestValue = 2;
         addTearDown(tester.platformDispatcher.clearAllTestValues);

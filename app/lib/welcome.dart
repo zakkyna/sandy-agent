@@ -23,18 +23,20 @@ class Counter extends StatelessWidget {
 
   /// Once something is written, the examples step aside.
   final bool writing;
-  final ValueChanged<String> onExample;
+
+  /// The words of an example, and whether it needs a file.
+  final void Function(String request, bool files) onExample;
 
   @override
   Widget build(BuildContext context) {
     final t = AppLocalizations.of(context);
     final c = SandyColors.of(context);
     final text = Theme.of(context).textTheme;
-    // Three kinds of work, so nobody takes Sandy for a tool of one trade.
+    // Three different abilities, each with what comes out of it.
     final examples = [
-      (_Sketch.list, t.exampleExpenses),
-      (_Sketch.pair, t.exampleCompare),
-      (_Sketch.note, t.exampleInvite),
+      (_Sketch.letter, t.exampleWrite, t.exampleWriteGives, false),
+      (_Sketch.sheet, t.exampleSheet, t.exampleSheetGives, true),
+      (_Sketch.photos, t.examplePhotos, t.examplePhotosGives, true),
     ];
     return Stack(
       clipBehavior: Clip.none,
@@ -46,43 +48,60 @@ class Counter extends StatelessWidget {
           bottom: 0,
           child: ColoredBox(color: c.counter),
         ),
-        IgnorePointer(
-          ignoring: writing,
-          child: ExcludeFocus(
-            excluding: writing,
-            child: ExcludeSemantics(
-              excluding: writing,
-              child: AnimatedOpacity(
-                opacity: writing ? 0 : 1,
-                duration: MediaQuery.disableAnimationsOf(context)
-                    ? Duration.zero
-                    : motionDuration,
-                curve: motionCurve,
-                child: Padding(
-                  padding: EdgeInsets.fromLTRB(inset, 28, insetEnd, 28),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      Text(
-                        t.examplesLabel,
-                        style: text.bodyLarge!.copyWith(color: c.onCounter),
-                      ),
-                      for (final (i, (sketch, request)) in examples.indexed)
-                        Padding(
-                          padding: const EdgeInsets.only(top: 12),
-                          child: _Example(
-                            key: Key('example-$i'),
-                            sketch: sketch,
-                            request: request,
-                            onTap: () => onExample(request),
+        Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            // Said on the first screen, also while something is being written.
+            // Once files follow the composer, the band starts further down.
+            if (overlap > 0)
+              Padding(
+                padding: EdgeInsets.fromLTRB(inset, 12, insetEnd, 0),
+                child: Text(
+                  t.earlyNote,
+                  style: text.bodySmall!.copyWith(color: c.onCounter2),
+                ),
+              ),
+            IgnorePointer(
+              ignoring: writing,
+              child: ExcludeFocus(
+                excluding: writing,
+                child: ExcludeSemantics(
+                  excluding: writing,
+                  child: AnimatedOpacity(
+                    opacity: writing ? 0 : 1,
+                    duration: MediaQuery.disableAnimationsOf(context)
+                        ? Duration.zero
+                        : motionDuration,
+                    curve: motionCurve,
+                    child: Padding(
+                      padding: EdgeInsets.fromLTRB(inset, 16, insetEnd, 28),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Text(
+                            t.examplesLabel,
+                            style: text.bodyLarge!.copyWith(color: c.onCounter),
                           ),
-                        ),
-                    ],
+                          for (final (i, (sketch, request, gives, files))
+                              in examples.indexed)
+                            Padding(
+                              padding: const EdgeInsets.only(top: 12),
+                              child: _Example(
+                                key: Key('example-$i'),
+                                sketch: sketch,
+                                request: request,
+                                gives: gives,
+                                onTap: () => onExample(request, files),
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
                   ),
                 ),
               ),
             ),
-          ),
+          ],
         ),
       ],
     );
@@ -95,10 +114,11 @@ class _Example extends StatelessWidget {
     super.key,
     required this.sketch,
     required this.request,
+    required this.gives,
     required this.onTap,
   });
   final _Sketch sketch;
-  final String request;
+  final String request, gives;
   final VoidCallback onTap;
 
   @override
@@ -106,9 +126,16 @@ class _Example extends StatelessWidget {
     final t = AppLocalizations.of(context);
     final c = SandyColors.of(context);
     final text = Theme.of(context).textTheme;
-    final words = Text(
-      request,
-      style: text.bodyLarge!.copyWith(fontWeight: FontWeight.w600),
+    final words = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          request,
+          style: text.bodyLarge!.copyWith(fontWeight: FontWeight.w600),
+        ),
+        const SizedBox(height: 2),
+        Text(gives, style: text.bodySmall!.copyWith(color: c.muted)),
+      ],
     );
     final press = Container(
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
@@ -122,16 +149,32 @@ class _Example extends StatelessWidget {
     final roomy =
         MediaQuery.sizeOf(context).width >=
         MediaQuery.textScalerOf(context).scale(320);
+    final face = roomy
+        ? Row(
+            children: [
+              CustomPaint(size: const Size(40, 50), painter: sketch),
+              const SizedBox(width: 16),
+              Expanded(child: words),
+              const SizedBox(width: 12),
+              press,
+            ],
+          )
+        : Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [words, const SizedBox(height: 8), press],
+          );
+    const padding = EdgeInsets.fromLTRB(16, 12, 12, 12);
+    final shape = RoundedRectangleBorder(
+      borderRadius: BorderRadius.circular(14),
+    );
     // A button, so the card says so and takes keyboard focus.
     return TextButton(
       style:
           TextButton.styleFrom(
             backgroundColor: c.raised,
-            padding: const EdgeInsets.fromLTRB(16, 12, 12, 12),
+            padding: padding,
             alignment: AlignmentDirectional.centerStart,
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(14),
-            ),
+            shape: shape,
           ).copyWith(
             // The ring lies on the counter, so it takes the counter's ink.
             side: WidgetStateProperty.resolveWith(
@@ -145,20 +188,7 @@ class _Example extends StatelessWidget {
             ),
           ),
       onPressed: onTap,
-      child: roomy
-          ? Row(
-              children: [
-                CustomPaint(size: const Size(40, 50), painter: sketch),
-                const SizedBox(width: 16),
-                Expanded(child: words),
-                const SizedBox(width: 12),
-                press,
-              ],
-            )
-          : Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [words, const SizedBox(height: 8), press],
-            ),
+      child: face,
     );
   }
 }
@@ -169,11 +199,19 @@ class _Sketch extends CustomPainter {
   const _Sketch(this._draw);
   final void Function(_Sheet sheet) _draw;
 
-  static const list = _Sketch(_list);
-  static const pair = _Sketch(_pair);
-  static const note = _Sketch(_note);
+  static const letter = _Sketch(_letter);
+  static const sheet = _Sketch(_table);
+  static const photos = _Sketch(_photos);
 
-  static void _list(_Sheet s) {
+  static void _letter(_Sheet s) {
+    s.bar(.14, .20, .34, strong: true);
+    for (final y in [.40, .50, .60, .70]) {
+      s.bar(.14, y, .72);
+    }
+    s.bar(.14, .84, .30);
+  }
+
+  static void _table(_Sheet s) {
     s.bar(.14, .20, .52, strong: true);
     for (final y in [.38, .52, .66]) {
       s.bar(.14, y, .36);
@@ -184,20 +222,9 @@ class _Sketch extends CustomPainter {
     s.bar(.62, .84, .24, strong: true);
   }
 
-  static void _pair(_Sheet s) {
-    s.mark(.55, .50, .36, height: .68);
-    for (final x in [.13, .60]) {
-      s.bar(x, .24, .16, strong: true);
-      for (final y in [.44, .58, .72]) {
-        s.bar(x, y, .27);
-      }
-    }
-  }
-
-  static void _note(_Sheet s) {
-    s.bar(.14, .20, .44, strong: true);
-    for (final (y, width) in [(.40, .72), (.54, .66), (.68, .72), (.82, .38)]) {
-      s.bar(.14, y, width);
+  static void _photos(_Sheet s) {
+    for (final (x, y) in [(.12, .14), (.54, .14), (.12, .52), (.54, .52)]) {
+      s.mark(x, y + .16, .34, height: .30);
     }
   }
 

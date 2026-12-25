@@ -1,0 +1,1405 @@
+//! The loop: ask the brain, run what it asks for, write both down, repeat.
+//! What it needs to go on after a crash is in the journal.
+use crate::names::one_name;
+use crate::store::journal::{Asked, Attached, CallRow, Handed, Job, LEFT_OUT, NewFile, StepRow};
+use crate::workspace::Workspace;
+use sandy_core::agent::{
+    Brain, Entry, Outcome, RAN_WELL, Step, TIMED_OUT, ToolSpec, Tools, Trouble,
+};
+use sandy_core::policy::gate::{Kind, allows, repeats};
+use sandy_core::ports::{Artifact, Artifacts, Cancellation, UnixMillis};
+use sandy_core::protocol::{MessagePart, ReferenceTarget, RefusalCode};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use sha2::{Digest, Sha256};
+use std::cell::Cell;
+use std::collections::{HashMap, HashSet};
+use std::fs::{self, DirBuilder, OpenOptions};
+use std::io::{self, Read, Write};
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+const RULES: &str = include_str!("prompt.txt");
+const MAX_CALLS: usize = 60;
+const MAX_TIME_MS: u64 = 15 * 60 * 1000;
+/// Older jobs the brain is shown, the one before the current one included.
+const MAX_OLDER: usize = 20;
+const MAX_FOLDER_FILES: usize = 50;
+const MAX_HANDED_FILES: usize = 50;
+/// The times a made file that does not open goes back to the brain.
+const MAX_BAD_FILES: usize = 2;
+/// The steps in a row with the same calls and outcomes that end the tools.
+const MAX_SAME_STEPS: usize = 3;
+/// The levels of folders a handed file may lie in, and the bytes of each name.
+const MAX_DEPTH: usize = 5;
+const MAX_FOLDER_BYTES: usize = 80;
+/// The folders of a job folder, which the person does not know of.
+const INNER: [&str; 4] = ["attached/", "results/", "work/", "out/"];
+
+/// Why Sandy wrote a step.
+const BAD_FILES: &str = "files";
+const INNER_NAMES: &str = "names";
+const CEILING: &str = "ceiling";
+
+/// Works on jobs until the workspace closes.
+pub fn run(workspace: &Workspace, brain: &dyn Brain, tools: &dyn Tools) {
+    // What a script left running when Sandy was killed ends now.
+    for entry in fs::read_dir(&workspace.jobs)
+        .into_iter()
+        .flatten()
+        .flatten()
+    {
+        if entry.path().is_dir() {
+            tools.end(&entry.path());
+        }
+    }
+    let (mut was_ready, mut aside) = (None, HashMap::new());
+    while !workspace.closed() {
+        let seen = workspace.signals();
+        match once(workspace, brain, tools, &mut was_ready, &mut aside) {
+            Ok(true) => {}
+            // A second is short enough for work that waits for a time or a brain.
+            Ok(false) => workspace.wait(Some(seen), Duration::from_secs(1)),
+            Err(_) => workspace.wait(None, Duration::from_millis(200)),
+        }
+    }
+}
+
+/// Works until no job can go on.
+pub fn run_until_idle(workspace: &Workspace, brain: &dyn Brain, tools: &dyn Tools) {
+    let (mut was_ready, mut aside) = (None, HashMap::new());
+    while once(workspace, brain, tools, &mut was_ready, &mut aside) == Ok(true) {}
+}
+
+/// Jobs, each at its revision, whose progress could not be written down. Asking
+/// for them again would only use up the person's plan.
+type Aside = HashMap<(String, i64), Job>;
+
+/// Works on one job. False when there is none.
+fn once(
+    workspace: &Workspace,
+    brain: &dyn Brain,
+    tools: &dyn Tools,
+    was_ready: &mut Option<bool>,
+    aside: &mut Aside,
+) -> Result<bool, RefusalCode> {
+    if workspace.closed() {
+        return Ok(false);
+    }
+    let store = &workspace.store;
+    // Only when it turns ready: a brain that is ready and still refuses would
+    // otherwise be asked without end. A limit ends early only when the brain was
+    // seen away first, as when another account is signed in.
+    let ready = brain.ready();
+    let turned = ready && *was_ready != Some(true);
+    store.wake(
+        workspace.clock.now(),
+        turned,
+        ready && *was_ready == Some(false),
+    )?;
+    *was_ready = Some(ready);
+    // What could not be written down may fit now. A job that is no longer held
+    // is left alone by the write.
+    aside.retain(|_, job| {
+        store
+            .trouble(job, Trouble::Broken, workspace.clock.now())
+            .is_err()
+    });
+    sweep(&workspace.jobs, &store.unfinished()?, tools);
+    let Some(job) = store.take(aside)? else {
+        return Ok(false);
+    };
+    let folder = workspace.jobs.join(&job.id);
+    let turn = Turn {
+        lost: Cell::new(false),
+        workspace,
+        brain,
+        tools,
+        taken: workspace.clock.now(),
+        job,
+        folder,
+    };
+    if let Err(code) = turn.work() {
+        // Going on would ask the brain or run the tool again. Other failures
+        // cost nothing to try again.
+        if turn.lost.get() && !workspace.closed() {
+            aside.insert((turn.job.id.clone(), turn.job.revision), turn.job.clone());
+            // A change this small may fit where the answer did not.
+            let _ = turn.trouble(Trouble::Broken);
+        }
+        return Err(code);
+    }
+    Ok(true)
+}
+
+/// Removes the folders of jobs that are over.
+fn sweep(jobs: &Path, unfinished: &[String], tools: &dyn Tools) {
+    let Ok(entries) = fs::read_dir(jobs) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        let id = name.strip_suffix(".json").unwrap_or(&name);
+        if !unfinished.iter().any(|job| job == id) {
+            let path = entry.path();
+            if path.is_dir() {
+                tools.end(&path);
+                remove_folder(&path);
+            } else {
+                let _ = fs::remove_file(path);
+            }
+        }
+    }
+}
+
+/// Removes a folder, also when a script closed folders inside it. What fails is
+/// tried again at the next sweep.
+fn remove_folder(folder: &Path) {
+    open_folders(folder);
+    if let Err(error) = fs::remove_dir_all(folder) {
+        eprintln!("host: a job folder could not be removed: {}", error.kind());
+    }
+}
+
+fn remove_folder_if_there(folder: &Path) {
+    if folder.exists() {
+        remove_folder(folder);
+    }
+}
+
+/// Every file once, as the person may be shown it: its name, with the folder it
+/// was sorted into.
+fn shown_names(files: &[String]) -> Vec<String> {
+    let mut names = Vec::new();
+    for file in files {
+        let (folder, name) = made_place(Path::new(""), Path::new(file));
+        let name = within(&folder, &name);
+        if !names.contains(&name) {
+            names.push(name);
+        }
+    }
+    names
+}
+
+/// Makes every folder below enterable and writable. Links are not followed.
+fn open_folders(folder: &Path) {
+    if !fs::symlink_metadata(folder).is_ok_and(|found| found.is_dir()) {
+        return;
+    }
+    let _ = fs::set_permissions(folder, fs::Permissions::from_mode(0o700));
+    for entry in fs::read_dir(folder).into_iter().flatten().flatten() {
+        open_folders(&entry.path());
+    }
+}
+
+/// One job being worked on.
+struct Turn<'a> {
+    workspace: &'a Workspace,
+    brain: &'a dyn Brain,
+    tools: &'a dyn Tools,
+    job: Job,
+    folder: PathBuf,
+    taken: UnixMillis,
+    /// What the brain or a tool said could not be written down.
+    lost: Cell<bool>,
+}
+
+impl Cancellation for Turn<'_> {
+    fn cancelled(&self) -> bool {
+        // Storage that cannot be read does not end a program that works.
+        self.workspace.closed() || self.workspace.store.holds(&self.job) == Ok(false)
+    }
+}
+
+/// A file of the chat, under the path it has in the job folder.
+struct Copy {
+    path: String,
+    artifact: Artifact,
+    seq: i64,
+}
+
+/// The paths of the chat's files, the same for every job of the chat.
+struct Paths {
+    /// By name as it was sent and content.
+    attached: HashMap<(String, String), String>,
+    /// By the id of every handed version.
+    results: HashMap<String, String>,
+    copies: Vec<Copy>,
+}
+
+impl Paths {
+    /// The paths as the disk has them, and the names of the files it does not
+    /// have.
+    fn on_disk(mut self, placed: &[Placed]) -> (Self, Vec<String>) {
+        let by_plan: HashMap<&str, Option<&String>> = placed
+            .iter()
+            .map(|file| (file.planned.as_str(), file.path.as_ref()))
+            .collect();
+        let there = |path: &mut String| match by_plan.get(path.as_str()) {
+            Some(Some(found)) => {
+                path.clone_from(found);
+                true
+            }
+            _ => false,
+        };
+        self.attached.retain(|_, path| there(path));
+        self.results.retain(|_, path| there(path));
+        let unread = placed
+            .iter()
+            .filter(|file| file.path.is_none())
+            .map(|file| file.planned.clone())
+            .collect();
+        (self, unread)
+    }
+}
+
+/// `seq` is the message being worked on and `referenced` the earlier results it
+/// points at: its files are all there, whatever their number.
+fn paths(attached: &[Attached], handed: &[Handed], seq: i64, referenced: &[String]) -> Paths {
+    let mut names = HashMap::new();
+    let mut used = HashSet::new();
+    let mut copies = Vec::new();
+    for file in attached {
+        let key = (file.name.clone(), file.digest.clone());
+        let path = names.entry(key).or_insert_with(|| {
+            let path = format!("attached/{}", free_name(&clean_name(&file.name), &mut used));
+            if let Some(size) = file.size.filter(|_| file.has_work) {
+                copies.push(Copy {
+                    path: path.clone(),
+                    artifact: Artifact {
+                        digest: file.digest.clone(),
+                        size,
+                    },
+                    seq: file.seq,
+                });
+            }
+            path
+        });
+        // A file that arrived only with a later message of the same content.
+        if let Some(size) = file.size.filter(|_| file.has_work)
+            && !copies.iter().any(|copy| copy.path == *path)
+        {
+            copies.push(Copy {
+                path: path.clone(),
+                artifact: Artifact {
+                    digest: file.digest.clone(),
+                    size,
+                },
+                seq: file.seq,
+            });
+        }
+    }
+    let mut newest: HashMap<String, &Handed> = HashMap::new();
+    for file in handed {
+        let held = newest
+            .entry(one_name(&within(&file.folder, &file.name)))
+            .or_insert(file);
+        // The same number twice is the same file, so the later handing is it.
+        if file.version >= held.version {
+            *held = file;
+        }
+    }
+    let mut results = HashMap::new();
+    for file in handed {
+        let latest = newest[&one_name(&within(&file.folder, &file.name))];
+        results.insert(
+            file.id.clone(),
+            format!("results/{}", within(&latest.folder, &latest.name)),
+        );
+    }
+    for file in newest.into_values() {
+        copies.push(Copy {
+            path: format!("results/{}", within(&file.folder, &file.name)),
+            artifact: Artifact {
+                digest: file.digest.clone(),
+                size: file.size,
+            },
+            seq: file.seq,
+        });
+    }
+    copies.sort_by(|a, b| (a.seq, &a.path).cmp(&(b.seq, &b.path)));
+    let current: HashSet<String> = attached
+        .iter()
+        .filter(|file| file.seq == seq)
+        .filter_map(|file| names.get(&(file.name.clone(), file.digest.clone())))
+        .chain(referenced.iter().filter_map(|id| results.get(id)))
+        .cloned()
+        .collect();
+    let older = copies.iter().filter(|c| !current.contains(&c.path)).count();
+    let mut too_many = older.saturating_sub(MAX_FOLDER_FILES);
+    copies.retain(|copy| {
+        let goes = too_many > 0 && !current.contains(&copy.path);
+        too_many -= usize::from(goes);
+        !goes
+    });
+    // The brain is told of no file that is not there.
+    let copied: HashSet<&String> = copies.iter().map(|copy| &copy.path).collect();
+    names.retain(|_, path| copied.contains(path));
+    results.retain(|_, path| copied.contains(path));
+    Paths {
+        attached: names,
+        results,
+        copies,
+    }
+}
+
+/// What became of one file when the job folder was made. Kept beside the folder,
+/// so that a job taken up again names the same files.
+#[derive(Serialize, Deserialize)]
+struct Placed {
+    planned: String,
+    /// The path the disk gave it. None when it could not be copied.
+    path: Option<String>,
+    digest: String,
+}
+
+/// Writes a new file under `planned`, or under the next name the disk has free.
+/// A name the disk refuses is replaced by a plain one, and folders it cannot
+/// make are left out.
+fn place(folder: &Path, planned: &str, bytes: &[u8]) -> io::Result<String> {
+    let (mut into, name) = planned.rsplit_once('/').unwrap_or_default();
+    let mut private = DirBuilder::new();
+    private.mode(0o700).recursive(true);
+    if private.create(folder.join(into)).is_err() {
+        into = into.split('/').next().unwrap_or(into);
+    }
+    let (mut stem, mut ending) = split_name(name);
+    let mut path = format!("{into}/{name}");
+    let mut plain = false;
+    let mut number = 1;
+    loop {
+        let made = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o400)
+            .open(folder.join(&path));
+        match made {
+            Ok(mut file) => {
+                return file
+                    .write_all(bytes)
+                    .map(|()| path.clone())
+                    .inspect_err(|_| {
+                        let _ = fs::remove_file(folder.join(&path));
+                    });
+            }
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => number += 1,
+            Err(_) if !plain => {
+                plain = true;
+                stem = "file";
+                if !ending.bytes().skip(1).all(|b| b.is_ascii_alphanumeric()) {
+                    ending = "";
+                }
+                path = format!("{into}/{stem}{ending}");
+                continue;
+            }
+            Err(error) => return Err(error),
+        }
+        path = format!("{into}/{stem} ({number}){ending}");
+    }
+}
+
+/// A made file's final name, which is checked and then saved as it is.
+fn made_name(name: &str) -> String {
+    let name = clean_name(name).replace(':', "_");
+    // A leading dot would hide the file, and cutting can leave a space at the end.
+    let name = name.trim_start_matches(|c: char| c == '.' || c.is_whitespace());
+    match name.trim_end() {
+        "" => "file".into(),
+        name => name.into(),
+    }
+}
+
+/// The folder and the name a draft is handed over under, from where it lies in
+/// out/. Folders deeper than are kept stand in front of the name.
+fn made_place(out: &Path, file: &Path) -> (String, String) {
+    let parts: Vec<_> = file
+        .strip_prefix(out)
+        .unwrap_or(file)
+        .iter()
+        .map(|part| part.to_string_lossy())
+        .collect();
+    let kept = parts.len().saturating_sub(1).min(MAX_DEPTH);
+    let folders: Vec<_> = parts[..kept]
+        .iter()
+        .map(|part| made_name(&shorten(part, MAX_FOLDER_BYTES)))
+        .collect();
+    (folders.join("/"), made_name(&parts[kept..].join(" - ")))
+}
+
+/// A file's name with its folder in front. An empty folder is none.
+fn within(folder: &str, name: &str) -> String {
+    match folder {
+        "" => name.into(),
+        folder => format!("{folder}/{name}"),
+    }
+}
+
+/// `folder` with every level spelled as `spellings` already has it, which
+/// learns the levels it has not.
+fn as_spelled(folder: &str, spellings: &mut HashMap<String, String>) -> String {
+    let mut spelled = String::new();
+    for part in folder.split('/').filter(|part| !part.is_empty()) {
+        let next = within(&spelled, part);
+        spelled = spellings.entry(one_name(&next)).or_insert(next).clone();
+    }
+    spelled
+}
+
+/// Adds the folders that the file at `path` in the job folder lies in, each with
+/// what the person sees it as; `folder` is where they see the file.
+fn folders_as_seen(seen: &mut Vec<(String, String)>, path: &str, folder: &str) {
+    let parts: Vec<_> = path.split('/').collect();
+    let shown: Vec<_> = folder.split('/').filter(|part| !part.is_empty()).collect();
+    // The first part is one of the job folder's own, the last the file.
+    for depth in 1..=shown.len().min(parts.len().saturating_sub(2)) {
+        let path = parts[..=depth].join("/");
+        let shown = shown[..depth].join("/");
+        seen.push((format!("{path}/"), shown.clone()));
+        seen.push((path, shown));
+    }
+}
+
+/// Every path of an attached file with its name. Files that share a name keep
+/// the number their path has, which alone tells them apart.
+fn attached_as_seen(attached: &HashMap<(String, String), String>) -> Vec<(String, String)> {
+    let same = |name: &str| one_name(&clean_name(name));
+    let mut count = HashMap::new();
+    for (name, _) in attached.keys() {
+        *count.entry(same(name)).or_insert(0) += 1;
+    }
+    attached
+        .iter()
+        .map(|((name, _), path)| {
+            let shown = match path.rsplit_once('/') {
+                Some((_, numbered)) if count[&same(name)] > 1 => numbered.into(),
+                _ => clean_name(name),
+            };
+            (path.clone(), shown)
+        })
+        .collect()
+}
+
+/// `say` with every path of a file of this job replaced by the name the person
+/// sees that file under. The brain is told paths and repeats them.
+fn as_seen(say: &str, mut files: Vec<(String, String)>) -> String {
+    // The longest first, as one path may be the start of another.
+    files.sort_by_key(|(path, _)| std::cmp::Reverse(path.len()));
+    let mut told = String::with_capacity(say.len());
+    let mut at = 0;
+    while let Some(next) = say[at..].chars().next() {
+        let file = files.iter().find(|(path, _)| {
+            say[at..].starts_with(path.as_str()) && alone(&say[..at], &say[at + path.len()..])
+        });
+        match file {
+            Some((path, name)) => {
+                told.push_str(name);
+                at += path.len();
+            }
+            None => {
+                told.push(next);
+                at += next.len_utf8();
+            }
+        }
+    }
+    told
+}
+
+/// Whether `say` names one of these folders as a word of its own.
+fn names_any(say: &str, folders: &[&str]) -> bool {
+    folders.iter().any(|folder| {
+        say.match_indices(folder)
+            .any(|(at, _)| alone(&say[..at], &say[at + folder.len()..]))
+    })
+}
+
+/// Whether a path found between these is not part of a longer one.
+fn alone(before: &str, after: &str) -> bool {
+    let joins = |c: char| c.is_alphanumeric() || "_-./\\".contains(c);
+    let mut after = after.chars();
+    !before.chars().next_back().is_some_and(joins)
+        && match after.next() {
+            // A full stop ends a sentence unless a name goes on after it.
+            Some('.') => !after.next().is_some_and(char::is_alphanumeric),
+            Some(c) => !(c.is_alphanumeric() || c == '_' || c == '/'),
+            None => true,
+        }
+}
+
+/// A name that cannot leave its folder or disguise itself.
+fn clean_name(name: &str) -> String {
+    let name: String = name
+        .chars()
+        .map(|c| match c {
+            '/' | '\\' => '_',
+            // Characters that start a new line.
+            '\u{2028}' | '\u{2029}' => '_',
+            // Characters that change the direction text is read in.
+            '\u{061c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' => '_',
+            '\u{2066}'..='\u{2069}' => '_',
+            c if c.is_control() => '_',
+            c => c,
+        })
+        .collect();
+    match name.as_str() {
+        "" | "." | ".." => "file".into(),
+        _ => shorten(&name, 200),
+    }
+}
+
+/// At most `bytes` long, keeping the ending.
+fn shorten(name: &str, bytes: usize) -> String {
+    if name.len() <= bytes {
+        return name.into();
+    }
+    let (stem, ending) = split_name(name);
+    let ending = if ending.len() > 20 { "" } else { ending };
+    let mut end = (bytes - ending.len()).min(stem.len());
+    while !stem.is_char_boundary(end) {
+        end -= 1;
+    }
+    format!("{}{ending}", &stem[..end])
+}
+
+fn split_name(name: &str) -> (&str, &str) {
+    match name.rfind('.') {
+        Some(dot) if dot > 0 => name.split_at(dot),
+        _ => (name, ""),
+    }
+}
+
+/// `name`, or `name (2)` and so on until it is free.
+fn free_name(name: &str, used: &mut HashSet<String>) -> String {
+    let (stem, ending) = split_name(name);
+    let mut free = name.to_string();
+    let mut number = 1;
+    while !used.insert(one_name(&free)) {
+        number += 1;
+        free = format!("{stem} ({number}){ending}");
+    }
+    free
+}
+
+fn hex(bytes: &[u8]) -> String {
+    Sha256::digest(bytes)
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
+/// The bytes of a plain file. A link is not followed.
+fn read_plain(path: &Path) -> io::Result<Vec<u8>> {
+    let mut file = OpenOptions::new()
+        .read(true)
+        .custom_flags(nix::libc::O_NOFOLLOW | nix::libc::O_NONBLOCK)
+        .open(path)?;
+    let found = file.metadata()?;
+    // A second name anywhere would make it somebody else's file too.
+    if !found.is_file() || found.nlink() != 1 {
+        return Err(io::Error::other("not a file"));
+    }
+    let mut bytes = Vec::new();
+    file.read_to_end(&mut bytes)?;
+    Ok(bytes)
+}
+
+/// Every plain file under `folder`, in the order of their paths. Links and
+/// hidden files are left out.
+fn drafts(folder: &Path, found: &mut Vec<PathBuf>) -> io::Result<()> {
+    let mut entries = fs::read_dir(folder)?.collect::<io::Result<Vec<_>>>()?;
+    entries.sort_by_key(|entry| entry.file_name());
+    for entry in entries {
+        if entry.file_name().to_string_lossy().starts_with('.') {
+            continue;
+        }
+        let kind = entry.file_type()?;
+        if kind.is_dir() {
+            drafts(&entry.path(), found)?;
+        } else if kind.is_file() {
+            found.push(entry.path());
+        }
+    }
+    Ok(())
+}
+
+/// The words of a message and the files it names.
+fn words(asked: &Asked, paths: &Paths) -> (String, Vec<String>) {
+    let mut text = Vec::new();
+    let mut files = Vec::new();
+    for part in &asked.parts {
+        match part {
+            MessagePart::Text { text: words, .. } => text.push(words.as_str()),
+            MessagePart::Attachment { name, digest, .. } => {
+                let digest = digest.strip_prefix("sha256:").unwrap_or(digest);
+                files.extend(paths.attached.get(&(name.clone(), digest.into())).cloned());
+            }
+            MessagePart::Reference {
+                target: ReferenceTarget::Result,
+                id,
+                ..
+            } => files.extend(paths.results.get(id).cloned()),
+            MessagePart::Reference { .. } => {}
+        }
+    }
+    (text.join("\n"), files)
+}
+
+fn person(asked: &Asked, paths: &Paths, talk: &mut Vec<Entry>) {
+    let (text, files) = words(asked, paths);
+    talk.push(Entry::Person { text, files });
+    if let Some(language) = &asked.language {
+        talk.push(Entry::Sandy(format!(
+            "Write the answer and any files in this language: {language}"
+        )));
+    }
+}
+
+/// Whether a call cannot have got the job further: it only read, it did not run,
+/// or its program ended with an error. One that the time limit ended may have got
+/// further.
+fn got_nowhere(row: &CallRow) -> bool {
+    match (&row.outcome, row.kind) {
+        (Some(Outcome::Refused(_)), _) | (_, Some(Kind::Read)) => true,
+        (Some(Outcome::Done { text, .. }), Some(Kind::Run)) => {
+            !text.starts_with(RAN_WELL) && !text.starts_with(TIMED_OUT)
+        }
+        _ => false,
+    }
+}
+
+/// Whether the brain goes in a circle: its last steps got it nowhere, asked for
+/// the same and were told the same. A call that ran well may have changed a
+/// file, so it does not count. Read from the journal, so that a restart changes
+/// nothing.
+fn circling(steps: &[StepRow]) -> bool {
+    fn done(step: &StepRow) -> impl Iterator<Item = (&str, &Value, &Option<Outcome>)> {
+        step.calls
+            .iter()
+            .map(|row| (row.call.tool.as_str(), &row.call.arguments, &row.outcome))
+    }
+    let Some(from) = steps.len().checked_sub(MAX_SAME_STEPS) else {
+        return false;
+    };
+    let last = &steps[from..];
+    last.iter().all(|step| {
+        !step.calls.is_empty()
+            && step.calls.iter().all(got_nowhere)
+            && done(step).eq(done(&last[0]))
+    })
+}
+
+/// A job as it went, step by step.
+fn in_full(steps: &[StepRow], answer_files: &[String], talk: &mut Vec<Entry>) {
+    for (at, step) in steps.iter().enumerate() {
+        if step.sandy {
+            talk.push(Entry::Sandy(match step.keep.as_deref() {
+                Some(LEFT_OUT) => format!(
+                    "These made files could not be handed over and were not handed over to the person: {}",
+                    step.say.replace('\n', ", ")
+                ),
+                _ => step.say.clone(),
+            }));
+            continue;
+        }
+        // What Sandy noted after the answer does not come between it and its files.
+        let last = step.calls.is_empty() && steps[at + 1..].iter().all(|later| later.sandy);
+        talk.push(Entry::Said {
+            text: step.say.clone(),
+            files: if last { answer_files.to_vec() } else { vec![] },
+            keep: step.keep.clone(),
+        });
+        for row in &step.calls {
+            talk.push(Entry::Call(row.call.clone()));
+            talk.push(Entry::Outcome {
+                call: row.call.id.clone(),
+                outcome: row
+                    .outcome
+                    .clone()
+                    .unwrap_or_else(|| Outcome::Refused("Not done.".into())),
+            });
+        }
+    }
+}
+
+/// The time shifted so that its UTC date is the date on this computer.
+fn local(now: UnixMillis) -> UnixMillis {
+    let seconds = (now.0 / 1000) as nix::libc::time_t;
+    // SAFETY: tm is plain data, and both pointers are valid for the call.
+    let offset = unsafe {
+        let mut tm: nix::libc::tm = std::mem::zeroed();
+        if nix::libc::localtime_r(&seconds, &mut tm).is_null() {
+            0
+        } else {
+            tm.tm_gmtoff
+        }
+    };
+    UnixMillis(now.0.saturating_add_signed(offset * 1000))
+}
+
+/// The date of a time, in UTC.
+fn date(now: UnixMillis) -> String {
+    // Howard Hinnant's days-to-civil.
+    let days = (now.0 / 86_400_000) as i64 + 719_468;
+    let era = days / 146_097;
+    let day_of_era = days % 146_097;
+    let year_of_era =
+        (day_of_era - day_of_era / 1460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
+    let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
+    let month = (5 * day_of_year + 2) / 153;
+    let day = day_of_year - (153 * month + 2) / 5 + 1;
+    let month = if month < 10 { month + 3 } else { month - 9 };
+    let year = year_of_era + era * 400 + i64::from(month <= 2);
+    format!("{year:04}-{month:02}-{day:02}")
+}
+
+impl Turn<'_> {
+    fn work(&self) -> Result<(), RefusalCode> {
+        let store = &self.workspace.store;
+        let (attached, handed) = store.chat_files(&self.job)?;
+        let referenced: Vec<String> = store
+            .asked(&self.job, 1)?
+            .iter()
+            .flat_map(|asked| &asked.parts)
+            .filter_map(|part| match part {
+                MessagePart::Reference { id, .. } => Some(id.clone()),
+                _ => None,
+            })
+            .collect();
+        let paths = paths(&attached, &handed, self.job.seq, &referenced);
+        // A folder made for other files than the talk now tells of, because an
+        // earlier job went on in the meantime, is made again, and the steps
+        // that rest on it are done again.
+        let steps = store.steps(&self.job.id)?;
+        if self.folder.is_dir() && (steps.is_empty() || !self.made_for(&paths.copies)) {
+            if !self.tools.end(&self.folder) {
+                return self.trouble(Trouble::Broken);
+            }
+            if store.forget_steps(&self.job)?.is_none() {
+                return Ok(());
+            }
+            remove_folder(&self.folder);
+        }
+        // A folder that cannot be made must not hold back the other jobs.
+        let Ok(placed) = self.make_folder(&paths.copies) else {
+            return self.trouble(Trouble::Broken);
+        };
+        let (paths, unread) = paths.on_disk(&placed);
+        while !self.cancelled() {
+            let steps = store.steps(&self.job.id)?;
+            let calls: usize = steps.iter().map(|step| step.calls.len()).sum();
+            if let Some(step) = steps.last()
+                && !step.sandy
+            {
+                if step.calls.is_empty() {
+                    if self.hand_over(&steps, &paths, &handed)? {
+                        return Ok(());
+                    }
+                    continue;
+                }
+                if step.calls.iter().any(|call| call.outcome.is_none()) {
+                    self.run_calls(step, calls - step.calls.len())?;
+                    continue;
+                }
+            }
+            // Only the same answer is still wanted, without the inner names.
+            let again = steps
+                .last()
+                .is_some_and(|step| step.sandy && step.keep.as_deref() == Some(INNER_NAMES));
+            let last_is_ceiling = steps
+                .last()
+                .is_some_and(|step| step.sandy && step.keep.as_deref() == Some(CEILING));
+            let ceiling = !again && (last_is_ceiling || self.at_ceiling(calls) || circling(&steps));
+            if ceiling && !last_is_ceiling {
+                store.add_sandy_step(
+                    &self.job,
+                    "The limit of work for one request is reached. Use no more tools. Answer now: say how far you got and what is left.",
+                    CEILING,
+                    self.workspace.clock.now(),
+                )?;
+                continue;
+            }
+            let specs = if ceiling || again {
+                Vec::new()
+            } else {
+                self.tools.specs()
+            };
+            let asked = self.ask(&paths, &unread, &handed, &steps, &specs);
+            if self.cancelled() {
+                break;
+            }
+            // Whatever comes back is the answer. Where nothing does, the answer
+            // there was stays: finished work does not wait to be said better.
+            let asked = if again {
+                let mut step = asked.unwrap_or_default();
+                if !step.calls.is_empty() {
+                    // What it keeps may tell of calls that will not run.
+                    step.calls.clear();
+                    step.keep = None;
+                }
+                if step.say.trim().is_empty() {
+                    step.say = steps
+                        .iter()
+                        .rev()
+                        .find(|step| !step.sandy)
+                        .map(|step| step.say.clone())
+                        .unwrap_or_default();
+                }
+                Ok(step)
+            } else {
+                asked
+            };
+            match asked {
+                Ok(step) if step.calls.is_empty() && step.say.trim().is_empty() => {
+                    return self.trouble(if ceiling {
+                        Trouble::TooLong
+                    } else {
+                        Trouble::Broken
+                    });
+                }
+                Ok(step) if ceiling && !step.calls.is_empty() => {
+                    return self.trouble(Trouble::TooLong);
+                }
+                Ok(step) => {
+                    let known: Vec<_> = step
+                        .calls
+                        .iter()
+                        .map(|call| {
+                            let spec = specs.iter().find(|spec| spec.name == call.tool);
+                            (call.clone(), spec.map(|spec| spec.kind))
+                        })
+                        .collect();
+                    self.kept(store.add_brain_step(
+                        &self.job,
+                        &step.say,
+                        step.keep.as_deref(),
+                        step.used,
+                        &known,
+                        self.workspace.clock.now(),
+                    ))?;
+                }
+                // What the person can wait out or mend is said as it is.
+                Err(Trouble::Broken) if ceiling => return self.trouble(Trouble::TooLong),
+                Err(trouble) => return self.trouble(trouble),
+            }
+        }
+        Ok(())
+    }
+
+    fn trouble(&self, trouble: Trouble) -> Result<(), RefusalCode> {
+        let now = self.workspace.clock.now();
+        self.kept(self.workspace.store.trouble(&self.job, trouble, now))?;
+        Ok(())
+    }
+
+    /// Notes a write that lost what cost something to get.
+    fn kept<T>(&self, written: Result<T, RefusalCode>) -> Result<T, RefusalCode> {
+        if written.is_err() {
+            self.lost.set(true);
+        }
+        written
+    }
+
+    fn at_ceiling(&self, calls: usize) -> bool {
+        calls >= MAX_CALLS
+            || self.workspace.clock.now().0.saturating_sub(self.taken.0) >= MAX_TIME_MS
+    }
+
+    /// Copies of the chat's files for the tools to work on. Made once. A file
+    /// that cannot be copied is left out.
+    fn make_folder(&self, copies: &[Copy]) -> io::Result<Vec<Placed>> {
+        if self.folder.is_dir() {
+            return Ok(self.manifest().unwrap_or_default());
+        }
+        let new = self.folder.with_extension("new");
+        if new.exists() {
+            fs::remove_dir_all(&new)?;
+        }
+        let mut private = DirBuilder::new();
+        private.mode(0o700);
+        private.create(&new)?;
+        for name in ["attached", "results", "work", "out"] {
+            private.create(new.join(name))?;
+        }
+        let placed: Vec<Placed> = copies
+            .iter()
+            .map(|copy| Placed {
+                planned: copy.path.clone(),
+                path: self
+                    .workspace
+                    .files
+                    .open(&copy.artifact)
+                    .and_then(|bytes| place(&new, &copy.path, &bytes))
+                    .ok(),
+                digest: copy.artifact.digest.clone(),
+            })
+            .collect();
+        // Beside the folder, where no tool writes.
+        fs::write(
+            self.folder.with_extension("json"),
+            serde_json::to_vec(&placed)?,
+        )?;
+        fs::rename(new, &self.folder)?;
+        Ok(placed)
+    }
+
+    fn manifest(&self) -> Option<Vec<Placed>> {
+        let bytes = fs::read(self.folder.with_extension("json")).ok()?;
+        serde_json::from_slice(&bytes).ok()
+    }
+
+    /// Whether the job folder was made for these files, as they are now.
+    fn made_for(&self, copies: &[Copy]) -> bool {
+        self.manifest().is_some_and(|files| {
+            files
+                .iter()
+                .map(|file| (&file.planned, &file.digest))
+                .eq(copies
+                    .iter()
+                    .map(|copy| (&copy.path, &copy.artifact.digest)))
+        })
+    }
+
+    fn originals_unchanged(&self) -> bool {
+        self.manifest().is_some_and(|files| {
+            files.iter().all(|file| {
+                file.path.as_ref().is_none_or(|path| {
+                    read_plain(&self.folder.join(path))
+                        .is_ok_and(|bytes| hex(&bytes) == file.digest)
+                })
+            })
+        })
+    }
+
+    /// Asks the brain for the next step, with less of the past when it is too
+    /// much for it.
+    fn ask(
+        &self,
+        paths: &Paths,
+        unread: &[String],
+        handed: &[Handed],
+        steps: &[StepRow],
+        specs: &[ToolSpec],
+    ) -> Result<Step, Trouble> {
+        let today = date(local(self.workspace.clock.now()));
+        let rules = format!("{RULES}\nToday is {today}.\n");
+        let ask = |short: bool| {
+            let mut talk = self
+                .talk(paths, handed, steps, short)
+                .map_err(|_| Trouble::Broken)?;
+            if !unread.is_empty() {
+                // Before the steps of this job, which it must not come between.
+                let at = talk
+                    .iter()
+                    .rposition(|entry| matches!(entry, Entry::Person { .. }))
+                    .map_or(0, |at| at + 1);
+                talk.insert(
+                    at,
+                    Entry::Sandy(format!(
+                        "These files of this chat are unreadable and not in the job folder: {}",
+                        unread.join(", ")
+                    )),
+                );
+            }
+            self.brain.next(&rules, &talk, specs, self)
+        };
+        match ask(false) {
+            Err(Trouble::TooLong) => ask(true),
+            step => step,
+        }
+    }
+
+    /// The conversation: the job before this one in full, older ones as request,
+    /// answer and file names. `short` makes the one before short too.
+    fn talk(
+        &self,
+        paths: &Paths,
+        handed: &[Handed],
+        steps: &[StepRow],
+        short: bool,
+    ) -> Result<Vec<Entry>, RefusalCode> {
+        let store = &self.workspace.store;
+        let asked = store.asked(&self.job, MAX_OLDER + 1)?;
+        let mut talk = Vec::new();
+        for (at, past) in asked.iter().enumerate() {
+            person(past, paths, &mut talk);
+            if past.work_id == self.job.id {
+                in_full(steps, &[], &mut talk);
+                continue;
+            }
+            let files: Vec<String> = handed
+                .iter()
+                .filter(|file| file.work_id == past.work_id)
+                .filter_map(|file| paths.results.get(&file.id).cloned())
+                .collect();
+            let before = at + 2 == asked.len() && !short;
+            if before {
+                in_full(&store.steps(&past.work_id)?, &files, &mut talk);
+            }
+            if past.finished && !before {
+                let text = store
+                    .steps(&past.work_id)?
+                    .into_iter()
+                    .rev()
+                    .find(|step| !step.sandy)
+                    .map(|step| step.say)
+                    .unwrap_or_default();
+                talk.push(Entry::Said {
+                    text,
+                    files,
+                    keep: None,
+                });
+            } else if !past.finished {
+                talk.push(Entry::Sandy(
+                    if past.stopped {
+                        "This was stopped."
+                    } else {
+                        "There was no answer."
+                    }
+                    .into(),
+                ));
+            }
+        }
+        Ok(talk)
+    }
+
+    /// Runs what is left of the calls of a step. `before` counts the calls of
+    /// the steps before it.
+    fn run_calls(&self, step: &StepRow, before: usize) -> Result<(), RefusalCode> {
+        let store = &self.workspace.store;
+        for (at, row) in step.calls.iter().enumerate() {
+            if row.outcome.is_some() {
+                continue;
+            }
+            let refusal = self.refusal(row, before + at);
+            let (outcome, files) = match refusal {
+                Some(words) => (Outcome::Refused(words.into()), row.files.clone()),
+                None => {
+                    let mut files = self.tools.about(&self.folder, &row.call);
+                    let asked = shown_names(&files);
+                    let now = self.workspace.clock.now();
+                    if store
+                        .begin(&self.job, step.seq, row.ordinal, &asked, now)?
+                        .is_none()
+                    {
+                        return Ok(());
+                    }
+                    let outcome = self.tools.run(&self.folder, &row.call, self);
+                    if let Outcome::Done { made, unread, .. } = &outcome {
+                        for name in unread {
+                            if let Some(at) = files.iter().position(|file| file == name) {
+                                files.remove(at);
+                            }
+                        }
+                        files.extend(made.iter().cloned());
+                    }
+                    (outcome, files)
+                }
+            };
+            let files = shown_names(&files);
+            // What came of a call that was stopped is not used.
+            if self.cancelled() {
+                return Ok(());
+            }
+            let now = self.workspace.clock.now();
+            self.kept(store.end(&self.job, step.seq, row.ordinal, &outcome, &files, now))?;
+        }
+        Ok(())
+    }
+
+    /// Why a call does not run, when it does not.
+    fn refusal(&self, row: &CallRow, number: usize) -> Option<&'static str> {
+        if row.begun {
+            // It was cut off when the program ended.
+            return (!row.kind.is_some_and(repeats)).then_some(
+                "Not certain: this may have happened before the program stopped. It is not done again.",
+            );
+        }
+        if row.kind.is_none() {
+            return Some("There is no such tool.");
+        }
+        if !allows(row.kind) {
+            return Some(
+                "Not allowed: this needs a yes of the person, and there is no way to ask yet.",
+            );
+        }
+        self.at_ceiling(number)
+            .then_some("Not done: the limit of work for one request is reached.")
+    }
+
+    /// Checks the made files and gives them to the person. False when the brain
+    /// has to do more first.
+    fn hand_over(
+        &self,
+        steps: &[StepRow],
+        paths: &Paths,
+        handed_before: &[Handed],
+    ) -> Result<bool, RefusalCode> {
+        let store = &self.workspace.store;
+        // Nothing is checked or handed over while a program could still write.
+        if !self.tools.end(&self.folder) {
+            self.trouble(Trouble::Broken)?;
+            return Ok(true);
+        }
+        if !self.originals_unchanged() {
+            // Also the journal: what it says may rest on the changed file.
+            store.start_over(&self.job)?;
+            remove_folder(&self.folder);
+            return Ok(true);
+        }
+        let ceiling = steps
+            .iter()
+            .any(|step| step.sandy && step.keep.as_deref() == Some(CEILING));
+        // Beside the job folder, where no script writes: what is checked here is
+        // what is handed over.
+        let checked = self.folder.with_extension("check");
+        remove_folder_if_there(&checked);
+        // At the limit nothing is left to mend a file with: what opens is handed
+        // over, and what does not is named.
+        let mut left_out = Vec::new();
+        let drafts = self.open_drafts(&checked, ceiling.then_some(&mut left_out));
+        // A check cut off by Stop or by closing says nothing about the file.
+        if (drafts.is_err() || !left_out.is_empty()) && self.cancelled() {
+            remove_folder_if_there(&checked);
+            return Ok(true);
+        }
+        let handed = match drafts {
+            Ok(drafts) => {
+                // Held over storing and naming, so the bytes are not collected between.
+                let _guard = self
+                    .workspace
+                    .artifact_lock
+                    .lock()
+                    .map_err(|_| RefusalCode::StorageUnavailable)?;
+                let mut files = Vec::new();
+                // Every path of a file of this job, with the name the person sees.
+                let mut seen = attached_as_seen(&paths.attached);
+                for file in handed_before {
+                    if let Some(path) = paths.results.get(&file.id) {
+                        folders_as_seen(&mut seen, path, &file.folder);
+                        seen.push((path.clone(), within(&file.folder, &file.name)));
+                    }
+                }
+                for (path, file) in drafts {
+                    self.store_file(&path, &file.digest)
+                        .map_err(|_| RefusalCode::StorageUnavailable)?;
+                    if let Ok(path) = path.strip_prefix(&self.folder) {
+                        let path = path.to_string_lossy().into_owned();
+                        folders_as_seen(&mut seen, &path, &file.folder);
+                        seen.push((path, within(&file.folder, &file.name)));
+                    }
+                    files.push(file);
+                }
+                let answer = steps
+                    .last()
+                    .map(|step| (step.seq, as_seen(&step.say, seen)));
+                let asked_again = steps
+                    .iter()
+                    .any(|step| step.sandy && step.keep.as_deref() == Some(INNER_NAMES));
+                // A folder the person was handed is theirs, whatever its name.
+                let inner: Vec<_> = INNER
+                    .into_iter()
+                    .filter(|inner| {
+                        !handed_before
+                            .iter()
+                            .map(|file| &file.folder)
+                            .chain(files.iter().map(|file| &file.folder))
+                            .flat_map(|folder| folder.split('/'))
+                            .any(|part| one_name(&format!("{part}/")) == one_name(inner))
+                    })
+                    .collect();
+                if !asked_again
+                    && answer
+                        .as_ref()
+                        .is_some_and(|(_, say)| names_any(say, &inner))
+                {
+                    let now = self.workspace.clock.now();
+                    let words = format!(
+                        "The person cannot see these folders: {}. Give the same answer again without these names.",
+                        inner.join(", ")
+                    );
+                    store.add_sandy_step(&self.job, &words, INNER_NAMES, now)?;
+                    Ok(false)
+                } else {
+                    store.finish(&self.job, &files, &left_out, answer)?;
+                    Ok(true)
+                }
+            }
+            Err(_) if ceiling => {
+                self.trouble(Trouble::TooLong)?;
+                Ok(true)
+            }
+            Err(why) => {
+                let before = steps
+                    .iter()
+                    .filter(|step| step.sandy && step.keep.as_deref() == Some(BAD_FILES))
+                    .count();
+                let now = self.workspace.clock.now();
+                store.add_sandy_step(&self.job, &why, BAD_FILES, now)?;
+                if before < MAX_BAD_FILES {
+                    return Ok(false);
+                }
+                self.trouble(Trouble::Broken)?;
+                Ok(true)
+            }
+        };
+        remove_folder_if_there(&checked);
+        handed
+    }
+
+    /// Opens the files in out/, or says what to tell the brain. With `left_out`,
+    /// a file that cannot be handed over is named there and the others are.
+    fn open_drafts(
+        &self,
+        checked: &Path,
+        mut left_out: Option<&mut Vec<String>>,
+    ) -> Result<Vec<(PathBuf, NewFile)>, String> {
+        let out = self.folder.join("out");
+        let mut found = Vec::new();
+        // A program may have removed out/ or put a link in its place.
+        if fs::symlink_metadata(&out).is_ok_and(|meta| meta.is_dir()) {
+            drafts(&out, &mut found).map_err(|_| "out/ cannot be read.".to_string())?;
+        }
+        if let Some(left_out) = &mut left_out {
+            for path in found.split_off(found.len().min(MAX_HANDED_FILES)) {
+                let (folder, name) = made_place(&out, &path);
+                left_out.push(within(&folder, &name));
+            }
+        }
+        if found.len() > MAX_HANDED_FILES {
+            return Err(format!(
+                "There are {} files in out/. At most {MAX_HANDED_FILES} can be handed over. Put them together or remove some.",
+                found.len()
+            ));
+        }
+        let mut private = DirBuilder::new();
+        private.mode(0o700).recursive(true);
+        let earlier = self
+            .workspace
+            .store
+            .names(&self.job.channel)
+            .map_err(|_| "The files cannot be stored.".to_string())?;
+        let mut spellings = HashMap::new();
+        for (folder, _) in &earlier {
+            as_spelled(folder, &mut spellings);
+        }
+        // The names taken in each folder.
+        let mut used: HashMap<String, HashSet<String>> = HashMap::new();
+        let mut files = Vec::new();
+        for (number, path) in found.into_iter().enumerate() {
+            let own = path.strip_prefix(&out).unwrap_or(&path).display();
+            let cannot = |why: &str| {
+                format!(
+                    "The file {own} in out/ cannot be handed over: {why} Make it again or remove it."
+                )
+            };
+            // The final name before any check: the ending decides what is
+            // looked at.
+            let (into, name) = made_place(&out, &path);
+            let into = as_spelled(&into, &mut spellings);
+            let name = free_name(&name, used.entry(one_name(&into)).or_default());
+            // Under the spelling the chat already has, so it is its next version.
+            let same = one_name(&name);
+            let name = earlier
+                .iter()
+                .find(|(folder, name)| *folder == into && one_name(name) == same)
+                .map_or(name, |(_, name)| name.clone());
+            let bytes = read_plain(&path)
+                .map_err(|_| cannot("It cannot be read, or is a link and not a file."));
+            let bytes = match (bytes, &mut left_out) {
+                (Ok(bytes), _) => bytes,
+                (Err(_), Some(left_out)) => {
+                    left_out.push(within(&into, &name));
+                    continue;
+                }
+                (Err(why), None) => return Err(why),
+            };
+            let folder = checked.join(number.to_string());
+            let copy = folder.join(&name);
+            private
+                .create(&folder)
+                .and_then(|()| {
+                    OpenOptions::new()
+                        .write(true)
+                        .create_new(true)
+                        .mode(0o400)
+                        .open(&copy)?
+                        .write_all(&bytes)
+                })
+                .map_err(|_| cannot("It cannot be stored."))?;
+            let opened = match (self.tools.open(&copy, self), &mut left_out) {
+                (Ok(opened), _) => opened,
+                (Err(_), Some(left_out)) => {
+                    left_out.push(within(&into, &name));
+                    continue;
+                }
+                (Err(why), None) => return Err(cannot(&why)),
+            };
+            let file = NewFile {
+                id: self
+                    .workspace
+                    .ids
+                    .id("file_")
+                    .map_err(|_| cannot("It cannot be stored."))?,
+                folder: into,
+                name,
+                media_type: opened.media_type,
+                pages: opened.pages.filter(|pages| *pages > 0),
+                size: bytes.len() as u64,
+                digest: hex(&bytes),
+            };
+            files.push((path, file));
+        }
+        Ok(files)
+    }
+
+    /// Puts one file's bytes into the store, one file in memory at a time.
+    fn store_file(&self, path: &Path, digest: &str) -> io::Result<()> {
+        let bytes = read_plain(path)?;
+        if hex(&bytes) != digest {
+            return Err(io::Error::other("the file changed after it was opened"));
+        }
+        let stored = &self.workspace.files;
+        stored.promote(stored.stage(&bytes)?).map(|_| ())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Misuse: a file name that leaves its folder or reads backwards on screen.
+    #[test]
+    fn a_name_cannot_leave_its_folder_or_disguise_itself() {
+        assert_eq!(clean_name("../a\\b\u{202e}fdp.exe\n"), ".._a_b_fdp.exe_");
+        assert_eq!(clean_name(".."), "file");
+        let long = clean_name(&format!("{}.pdf", "é".repeat(200)));
+        assert!(long.len() <= 200 && long.ends_with(".pdf"));
+    }
+
+    // Use: the date the brain is told.
+    #[test]
+    fn the_date_is_the_civil_one() {
+        assert_eq!(date(UnixMillis(0)), "1970-01-01");
+        assert_eq!(date(UnixMillis(1_798_236_000_000)), "2026-12-25");
+        assert_eq!(date(UnixMillis(951_782_400_000)), "2000-02-29");
+    }
+
+    // Use: a person east of Greenwich asks for a letter dated today, at night.
+    #[test]
+    fn the_brain_is_told_the_date_of_this_computer() {
+        let evening = 1_798_142_400; // 2026-12-24 20:00 UTC
+        let told = date(local(UnixMillis(evening * 1000)));
+        let when = if cfg!(target_os = "macos") {
+            ["-r".into(), evening.to_string()]
+        } else {
+            ["-d".into(), format!("@{evening}")]
+        };
+        let here = std::process::Command::new("/bin/date")
+            .args(when)
+            .arg("+%Y-%m-%d")
+            .output()
+            .unwrap();
+        assert_eq!(told, String::from_utf8_lossy(&here.stdout).trim());
+    }
+}

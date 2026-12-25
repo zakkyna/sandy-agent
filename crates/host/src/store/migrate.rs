@@ -3,16 +3,11 @@ use sha2::{Digest, Sha256};
 use std::io;
 
 const MIGRATIONS: &[(i64, &str, &str)] = &[
-    (1, "001-work.sql", include_str!("migrations/001-work.sql")),
+    (1, "001-chat.sql", include_str!("migrations/001-chat.sql")),
     (
         2,
-        "002-decisions.sql",
-        include_str!("migrations/002-decisions.sql"),
-    ),
-    (
-        3,
-        "003-attempts.sql",
-        include_str!("migrations/003-attempts.sql"),
+        "002-folders.sql",
+        include_str!("migrations/002-folders.sql"),
     ),
 ];
 
@@ -50,7 +45,6 @@ pub fn migrate(
     db: &mut Connection,
     now: u64,
     new_ids: io::Result<(String, String)>,
-    hook: &dyn Fn(&str),
 ) -> io::Result<()> {
     let mut new_ids = Some(new_ids);
     for (version, name, sql) in MIGRATIONS {
@@ -72,19 +66,14 @@ pub fn migrate(
                 params![version, name, digest(sql), now as i64],
             )
             .map_err(io::Error::other)?;
-            if *version == 1 {
-                let (workspace_id, host_id) = new_ids
-                    .take()
-                    .ok_or_else(|| io::Error::other("missing workspace ids"))??;
-                tx.execute("INSERT INTO workspace(id,host_id,ownership_generation,authority_generation,activation) VALUES (?1,?2,1,'1','active')", params![workspace_id, host_id]).map_err(io::Error::other)?;
-                tx.execute("INSERT INTO channels(id,workspace_id,name) SELECT 'general',id,'General' FROM workspace WHERE id=?1 AND ownership_generation=1", [&workspace_id]).map_err(io::Error::other)?;
-            }
-            if *version == 2 {
-                hook("before_decisions_migration_commit");
-            }
-            if *version == 3 {
-                hook("before_attempts_migration_commit");
-            }
+        }
+        // The first schema is the one a new workspace starts with.
+        if !exists && *version == 1 {
+            let (workspace_id, host_id) = new_ids
+                .take()
+                .ok_or_else(|| io::Error::other("missing workspace ids"))??;
+            tx.execute("INSERT INTO workspace(id,host_id,ownership_generation,authority_generation,activation) VALUES (?1,?2,1,'1','active')", params![workspace_id, host_id]).map_err(io::Error::other)?;
+            tx.execute("INSERT INTO channels(id,workspace_id,name) SELECT 'general',id,'General' FROM workspace WHERE id=?1", [&workspace_id]).map_err(io::Error::other)?;
         }
         tx.commit().map_err(io::Error::other)?;
     }

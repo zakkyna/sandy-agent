@@ -65,6 +65,12 @@ class SlowFiles implements FileSource {
   void drop(List<IncomingFile> files) => _drops.add(files);
 }
 
+/// The program on the computer the screen is on.
+class OwnTransfer extends ManualTransfer {
+  @override
+  String get computer => thisComputer;
+}
+
 void main() {
   late FixtureFiles picker;
   late FixtureTransfer transfer;
@@ -79,6 +85,7 @@ void main() {
     WidgetTester tester, {
     Directory? dir,
     FixtureClipboard? clipboard,
+    Capture? capture,
     Size size = const Size(1280, 800),
   }) {
     addTearDown(transfer.dispose);
@@ -90,10 +97,11 @@ void main() {
         files: picker,
         transfer: transfer,
         clipboard: clipboard ?? FixtureClipboard(),
+        capture: capture,
       ),
       onSend: (frozen) async {
         sent.add(frozen);
-        return const OverviewReply('view', '1');
+        return const ChatReply('1');
       },
     );
   }
@@ -155,7 +163,12 @@ void main() {
     tester,
   ) async {
     transfer.outcomes = {'NOTES': const FixtureOutcome.stuck()};
-    final state = await open(tester, size: const Size(360, 780));
+    // With capture there is more than files to add, so the plus opens a sheet.
+    final state = await open(
+      tester,
+      size: const Size(360, 780),
+      capture: FixtureCapture(),
+    );
     await tester.enterText(field, 'check');
     picker.drop([batch[2]]);
     await tester.pumpAndSettle();
@@ -217,6 +230,71 @@ void main() {
     expect([for (final f in saved(state)) f.label], ['NOTES']);
   });
 
+  // Use: files added where the program runs on the same computer, and where it
+  // runs on another one.
+  testWidgets('under the files stands what happens to them at Send', (
+    tester,
+  ) async {
+    for (final (language, transfer, line) in [
+      ('en-US', OwnTransfer(), 'Sandy reads them after you press Send'),
+      ('id-ID', OwnTransfer(), 'Sandy membacanya setelah Anda menekan Kirim'),
+      ('en-US', ManualTransfer(), 'These go to Test computer when you send'),
+      (
+        'id-ID',
+        ManualTransfer(),
+        'Dikirim ke Test computer saat Anda menekan Kirim',
+      ),
+    ]) {
+      await pumpApp(
+        tester,
+        DraftStore(tempDir()),
+        languages: [language],
+        ports: Ports(
+          files: FixtureFiles(batch.take(2).toList()),
+          transfer: transfer,
+        ),
+      );
+      await press(tester, 'add');
+      expect(find.textContaining(line), findsOneWidget, reason: line);
+    }
+  });
+
+  // Use: one price list attached to a request.
+  testWidgets('one attached file is its name and a button to remove it', (
+    tester,
+  ) async {
+    const list = IncomingFile('warung.csv', 300, '/warung.csv');
+    const other = IncomingFile('laundry.csv', 2 * 1024 * 1024, '/laundry.csv');
+    final files = FixtureFiles([list]);
+    final state = await pumpApp(
+      tester,
+      DraftStore(tempDir()),
+      languages: ['id-ID'],
+      ports: Ports(files: files, transfer: ManualTransfer()),
+    );
+    // With nothing else to add, the press opens the file window itself.
+    await press(tester, 'add');
+    expect(find.text('warung.csv'), findsOneWidget);
+    for (final gone in ['1', 'Geser', 'Terlampir di sini']) {
+      expect(find.text(gone), findsNothing, reason: gone);
+    }
+    expect(find.textContaining('300 B'), findsNothing);
+    expect(find.textContaining('Dikirim ke'), findsNothing);
+    expect(find.byType(ReorderableDragStartListener), findsNothing);
+    expect(find.text('Hapus'), findsOneWidget);
+
+    // From two files on they are numbered and can be put in order.
+    files.drop([other]);
+    await tester.pumpAndSettle();
+    expect(find.text('1'), findsOneWidget);
+    expect(find.text('2'), findsOneWidget);
+    expect(find.byType(ReorderableDragStartListener), findsNWidgets(2));
+    expect(find.text('2,0 MB'), findsOneWidget);
+
+    await press(tester, 'remove-${state.composer.files.first.id}');
+    expect(names(state), ['laundry.csv']);
+  });
+
   testWidgets('drop, paste and browse each add an item once, in order', (
     tester,
   ) async {
@@ -227,8 +305,6 @@ void main() {
     picker.drop(batch.sublist(2, 4));
     await state.composer.paste();
     await tester.tap(find.byKey(const Key('add')));
-    await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const Key('menu-files')));
     await tester.pumpAndSettle();
 
     expect(names(state), [
@@ -241,8 +317,9 @@ void main() {
     expect(state.composer.text, 'caption');
     // Two files of one name stay two.
     expect({for (final f in state.composer.files) f.id}, hasLength(5));
-    expect(find.text('18.0 KB, Attached here'), findsOneWidget);
-    expect(find.text('20.0 KB, Attached here'), findsOneWidget);
+    // A small size and being attached are not told.
+    expect(find.textContaining('KB'), findsNothing);
+    expect(find.textContaining('Attached'), findsNothing);
     expect(transfer.started, isEmpty, reason: 'nothing leaves before Send');
   });
 
@@ -355,7 +432,9 @@ void main() {
     await press(tester, 'stop-${file.id}');
     expect(transfer.cancelled, [transfer.attempts.single]);
     expect(find.text('Not sent yet. Sending the file stopped'), findsOneWidget);
-    expect(stateOf(tester, file), '912 B, Not sent yet');
+    // The line under the card says it; the file does not say it again.
+    expect(find.textContaining('Not sent yet'), findsOneWidget);
+    expect(find.textContaining('912 B'), findsNothing);
 
     transfer.outcomes = {};
     await press(tester, 'continue-0');
@@ -371,9 +450,7 @@ void main() {
     picker.drop(batch.take(3).toList());
     await tester.pumpAndSettle();
     final second = state.composer.files[1].id;
-    await tester.tap(find.byKey(Key('options-$second')));
-    await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const Key('remove')));
+    await tester.tap(find.byKey(Key('remove-$second')));
     await tester.pumpAndSettle();
     expect(names(state), ['prices.xlsx', 'NOTES']);
     expect(find.text('Removed prices.xlsx'), findsOneWidget);
@@ -480,9 +557,7 @@ void main() {
     picker.drop(batch.sublist(2, 4));
     await tester.pumpAndSettle();
     final id = state.composer.files.first.id;
-    await tester.tap(find.byKey(Key('options-$id')));
-    await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const Key('remove')));
+    await tester.tap(find.byKey(Key('remove-$id')));
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('undo-remove')), findsOneWidget);
     state.composer.undo();
@@ -597,9 +672,7 @@ void main() {
     picker.drop([batch[3]]);
     await tester.pumpAndSettle();
     final draft = state.composer.files.single;
-    await tester.tap(byId('options-${draft.id}'));
-    await tester.pumpAndSettle();
-    await tester.tap(byId('remove'));
+    await tester.tap(find.byKey(Key('remove-${draft.id}')));
     await tester.pumpAndSettle();
     state.revoke(draft.id, draft.version);
     await tester.pumpAndSettle();

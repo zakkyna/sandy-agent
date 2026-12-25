@@ -1,0 +1,1056 @@
+//! The free models, through a pretend OpenRouter that behaves as its pages say.
+//! Nothing here reaches OpenRouter.
+#[path = "common/maker.rs"]
+mod maker;
+#[allow(dead_code)]
+#[path = "common/upload.rs"]
+mod upload;
+
+use maker::{Maker, Reply, Seen};
+use sandy_core::agent::{Brain, Call, Entry, Outcome, Picture, Step, ToolSpec, Trouble};
+use sandy_core::policy::gate::Kind;
+use sandy_core::ports::{Cancellation, UnixMillis};
+use sandy_core::protocol_chat::{BrainControl, BrainMaker, BrainState, FreeSteps, SignInProblem};
+use sandy_host::brains::{Connection, OpenAi};
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use std::collections::HashMap;
+use std::io::{BufRead, BufReader, Read, Write};
+use std::os::unix::fs::PermissionsExt;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+const KEY: &str = "sk-or-v1-pretend-key";
+const GLM: &str = "z-ai/glm-5.3:free";
+const PARTICLE: &str = "particle-ai/particle-1:free";
+
+type Answer = Box<dyn FnMut(&Value) -> Reply + Send>;
+
+struct World {
+    challenge: String,
+    /// The ids the public list names.
+    listed: Vec<&'static str>,
+    used: u64,
+    left: u64,
+    answer: Answer,
+}
+
+struct Pretend {
+    maker: Maker,
+    world: Arc<Mutex<World>>,
+    folder: tempfile::TempDir,
+    changes: Arc<AtomicUsize>,
+}
+
+fn says(text: &str) -> Value {
+    json!({"type":"message","id":"msg_1","status":"completed","role":"assistant",
+        "content":[{"type":"output_text","text":text}]})
+}
+
+fn done(kind: &str, items: &[Value], cost: f64) -> Reply {
+    let mut events: Vec<Value> = items
+        .iter()
+        .map(|item| json!({"type":"response.output_item.done","item":item}))
+        .collect();
+    events.push(
+        json!({"type":kind,"response":{"status":"completed","output":items,
+        "usage":{"input_tokens":9,"output_tokens":3,"cost":cost}}}),
+    );
+    Reply::Events(events)
+}
+
+fn hi() -> Reply {
+    done("response.completed", &[says("hi")], 0.0)
+}
+
+/// A refusal with its headers, as OpenRouter words one.
+fn refusal(status: u16, headers: &str, metadata: Value) -> Reply {
+    let body = json!({"error":{"code":status,"message":"no","metadata":metadata}}).to_string();
+    Reply::Raw(format!(
+        "HTTP/1.1 {status} X\r\nConnection: close\r\n{headers}Content-Length: {}\r\n\r\n{body}",
+        body.len()
+    ))
+}
+
+fn now_ms() -> u64 {
+    std::time::UNIX_EPOCH.elapsed().unwrap().as_millis() as u64
+}
+
+fn base64url(bytes: &[u8]) -> String {
+    upload::base64(bytes)
+        .trim_end_matches('=')
+        .replace('+', "-")
+        .replace('/', "_")
+}
+
+fn unescape(text: &str) -> String {
+    let mut out = Vec::new();
+    let mut bytes = text.bytes();
+    while let Some(b) = bytes.next() {
+        out.push(if b == b'%' {
+            let hex = [bytes.next().unwrap(), bytes.next().unwrap()];
+            u8::from_str_radix(std::str::from_utf8(&hex).unwrap(), 16).unwrap()
+        } else {
+            b
+        });
+    }
+    String::from_utf8(out).unwrap()
+}
+
+fn query(address: &str) -> HashMap<String, String> {
+    let (_, query) = address.split_once('?').unwrap();
+    query
+        .split('&')
+        .filter_map(|p| p.split_once('='))
+        .map(|(k, v)| (k.to_owned(), unescape(v)))
+        .collect()
+}
+
+/// The browser comes back to the address Sandy gave. The answer is the status
+/// line.
+fn visit(host: &str, port: u16, query: &str) -> String {
+    let mut stream = std::net::TcpStream::connect((host, port)).unwrap();
+    write!(
+        stream,
+        "GET /callback?{query} HTTP/1.1\r\nHost: localhost:{port}\r\n\r\n"
+    )
+    .unwrap();
+    let mut reply = String::new();
+    stream.read_to_string(&mut reply).unwrap();
+    reply.lines().next().unwrap().to_owned()
+}
+
+fn port(asked: &HashMap<String, String>) -> u16 {
+    asked["callback_url"]
+        .strip_prefix("http://localhost:")
+        .and_then(|rest| rest.strip_suffix("/callback"))
+        .expect("a way back to this computer")
+        .parse()
+        .unwrap()
+}
+
+impl Pretend {
+    fn new() -> Self {
+        let world = Arc::new(Mutex::new(World {
+            challenge: String::new(),
+            listed: vec!["someone/else:free", GLM, PARTICLE],
+            used: 3,
+            left: 47,
+            answer: Box::new(|_| hi()),
+        }));
+        let shared = world.clone();
+        let maker = Maker::serve(move |seen: &Seen| {
+            let mut world = shared.lock().unwrap();
+            match (seen.method.as_str(), seen.path.as_str()) {
+                ("POST", "/api/v1/auth/keys") => {
+                    let body = seen.json();
+                    assert_eq!(body["code_challenge_method"], "S256");
+                    let verifier = body["code_verifier"].as_str().unwrap();
+                    if body["code"] == "the-code"
+                        && base64url(&Sha256::digest(verifier.as_bytes())) == world.challenge
+                    {
+                        Reply::Json(200, json!({"key":KEY}))
+                    } else {
+                        Reply::Json(403, json!({"error":{"code":403}}))
+                    }
+                }
+                ("GET", "/api/v1/models") => {
+                    assert_eq!(seen.bearer, None, "the list is public");
+                    let data: Vec<Value> = world.listed.iter().map(|id| json!({"id":id})).collect();
+                    Reply::Json(200, json!({"data":data}))
+                }
+                ("GET", "/api/v1/key") => {
+                    assert_eq!(seen.bearer.as_deref(), Some(KEY));
+                    Reply::Json(
+                        200,
+                        json!({"data":{"free_model_daily_requests":
+                            {"used":world.used,"limit":world.used + world.left,
+                             "remaining":world.left}}}),
+                    )
+                }
+                ("POST", "/api/v1/responses") => {
+                    assert_eq!(seen.bearer.as_deref(), Some(KEY));
+                    (world.answer)(&seen.json())
+                }
+                // A ChatGPT account that may not be used by other apps.
+                ("GET", "/v1/models") => Reply::Json(
+                    403,
+                    json!({"error":{"code":"subscription_sharing_user_not_eligible"}}),
+                ),
+                // The end of a ChatGPT session.
+                ("GET", "/.well-known/openid-configuration") => Reply::Json(404, json!({})),
+                other => panic!("unexpected {other:?}"),
+            }
+        });
+        Self {
+            maker,
+            world,
+            folder: tempfile::tempdir().unwrap(),
+            changes: Arc::default(),
+        }
+    }
+
+    fn private(&self) -> PathBuf {
+        self.folder.path().join("brain")
+    }
+
+    fn open(&self) -> Connection {
+        let changes = self.changes.clone();
+        let openai = OpenAi {
+            issuer: self.maker.url.clone(),
+            api: self.maker.url.clone(),
+        };
+        Connection::open_with(
+            &self.private(),
+            None,
+            openai,
+            &self.maker.url,
+            Box::new(move || {
+                changes.fetch_add(1, Ordering::SeqCst);
+            }),
+        )
+        .unwrap()
+    }
+
+    /// Starts to sign in and remembers what the address asks for.
+    fn begin(&self, brain: &Connection) -> HashMap<String, String> {
+        let state = brain.control(BrainControl::SignIn, Some(BrainMaker::Openrouter));
+        let BrainState::SigningIn { address } = state else {
+            panic!("signing in, not {state:?}");
+        };
+        assert!(address.starts_with(&format!("{}/auth?", self.maker.url)));
+        let asked = query(&address);
+        self.world.lock().unwrap().challenge = asked["code_challenge"].clone();
+        asked
+    }
+
+    /// A whole sign-in.
+    fn signed_in(&self) -> Connection {
+        let brain = self.open();
+        let asked = self.begin(&brain);
+        visit(
+            "127.0.0.1",
+            port(&asked),
+            &format!("code=the-code&state={}", asked["state"]),
+        );
+        until(|| brain.ready() && self.changes.load(Ordering::SeqCst) > 0);
+        brain
+    }
+
+    fn answer(&self, answer: impl FnMut(&Value) -> Reply + Send + 'static) {
+        self.world.lock().unwrap().answer = Box::new(answer);
+    }
+
+    fn asked(&self, path: &str) -> Vec<Seen> {
+        let all = self.maker.requests();
+        all.into_iter().filter(|s| s.path == path).collect()
+    }
+
+    fn requests(&self) -> Vec<Value> {
+        self.asked("/api/v1/responses")
+            .iter()
+            .map(Seen::json)
+            .collect()
+    }
+
+    fn models_asked(&self) -> Vec<String> {
+        self.requests()
+            .iter()
+            .map(|body| body["model"].as_str().unwrap().to_owned())
+            .collect()
+    }
+}
+
+fn until(mut done: impl FnMut() -> bool) {
+    let started = Instant::now();
+    while !done() {
+        assert!(
+            started.elapsed() < Duration::from_secs(10),
+            "waited too long"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+struct Never;
+impl Cancellation for Never {
+    fn cancelled(&self) -> bool {
+        false
+    }
+}
+
+fn tool() -> ToolSpec {
+    ToolSpec {
+        name: "list_files".into(),
+        description: "Lists files.".into(),
+        parameters: json!({"type":"object","properties":{}}),
+        kind: Kind::Read,
+    }
+}
+
+fn person() -> Entry {
+    Entry::Person {
+        text: "What is in the photo?".into(),
+        files: vec!["attached/photo.png".into()],
+    }
+}
+
+fn next(brain: &Connection, talk: &[Entry]) -> Result<Step, Trouble> {
+    brain.next("Be Sandy.", talk, &[tool()], &Never)
+}
+
+fn ask(brain: &Connection) -> Result<Step, Trouble> {
+    next(brain, &[person()])
+}
+
+fn looked() -> Vec<Entry> {
+    vec![
+        person(),
+        Entry::Call(Call {
+            id: "c1".into(),
+            tool: "read_file".into(),
+            arguments: json!({"paths":["attached/photo.png"]}),
+        }),
+        Entry::Outcome {
+            call: "c1".into(),
+            outcome: Outcome::Done {
+                text: "One picture.".into(),
+                pictures: vec![Picture {
+                    media_type: "image/png".into(),
+                    bytes: vec![1, 2, 3],
+                }],
+                made: vec![],
+                unread: vec![],
+            },
+        },
+    ]
+}
+
+fn ready(used: u64, left: u64) -> BrainState {
+    BrainState::Ready {
+        with: BrainMaker::Openrouter,
+        free: Some(FreeSteps { used, left }),
+    }
+}
+
+fn missing(problem: SignInProblem) -> BrainState {
+    BrainState::Missing {
+        problem: Some(problem),
+    }
+}
+
+// Use: a person starts free: one button, a yes in the browser, and a question.
+#[test]
+fn start_free_signs_in_keeps_the_key_private_and_answers() {
+    let openrouter = Pretend::new();
+    let brain = openrouter.open();
+    assert_eq!(brain.state(), BrainState::Missing { problem: None });
+    let asked = openrouter.begin(&brain);
+    assert_eq!(asked["code_challenge_method"], "S256");
+    assert_eq!(asked["key_label"], "Sandy");
+    assert!(asked["state"].len() >= 43);
+    let port = port(&asked);
+    // localhost is either of the two, and nothing else listens.
+    visit("::1", port, "nothing=1&state=wrong");
+    assert!(matches!(brain.state(), BrainState::SigningIn { .. }));
+    visit(
+        "::1",
+        port,
+        &format!("code=the-code&state={}", asked["state"]),
+    );
+    until(|| brain.state() == ready(3, 47));
+    assert!(std::net::TcpStream::connect(("127.0.0.1", port)).is_err());
+
+    let file = openrouter.private().join("openrouter.json");
+    assert_eq!(
+        std::fs::metadata(&file).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+    assert!(std::fs::read_to_string(&file).unwrap().contains(KEY));
+
+    openrouter.world.lock().unwrap().used = 4;
+    openrouter.world.lock().unwrap().left = 46;
+    let step = ask(&brain).unwrap();
+    assert_eq!((step.say.as_str(), step.used.input), ("hi", 9));
+    until(|| brain.state() == ready(4, 46));
+    let body = openrouter.requests().remove(0);
+    assert_eq!(body["model"], GLM);
+    assert_eq!(body["instructions"], "Be Sandy.");
+    assert_eq!(body["store"], false);
+    assert_eq!(body["stream"], true);
+    assert_eq!(body["tools"][0]["type"], "function");
+    assert_eq!(body["tools"][0]["name"], "list_files");
+
+    // It is still connected after the program starts again.
+    let brain = openrouter.open();
+    until(|| brain.state() == ready(4, 46));
+    assert_eq!(ask(&brain).unwrap().say, "hi");
+}
+
+// Misuse: another page on the computer sends its own answer, or the person says
+// no, or gives up.
+#[test]
+fn only_this_attempt_signs_in_and_no_leaves_nothing() {
+    let openrouter = Pretend::new();
+    let brain = openrouter.open();
+    let asked = openrouter.begin(&brain);
+    let first = port(&asked);
+    assert!(visit("127.0.0.1", first, "code=the-code&state=guess").contains("404"));
+    assert!(visit("127.0.0.1", first, "code=the-code").contains("404"));
+    assert!(openrouter.asked("/api/v1/auth/keys").is_empty());
+    // A refusal comes back without the state.
+    visit("127.0.0.1", first, "error=access_denied");
+    until(|| brain.state() == missing(SignInProblem::Declined));
+
+    let asked = openrouter.begin(&brain);
+    assert_eq!(
+        brain.control(BrainControl::Cancel, None),
+        BrainState::Missing { problem: None }
+    );
+    let gone = port(&asked);
+    until(|| std::net::TcpStream::connect(("127.0.0.1", gone)).is_err());
+
+    // A code that OpenRouter does not take.
+    let asked = openrouter.begin(&brain);
+    visit(
+        "127.0.0.1",
+        port(&asked),
+        &format!("code=old&state={}", asked["state"]),
+    );
+    until(|| brain.state() == missing(SignInProblem::Failed));
+    assert_eq!(ask(&brain), Err(Trouble::NeedsBrain));
+}
+
+// Owner: a charge must be impossible.
+#[test]
+fn every_request_names_a_free_model_and_allows_no_price() {
+    let openrouter = Pretend::new();
+    let brain = openrouter.signed_in();
+    openrouter.answer(|body| match body["model"].as_str() {
+        Some(GLM) => refusal(
+            429,
+            "",
+            json!({"limit_source":"upstream_provider_shared_pool"}),
+        ),
+        _ => hi(),
+    });
+    ask(&brain).unwrap();
+    next(&brain, &looked()).unwrap();
+    for body in openrouter.requests() {
+        assert!(body["model"].as_str().unwrap().ends_with(":free"), "{body}");
+        let mut provider = json!({"max_price":{"prompt":0,"completion":0},
+            "data_collection":"deny","only":["decart"],"zdr":true});
+        if body["model"] == PARTICLE {
+            // No company lists its free model as keeping nothing.
+            provider["only"] = json!(["particle-ai"]);
+            provider.as_object_mut().unwrap().remove("zdr");
+        }
+        assert_eq!(body["provider"], provider);
+        for absent in ["models", "plugins", "route"] {
+            assert!(body.get(absent).is_none(), "{absent}");
+        }
+        for tool in body["tools"].as_array().unwrap() {
+            assert_eq!(tool["type"], "function");
+        }
+        assert!(!body.to_string().contains("input_file"));
+    }
+}
+
+// Owner: the names the person is told and what is promised are those the
+// requests enforce.
+#[test]
+fn the_facts_told_are_the_ones_each_request_enforces() {
+    let openrouter = Pretend::new();
+    let brain = openrouter.open();
+    let told = serde_json::to_value(brain.view()).unwrap();
+    assert_eq!(told["state"], "missing");
+    assert_eq!(
+        told["ways"],
+        json!({
+            "openrouter":{"readers":["Decart","Particle AI"],"kept":"unstated",
+                "learned":"no","jobsADay":7},
+            "chatgpt":{"readers":["OpenAI"],"kept":"unstated","learned":"unstated"},
+        })
+    );
+    // The facts stay while it is connected.
+    let brain = openrouter.signed_in();
+    let told = serde_json::to_value(brain.view()).unwrap();
+    assert_eq!(told["state"], "ready");
+    assert_eq!(told["ways"]["openrouter"]["readers"][0], "Decart");
+}
+
+// Fault: a reply says that it cost money after all.
+#[test]
+fn a_reported_price_ends_the_connection() {
+    let openrouter = Pretend::new();
+    let brain = openrouter.signed_in();
+    openrouter.answer(|_| done("response.completed", &[says("hi")], 0.0001));
+    assert_eq!(ask(&brain), Err(Trouble::Charged));
+    assert_eq!(brain.state(), missing(SignInProblem::Charged));
+    let kept = std::fs::read_to_string(openrouter.private().join("openrouter.json")).unwrap();
+    assert!(!kept.contains(KEY));
+    assert_eq!(ask(&brain), Err(Trouble::NeedsBrain));
+    assert_eq!(openrouter.requests().len(), 1);
+}
+
+// Use: a person adds a photo. Only a model that takes pictures may see it.
+#[test]
+fn pictures_go_only_to_a_model_that_takes_them() {
+    let openrouter = Pretend::new();
+    let brain = openrouter.signed_in();
+    next(&brain, &looked()).unwrap();
+    let body = openrouter.requests().remove(0);
+    assert_eq!(body["model"], PARTICLE);
+    let outcome = &body["input"][2];
+    assert_eq!(outcome["type"], "function_call_output");
+    assert_eq!(
+        outcome["output"][1],
+        json!({"type":"input_image","detail":"auto","image_url":"data:image/png;base64,AQID"})
+    );
+}
+
+// Fault: Sandy looks at what it made, and the one model that takes pictures is
+// busy or gone. The job is not lost: the text model goes on without seeing it.
+#[test]
+fn without_a_model_for_pictures_the_text_model_goes_on() {
+    let openrouter = Pretend::new();
+    let brain = openrouter.signed_in();
+    for no in [404, 429] {
+        openrouter.answer(move |body| match body["model"].as_str() {
+            Some(PARTICLE) => refusal(
+                no,
+                "",
+                json!({"limit_source":if no == 429 {"upstream_provider_shared_pool"} else {""}}),
+            ),
+            _ => hi(),
+        });
+        assert_eq!(next(&brain, &looked()).unwrap().say, "hi");
+        let body = openrouter.requests().pop().unwrap();
+        assert_eq!(body["model"], GLM);
+        assert!(!body.to_string().contains("input_image"), "{body}");
+        let outcome = body["input"][2]["output"].as_str().unwrap();
+        assert!(outcome.starts_with("One picture.\n"), "{outcome}");
+        assert!(outcome.contains("could not be shown"), "{outcome}");
+    }
+    // It refuses the request itself, with the picture in either place.
+    for (no, kind) in [
+        (400, "invalid_request"),
+        (400, "invalid_image"),
+        (400, "unsupported_image_format"),
+        (422, "unprocessable"),
+    ] {
+        // Opened anew, so that no earlier refusal is remembered.
+        let brain = openrouter.open();
+        openrouter.answer(move |body| match body["model"].as_str() {
+            Some(PARTICLE) => refusal(no, "", json!({"error_type":kind})),
+            _ => hi(),
+        });
+        assert_eq!(next(&brain, &looked()).unwrap().say, "hi", "{no} {kind}");
+        assert_eq!(openrouter.models_asked().pop().unwrap(), GLM);
+        // The text model refuses too: there is nothing left to ask.
+        openrouter.answer(move |_| refusal(no, "", json!({"error_type":kind})));
+        assert_eq!(next(&brain, &looked()), Err(Trouble::Broken), "{no} {kind}");
+        assert_eq!(openrouter.models_asked().pop().unwrap(), GLM);
+    }
+    // It is gone from the list altogether.
+    openrouter.world.lock().unwrap().listed = vec![GLM];
+    let brain = openrouter.open();
+    openrouter.answer(|_| hi());
+    assert_eq!(next(&brain, &looked()).unwrap().say, "hi");
+}
+
+// Fault: the company behind the model takes no picture inside an outcome.
+#[test]
+fn a_refused_picture_goes_after_the_outcome_as_the_persons() {
+    let openrouter = Pretend::new();
+    openrouter.signed_in();
+    for kind in ["invalid_request", "unmapped"] {
+        let brain = openrouter.open();
+        openrouter.answer(move |body| {
+            if body["input"][2]["output"].is_array() {
+                refusal(400, "", json!({"error_type":kind}))
+            } else {
+                hi()
+            }
+        });
+        assert_eq!(next(&brain, &looked()).unwrap().say, "hi", "{kind}");
+        let body = openrouter.requests().pop().unwrap();
+        assert_eq!(body["model"], PARTICLE);
+        assert_eq!(body["input"][2]["output"], "One picture.");
+        assert_eq!(body["input"][3]["role"], "user");
+        assert_eq!(body["input"][3]["content"][1]["type"], "input_image");
+    }
+}
+
+// Fault: the picture stays in the talk for every later step. A company that
+// refused it once was asked twice more before each of them, out of 50 free
+// requests a day.
+#[test]
+fn what_a_model_did_with_a_picture_is_remembered() {
+    let openrouter = Pretend::new();
+    openrouter.signed_in();
+    // It refuses the request with the picture in either place.
+    let brain = openrouter.open();
+    openrouter.answer(|body| match body["model"].as_str() {
+        Some(PARTICLE) => refusal(400, "", json!({"error_type":"invalid_request"})),
+        _ => hi(),
+    });
+    next(&brain, &looked()).unwrap();
+    let before = openrouter.requests().len();
+    next(&brain, &looked()).unwrap();
+    assert_eq!(openrouter.models_asked()[before..], [GLM]);
+    // It takes the picture only after the outcome.
+    let brain = openrouter.open();
+    openrouter.answer(|body| {
+        if body["input"][2]["output"].is_array() {
+            refusal(400, "", json!({"error_type":"invalid_request"}))
+        } else {
+            hi()
+        }
+    });
+    next(&brain, &looked()).unwrap();
+    let before = openrouter.requests().len();
+    next(&brain, &looked()).unwrap();
+    assert_eq!(openrouter.models_asked()[before..], [PARTICLE]);
+    let body = openrouter.requests().pop().unwrap();
+    assert_eq!(body["input"][3]["content"][1]["type"], "input_image");
+}
+
+// Fault: one request is refused for what was in its pictures, such as too many
+// or too large ones. Another picture is not held back for it.
+#[test]
+fn a_refusal_is_remembered_for_the_pictures_it_was_about() {
+    let openrouter = Pretend::new();
+    let brain = openrouter.signed_in();
+    // "AQID" is the picture of `looked`.
+    openrouter.answer(|body| {
+        if body["model"] == PARTICLE && body.to_string().contains("AQID") {
+            refusal(400, "", json!({"error_type":"invalid_request"}))
+        } else {
+            hi()
+        }
+    });
+    next(&brain, &looked()).unwrap();
+    let mut other = looked();
+    let Entry::Outcome {
+        outcome: Outcome::Done { pictures, .. },
+        ..
+    } = &mut other[2]
+    else {
+        panic!("an outcome");
+    };
+    pictures[0].bytes = vec![4, 5, 6];
+    let before = openrouter.requests().len();
+    next(&brain, &other).unwrap();
+    assert_eq!(openrouter.models_asked()[before..], [PARTICLE]);
+    // The refused one is still not sent again.
+    let before = openrouter.requests().len();
+    next(&brain, &looked()).unwrap();
+    assert_eq!(openrouter.models_asked()[before..], [GLM]);
+}
+
+// Fault: free models come and go.
+#[test]
+fn only_listed_models_are_asked_and_none_left_is_said() {
+    let openrouter = Pretend::new();
+    openrouter.world.lock().unwrap().listed = vec![PARTICLE];
+    let brain = openrouter.signed_in();
+    ask(&brain).unwrap();
+    assert_eq!(openrouter.models_asked(), [PARTICLE]);
+
+    openrouter.world.lock().unwrap().listed = vec!["someone/else:free"];
+    let brain = openrouter.open();
+    assert_eq!(ask(&brain), Err(Trouble::NoModel { until: None }));
+    assert_eq!(openrouter.requests().len(), 1);
+}
+
+// Fault: OpenRouter's caps: a day's, a minute's, and a busy company.
+#[test]
+fn each_limit_says_when_it_goes_on() {
+    let openrouter = Pretend::new();
+    let brain = openrouter.signed_in();
+    let capped = |wait: u64| {
+        let reset = now_ms() + wait;
+        move |_: &Value| {
+            refusal(
+                429,
+                &format!(
+                    "X-RateLimit-Limit: 50\r\nX-RateLimit-Remaining: 0\r\nX-RateLimit-Reset: {reset}\r\n"
+                ),
+                json!({"error_type":"rate_limit_exceeded"}),
+            )
+        }
+    };
+    let day = now_ms() + 3_600_000;
+    openrouter.answer(capped(3_600_000));
+    let Err(Trouble::Limit { until: Some(until) }) = ask(&brain) else {
+        panic!("the day's cap");
+    };
+    assert!(until.0.abs_diff(day) < 5_000);
+    openrouter.answer(capped(30_000));
+    assert!(matches!(
+        ask(&brain),
+        Err(Trouble::MinuteLimit { until: Some(_) })
+    ));
+    // Neither is a reason to try another model.
+    assert_eq!(openrouter.models_asked(), [GLM, GLM]);
+
+    openrouter.answer(|body| match body["model"].as_str() {
+        Some(GLM) => refusal(
+            429,
+            "",
+            json!({"limit_source":"upstream_provider_shared_pool","retry_after_seconds":20}),
+        ),
+        _ => hi(),
+    });
+    assert_eq!(ask(&brain).unwrap().say, "hi");
+    assert_eq!(openrouter.models_asked()[2..], [GLM, PARTICLE]);
+
+    let in_20 = now_ms() + 20_000;
+    openrouter.answer(|_| {
+        refusal(
+            429,
+            "Retry-After: 20\r\n",
+            json!({"limit_source":"upstream_provider_shared_pool"}),
+        )
+    });
+    let Err(Trouble::Busy { until: Some(until) }) = ask(&brain) else {
+        panic!("busy");
+    };
+    assert!(until.0.abs_diff(in_20) < 5_000);
+}
+
+// Fault: a cap that comes without its time, when the day's steps are used up.
+#[test]
+fn a_used_up_day_is_known_from_the_count() {
+    let openrouter = Pretend::new();
+    let brain = openrouter.signed_in();
+    openrouter.world.lock().unwrap().left = 0;
+    openrouter.answer(|_| refusal(429, "", json!({})));
+    let Err(Trouble::Limit {
+        until: Some(UnixMillis(until)),
+    }) = ask(&brain)
+    else {
+        panic!("the day's cap");
+    };
+    assert_eq!(until % 86_400_000, 0);
+    assert!(until > now_ms() && until - now_ms() <= 86_400_000);
+}
+
+// Fault: each other way OpenRouter says no.
+#[test]
+fn every_refusal_has_its_own_word() {
+    let openrouter = Pretend::new();
+    let brain = openrouter.signed_in();
+    openrouter.answer(|_| refusal(402, "", json!({"error_type":"payment_required"})));
+    assert_eq!(ask(&brain), Err(Trouble::NoCredit));
+    openrouter.answer(|_| refusal(403, "", json!({"error_type":"permission_denied"})));
+    assert_eq!(ask(&brain), Err(Trouble::Blocked));
+    openrouter.answer(|_| refusal(503, "", json!({})));
+    assert!(matches!(
+        ask(&brain),
+        Err(Trouble::NoModel { until: Some(_) })
+    ));
+    // No company takes the request under Sandy's rules: asking again by itself
+    // every minute would never end.
+    openrouter.answer(|_| refusal(404, "", json!({})));
+    assert_eq!(ask(&brain), Err(Trouble::NoModel { until: None }));
+    openrouter.answer(|_| refusal(400, "", json!({"error_type":"context_length_exceeded"})));
+    assert_eq!(ask(&brain), Err(Trouble::TooLong));
+    openrouter.answer(|_| refusal(500, "", json!({"error_type":"server"})));
+    assert_eq!(ask(&brain), Err(Trouble::Offline));
+    // The other documented types, by their type alone.
+    for (kind, trouble) in [
+        ("timeout", Trouble::Offline),
+        // With this status the request itself is refused.
+        ("unmapped", Trouble::Broken),
+        ("content_policy_violation", Trouble::Blocked),
+        ("refusal", Trouble::Blocked),
+        ("max_tokens_exceeded", Trouble::TooLong),
+        ("token_limit_exceeded", Trouble::TooLong),
+        ("string_too_long", Trouble::TooLong),
+    ] {
+        openrouter.answer(move |_| refusal(400, "", json!({"error_type":kind})));
+        assert_eq!(ask(&brain), Err(trouble), "{kind}");
+    }
+}
+
+// Fault: an error after the answer began arrives inside a stream that said 200.
+// The pages name two ends and two ways to fail.
+#[test]
+fn both_ends_and_errors_inside_the_stream_are_read() {
+    let openrouter = Pretend::new();
+    let brain = openrouter.signed_in();
+    openrouter.answer(|_| done("response.done", &[says("hi")], 0.0));
+    assert_eq!(ask(&brain).unwrap().say, "hi");
+    openrouter.answer(|_| {
+        Reply::Events(vec![json!({"type":"response.failed","response":{
+            "error_type":"payment_required",
+            "error":{"code":"server_error","message":"no"}}})])
+    });
+    assert_eq!(ask(&brain), Err(Trouble::NoCredit));
+    openrouter.answer(|_| {
+        Reply::Events(vec![json!({"type":"error","code":"server_error",
+            "error_type":"provider_overloaded","message":"no"})])
+    });
+    assert!(matches!(ask(&brain), Err(Trouble::Busy { .. })));
+    // A plain error says no more than its code, and so may a failed answer.
+    openrouter.answer(|_| {
+        Reply::Events(vec![
+            json!({"type":"error","code":"rate_limit_exceeded","message":"no"}),
+        ])
+    });
+    assert!(matches!(ask(&brain), Err(Trouble::MinuteLimit { .. })));
+    openrouter.answer(|_| {
+        Reply::Events(vec![json!({"type":"response.failed","response":{
+            "error":{"code":"server_error","message":"no"}}})])
+    });
+    assert_eq!(ask(&brain), Err(Trouble::Offline));
+    openrouter.answer(|_| {
+        Reply::Events(vec![
+            json!({"type":"error","error_type":"unmapped","message":"no"}),
+        ])
+    });
+    assert_eq!(ask(&brain), Err(Trouble::Offline));
+}
+
+// Fault: the person deleted the key on OpenRouter.
+#[test]
+fn a_dead_key_asks_to_sign_in_again() {
+    let openrouter = Pretend::new();
+    let brain = openrouter.signed_in();
+    openrouter.answer(|_| refusal(401, "", json!({})));
+    assert_eq!(ask(&brain), Err(Trouble::SignedOut));
+    assert_eq!(
+        brain.state(),
+        BrainState::SignedOut {
+            with: BrainMaker::Openrouter,
+            problem: None
+        }
+    );
+    assert_eq!(openrouter.open().state(), brain.state());
+}
+
+// Use: a later step of a job: what was said and called goes back with the ids
+// and states the format asks for, and Sandy speaks as the person.
+#[test]
+fn a_replayed_talk_has_ids_and_keeps_reasoning_for_the_same_model_only() {
+    let openrouter = Pretend::new();
+    let brain = openrouter.signed_in();
+    openrouter.answer(|_| {
+        done(
+            "response.completed",
+            &[
+                json!({"type":"reasoning","id":"rs_1","summary":[],"encrypted_content":"x"}),
+                json!({"type":"function_call","id":"fc_1","call_id":"c1","name":"list_files","arguments":"{}"}),
+            ],
+            0.0,
+        )
+    });
+    let first = ask(&brain).unwrap();
+    openrouter.answer(|_| hi());
+    let talk = [
+        Entry::Said {
+            text: "Before.".into(),
+            files: vec![],
+            keep: None,
+        },
+        Entry::Call(Call {
+            id: "c0".into(),
+            tool: "list_files".into(),
+            arguments: json!({}),
+        }),
+        Entry::Outcome {
+            call: "c0".into(),
+            outcome: Outcome::Refused("No.".into()),
+        },
+        Entry::Sandy("This was stopped.".into()),
+        person(),
+        Entry::Said {
+            text: String::new(),
+            files: vec![],
+            keep: first.keep.clone(),
+        },
+        Entry::Call(first.calls[0].clone()),
+        Entry::Outcome {
+            call: "c1".into(),
+            outcome: Outcome::Refused("No.".into()),
+        },
+    ];
+    next(&brain, &talk).unwrap();
+    let input = openrouter.requests()[1]["input"].clone();
+    assert_eq!(input[0]["role"], "assistant");
+    assert_eq!(input[0]["status"], "completed");
+    assert!(input[0]["id"].as_str().is_some_and(|id| !id.is_empty()));
+    assert_eq!(input[1]["status"], "completed");
+    assert!(input[1]["id"].as_str().is_some_and(|id| !id.is_empty()));
+    assert!(input[1].get("namespace").is_none());
+    assert_eq!(input[3]["role"], "user");
+    assert_eq!(input[5]["type"], "reasoning");
+    assert_eq!(input[6]["id"], "fc_1");
+    assert_eq!(input[6]["status"], "completed");
+
+    // Another model cannot read it.
+    openrouter.answer(|body| match body["model"].as_str() {
+        Some(GLM) => refusal(503, "", json!({})),
+        _ => hi(),
+    });
+    next(&brain, &talk).unwrap();
+    let body = openrouter.requests().pop().unwrap();
+    assert_eq!(body["model"], PARTICLE);
+    assert!(!body.to_string().contains("encrypted_content"), "{body}");
+}
+
+// Use: the person signs out, and is told where the key still is.
+#[test]
+fn signing_out_forgets_the_key_and_says_where_to_delete_it() {
+    let openrouter = Pretend::new();
+    let brain = openrouter.signed_in();
+    assert_eq!(
+        brain.control(BrainControl::SignOut, None),
+        missing(SignInProblem::KeyRemains)
+    );
+    let kept = std::fs::read_to_string(openrouter.private().join("openrouter.json")).unwrap();
+    assert!(!kept.contains(KEY));
+    assert_eq!(
+        openrouter.open().state(),
+        BrainState::Missing { problem: None }
+    );
+}
+
+// Use: someone whose ChatGPT asks to sign in again starts free instead. One way
+// is connected at a time.
+#[test]
+fn starting_free_leaves_chatgpt() {
+    let openrouter = Pretend::new();
+    std::fs::create_dir_all(openrouter.private()).unwrap();
+    std::fs::write(
+        openrouter.private().join("account.json"),
+        json!({"host_id":"urn:uuid:x","client_id":"c","subject":"s","access_token":null,
+            "refresh_token":null,"expires_at":0,"signed_out":true,"ask_consent":false,"model":null})
+        .to_string(),
+    )
+    .unwrap();
+    let brain = openrouter.signed_in();
+    assert_eq!(
+        brain.control(BrainControl::SignOut, None),
+        missing(SignInProblem::KeyRemains)
+    );
+}
+
+// Fault: OpenAI refuses the person's ChatGPT, they start free instead, and then
+// say no in the browser. The card says why the free way did not connect.
+#[test]
+fn a_refused_chatgpt_is_forgotten_when_free_is_tried() {
+    let openrouter = Pretend::new();
+    std::fs::create_dir_all(openrouter.private()).unwrap();
+    std::fs::write(
+        openrouter.private().join("account.json"),
+        json!({"host_id":"urn:uuid:x","client_id":"c","subject":"s","access_token":"a",
+            "refresh_token":"r","expires_at":u64::MAX,"signed_out":false,"ask_consent":false,
+            "model":null})
+        .to_string(),
+    )
+    .unwrap();
+    let brain = openrouter.open();
+    assert_eq!(ask(&brain), Err(Trouble::NeedsBrain));
+    assert_eq!(brain.state(), missing(SignInProblem::NotAllowed));
+    openrouter.begin(&brain);
+    assert_eq!(
+        brain.control(BrainControl::Cancel, None),
+        missing(SignInProblem::NotAllowed)
+    );
+    let asked = openrouter.begin(&brain);
+    visit("127.0.0.1", port(&asked), "error=access_denied");
+    until(|| brain.state() == missing(SignInProblem::Declined));
+}
+
+/// The program as the app starts it, told where the pretend OpenRouter is.
+struct Host {
+    child: std::process::Child,
+    socket: String,
+}
+impl Host {
+    fn send(&self, request: &Value) -> Value {
+        let mut stream = std::os::unix::net::UnixStream::connect(&self.socket).unwrap();
+        writeln!(stream, "{request}").unwrap();
+        let mut line = String::new();
+        BufReader::new(stream).read_line(&mut line).unwrap();
+        serde_json::from_str(&line).unwrap()
+    }
+}
+impl Drop for Host {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+// Use: a person writes first, then starts free, in the real program. The key
+// stands in no message, log or database.
+#[test]
+fn the_program_signs_in_and_answers_without_showing_the_key() {
+    use std::process::{Command, Stdio};
+    let openrouter = Pretend::new();
+    let workspace = openrouter.folder.path().join("workspace");
+    // A socket path has to be short.
+    let runtime = tempfile::tempdir_in("/tmp").unwrap();
+    std::fs::set_permissions(runtime.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+    let log = openrouter.folder.path().join("log");
+    let mut child = Command::new(env!("CARGO_BIN_EXE_sandy-host"))
+        .args(["serve", "--workspace"])
+        .arg(&workspace)
+        .arg("--runtime-dir")
+        .arg(runtime.path())
+        .env_remove("SANDY_BRAIN_URL")
+        .env("SANDY_OPENROUTER_URL", &openrouter.maker.url)
+        .stdout(Stdio::piped())
+        .stderr(std::fs::File::create(&log).unwrap())
+        .spawn()
+        .unwrap();
+    let mut line = String::new();
+    BufReader::new(child.stdout.take().unwrap())
+        .read_line(&mut line)
+        .unwrap();
+    let ready: Value = serde_json::from_str(&line).expect("the host says where it listens");
+    let host = Host {
+        child,
+        socket: ready["endpoint"].as_str().unwrap().to_owned(),
+    };
+    let protocol = json!({"major":1,"minor":0});
+    let mut replies = vec![host.send(&upload::message("cmd1", "Hello", None))];
+    let signing = host.send(&json!({"protocol":protocol,"operation":"ControlBrain",
+        "authorityGeneration":"1","control":"sign_in","with":"openrouter"}));
+    let address = signing["brain"]["address"].as_str().expect("an address");
+    let asked = query(address);
+    openrouter.world.lock().unwrap().challenge = asked["code_challenge"].clone();
+    visit(
+        "127.0.0.1",
+        port(&asked),
+        &format!("code=the-code&state={}", asked["state"]),
+    );
+    let get = json!({"protocol":protocol,"operation":"GetChat","channelId":"general"});
+    until(|| {
+        let chat = host.send(&get);
+        let answered = chat["chat"]["turns"][0]["reply"]["text"] == "hi"
+            && chat["chat"]["brain"]["free"]["left"] == 47;
+        replies.push(chat);
+        answered
+    });
+    assert_eq!(
+        replies.last().unwrap()["chat"]["brain"],
+        json!({"state":"ready","with":"openrouter","free":{"used":3,"left":47},
+            "ways":openrouter.open().view().ways})
+    );
+    replies.push(signing.clone());
+    drop(host);
+    assert!(!json!(replies).to_string().contains(KEY));
+    assert!(!std::fs::read_to_string(&log).unwrap().contains(KEY));
+    let state = workspace.join("state");
+    for file in std::fs::read_dir(state).unwrap() {
+        let bytes = std::fs::read(file.unwrap().path()).unwrap();
+        assert!(!bytes.windows(KEY.len()).any(|w| w == KEY.as_bytes()));
+    }
+}

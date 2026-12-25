@@ -1,7 +1,10 @@
 use serde_json::Value;
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::os::unix::net::UnixStream;
 use std::process::{Child, Command, Stdio};
+
+#[path = "common/upload.rs"]
+mod upload;
 
 #[test]
 fn smoke_reports_an_empty_general_view() {
@@ -12,7 +15,7 @@ fn smoke_reports_an_empty_general_view() {
     assert!(output.status.success());
     assert_eq!(
         String::from_utf8(output.stdout).unwrap().trim(),
-        r#"{"status":"ok","protocol":{"major":1,"minor":0},"view":"general","counts":{"results":0,"questions":0,"work":0}}"#
+        r#"{"status":"ok","protocol":{"major":1,"minor":0},"channel":"general","counts":{"turns":0}}"#
     );
 }
 
@@ -23,12 +26,55 @@ impl Drop for Host {
         let _ = self.0.wait();
     }
 }
-fn start(workspace: &std::path::Path, runtime: &std::path::Path) -> (Host, String) {
-    let mut child = Command::new(env!("CARGO_BIN_EXE_sandy-host"))
+const PROGRAM: &str = env!("CARGO_BIN_EXE_sandy-host");
+/// What a program that must not serve says and exits with. One that serves
+/// anyway is stopped, so that the test fails instead of waiting for ever.
+fn refused(command: &mut Command) -> std::process::Output {
+    let mut child = Host(command.stdout(Stdio::piped()).spawn().unwrap());
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    let status = loop {
+        if let Some(status) = child.0.try_wait().unwrap() {
+            break status;
+        }
+        assert!(
+            std::time::Instant::now() < until,
+            "the program kept serving"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    };
+    let mut stdout = Vec::new();
+    child
+        .0
+        .stdout
+        .take()
+        .unwrap()
+        .read_to_end(&mut stdout)
+        .unwrap();
+    std::process::Output {
+        status,
+        stdout,
+        stderr: Vec::new(),
+    }
+}
+
+fn serve(program: &str, workspace: &std::path::Path, runtime: &std::path::Path) -> Command {
+    let mut command = Command::new(program);
+    command
         .args(["serve", "--workspace"])
         .arg(workspace)
         .arg("--runtime-dir")
-        .arg(runtime)
+        .arg(runtime);
+    command
+}
+fn start(workspace: &std::path::Path, runtime: &std::path::Path) -> (Host, String) {
+    start_program(PROGRAM, workspace, runtime)
+}
+fn start_program(
+    program: &str,
+    workspace: &std::path::Path,
+    runtime: &std::path::Path,
+) -> (Host, String) {
+    let mut child = serve(program, workspace, runtime)
         .stdout(Stdio::piped())
         .spawn()
         .unwrap();
@@ -43,7 +89,7 @@ fn start(workspace: &std::path::Path, runtime: &std::path::Path) -> (Host, Strin
 }
 fn query(socket: &str) -> Value {
     let mut stream = UnixStream::connect(socket).unwrap();
-    stream.write_all(b"{\"protocol\":{\"major\":1,\"minor\":0},\"operation\":\"GetOverview\",\"viewRef\":\"general\"}\n").unwrap();
+    stream.write_all(b"{\"protocol\":{\"major\":1,\"minor\":0},\"operation\":\"GetChat\",\"channelId\":\"general\"}\n").unwrap();
     let mut line = String::new();
     BufReader::new(stream).read_line(&mut line).unwrap();
     serde_json::from_str(&line).unwrap()
@@ -55,8 +101,8 @@ fn serves_a_second_client_after_the_first_leaves() {
     use std::os::unix::fs::PermissionsExt;
     std::fs::set_permissions(runtime.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
     let (_host, socket) = start(workspace.path(), runtime.path());
-    assert_eq!(query(&socket)["view"]["viewRef"], "general");
-    assert_eq!(query(&socket)["view"]["viewRef"], "general");
+    assert_eq!(query(&socket)["chat"]["channelId"], "general");
+    assert_eq!(query(&socket)["chat"]["channelId"], "general");
 }
 
 fn private_runtime() -> tempfile::TempDir {
@@ -66,7 +112,7 @@ fn private_runtime() -> tempfile::TempDir {
     dir
 }
 fn request(view: &str) -> Vec<u8> {
-    format!("{{\"protocol\":{{\"major\":1,\"minor\":0}},\"operation\":\"GetOverview\",\"viewRef\":\"{view}\"}}\n").into_bytes()
+    format!("{{\"protocol\":{{\"major\":1,\"minor\":0}},\"operation\":\"GetChat\",\"channelId\":\"{view}\"}}\n").into_bytes()
 }
 fn read_reply(reader: &mut BufReader<UnixStream>) -> Value {
     let mut line = String::new();
@@ -106,12 +152,14 @@ fn reassembles_split_characters_and_joined_frames() {
     for byte in request("é") {
         stream.write_all(&[byte]).unwrap();
     }
-    assert_eq!(read_reply(&mut reader)["code"], "unavailable");
+    // A channel id is ASCII, so the name is refused. The next replies show that
+    // the split frame was read whole and the connection lives.
+    assert_eq!(read_reply(&mut reader)["code"], "invalid_request");
     stream
         .write_all(&[request("general"), request("general")].concat())
         .unwrap();
-    assert_eq!(read_reply(&mut reader)["view"]["viewRef"], "general");
-    assert_eq!(read_reply(&mut reader)["view"]["viewRef"], "general");
+    assert_eq!(read_reply(&mut reader)["chat"]["channelId"], "general");
+    assert_eq!(read_reply(&mut reader)["chat"]["channelId"], "general");
 }
 #[test]
 fn refuses_bad_frames_without_harming_other_clients() {
@@ -123,7 +171,7 @@ fn refuses_bad_frames_without_harming_other_clients() {
     stream.write_all(b"{bad}\n").unwrap();
     assert_eq!(read_reply(&mut reader)["code"], "invalid_request");
     stream.write_all(&request("general")).unwrap();
-    assert_eq!(read_reply(&mut reader)["view"]["viewRef"], "general");
+    assert_eq!(read_reply(&mut reader)["chat"]["channelId"], "general");
     for data in [
         vec![255, b'\n'],
         vec![b'a'; 65537],
@@ -139,7 +187,7 @@ fn refuses_bad_frames_without_harming_other_clients() {
         assert_eq!(read_reply(&mut reader)["code"], "invalid_request");
         let mut line = String::new();
         assert_eq!(reader.read_line(&mut line).unwrap(), 0);
-        assert_eq!(query(&path)["view"]["viewRef"], "general");
+        assert_eq!(query(&path)["chat"]["channelId"], "general");
     }
 }
 #[test]
@@ -147,24 +195,14 @@ fn a_second_host_cannot_take_the_workspace() {
     let workspace = tempfile::tempdir().unwrap();
     let runtime = private_runtime();
     let (mut host, path) = start(workspace.path(), runtime.path());
-    let output = Command::new(env!("CARGO_BIN_EXE_sandy-host"))
-        .args(["serve", "--workspace"])
-        .arg(workspace.path())
-        .arg("--runtime-dir")
-        .arg(runtime.path())
-        .output()
-        .unwrap();
+    let output = refused(&mut serve(PROGRAM, workspace.path(), runtime.path()));
     assert_eq!(output.status.code(), Some(3));
-    assert_eq!(
-        String::from_utf8(output.stdout).unwrap().trim(),
-        r#"{"status":"already_running"}"#
-    );
-    assert_eq!(query(&path)["view"]["viewRef"], "general");
+    assert_eq!(query(&path)["chat"]["channelId"], "general");
     terminate(&mut host, "-KILL");
     assert!(std::path::Path::new(&path).exists());
     let (_next, path2) = start(workspace.path(), runtime.path());
     assert_eq!(path, path2);
-    assert_eq!(query(&path2)["view"]["viewRef"], "general");
+    assert_eq!(query(&path2)["chat"]["channelId"], "general");
 }
 #[test]
 fn stops_cleanly_and_reopens() {
@@ -177,9 +215,9 @@ fn stops_cleanly_and_reopens() {
     let _idle = UnixStream::connect(&path).unwrap();
     terminate(&mut host, "-TERM");
     assert!(!std::path::Path::new(&path).exists());
-    assert_eq!(query(&other_path)["view"]["viewRef"], "general");
+    assert_eq!(query(&other_path)["chat"]["channelId"], "general");
     let (_next, path) = start(workspace.path(), runtime.path());
-    assert_eq!(query(&path)["view"]["viewRef"], "general");
+    assert_eq!(query(&path)["chat"]["channelId"], "general");
 }
 #[test]
 fn keeps_the_endpoint_private() {
@@ -208,13 +246,7 @@ fn keeps_the_endpoint_private() {
     let public = tempfile::tempdir_in("/tmp").unwrap();
     std::fs::set_permissions(public.path(), std::fs::Permissions::from_mode(0o755)).unwrap();
     let other = tempfile::tempdir().unwrap();
-    let output = Command::new(env!("CARGO_BIN_EXE_sandy-host"))
-        .args(["serve", "--workspace"])
-        .arg(other.path())
-        .arg("--runtime-dir")
-        .arg(public.path())
-        .output()
-        .unwrap();
+    let output = refused(&mut serve(PROGRAM, other.path(), public.path()));
     assert!(!output.status.success());
 }
 
@@ -242,8 +274,206 @@ fn keeps_committed_work_across_a_killed_host() {
     assert_eq!(send(&path, &request), first);
     let view = send(
         &path,
-        &serde_json::json!({"protocol":{"major":1,"minor":0},"operation":"GetOverview","viewRef":"general"}),
+        &serde_json::json!({"protocol":{"major":1,"minor":0},"operation":"GetChat","channelId":"general"}),
     );
-    assert_eq!(view["view"]["messages"].as_array().unwrap().len(), 1);
-    assert_eq!(view["view"]["messages"][0]["parts"], request["parts"]);
+    assert_eq!(view["chat"]["turns"].as_array().unwrap().len(), 1);
+    assert_eq!(view["chat"]["turns"][0]["parts"], request["parts"]);
+}
+
+const BAKERY: &[u8] = b"product,price (Rp)\nbanana bread,45000\n";
+
+fn exchange(socket: &str, value: &Value) -> Value {
+    let mut stream = UnixStream::connect(socket).unwrap();
+    serde_json::to_writer(&mut stream, value).unwrap();
+    stream.write_all(b"\n").unwrap();
+    read_reply(&mut BufReader::new(stream))
+}
+fn put(socket: &str, item: &str, bytes: &[u8], offset: usize, end: usize) -> Value {
+    exchange(socket, &upload::put(item, bytes, offset, end))
+}
+fn chat(socket: &str) -> Value {
+    query(socket)["chat"].clone()
+}
+
+/// Waits until the loop has said that it needs a brain for this many jobs.
+fn worked(socket: &str, jobs: usize) {
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    loop {
+        let chat = chat(socket);
+        let turns = chat["turns"].as_array().unwrap();
+        let done = turns
+            .iter()
+            .filter(|turn| turn["work"]["trouble"]["code"] == "needs_brain")
+            .count();
+        if done == jobs {
+            break;
+        }
+        assert!(std::time::Instant::now() < until, "{chat}");
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+}
+
+// Fault: the program is told to end while it works, or while it has nothing to do.
+#[test]
+fn stops_in_time_while_work_is_waiting_or_running() {
+    let workspace = tempfile::tempdir().unwrap();
+    let runtime = private_runtime();
+    let (mut host, path) = start(workspace.path(), runtime.path());
+    exchange(&path, &upload::message("one", "Hello", None));
+    exchange(&path, &upload::message("two", "Again", None));
+    terminate(&mut host, "-TERM");
+    assert!(!std::path::Path::new(&path).exists());
+    let (mut host, path) = start(workspace.path(), runtime.path());
+    worked(&path, 2);
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    terminate(&mut host, "-TERM");
+    assert!(!std::path::Path::new(&path).exists());
+}
+
+// Use: a person opens Sandy a second time while it runs.
+#[test]
+fn already_running_names_the_endpoint() {
+    let workspace = tempfile::tempdir().unwrap();
+    let runtime = private_runtime();
+    let (_host, path) = start(workspace.path(), runtime.path());
+    let output = refused(&mut serve(PROGRAM, workspace.path(), runtime.path()));
+    assert_eq!(output.status.code(), Some(3));
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap().trim(),
+        format!(r#"{{"status":"already_running","endpoint":"{path}"}}"#)
+    );
+    assert_eq!(query(&path)["chat"]["channelId"], "general");
+}
+
+/// A copy that differs from the built program, as a newer version would. It is
+/// written by another process, so Linux does not find it still open when run.
+fn another_build(directory: &std::path::Path, mark: &str) -> String {
+    let path = directory.join(mark);
+    let script = r#"cp "$1" "$2" && printf %s "$3" >> "$2""#;
+    let status = Command::new("sh")
+        .args(["-c", script, "sh", PROGRAM])
+        .arg(&path)
+        .arg(mark)
+        .status()
+        .unwrap();
+    assert!(status.success());
+    path.into_os_string().into_string().unwrap()
+}
+
+// Use: a person opens a newer Sandy while the older one still runs.
+#[test]
+fn a_newer_program_takes_over_the_workspace() {
+    let programs = tempfile::tempdir().unwrap();
+    let old = another_build(programs.path(), "old");
+    let new = another_build(programs.path(), "new");
+    let workspace = tempfile::tempdir().unwrap();
+    let runtime = private_runtime();
+    let (mut host, path) = start_program(&old, workspace.path(), runtime.path());
+    let sent = exchange(&path, &upload::message("one", "Hello", None));
+    assert_eq!(sent["status"], "ok", "{sent}");
+    let (_next, path) = start_program(&new, workspace.path(), runtime.path());
+    assert!(host.0.wait().unwrap().success(), "the older host stops");
+    worked(&path, 1);
+    let same = refused(&mut serve(&new, workspace.path(), runtime.path()));
+    assert_eq!(
+        same.status.code(),
+        Some(3),
+        "the same build is not replaced"
+    );
+}
+
+// Fault: two windows of different builds are open on one workspace.
+#[test]
+fn an_older_program_does_not_take_over() {
+    let programs = tempfile::tempdir().unwrap();
+    let old = another_build(programs.path(), "old");
+    std::fs::File::options()
+        .write(true)
+        .open(&old)
+        .unwrap()
+        .set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(86_400))
+        .unwrap();
+    let new = another_build(programs.path(), "new");
+    let workspace = tempfile::tempdir().unwrap();
+    let runtime = private_runtime();
+    let (mut host, path) = start_program(&new, workspace.path(), runtime.path());
+    let output = refused(&mut serve(&old, workspace.path(), runtime.path()));
+    assert_eq!(output.status.code(), Some(3));
+    assert!(host.0.try_wait().unwrap().is_none(), "the newer host stays");
+    assert_eq!(query(&path)["chat"]["channelId"], "general");
+}
+
+// Fault: the app is opened again from a shell with another temporary directory.
+#[test]
+fn already_running_names_the_socket_the_holder_listens_on() {
+    let workspace = tempfile::tempdir().unwrap();
+    let (first, second) = (private_runtime(), private_runtime());
+    let (_host, path) = start(workspace.path(), first.path());
+    let output = refused(&mut serve(PROGRAM, workspace.path(), second.path()));
+    let line: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(line["endpoint"], path.as_str());
+}
+
+// Fault: the socket file is removed while the program goes on.
+#[test]
+fn a_removed_socket_comes_back() {
+    let workspace = tempfile::tempdir().unwrap();
+    let runtime = private_runtime();
+    let (_host, path) = start(workspace.path(), runtime.path());
+    std::fs::remove_file(&path).unwrap();
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while UnixStream::connect(&path).is_err() {
+        assert!(std::time::Instant::now() < until, "nobody listens");
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    assert_eq!(query(&path)["chat"]["channelId"], "general");
+}
+
+// Misuse: another user of a shared folder names a process of this person in
+// host.lock and holds the lock, so that Sandy would stop it.
+#[test]
+fn a_workspace_others_can_write_is_refused_before_anything_is_stopped() {
+    use std::os::unix::fs::PermissionsExt;
+    let workspace = tempfile::tempdir().unwrap();
+    let runtime = private_runtime();
+    let mut bystander = Host(Command::new("sleep").arg("60").spawn().unwrap());
+    let lock = workspace.path().join("host.lock");
+    let named = serde_json::json!({"pid": bystander.0.id(), "build": "x"});
+    std::fs::write(&lock, named.to_string()).unwrap();
+    let held = std::fs::File::options().write(true).open(&lock).unwrap();
+    held.try_lock().unwrap();
+    let open_to_all = |path: &std::path::Path, mode| {
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap()
+    };
+    for (folder, file) in [(0o777, 0o600), (0o700, 0o666)] {
+        open_to_all(workspace.path(), folder);
+        open_to_all(&lock, file);
+        let output = refused(&mut serve(PROGRAM, workspace.path(), runtime.path()));
+        assert_eq!(output.status.code(), Some(1), "{folder:o} {file:o}");
+        assert!(bystander.0.try_wait().unwrap().is_none(), "left alone");
+    }
+}
+
+// Fault: whatever read the program's output is gone, and it goes on working.
+#[test]
+fn the_host_survives_a_closed_reader() {
+    let workspace = tempfile::tempdir().unwrap();
+    let runtime = private_runtime();
+    let mut child = serve(PROGRAM, workspace.path(), runtime.path())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut reader = BufReader::new(child.stdout.take().unwrap());
+    drop(child.stderr.take());
+    let mut host = Host(child);
+    let mut line = String::new();
+    reader.read_line(&mut line).unwrap();
+    drop(reader);
+    let ready: Value = serde_json::from_str(&line).unwrap();
+    let path = ready["endpoint"].as_str().unwrap().to_owned();
+    put(&path, "bakery", BAKERY, 0, BAKERY.len());
+    exchange(&path, &upload::message("one", "Hello", None));
+    worked(&path, 1);
+    assert!(host.0.try_wait().unwrap().is_none());
 }

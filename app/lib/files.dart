@@ -8,6 +8,7 @@ import 'package:material_ui/material_ui.dart';
 import 'composer.dart' show isDesktop;
 import 'draft.dart';
 import 'l10n/app_localizations.dart';
+import 'ports.dart' show thisComputer;
 import 'theme.dart';
 
 String formatSize(int bytes, String language) {
@@ -24,16 +25,22 @@ String formatSize(int bytes, String language) {
 String failureReason(AppLocalizations t, String? detail) => switch (detail) {
   'tooLarge' => t.failTooLarge,
   'damaged' => t.failDamaged,
+  'changed' => t.failChanged,
   'locked' => t.failLocked,
   'missing' => t.failMissing,
+  'empty' => t.failEmpty,
   _ => t.failInterrupted,
 };
+
+/// The computer's name as the screen says it.
+String computerName(AppLocalizations t, String computer) =>
+    computer == thisComputer ? t.thisComputer : computer;
 
 /// Where an item of a draft, or one already on the computer, stands in words.
 String itemState(AppLocalizations t, Ref file, String computer) {
   final detail = file.detail ?? '';
   return switch (file.elsewhere(computer) ? 'attached' : file.state) {
-    'available' => t.stateAvailable(computer),
+    'available' => t.stateAvailable(computerName(t, computer)),
     'readable' when detail.startsWith('sheets:') => t.coverageSheets(
       detail.substring(7),
     ),
@@ -91,14 +98,15 @@ class FileSummary extends StatelessWidget {
                   overflow: TextOverflow.ellipsis,
                   style: text.bodyMedium,
                 ),
-                Text(
-                  status,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: text.bodySmall!.copyWith(
-                    color: attention ? c.attention : c.muted,
+                if (status.isNotEmpty)
+                  Text(
+                    status,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: text.bodySmall!.copyWith(
+                      color: attention ? c.attention : c.muted,
+                    ),
                   ),
-                ),
               ],
             ),
           ),
@@ -173,10 +181,16 @@ class FileRow extends StatelessWidget {
         ],
       ),
     );
+    // Only what tells the person something: a large size, and a state other
+    // than being attached, which the row itself shows.
+    final state = itemState(t, file, computer);
     final status = [
-      if (file.size case final int size) formatSize(size, language),
-      itemState(t, file, computer),
+      if (file.size case final int size when size > 1024 * 1024)
+        formatSize(size, language),
+      if (state != t.stateAttached) state,
     ].join(', ');
+    // Number, order and handle are for two files or more.
+    final ordered = count > 1;
     final name = file.unavailable ? t.unavailableItem : file.label;
 
     PopupMenuItem<VoidCallback> item(
@@ -206,14 +220,15 @@ class FileRow extends StatelessWidget {
             padding: const EdgeInsetsDirectional.only(start: 4),
             child: Row(
               children: [
-                SizedBox(
-                  width: 24,
-                  child: Text(
-                    '${index + 1}',
-                    textAlign: TextAlign.end,
-                    style: text.bodySmall!.copyWith(color: c.muted),
+                if (ordered)
+                  SizedBox(
+                    width: 24,
+                    child: Text(
+                      '${index + 1}',
+                      textAlign: TextAlign.end,
+                      style: text.bodySmall!.copyWith(color: c.muted),
+                    ),
                   ),
-                ),
                 const SizedBox(width: 8),
                 Expanded(
                   child: FileSummary(
@@ -222,49 +237,57 @@ class FileRow extends StatelessWidget {
                     status: status,
                   ),
                 ),
-                PopupMenuButton<VoidCallback>(
-                  key: Key('options-${file.id}'),
-                  tooltip: t.fileOptions(name),
-                  icon: wide ? null : const Icon(Icons.more_horiz),
-                  child: wide ? worded(t.more, Icons.more_horiz) : null,
-                  onOpened: () => onMenu(true),
-                  onCanceled: () => onMenu(false),
-                  onSelected: (run) {
-                    run();
-                    onMenu(false);
-                  },
-                  itemBuilder: (context) => [
-                    item('replace', t.replace, onReplace),
-                    item(
-                      'up',
-                      t.moveUp,
-                      index > 0 ? () => onMove(index - 1) : null,
-                    ),
-                    item(
-                      'down',
-                      t.moveDown,
-                      index < count - 1 ? () => onMove(index + 1) : null,
-                    ),
-                    item('remove', t.remove, onRemove),
-                  ],
-                ),
-                ReorderableDragStartListener(
-                  index: index,
-                  child: Tooltip(
-                    message: t.dragToReorder,
-                    child: wide
-                        ? worded(t.move, Icons.drag_handle)
-                        : SizedBox(
-                            width: 40,
-                            height: 48,
-                            child: Icon(
-                              Icons.drag_handle,
-                              size: 20,
-                              color: c.muted,
-                            ),
-                          ),
+                if (ordered || onReplace != null)
+                  PopupMenuButton<VoidCallback>(
+                    key: Key('options-${file.id}'),
+                    tooltip: t.fileOptions(name),
+                    icon: wide ? null : const Icon(Icons.more_horiz),
+                    child: wide ? worded(t.more, Icons.more_horiz) : null,
+                    onOpened: () => onMenu(true),
+                    onCanceled: () => onMenu(false),
+                    onSelected: (run) {
+                      run();
+                      onMenu(false);
+                    },
+                    itemBuilder: (context) => [
+                      item('replace', t.replace, onReplace),
+                      if (ordered) ...[
+                        item(
+                          'up',
+                          t.moveUp,
+                          index > 0 ? () => onMove(index - 1) : null,
+                        ),
+                        item(
+                          'down',
+                          t.moveDown,
+                          index < count - 1 ? () => onMove(index + 1) : null,
+                        ),
+                      ],
+                    ],
                   ),
+                TextButton(
+                  key: Key('remove-${file.id}'),
+                  onPressed: onRemove,
+                  child: Text(t.remove),
                 ),
+                if (ordered)
+                  ReorderableDragStartListener(
+                    index: index,
+                    child: Tooltip(
+                      message: t.dragToReorder,
+                      child: wide
+                          ? worded(t.move, Icons.drag_handle)
+                          : SizedBox(
+                              width: 40,
+                              height: 48,
+                              child: Icon(
+                                Icons.drag_handle,
+                                size: 20,
+                                color: c.muted,
+                              ),
+                            ),
+                    ),
+                  ),
               ],
             ),
           ),

@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+# Xcode runs this while it builds the macOS app: it puts the work program beside
+# the app's own executable and signs it, before the app itself is signed.
+set -euo pipefail
+cd "$SRCROOT/../.."
+
+profile=debug
+flags=()
+if [[ "$CONFIGURATION" != Debug ]]; then
+  profile=release
+  flags=(--release)
+fi
+# Without Xcode's own variables, which would change what cargo builds.
+env -i HOME="$HOME" PATH="$HOME/.cargo/bin:/usr/bin:/bin" \
+  cargo build ${flags[@]+"${flags[@]}"} -p sandy-host --locked
+
+program="$TARGET_BUILD_DIR/$EXECUTABLE_FOLDER_PATH/sandy-host"
+cp "target/$profile/sandy-host" "$program"
+codesign --force --sign "${EXPANDED_CODE_SIGN_IDENTITY:--}" "$program"
+
+# What the program reads documents and pictures with. Not beside it: in
+# Contents/MacOS macOS takes it for the app, and text recognition fails.
+helpers="$TARGET_BUILD_DIR/$CONTENTS_FOLDER_PATH/Helpers"
+mkdir -p "$helpers"
+rm -f "$TARGET_BUILD_DIR/$EXECUTABLE_FOLDER_PATH/sandy-reader"
+native/build.sh "$helpers"
+codesign --force --sign "${EXPANDED_CODE_SIGN_IDENTITY:--}" "$helpers/sandy-reader"

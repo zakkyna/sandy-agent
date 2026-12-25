@@ -33,7 +33,7 @@ The exam harness ([T08c](2026-12-23-sandy-agent-m2.md#t08c-grade-the-installed-e
 
 ## Next work: the new core
 
-These three pieces take the place of T06, T08a, T08b and T12c as the next work. They are built on `feat/core-loop`, which starts from the joined app and program on `feat/t06-path`. Neither branch is on `main`. See the handoff for their state.
+These three pieces take the place of T06, T08a, T08b and T12c as the next work. Piece 1 was built on `feat/ask-anything`, which also carries the joined app and program from `feat/t06-path`. Pieces 2 and 3 are open. See the handoff for their state.
 
 ### Piece 1: ask anything
 
@@ -60,7 +60,7 @@ These three pieces take the place of T06, T08a, T08b and T12c as the next work. 
 
 ### Code the new core deletes
 
-| On `main` today | Also only on `feat/t06-path` |
+| Deleted from `main` with piece 1 | Also deleted, was only on `feat/t06-path` |
 |---|---|
 | `core/src/work/menu.rs`: all word rules and list checks | `host/src/scripted.rs` |
 | `host/src/files/{price_list,menu_pdf}.rs`, packages `krilla` and `rustybuzz` | `core/src/use_cases/choose_target.rs`, `core/src/work/card.rs` |

@@ -1,0 +1,312 @@
+/// What this computer does for the screen: files are picked here, copied to the
+/// work program and opened here.
+library;
+
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+import 'dart:math' as math;
+import 'dart:typed_data';
+
+import 'package:crypto/crypto.dart';
+import 'package:file_selector/file_selector.dart';
+import 'package:flutter/foundation.dart';
+
+import 'client.dart';
+import 'ports.dart';
+
+/// The most one message to the program carries.
+const _pieceBytes = 32768;
+
+/// The largest file the program takes.
+const _largestFile = 20 * 1024 * 1024;
+
+/// The file window of this computer.
+class LocalFiles implements FileSource {
+  const LocalFiles();
+
+  @override
+  Future<List<IncomingFile>> browse() async => [
+    for (final file in await openFiles())
+      IncomingFile(file.name, await file.length(), file.path),
+  ];
+
+  @override
+  Stream<List<IncomingFile>> get drops => const Stream.empty();
+}
+
+/// Copies attached files to the work program.
+class HostTransfer implements Transfer {
+  HostTransfer(this.host);
+  final HostClient host;
+  final _updates = StreamController<TransferUpdate>.broadcast();
+  final _wanted = <String>{};
+
+  @override
+  String get computer => thisComputer;
+
+  @override
+  Stream<TransferUpdate> get updates => _updates.stream;
+
+  @override
+  void start(String attempt, IncomingFile file) {
+    _wanted.add(attempt);
+    _copy(attempt, file);
+  }
+
+  @override
+  void cancel(String attempt) => _wanted.remove(attempt);
+
+  Future<void> _copy(String attempt, IncomingFile file) async {
+    void tell(
+      String state, {
+      double progress = 0,
+      String? digest,
+      String? detail,
+    }) {
+      if (!_wanted.contains(attempt)) return;
+      _updates.add(
+        TransferUpdate(
+          attempt,
+          state,
+          progress: progress,
+          digest: digest,
+          detail: detail,
+        ),
+      );
+    }
+
+    final source = File(file.handle);
+    final Uint8List bytes;
+    try {
+      if (await source.length() > _largestFile) {
+        return tell('failed', detail: 'tooLarge');
+      }
+      bytes = await source.readAsBytes();
+    } on FileSystemException {
+      return tell('failed', detail: 'missing');
+    }
+    if (bytes.length != file.size) return tell('failed', detail: 'changed');
+    if (bytes.isEmpty) return tell('failed', detail: 'empty');
+    final digest = 'sha256:${sha256.convert(bytes)}';
+    // The program only shows the name, and refuses these characters in it.
+    final name = file.name.replaceAll(RegExp(r'[\x00-\x1f\x7f-\x9f/\\]'), '_');
+    var offset = 0;
+    while (_wanted.contains(attempt)) {
+      final HostReply reply;
+      try {
+        reply = await host.exchange(
+          putInput(
+            authorityGeneration: localAuthority,
+            itemId: file.id,
+            version: file.version,
+            name: name,
+            size: bytes.length,
+            digest: digest,
+            offset: offset,
+            data: base64Encode(
+              Uint8List.sublistView(
+                bytes,
+                offset,
+                math.min(offset + _pieceBytes, bytes.length),
+              ),
+            ),
+          ),
+        );
+      } on Exception {
+        // The program is away. The copy waits and goes on by itself.
+        await Future<void>.delayed(const Duration(seconds: 1));
+        continue;
+      }
+      if (reply is! InputReply || reply.received > bytes.length) {
+        return tell('failed', detail: 'interrupted');
+      }
+      if (reply.available) return tell('available', digest: digest);
+      offset = reply.received;
+      tell('transferring', progress: offset / bytes.length);
+    }
+  }
+}
+
+/// Hands a frozen request to the program. After a lost reply it asks for the
+/// receipt, and sends the same request again only when there is none.
+Future<HostReply> submit(HostClient host, Map<String, Object?> frozen) async {
+  try {
+    return await host.exchange(frozen);
+  } on Exception {
+    final receipt = await host.exchange(
+      getReceipt(frozen['commandId']! as String),
+    );
+    return receipt is SentReply ? receipt : await host.exchange(frozen);
+  }
+}
+
+/// The whole of a file Sandy made, or with [page] the picture of that page.
+/// Null when the program does not serve it.
+Future<Uint8List?> readWhole(
+  HostClient host,
+  String fileId, {
+  int? page,
+}) async {
+  final bytes = BytesBuilder();
+  while (true) {
+    final reply = await host.exchange(
+      readFile(
+        fileId: fileId,
+        offset: bytes.length,
+        length: _pieceBytes,
+        page: page,
+      ),
+    );
+    if (reply is! ArtifactReply) return null;
+    bytes.add(reply.bytes);
+    if (reply.bytes.length < _pieceBytes) return bytes.takeBytes();
+  }
+}
+
+/// The types of file that opening cannot run, with the endings macOS may open
+/// for them. Any other file is only shown in its folder.
+const _openable = {
+  'application/pdf': ['pdf'],
+  'text/plain': ['txt', 'text', 'log'],
+  'text/csv': ['csv'],
+  'text/markdown': ['md', 'markdown'],
+  'image/png': ['png'],
+  'image/jpeg': ['jpg', 'jpeg'],
+  'image/gif': ['gif'],
+  'image/heic': ['heic'],
+  'image/tiff': ['tif', 'tiff'],
+  'image/webp': ['webp'],
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document': [
+    'docx',
+  ],
+  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': ['xlsx'],
+  'application/vnd.openxmlformats-officedocument.presentationml.presentation': [
+    'pptx',
+  ],
+  'application/rtf': ['rtf'],
+};
+
+/// Both must agree: macOS picks what opens a file by the ending of its name.
+bool mayOpen(MadeFile file) =>
+    _openable[file.mediaType]?.contains(
+      file.name.split('.').last.toLowerCase(),
+    ) ??
+    false;
+
+/// Writes copies of made files below [folder], which only this user may enter,
+/// in the folders they were sorted into, and opens one of them or shows it in
+/// the Finder. It never writes over another file. Copies an earlier run left,
+/// and nobody changed, are removed.
+Opener opensIn(
+  Directory folder, {
+  Future<void> Function(List<String> arguments)? run,
+}) {
+  // What each copy held when it was written, by its place. No copy starts with
+  // a dot.
+  final written = File('${folder.path}/.sandy.json');
+  final copies = <String, String>{};
+  _removeUnchanged(folder, written);
+  return (set, files, {pick, reveal = false}) async {
+    // The program checked the files under these names, so none is changed. A
+    // name that leads elsewhere, or onto the list of copies, is not written,
+    // and nothing is written when one name is like that.
+    for (final part in [
+      ...set.split('/'),
+      for (final file in files) ...[
+        if (file.folder.isNotEmpty) ...file.folder.split('/'),
+        file.name,
+      ],
+    ]) {
+      if (!_plain(part)) {
+        throw FileSystemException('Not the name of a file', part);
+      }
+    }
+    folder.createSync(recursive: true);
+    Process.runSync('/bin/chmod', ['700', folder.path]);
+    final places = <String>[];
+    for (final (folder: into, :name, :bytes) in files) {
+      final within = into.isEmpty ? set : '$set/$into';
+      Directory('${folder.path}/$within').createSync(recursive: true);
+      final dot = name.lastIndexOf('.');
+      final stem = dot > 0 ? name.substring(0, dot) : name;
+      final ending = dot > 0 ? name.substring(dot) : '';
+      var place = '$within/$name';
+      var file = File('${folder.path}/$place');
+      for (
+        var n = 2;
+        file.existsSync() && !listEquals(file.readAsBytesSync(), bytes);
+        n++
+      ) {
+        place = '$within/$stem ($n)$ending';
+        file = File('${folder.path}/$place');
+      }
+      file.writeAsBytesSync(bytes, flush: true);
+      await _markAsForeign(file);
+      copies[place] = '${sha256.convert(bytes)}';
+      places.add(file.path);
+    }
+    written.writeAsStringSync(jsonEncode(copies), flush: true);
+    await (run ?? (args) => Process.run('/usr/bin/open', args))([
+      if (pick == null)
+        '${folder.path}/$set'
+      else ...[
+        if (reveal) '-R',
+        places[pick],
+      ],
+    ]);
+  };
+}
+
+/// Whether this is the name of one thing that stays where it is put.
+bool _plain(String part) =>
+    part.isNotEmpty && !part.startsWith('.') && !part.contains('/');
+
+/// Marks a file as one from elsewhere, so that macOS warns before it runs
+/// anything, as it does for a download. A copy without the mark is not kept.
+Future<void> _markAsForeign(File file) async {
+  if (!Platform.isMacOS) return;
+  final time = (DateTime.now().millisecondsSinceEpoch ~/ 1000).toRadixString(
+    16,
+  );
+  final marked = await Process.run('/usr/bin/xattr', [
+    '-w',
+    'com.apple.quarantine',
+    '0083;$time;Sandy;',
+    file.path,
+  ]);
+  if (marked.exitCode != 0) {
+    file.deleteSync();
+    throw FileSystemException('The copy could not be marked', file.path);
+  }
+}
+
+void _removeUnchanged(Directory folder, File written) {
+  try {
+    if (!written.existsSync()) return;
+    final copies = jsonDecode(written.readAsStringSync()) as Map;
+    for (final MapEntry(key: place, value: digest) in copies.entries) {
+      if (place is! String || !place.split('/').every(_plain)) continue;
+      final copy = File('${folder.path}/$place');
+      if (copy.existsSync() &&
+          '${sha256.convert(copy.readAsBytesSync())}' == digest) {
+        copy.deleteSync();
+        _removeEmptied(copy.parent, folder);
+      }
+    }
+    written.deleteSync();
+  } on Exception {
+    // What cannot be read or removed now is left as it is.
+  }
+}
+
+/// Removes the folders up to [root] that hold nothing any more, but for the note
+/// the Finder leaves in one it has shown.
+void _removeEmptied(Directory from, Directory root) {
+  var folder = from;
+  while (folder.path != root.path &&
+      folder.listSync().every((e) => e.path.endsWith('/.DS_Store'))) {
+    folder.deleteSync(recursive: true);
+    folder = folder.parent;
+  }
+}

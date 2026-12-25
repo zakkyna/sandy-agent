@@ -1,0 +1,70 @@
+[
+  {
+    "name": "a new chat without a brain",
+    "request": {"protocol":{"major":1,"minor":0},"operation":"GetChat","channelId":"general"},
+    "reply": {"status":"ok","protocol":{"major":1,"minor":0},"chat":{"channelId":"general","revision":"0","brain":{"state":"missing"},"turns":[]}}
+  },
+  {
+    "name": "start the sign-in",
+    "request": {"protocol":{"major":1,"minor":0},"operation":"ControlBrain","authorityGeneration":"1","control":"sign_in","with":"chatgpt"},
+    "reply": {"status":"ok","protocol":{"major":1,"minor":0},"brain":{"state":"signing_in","address":"https://auth.openai.com/api/accounts/authorize?client_id=dynamic_agent_client&response_type=code&redirect_uri=http%3A%2F%2F127.0.0.1%3A1455%2Fauth%2Fcallback&state=example"}}
+  },
+  {
+    "name": "cancel the sign-in",
+    "request": {"protocol":{"major":1,"minor":0},"operation":"ControlBrain","authorityGeneration":"1","control":"cancel"},
+    "reply": {"status":"ok","protocol":{"major":1,"minor":0},"brain":{"state":"missing"}}
+  },
+  {
+    "name": "sign out",
+    "request": {"protocol":{"major":1,"minor":0},"operation":"ControlBrain","authorityGeneration":"1","control":"sign_out"},
+    "reply": {"status":"ok","protocol":{"major":1,"minor":0},"brain":{"state":"missing"}}
+  },
+  {
+    "name": "the person said no in the browser and a request waits for a brain",
+    "request": {"protocol":{"major":1,"minor":0},"operation":"GetChat","channelId":"general"},
+    "reply": {"status":"ok","protocol":{"major":1,"minor":0},"chat":{"channelId":"general","revision":"5d0c","brain":{"state":"missing","problem":"declined"},"turns":[
+      {"messageId":"msg_1","parts":[{"kind":"text","text":"Make this message to my landlady more polite: the tap still leaks!","marks":[]}],"work":{"workId":"wrk_1","state":"needs_review","revision":"1","trouble":{"code":"needs_brain"}}}
+    ]}}
+  },
+  {
+    "name": "reading a file",
+    "request": {"protocol":{"major":1,"minor":0},"operation":"GetChat","channelId":"general"},
+    "reply": {"status":"ok","protocol":{"major":1,"minor":0},"chat":{"channelId":"general","revision":"71e9","brain":{"state":"ready","with":"chatgpt"},"turns":[
+      {"messageId":"msg_1","parts":[{"kind":"text","text":"Berapa yang harus saya bayar, dan kapan?","marks":[]},{"kind":"attachment","itemId":"item_1","name":"tagihan.pdf","version":"1","digest":"sha256:0f2f32739a4a5b01074b1ccc7becf97f45146948d8fc2b57e9c8ad2d84e6c72d"}],"work":{"workId":"wrk_1","state":"running","revision":"1","doing":{"kind":"read","file":"tagihan.pdf"}}}
+    ]}}
+  },
+  {
+    "name": "an answer with two files, a correction at work and a message that waits",
+    "request": {"protocol":{"major":1,"minor":0},"operation":"GetChat","channelId":"general"},
+    "reply": {"status":"ok","protocol":{"major":1,"minor":0},"chat":{"channelId":"general","revision":"c4aa","brain":{"state":"ready","with":"chatgpt"},"turns":[
+      {"messageId":"msg_1","parts":[{"kind":"text","text":"Split the trip costs and give me a page for each of us","marks":[]},{"kind":"attachment","itemId":"item_1","name":"notes.txt","version":"1","digest":"sha256:0f2f32739a4a5b01074b1ccc7becf97f45146948d8fc2b57e9c8ad2d84e6c72d"}],"work":{"workId":"wrk_1","state":"finished","revision":"1"},"reply":{"text":"Ana owes Budi 120,000. I was not sure whether the taxi was shared, so I split it.","files":[
+        {"fileId":"file_1","name":"Ana.pdf","version":1,"mediaType":"application/pdf","size":14041,"pages":1},
+        {"fileId":"file_2","name":"costs.csv","version":1,"mediaType":"text/csv","size":412}
+      ],"did":[{"kind":"read","times":1,"files":["notes.txt"]},{"kind":"write","times":1,"files":["costs.csv"]},{"kind":"run","times":2,"files":["Ana.pdf"]}]}},
+      {"messageId":"msg_2","parts":[{"kind":"text","text":"Larger letters, please","marks":[]}],"work":{"workId":"wrk_2","state":"running","revision":"1"}},
+      {"messageId":"msg_3","parts":[{"kind":"text","text":"Then write what I should tell her","marks":[]}],"work":{"workId":"wrk_3","state":"pending","revision":"1"}}
+    ]}}
+  },
+  {
+    "name": "the limit is reached",
+    "request": {"protocol":{"major":1,"minor":0},"operation":"GetChat","channelId":"general"},
+    "reply": {"status":"ok","protocol":{"major":1,"minor":0},"chat":{"channelId":"general","revision":"e210","brain":{"state":"ready","with":"chatgpt"},"turns":[
+      {"messageId":"msg_1","parts":[{"kind":"text","text":"Explain fractions to my son","marks":[]}],"work":{"workId":"wrk_1","state":"needs_review","revision":"1","trouble":{"code":"limit","until":1798322580000}}}
+    ]}}
+  },
+  {
+    "name": "part of a file",
+    "request": {"protocol":{"major":1,"minor":0},"operation":"ReadFile","fileId":"file_2","offset":0,"length":32768},
+    "reply": {"status":"ok","protocol":{"major":1,"minor":0},"data":"bmFtZSxhbW91bnQK"}
+  },
+  {
+    "name": "part of the picture of its first page",
+    "request": {"protocol":{"major":1,"minor":0},"operation":"ReadFile","fileId":"file_1","page":1,"offset":0,"length":32768},
+    "reply": {"status":"ok","protocol":{"major":1,"minor":0},"data":"iVBORw0KGgo="}
+  },
+  {
+    "name": "a file that is not there any more",
+    "request": {"protocol":{"major":1,"minor":0},"operation":"ReadFile","fileId":"file_9","offset":0,"length":32768},
+    "reply": {"status":"refused","protocol":{"major":1,"minor":0},"code":"unavailable"}
+  }
+]

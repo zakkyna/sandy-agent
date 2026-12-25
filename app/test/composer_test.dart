@@ -64,7 +64,7 @@ void main() {
     // An update from the host arrives while the person is still composing.
     state.receive(
       decodeReply(
-        (fixture('exchanges-1.0.json')! as List<Object?>)
+        (fixture('chat-exchanges.json')! as List<Object?>)
             .cast<Map<String, Object?>>()
             .first['reply'],
       ),
@@ -317,7 +317,7 @@ void main() {
       DraftStore(tempDir()),
       onSend: (frozen) async {
         sent.add(frozen);
-        return const OverviewReply('view', '1');
+        return const ChatReply('1');
       },
     );
     Future<void> enter({LogicalKeyboardKey? with_}) async {

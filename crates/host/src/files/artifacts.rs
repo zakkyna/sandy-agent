@@ -9,6 +9,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 pub struct Files {
     pub staging: PathBuf,
     pub objects: PathBuf,
+    pub(crate) incoming: PathBuf,
     fail_flush: AtomicBool,
 }
 pub struct Staged {
@@ -21,7 +22,7 @@ fn digest(bytes: &[u8]) -> String {
         .map(|b| format!("{b:02x}"))
         .collect()
 }
-fn private_dir(path: &Path) -> io::Result<()> {
+pub(crate) fn private_dir(path: &Path) -> io::Result<()> {
     match DirBuilder::new().mode(0o700).create(path) {
         Ok(()) => {
             if let Some(parent) = path.parent() {
@@ -45,9 +46,12 @@ impl Files {
         let objects = root.join("objects");
         private_dir(&staging)?;
         private_dir(&objects)?;
+        let incoming = root.join("incoming");
+        private_dir(&incoming)?;
         Ok(Self {
             staging,
             objects,
+            incoming,
             fail_flush: AtomicBool::new(false),
         })
     }

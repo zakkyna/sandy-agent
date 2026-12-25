@@ -170,10 +170,7 @@ void main() {
   ) async {
     await pumpApp(tester, DraftStore(tempDir()), size: phone);
     await sendWords(tester, 'Price list');
-    expect(
-      find.text('Not sent yet. Your computer is not connected'),
-      findsOneWidget,
-    );
+    expect(find.text('Not sent yet'), findsOneWidget);
     for (final (key, word) in [('edit-0', 'Edit'), ('remove-0', 'Remove')]) {
       expect(
         find.descendant(of: byKey(key), matching: find.text(word)),
@@ -488,7 +485,7 @@ void main() {
         DraftStore(tempDir()),
         languages: [language],
         ports: Ports(files: files, transfer: transfer),
-        onSend: (_) async => const OverviewReply('view', '1'),
+        onSend: (_) async => const ChatReply('1'),
       );
       Future<void> send(String words, [IncomingFile? file]) async {
         await tester.enterText(find.byKey(const Key('composer')), words);
@@ -566,7 +563,7 @@ void main() {
         languages: [language],
         onSend: (_) async {
           sent++;
-          return const OverviewReply('view', '1');
+          return const ChatReply('1');
         },
       );
       state.outbox.add(

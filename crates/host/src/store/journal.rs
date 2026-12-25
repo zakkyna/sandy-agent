@@ -1,0 +1,494 @@
+//! A job as the loop works on it. Every write says which job it was taken as,
+//! so a worker that comes late changes nothing.
+use super::*;
+use sandy_core::agent::{Call, Outcome, Picture, Trouble, Usage};
+use sandy_core::policy::gate::Kind;
+use serde_json::Value;
+use std::collections::HashMap;
+
+/// A job this program took, at the revision it had then.
+#[derive(Clone, Debug)]
+pub(crate) struct Job {
+    pub id: String,
+    pub revision: i64,
+    pub channel: String,
+    /// The place of its message in the order of all messages.
+    pub seq: i64,
+}
+
+/// One step of the journal.
+pub(crate) struct StepRow {
+    pub seq: i64,
+    pub sandy: bool,
+    pub say: String,
+    /// For a step of the brain its own to read, for a step of Sandy why it was
+    /// written.
+    pub keep: Option<String>,
+    pub calls: Vec<CallRow>,
+}
+pub(crate) struct CallRow {
+    pub ordinal: i64,
+    pub call: Call,
+    pub kind: Option<Kind>,
+    pub begun: bool,
+    pub files: Vec<String>,
+    pub outcome: Option<Outcome>,
+}
+
+/// A message of the chat that became a job.
+pub(crate) struct Asked {
+    pub work_id: String,
+    pub stopped: bool,
+    pub finished: bool,
+    pub parts: Vec<MessagePart>,
+    pub language: Option<String>,
+}
+/// A file a message names. `size` is there once its bytes are.
+pub(crate) struct Attached {
+    pub seq: i64,
+    pub name: String,
+    pub digest: String,
+    pub size: Option<u64>,
+    pub has_work: bool,
+}
+/// A file Sandy handed over.
+pub(crate) struct Handed {
+    pub seq: i64,
+    pub work_id: String,
+    pub id: String,
+    /// Empty for none.
+    pub folder: String,
+    pub name: String,
+    pub version: u32,
+    pub digest: String,
+    pub size: u64,
+}
+pub(crate) struct NewFile {
+    pub id: String,
+    pub folder: String,
+    pub name: String,
+    pub media_type: String,
+    pub pages: Option<u32>,
+    pub size: u64,
+    pub digest: String,
+}
+
+fn holds(db: &Connection, store: &Store, job: &Job) -> Result<bool, RefusalCode> {
+    err(db.query_row("SELECT EXISTS(SELECT 1 FROM work, workspace s WHERE work.id=?1 AND work.state='running' AND work.revision=?2 AND s.id=?3 AND s.ownership_generation=?4 AND s.activation='active')", params![job.id, job.revision, store.workspace_id, store.ownership_generation], |r| r.get(0)))
+}
+
+fn code(trouble: Trouble) -> &'static str {
+    match trouble {
+        Trouble::NeedsBrain => "needs_brain",
+        Trouble::SignedOut => "signed_out",
+        Trouble::Limit { .. } => "limit",
+        Trouble::MinuteLimit { .. } => "minute_limit",
+        Trouble::Busy { .. } => "busy",
+        Trouble::NoModel { .. } => "no_model",
+        Trouble::NoCredit => "no_credit",
+        Trouble::Blocked => "blocked",
+        Trouble::Charged => "charged",
+        Trouble::Offline => "offline",
+        Trouble::TooLong => "too_long",
+        Trouble::Broken => "broken",
+    }
+}
+
+/// Why Sandy wrote the step that names the files it did not hand over, one to a
+/// line.
+pub(crate) const LEFT_OUT: &str = "left_out";
+
+const RETRY_WAIT: u64 = 60_000;
+
+impl Store {
+    /// Lets work in trouble go on when its time has come, or a brain is there.
+    /// `again`: a brain is back, perhaps with another account, so a limit is
+    /// asked about again.
+    pub(crate) fn wake(
+        &self,
+        now: UnixMillis,
+        ready: bool,
+        again: bool,
+    ) -> Result<(), RefusalCode> {
+        let mut db = self.db()?;
+        let tx = self.write_tx(&mut db)?;
+        err(tx.execute("UPDATE work SET state='pending',trouble=NULL,go_on_at=NULL WHERE state='needs_review' AND (go_on_at<=?1 OR (?2 AND trouble IN ('needs_brain','signed_out')) OR (?3 AND trouble IN ('limit','minute_limit','busy','no_model')))", params![now.0 as i64, ready, again]))?;
+        err(tx.commit())
+    }
+    /// Takes the job of the oldest message that can go on. There is one worker,
+    /// so a job still running was left by a failed write.
+    pub(crate) fn take(
+        &self,
+        aside: &HashMap<(String, i64), Job>,
+    ) -> Result<Option<Job>, RefusalCode> {
+        let mut db = self.db()?;
+        let tx = self.write_tx(&mut db)?;
+        // A message that goes on by itself is finished first: its answer must not
+        // become the newer one.
+        let job = {
+            let mut statement = err(tx.prepare("SELECT w.id,w.revision,m.channel_id,m.seq FROM work w JOIN messages m ON m.id=w.message_id WHERE w.state IN ('pending','interrupted','running') AND NOT EXISTS(SELECT 1 FROM work o JOIN messages om ON om.id=o.message_id WHERE om.channel_id=m.channel_id AND om.seq<m.seq AND o.state='needs_review' AND o.go_on_at IS NOT NULL) ORDER BY m.seq"))?;
+            let mut waiting = err(statement.query_map([], |r| {
+                Ok(Job {
+                    id: r.get(0)?,
+                    revision: r.get(1)?,
+                    channel: r.get(2)?,
+                    seq: r.get(3)?,
+                })
+            }))?;
+            err(waiting
+                .find(|job| {
+                    job.as_ref().map_or(true, |job| {
+                        !aside.contains_key(&(job.id.clone(), job.revision))
+                    })
+                })
+                .transpose())?
+        };
+        if let Some(job) = &job {
+            write(
+                &tx,
+                "UPDATE work SET state='running' WHERE id=?1",
+                [&job.id],
+            )?;
+        }
+        err(tx.commit())?;
+        Ok(job)
+    }
+    pub(crate) fn holds(&self, job: &Job) -> Result<bool, RefusalCode> {
+        holds(&*self.db()?, self, job)
+    }
+    /// The jobs whose folder is still needed.
+    pub(crate) fn unfinished(&self) -> Result<Vec<String>, RefusalCode> {
+        let db = self.db()?;
+        let mut statement =
+            err(db.prepare("SELECT id FROM work WHERE state NOT IN ('finished','stopped')"))?;
+        err(err(statement.query_map([], |r| r.get(0)))?.collect())
+    }
+    /// One change of a job that this worker still holds. None when it does not.
+    fn change<T>(
+        &self,
+        job: &Job,
+        change: impl FnOnce(&Transaction<'_>) -> Result<T, RefusalCode>,
+    ) -> Result<Option<T>, RefusalCode> {
+        let mut db = self.db()?;
+        let tx = self.write_tx(&mut db)?;
+        if !holds(&tx, self, job)? {
+            return Ok(None);
+        }
+        let value = change(&tx)?;
+        err(tx.commit())?;
+        Ok(Some(value))
+    }
+    pub(crate) fn add_brain_step(
+        &self,
+        job: &Job,
+        say: &str,
+        keep: Option<&str>,
+        used: Usage,
+        calls: &[(Call, Option<Kind>)],
+        now: UnixMillis,
+    ) -> Result<Option<()>, RefusalCode> {
+        let added = self.change(job, |tx| {
+            write(
+                tx,
+                "INSERT INTO steps(work_id,seq,speaker,say,keep,used_input,used_output,created) SELECT ?1,COALESCE(MAX(seq),0)+1,'brain',?2,?3,?4,?5,?6 FROM steps WHERE work_id=?1",
+                params![job.id, say, keep, used.input as i64, used.output as i64, now.0 as i64],
+            )?;
+            for (ordinal, (call, kind)) in calls.iter().enumerate() {
+                write(
+                    tx,
+                    "INSERT INTO calls(work_id,step,ordinal,call_id,tool,arguments,kind) SELECT ?1,MAX(seq),?2,?3,?4,?5,?6 FROM steps WHERE work_id=?1",
+                    params![job.id, ordinal as i64, call.id, call.tool, call.arguments.to_string(), kind.map(Kind::as_str)],
+                )?;
+            }
+            Ok(())
+        })?;
+        self.hook("after_step");
+        Ok(added)
+    }
+    /// Sandy's own word to the brain, and `why` it was written.
+    pub(crate) fn add_sandy_step(
+        &self,
+        job: &Job,
+        say: &str,
+        why: &str,
+        now: UnixMillis,
+    ) -> Result<Option<()>, RefusalCode> {
+        self.change(job, |tx| {
+            write(
+                tx,
+                "INSERT INTO steps(work_id,seq,speaker,say,keep,created) SELECT ?1,COALESCE(MAX(seq),0)+1,'sandy',?2,?3,?4 FROM steps WHERE work_id=?1",
+                params![job.id, say, why, now.0 as i64],
+            )
+        })
+    }
+    pub(crate) fn begin(
+        &self,
+        job: &Job,
+        step: i64,
+        ordinal: i64,
+        files: &[String],
+        now: UnixMillis,
+    ) -> Result<Option<()>, RefusalCode> {
+        let files = serde_json::json!(files).to_string();
+        let begun = self.change(job, |tx| {
+            write(
+                tx,
+                "UPDATE calls SET begun=?4,files=?5 WHERE work_id=?1 AND step=?2 AND ordinal=?3 AND ended IS NULL",
+                params![job.id, step, ordinal, now.0 as i64, files],
+            )
+        })?;
+        self.hook("after_begun");
+        Ok(begun)
+    }
+    /// Writes what came of a call. `files` replaces the call's files.
+    pub(crate) fn end(
+        &self,
+        job: &Job,
+        step: i64,
+        ordinal: i64,
+        outcome: &Outcome,
+        files: &[String],
+        now: UnixMillis,
+    ) -> Result<Option<()>, RefusalCode> {
+        let files = serde_json::json!(files).to_string();
+        let (text, refused, pictures): (&str, bool, &[Picture]) = match outcome {
+            Outcome::Done { text, pictures, .. } => (text, false, pictures),
+            Outcome::Refused(words) => (words, true, &[]),
+        };
+        let ended = self.change(job, |tx| {
+            write(
+                tx,
+                "UPDATE calls SET ended=?4,outcome=?5,refused=?6,files=?7 WHERE work_id=?1 AND step=?2 AND ordinal=?3 AND ended IS NULL",
+                params![job.id, step, ordinal, now.0 as i64, text, refused, files],
+            )?;
+            for (number, picture) in pictures.iter().enumerate() {
+                write(
+                    tx,
+                    "INSERT INTO pictures(work_id,step,call,ordinal,media_type,bytes) VALUES(?1,?2,?3,?4,?5,?6)",
+                    params![job.id, step, ordinal, number as i64, picture.media_type, picture.bytes],
+                )?;
+            }
+            Ok(())
+        })?;
+        self.hook("after_outcome");
+        Ok(ended)
+    }
+    pub(crate) fn trouble(
+        &self,
+        job: &Job,
+        trouble: Trouble,
+        now: UnixMillis,
+    ) -> Result<Option<()>, RefusalCode> {
+        let later = now.0 + RETRY_WAIT;
+        let go_on_at = match trouble {
+            // A time already past would ask again at once, over and over.
+            Trouble::Limit { until }
+            | Trouble::MinuteLimit { until }
+            | Trouble::Busy { until }
+            | Trouble::NoModel { until } => {
+                until.map(|until| if until.0 > now.0 { until.0 } else { later })
+            }
+            Trouble::Offline => Some(later),
+            _ => None,
+        }
+        .map(|at| at as i64);
+        self.change(job, |tx| {
+            write(
+                tx,
+                "UPDATE work SET state='needs_review',trouble=?2,go_on_at=?3 WHERE id=?1",
+                params![job.id, code(trouble), go_on_at],
+            )
+        })
+    }
+    /// Throws away the steps of a job that goes on, because the files they were
+    /// made with have changed. Nothing a step does reaches outside the job
+    /// folder; once something can be sent, what was sent has to stay.
+    pub(crate) fn forget_steps(&self, job: &Job) -> Result<Option<()>, RefusalCode> {
+        self.change(job, |tx| {
+            err(tx.execute("DELETE FROM steps WHERE work_id=?1", [&job.id]))?;
+            Ok(())
+        })
+    }
+    /// Throws the journal away, so that Try again starts from the beginning.
+    pub(crate) fn start_over(&self, job: &Job) -> Result<Option<()>, RefusalCode> {
+        self.change(job, |tx| {
+            err(tx.execute("DELETE FROM steps WHERE work_id=?1", [&job.id]))?;
+            write(
+                tx,
+                "UPDATE work SET state='needs_review',trouble='broken' WHERE id=?1",
+                [&job.id],
+            )
+        })
+    }
+    /// Hands the files over and ends the job. The bytes are already stored.
+    /// `left_out` names the made files that are not among them.
+    pub(crate) fn finish(
+        &self,
+        job: &Job,
+        files: &[NewFile],
+        left_out: &[String],
+        answer: Option<(i64, String)>,
+    ) -> Result<Option<()>, RefusalCode> {
+        let finished = self.change(job, |tx| {
+            // The answer's step, with its words as the person is to read them.
+            if let Some((seq, say)) = &answer {
+                write(
+                    tx,
+                    "UPDATE steps SET say=?3 WHERE work_id=?1 AND seq=?2",
+                    params![job.id, seq, say],
+                )?;
+            }
+            if !left_out.is_empty() {
+                write(
+                    tx,
+                    "INSERT INTO steps(work_id,seq,speaker,say,keep,created) SELECT ?1,COALESCE(MAX(seq),0)+1,'sandy',?2,?3,0 FROM steps WHERE work_id=?1",
+                    params![job.id, left_out.join("\n"), LEFT_OUT],
+                )?;
+            }
+            for (ordinal, file) in files.iter().enumerate() {
+                write(
+                    tx,
+                    "INSERT INTO files(id,work_id,channel_id,ordinal,name,version,media_type,pages,size,digest,folder) SELECT ?1,?2,?3,?4,?5,COALESCE((SELECT version+(digest<>?9) FROM files WHERE channel_id=?3 AND folder=?10 AND name=?5 ORDER BY version DESC LIMIT 1),1),?6,?7,?8,?9,?10",
+                    params![file.id, job.id, job.channel, ordinal as i64, file.name, file.media_type, file.pages, file.size as i64, file.digest, file.folder],
+                )?;
+            }
+            write(tx, "UPDATE work SET state='finished' WHERE id=?1", [&job.id])?;
+            self.hook("before_finish_commit");
+            Ok(())
+        })?;
+        self.hook("after_finish");
+        Ok(finished)
+    }
+
+    pub(crate) fn steps(&self, work_id: &str) -> Result<Vec<StepRow>, RefusalCode> {
+        let db = self.db()?;
+        let mut statement = err(db.prepare(
+            "SELECT seq,speaker='sandy',say,keep FROM steps WHERE work_id=?1 ORDER BY seq",
+        ))?;
+        let mut steps: Vec<StepRow> = err(err(statement.query_map([work_id], |r| {
+            Ok(StepRow {
+                seq: r.get(0)?,
+                sandy: r.get(1)?,
+                say: r.get(2)?,
+                keep: r.get(3)?,
+                calls: Vec::new(),
+            })
+        }))?
+        .collect())?;
+        let mut calls = err(db.prepare("SELECT ordinal,call_id,tool,arguments,kind,begun IS NOT NULL,files,outcome,refused FROM calls WHERE work_id=?1 AND step=?2 ORDER BY ordinal"))?;
+        let mut pictures = err(db.prepare("SELECT media_type,bytes FROM pictures WHERE work_id=?1 AND step=?2 AND call=?3 ORDER BY ordinal"))?;
+        for step in &mut steps {
+            step.calls = err(err(calls.query_map(params![work_id, step.seq], |r| {
+                let kind = r
+                    .get::<_, Option<String>>(4)?
+                    .and_then(|kind| Kind::parse(&kind));
+                let files: Vec<String> =
+                    serde_json::from_str(&r.get::<_, String>(6)?).unwrap_or_default();
+                let outcome = match (r.get::<_, Option<String>>(7)?, r.get::<_, Option<bool>>(8)?) {
+                    (Some(words), Some(true)) => Some(Outcome::Refused(words)),
+                    (Some(text), _) => Some(Outcome::Done {
+                        text,
+                        unread: Vec::new(),
+                        pictures: Vec::new(),
+                        made: match kind {
+                            Some(Kind::Write | Kind::Run) => files.clone(),
+                            _ => Vec::new(),
+                        },
+                    }),
+                    (None, _) => None,
+                };
+                let arguments: String = r.get(3)?;
+                Ok(CallRow {
+                    ordinal: r.get(0)?,
+                    call: Call {
+                        id: r.get(1)?,
+                        tool: r.get(2)?,
+                        arguments: serde_json::from_str(&arguments).unwrap_or(Value::Null),
+                    },
+                    kind,
+                    begun: r.get(5)?,
+                    files,
+                    outcome,
+                })
+            }))?
+            .collect())?;
+            for call in &mut step.calls {
+                if let Some(Outcome::Done { pictures: into, .. }) = &mut call.outcome {
+                    *into = err(err(pictures.query_map(
+                        params![work_id, step.seq, call.ordinal],
+                        |r| {
+                            Ok(Picture {
+                                media_type: r.get(0)?,
+                                bytes: r.get(1)?,
+                            })
+                        },
+                    ))?
+                    .collect())?;
+                }
+            }
+        }
+        Ok(steps)
+    }
+    /// The jobs of the chat up to this one, oldest first, at most `limit`.
+    pub(crate) fn asked(&self, job: &Job, limit: usize) -> Result<Vec<Asked>, RefusalCode> {
+        let db = self.db()?;
+        let mut statement = err(db.prepare("SELECT w.id,w.state,m.parts,m.output_language FROM work w JOIN messages m ON m.id=w.message_id WHERE m.channel_id=?1 AND m.seq<=?2 ORDER BY m.seq DESC LIMIT ?3"))?;
+        let mut asked: Vec<Asked> = err(err(statement.query_map(
+            params![job.channel, job.seq, limit as i64],
+            |r| {
+                let state: String = r.get(1)?;
+                let parts: String = r.get(2)?;
+                Ok(Asked {
+                    work_id: r.get(0)?,
+                    stopped: state == "stopped",
+                    finished: state == "finished",
+                    parts: serde_json::from_str(&parts).unwrap_or_default(),
+                    language: r.get(3)?,
+                })
+            },
+        ))?
+        .collect())?;
+        asked.reverse();
+        Ok(asked)
+    }
+    /// The folders and names under which files were handed over in a channel.
+    pub(crate) fn names(&self, channel: &str) -> Result<Vec<(String, String)>, RefusalCode> {
+        let db = self.db()?;
+        let mut statement = err(db.prepare("SELECT folder,name FROM files WHERE channel_id=?1"))?;
+        err(err(statement.query_map([channel], |r| Ok((r.get(0)?, r.get(1)?))))?.collect())
+    }
+    /// Every file the messages of the chat up to this job name, and every file
+    /// handed over for them, both in the order of the chat.
+    pub(crate) fn chat_files(
+        &self,
+        job: &Job,
+    ) -> Result<(Vec<Attached>, Vec<Handed>), RefusalCode> {
+        let db = self.db()?;
+        let mut statement = err(db.prepare("SELECT m.seq,json_extract(p.value,'$.name'),substr(json_extract(p.value,'$.digest'),8),i.size,EXISTS(SELECT 1 FROM work w WHERE w.message_id=m.id) FROM messages m JOIN json_each(m.parts) p LEFT JOIN inputs i ON i.actor=m.actor AND i.item_id=json_extract(p.value,'$.itemId') AND i.version=json_extract(p.value,'$.version') AND 'sha256:'||i.digest=json_extract(p.value,'$.digest') WHERE m.channel_id=?1 AND m.seq<=?2 AND json_extract(p.value,'$.kind')='attachment' ORDER BY m.seq,p.key"))?;
+        let attached = err(err(statement.query_map(params![job.channel, job.seq], |r| {
+            Ok(Attached {
+                seq: r.get(0)?,
+                name: r.get(1)?,
+                digest: r.get(2)?,
+                size: r.get::<_, Option<i64>>(3)?.map(|size| size as u64),
+                has_work: r.get(4)?,
+            })
+        }))?
+        .collect())?;
+        let mut statement = err(db.prepare("SELECT m.seq,f.work_id,f.id,f.name,f.version,f.digest,f.size,f.folder FROM files f JOIN work w ON w.id=f.work_id JOIN messages m ON m.id=w.message_id WHERE f.channel_id=?1 AND m.seq<=?2 ORDER BY m.seq,f.ordinal"))?;
+        let handed = err(err(statement.query_map(params![job.channel, job.seq], |r| {
+            Ok(Handed {
+                seq: r.get(0)?,
+                work_id: r.get(1)?,
+                id: r.get(2)?,
+                name: r.get(3)?,
+                version: r.get(4)?,
+                digest: r.get(5)?,
+                size: r.get::<_, i64>(6)? as u64,
+                folder: r.get(7)?,
+            })
+        }))?
+        .collect())?;
+        Ok((attached, handed))
+    }
+}
