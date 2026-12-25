@@ -249,6 +249,8 @@ fn every_failure_is_one_trouble() {
             Box::new(|| Reply::Events(vec![json!({"type":"error","code":"server_error"})])),
             Trouble::Failed,
         ),
+        // The request went out, and the connection ended without an answer.
+        (Box::new(|| Reply::Raw(String::new())), Trouble::Failed),
     ];
     for (at, (reply, expected)) in cases.into_iter().enumerate() {
         let maker = Maker::serve(move |_| reply());

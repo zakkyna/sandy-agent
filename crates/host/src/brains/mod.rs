@@ -589,6 +589,14 @@ impl Inner {
                     }
                     broke = Some(step);
                 }
+                Err(openrouter::No::Key) => {
+                    inner.end_free(epoch, true, None);
+                    return Err(Trouble::SignedOut);
+                }
+                Err(openrouter::No::Charged) => {
+                    inner.end_free(epoch, false, Some(SignInProblem::Charged));
+                    return Err(Trouble::Charged);
+                }
                 // Stopped: nothing more is sent, and nothing is held against
                 // the model.
                 Err(_) if cut.is_cut() => return Err(Trouble::Failed),
@@ -617,14 +625,6 @@ impl Inner {
                     }
                 }
                 Err(openrouter::No::Spent) => break,
-                Err(openrouter::No::Key) => {
-                    inner.end_free(epoch, true, None);
-                    return Err(Trouble::SignedOut);
-                }
-                Err(openrouter::No::Charged) => {
-                    inner.end_free(epoch, false, Some(SignInProblem::Charged));
-                    return Err(Trouble::Charged);
-                }
             }
         }
         // The loop goes on from what did arrive.
@@ -983,7 +983,13 @@ impl Inner {
             },
             cut,
         )
-        .map_err(|_| Trouble::Offline)?;
+        .map_err(|error| {
+            if http::reached(&error) {
+                Trouble::Failed
+            } else {
+                Trouble::Offline
+            }
+        })?;
         responses::step(response, tools)
     }
 
