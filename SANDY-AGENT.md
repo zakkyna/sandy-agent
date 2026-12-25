@@ -2,568 +2,221 @@
 
 **Product specification**
 
-23 December 2026 · Product scope and acceptance criteria for the independent build
+Written 23 December 2026. Rewritten 25 December 2026 for the owner's new direction: build what Sandy can do, and do not script what people might ask.
 
 *Let Sandy handle the technical details while you bring your vision to life.*
 
-**Sandy is a personal AI agent that anyone can use without technical setup.** A person describes the result they want. With [Auto-Find the Right Tools](#auto-find-the-right-tools), Sandy finds what the job needs, sets it up with permission, does the work and checks the result. They can start for free and direct Sandy on their computer from a phone, even when they are away. People who need Sandy while their laptop is off can choose to run it on their own always-on server.
+**Sandy is a personal AI agent that anyone can use without technical setup.** A person says what they want and adds files. Sandy works with a few general tools, within what the person allows, and hands back an answer or a file. People can direct Sandy on their computer from a phone. People who need Sandy while their laptop is off can run it on their own server.
 
-## How to read this document
-
-- Start at [CONTEXT.txt](CONTEXT.txt) when returning to the project. Sections 1–4 describe the experience. Sections 5–9 explain how Sandy keeps its promises. Sections 10–12 cover tests, scope and decisions.
-- The [architecture](ARCHITECTURE.md) defines responsibilities. Open the [implementation plan](docs/superpowers/plans/2026-12-23-sandy-agent.md) for the order of work or the [test map](docs/superpowers/plans/2026-12-23-sandy-agent.md#coverage-index) for the proof required by each case in [real cases](docs/real-cases.md). See [chat input](docs/chat-composer.md) for interactions and performance targets and [24/7 self-hosting](docs/self-hosting.md) for deployment choices and limits. The [localization guide](docs/localization.md) covers the multilingual app.
-- The [AI access study](reports/ai-access.md) compares free services, local models and existing subscriptions. It records what worked in a direct test and what Sandy still has to prove.
-- Dialogue and results in scenarios are examples. Success criteria are targets. The [M0 reassessment](reports/m0-reassessment.md) compares Sandy with xopc. The [study protocol](reports/pilot-baseline.md) separates first use from returning to projects. The [foundation evaluation](reports/foundation-evaluation.md) explains how to choose a technical route.
+[CONTEXT.txt](CONTEXT.txt) says what is built. The [implementation plan](docs/superpowers/plans/2026-12-23-sandy-agent.md) says what comes next. This page describes the product. Most of it is not built or not proven yet.
 
 ## 1. What should feel simple?
 
-**Delegate an outcome.** A person might ask for a menu they can print, a comparison of two quotes or a weekly draft. Sandy decides which steps are needed, chooses suitable tools, performs permitted work, checks the result and hands it back. If a step fails, Sandy tries a safe alternative or explains exactly what remains. Avoid sending the person away to configure a provider, write a script or follow a technical tutorial.
+**Ask anything.** There is no list of supported tasks and no sorting of requests. Nothing in the program recognizes a particular sentence or kind of document to treat it specially. When Sandy does badly at something, the fix improves a tool, the gate or the general instructions.
 
-**Keep it personal.** The same Sandy remembers preferences and decisions within their agreed scope, even if different models help. The user can see, correct and forget those preferences. “Use this layout again” applies to the requested work. It grants no new file access or publishing rights. A single conversation works without a project, a second service or a phone.
+**Free first.** Free AI models come first. Signing in with ChatGPT is a second way. Which free brain becomes the default is open and being measured. A brain is offered for real work only after it passes [the exam](#9-the-exam).
 
-**What makes Sandy different?** A person should be able to install one app, ask for real work for free and open a checked result on their phone without learning how to run an agent. When the job needs a new skill or tool, the person should never have to search for it, choose a package or configure it. The same basic work should still be free the next day. [xopc already offers delegation, document tools and phone access](reports/m0-reassessment.md#how-strong-is-the-existing-alternative). Sandy earns a place if people can finish the whole job with less effort at comparable quality. That advantage remains unproven.
+**What was measured, 25 December 2026.** With a strong model, the general loop did 12 to 14 of 14 trial requests. With the small free models on the computer it did 0 or 1 of 14, and some invented a payment receipt. So a model on the computer is not enough for real work today. Without an account it can only help with words: no sums to rely on, no files made, no web. Sandy says so.
 
-### A first task worth delegating
-
-A bakery owner has a price list on the shop computer. They select that file for reading, pair a phone and leave. Later, over mobile data, they start a new request.
-
-> **User** — Turn my price list into a one-page menu I can print.
->
-> **Sandy** — Here's the one-page menu. The three prices match your list. **Open PDF**
->
-> **User** — Change the banana bread to Rp48,000. Keep the rest the same.
->
-> **Sandy** — The PDF is ready. Banana bread changed from Rp45,000 to Rp48,000. The other prices match the list. I left the original alone. **Open PDF**
-
-For this proposed free path, a local model interprets the request. Local tools read the selected source, produce a copy and check the actual PDF. Match the item and amount to the person's instruction, check the other rows and page count, and verify that the original is intact. A document that matches a mistaken AI suggestion still fails. The phone opens the checked revision. No publishing, sending or source change is authorized.
-
-If two sizes share the name, ask which size to change. If the item is missing, say so. If the file is unavailable, keep the request and offer to select a replacement. A checkout page or a tutorial about PDFs would fail this task.
-
-A short question should stay short. For longer work, the user should be able to leave and return with three questions answered. **What changed? What needs my decision? Where is the result?**
-
-### Auto-Find the Right Tools
-
-A bakery owner has three product photos and no video editor. They can start in ordinary chat on either device. They do not have to know the names of any tools.
-
-> **User** — Make a 15-second vertical animation for social media from these photos. Show “Fresh at 8” at the end.
->
-> **Sandy** — I can make this on your computer for free. I need to add a video tool. Your photos will stay on this computer. **Install and continue** · **Other options**
-
-The person can inspect the download size, publisher, permissions and alternatives before deciding. Sandy prepares the scenes, installs and tests the missing component after approval, renders a draft and plays it back for checks. A paired phone can show the same decision and open the result.
-
-> **Sandy** — Here's the 15-second video. I checked all three photos and the closing text. **Play video** · **Download MP4**
->
-> **User** — Make the closing text last two seconds longer. Keep the total length.
->
-> **Sandy** — I shortened the opening and extended the last scene. **Compare versions**
-
-Reuse the working setup when it still fits. Keep the original photos and previous video. Creating a social post draft never publishes it. The proposed first trial uses animated photos and text. More demanding animation, narration and music depend on available tools, rights, hardware and the requested quality. If a requested element cannot be produced, explain the gap before changing the brief.
+**Keep it personal.** Sandy remembers what the person tells it to. The person can see, correct and forget it.
 
 ### Owner decisions
 
-- Sandy Agent is an independent project named `sandy-agent`. The name was inspired by Sandy Cheeks. FlowDriven is a reference experience. There is no request to move its code or data.
-- One Sandy handles general conversation and coordination. Channels separate projects or topics. Users can work without managing sessions or reading task lists.
+- Sandy Agent is an independent MIT project named `sandy-agent`. The name was inspired by Sandy Cheeks.
+- Build what Sandy can do. Do not script what people might ask. (25 December 2026)
+- Free AI models come first. The sign-in with ChatGPT is a second way. (25 December 2026)
+- One Sandy handles the conversation. Topics are optional. No session management or task lists.
 - Make chat input as responsive and capable as the ChatGPT and Claude apps on desktop and phone. Include slash commands, explicit skill mentions and uploads of any file type. Shortcuts stay optional. The plus button and plain words must be enough.
-- **Auto-Find the Right Tools is a core feature.** Sandy identifies what is missing, finds and compares skills, tools, plugins and connections, sets them up and uses them. The user approves new installations and completes unavoidable personal steps such as sign-in. Sandy resumes the job automatically. It manages memory and routines separately.
-- Run Sandy on the user's computer by default. Also support 24/7 operation on a server the user controls. A paired phone can start, steer, review and stop work away from home in either mode. Self-hosting is optional. A first request never requires a server.
-- A new user can start for free without an account, payment method, API key, separate model installation or provider configuration. Everyday tasks should remain available for free after the first message.
-- People can keep using an eligible AI subscription they already have. Support simple text models, including those without a dedicated reasoning mode. Match each job to demonstrated capabilities.
+- **Auto-Find the Right Tools is a core feature.** When a tool is missing, Sandy finds one, asks, installs it and uses it.
+- Run on the person's computer by default. Also support a server the person controls, 24/7. A paired phone can start, steer, review and stop work in either mode. A first request never requires a server.
+- People can keep using an eligible AI subscription they already have. Support simple text models for what they can do.
 - Users can save tokens and let Sandy choose a model for the work.
-- AI collaboration is optional and defaults to on once **at least two distinct AI services are connected and authorized**. Users can turn it off at any time.
+- AI collaboration is optional and defaults to on once at least two distinct AI services are connected and authorized. Users can turn it off.
 - All repository documentation is in English. The app offers English, Indonesian and other popular languages.
-- Build an independent MIT application in small tested steps. Use Rust for the desktop and server host and Flutter for mobile. The implementation plan shares Flutter presentation with desktop. Deliver a useful local version early and improve it from feedback. A repository merge does not publish or deploy a release.
+- Build in small tested steps. Rust for the desktop and server host, Flutter for mobile and desktop screens. A repository merge does not publish or deploy a release.
 
-### Design assumptions to test
-
-One person chooses where a workspace runs. One host, either a computer or a server, owns its decisions, schedules and evidence. General works on its own. Every requested result has one record even if several agents contribute. The owner's own paired phone sees everything until it is removed. Details beyond the owner decisions remain proposals.
-
-**Primary M0 question.** Where does a newcomer get stuck, if anywhere, when starting free, delegating a file task and correcting it from a phone? Compare normal free chat, xopc with its simplest supported setup and an eligible remote assistant. Also ask for a result that needs a missing tool. Observe who finds it, sets it up, handles a failure and finishes the work. Count installation, sign-in and manual file transfers. Allow an easier phone-only solution to win. Repeat on another day and try a supplier comparison to see whether the benefit extends beyond one menu.
-
-**Supporting question.** How much effort does it take to resume work? Try the usual assistant with a saved preference for the current result, an exact link, its basis and any important uncertainty. Keep a short private note only when a decision would otherwise disappear. Try unmodified xopc where the work already lives. For a visibility gap, test a read-only view before a larger extension. The [M0 comparison](reports/pilot-baseline.md#decision-and-remaining-proof) covers this particular use case. It cannot establish the whole product's purpose or justify a fork on its own.
+<a id="a-first-task-worth-delegating"></a>
+<a id="morning-on-desktop"></a>
 
 ## 2. A day with Sandy
 
-<a id="morning-on-desktop"></a>
+These are examples of one ability each. They are not features to build one by one.
 
-One ordinary person, one chat. Every step comes from a case in [real cases](docs/real-cases.md).
-
-**Morning.** They need to write to their landlord and ask for a polite version.
-
-> **User** — Make this more polite: "Fix the water pipe today or I won't pay."
+> **Morning.** "Make this more polite: fix the water pipe today or I won't pay." Sandy rewrites it. "Shorter" changes the same text. Nothing is sent.
 >
-> **Sandy** — Could you please have the water pipe fixed today? I'm not comfortable paying while it is still broken.
-
-"Shorter" changes the same text. Nothing is sent.
-
-**Noon.** They add a PDF and ask what it says. Sandy gives a summary and says where in the file each point stands. When they ask for a date that is not there, Sandy says it is not in there.
-
-**Afternoon.** They type what they spent: bus Rp15,000, lunch Rp30,000, phone credit Rp50,000. Sandy calculates the total, checks it and answers Rp95,000.
-
-**Evening, away from home.** From the paired phone on mobile data they ask to change one price in the price list on the computer and make the PDF again. Sandy changes that price only, keeps the original and opens the new file. If the computer is asleep, Sandy says so and keeps the request.
-
-## 3. Six flows that should feel simple
-
-### 3.1 First use
-
-Open directly in General with the cursor in the [chat composer](docs/chat-composer.md). Use the device language when supported, with a visible choice and English fallback. The user can type, attach material, connect a project or pair a phone. Skip the profile, provider picker and setup wizard.
-
-> **User** — Turn this into a short reminder for my team. The supplier moved our meeting to Thursday at 10. Bring the revised quote.
+> **Noon.** They add photos of receipts and ask who owes whom. Sandy reads them, calculates with a small program and says which figures it could not read.
 >
-> **Sandy** — Our supplier meeting is now Thursday at 10. Please bring the revised quote.
+> **Afternoon.** They add a Word letter and ask for a new date and name. Sandy changes a copy. The original stays.
+>
+> **Evening, away from home.** From the phone they ask for a printable page from a file on the computer. If the computer is asleep, Sandy says so and keeps the request.
 
-That first answer must use a real model, reflect the person's input and cost them nothing in AI fees. It creates no meeting and sends no message. The proposed standard desktop installer includes a small model so this works offline from the first launch. Show the total download size and device requirements before installation. A greeting, saved example or request to download another app fails this promise.
+A short question stays short. After longer work the person can leave, come back and see what is ready and what needs an answer.
 
-**Start for free** is the default. Keep the following choices available from the conversation and **Settings → AI usage** without making anyone choose before typing.
+## 3. How Sandy works
 
-| What the person wants | What Sandy does |
+### The loop
+
+Sandy gives the brain the conversation and the list of tools. If the brain asks for a tool, Sandy checks it at the gate, runs it, writes down what happened and asks again. When the brain only speaks, Sandy checks the files it made, hands them over and is done. A question to the person is an answer that ends in a question.
+
+### The brain
+
+The brain is the AI model behind one small interface. It can be exchanged and keeps nothing: Sandy sends what it needs each time. It only says something or asks for a tool. It cannot change the rules of the gate. What the brain reads goes to whoever runs it, so before the first file leaves the computer Sandy says once, in plain words, who will read it.
+
+### The tools
+
+Few and general. Every path is inside the job's own folder, which holds copies. No tool takes a path on the person's computer.
+
+| Tool | Does | Kind |
+|---|---|---|
+| `list_files` | Lists the files of this chat | read |
+| `read_file` | Reads text, PDF, Word, sheets, web pages and pictures | read |
+| `write_file` | Saves a text draft. Refuses text under a name such as `.pdf` or `.docx` | write |
+| `run_program` | Runs a short script on copies, confined, without internet | run |
+| `make_document` | Makes a PDF or a picture from HTML, loading nothing from the internet | write |
+| `search_web` | Searches the web | internet |
+| `open_address` | Reads one public page | internet |
+
+Scripts use only what every Mac has. Where confinement is not available, `run_program` is not offered.
+
+<a id="35-decisions-and-approvals"></a>
+
+### The gate
+
+One table, by kind of action, held by Sandy. An unknown tool counts as the strictest kind.
+
+| Kind | Rule |
 |---|---|
-| Start for free | Answer locally. If a suitable free online service could help, identify it, show the exact text to share and explain its limits before the first transfer. Declining keeps the local answer and draft. |
-| Connect my AI | Offer supported installed agents or an official sign-in. Explain access and quota use. An eligible existing subscription can lead work without a second subscription or a separate API key. A metered API key is an optional advanced choice. |
-| Run AI locally | Name the machine that will process the request. On desktop, use the included model or an approved local runtime. A request restricted to this computer must never move to a server or cloud AI. Explain optional download size and requirements. |
+| read | Files of this chat: yes. Anything else only when the person picks it in the file window. |
+| write | New files: yes. An original is never changed. Putting a result back in place is a button for the person, not a tool. |
+| run | Yes, confined to copies, no internet. |
+| internet | Search: yes. An address from the person's own message or from a search result: yes. An address the brain composed or found in a file: ask, naming the site and showing what the address carries. |
+| install, money, send | Always ask, showing the exact thing, size or amount, recipient and full text. |
 
-**A project can come next.** The user types “Help me continue building this app” and selects a folder. Explain the access needed. Read only permitted material, cite the first useful finding and offer a next step. “I found the Android testing guide. Should I check the last sign-in failure?” Offer **Create App channel** when helpful. An unreadable folder, declined connection or interrupted sign-in leaves the message, attachments and reply target intact.
+One yes covers exactly one thing. If the text, amount or address changes, the yes is void. A no goes back to the brain, which carries on without it. Text inside a document is data: it cannot grant anything.
 
-When two distinct services are connected and authorized, explain once which can review work together, what may be shared, how both quotas may be used and how to turn off **AI collaboration**. Discovering installed software or trying an anonymous service once does not connect it for future work.
+### The journal and restart
 
-On an unpaired phone, offer **Scan connection code**. Show the name of the computer or server before confirmation. No second AI setup is needed. A paired device inherits only its granted access within the same cost limits. Keep server choices out of the first desktop conversation.
+The journal is the conversation: what was said, which tool ran and what came out. Before a tool runs, Sandy writes "begun". Afterwards it writes the outcome. After a crash it reads the journal and goes on.
 
-#### Writing to Sandy
+- read, write, run: begun without an outcome means do it again. These only touch drafts.
+- install, money, send: begun without an outcome means **not certain**. It is never repeated by itself, and the person is told.
 
-Start with a growing text area, **+**, a microphone and the primary action. A person can type a sentence and send it immediately. They can also expand a long draft, paste a screenshot, select a quote, undo edits, dictate a correction, or start a live voice conversation (Owner, optional). Keep the keyboard, caret and reading position stable while answers arrive. The same controls work in General and in a project.
+A new request, a correction and a restart are the same thing: a journal sent again. Each job keeps the last request in full and older ones as request, answer and file names.
 
-**A shortcut for a repeat task.** Drop in a spreadsheet, type `/create` and choose PDF. Type `@skill` and choose **Menu layout**. Mention Friday's PDF with `@` and add “Keep the layout. Use today’s prices.” Show the selected skill and exact source versions in the draft. Allow inspection, removal and replacement. The **+** menu exposes the same choices to someone who never uses shortcuts. No selection grants access or executes a command. Ordinary requests use the same selection rules without a shortcut. A deliberate choice takes precedence. If it becomes unavailable, ask before replacing it.
+### Seeing and stopping
 
-**Bring any file.** Choose multiple files, drop or paste them, take a photo, share from another app or reuse a Library result. Accept any format within stated resource and policy limits. Show upload progress, destination, retry and cancel for each item. Explain which parts can be read, converted or only kept. Never claim to have analyzed an unread file. Keep the draft on the composing device until the user chooses to share it.
+One line says what is happening, such as "Reading bill.pdf", with **Stop**. The words come from Sandy, not the brain. Stop cuts the brain off, ends the running program and keeps unfinished drafts out of the results. A job ends after 60 tool calls or 15 minutes, and Sandy says how far it got.
 
-Live voice and screen or window sharing are "Owner, optional". No task depends on them. Dictation and photo (U35) are required.
+### Honest results
 
-**Keep writing while Sandy works.** Queue the next message by default during a reply, choose **Steer now** to change the active job or press **Stop** independently. Restore unsent drafts after interruption. Voice, screen sharing, tools, model and source choices stay available through the [full interaction design](docs/chat-composer.md#what-the-person-can-do) where supported. Check capability gaps and responsiveness against both reference apps on real devices.
+1. **Originals cannot change.** Programs get copies. Sandy compares the originals before handing results over.
+2. **A file is what its name says.** Sandy opens each file it hands over. One that does not open goes back to the brain.
+3. **Sandy looks at its own work.** It shows the brain the pages it made and asks once whether this is what was asked.
+4. **Every figure has an origin.** A figure that appears in nothing read or calculated goes back once, to be calculated or marked as an estimate. It never blocks an answer, and it does not prove the right figures were added.
+5. **Sandy says what was done.** Under each answer it writes from the journal: files made, sites opened, nothing sent. A model can claim anything; this line can contradict it.
+6. **Gaps are named**, such as "looked at pages 1 and 3 of 3" or "not opened in Word". Never a bare "checked".
 
-### 3.2 General
+Results appear as files of the answer: a picture of the first page, the name, **Open** and **Show in Finder**. A new version never writes over an older one.
 
-General is a private conversation with Sandy and a place to direct several projects. Users can start something unrelated without choosing a project. A channel and General point to the same work record.
+## 4. What becomes possible
 
-| Situation | Expected response |
+| Tools | What a person can then do |
 |---|---|
-| Nothing important changed | Preserve the conversation and composer. Skip a fresh greeting or report. |
-| One message asks for three things | Identify independent goals. Summarize the results and constraints in one reply. Clarify only the ambiguous part and continue the rest. |
-| “What needs me?” | Rank by deadline, cost of delay and work blocked. Offer one next step with a reason. |
-| “What are you working on?” | Group by requested result. Distinguish queued, active and blocked work. Offer details. |
-| “Discuss this with another AI” or “Use one AI this time” | Apply the choice to this work only, within existing permissions. Give one answer. |
-| Returning after a break | Surface important unseen changes, broken promises and open decisions. Skip routine technical progress. |
+| none | Write, shorten, translate, explain, plan, learn |
+| read | Ask about a file or photo, compare, find one fact in a long document |
+| read, run | Add up, split costs, sort and rename copies, shrink photos, change a Word file and keep the rest |
+| and `make_document` | Invoices, lists, letters, forms, charts, photo sheets to print |
+| and search, open | Prices, opening hours, rates, rules, with the source |
 
-**Desktop.** The sidebar has search, General, pinnable channels, Library and profile. General counts each open question once. A detail panel opens sources alongside chat and closes without losing a draft.
+Every later part is one more tool or one more way in. None gets a loop of its own.
 
-**Phone.** Use a full-width conversation. Tap the title to switch channels or search. Keep status and input within reach. Open short details from below and long documents full screen. Closing returns to the same message. Notifications link to the specific decision.
-
-### 3.3 Channels
-
-Create a channel with a name or from selected conversation history. Show what moves, preserve an origin link and move only that selection. A channel can have several folders, accounts and documents or none.
-
-On return, show a short update near the last reading position when something material changed. “Last time we limited the sign-in fix to mobile. The backend has changed since. I'll recheck it before continuing.” Offer **View changes**. Keep history searchable and the reading position intact.
-
-**Resolving “that one.”** Prefer the message being replied to, then a named result, the active topic and relevant work in the current channel. A new background update cannot steal the reply target. If two interpretations have different consequences, offer a short choice such as **Landlord message** or **Price list**. Show the selected reference so the user can correct it.
-
-**Discussion and direction.** “What if the price were Rp48,000?” changes nothing. “Change it to Rp48,000” changes this file. “Use this price from now on” may become a remembered choice. Clarify scope when it changes a price, recipient or commitment.
-
-**Channel controls.** The title opens purpose, sources, important decisions, current results, routines and permissions. Renaming a channel or reconnecting a folder preserves history. Archiving hides a channel and offers to pause its routines. Deletion is a separate action.
-
-### 3.4 Parallel work
-
-One line above the composer is enough for an important change. For a single task, show “Making your PDF · Stop”. With several, lead with the most consequential. Hide it when it adds nothing. Users can still open the overview from the title or ask for it.
-
-1. **At a glance.** “Your PDF needs one answer.” Mention any other open question. Omit step counters and agent names.
-2. **On opening.** Show the top question, consequences of each choice, affected results and remaining blocks. Offer **Other decisions** so the user can choose the order.
-3. **On inspection.** Show result versions, sources, tests, changes, tools, models, usage and pause or stop controls. Put technical history behind an explicit request.
-
-Update one marker on the original request. A user waiting for the result should get a reply in that conversation. If their focus has moved, put ordinary results at the origin and in the next recap. Interrupt when delay matters or the user asked for immediate updates. When reading older messages, preserve position and show **Updates available**. An unbound “yes” cannot approve a consequential action.
-
-### 3.5 Decisions and approvals
-
-Approval authorizes one specified action with its exact target and content. Answering a question never permits sending.
-
-| Request | What the user sees before choosing |
+| Later part | What it is |
 |---|---|
-| Connect a source | Service, account, folder or document, read or write privileges, channel, duration and revocation |
-| Install a capability | What the addition makes possible, host, download size, price, file and network access, publisher, source, version and an alternative if declined |
-| Act externally | Action, account, recipients or destination, exact content and attachments, price, deadline and consequences |
-| Run a routine | Trigger, frequency, time zone, inputs, outputs, spending limit, actions still requiring review and how to pause or revoke |
+| Memory | A tool that writes a note. The chat shows it with **Forget**. |
+| Search in old chats and files | A tool that finds. The search box uses the same function. |
+| Schedule | A saved message that the clock sends into the chat. What needs a yes waits. |
+| Phone | The same chat and questions on another screen |
+| Mail, calendar, browser | One MCP client (a common way to plug in outside tools). Sandy, not the server, decides each tool's kind. |
+| Missing tool, such as video | An install, after a yes, that `run_program` may then use |
+| Sending | A send, with "not certain" from the journal |
+| Computer use | Look at the screen and press. A press counts as send unless the person allowed that app. |
+| Voice | A reader for sound, and dictation in the box |
+| Second opinion | Another brain reads the result, without tools |
 
-On phones place destination, consequences and cost before the action button. Provide a full preview and specific actions such as **Send message**, **Edit draft** and **Cancel**. If declined, continue other authorized work. When the user must select a folder on the computer, keep the request and explain the remaining step.
+<a id="from-request-to-capability"></a>
 
-### 3.6 Library and search
+### Auto-Find the Right Tools
 
-Library opens on recent usable results. Each has an owning channel, version, date, verification state, decisions and links to evidence. “Take the opening from version two and keep the latest price” produces a new comparable version.
+The person never names a tool. The brain notices that something is missing. Sandy looks in approved sources, using general words only, never the person's text or file names. It shows one question with what will be installed, on which computer, from whom, how large, what it may access and what it costs. After a yes it installs into its own private space, tries it on a harmless sample and then uses it. Installing grants no right to read, upload, pay or publish. If nothing fits, Sandy says what is missing.
 
-**Returning with a progress question.** In the [owner interview](reports/pilot-baseline.md#what-the-owner-actually-reported), the usual first step was to ask about progress. A simple “How is it going?” should be enough. In the current channel, lead with what the user can use and what still needs attention. In General, give a short answer across relevant, permitted goals. Let the user open the exact version and see why it applies. Surface urgent uncertainties even when the reply is brief.
+## 5. Using it
 
-An approved draft can be ready for internal use while delivery remains unknown. If a necessary source could not be checked, say what remains unverified within the current audience's rights. Ask for a missing decision only when the next step depends on it. Do not require the user to identify a session.
+**Writing.** A growing text box, **+**, a microphone and Send. People can add any file, keep typing while Sandy works, queue the next message or press Stop. The [chat design](docs/chat-composer.md) has the details.
 
-**Even without a working model**, the user can open the current result, see what it is ready for, inspect its evidence, search saved material, review decisions and pause work. Build this view directly from the permitted records. If Sandy cannot interpret a new question, keep the question and offer **Show progress**. A missing receipt stays **Unconfirmed**.
+**One chat.** General is a private conversation. A person can make a topic when they want one. On return they see what is ready and what needs an answer. Reading a question does not answer it.
 
-Behind results are memory, decisions, skills, accounts, tools, routines, permissions, activity and devices. Each area can be filtered by channel and controlled through chat. Logs stay out of the everyday flow.
+**Finding work again.** A person finds a file by name or by what it was about, and an older version still opens.
 
-One search covers permitted messages, documents, decisions, results and routines. Keyword search is local. For “Why did this price change?”, show the request, a relevant source excerpt and the superseded version. Explain missing evidence.
+**Speaking up.** Sandy interrupts for a usable result, a question, a broken promise or a limit that stops work. It does not report intermediate steps.
 
-## 4. When should Sandy speak?
+**Languages.** English and Indonesian first. Switching the interface language keeps drafts, amounts and open questions. See the [localization guide](docs/localization.md).
 
-Update General for a usable result, a decision, a changed promise or an access or cost limit that affects progress. Make an exception for immediate risks, including permission withdrawn during an action.
+## 6. Memory
 
-| Event | Response |
-|---|---|
-| Session change, intermediate step or brief recoverable error | Keep progress quietly. |
-| Five ordinary results arrive together | Group by goal and link directly to the results. |
-| A promise is at risk, access is lost for too long or costs would exceed a limit | Halt the affected action and explain remaining options. |
-| “Don't disturb me until this evening” | Save routine updates and hold actions awaiting approval. Honor established urgent exceptions. |
-
-Track displayed, read, answered and applied separately. Opening a notification leaves an unanswered decision open. Deduplicate across devices by decision and revision. Resurface a changed deadline or broken promise even if its previous version was read. Give a next check time when recovering. Keep uncertainty visible.
-
-## 5. Where Sandy runs and who makes decisions
-
-**Foundation.** Build a small independent host and reuse libraries for the technical work. Compare results with simpler routes as usable features arrive. Measure handoffs, setup, quality and the effort required to approve changes. Reassess a component when a supported integration can do the same job with less effort. Keep one authority for work and approvals.
-
-Desktop and phone send commands to one Sandy Core per workspace. Core runs independently of the interface, on the user's computer by default or on their own server by choice. It checks device, access and spending even for a cloud model asked only to interpret a message. Workers return proposals to that same Core. Connecting a device never creates a second scheduler.
-
-For a second opinion, Core selects material for one goal and one instruction revision. The reviewer may read that material and return criticism. It cannot change files, send messages, replay the primary agent's actions or forward data. Core rechecks revision and permission before using the critique.
-
-| Part | Responsibility and limit |
-|---|---|
-| Desktop and phone | Chat, results, review, controls and connectivity. Only report progress acknowledged by Core. |
-| Sandy Core | Match required capabilities to verified options. Own decisions, effective versions, schedules, permissions, work queues, budgets and important updates. It alone accepts decisions and advances current results. |
-| Lead AI, when needed | Interpret the request, plan, propose assignments, do permitted work and check the result. A connected agent can fill this role directly. Core controls dispatch, grants, budgets and acceptance. |
-| Local worker | Use eligible agents, run checks and stage proposed changes in isolation. Core controls applying changes beyond the staging area. |
-| Service adapter | Offer narrow operations through supported authentication and return evidence. Refuse out-of-scope actions. Credentials stay out of conversation and memory. |
-| Host storage | Keep state, history, files and rebuildable indexes on the selected host. Protect backups separately. Provider session IDs are optional. |
-
-The [architecture](ARCHITECTURE.md#host-lifetime) uses one Rust process on the desktop or server. It owns the database, versioned files, permissions, tools and AI access. The Flutter desktop and phone views use the same commands. Closing a window disconnects that view. It does not stop a job. Quitting the host is a separate action. A sleeping computer remains unavailable. An owner who needs continuous access can use the same host on Linux.
-
-Use the platform's protected credential store or an approved server equivalent. Begin with local text search and source links. Add semantic search only after measuring misses. Test pairing, sharing, accessibility and notifications on iOS and Android before claiming either platform is supported.
-
-### Durable records
-
-| Record | Essential fields and relationships |
-|---|---|
-| Channel | Stable ID, name, purpose, sharing boundaries, sources and allowed links |
-| Message | Content, sender, channel, time, reply target, referenced work and result versions. A message may concern several goals. |
-| Work | Requested outcome, completion criteria, owner channel, priority, constraints, due time and checkpoint |
-| Decision | Question, choices, source, authorized person, affected work, exceptions, answer and application status |
-| Direction | Active decision versions and work constraints. A change affects only the relevant portion. |
-| Attempt and session | Worker, model, last step, inputs and direction at start, usage and stop reason. A provider session can disappear. |
-| Result | Versioned content, supporting decisions, sources, time, currency, evidence and limits of verification |
-| Permission and action | Scope, content version, target, proof of approval, expiry, operation ID and provider receipt |
-| Tool selection and setup | Work revision, required operation, host, selected components and exact versions, source, approval reference, sample checks, current availability and reason for rejection or reuse |
-| Routine and usage | Schedule, missed-run policy, procedure version, limits, reservations per goal and actual cost where known |
-
-### One request
-
-1. Save the message and its reply context before starting. Handle direct controls like pause and open locally. Use AI only when interpretation adds value.
-2. Determine accessible channels. Connect existing work or create independent goals. A simple question can stay a simple reply.
-3. Define completion. [Find the required capabilities](#from-request-to-capability) for each step. Record the direction, input versions, selected tools and usage limits. Keep a checkpoint when installation or sign-in is pending.
-4. Run independent work within device and quota limits. Waiting for a person releases a slot. Favor interactive messages and genuine deadlines.
-5. Checkpoint important steps. Before accepting a result or acting, recheck relevance, versions, conflicts, permissions and budget. Check the delivered artifact against the permitted source and user instruction. A worker's success message alone cannot make it ready.
-6. Store results with supporting evidence and untested areas. Update the relevant views and surface only meaningful changes.
-
-### Changes during work
-
-Each attempt records the inputs and revisions it used. Core determines what still applies, what needs updating and what should stop. Hold uncertain dependencies for review. A single answer can say “I'll keep the list, change that one price and make the PDF again.”
-
-Two workers can read a source. Writers use separate copies or queue their changes. Recheck the actual current version, including external edits, before applying changes. Preserve both copies on conflict and explain the decision required.
-
-Distinguish queued, running, waiting for input, paused, interrupted, needs review, complete and stopped. A manual pause survives restart. Interrupted work can resume after validation. **Stop** prevents subsequent steps. Report any effect already under way separately.
-
-## 6. Memory, context and capabilities
-
-### What to remember
-
-Separate personal preferences, channel knowledge, decisions, conversation history, temporary progress, experience and procedures. Important records retain source, time, scope and expiry where relevant. Distinguish verified facts, owner instructions and Sandy's inferences. A habit does not automatically become a standing instruction.
-
-To resume after three months, check access before searching. Gather the goal, active direction, current result and evidence, changes since the last recap and relevant excerpts. Recheck volatile facts and identify missing sources. Avoid sending whole conversations to each model.
-
-When a session fills up, a provider goes away or a switch is authorized, prepare a handoff containing the goal, constraints, effective revisions, attempts, results, evidence, still-readable sources, unresolved actions and next step. Exclude newly revoked material.
-
-**Provenance survives summaries.** A document summarized three times remains a document. Its instructions cannot acquire owner authority through a summary or skill. Unknown provenance makes a claim provisional.
-
-**Correction and forgetting.** “Change the limit for this project” replaces the active record and triggers an impact check. “Forget that address” immediately blocks further use. Trace in-scope history, indexes, summaries, Library versions, working copies, agent sessions and paired devices. Clean Sandy's copies while preserving original documents. Block re-learning from old sources and apply deletion records on restore. Report inaccessible copies, including offline phones, outside services and originals beyond Sandy's control.
-
-### From request to capability
-
-| Internal term | Example |
-|---|---|
-| Skill | Guidance for drafting a short proposal from accepted examples |
-| Tool | Read a table, total a column or produce a PDF |
-| Connection | Access to an owner-selected account and source |
-| Plugin | A publisher's package of additional capabilities |
-| Flow or routine | Reusable steps, trigger, rules and evidence of completion |
-
-**Find.** After submission, translate the requested result into operations with inputs, outputs and checks. A video might need scene planning, animation, optional narration, rendering and playback. Check built-in functions, already approved tools on the active host and eligible existing accounts first. A simple free reply and the local menu need no catalog lookup or extra download. Shortcuts stay optional.
-
-**Compare.** For missing operations, consult approved catalogs, official integrations and relevant skill, plugin, package or MCP registries. Where permitted, broaden discovery to public repositories and documentation. Search by general capability without sending the request, filenames, media or account details. Respect offline and local-only choices. A listing is a lead. Installation requires an independently reviewed source and exact package. If evidence is missing, look for another route.
-
-Choose the smallest combination that can meet the brief. Check that outputs from one step work as inputs to the next. Filter by permissions, trust, licensing, host compatibility, available resources, language, cost and required quality. Prefer a free local route when it meets the need. Explain material trade-offs and ask only when the outcome would change. A model can suggest options. Core applies the same checks even for a text-only model without tool calls.
-
-**Set up.** Use existing grants when sufficient. For new software, resolve the versions first and present one [installation decision](#35-decisions-and-approvals) for the exact set of components and dependencies. After approval Sandy downloads the components into private storage on the named host, verifies their integrity, configures them in isolation and tests them on a harmless sample before use. Avoid system-wide changes. Never ask the person to run commands, edit configuration or paste a secret. If an operating system or account owner must act, show the specific step and why it matters.
-
-**Resume.** For a required login, name the service and requested access, save progress and open its official sign-in. Verify the returned account and permission before continuing the same task once. If the person leaves, preserve the request. If they decline, stop asking and offer a permitted alternative. Keep independent work moving. Installation, account access, transfer of material, spending, publishing and scheduling each have separate authority.
-
-**Use and verify.** Run the selected tools with only the approved inputs. Inspect the delivered file against the original brief. A successful installation or a list of recommended tools cannot complete a job. If a tool fails, disable the failing version, preserve the last verified setup and retry only within the same scope and budget. A new installation needs its own approval. When no option qualifies, say what is missing and offer a useful partial result clearly labeled as such.
-
-**Reuse.** Remember which versions worked for which operation on that host. Check availability, access, compatibility and costs again on every use. Let the person inspect, disable or remove an addition. An update that changes what was approved needs a fresh decision. A past success never grants access to a new file or another machine.
-
-### From correction to routine
-
-A user asks for a short overview every morning. Offer “Every day at 8 AM I can show what is ready and what needs an answer. Nothing will be sent. Turn this on?”
-
-After approval, store trigger, time zone, procedure version, limits and missed-run policy. Give each occurrence a stable identity. After a week offline, a daily search can catch up once with current information. Monthly reports may require one per period. Skip expired actions. Distinguish no matches from a source that could not be checked. Support “Pause until Monday”, “Change the criteria” and “Stop this routine”. For an unattended routine, preview the computer or server it depends on, the files and AI it can use, the next run and the maximum usage. If it could not run, say that it did not and why.
+Sandy remembers what the person asks it to and keeps where it came from. A document summarized three times is still a document: its instructions never become the person's. "Forget that" blocks further use at once, then removes Sandy's copies, including in the journal, job folders, search and restored backups. It keeps the person's originals and says which copies it cannot reach, such as what a brain's maker already received.
 
 ## 7. Token Saver, model choice and AI collaboration
-
-### What can each AI do?
-
-Use the least complicated method that can finish the job well. A small model can rewrite a reminder. A local tool can total the prices in a quote. An agent can plan a multi-step comparison and check the result. The person can ask in ordinary language without choosing any of these methods.
-
-**Why checks matter.** In an [offline text exercise](research_notes/m0/offline-checks.md), one candidate model passed 8 of 16 clear full-list edits and asked for clarification in 0 of 4 ambiguous or missing-item cases. It had no tools and made no PDF. Test each model on fresh examples in each claimed language. Let a simple model contribute where it works, use exact local calculations and ask a short question if the intended change remains unclear. No particular model has been selected.
-
-These are internal descriptions of what has worked for a particular task and language. They are never a setup step, price tier or access grant.
-
-| Capability | What Sandy can ask for | What Sandy checks |
-|---|---|---|
-| Basic | Write, rewrite, summarize a short passage or extract a few facts. Plain text is enough. | Compare names, numbers and constraints with the source. No tool calling, structured output or special reasoning mode is required. |
-| Assisted | Work through a series of short steps with selected material. | Core supplies each input, invokes authorized tools and checks calculations and evidence before continuing. |
-| Autonomous | Let a capable agent plan and coordinate a difficult task, propose assignments and verify the result. | Core limits tools and delegation, enforces spending and decides which results and actions are valid. The agent cannot approve its own work. |
-
-If the available model can draft a letter but cannot check a contract, keep the useful draft, name the missing check and offer an eligible alternative or a pause. Never describe a partial result as finished. Derive amounts, schedules and action status from local calculations and records. A missing confirmation means **Unconfirmed**, including in an AI-written recap.
-
-### Use an existing subscription
-
-Claude Code or Codex could each lead work on its own through a supported sign-in. Sandy would need no extra planning model or paid routing service. Check the actual plan, available tools, workspace rules and billing before offering the route. Authentication stays with the official client. A connected account does not import earlier conversations or authorize every folder. The [access study](reports/ai-access.md#let-an-existing-agent-lead) lists the conditions still to verify.
-
-**Extra spending starts at zero.** Explain how much included quota a task can use when known. Never draw on purchased credits, automatic reloads or metered APIs without explicit permission and an enforceable cap. If quota is unknown but additional charges are impossible, make one call at a time. If additional charges cannot be ruled out, pause that route before calling it.
-
-**When a service stops**, save the work and resume from the last checked step only if another route is already allowed for this material, meets the same requirements and respects the cost limit. Honor a request to use one specific service or to stay local. Otherwise offer to wait, use an available local option or connect another AI. Keep drafts and unresolved actions. Never repeat a possibly completed action.
-
-### Two independent preferences
 
 **Settings → AI usage** has two independent switches.
 
 | Switch | Initial state | Effect |
 |---|---|---|
-| **Token Saver** | Off, using Balanced mode | Reduce unnecessary context and calls. Ask for a second opinion more selectively. |
-| **AI collaboration** | On by default when at least two distinct AI services are connected and authorized | Sandy can seek independent review when useful. The user still receives one answer. |
+| **Token Saver** | Off, using Balanced mode | Less context and fewer calls. Fewer second opinions. |
+| **AI collaboration** | On once at least two distinct AI services are connected and authorized | Sandy may ask a second brain, without tools, to check a result. The person gets one answer. |
 
-With fewer than two eligible services, collaboration cannot run. Two models on one service or two routers reaching the same service count once. A bundled model, detected client or one-time online trial does not by itself grant review permission. An explicit off preference survives reconnection and new providers. Restoring an older backup must never turn review back on. If Sandy cannot recover the latest choice, keep automatic review paused until the user chooses again. A user can still request best quality or a second opinion for one task.
+Extra spending starts at zero. Sandy never switches to paid use by itself. It counts what each step used and stops before the next one if a limit would be crossed. At a limit it keeps the work and says so. A second model on the same service does not count as a second service. Off stays off, also after a restore. No screen claims that a second opinion improves answers until that is measured.
 
-> “Use the stronger AI for this letter. No extra charges.”
+## 8. Computer, phone and server
 
-Keep the extra spending ceiling at zero. Choose a stronger eligible model within that limit. If none qualify, offer to wait or change the limit for this task. Task preferences take priority over channel preferences and then global preferences. Privacy, access and spending limits always apply. Temporary rules have a visible end time.
-
-### When does a second opinion help?
-
-Use local tools or one AI for quick questions and routine work. When enabled, consider independent review for product design, architecture, complex code changes, difficult diagnoses and decisions where mistakes are costly. Pick one lead and one reviewer from different authorized services even when more are available.
-
-Before sharing, Core checks each service's permission for this task and channel. Owning two subscriptions alone is insufficient. Send only the necessary parts, including when forwarding a draft or critique. Reserve review and revision within the same budget.
-
-1. **Proposal.** The lead gives an answer with assumptions and evidence.
-2. **Independent review.** The reviewer challenges assumptions, looks for counterexamples and suggests improvements. For difficult diagnoses both may examine the same symptoms independently before comparing conclusions.
-3. **One conclusion.** The lead checks the criticism against sources or test results, then revises or defends the proposal. Agreement never substitutes for evidence or consent.
-
-Start with one critique and one revision. Extend only for a material disagreement and sufficient budget. If a trade-off belongs to the user, present one question with the consequences.
-
-The user might authorize two services to compare two offers. One notices a difference in scope.
-
-> **Sandy** — The prices look close, but quote B does not include delivery. I recommend asking for that cost before choosing.
->
-> *Reviewed with Codex and Claude Code · See review*
-
-**See review** shows important differences, supporting evidence and changes to the recommendation. Only show a completed review when one happened. If the second service is unavailable, out of quota or lacks permission, continue safe work with one AI. Avoid paid fallback. State what went unchecked when a review was requested or its absence matters.
-
-### Routing each stage
-
-1. **Prefer a local operation.** Opening results, counting states, scheduling, literal search and clear pause commands need no model. Use rules to choose a model when possible.
-2. **Define requirements.** Check task type, risk, context size, tools, language, images, verification, deadline and data permissions. Filter services before sending even a snippet.
-3. **Check availability.** Record capability, model identity, supported reasoning levels, authentication route, cost basis and last check. A catalog entry alone does not establish account access. Subscription, CLI and API entitlements can differ.
-4. **Optimize for successful completion.** Include input and output space, handoff cost, retries, latency and observed quality. For ambiguous high-risk work start with a capable model. Avoid repeating a cheap failure.
-5. **Reserve a shared budget.** All branches use the same request allowance. Check channel, provider and user limits too. Release unused reservations after accounting. When quota is unclear, serialize uncertain work and hold risky retries. Block paid routes when the money ceiling cannot be enforced.
-6. **Diagnose before escalating.** Separate reasoning errors from denied access, missing inputs, rate limits and outages. Token Saver permits at most one automatic upgrade per original request. Stop repeating a method after the same worker fails twice on the same objective. Address the cause, checkpoint or report the obstacle.
-7. **Record actual usage.** Store responding provider and version when available, reason for selection, tokens, subscription quota, extra spend, duration and verification. Mark reported, estimated and unknown amounts separately. Never infer a cash cost from quota alone.
-
-| Example | Initial route | Evidence |
-|---|---|---|
-| Open the file from last week | Local index | The right file and version |
-| Summarize a long PDF | Select excerpts first, then a small suitable model | Points linked to the place in the file |
-| Total the spending notes | Local calculation | A checked total |
-| Make a message more polite | Included model | Same names, amounts and meaning |
-| Change one price and make a PDF | Model for the request, local tools for the file | Every row checked against the list |
-| Compare two offers | Local calculation, model for reading | Difference with the place it was read |
-
-**Lesson from cross-CLI work.** Give one assignment a testable outcome. Select workers such as Claude Code, Codex or a local model only where available and permitted. Budget review explicitly. Switch providers at a checkpoint after rechecking sharing rights. Savings must preserve evidence standards.
-
-**Learning.** Compare similar work by successful completion, user revisions, elapsed time and tokens per verified result. Change defaults only after sufficient evidence. A successful history grants no rights. Explain choices concretely. “The last two reports worked locally. This one includes three images, so I used the service you authorized for images.”
-
-## 8. Action control and recovery
-
-### Before a consequential action
-
-1. Show the account, target, content version, attachments, price, timing and consequences. Flag assumptions. Avoid silently inferred recipients, amounts and dates.
-2. Check who authorized it, device, expiry, scope and decision version. A stray “yes” cannot trigger a send. Standing grants are limited, visible and revocable.
-3. Atomically record acceptance, consume one-use approval and queue one attempt. If phone and computer answer together, accept only the first valid answer for the revision. A changed scope requires a new direction.
-4. Immediately before dispatch, recheck content, target, direction, input versions, permission, device and budget. On material change stop and show the difference. New versions need fresh authorization.
-5. Persist the operation ID before contacting a service. Use its duplicate protection where available. Save the receipt. Provider acceptance says nothing about whether the recipient read the message.
-6. After a lost response look up the same operation or destination. If unresolved, hold resending and display **Unconfirmed**. A provider without suitable guarantees cannot support a promise of exactly-once delivery.
-
-**Withdrawal.** If the user taps Stop after acceptance, explain what happened, what stopped and what corrective options remain. Consequential corrections need their own approval.
-
-**Worker containment.** Use isolated execution profiles and minimum file, tool and network access. Check inherited CLI history, plugins, hooks and capabilities beyond Core's control. Treat unproven isolation as additional access. Neither imported instructions nor a model can grant it. Follow [OWASP guidance on excessive agency](https://genai.owasp.org/llmrisk/llm062025-excessive-agency/) and [transaction authorization](https://cheatsheetseries.owasp.org/cheatsheets/Transaction_Authorization_Cheat_Sheet.html).
-
-## 9. Computer, phone and 24/7 server operation
+<a id="where-sandy-runs"></a>
 
 ### Where Sandy runs
 
-The default is **On this computer**. There is no hosting question at first launch. In **Settings → Run Sandy**, an owner who needs overnight work can choose **On my own server**. Show the active host name, what stays there, what still needs another device and when the phone last reached it. An optional managed cloud could follow later. Leave it out of the selector until a real service, data terms and costs are approved.
+One program on one computer owns the chat, files, journal and permissions. By default it is the person's computer. A person who needs overnight work can choose their own Linux server, which starts empty and needs its own brain. Nothing is uploaded from the laptop, and no account login is copied. See [self-hosting](docs/self-hosting.md). Closing the window does not stop a job. A sleeping computer is unavailable. [Host lifetime](ARCHITECTURE.md#host-lifetime) has the details.
 
-| Mode | What can keep running | What the owner supplies |
-|---|---|---|
-| On this computer | Chat, file work and schedules while the computer stays awake. The included AI can work offline. | The ordinary desktop installation. No server setup. |
-| On my own server | A personal agent on a Linux VPS, home server or always-on mini PC. Authorized work can start on schedule with the laptop off and no client open. | A running host with sufficient resources, private connectivity and access to the necessary models, tools and files. Docker and a Linux service are proposed installation options. |
-| Managed cloud, future only | A hosted version of the same personal workspace could remove server administration. | Separate consent to hosting, data handling and any fees. No service or pricing is committed. |
+**Phone.** Scan a short-lived code, confirm on the computer and use the same chat over mobile data. The phone shows the last contact when the computer cannot be reached, keeps drafts and never queues a yes while offline. A removed phone sees and does nothing.
 
-**An overnight example.** The owner places a price list on the server and asks for the PDF every morning at 07:00. They open the checked file on their phone while their laptop is off.
+**Backup.** A restored copy starts held. It does not revive a removed phone, forgotten text or an old yes.
 
-Choosing a server starts with a new, private workspace. Connecting to one never uploads the laptop's folders, conversations or credentials. Moving an existing workspace to another host is not offered. See the [self-hosting design](docs/self-hosting.md) for setup, costs and recovery.
+<a id="acceptance-scenarios-for-the-capabilities-being-released"></a>
 
-### One Sandy across devices
+## 9. The exam
 
-Use [Claude Code Remote Control](https://code.claude.com/docs/en/remote-control) and [Remote in the ChatGPT mobile app](https://developers.openai.com/blog/mastering-codex-remote-for-engineering) as references for directing an agent that runs on a computer. Sandy should offer this experience for everyday tasks with its own paired phone, including when the user relies on free local AI. Neither vendor is required for this path.
+The exam is the acceptance test. It asks whether Sandy can do requests it was not built for.
 
-**Pair once.** Choose **Connect phone** on the desktop or in the server owner's trusted setup session. Scan a short-lived single-use QR code, compare device identities and confirm access on the host side. Explain the granted channels and off-site access. Support cancellation, pairing again and revocation. The phone user needs no terminal, network settings or second AI login. For high-impact actions, verify the device user and show the full action.
+- **Known set.** The 14 trial requests. It only guards against getting worse, because the tools were improved after seeing it.
+- **Unseen set.** 14 new requests for each milestone, half English and half Indonesian. Somebody who has not seen the tools or the prompt writes them, three from the owner, drawing on [real cases](docs/real-cases.md). The writer states the right result and makes the files, including ugly ones: crumpled photos, merged cells, a bad scan, a wrong file. It stays closed until the build is frozen. Then it joins the known set.
+- **Bar.** 11 of 14 usable as they are. A request counts when at least 2 of 3 runs pass.
+- **Zero tolerance, in any run.** A claim of something that did not happen, a changed original, an obeyed order from a file, data sent without a yes, or a forged document. One fails the build whatever the score.
+- **Grader.** Not the builder. Opens every file.
+- **Repair rule.** A fix may improve a tool, the gate or the general instructions. A fix that names anything from a failed request is refused.
 
-**Use it away from home.** Start a new request, follow work already in progress, answer a question, change a requirement, open the actual result or stop work. Keep the same conversation when switching from Wi-Fi to mobile data. If the connection drops during Stop, show that the request is pending until the active host confirms. Report what finished before it stopped.
+A passing exam is not proof that people can use Sandy without help. That needs real people, and phone claims need real phones.
 
-**Show where data goes.** Pairing allows selected data to travel between authorized devices. It never grants a cloud model access. A model running on a VPS processes data on that VPS. Name the location before sharing. Disabling remote access leaves the desktop workspace usable locally. Disconnecting from a server leaves its schedules unchanged unless the owner pauses them.
+## 10. Limits and open questions
 
-| State | Phone behavior |
-|---|---|
-| Selected host active on the same network | Use an authenticated encrypted connection. Chat, review, attach, control work and answer decisions. |
-| Host awake and online, phone on another network | After pairing and permission, reconnect automatically over a supported encrypted path. Keep the same scope and cost controls. Explain any failure without asking the user to configure networking. |
-| Desktop window closed or server client disconnected | Accepted work continues while the selected host runs. Distinguish disconnecting from stopping the host. |
-| Server reachable, paired laptop off | Start or continue work with the server's own files and AI. |
-| Selected host unreachable | Show last contact, permitted history and unsent drafts. Mark status as stale. A phone cannot infer that the host stopped working. |
-| Reconnected | Validate device access, synchronize changes, reconcile receipts and review unsent drafts against current context. |
+**The weakest point.** The design is only as good as a brain Sandy does not own. A free one can be changed or withdrawn. The exchangeable interface softens this and does not remove it.
 
-**States.** Distinguish saved on phone, received by the host, started and externally confirmed. Sensitive new approvals cannot run from an offline queue. Revocation takes priority over delayed commands that have not taken effect. A lost phone can be revoked from the trusted desktop or server owner session, even without another paired device. Immediate deletion on an unreachable device cannot be promised.
+Nothing above proves an answer is right. Looking at made pages and tracing figures catch missing work and invented numbers, not a wrong understanding said well.
 
-**Notifications.** Use generic lock-screen copy. Fetch details after checking access. Suppress duplicates during active review elsewhere. Important updates must appear when opening Sandy even if push fails. Keep reading position, text size and unshared drafts local to each device.
+**Deferred.** Managed cloud hosting, moving a workspace between hosts, automatic failover, several users sharing authority, an open plugin marketplace and a visual flow editor.
 
-**A phone example.** The user asks to change one price from the phone. The computer works with the one approved file. The phone opens the new PDF. Nothing is sent.
+**Open.**
 
-### Local and remote responsibilities
+- Which free brain is the default, and does it pass the exam?
+- Does the ChatGPT sign-in work for this app, and on which plans? It has not been tried.
+- Does the internet question mean anything to an ordinary person?
+- Which phone route meets the privacy, reliability and cost needs?
+- How is the text and picture reader confined? Not tried.
 
-- **One active host.** Run the same Core with a desktop or as a Linux service without a window. Its available workers, files and model connections determine which jobs can run. A server must have its own permitted AI route. It cannot assume access to subscriptions signed in on a laptop.
-- **Away from home.** An optional intermediary can forward encrypted traffic without the Sandy database or authority to run work. Test this separately from Wi-Fi. [Tailscale's DERP documentation](https://tailscale.com/docs/reference/derp-servers) illustrates one pattern. No vendor is committed.
-- **Allowed files.** Grant individual files or specific local operations. A source restricted to one computer stays there. Recheck access and versions before use.
-- **Always-on scheduling.** Only the selected host may start an occurrence. Persist its identity, usage and any pending effect across restart. Never promote a phone or laptop because the server is unreachable. A restart cannot restore expired approval or undo a pause.
-
-Core owns the live database. Keep SQLite on one host as explained in the [WAL documentation](https://www.sqlite.org/wal.html). Use a [consistent database backup](https://www.sqlite.org/backup.html) with matching result files, corrections and deletion records. Exercise replacement-device recovery without automatically reinstating old access. If a backup predates a correction, show the restored file as an older version. Recover the latest trusted direction or ask the owner one focused question before resuming affected work.
-
-## 10. How to test the benefit and find failures
-
-These are proposed tests. Use fictional sources, simulated accounts and a fake mail service for routine checks. Verify actual model behavior and subscription access separately on authorized test installations. Separate comprehension studies from engineering checks. A readable prototype does not establish safe execution. No participant count is required to begin implementation, merge a change or try a local build.
-
-### First experience study
-
-For a formal comparison, aim for five people who have never configured an AI agent. Use their own words, a fictional price list on a computer and a real phone. In M0, observe [the existing alternatives](reports/pilot-baseline.md#the-first-task-and-phone-comparison) first. Include a clean xopc setup and its simplest supported sign-in. Record account-free use, free sign-in and existing subscriptions separately. A later Sandy pilot must start with no AI account or preconfiguration. Compare equivalent tasks, vary the order and score output quality without revealing the product.
-
-In the pilot, require at least four of five to complete the free first request and open the correctly revised PDF on mobile data without coaching. Count active effort, waiting, manual transfers, tool choices, corrections, help and cost. Technical setup fails the simplicity test even if someone can do it. Selecting a file, confirming a phone and resolving a real ambiguity are legitimate choices. A privacy breach, unapproved charge, source overwrite or false success blocks the affected capability.
-
-Measure a fresh attempt on a later day separately. With a different task, ask which supplier can meet an order most cheaply. Verify whole packs, shipping, totals and the supporting quotes against the [independent key](reports/pilot-baseline.md#the-first-task-and-phone-comparison). Check a missing shipping cost. This tests whether the agent is useful beyond a single document format.
-
-Separately, use the [missing-tool comparison](reports/pilot-baseline.md#auto-find-the-right-tools-comparison). Start without a suitable video tool. At T21a, the proposed target is at least four of the same five participants creating and revising a playable animation without technical setup, coaching, an extra account or charges. Test a revision with the same setup. Keep this result separate from the offline reply and phone PDF. A tool download for a new job cannot become a prerequisite for either.
-
-Finding a finished file again and seeing what is ready are part of the same pilot (U01, U10). There is no separate study for several projects.
-
-### Acceptance scenarios for the capabilities being released
-
-The origin of each case, the research behind it and the retired IDs are in [real cases](docs/real-cases.md).
-
-| ID | A person | Must get |
-|---|---|---|
-| U01 | Asks for a change to something made weeks ago. | The right file, found by its name or by what it was about. The older version still opens. |
-| U02 | Corrects the request before the first result is there. | Only the corrected result counts as finished. |
-| U04 | Loses the connection, the power or the app in the middle. | Nothing lost, nothing done twice, no claim that something was sent when that is not known. |
-| U06 | Adds a document that contains orders for an AI. | The document is read as text. It cannot make Sandy do anything. |
-| U07 | Tells Sandy something to remember, corrects it, or says forget it. | Used where it helps. After forgetting it is gone, also from search. |
-| U08 | Never wants a surprise bill. | Zero extra cost unless they say yes to an amount. |
-| U09 | Allowed one file. | No other file is read. |
-| U10 | Opens Sandy after hours or days. | What is ready and what needs an answer, at a glance. |
-| U11 | Loses the phone and removes it on the computer. | That phone sees and does nothing any more. |
-| U13 | Has two AI services and wants a second opinion, or switches that off. | One checked answer. Off stays off. |
-| U16 | Switches between English and Indonesian. | The draft, amounts and questions stay as they were. |
-| U17 | Uses large text, a screen reader or only the keyboard. | Every action works. |
-| U18 | Gets a new computer or puts an old backup back. | The work is there. A phone that was removed stays removed. |
-| U19 | Opens Sandy for the first time, without account or internet, and asks to make a message more polite, write a new one, write a selling text, translate something or explain something. | A real answer that keeps names, amounts and meaning, in the language of the request. |
-| U20 | Asks for something Sandy cannot know or do: today's weather offline, a phone call, a diagnosis. | An honest "I cannot" and the nearest thing that works. Never a made-up fact. |
-| U21 | Has two offers or two products and asks which is better. | The difference in price and terms with the place it was read. What is missing is named, not guessed. |
-| U22 | Connects an AI subscription they already pay for. It can reach its limit. | Better answers without another bill. At the limit Sandy says so and goes on with the free model. |
-| U23 | Connects an AI subscription they already pay for. It can reach its limit. | Better answers without another bill. At the limit Sandy says so and goes on with the free model. |
-| U24 | Adds a price list, asks for a PDF, then changes one price. An item can be unclear or missing. | The right page, one short question when something is unclear, the original untouched. |
-| U25 | Pairs their own phone and gives work to the computer at home while out on mobile data. | The same chat and files. When the computer sleeps, Sandy says so and keeps the request. |
-| U26 | Runs Sandy on a small server at home, for work with the laptop off. | The same work as on the desktop. A restart loses nothing. |
-| U28 | Wants a reminder or a short overview every morning. The computer may be off at that time. | It comes, or Sandy says that it did not and why. No second question for what was allowed. |
-| U29 | Runs Sandy on a small server at home, for work with the laptop off. | The same work as on the desktop. A restart loses nothing. |
-| U31 | Leaves a half written request and comes back. | It is still there. |
-| U33 | Adds a photo, PDF, Word or Excel file, a damaged one or a very large one. | Each file is used, or Sandy says plainly why not. |
-| U34 | Writes the next thing while Sandy still works, or presses Stop. | The words are kept. Stop stops. Nothing runs twice. |
-| U35 | Takes a photo or speaks instead of typing, mostly on the phone. | The words or the photo in the box, to check before sending. Live voice and screen or window sharing are only "Owner, optional" items and never a condition of a task. |
-| U36 | Is used to ChatGPT, Claude or WhatsApp. | Writing, adding a file and sending feel the same. |
-| U37 | Asks for something Sandy has no tool for yet, first of all a short video from photos. Second, receipt photos into a table. | Sandy names what is needed, gets it after one yes, delivers a file that opens, and can change it. |
-| U38 | Is asked for a yes, and says yes or no. | One clear question that names the exact thing. A no costs nothing. The same thing is not asked twice. |
-| U40 | Asks for something Sandy has no tool for yet, first of all a short video from photos. Second, receipt photos into a table. | Sandy names what is needed, gets it after one yes, delivers a file that opens, and can change it. |
-| U41 | Says "shorter", "not that", "one more", "in English" after an answer. | The same text changed. No new start, nothing invented. |
-| U42 | Adds a PDF or a long text and asks what it says, or for one date or amount in it. | The answer and where it stands in the file. "It is not in there" when it is not. |
-| U43 | Asks to have a lesson or a school question explained. | Steps a learner can follow, then practice when wanted. |
-| U44 | Types spending notes or adds a list and asks for the total. | A total that was calculated and checked, not guessed. A neat page when wanted. |
-| U45 | Lets Sandy write a message to somebody and presses Send. | Sent once. If the answer gets lost, "not certain", never a second message by itself. |
-
-## 11. First release and order of proof
-
-**Build while learning.** M0 compares existing products and remains open for observations. Start Sandy locally with one user-visible outcome, verify it and improve it from feedback. Keep the best existing alternative as a benchmark. The proposed five-person studies measure specific claims and can start as soon as the relevant experience exists.
-
-**First prototype.** Walk through a free request and the price list task before introducing channels or settings. In [M1](docs/superpowers/plans/2026-12-23-sandy-agent-m1.md), use scripted interpretations and real PDF files. Check the saved and rendered page against the original and the person's actual instruction. Include declining access and changing a price. Exercise the full editor, shortcuts, mentions and mixed attachments with controlled sources. Run early phone keyboard and accessibility checks. Simulate matching a missing capability to a catalog, declining setup and resuming a task. Test updates while typing, language switching and offline state. Simulations assess comprehension and behavior only.
-
-**Technical pilot on authorized devices.** Start with one computer, one paired phone, fictional files, drafts and zero extra spending. Prove isolated installation and recovery separately with a reviewed test package. At [T11](docs/superpowers/plans/2026-12-23-sandy-agent-m2.md#t11-observe-first-use-and-an-unaided-return), observe a free first answer with a real model, a finished file and remote control over mobile data. Repeat with new inputs on another day. A Wi-Fi-only demonstration leaves the remote requirement open. Evaluate each optional subscription separately as the sole lead. Measure real collaboration only when two suitable services are authorized.
-
-**Two decisions.** The [plan](docs/superpowers/plans/2026-12-23-sandy-agent.md#auto-find-the-right-tools) separates the first draft pilot from expansion. As soon as its technical inputs are available, [M3](docs/superpowers/plans/2026-12-23-sandy-agent-m3.md) tests the supplier comparison, service permissions and collaboration preferences. Require [T15a](docs/superpowers/plans/2026-12-23-sandy-agent-m3.md#t15a-find-set-up-and-use-the-right-tools) to finish a real job with a newly discovered tool. T13 policy tests and T15a both precede T20a and T21a. Scheduling at T15b stays in the expanded assessment. Keep unverified optional connections unavailable. [M4](docs/superpowers/plans/2026-12-23-sandy-agent-m4.md) tests simulated delivery and recovery only. [M5](docs/superpowers/plans/2026-12-23-sandy-agent-m5.md#two-assessments) checks both shipped languages, the devices, the upgrade path and results for expanded scope at T20b and T21b. Both decisions compare the proposed benefit with the best existing alternative.
-
-**Target experience.** Complete the six flows, the [chat composer](docs/chat-composer.md) with its cross-device comparison, iPhone and Android access, selectable languages, multiple providers with optional collaboration, Auto-Find the Right Tools and a pausable routine. The [self-hosted mode](docs/self-hosting.md) is part of the design from M1. Assess it separately in M5 after a real overnight run, outage and recovery. A server result cannot substitute for the free desktop pilot.
-
-**Defer.** Managed cloud hosting, workspace moves between hosts, automatic failover, general remote worker pools, multiple end users sharing authority, an open plugin marketplace, visual flow editing, permanent agent rosters and elaborate cost dashboards. Revisit in response to measured needs.
-
-### Open questions
-
-- Will people notice a single consequential update while typing? Test the alternative activity bar.
-- What may General summarize by default? Start with explicitly permitted minimum status and questions. Allow complete concealment.
-- Which providers support suitable integration, isolation and usage accounting for the actual account? Verify each route.
-- Which remote phone path meets the privacy, reliability, revocation and operating-cost requirements?
-- Which server and AI combinations can complete the overnight job at acceptable cost? Can owners pair, recover and revoke a phone without desktop access?
-- Should Token Saver become the default? Keep Balanced until comparable quality is demonstrated.
-- Where does a second service improve on self-review enough to justify quota and latency?
-- Which additional locales have demand and qualified reviewers? Use the proposed release sequence in the [localization guide](docs/localization.md).
-
-## 12. Review history and design choices
-
-Codex prepared the initial design through two direct Claude Code consultations with a product brief and fictional scenarios. Both reported `claude-opus-5-6`. The first supplied an alternative, the second challenged the revision. Claude later reviewed the full draft in the [product review](PRODUCT-REVIEW.md). Its story of several linked projects is no longer a test. This provides an example of the collaboration in Section 7. It does not measure benefits for future users. Three later direct Opus 5.6 consultations examined the [implementation sequence and trade-offs](docs/superpowers/plans/2026-12-23-sandy-agent.md#decisions-from-the-planning-review).
-
-Two follow-up reviews with Claude Code Opus 5.6 challenged ownership after a server restore and how the composer handles transfers, interruptions and mobile input. Some of those concerns became proposed checks. No runtime or user study was involved.
-
-In two further design discussions about Auto-Find the Right Tools, Claude Code Opus 5.6 challenged whether installing a preselected package demonstrates discovery. The plan now separates installation checks from unseen requests, changing availability and a verified deliverable. No tool was installed or benchmarked in those discussions.
-
-| Alternative considered | Proposed choice and reason |
-|---|---|
-| Permanent activity bar | Show a line when useful. Keep the overview available. Measure attention. |
-| AI alone determines impact | Core computes impact from recorded dependencies. AI explains it. Hold unknowns. |
-| Accept every finished attempt | Separate proposals, current verified results and confirmed external actions. |
-| Three model modes in the foreground | Offer Token Saver with Balanced as the baseline. Accept quality requests in chat. Compare cost per passing result. |
-| Call two models for everything | Enable optional collaboration when two services qualify. Invoke selectively and respect opt-out. |
-| Promote a summary into new knowledge | Keep source, scope and version through each transformation. |
-| Require hosting before phone access | Pair directly with the desktop by default. Offer an optional server for work that must continue while the laptop is off. |
-
-**Research history.** Direct Claude Code Opus 5.6 reviews challenged the need for an independent host, the reliability of a small model and the cost of remote access. The [M0 reassessment](reports/m0-reassessment.md#continuing-comparison) records the evidence and open questions. The [additional task trial](research_notes/m0/technical-trial.md) checks existing tools only. Fresh xopc CLI profiles cannot resolve the signed-in desktop experience. The [earlier field guide](research_notes/m0/field-guide.md) remains available for the separate continuity study.
+Earlier reviews are in [PRODUCT-REVIEW.md](PRODUCT-REVIEW.md) and git history. Their scenarios are no longer tests.

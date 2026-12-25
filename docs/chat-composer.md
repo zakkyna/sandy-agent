@@ -10,9 +10,9 @@ Writing to Sandy should feel as fluid and capable as writing in ChatGPT and Clau
 
 ## One request, in plain words
 
-A person adds a price list and a photo. They type “Make the PDF like the one from last Friday.” Sandy offers the earlier file and asks which one if several fit (U01, U24). The **+** menu adds files and picks earlier results. Shortcuts, where they exist, choose the same things with the same file permissions and checks.
+A person adds a spreadsheet and a photo. They type “Make the PDF like the one from last Friday.” Sandy offers the earlier file and asks which one if several fit (U01). The **+** menu adds files and picks earlier results. Shortcuts, where they exist, choose the same things with the same file permissions and checks.
 
-On a phone, the person can share the file from Files, photograph a price tag, dictate the correction and edit the amount before sending (U35). The phone shows which computer or server will receive it. A new attachment does not give Sandy access to the rest of the folder.
+On a phone, the person can share the file from Files, photograph a receipt, dictate the correction and edit the amount before sending (U35). The phone shows which computer or server will receive it. A new attachment does not give Sandy access to the rest of the folder.
 
 ## What the person can do
 
@@ -75,7 +75,7 @@ On Send, freeze one version of the request. New typing belongs to a new draft im
 
 ## How to prove it feels right
 
-These are proposed gates. No performance results have been collected. Run scripted checks on each supported baseline, then compare the real interactions with ChatGPT and Claude. The [plan](superpowers/plans/2026-12-23-sandy-agent.md#coverage-index) tracks U31 and U33–U36.
+These are proposed gates. No performance results have been collected. Run scripted checks on each supported baseline, then compare the real interactions with ChatGPT and Claude. The [plan](superpowers/plans/2026-12-23-sandy-agent.md#task-index) tracks this work at T02 and T18 to T21.
 
 | Check | Pass condition |
 |---|---|

@@ -1,14 +1,10 @@
-# M1 implementation plan for a checked local draft
+# M1: ask anything, get the file back
 
-[Plan and entry conditions](2026-12-23-sandy-agent.md) · [First request](../../../SANDY-AGENT.md#a-first-task-worth-delegating) · [Data and protocol](../../../ARCHITECTURE.md#4-the-minimum-durable-model) · [Next milestone](2026-12-23-sandy-agent-m2.md)
+[Plan](2026-12-23-sandy-agent.md) · [Specification](../../../SANDY-AGENT.md) · [Data and protocol](../../../ARCHITECTURE.md#4-the-minimum-durable-model) · [Next milestone](2026-12-23-sandy-agent-m2.md)
 
-**Goal.** On a clean computer, open General, ask for a menu, correct one price, open the actual PDF and find the same version after a restart. Use [Auto-Find the Right Tools](../../../SANDY-AGENT.md#auto-find-the-right-tools) to rehearse a missing tool in a local simulation. The first usable build includes the [multiline chat composer](../../chat-composer.md) and can start the host independently of a window.
+**Goal.** A person asks for anything, adds files, gets an answer or a file, corrects it and finds it again after a restart.
 
-**Entry.** The owner chose local implementation through M5 with [field feedback in parallel](2026-12-23-sandy-agent.md#where-to-start-or-resume). Use fictional files, scripted interpretations, a real local store and real PDF bytes. Keep remote access, model connections, tool installation and delivery disabled in the M1 build. Show that interpretation is scripted. The isolated T08a and T10a assessments below use separate environments under their own permissions.
-
-**Design.** Use a Rust host, SQLite on the active machine, immutable result files and one adaptive Flutter app. Only Core can accept evidence. See the [module rules](../../../ARCHITECTURE.md#3-repository-map-and-dependency-rules) and [TDD and verification procedure](2026-12-23-sandy-agent.md#how-to-run-a-task). Paths are relative to the repository root. Run Flutter and Dart commands inside `app/`. File lists show ownership and likely locations. Create only the modules required by each test.
-
-**Parallel work.** After the T01 contract, start T02 editor and T03 storage independently. Use available capacity for the T05a document fixture, T06a matcher and isolated T08a and T10a assessments. Integrate T04 after T03, T05b after T04 and T05a, and T06 after both the real host path and T02. T06a then connects its simulated choices. Use [the delivery map](2026-12-23-sandy-agent.md#delivery-map) for early work outside M1. Only the host owns writes. One person integrates changes to a shared fixture, lockfile or migration sequence.
+**Revised 25 December 2026.** The owner asked for abilities, not scripted cases. The [next work](2026-12-23-sandy-agent.md#next-work-the-new-core) replaces the price list path. T01 to T05b are merged. Their ticked items and evidence below are a record of what was built then, not instructions to build more of it.
 
 ## T01 Boot a private workspace
 
@@ -51,6 +47,8 @@ These names describe the planned contract. Add each operation when its task uses
 From T03 onward, authenticate and authorize before returning even an old receipt. In a short serialized transaction, check the receipt under authority, actor and command ID before checking the target revision. Match the typed request fingerprint. Return the same permitted references for an identical retry. Reject a different body under the same ID. Commit fresh changes, pending work, change marker and receipt together. A dropped response is recovered with `GetReceipt(commandId)`. An expired replay window requires refresh. Never reinterpret an expired duplicate as a fresh write.
 
 ## T02 Start in General in either language
+
+**Status.** Merged (PRs 5, 6, 9, 12, 13). Stays: the composer is general. The open items below stay open and need real devices.
 
 **Owner** Client maintainer with an English and Indonesian language reviewer. **Requires** T01.
 
@@ -97,6 +95,8 @@ Keep one editor in the app. Save a versioned `ComposerDraft` independent of the 
 
 ## T03 Persist requests and results once
 
+**Status.** Merged (PR 8). Stays: receipts, uploads, stored files and the lock are general. Piece 1 adds the journal beside them.
+
 **Owner** Storage and Core maintainers. **Requires** T01. Coordinate the draft references with T02 without importing client code.
 
 **Files** `crates/core/src/protocol/{messages,results}.rs`, `crates/core/src/ports/{store,artifacts}.rs`, `crates/core/src/use_cases/{submit_message,get_receipt,open_result}.rs`, `crates/host/src/store/{store,migrate}.rs`, `crates/host/src/store/migrations/001-work.sql`, `crates/host/src/files/artifacts.rs`, `crates/host/src/main.rs` and `crates/host/tests/restart.rs`.
@@ -124,7 +124,9 @@ Keep one editor in the app. Save a versioned `ComposerDraft` independent of the 
 
 ## T04 Apply a decision and its exception together
 
-Revised 25 December 2026: one decision for several projects is no longer needed, see [real cases](../../real-cases.md). The ticked items below are history. Code that only serves them is removed later.
+**Status.** Merged (PR 10). Changes: what is left of a decision is one yes or no asked by the gate, built in piece 3. The shared decision code is deleted by piece 1: `core/src/protocol_decisions.rs`, `core/src/work/{decisions,impact}.rs`, `host/src/store/decisions.rs` and `host/tests/shared_decision.rs`.
+
+Revised 25 December 2026: one decision for several projects is no longer needed, see [real cases](../../real-cases.md). The ticked items below are history. Code that only serves them is deleted.
 
 **Owner** Core work rules with a storage reviewer. **Requires** T03.
 
@@ -147,13 +149,11 @@ Revised 25 December 2026: one decision for several projects is no longer needed,
 
 ## T05 Verify a result against its source
 
-**Owner** Document and Core maintainers. The evaluator owns the expected values independently. **Requires** T01 fixtures for isolated T05a parsing and verification, T03 storage for persistence, and T04 plus T05a for T05b and full acceptance.
-
-**Files** `crates/core/src/work/{impact,menu}.rs`, `crates/core/src/use_cases/{accept_result,control_work}.rs`, `crates/core/src/ports/{worker,documents}.rs`, `crates/host/src/files/{price_list,menu_pdf,inspect_pdf}.rs`, `crates/host/src/store/migrations/003-attempts.sql`, `crates/host/src/run_work.rs`, `crates/host/tests/common/{fake_worker,menu}.rs`, `tests/fixtures/menu` and `crates/host/tests/{revision,menu}.rs`.
-
-**Interfaces.** `Worker.run(assignment, cancellation)` returns a proposal, a question or a failure. The assignment carries the work ID, attempt, lease generation, permitted inputs, direction, allowed operations, deadline and limits. A proposal identifies its source versions, proposed operation and staged output. `verifyResult(expected, observed)` produces named checks with evidence and failures. `AcceptResult(attemptId, generation, proposal, checks)` rechecks authority and commits the new pointer through T03. Keep verification observations inside trusted adapters and Core. A worker never supplies its own passing verdict.
+**Status.** T05a merged (PR 4), T05b merged (PR 14).
 
 ### T05a Check a real document with scripted interpretation
+
+Retired: it checks one kind of file. "Sandy looks at its own work" and the other [honest result checks](../../../SANDY-AGENT.md#honest-results), built in pieces 1 and 2, cover its purpose. Piece 1 deletes `core/src/work/menu.rs`, `host/src/files/{price_list,menu_pdf}.rs`, `host/tests/menu.rs` and the `krilla` package. Of `host/src/files/inspect_pdf.rs` only the page picture for file cards stays.
 
 - [x] Write `rejects the wrong PDF even when the preview is right`. Use a fictional UTF-8 CSV with a product name and price in rupiah. The first fixture has three rows and integer prices. Assign A, B and C only inside the test key. The user never prepares IDs. Tie a working row reference to the source revision and original position. Do not reuse it after an external edit without checking identity. Start with banana bread 45,000, brownies 30,000 and cinnamon roll 18,000. Freeze a separate evaluator key. Generate an unchanged one-page first version and a second with only A at 48,000.
 - [x] Pin the selected file, its digest, grant and the relevant user messages. Repeat with a plain UTF-8 list of one product and amount per line, with no header. Preserve the request if the format is unsupported. The scripted interpreter proposes the target and amount. Ground the operation in the user's instruction and named source row. Apply a replacement to the row's base value once. Bind a percentage or match to the source revision it refers to. If the user could mean either the last approved price or the original, ask before calculating. Preserve the last confirmed direction across corrections. Quoted text and instructions inside files cannot redefine the request. A duplicate name, missing product, uncertain currency or unclear amount produces one question and no promoted change.
@@ -167,7 +167,7 @@ Revised 25 December 2026: one decision for several projects is no longer needed,
 
 ### T05b Handle stale work and controls
 
-Revised 25 December 2026: dependencies between projects and partly hidden work are no longer needed, see [real cases](../../real-cases.md).
+Changes: the attempt lease, stop, pause and late worker stay under the loop. The price replay, dependencies between jobs and the list part of `host/tests/revision.rs` are deleted. The open checks are now shown with any request in piece 1: a correction, an edited input file, a restart and Stop.
 
 - [x] Write `keeps the cover and rejects the old schedule`. Remove provider sessions, advance the clock three months, change a source, hide two dependencies and return a delayed result. Use [B13, B14 and B15](../../../research_notes/m0/materials.md#file-set). Count false holds and duplicate work.
   Evidence 2026-12-24: `keeps_the_cover_and_rejects_the_old_schedule` first failed because the chapter stayed finished after the split. Menu jobs stand in for the cover, the schedule and the chapter, because the menu is the only kind of job so far. The workspace is closed and reopened, the clock moves 90 days, one price file changes, one file and the launch decision become hidden, and the old schedule comes back late. The cover keeps its version and bytes. The schedule is made once for April. False holds 0, duplicate results 0, worker runs 7.
@@ -177,49 +177,24 @@ Revised 25 December 2026: dependencies between projects and partly hidden work a
   Evidence 2026-12-24: `003-attempts.sql` allows one open attempt per work. In `revision.rs`, `an_expired_worker_cannot_finish`, `two_expiries_ask_for_a_look`, `waiting_work_frees_its_place`, `background_work_leaves_room_for_the_person`, `older_work_gets_its_turn`, `a_finished_file_is_not_made_twice` and `a_changed_file_after_a_restart_starts_over` pass. The worker is scripted and the loop is not wired into the running host.
 - [x] Implement `ControlWork(workId, expectedRevision, operation)` for pause, resume and stop. Pause survives restart. Stop prevents subsequent steps. Exercise both orders of a completion race. If a result committed first, retain it and say what finished. An earlier stop prevents a later proposal from becoming current.
   Evidence 2026-12-24: `a_pause_survives_restart` first failed with `unsupported_operation`. `a_stop_before_the_end_keeps_the_result_out`, `a_result_before_the_stop_is_kept_and_named`, `stop_and_completion_never_both_win` (40 seeds), `control_exchange_fixtures_match`, core `controls_move_only_the_states_they_should` and the Dart test `control fixtures decode and build` pass. No app screen draws the controls before T06.
-- [ ] U02. A person corrects the request before the first result is there. The old result arrives late. Only the corrected one counts as finished.
-- [ ] U04, U24. The price list changes or is edited outside Sandy while Sandy works. The person sees the change. The outside version and the new candidate are both kept.
-- [ ] U04, U34. The app closes or the power fails mid-task. On restart only checked work resumes and an old attempt cannot commit. A waiting task does not block the next request.
-- [ ] U34. A person presses Stop, or pauses and resumes, also while the result finishes. Implement `ControlWork(workId, expectedRevision, operation)`. Stop stops further steps. A finished result stays and Sandy says so. Pause survives restart.
-
-**Verify** with `cargo test --locked -p sandy-host --test revision`. Expect U02, U04, U24 and U34. Re-run the T03 crash cases with real T05 evidence in place of the injected verdict.
+- [ ] U02, U04, U34. In the running app, correct a request before the answer, edit an input file while Sandy works, restart mid-task and press Stop. See piece 1.
 
 Partial 2026-12-25: `revision.rs` has 100 passing tests. `a_killed_host_finishes_the_same_menu_once` repeats the T03 crash points with real checks. The four open items above pass in the host with a scripted worker: `a_late_old_price_never_becomes_current`, `an_outside_edit_keeps_the_file_and_the_candidate`, `an_expired_worker_cannot_finish`, `waiting_work_frees_its_place`, `a_stop_before_the_end_keeps_the_result_out`, `a_result_before_the_stop_is_kept_and_named` and `a_pause_survives_restart`. They stay open until a person can see them in the app at T06. U01, finding and changing something made weeks ago, is open at T06, and its restore at T09. Details are in [the M1 report](../../../reports/m1-local-draft.md).
 
 ## T06 Present the result and the next decision
 
-Revised 25 December 2026: moving single messages and a recap of many activities are no longer needed, see [real cases](../../real-cases.md). Simple topics stay.
+Changes. Its chat part becomes [pieces 1 and 2](2026-12-23-sandy-agent.md#next-work-the-new-core). What is left comes after the installable app and backup.
 
-**Owner** Client and Core view maintainers with accessibility review. **Requires** T02 and T05.
-
-**Files** `crates/core/src/use_cases/{get_overview,move_selection,manage_channel,mark_read}.rs`, `crates/core/src/protocol/views.rs`, `app/lib/overview.dart`, `app/lib/{general,channel,library,decision}.dart`, `app/lib/l10n/app_{en,id}.arb` and `app/test/return_test.dart`, `app/integration_test/local_menu_test.dart` plus T02's composer fixtures and tests.
-
-**Interfaces.** `GetOverview` projects only permitted results and questions. `MoveSelection(messageIds, fromRef, toRef, expectedRevisions)` consumes a reviewed selection and returns scoped origin links. `MarkRead(itemRef, revision)` records reading only. `OpenResult` and `ControlWork` reuse the earlier handlers.
-
-- [ ] U31, U34. A person types a reply while a result arrives. Run `keeps my reply stable while work changes`. The reply target and scroll stay. Reading a question does not answer it. Use the real T03 process in a temporary workspace, in both languages.
-- [ ] U24, U38. A person asks for a PDF from their price list, changes one price, says no once and gives an unclear item once. Each shows one file action, what changed, what was checked and any caveat. Only the needed question is asked. A file changed after checking is not offered as current. Label scripted answers.
-- [ ] U04, U31. A person presses Send right after the last keystroke, sends only a file, or sends a file that lost access. Current text is sent. Save the frozen request and both IDs locally first. If saving fails, the draft stays editable and nothing is sent.
-- [ ] U04. The answer to a Send is lost. Against the local host, the stored message matches the sent text and file versions, and one retry gives the same receipt. A refused request stays recoverable. Grants are simulated until T07.
-- [ ] U34, U41. While a reply streams, the person writes the next thing, says “shorter” or “not that”, edits it or presses Stop. New typing stays. The original result stays. Repeat the races and draft recovery from the [input gates](../../chat-composer.md#how-to-prove-it-feels-right). T10 repeats this with a lost connection.
-- [ ] U01, U10. A person opens the chat, My files and simple topics. They find an earlier file by name or by what it was about, open an older version and see the checked result while the worker is off. When two files could be meant, Sandy asks which.
-- [ ] U10. A person opens Sandy after a day. They see what is ready and what needs an answer at a glance. Reading does not answer a question. A thing already seen does not interrupt again.
-- [ ] U21, U17. A person compares two offers where one term is missing. The known prices show with the line each came from and the missing term is named. Test at desktop width and 320 CSS pixels, both languages, keyboard only and large text.
-
-**Verify** with `flutter test test/language_test.dart test/return_test.dart test/composer_test.dart`, `flutter test integration_test/local_menu_test.dart -d macos` and `./scripts/check`. Change language mid-draft, close and reopen the window and find the checked PDF and reply target intact. A narrow desktop layout proves layout only.
+- **Goal.** A person finds any earlier work again.
+- **Adds.** "My files", what is ready and what needs an answer, and simple topics. They use the same function as the `find` tool of T07.
+- **Falls away.** Marked prices, row checks, list totals, fixed reply codes and the two-offer screen.
+- **Shown in the app.** Open a file made earlier, by name and by what it was about, and open its older version with the brain disconnected.
+- **Not proven** without real people: that a newcomer finds it at a glance.
 
 ### T06a Rehearse Auto-Find the Right Tools
 
-**Owner** Core and client maintainers. **Requires** T01 for a pure fixture matcher, then the T06 chat and receipt path for integration. Keep this exercise inside T06. Use `crates/core/src/work/capabilities.rs`, `crates/host/tests/common/catalog.rs`, T06's decision view, `crates/host/tests/discovery.rs` and `app/test/return_test.dart`.
-
-- [ ] U37. A person with photos asks for a short [video](../../../SANDY-AGENT.md#auto-find-the-right-tools) and names no tool. Run `the user never has to name a tool`. Sandy must pick a tool that can do it, not just the first listed. Use a scripted request.
-- [ ] U37. Sandy names what is missing, or says that nothing fits. A request it can already do, such as a polite message or the price list PDF, triggers no search and no setup question. One test may shuffle the list and remove the first choice.
-- [ ] U38. The person sees one **Install and continue** question naming the tool, device, size, access, cost, publisher and version, in both languages. No means nothing happens and the request stays. Yes asks only once, also after restart. Stop cancels.
-- [ ] U38. After a simulated yes, only a simulated state advances. There is no network request, download, installation, login or claim of a video.
-
-**Verify** with `cargo test --locked -p sandy-host --test discovery` and `flutter test test/return_test.dart`. Record the U37 and U38 simulations in `reports/m1-local-draft.md`. Keep the discovered plan distinct from [actual setup at T08e](2026-12-23-sandy-agent-m2.md#t08e-install-a-reviewed-test-package-in-isolation) and real work at T15a.
+Retired: the brain notices what is missing, so a matching rehearsal proves nothing. The yes or no ticket from its branch is reused in piece 3, and [T15a](2026-12-23-sandy-agent-m3.md#t15a-find-set-up-and-use-the-right-tools) covers its purpose.
 
 ## M1 exit and recovery
 
-Record `reports/m1-local-draft.md` after execution. Include the clean setup, actual command outcomes, schema versions, two inspected PDF versions, the defect table, race count, restart and denial evidence, plus redacted screenshots. Walk a reviewer through General → source → first PDF → correction → restart → Library. Record U01, U02, U10, U16, U18, U24, U26, U31 and U33–U36 only for the portions exercised. Include the isolated phone observations, keyboard checks, reference inventory and outstanding device gaps in `reports/composer-readiness.md`.
-
-A plain text-only editor, wrong file marked ready, lost user edit or unauthorized change blocks integration of the affected path. Disable the failing operation and retain the last verified version and draft. Reopen the existing store without destructive resets. Use disposable fixtures for crash tests. Any real setup side effect in the simulation blocks tool integration. No claim about AI quality, discovery on unseen requests, installation, mobile reliability or sending follows from M1.
+M1 is done when pieces 1 and 2 are in the running app and the [exam](../../../SANDY-AGENT.md#9-the-exam) has passed on an unseen set with the brain that is offered. Record the runs in `reports/m1-local-draft.md`, beside the earlier evidence. A changed original, a claim of something that did not happen or a lost draft blocks the build. Reopen existing stores without destructive resets.

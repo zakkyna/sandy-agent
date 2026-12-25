@@ -19,9 +19,9 @@ Example. A person uses an Indonesian interface on a phone and an English interfa
 
 No extra model call is required to select a menu or display a saved fact. Translation by an external service is data sharing. Apply the same permission and cost checks as for any model. Where a service cannot handle the requested language, offer an eligible alternative or explain the gap.
 
-Test the free first response in English and Indonesian independently of menu coverage. Use new prompts and check names, quantities, negation and dates. A local model that struggles with a language cannot silently transfer the text to a translation service. Describe the limitation in the selected interface language and preserve the original wording.
+Test the free first response in English and Indonesian. Use new prompts and check names, quantities, negation and dates. A local model that struggles with a language cannot silently transfer the text to a translation service. Describe the limitation in the selected interface language and preserve the original wording.
 
-The [M0 text checks](../research_notes/m0/offline-checks.md#scorecard) exposed incorrect edits in both languages. Check task support independently of the translated interface. Try unseen price changes, two sizes with the same name and quotes with different pack sizes. Compare amounts in the original source and the opened result. Ask for a missing charge or explain when it would change the recommendation.
+The [M0 text checks](../research_notes/m0/offline-checks.md#scorecard) exposed incorrect edits in both languages. Check task support independently of the translated interface. The [exam](../SANDY-AGENT.md#9-the-exam) uses unseen requests in both languages. Compare amounts in the original source and the opened result. Ask for a missing charge or explain when it would change the recommendation.
 
 ## Planned coverage
 
