@@ -5,11 +5,8 @@
 mod desk;
 #[path = "common/maker.rs"]
 mod maker;
-#[allow(dead_code)]
-#[path = "common/upload.rs"]
-mod upload;
 
-use desk::{Bench, Desk};
+use desk::{Bench, Desk, upload};
 use maker::{Maker, Reply, Seen};
 use sandy_core::agent::{Brain, Call, Entry, Outcome, Picture, Step, ToolSpec, Trouble};
 use sandy_core::policy::gate::Kind;
