@@ -4,6 +4,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter/gestures.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:sandy/client.dart';
@@ -345,6 +346,109 @@ void main() {
       }
       expect(host.controls, isEmpty);
       expect(opened.pages, isEmpty);
+    }
+  });
+
+  // Owner: before connecting, the person reads how long it is kept and that the
+  // free AI does not see pictures, in words the program's list gives.
+  testWidgets('the days kept and the pictures not seen are said', (
+    tester,
+  ) async {
+    Map<String, Object?> told(Map<String, Object?> facts) => {
+      'state': 'missing',
+      'ways': {
+        'openrouter': {
+          'readers': ['Model Co'],
+          'kept': 'unstated',
+          'learned': 'no',
+          ...facts,
+        },
+      },
+    };
+    const blind = {'keptDays': 30, 'seesPictures': false};
+    for (final (language, brain, expected, absent) in [
+      (
+        'en-US',
+        told(blind),
+        ['Kept for at most 30 days', 'the free AI cannot see the pictures'],
+        ['not clearly said'],
+      ),
+      (
+        'id-ID',
+        told(blind),
+        ['Disimpan paling lama 30 hari', 'AI gratis tidak bisa melihat gambar'],
+        ['tidak dijelaskan'],
+      ),
+      (
+        'en-US',
+        told({'keptDays': 1, 'seesPictures': true}),
+        ['Kept for at most 1 day,'],
+        ['cannot see the pictures'],
+      ),
+      (
+        'en-US',
+        told({'learned': 'unstated', 'keptDays': 30}),
+        ['Kept for at most 30 days', 'whether it is used to train AI'],
+        ['whether it is kept', 'cannot see the pictures'],
+      ),
+    ]) {
+      await start(tester, language: language, brain: brain);
+      await tester.tap(byKey('start-free'));
+      await tester.pumpAndSettle();
+      for (final words in expected) {
+        expect(find.textContaining(words), findsOneWidget, reason: words);
+      }
+      for (final words in absent) {
+        expect(find.textContaining(words), findsNothing, reason: words);
+      }
+    }
+  });
+
+  // Owner: with everything there is to say before connecting, the button that
+  // opens the browser is still in view, on a phone and on a small window.
+  testWidgets('the facts leave the button in view', (tester) async {
+    // The letters of the app: the test letters are far wider than any of them.
+    await tester.runAsync(() async {
+      final loader = FontLoader('Atkinson');
+      for (final weight in ['Regular', 'Medium', 'SemiBold']) {
+        loader.addFont(
+          File('assets/fonts/AtkinsonHyperlegibleNext-$weight.ttf')
+              .readAsBytes()
+              .then(ByteData.sublistView),
+        );
+      }
+      await loader.load();
+    });
+    for (final size in const [Size(390, 844), Size(800, 600)]) {
+      for (final language in ['en-US', 'id-ID']) {
+        await start(
+          tester,
+          language: language,
+          size: size,
+          brain: {
+            'state': 'missing',
+            'ways': {
+              'openrouter': {
+                'readers': ['Decart', 'Recursive'],
+                'kept': 'unstated',
+                'learned': 'no',
+                'jobsADay': 7,
+                'keptDays': 30,
+                'seesPictures': false,
+              },
+            },
+          },
+        );
+        await tester.tap(byKey('start-free'));
+        await tester.pumpAndSettle();
+        final why = '$language $size';
+        final button = byKey('open-browser');
+        expect(
+          tester.getRect(button).bottom,
+          lessThanOrEqualTo(size.height),
+          reason: why,
+        );
+      }
     }
   });
 

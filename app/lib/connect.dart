@@ -48,8 +48,8 @@ class ConnectCard extends StatelessWidget {
   /// Only for the word that it is now connected.
   final VoidCallback? onDismiss;
 
-  /// Who reads it, whether it stays with them, what it costs, what happens to
-  /// the person's files and what they need.
+  /// Who reads it, what they cannot see, whether it stays with them, what it
+  /// costs, what happens to the person's files and what they need.
   List<(IconData, String)> _facts(AppLocalizations t, BrainMaker way) {
     final free = way == BrainMaker.openrouter;
     final facts = brain.ways[way] ?? const WayFacts();
@@ -69,13 +69,17 @@ class ConnectCard extends StatelessWidget {
           );
     return [
       (Icons.send_outlined, sent),
+      if (facts.seesNoPictures)
+        (Icons.visibility_off_outlined, t.factNoPictures),
       (
         Icons.history,
-        switch ((facts.notKept, facts.notLearned)) {
-          (true, true) => t.factNotKeptNorLearned,
-          (false, true) => t.factNotLearned,
-          (true, false) => t.factNotKept,
-          (false, false) => t.factKeptUnknown,
+        switch ((facts.notKept, facts.notLearned, facts.keptDays)) {
+          (true, true, _) => t.factNotKeptNorLearned,
+          (true, false, _) => t.factNotKept,
+          (false, true, null) => t.factNotLearned,
+          (false, true, final days?) => t.factNotLearnedKeptDays(days),
+          (false, false, null) => t.factKeptUnknown,
+          (false, false, final days?) => t.factKeptDays(days),
         },
       ),
       (Icons.payments_outlined, free ? t.factFreeCost : t.factPlanCost),

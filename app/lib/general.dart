@@ -1822,7 +1822,13 @@ class GeneralScreenState extends State<GeneralScreen>
               width: width + inset * 2,
               padding: EdgeInsets.fromLTRB(
                 inset,
-                cramped ? 8 : (constraints.maxHeight * .11).clamp(16, 96),
+                // The facts of a way are long: they start higher, so that the
+                // button under them stays in view.
+                cramped
+                    ? 8
+                    : _way != null
+                    ? 16
+                    : (constraints.maxHeight * .11).clamp(16, 96),
                 inset,
                 0,
               ),

@@ -165,6 +165,8 @@ class WayFacts {
     this.notKept = false,
     this.notLearned = false,
     this.jobsADay,
+    this.keptDays,
+    this.seesNoPictures = false,
   });
 
   /// The companies that read what is sent.
@@ -173,6 +175,12 @@ class WayFacts {
 
   /// About how many small jobs fit in a day.
   final int? jobsADay;
+
+  /// The most days what is sent is kept, when that is known.
+  final int? keptDays;
+
+  /// None of them sees pictures themselves.
+  final bool seesNoPictures;
 }
 
 class Brain {
@@ -499,6 +507,9 @@ WayFacts _way(Map<Object?, Object?> way) => WayFacts(
   notKept: way['kept'] == 'no',
   notLearned: way['learned'] == 'no',
   jobsADay: _as<int?>(way['jobsADay']),
+  keptDays: _as<int?>(way['keptDays']),
+  // Said only where the program says it.
+  seesNoPictures: way['seesPictures'] == false,
 );
 
 ToolKind _kind(Object? name) =>
