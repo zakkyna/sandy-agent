@@ -270,6 +270,9 @@ impl Workspace {
                 },
                 Err(code) => Reply::refused(code),
             },
+            Query::GetChat { .. } | Query::ReadFile { .. } => {
+                Reply::refused(RefusalCode::UnsupportedOperation)
+            }
         }
     }
     pub fn submit(&self, session: &Session, bytes: &[u8]) -> Reply {
@@ -287,6 +290,7 @@ impl Workspace {
     fn answer(&self, session: &Session, request: Result<Request, RefusalCode>) -> Reply {
         match request {
             Ok(Request::Query(query)) => self.query(session, query),
+            Ok(Request::ControlBrain(_)) => Reply::refused(RefusalCode::UnsupportedOperation),
             Ok(Request::PutInput(request)) => match self.put_input(session, &request) {
                 Ok(input) => Reply::Input {
                     protocol: PROTOCOL,
@@ -539,7 +543,7 @@ fn chunk(bytes: &[u8], offset: u64, length: u64) -> Reply {
     }
 }
 /// Strict standard base64 with padding.
-fn decode_base64(text: &str) -> Option<Vec<u8>> {
+pub(crate) fn decode_base64(text: &str) -> Option<Vec<u8>> {
     let text = text.as_bytes();
     if !text.len().is_multiple_of(4) {
         return None;
@@ -568,7 +572,7 @@ fn decode_base64(text: &str) -> Option<Vec<u8>> {
     }
     (bits & ((1 << held) - 1) == 0).then_some(out)
 }
-fn base64(bytes: &[u8]) -> String {
+pub(crate) fn base64(bytes: &[u8]) -> String {
     const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut out = String::new();
     for chunk in bytes.chunks(3) {

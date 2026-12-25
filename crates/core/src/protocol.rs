@@ -1,3 +1,4 @@
+use crate::protocol_chat::{BrainState, ChatView, ControlBrain, GetChat, ReadFile};
 pub use crate::protocol_input::{InputState, PutInput, TransferState};
 use serde::de::{self, MapAccess, SeqAccess, Visitor};
 use serde::{Deserialize, Deserializer, Serialize};
@@ -22,6 +23,7 @@ pub enum Request {
     AnswerDecision(Box<crate::protocol_decisions::AnswerDecision>),
     ReviseDirection(Box<crate::protocol_decisions::ReviseDirection>),
     ControlWork(Box<crate::protocol_control::ControlWork>),
+    ControlBrain(Box<ControlBrain>),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -47,6 +49,16 @@ pub enum Query {
         result_id: String,
         version: String,
         page: u64,
+        offset: u64,
+        length: u64,
+    },
+    GetChat {
+        channel_id: String,
+    },
+    /// Part of a file Sandy made, or with `page` of that page's picture.
+    ReadFile {
+        file_id: String,
+        page: Option<u64>,
         offset: u64,
         length: u64,
     },
@@ -298,6 +310,16 @@ pub enum Reply {
         protocol: ProtocolVersion,
         input: InputState,
     },
+    #[serde(rename = "ok")]
+    Chat {
+        protocol: ProtocolVersion,
+        chat: ChatView,
+    },
+    #[serde(rename = "ok")]
+    Brain {
+        protocol: ProtocolVersion,
+        brain: BrainState,
+    },
     Refused {
         protocol: ProtocolVersion,
         code: RefusalCode,
@@ -329,6 +351,8 @@ impl<'de> Deserialize<'de> for Reply {
                 result: Option<Value>,
                 data: Option<String>,
                 input: Option<InputState>,
+                chat: Option<Box<ChatView>>,
+                brain: Option<BrainState>,
             },
             Refused {
                 protocol: ProtocolVersion,
@@ -349,6 +373,8 @@ impl<'de> Deserialize<'de> for Reply {
                 result: None,
                 data: None,
                 input: None,
+                chat: None,
+                brain: None,
             } => Ok(Self::Ok {
                 protocol,
                 view: *view,
@@ -360,6 +386,8 @@ impl<'de> Deserialize<'de> for Reply {
                 result: None,
                 data: None,
                 input: None,
+                chat: None,
+                brain: None,
             } => Ok(Self::Accepted {
                 protocol,
                 receipt: *receipt,
@@ -371,6 +399,8 @@ impl<'de> Deserialize<'de> for Reply {
                 result: Some(result),
                 data: None,
                 input: None,
+                chat: None,
+                brain: None,
             } => {
                 let status = result
                     .get("status")
@@ -386,6 +416,8 @@ impl<'de> Deserialize<'de> for Reply {
                 result: None,
                 data: Some(data),
                 input: None,
+                chat: None,
+                brain: None,
             } => Ok(Self::Artifact { protocol, data }),
             WireReply::Ok {
                 protocol,
@@ -394,7 +426,32 @@ impl<'de> Deserialize<'de> for Reply {
                 result: None,
                 data: None,
                 input: Some(input),
+                chat: None,
+                brain: None,
             } => Ok(Self::Input { protocol, input }),
+            WireReply::Ok {
+                protocol,
+                view: None,
+                receipt: None,
+                result: None,
+                data: None,
+                input: None,
+                chat: Some(chat),
+                brain: None,
+            } => Ok(Self::Chat {
+                protocol,
+                chat: *chat,
+            }),
+            WireReply::Ok {
+                protocol,
+                view: None,
+                receipt: None,
+                result: None,
+                data: None,
+                input: None,
+                chat: None,
+                brain: Some(brain),
+            } => Ok(Self::Brain { protocol, brain }),
             WireReply::Refused {
                 protocol,
                 code,
@@ -509,7 +566,9 @@ struct ReadArtifactRequest {
 }
 
 /// A field that may be left out, but not sent as null.
-fn not_null<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<u64>, D::Error> {
+pub(crate) fn not_null<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<u64>, D::Error> {
     u64::deserialize(deserializer).map(Some)
 }
 
@@ -629,6 +688,37 @@ pub fn decode_request(bytes: &[u8]) -> Result<Request, RefusalCode> {
                 return Err(RefusalCode::InvalidRequest);
             }
             Ok(Request::ControlWork(Box::new(request)))
+        }
+        "GetChat" => {
+            let request: GetChat =
+                serde_json::from_value(value).map_err(|_| RefusalCode::InvalidRequest)?;
+            if !valid_id(&request.channel_id) {
+                return Err(RefusalCode::InvalidRequest);
+            }
+            Ok(Request::Query(Query::GetChat {
+                channel_id: request.channel_id,
+            }))
+        }
+        "ReadFile" => {
+            let request: ReadFile =
+                serde_json::from_value(value).map_err(|_| RefusalCode::InvalidRequest)?;
+            if !valid_id(&request.file_id) || request.length > 32768 || request.page == Some(0) {
+                return Err(RefusalCode::InvalidRequest);
+            }
+            Ok(Request::Query(Query::ReadFile {
+                file_id: request.file_id,
+                page: request.page,
+                offset: request.offset,
+                length: request.length,
+            }))
+        }
+        "ControlBrain" => {
+            let request: ControlBrain =
+                serde_json::from_value(value).map_err(|_| RefusalCode::InvalidRequest)?;
+            if !valid_id(&request.authority_generation) {
+                return Err(RefusalCode::InvalidRequest);
+            }
+            Ok(Request::ControlBrain(Box::new(request)))
         }
         "GetOverview" => {
             let request: OverviewRequest =
