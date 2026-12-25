@@ -110,6 +110,7 @@ enum SandyReplyCode {
   fileUnclear,
   whichFile,
   listStopped,
+  listTooLong,
 
   /// A newer answer: Sandy did answer, but this app cannot word it.
   other,
@@ -123,6 +124,7 @@ class SandyReply {
     this.scripted, {
     this.name,
     this.reason,
+    this.fits,
     this.can = const [],
     this.choices = const [],
   });
@@ -132,6 +134,9 @@ class SandyReply {
   /// Whether fixed rules gave the answer, not a model.
   final bool scripted;
   final String? name, reason;
+
+  /// How many items one file takes, when the list has more.
+  final int? fits;
   final List<String> can;
 
   /// The files the person may have meant, the newest first.
@@ -478,6 +483,7 @@ const _replyCodes = {
   'file_unclear': SandyReplyCode.fileUnclear,
   'which_file': SandyReplyCode.whichFile,
   'list_stopped': SandyReplyCode.listStopped,
+  'list_too_long': SandyReplyCode.listTooLong,
 };
 
 /// The host leaves the list out when it is empty. Null when one is unreadable.
@@ -491,7 +497,7 @@ List<SandyReply>? _replies(Object? json) {
       'code': final String code,
       'scripted': final bool scripted,
     }) {
-      final name = item['name'], reason = item['reason'];
+      final name = item['name'], reason = item['reason'], fits = item['fits'];
       final can = item['can'], choices = _fileChoices(item['choices']);
       if (choices == null) return null;
       replies.add(
@@ -501,6 +507,7 @@ List<SandyReply>? _replies(Object? json) {
           scripted,
           name: name is String ? name : null,
           reason: reason is String ? reason : null,
+          fits: fits is int ? fits : null,
           can: can is List ? can.whereType<String>().toList() : const [],
           choices: choices,
         ),

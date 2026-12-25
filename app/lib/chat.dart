@@ -232,6 +232,10 @@ String replyWords(AppLocalizations t, SandyReply reply) => switch (reply.code) {
   },
   SandyReplyCode.whichFile => t.replyWhichFile,
   SandyReplyCode.listStopped => t.replyListStopped,
+  SandyReplyCode.listTooLong => t.replyListTooLong(
+    reply.name ?? '',
+    reply.fits ?? 0,
+  ),
   SandyReplyCode.other => t.replyOther,
 };
 

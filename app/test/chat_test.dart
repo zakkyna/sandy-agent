@@ -344,6 +344,7 @@ void main() {
       'file_unclear',
       'which_file',
       'list_stopped',
+      'list_too_long',
       'something_new',
     ];
     for (final language in ['en-US', 'id-ID']) {
@@ -367,6 +368,8 @@ void main() {
                 'can': ['list_from_file', 'change_amount'],
               if (code == 'file_unclear') 'name': 'notes.txt',
               if (code == 'file_unclear') 'reason': 'unsupported_format',
+              if (code == 'list_too_long') 'name': 'menu.csv',
+              if (code == 'list_too_long') 'fits': 41,
               if (code == 'which_file')
                 'choices': [
                   {
@@ -392,6 +395,8 @@ void main() {
           .join('\n');
       expect(shown, isNot(matches(RegExp('[a-z]_[a-z]'))), reason: language);
       expect(find.textContaining('notes.txt'), findsOneWidget);
+      expect(find.textContaining('menu.csv'), findsOneWidget);
+      expect(find.textContaining('41'), findsOneWidget);
       expect(find.textContaining('Cakes'), findsOneWidget);
     }
   });

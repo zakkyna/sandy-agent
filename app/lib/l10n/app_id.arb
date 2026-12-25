@@ -210,6 +210,7 @@
   "replyFileCurrency": "Mata uang harga di {name} belum jelas. Tulis Rp di judul kolom harga, lalu kirim lagi.",
   "replyFileUnclear": "Ada yang belum jelas di {name}. Periksa harganya, lalu kirim lagi.",
   "replyWhichFile": "File yang mana maksud Anda?",
+  "replyListTooLong": "{name} terlalu panjang untuk versi ini. Satu halaman hanya memuat {fits} barang pertama. Kirim daftar berisi paling banyak {fits} barang.",
   "replyListStopped": "Daftar itu tadi Anda hentikan. Tambahkan filenya lagi untuk membuat yang baru.",
   "replyOther": "Sandy sudah menjawab, tapi aplikasi ini belum bisa menampilkannya. Perbarui Sandy.",
   "askMissing": "Tidak ada {named} di daftar itu. Yang mana maksud Anda?",

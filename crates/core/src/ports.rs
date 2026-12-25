@@ -146,6 +146,11 @@ pub enum Said {
         reason: serde_json::Value,
     },
     ListStopped,
+    /// The list has more items than one file takes, which is `fits`.
+    ListTooLong {
+        name: String,
+        fits: usize,
+    },
     WhichFile {
         choices: Vec<ListChoice>,
     },
@@ -172,6 +177,9 @@ impl Said {
                 json!({"code":"file_unclear","name":name,"reason":reason["code"]})
             }
             Self::ListStopped => json!({"code":"list_stopped"}),
+            Self::ListTooLong { name, fits } => {
+                json!({"code":"list_too_long","name":name,"fits":fits})
+            }
             Self::WhichFile { choices } => {
                 let choices: Vec<_> = choices
                     .iter()

@@ -511,6 +511,17 @@
     }
   },
   "replyWhichFile": "Which file do you mean?",
+  "replyListTooLong": "{name} is too long for this version. One page holds its first {fits} items. Send a list with {fits} items or fewer.",
+  "@replyListTooLong": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      },
+      "fits": {
+        "type": "int"
+      }
+    }
+  },
   "replyListStopped": "You stopped that list. Add its file again to make a new one.",
   "replyOther": "Sandy answered, but this app cannot show the answer yet. Update Sandy.",
   "askMissing": "There is no {named} in that list. Which one do you mean?",

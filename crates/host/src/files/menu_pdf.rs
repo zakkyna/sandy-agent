@@ -5,13 +5,16 @@ use krilla::metadata::Metadata;
 use krilla::page::PageSettings;
 use krilla::paint::{Fill, Stroke};
 use krilla::text::{Font, TextDirection};
-use sandy_core::work::menu::{PriceList, format_rupiah};
+use sandy_core::work::menu::{PriceList, PriceRow, format_rupiah};
 
 const REGULAR: &[u8] = include_bytes!("../../assets/fonts/AtkinsonHyperlegibleNext-Regular.ttf");
 const BOLD: &[u8] = include_bytes!("../../assets/fonts/AtkinsonHyperlegibleNext-SemiBold.ttf");
 const WIDTH: f32 = 595.276;
 const HEIGHT: f32 = 841.89;
 const MARGIN: f32 = 56.0;
+/// The height the rows may take under the title.
+const ROOM: f32 = HEIGHT - MARGIN - 130.0;
+const SMALLEST_SIZE: u8 = 11;
 
 pub struct MenuDocument {
     pub title: String,
@@ -122,6 +125,30 @@ pub fn title_for(name: &str, language: &str) -> String {
     }
 }
 
+/// The lines the name takes beside its price, or none when two are not enough.
+fn name_lines(face: &rustybuzz::Face<'_>, row: &PriceRow, size: f32) -> Option<Vec<String>> {
+    let price = width(face, &format_rupiah(row.amount), size);
+    wrap(face, &row.name, size, WIDTH - MARGIN * 2.0 - price - 24.0)
+}
+
+fn row_height(lines: &[String], size: f32) -> f32 {
+    size * (lines.len() as f32 + row_gap(size))
+}
+
+/// How many rows the page takes, when the list has more than that.
+pub fn rows_that_fit(list: &PriceList) -> Option<usize> {
+    let face = rustybuzz::Face::from_slice(REGULAR, 0)?;
+    let size = f32::from(SMALLEST_SIZE);
+    let mut height = 0.0;
+    for (fits, row) in list.rows.iter().enumerate() {
+        height += row_height(&name_lines(&face, row, size)?, size);
+        if height > ROOM {
+            return Some(fits);
+        }
+    }
+    None
+}
+
 pub fn write_menu_pdf(menu: &MenuDocument) -> Result<Vec<u8>, MenuPdfError> {
     let face = rustybuzz::Face::from_slice(REGULAR, 0).ok_or(MenuPdfError::Font)?;
     let bold_face = rustybuzz::Face::from_slice(BOLD, 0).ok_or(MenuPdfError::Font)?;
@@ -138,25 +165,18 @@ pub fn write_menu_pdf(menu: &MenuDocument) -> Result<Vec<u8>, MenuPdfError> {
         return Err(MenuPdfError::TooManyRows);
     }
     let mut chosen = None;
-    for size in (11..=17).rev() {
-        let size = size as f32;
+    for size in (SMALLEST_SIZE..=17).rev() {
+        let size = f32::from(size);
         let mut lines = Vec::new();
         for row in &menu.list.rows {
-            let price_width = width(&face, &format_rupiah(row.amount), size);
-            let Some(wrapped) = wrap(
-                &face,
-                &row.name,
-                size,
-                WIDTH - MARGIN * 2.0 - price_width - 24.0,
-            ) else {
+            let Some(wrapped) = name_lines(&face, row, size) else {
                 lines.clear();
                 break;
             };
             lines.push(wrapped);
         }
-        let gap = row_gap(size);
-        let height: f32 = lines.iter().map(|l| size * (l.len() as f32 + gap)).sum();
-        if lines.len() == menu.list.rows.len() && height <= HEIGHT - MARGIN - 130.0 {
+        let height: f32 = lines.iter().map(|l| row_height(l, size)).sum();
+        if lines.len() == menu.list.rows.len() && height <= ROOM {
             chosen = Some((size, lines));
             break;
         }

@@ -534,6 +534,29 @@ fn a_file_sandy_cannot_read_is_named_not_guessed() {
     no_work(temp.path());
 }
 
+// Use: the list of a small cafe is often longer than one page.
+#[test]
+fn a_list_longer_than_a_page_says_how_many_items_fit() {
+    let temp = tempfile::tempdir().unwrap();
+    let workspace = open(temp.path());
+    let long: String = (1..=45).map(|n| format!("item {n} Rp1000\n")).collect();
+    let replies = said(
+        &workspace,
+        &[(
+            "long",
+            "Make the menu PDF",
+            &[("menu", "menu.txt", long.as_bytes())],
+        )],
+    );
+    assert_eq!(
+        replies,
+        [
+            json!({"messageId":"long","code":"list_too_long","name":"menu.txt","fits":41,"scripted":true})
+        ]
+    );
+    no_work(temp.path());
+}
+
 #[test]
 fn a_hypothetical_question_changes_nothing() {
     let temp = tempfile::tempdir().unwrap();
