@@ -166,9 +166,11 @@ const COUNTS: [&str; 16] = [
 ];
 /// Headings of a column that never counts pieces, whatever it holds.
 const NOT_COUNTS: [&str; 15] = [
-    "ukuran", "size", "isi", "tahun", "year", "date", "tanggal", "tgl", "no", "nomor", "#", "kode",
-    "code", "catatan", "note",
+    "ukuran", "size", "isi", "tahun", "year", "date", "tanggal", "tgl", "waktu", "nota", "invoice",
+    "kode", "code", "catatan", "note",
 ];
+/// All that the heading of a row number says. "# Items" says how many.
+const ROW_NUMBER: [&str; 4] = ["no", "nomor", "#", "urut"];
 /// Headings under which a cell is either how long, such as 3, or when, such as 1 Des.
 const TIMES: [&str; 4] = ["hari", "day", "bulan", "month"];
 
@@ -178,17 +180,14 @@ fn counts<'a>(heading: &str, cells: impl Iterator<Item = &'a str>) -> bool {
     let heading = heading.to_lowercase();
     let words: Vec<&str> = heading
         .split(|c: char| !c.is_alphanumeric() && c != '#')
+        .filter(|word| !word.is_empty())
         .collect();
     let any = |list: &[&str]| words.iter().any(|word| list.contains(word));
-    // In "no. of items" and "# of nights" they mean "number of".
-    let number_of = any(&["of"]);
-    let rules_out =
-        |word: &&str| NOT_COUNTS.contains(word) && !(number_of && matches!(*word, "no" | "#"));
     if any(&["rp", "idr"]) {
         false
     } else if any(&COUNTS) {
         true
-    } else if words.iter().any(rules_out) {
+    } else if any(&NOT_COUNTS) || words.iter().all(|word| ROW_NUMBER.contains(word)) {
         false
     } else {
         let mut cells = cells
@@ -196,7 +195,9 @@ fn counts<'a>(heading: &str, cells: impl Iterator<Item = &'a str>) -> bool {
             .filter(|cell| !matches!(*cell, "" | "-"))
             .peekable();
         let timed = any(&TIMES);
-        cells.peek().is_some() && cells.all(|cell| quantity(cell) && !(timed && names_month(cell)))
+        cells.peek().is_some()
+            && cells
+                .all(|cell| quantity(cell) && !(timed && (cell.contains('/') || names_month(cell))))
     }
 }
 
@@ -206,8 +207,11 @@ fn names_month(cell: &str) -> bool {
         .any(|word| MONTHS.iter().any(|month| word.starts_with(month)))
 }
 
-/// Whether a cell says how many, such as 3, 2,5 or "3 pcs". A date does not.
+/// Whether a cell says how many, such as 3, 2,5, 1/2 or "3 pcs". A date does not.
 fn quantity(cell: &str) -> bool {
+    if cell.contains('/') {
+        return pieces(cell).is_some();
+    }
     let rest = cell.trim_start_matches(|c: char| c.is_ascii_digit() || c == '.' || c == ',');
     rest.len() < cell.len() && rest.chars().all(|c| c.is_alphabetic() || c == ' ')
 }

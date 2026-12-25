@@ -189,19 +189,11 @@ fn name_words(name: &str) -> Vec<String> {
         .collect()
 }
 
-/// Whether the name of a last line may say that it is the sum of the lines above.
-fn starts_as_total(words: &[String]) -> bool {
-    let mut words = words.iter().map(String::as_str);
-    match words.next() {
-        Some("total" | "subtotal" | "jumlah") => true,
-        Some("grand" | "sub") => words.next() == Some("total"),
-        _ => false,
-    }
-}
+const SUM_WORDS: [&str; 5] = ["total", "subtotal", "jumlah", "sub", "grand"];
 
-/// The list as it can be added up: what each line comes to, without the file's
-/// own total line, so that Sandy prints its own. A total that does not add up,
-/// or a count with no line totals, is asked about.
+/// The list as it can be added up: what each line comes to, without the sums
+/// the file has itself, so that Sandy prints its own. A sum that does not add
+/// up, or a count with no line totals, is asked about.
 pub fn for_total(mut list: PriceList) -> Result<PriceList, Question> {
     if let Some(totals) = list.line_totals.take() {
         if totals.len() != list.rows.len() {
@@ -211,17 +203,34 @@ pub fn for_total(mut list: PriceList) -> Result<PriceList, Question> {
             row.amount = total;
         }
     }
-    let Some((last, rows)) = list.rows.split_last() else {
-        return Ok(list);
-    };
-    if rows.is_empty() || !starts_as_total(&name_words(&last.name)) {
-        return Ok(list);
+    let last = list.rows.len().saturating_sub(1);
+    let mut rows: Vec<PriceRow> = Vec::new();
+    // Where the lines after the last sum begin.
+    let mut since = 0;
+    for (at, row) in list.rows.drain(..).enumerate() {
+        let name = name_words(&row.name);
+        let says_sum = |word: &String| SUM_WORDS[..3].contains(&word.as_str());
+        if rows.is_empty() || !name.iter().any(says_sum) {
+            rows.push(row);
+            continue;
+        }
+        let (stated, all) = (row.amount, sum(&rows)?);
+        if stated == all || since < rows.len() && stated == sum(&rows[since..])? {
+            since = rows.len();
+            continue;
+        }
+        // "Total Buah Segar" is a shop, but not on the last line, where a wrong
+        // sum would be added as an expense.
+        let named_as_sum = name
+            .first()
+            .is_some_and(|w| SUM_WORDS.contains(&w.as_str()))
+            || name.last().is_some_and(says_sum);
+        if at == last && named_as_sum || name.iter().all(|w| SUM_WORDS.contains(&w.as_str())) {
+            return Err(Question::TotalInFile { stated, sum: all });
+        }
+        rows.push(row);
     }
-    let (stated, sum) = (last.amount, sum(rows)?);
-    if stated != sum {
-        return Err(Question::TotalInFile { stated, sum });
-    }
-    list.rows.pop();
+    list.rows = rows;
     Ok(list)
 }
 /// The words a request for a list is made of. One unknown word means that the

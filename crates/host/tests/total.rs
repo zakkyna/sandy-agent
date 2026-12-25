@@ -590,16 +590,21 @@ fn a_count_under_any_heading_is_not_ignored() {
         "porsi",
         // "number of" in an English order or quotation sheet.
         "no. of items",
-        "no of pax",
         "# of items",
-        "no. of nights",
+        "# Items",
+        "No. Pax",
+        // A shopping list.
+        "beli",
     ] {
-        let file = format!("keterangan,{heading},harga (Rp)\nsabun,3,5000\nberas,2 kg,70000\n");
-        assert_eq!(
-            refused(file.as_bytes(), "rapikan catatan pengeluaran saya"),
-            "no_line_totals",
-            "{heading}"
-        );
+        for (soap, rice) in [("3", "2 kg"), ("1/2 kg", "2 kg"), ("1/2", "1/4")] {
+            let file =
+                format!("keterangan,{heading},harga (Rp)\nsabun,{soap},5000\nberas,{rice},70000\n");
+            assert_eq!(
+                refused(file.as_bytes(), "rapikan catatan pengeluaran saya"),
+                "no_line_totals",
+                "{heading} {soap}"
+            );
+        }
     }
     // A row number, a date or a note is not a count.
     let file = b"no,waktu,keterangan,catatan,harga (Rp)\n1,1/12/2026,sabun,warung,5000\n2,2/12/2026,beras,,70000\n";
@@ -692,6 +697,25 @@ fn a_last_line_called_total_that_does_not_add_up_is_named() {
     }
 }
 
+// Use: a month kept by week, each week with its own sum, and the word "total"
+// at the end of the name.
+#[test]
+fn sums_inside_a_file_are_not_added_again() {
+    let file = b"keterangan,jumlah (Rp)\nberas,70000\nsabun,5000\nSubtotal minggu 1,75000\nlistrik,400000\nair,100000\nJumlah,500000\nBelanja total,575000\n";
+    let desk = Desk::new("december", file, "rapikan catatan pengeluaran saya");
+    desk.run();
+    let card = desk.card();
+    assert_eq!(card["state"], "checked", "{card}");
+    assert_eq!(card["items"], 4, "{card}");
+    assert_eq!(card["total"], "Rp575.000", "{card}");
+    // A sum that is wrong inside the file is named, not added.
+    let file = b"keterangan,jumlah (Rp)\nberas,70000\nsabun,5000\nSubtotal,80000\nlistrik,400000\n";
+    assert_eq!(
+        refused(file, "rapikan catatan pengeluaran saya"),
+        "total_in_file"
+    );
+}
+
 // Use: how people write a count in their own sheet.
 #[test]
 fn a_count_heading_decides_whatever_the_cells_look_like() {
@@ -719,6 +743,10 @@ fn a_column_that_names_something_else_is_no_count() {
         "keterangan,tahun,harga (Rp)\nsabun,2026,5000\nberas,2026,70000\n",
         "hari,keterangan,harga (Rp)\n1 Des,sabun,5000\n2 Des,beras,70000\n",
         "hari,keterangan,harga (Rp)\nSenin,sabun,5000\nSelasa,beras,70000\n",
+        "hari,keterangan,harga (Rp)\n1/12,sabun,5000\n2/12,beras,70000\n",
+        "waktu,keterangan,harga (Rp)\n1/12,sabun,5000\n2/12,beras,70000\n",
+        "No. Nota,keterangan,harga (Rp)\n1023,sabun,5000\n1187,beras,70000\n",
+        "No. Urut,keterangan,harga (Rp)\n1,sabun,5000\n2,beras,70000\n",
     ] {
         let desk = Desk::new(
             "december",
