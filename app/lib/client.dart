@@ -243,12 +243,7 @@ class Answer {
 
 /// One message and what came of it.
 class ChatEntry {
-  const ChatEntry(
-    this.messageId,
-    this.parts, {
-    this.work,
-    this.reply,
-  });
+  const ChatEntry(this.messageId, this.parts, {this.work, this.reply});
   final String messageId;
   final List<Object?> parts;
   final WorkItem? work;

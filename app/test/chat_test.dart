@@ -98,7 +98,6 @@ Map<String, Object?> turn(
   String words, {
   Map<String, Object?>? work,
   Map<String, Object?>? reply,
-  bool queued = false,
 }) => {
   'messageId': id,
   'parts': [
@@ -106,7 +105,6 @@ Map<String, Object?> turn(
   ],
   'work': ?work,
   'reply': ?reply,
-  if (queued) 'queued': {'queueEntryId': 'q', 'revision': 'r', 'held': false},
 };
 
 Map<String, Object?> work(
@@ -429,11 +427,11 @@ void main() {
           'How much?',
           work: work('running', doing: {'kind': 'read', 'file': 'bill.pdf'}),
         ),
-        turn('m2', 'And when?', queued: true),
+        turn('m2', 'And when?', work: work('pending')),
       ],
     );
     expect(find.text('Reading bill.pdf'), findsOneWidget);
-    expect(find.textContaining('after the one above'), findsOneWidget);
+    expect(find.text('Waiting for its turn'), findsOneWidget);
     host.show(turns: [turn('m1', 'How much?', work: work('running'))]);
     await tester.pump();
     expect(find.text('Sandy is thinking'), findsOneWidget);

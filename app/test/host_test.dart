@@ -50,8 +50,7 @@ void main() {
     dir.deleteSync(recursive: true);
   });
 
-  /// A program of this build answers the chat; one of an older build refuses.
-  Matcher answered() => anyOf(isA<ChatReply>(), isA<RefusedReply>());
+  Matcher answered() => isA<ChatReply>();
 
   test('starts the program and asks for General', () async {
     expect(await app().exchange(getChat), answered());

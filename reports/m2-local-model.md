@@ -23,14 +23,12 @@ This is a screening result. It does not approve the model for distribution and i
 
 ## What was run
 
-`scripts/screen-model` starts `llama-server` on loopback with one model at a time, `--offline`, context 4096, temperature 0, seed 7, at most 400 output tokens and thinking off. These settings are read from the committed script. The script versions used for the first two rounds were not kept, so their settings are not verified.
+The script and its cases were removed on 25 December 2026 with the price list path. Git history before that date holds `scripts/screen-model` and `tests/fixtures/model/`.
 
-```sh
-scripts/screen-model <llama-server> <model.gguf> <output.json> [--cases screening|holdout]
-```
+The script started `llama-server` on loopback with one model at a time, `--offline`, context 4096, temperature 0, seed 7, at most 400 output tokens and thinking off. These settings are read from the committed script. The script versions used for the first two rounds were not kept, so their settings are not verified.
 
-- [`screening.json`](../tests/fixtures/model/screening.json) has 16 cases. In each language there are three short requests, three clear price changes and two requests that must pause. They were written and keyed by hand before any candidate ran.
-- [`holdout.json`](../tests/fixtures/model/holdout.json) has 16 new cases of the same shape. No prompt change followed them. The file and the final script were saved in the same second, so the times do not show which was finished first.
+- `screening.json` has 16 cases. In each language there are three short requests, three clear price changes and two requests that must pause. They were written and keyed by hand before any candidate ran.
+- `holdout.json` has 16 new cases of the same shape. No prompt change followed them. The file and the final script were saved in the same second, so the times do not show which was finished first.
 - Three rounds: a first contract where the model picks a listed product, then the narrow role in a first wording and in a final wording. The script holds only the final wording. Ten result files remain, with one run of each case in each. The first-round file for Qwen3-1.7B was created at 07:32:59 and last written at 07:34:08, so an earlier result may have been replaced.
 - The local help is a function named `ground` in the script. It stands in for Core. It is not product code.
 

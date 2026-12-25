@@ -64,7 +64,7 @@ void main() {
     // An update from the host arrives while the person is still composing.
     state.receive(
       decodeReply(
-        (fixture('exchanges-1.0.json')! as List<Object?>)
+        (fixture('chat-exchanges.json')! as List<Object?>)
             .cast<Map<String, Object?>>()
             .first['reply'],
       ),

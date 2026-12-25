@@ -8,30 +8,6 @@ import 'package:sandy/draft.dart';
 import 'support.dart';
 
 void main() {
-  final exchanges = (fixture('exchanges-1.0.json')! as List<Object?>)
-      .cast<Map<String, Object?>>();
-  Map<String, Object?> named(String name) =>
-      exchanges.firstWhere((e) => e['name'] == name);
-
-  const expected = {
-    'actor claimed': 'invalid_request',
-    'role claimed': 'invalid_request',
-    'incompatible write': 'upgrade_required',
-    'unknown operation': 'unsupported_operation',
-    'unavailable view': 'unavailable',
-    'missing viewRef': 'invalid_request',
-    'array instead of object': 'invalid_request',
-    'malformed JSON': 'invalid_request',
-    'duplicate key': 'invalid_request',
-    'submit missing parts': 'invalid_request',
-    'submit extra actor': 'invalid_request',
-    'receipt missing commandId': 'invalid_request',
-    'receipt extra actor': 'invalid_request',
-    'control unknown word': 'invalid_request',
-    'control extra actor': 'invalid_request',
-    'control hidden work': 'unavailable',
-  };
-
   String describe(HostReply reply) => switch (reply) {
     ChatReply() => 'ok',
     BrainReply() => 'ok',
@@ -162,7 +138,7 @@ void main() {
     expect(first.reply!.files.last.pages, isNull);
     expect(first.reply!.did.map((d) => d.kind), ToolKind.values);
     expect((second.work!.state, second.work!.doing), ('running', null));
-    expect((third.queued, third.work), (true, null));
+    expect(third.work!.state, 'pending');
     final limit =
         decodeReply(chat('the limit is reached')['reply']) as ChatReply;
     expect(limit.turns.single.work!.trouble, Trouble.limit);
@@ -197,17 +173,6 @@ void main() {
       );
     },
   );
-
-  test('the table covers every refusal fixture', () {
-    // What answers with a view belongs to the operation that is going.
-    for (final exchange in exchanges) {
-      if ((exchange['reply'] as Map?)?.containsKey('view') ?? false) continue;
-      final name = exchange['name']! as String;
-      final reply = decodeReply(exchange['reply']);
-      expect(describe(reply), expected[name], reason: name);
-      expect(reply.operationEnabled, expected[name] == 'ok', reason: name);
-    }
-  });
 
   test('every refusal the host can send is read as a refusal', () {
     for (final code in [
@@ -266,8 +231,11 @@ void main() {
       await pumpApp(
         tester,
         DraftStore(dir),
-        onSend: (frozen) async =>
-            decodeReply(named('incompatible write')['reply']),
+        onSend: (frozen) async => decodeReply({
+          'protocol': {'major': 1, 'minor': 0},
+          'status': 'refused',
+          'code': 'upgrade_required',
+        }),
       );
       await tester.enterText(
         find.byKey(const Key('composer')),
