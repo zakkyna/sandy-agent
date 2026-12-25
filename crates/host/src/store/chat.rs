@@ -35,7 +35,7 @@ fn trouble(code: &str, go_on_at: Option<i64>) -> Option<Trouble> {
 
 fn files_of(db: &Connection, work: &str) -> Result<Vec<HandedFile>, RefusalCode> {
     let mut statement = err(db.prepare(
-        "SELECT id,name,version,media_type,size,pages FROM files WHERE work_id=?1 ORDER BY ordinal",
+        "SELECT id,name,version,media_type,size,pages,folder FROM files WHERE work_id=?1 ORDER BY ordinal",
     ))?;
     err(err(statement.query_map([work], |r| {
         Ok(HandedFile {
@@ -45,6 +45,7 @@ fn files_of(db: &Connection, work: &str) -> Result<Vec<HandedFile>, RefusalCode>
             media_type: r.get(3)?,
             size: r.get::<_, i64>(4)? as u64,
             pages: r.get(5)?,
+            folder: Some(r.get::<_, String>(6)?).filter(|folder| !folder.is_empty()),
         })
     }))?
     .collect())

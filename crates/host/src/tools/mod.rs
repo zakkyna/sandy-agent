@@ -281,11 +281,16 @@ fn list_files(job: &Job, stop: &dyn Cancellation) -> Outcome {
     }
 }
 
-/// The name a draft gets: one plain file name, with or without `out/`.
+/// The name a draft gets: a file name, maybe in folders, with or without
+/// `out/`. A folder of the job folder's own is not meant as one inside out/.
 fn draft_name(name: &str) -> Result<&str, String> {
     let name = name.strip_prefix("out/").unwrap_or(name).trim();
-    if name.is_empty() || name.starts_with('.') || name.contains(['/', '\0']) {
-        return Err("name is a file name without folders, such as list.csv.".into());
+    let hidden = |part: &str| part.is_empty() || part.starts_with('.') || part.contains('\0');
+    let inner = name
+        .split_once('/')
+        .is_some_and(|(first, _)| FOLDERS.contains(&first));
+    if inner || name.split('/').any(hidden) {
+        return Err("name is a file name such as list.csv or 2026-03/list.csv.".into());
     }
     Ok(name)
 }
@@ -298,7 +303,15 @@ fn write_file(job: &Job, name: &str, content: &str) -> Result<Outcome, String> {
             "A .{kind} file is not text, so it would not open. Make it with run_program, or use a name such as .md, .txt, .csv or .html."
         ));
     }
-    let path = job.folder_in("out")?.join(name);
+    let mut within = String::from("out");
+    job.folder_in(&within)?;
+    if let Some((folders, _)) = name.rsplit_once('/') {
+        for folder in folders.split('/') {
+            within = format!("{within}/{folder}");
+            job.folder_in(&within)?;
+        }
+    }
+    let path = job.root.join("out").join(name);
     // Whatever is there, also a link, goes; the new file is not reached through it.
     let _ = fs::remove_file(&path);
     fs::File::create_new(&path)
@@ -400,7 +413,7 @@ impl Tools for Toolbox {
             spec(
                 "write_file",
                 Kind::Write,
-                "Save text (plain text, Markdown, CSV, HTML, SVG ...) as a new file in out/. It cannot make a PDF, Word, sheet or picture file; use run_program for those.",
+                "Save text (plain text, Markdown, CSV, HTML, SVG ...) as a new file in out/; name may begin with folders, such as 2026-03/list.csv. It cannot make a PDF, Word, sheet or picture file; use run_program for those.",
                 json!({"name": string, "text": string}),
                 &["name", "text"],
             ),

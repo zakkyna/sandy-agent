@@ -56,6 +56,8 @@ pub(crate) struct Handed {
     pub seq: i64,
     pub work_id: String,
     pub id: String,
+    /// Empty for none.
+    pub folder: String,
     pub name: String,
     pub version: u32,
     pub digest: String,
@@ -63,6 +65,7 @@ pub(crate) struct Handed {
 }
 pub(crate) struct NewFile {
     pub id: String,
+    pub folder: String,
     pub name: String,
     pub media_type: String,
     pub pages: Option<u32>,
@@ -345,8 +348,8 @@ impl Store {
             for (ordinal, file) in files.iter().enumerate() {
                 write(
                     tx,
-                    "INSERT INTO files(id,work_id,channel_id,ordinal,name,version,media_type,pages,size,digest) SELECT ?1,?2,?3,?4,?5,COALESCE(MAX(version),0)+1,?6,?7,?8,?9 FROM files WHERE channel_id=?3 AND name=?5",
-                    params![file.id, job.id, job.channel, ordinal as i64, file.name, file.media_type, file.pages, file.size as i64, file.digest],
+                    "INSERT INTO files(id,work_id,channel_id,ordinal,name,version,media_type,pages,size,digest,folder) SELECT ?1,?2,?3,?4,?5,COALESCE(MAX(version),0)+1,?6,?7,?8,?9,?10 FROM files WHERE channel_id=?3 AND folder=?10 AND name=?5",
+                    params![file.id, job.id, job.channel, ordinal as i64, file.name, file.media_type, file.pages, file.size as i64, file.digest, file.folder],
                 )?;
             }
             write(tx, "UPDATE work SET state='finished' WHERE id=?1", [&job.id])?;
@@ -448,11 +451,11 @@ impl Store {
         asked.reverse();
         Ok(asked)
     }
-    /// The names under which files were handed over in a channel.
-    pub(crate) fn names(&self, channel: &str) -> Result<Vec<String>, RefusalCode> {
+    /// The folders and names under which files were handed over in a channel.
+    pub(crate) fn names(&self, channel: &str) -> Result<Vec<(String, String)>, RefusalCode> {
         let db = self.db()?;
-        let mut statement = err(db.prepare("SELECT name FROM files WHERE channel_id=?1"))?;
-        err(err(statement.query_map([channel], |r| r.get(0)))?.collect())
+        let mut statement = err(db.prepare("SELECT folder,name FROM files WHERE channel_id=?1"))?;
+        err(err(statement.query_map([channel], |r| Ok((r.get(0)?, r.get(1)?))))?.collect())
     }
     /// Every file the messages of the chat up to this job name, and every file
     /// handed over for them, both in the order of the chat.
@@ -472,7 +475,7 @@ impl Store {
             })
         }))?
         .collect())?;
-        let mut statement = err(db.prepare("SELECT m.seq,f.work_id,f.id,f.name,f.version,f.digest,f.size FROM files f JOIN work w ON w.id=f.work_id JOIN messages m ON m.id=w.message_id WHERE f.channel_id=?1 AND m.seq<=?2 ORDER BY m.seq,f.ordinal"))?;
+        let mut statement = err(db.prepare("SELECT m.seq,f.work_id,f.id,f.name,f.version,f.digest,f.size,f.folder FROM files f JOIN work w ON w.id=f.work_id JOIN messages m ON m.id=w.message_id WHERE f.channel_id=?1 AND m.seq<=?2 ORDER BY m.seq,f.ordinal"))?;
         let handed = err(err(statement.query_map(params![job.channel, job.seq], |r| {
             Ok(Handed {
                 seq: r.get(0)?,
@@ -482,6 +485,7 @@ impl Store {
                 version: r.get(4)?,
                 digest: r.get(5)?,
                 size: r.get::<_, i64>(6)? as u64,
+                folder: r.get(7)?,
             })
         }))?
         .collect())?;

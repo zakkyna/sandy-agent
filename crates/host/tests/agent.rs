@@ -1435,40 +1435,175 @@ fn at_the_ceiling_what_opens_is_handed_over_and_the_rest_is_named() {
     );
 }
 
-// Use: a person asks for files sorted into a folder for each month, and two
-// months have a file of the same name.
-#[test]
-fn a_file_in_a_folder_keeps_the_folder_in_its_name() {
-    let desk = Desk::new();
-    desk.ask("Sort them by month", &[]);
-    let tools = Bench::running(|folder, _, _| {
-        for (path, words) in [
-            ("2026-03/a.txt", "march"),
-            ("2026-03/x/b.txt", "deeper"),
-            ("2026-04/a.txt", "april"),
-        ] {
+/// A program that writes these files below out/.
+fn sorts(files: &'static [(&str, &str)]) -> Bench {
+    Bench::running(move |folder, _, _| {
+        for (path, words) in files {
             let path = folder.join("out").join(path);
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
             std::fs::write(path, words).unwrap();
         }
         None
-    });
-    let brain = Prepared::new([run("a"), say("Sorted.")]);
-    let turn = work(&desk, 0, &brain, &tools);
-    let files: Vec<_> = turn["reply"]["files"]
+    })
+}
+/// The folder, name, version and bytes of every file of an answer.
+fn handed(desk: &Desk, turn: &Value) -> Vec<(String, String, u64, String)> {
+    turn["reply"]["files"]
         .as_array()
         .unwrap()
         .iter()
-        .map(|file| (file["name"].as_str().unwrap(), desk.file_bytes(file)))
-        .collect();
+        .map(|file| {
+            (
+                file["folder"].as_str().unwrap_or_default().into(),
+                file["name"].as_str().unwrap().into(),
+                file["version"].as_u64().unwrap(),
+                String::from_utf8(desk.file_bytes(file)).unwrap(),
+            )
+        })
+        .collect()
+}
+fn row(folder: &str, name: &str, version: u64, words: &str) -> (String, String, u64, String) {
+    (folder.into(), name.into(), version, words.into())
+}
+
+// Use: a person asks for files sorted into a folder for each month, two months
+// have a file of the same name, and then one of them is corrected.
+#[test]
+fn a_file_in_a_folder_is_handed_over_in_that_folder() {
+    let desk = Desk::new();
+    desk.ask("Sort them by month", &[]);
+    let tools = sorts(&[
+        ("2026-03/a.txt", "march"),
+        ("2026-03/x/b.txt", "deeper"),
+        ("2026-04/a.txt", "april"),
+    ]);
+    let turn = work(&desk, 0, &Prepared::new([run("a"), say("Sorted.")]), &tools);
+    assert_eq!(
+        handed(&desk, &turn),
+        [
+            row("2026-03", "a.txt", 1, "march"),
+            row("2026-03/x", "b.txt", 1, "deeper"),
+            row("2026-04", "a.txt", 1, "april"),
+        ]
+    );
+    desk.ask("April is wrong", &[]);
+    let tools = sorts(&[("2026-04/a.txt", "April")]);
+    let brain = Prepared::new([
+        call("r", "read_file", json!({"path":"results/2026-04/a.txt"})),
+        run("b"),
+        say("It is out/2026-04/a.txt, once results/2026-04/a.txt."),
+    ]);
+    let second = work(&desk, 1, &brain, &tools);
+    assert_eq!(
+        last_outcome(&brain.shown.lock().unwrap()[1]),
+        &done("april", &[])
+    );
+    assert_eq!(
+        handed(&desk, &second),
+        [row("2026-04", "a.txt", 2, "April")]
+    );
+    assert_eq!(
+        second["reply"]["text"],
+        "It is 2026-04/a.txt, once 2026-04/a.txt."
+    );
+}
+
+// Misuse: a hidden order asks for folders that are hidden, lie very deep or
+// have names too long for a disk.
+#[test]
+fn a_folder_name_is_cleaned_like_a_file_name() {
+    let desk = Desk::new();
+    desk.ask("Sort them", &[]);
+    let tools = Bench::running(|folder, _, _| {
+        let long = "n".repeat(200);
+        for path in [
+            " a:b\u{202e}/c.txt".to_string(),
+            "1/2/3/4/5/6/7/d.txt".to_string(),
+            format!("{long}/e.txt"),
+            ".hidden/f.txt".to_string(),
+        ] {
+            let path = folder.join("out").join(path);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, "x").unwrap();
+        }
+        None
+    });
+    let turn = work(&desk, 0, &Prepared::new([run("a"), say("ok")]), &tools);
+    let long = "n".repeat(80);
+    assert_eq!(
+        handed(&desk, &turn),
+        [
+            row("a_b_", "c.txt", 1, "x"),
+            row("1/2/3/4/5", "6 - 7 - d.txt", 1, "x"),
+            row(&long, "e.txt", 1, "x"),
+        ]
+    );
+}
+
+// Use: the second answer sorts into a folder the chat already has, spelled with
+// other capitals. It is the same folder.
+#[test]
+fn a_folder_keeps_the_spelling_the_chat_has() {
+    let desk = Desk::new();
+    desk.ask("Sort", &[]);
+    let tools = sorts(&[("Oktober/a.txt", "a")]);
+    work(&desk, 0, &Prepared::new([run("a"), say("ok")]), &tools);
+    desk.ask("And this one", &[]);
+    let tools = sorts(&[("oktober/b.txt", "b"), ("OKTOBER/A.txt", "A")]);
+    let brain = Prepared::new([run("b"), say("See out/oktober/.")]);
+    let turn = work(&desk, 1, &brain, &tools);
+    let mut files = handed(&desk, &turn);
+    files.sort();
     assert_eq!(
         files,
         [
-            ("2026-03 - a.txt", b"march".to_vec()),
-            ("2026-03 - x - b.txt", b"deeper".to_vec()),
-            ("2026-04 - a.txt", b"april".to_vec()),
+            row("Oktober", "a.txt", 2, "A"),
+            row("Oktober", "b.txt", 1, "b"),
         ]
     );
+    assert_eq!(turn["reply"]["text"], "See Oktober.");
+}
+
+// Use: a person asked for receipts sorted by month and was told to look "di
+// folder out/", a place they cannot see.
+#[test]
+fn an_answer_that_names_an_inner_folder_is_asked_for_once_more() {
+    let desk = Desk::new();
+    desk.ask("Urutkan per bulan", &[]);
+    let tools = sorts(&[("Oktober/a.txt", "a")]);
+    let brain = Prepared::new([
+        run("a"),
+        say("Ada di folder out/, lihat out/Oktober/."),
+        say("Masih di out/, di Oktober."),
+    ]);
+    let turn = work(&desk, 0, &brain, &tools);
+    assert_eq!(state(&turn), ("finished", ""), "{turn}");
+    assert_eq!(turn["reply"]["text"], "Masih di out/, di Oktober.");
+    assert_eq!(handed(&desk, &turn), [row("Oktober", "a.txt", 1, "a")]);
+    let shown = brain.shown.lock().unwrap();
+    assert_eq!(shown.len(), 3);
+    let note = sandy_words(&shown[2]);
+    assert!(note.contains("cannot see"), "{note}");
+}
+
+// Fault: the internet drops, or nothing comes back, when the answer is asked for
+// once more.
+#[test]
+fn the_answer_asked_for_once_more_survives_a_fault() {
+    let mut desk = Desk::new();
+    desk.ask("Make it", &[]);
+    let tools = sorts(&[("a.txt", "a")]);
+    let brain = Prepared::new([run("a"), say("In out/."), Err(Trouble::Offline)]);
+    assert_eq!(state(&work(&desk, 0, &brain, &tools)).1, "offline");
+    desk.reopen();
+    desk.clock.0.fetch_add(61_000, Ordering::SeqCst);
+    // A call now does not run, and no second note is written.
+    let brain = Prepared::new([run("late")]);
+    let turn = work(&desk, 0, &brain, &tools);
+    assert_eq!(state(&turn), ("finished", ""), "{turn}");
+    assert_eq!(turn["reply"]["text"], "In out/.");
+    assert_eq!(turn["reply"]["did"][0]["times"], 1);
+    assert_eq!(brain.shown.lock().unwrap().len(), 1);
 }
 
 // Use: a model told the person about "out/summary.pdf", a place the person has
@@ -1489,16 +1624,16 @@ fn the_answer_names_files_as_the_person_sees_them() {
             "From attached/bill.txt I made out/summary.txt and `out/march/list.txt`.\n\
              ```\nout/summary.txt\n```\n\
              Not mine: out/other.txt, workout/summary.txt, /tmp/out/summary.txt, \
-             out/summary.txt.bak and the folder out/. Saved: out/summary.txt.",
+             out/summary.txt.bak. Saved: out/summary.txt.",
         ),
     ]);
     let turn = work(&desk, 0, &brain, &tools);
     assert_eq!(
         turn["reply"]["text"],
-        "From bill.txt I made summary.txt and `march - list.txt`.\n\
+        "From bill.txt I made summary.txt and `march/list.txt`.\n\
          ```\nsummary.txt\n```\n\
          Not mine: out/other.txt, workout/summary.txt, /tmp/out/summary.txt, \
-         out/summary.txt.bak and the folder out/. Saved: summary.txt."
+         out/summary.txt.bak. Saved: summary.txt."
     );
     // An earlier result, by its folder of the next request.
     desk.ask("Where is it?", &[]);
