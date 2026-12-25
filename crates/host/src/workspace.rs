@@ -387,13 +387,16 @@ impl Workspace {
             return refused();
         }
         match self.page_picture(&of.0, &bytes, page) {
-            Some(png) if png.len() <= MAX_PICTURE_BYTES => {
+            Ok(png) if png.len() <= MAX_PICTURE_BYTES => {
                 let reply = chunk(&png, offset, length);
                 if let Ok(mut last) = self.picture.lock() {
                     *last = Some((of.0, page, png));
                 }
                 reply
             }
+            // It was not this page's turn: the app asks again.
+            #[cfg(target_os = "macos")]
+            Err(why) if why == crate::tools::BUSY => Reply::refused(RefusalCode::Expired),
             _ => {
                 if let Ok(mut failed) = self.no_picture.lock() {
                     failed.insert(of, Instant::now());
@@ -416,13 +419,13 @@ impl Workspace {
     }
     /// Drawn by a confined helper, within the time a card is waited for.
     #[cfg(target_os = "macos")]
-    fn page_picture(&self, digest: &str, _: &[u8], page: u64) -> Option<Vec<u8>> {
+    fn page_picture(&self, digest: &str, _: &[u8], page: u64) -> Result<Vec<u8>, String> {
         let within = Within(self, Instant::now() + PICTURE_LIMIT);
-        crate::tools::page_picture(&self.files.objects.join(digest), page, &within).ok()
+        crate::tools::page_picture(&self.files.objects.join(digest), page, &within)
     }
     #[cfg(not(target_os = "macos"))]
-    fn page_picture(&self, _: &str, bytes: &[u8], page: u64) -> Option<Vec<u8>> {
-        crate::files::inspect_pdf::page_png(bytes, page).ok()
+    fn page_picture(&self, _: &str, bytes: &[u8], page: u64) -> Result<Vec<u8>, String> {
+        crate::files::inspect_pdf::page_png(bytes, page).map_err(|_| String::new())
     }
     pub fn submit(&self, session: &Session, bytes: &[u8]) -> Reply {
         if self.closed.load(Ordering::SeqCst) {

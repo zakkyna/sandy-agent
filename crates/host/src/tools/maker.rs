@@ -19,6 +19,8 @@ const LIMIT: Duration = Duration::from_secs(45);
 const LARGEST: u64 = 100_000_000;
 /// One render at a time: each takes much memory.
 static ONE: Mutex<()> = Mutex::new(());
+/// Said when the time was up before its turn came.
+pub(crate) const BUSY: &str = "Another page is being drawn.";
 
 fn beside() -> Option<PathBuf> {
     let program = std::env::current_exe().ok()?.canonicalize().ok()?;
@@ -85,7 +87,7 @@ fn render(
         match ONE.try_lock() {
             Ok(held) => break held,
             Err(TryLockError::Poisoned(held)) => break held.into_inner(),
-            Err(TryLockError::WouldBlock) if stop.cancelled() => return Err("Stopped.".into()),
+            Err(TryLockError::WouldBlock) if stop.cancelled() => return Err(BUSY.into()),
             Err(TryLockError::WouldBlock) => thread::sleep(Duration::from_millis(50)),
         }
     };

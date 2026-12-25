@@ -288,7 +288,7 @@ fn two_files_are_compared_line_by_line() {
     };
     assert_eq!(
         compare("out/new.csv"),
-        "Lines of the original that are no longer there:\nrice,62000\nsugar,18000\nLines that are new:\nrice,65000\noil,20000\nAll other lines are the same."
+        "Lines of the original that are no longer there:\n- rice,62000\n- sugar,18000\nLines that are new:\n- rice,65000\n- oil,20000\nAll other lines are the same."
     );
     assert_eq!(compare("attached/old.csv"), "Every line is the same.");
     let about = call(
@@ -316,7 +316,7 @@ fn two_files_are_compared_line_by_line() {
         )
         .0;
     assert!(
-        text.starts_with("Lines of the original that are no longer there:\nSaturday 9 January\n"),
+        text.starts_with("Lines of the original that are no longer there:\n- Saturday 9 January\n"),
         "{text}"
     );
 }
@@ -339,7 +339,7 @@ fn a_sorted_list_differs_only_in_its_order() {
     );
     assert_eq!(
         compare("out/more.csv"),
-        "Lines that are new:\nd,4\nAll other lines are in both files, some in another place or broken at another point."
+        "Lines that are new:\n- d,4\nAll other lines are in both files, some in another place or broken at another point."
     );
 }
 
@@ -363,7 +363,7 @@ fn files_that_cannot_be_compared_are_said_to_be_so() {
     };
     assert_eq!(
         compare("attached/long.txt", "out/long.txt"),
-        "Lines of the original that are no longer there:\nrow 7\nrow 39000\nLines that are new:\nrow seven\nAll other lines are the same."
+        "Lines of the original that are no longer there:\n- row 7\n- row 39000\nLines that are new:\n- row seven\nAll other lines are the same."
     );
     let started = std::time::Instant::now();
     for new in ["attached/other.txt", "attached/longer.txt"] {

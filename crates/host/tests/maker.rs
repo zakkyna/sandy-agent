@@ -672,7 +672,13 @@ mod mac {
             run_until_idle(desk.workspace(), &brain, &Toolbox::new());
             let file = desk.turn(0)["reply"]["files"][0].clone();
             assert_eq!(file["pages"], 1, "{file}");
-            let page = desk.request(&json!({"protocol":{"major":1,"minor":0},"operation":"ReadFile","fileId":file["fileId"],"page":1,"offset":0,"length":32768}));
+            // The other tests draw too. As long as they do, it is asked again.
+            let page = loop {
+                let page = desk.request(&json!({"protocol":{"major":1,"minor":0},"operation":"ReadFile","fileId":file["fileId"],"page":1,"offset":0,"length":32768}));
+                if page["code"] != "expired" {
+                    break page;
+                }
+            };
             let data = page["data"].as_str().unwrap_or_default();
             assert!(data.starts_with("iVBORw0KGgo"), "{page}");
         }

@@ -159,6 +159,10 @@ Future<Uint8List?> readWhole(
         page: page,
       ),
     );
+    // The program was busy: this can be asked again.
+    if (reply case RefusedReply(code: 'expired')) {
+      throw TimeoutException(null);
+    }
     if (reply is! ArtifactReply) return null;
     bytes.add(reply.bytes);
     if (reply.bytes.length < _pieceBytes) return bytes.takeBytes();
