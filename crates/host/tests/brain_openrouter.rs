@@ -30,14 +30,14 @@ use std::time::{Duration, Instant};
 const KEY: &str = "sk-or-v1-pretend-key";
 const GLM: &str = "z-ai/glm-5.3:free";
 const FLINT: &str = "recursive/flint-v1.1:free";
-const SEES: &str = "pretend/sees:free";
+const GEMMA: &str = "google/gemma-4-31b-it:free";
 
-/// Sandy's first model and one that sees pictures. Sandy's own list has no such
-/// model yet; what it does with pictures is tried with this one.
+/// Sandy's two models that see no pictures: what is said and done when none
+/// does is tried with these.
 #[rustfmt::skip]
-static WITH_SIGHT: [FreeModel; 2] = [
+static BLIND: [FreeModel; 2] = [
     FreeModel { model: GLM, company: "Decart", slug: "decart", pictures: false, days_kept: 0, trains: false },
-    FreeModel { model: SEES, company: "Sees", slug: "sees", pictures: true, days_kept: 55, trains: false },
+    FreeModel { model: FLINT, company: "Recursive", slug: "recursive", pictures: false, days_kept: 30, trains: false },
 ];
 
 type Answer = Box<dyn FnMut(&Value) -> Reply + Send>;
@@ -150,7 +150,7 @@ impl Pretend {
     fn new() -> Self {
         let world = Arc::new(Mutex::new(World {
             challenge: String::new(),
-            listed: vec!["someone/else:free", GLM, FLINT, SEES],
+            listed: vec!["someone/else:free", GLM, GEMMA, FLINT],
             used: 3,
             left: 47,
             answer: Arc::new(Mutex::new(Box::new(|_: &Value| hi()) as Answer)),
@@ -229,13 +229,6 @@ impl Pretend {
             }),
         )
         .unwrap()
-    }
-
-    /// Opened anew with a model that sees pictures on the list.
-    fn open_sighted(&self) -> Connection {
-        let brain = self.open();
-        brain.use_models(&WITH_SIGHT);
-        brain
     }
 
     /// Starts to sign in and remembers what the address asks for.
@@ -458,7 +451,7 @@ fn every_request_names_a_free_model_and_allows_no_price() {
     let openrouter = Pretend::new();
     let brain = openrouter.signed_in();
     openrouter.answer(|body| match body["model"].as_str() {
-        Some(GLM) => refusal(
+        Some(GLM | GEMMA) => refusal(
             429,
             "",
             json!({"limit_source":"upstream_provider_shared_pool"}),
@@ -467,17 +460,23 @@ fn every_request_names_a_free_model_and_allows_no_price() {
     });
     ask(&brain).unwrap();
     next(&brain, &looked()).unwrap();
-    assert!(openrouter.models_asked().contains(&FLINT.to_owned()));
+    assert_eq!(openrouter.models_asked(), [GLM, GEMMA, FLINT, FLINT]);
     for body in openrouter.requests() {
         assert!(body["model"].as_str().unwrap().ends_with(":free"), "{body}");
         let mut provider = json!({"max_price":{"prompt":0,"completion":0},
             "data_collection":"deny","only":["decart"],"zdr":true});
-        if body["model"] == FLINT {
-            // Its company keeps what is sent for 30 days.
-            provider["only"] = json!(["recursive"]);
+        // The companies that keep what is sent for a while.
+        let keeps = match body["model"].as_str() {
+            Some(GEMMA) => Some("google-ai-studio"),
+            Some(FLINT) => Some("recursive"),
+            model => {
+                assert_eq!(model, Some(GLM));
+                None
+            }
+        };
+        if let Some(company) = keeps {
+            provider["only"] = json!([company]);
             provider.as_object_mut().unwrap().remove("zdr");
-        } else {
-            assert_eq!(body["model"], GLM);
         }
         assert_eq!(body["provider"], provider);
         for absent in ["models", "plugins", "route"] {
@@ -500,14 +499,13 @@ fn the_days_kept_and_the_sight_told_are_those_of_the_list() {
         brain.use_models(models);
         serde_json::to_value(brain.view()).unwrap()["ways"]["openrouter"].take()
     };
-    let longest = told(&WITH_SIGHT);
-    assert_eq!(longest["keptDays"], 55);
-    assert_eq!(longest["seesPictures"], true);
+    let longest = told(&BLIND);
+    assert_eq!(longest["keptDays"], 30);
+    assert_eq!(longest["seesPictures"], false);
     // Where nobody keeps it there are no days to tell.
-    let none = told(&WITH_SIGHT[..1]);
+    let none = told(&BLIND[..1]);
     assert_eq!(none["kept"], "no");
     assert!(none.get("keptDays").is_none(), "{none}");
-    assert_eq!(none["seesPictures"], false);
 }
 
 // Owner: the names the person is told and what is promised are those the
@@ -521,8 +519,8 @@ fn the_facts_told_are_the_ones_each_request_enforces() {
     assert_eq!(
         told["ways"],
         json!({
-            "openrouter":{"readers":["Decart","Recursive"],"kept":"unstated",
-                "learned":"no","jobsADay":7,"keptDays":30,"seesPictures":false},
+            "openrouter":{"readers":["Decart","Google","Recursive"],"kept":"unstated",
+                "learned":"no","jobsADay":7,"keptDays":55,"seesPictures":true},
             "chatgpt":{"readers":["OpenAI"],"kept":"unstated","learned":"unstated"},
         })
     );
@@ -547,12 +545,13 @@ fn a_reported_price_ends_the_connection() {
     assert_eq!(openrouter.requests().len(), 1);
 }
 
-// Owner: no model on Sandy's list sees pictures yet. The picture is not sent,
-// and the model is told that it could not be shown.
+// Owner: where no model on the list sees pictures, the picture is not sent, and
+// the model is told that it could not be shown.
 #[test]
 fn without_a_model_that_sees_the_model_is_told_so() {
     let openrouter = Pretend::new();
     let brain = openrouter.signed_in();
+    brain.use_models(&BLIND);
     next(&brain, &looked()).unwrap();
     let body = openrouter.requests().remove(0);
     assert_eq!(body["model"], GLM);
@@ -565,11 +564,10 @@ fn without_a_model_that_sees_the_model_is_told_so() {
 #[test]
 fn pictures_go_only_to_a_model_that_takes_them() {
     let openrouter = Pretend::new();
-    openrouter.signed_in();
-    let brain = openrouter.open_sighted();
+    let brain = openrouter.signed_in();
     next(&brain, &looked()).unwrap();
     let body = openrouter.requests().remove(0);
-    assert_eq!(body["model"], SEES);
+    assert_eq!(body["model"], GEMMA);
     let outcome = &body["input"][2];
     assert_eq!(outcome["type"], "function_call_output");
     assert_eq!(
@@ -584,10 +582,10 @@ fn pictures_go_only_to_a_model_that_takes_them() {
 fn without_a_model_for_pictures_the_text_model_goes_on() {
     let openrouter = Pretend::new();
     openrouter.signed_in();
-    let brain = openrouter.open_sighted();
+    let brain = openrouter.open();
     for no in [404, 429] {
         openrouter.answer(move |body| match body["model"].as_str() {
-            Some(SEES) => refusal(
+            Some(GEMMA) => refusal(
                 no,
                 "",
                 json!({"limit_source":if no == 429 {"upstream_provider_shared_pool"} else {""}}),
@@ -610,21 +608,22 @@ fn without_a_model_for_pictures_the_text_model_goes_on() {
         (422, "unprocessable"),
     ] {
         // Opened anew, so that no earlier refusal is remembered.
-        let brain = openrouter.open_sighted();
+        let brain = openrouter.open();
         openrouter.answer(move |body| match body["model"].as_str() {
-            Some(SEES) => refusal(no, "", json!({"error_type":kind})),
+            Some(GEMMA) => refusal(no, "", json!({"error_type":kind})),
             _ => hi(),
         });
         assert_eq!(next(&brain, &looked()).unwrap().say, "hi", "{no} {kind}");
         assert_eq!(openrouter.models_asked().pop().unwrap(), GLM);
-        // The text model refuses too: there is nothing left to ask.
+        // The text models refuse too: there is nothing left to ask. That the
+        // first one refuses these pictures is known by now.
         openrouter.answer(move |_| refusal(no, "", json!({"error_type":kind})));
         assert_eq!(next(&brain, &looked()), Err(Trouble::Broken), "{no} {kind}");
-        assert_eq!(openrouter.models_asked().pop().unwrap(), GLM);
+        assert_eq!(openrouter.models_asked().pop().unwrap(), FLINT);
     }
     // It is gone from the list altogether.
     openrouter.world.lock().unwrap().listed = vec![GLM];
-    let brain = openrouter.open_sighted();
+    let brain = openrouter.open();
     openrouter.answer(|_| hi());
     assert_eq!(next(&brain, &looked()).unwrap().say, "hi");
 }
@@ -635,7 +634,7 @@ fn a_refused_picture_goes_after_the_outcome_as_the_persons() {
     let openrouter = Pretend::new();
     openrouter.signed_in();
     for kind in ["invalid_request", "unmapped"] {
-        let brain = openrouter.open_sighted();
+        let brain = openrouter.open();
         openrouter.answer(move |body| {
             if body["input"][2]["output"].is_array() {
                 refusal(400, "", json!({"error_type":kind}))
@@ -645,7 +644,7 @@ fn a_refused_picture_goes_after_the_outcome_as_the_persons() {
         });
         assert_eq!(next(&brain, &looked()).unwrap().say, "hi", "{kind}");
         let body = openrouter.requests().pop().unwrap();
-        assert_eq!(body["model"], SEES);
+        assert_eq!(body["model"], GEMMA);
         assert_eq!(body["input"][2]["output"], "One picture.");
         assert_eq!(body["input"][3]["role"], "user");
         assert_eq!(body["input"][3]["content"][1]["type"], "input_image");
@@ -660,9 +659,9 @@ fn what_a_model_did_with_a_picture_is_remembered() {
     let openrouter = Pretend::new();
     openrouter.signed_in();
     // It refuses the request with the picture in either place.
-    let brain = openrouter.open_sighted();
+    let brain = openrouter.open();
     openrouter.answer(|body| match body["model"].as_str() {
-        Some(SEES) => refusal(400, "", json!({"error_type":"invalid_request"})),
+        Some(GEMMA) => refusal(400, "", json!({"error_type":"invalid_request"})),
         _ => hi(),
     });
     next(&brain, &looked()).unwrap();
@@ -670,7 +669,7 @@ fn what_a_model_did_with_a_picture_is_remembered() {
     next(&brain, &looked()).unwrap();
     assert_eq!(openrouter.models_asked()[before..], [GLM]);
     // It takes the picture only after the outcome.
-    let brain = openrouter.open_sighted();
+    let brain = openrouter.open();
     openrouter.answer(|body| {
         if body["input"][2]["output"].is_array() {
             refusal(400, "", json!({"error_type":"invalid_request"}))
@@ -681,7 +680,7 @@ fn what_a_model_did_with_a_picture_is_remembered() {
     next(&brain, &looked()).unwrap();
     let before = openrouter.requests().len();
     next(&brain, &looked()).unwrap();
-    assert_eq!(openrouter.models_asked()[before..], [SEES]);
+    assert_eq!(openrouter.models_asked()[before..], [GEMMA]);
     let body = openrouter.requests().pop().unwrap();
     assert_eq!(body["input"][3]["content"][1]["type"], "input_image");
 }
@@ -692,10 +691,10 @@ fn what_a_model_did_with_a_picture_is_remembered() {
 fn a_refusal_is_remembered_for_the_pictures_it_was_about() {
     let openrouter = Pretend::new();
     openrouter.signed_in();
-    let brain = openrouter.open_sighted();
+    let brain = openrouter.open();
     // "AQID" is the picture of `looked`.
     openrouter.answer(|body| {
-        if body["model"] == SEES && body.to_string().contains("AQID") {
+        if body["model"] == GEMMA && body.to_string().contains("AQID") {
             refusal(400, "", json!({"error_type":"invalid_request"}))
         } else {
             hi()
@@ -713,7 +712,7 @@ fn a_refusal_is_remembered_for_the_pictures_it_was_about() {
     pictures[0].bytes = vec![4, 5, 6];
     let before = openrouter.requests().len();
     next(&brain, &other).unwrap();
-    assert_eq!(openrouter.models_asked()[before..], [SEES]);
+    assert_eq!(openrouter.models_asked()[before..], [GEMMA]);
     // The refused one is still not sent again.
     let before = openrouter.requests().len();
     next(&brain, &looked()).unwrap();
@@ -769,7 +768,7 @@ fn a_bad_step_is_asked_of_the_next_model() {
         only_the_first_fails(&openrouter, no);
         let before = openrouter.requests().len();
         assert_eq!(ask(&brain).map(|step| step.say), Ok("hi".into()), "{what}");
-        assert_eq!(openrouter.models_asked()[before..], [GLM, FLINT], "{what}");
+        assert_eq!(openrouter.models_asked()[before..], [GLM, GEMMA], "{what}");
         // When the other fails too, the loop is given what arrived of an empty
         // or cut-off answer, and else the trouble.
         openrouter.answer(move |_| no());
@@ -796,7 +795,7 @@ fn a_model_that_fails_three_times_rests() {
         ask(&brain).unwrap();
     }
     let asked = openrouter.models_asked();
-    assert_eq!(asked, [GLM, FLINT, GLM, FLINT, GLM, FLINT, FLINT]);
+    assert_eq!(asked, [GLM, GEMMA, GLM, GEMMA, GLM, GEMMA, GEMMA]);
 }
 
 // Fault: a busy company rests for the time it names. When all rest, nothing is
@@ -816,7 +815,7 @@ fn resting_models_are_not_asked() {
         };
         assert!(until.0.abs_diff(soonest) < 10_000, "{until:?}");
     }
-    assert_eq!(openrouter.requests().len(), 2);
+    assert_eq!(openrouter.requests().len(), 3);
 }
 
 // Fault: a model was taken away. It rests, and the public list is read again.
@@ -827,7 +826,7 @@ fn a_model_that_is_gone_rests_and_the_list_is_read_again() {
     only_the_first_fails(&openrouter, || refusal(404, "", json!({})));
     ask(&brain).unwrap();
     ask(&brain).unwrap();
-    assert_eq!(openrouter.models_asked(), [GLM, FLINT, FLINT]);
+    assert_eq!(openrouter.models_asked(), [GLM, GEMMA, GEMMA]);
     assert_eq!(openrouter.asked("/api/v1/models").len(), 2);
 }
 
@@ -892,7 +891,7 @@ fn a_job_goes_on_with_the_model_of_its_last_step() {
         },
     ];
     next(&brain, &talk).unwrap();
-    assert_eq!(openrouter.models_asked().pop().unwrap(), FLINT);
+    assert_eq!(openrouter.models_asked().pop().unwrap(), GEMMA);
     talk.push(person());
     next(&brain, &talk).unwrap();
     assert_eq!(openrouter.models_asked().pop().unwrap(), GLM);
@@ -982,7 +981,7 @@ fn each_limit_says_when_it_goes_on() {
         _ => hi(),
     });
     assert_eq!(ask(&brain).unwrap().say, "hi");
-    assert_eq!(openrouter.models_asked()[2..], [GLM, FLINT]);
+    assert_eq!(openrouter.models_asked()[2..], [GLM, GEMMA]);
 
     let in_20 = now_ms() + 20_000;
     openrouter.answer(|_| {
@@ -1183,7 +1182,7 @@ fn a_replayed_talk_has_ids_and_keeps_reasoning_for_the_same_model_only() {
     });
     next(&brain, &talk).unwrap();
     let body = openrouter.requests().pop().unwrap();
-    assert_eq!(body["model"], FLINT);
+    assert_eq!(body["model"], GEMMA);
     assert!(!body.to_string().contains("encrypted_content"), "{body}");
 }
 
@@ -1368,7 +1367,7 @@ fn a_company_rate_limit_without_a_reset_time_rests_that_model() {
         ask(&brain).unwrap();
         assert_eq!(
             openrouter.models_asked()[before..],
-            [GLM, FLINT, FLINT],
+            [GLM, GEMMA, GEMMA],
             "{what}"
         );
     }

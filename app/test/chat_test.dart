@@ -439,12 +439,12 @@ void main() {
             'state': 'missing',
             'ways': {
               'openrouter': {
-                'readers': ['Decart', 'Recursive'],
+                'readers': ['Decart', 'Google', 'Recursive'],
                 'kept': 'unstated',
                 'learned': 'no',
                 'jobsADay': 7,
-                'keptDays': 30,
-                'seesPictures': false,
+                'keptDays': 55,
+                'seesPictures': true,
               },
             },
           },

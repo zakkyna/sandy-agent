@@ -39,6 +39,7 @@ pub struct Free {
 #[rustfmt::skip]
 pub const MODELS: &[Free] = &[
     Free { model: "z-ai/glm-5.3:free", company: "Decart", slug: "decart", pictures: false, days_kept: 0, trains: false },
+    Free { model: "google/gemma-4-31b-it:free", company: "Google", slug: "google-ai-studio", pictures: true, days_kept: 55, trains: false },
     Free { model: "recursive/flint-v1.1:free", company: "Recursive", slug: "recursive", pictures: false, days_kept: 30, trains: false },
 ];
 
