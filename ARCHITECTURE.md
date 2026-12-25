@@ -132,7 +132,7 @@ Treat IDs, revisions and cursors as opaque strings. Carry ordered text and refer
 | `GetChat` | Channel | The chat's messages, job states, answers, files, what was done and the brain's state. Reading never starts a send. |
 | `SubmitMessage` | Stable command and message IDs, channel, draft ID and revision, ordered text, formatting marks and reference parts, optional reply target and output language | Revalidate the frozen snapshot. Store one message and its job. Return their references. |
 | `PutInput` | Item ID, version, name, size, digest, offset and data | Bounded, resumable pieces of one file, verified before the job starts. |
-| `ReadFile` | File ID, optional page, offset and length | A piece of a made file or of the picture of a page. |
+| `ReadFile` | File ID, optional page, offset and length | A piece of a made file or of the picture of a page. A file in the chat has a plain name and, when it was sorted, a `folder` with "/" between levels. The same name in another folder is another file with its own versions. The app checks both again, writes copies only below its own folder and never over a copy somebody changed. |
 | `ControlBrain` | Sign in, cancel or sign out | The brain's state. |
 | `GetComposerOptions` (later) | Channel, device scope, capability version and permitted source | Filter by access before caching. Search locally as the user types. A choice identifies an action, skill or input version. |
 | `InstallCapability` (later) | Core-issued preview reference, task revision and decision on an exact component set for one host | Return the decision receipt. Track download, sample check and activation separately. Neither approval nor installation marks the task complete. |

@@ -52,7 +52,14 @@ class AnswerText extends StatelessWidget {
         // A card is not part of the words a person selects and copies.
         SelectionContainer.disabled(
           child: Padding(
-            padding: EdgeInsets.only(bottom: at == 0 ? 16 : 8),
+            // Nothing below them, no space below them.
+            padding: EdgeInsets.only(
+              bottom: at == children.length
+                  ? 0
+                  : at == 0
+                  ? 16
+                  : 8,
+            ),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [

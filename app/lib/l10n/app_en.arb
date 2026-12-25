@@ -357,6 +357,27 @@
     }
   },
   "showInFinder": "Open its folder",
+  "fewerFiles": "Show fewer files",
+  "noFolder": "Not in a folder",
+  "openAll": "Open the folder with all {count} files",
+  "@openAll": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "filesInFolders": "{files, plural, one{{files} file} other{{files} files}}, {folders, plural, one{{folders} folder} other{{folders} folders}}",
+  "@filesInFolders": {
+    "placeholders": {
+      "files": {
+        "type": "int"
+      },
+      "folders": {
+        "type": "int"
+      }
+    }
+  },
   "moreFiles": "Show {count} more files",
   "@moreFiles": {
     "placeholders": {

@@ -132,8 +132,10 @@ Map<String, Object?> file(
   String type, {
   int version = 1,
   int? pages,
+  String? folder,
 }) => {
-  'fileId': 'file_$name',
+  'fileId': 'file_${folder == null ? '' : '$folder/'}$name',
+  'folder': ?folder,
   'name': name,
   'version': version,
   'mediaType': type,
@@ -148,9 +150,22 @@ class Opened {
   final pages = <Uri>[];
   final files = <(String, bool)>[];
 
+  /// What was put on the computer each time: the folder for the answer, and
+  /// each file with the folder it lies in.
+  final sets = <(String, List<String>)>[];
+
   Ports get ports => Ports(
     browse: (address) async => pages.add(address),
-    open: (name, bytes, {reveal = false}) async => files.add((name, reveal)),
+    open: (set, copies, {pick, reveal = false}) async {
+      sets.add((
+        set,
+        [
+          for (final c in copies)
+            c.folder.isEmpty ? c.name : '${c.folder}/${c.name}',
+        ],
+      ));
+      files.add((pick == null ? '*' : copies[pick].name, reveal));
+    },
   );
 }
 
@@ -194,6 +209,20 @@ Future<void> say(WidgetTester tester, String words) async {
   await tester.pump();
   await tester.tap(byKey('send'));
   await tester.pump();
+}
+
+/// Puts one file that lies in no folder on the computer.
+Future<void> Function(String, Uint8List, {bool reveal}) opener(
+  Directory folder, {
+  required Future<void> Function(List<String>) run,
+}) {
+  final open = opensIn(folder, run: run);
+  return (name, bytes, {reveal = false}) => open(
+    'a',
+    [(folder: '', name: name, bytes: bytes)],
+    pick: 0,
+    reveal: reveal,
+  );
 }
 
 void main() {
@@ -797,13 +826,13 @@ void main() {
   test('a copy for opening never writes over another file', () async {
     final folder = Directory('${tempDir().path}/opened');
     final runs = <List<String>>[];
-    final open = opensIn(folder, run: (args) async => runs.add(args));
+    final open = opener(folder, run: (args) async => runs.add(args));
     Uint8List bytes(String s) => Uint8List.fromList(utf8.encode(s));
     await open('Ana.pdf', bytes('one'));
     await open('Ana.pdf', bytes('one'), reveal: true);
     await open('Ana.pdf', bytes('two'));
     // Misuse: a name that leads out of the folder, or onto the list of copies.
-    for (final name in ['../../x.txt', '..', '.sandy.json', '']) {
+    for (final name in ['../../x.txt', '..', '.sandy.json', '', 'a/b']) {
       await expectLater(
         open(name, bytes('three')),
         throwsA(isA<FileSystemException>()),
@@ -814,26 +843,26 @@ void main() {
       [for (final run in runs) run.map((a) => a.split('/').last).join(' ')],
       ['Ana.pdf', '-R Ana.pdf', 'Ana (2).pdf'],
     );
-    expect(File('${folder.path}/Ana.pdf').readAsStringSync(), 'one');
+    expect(File('${folder.path}/a/Ana.pdf').readAsStringSync(), 'one');
   });
   // Use: the name the program checked is the name of the copy.
   test('a copy has exactly the name the program gave it', () async {
     final folder = Directory('${tempDir().path}/opened');
-    final open = opensIn(folder, run: (args) async {});
+    final open = opener(folder, run: (args) async {});
     await open('Invoice.terminal ', Uint8List.fromList([1]), reveal: true);
-    expect(File('${folder.path}/Invoice.terminal ').existsSync(), isTrue);
-    expect(File('${folder.path}/Invoice.terminal').existsSync(), isFalse);
+    expect(File('${folder.path}/a/Invoice.terminal ').existsSync(), isTrue);
+    expect(File('${folder.path}/a/Invoice.terminal').existsSync(), isFalse);
   });
   // Misuse: a made file that runs something is opened from the Finder. macOS
   // warns only for a file marked as coming from elsewhere.
   test('every copy is marked as not made on this computer', () async {
     final folder = Directory('${tempDir().path}/opened');
-    final open = opensIn(folder, run: (args) async {});
+    final open = opener(folder, run: (args) async {});
     await open('Invoice.txt', Uint8List.fromList([1]), reveal: true);
     final mark = Process.runSync('/usr/bin/xattr', [
       '-p',
       'com.apple.quarantine',
-      '${folder.path}/Invoice.txt',
+      '${folder.path}/a/Invoice.txt',
     ]);
     expect(mark.exitCode, 0, reason: '${mark.stderr}');
     expect('${mark.stdout}', contains('Sandy'));
@@ -842,14 +871,14 @@ void main() {
   // one of them is not lost.
   test('copies nobody changed are gone at the next start', () async {
     final folder = Directory('${tempDir().path}/opened');
-    final open = opensIn(folder, run: (args) async {});
+    final open = opener(folder, run: (args) async {});
     await open('a.txt', Uint8List.fromList(utf8.encode('one')));
     await open('b.txt', Uint8List.fromList(utf8.encode('two')));
-    File('${folder.path}/b.txt').writeAsStringSync('two, with my note');
+    File('${folder.path}/a/b.txt').writeAsStringSync('two, with my note');
     opensIn(folder, run: (args) async {});
-    expect(File('${folder.path}/a.txt').existsSync(), isFalse);
+    expect(File('${folder.path}/a/a.txt').existsSync(), isFalse);
     expect(
-      File('${folder.path}/b.txt').readAsStringSync(),
+      File('${folder.path}/a/b.txt').readAsStringSync(),
       'two, with my note',
     );
   });
@@ -1201,5 +1230,289 @@ void main() {
     );
     expect(byKey('open-file_mar.csv'), findsOneWidget);
     expect(byKey('all-files-m1'), findsNothing);
+  });
+
+  // Use: seventeen receipts are sorted into a folder for each month.
+  List<Object?> sorted() => [
+    turn(
+      'm1',
+      'Sort my receipts by month',
+      work: work('finished'),
+      reply: answer(
+        'Sorted by month.',
+        files: [
+          for (final (folder, count) in const [
+            ('2026-10', 5),
+            ('2026-11', 6),
+            ('Receipts/2026-12', 7),
+          ])
+            for (var i = 1; i <= count; i++)
+              file('receipt-$i.jpg', 'image/jpeg', folder: folder),
+          file('totals.csv', 'text/csv'),
+        ],
+      ),
+    ),
+  ];
+
+  testWidgets('files in folders are shown as folders that open up', (
+    tester,
+  ) async {
+    for (final (language, summary, five) in const [
+      ('en-US', '19 files, 3 folders', '5 files'),
+      ('id-ID', '19 file, 3 folder', '5 file'),
+    ]) {
+      await start(
+        tester,
+        language: language,
+        size: const Size(390, 844),
+        turns: sorted(),
+      );
+      await tester.pump();
+      expect(find.text(summary), findsOneWidget);
+      for (final name in ['2026-10', '2026-11', 'Receipts/2026-12']) {
+        expect(find.text(name), findsOneWidget);
+      }
+      expect(find.text(five), findsOneWidget);
+      expect(find.text('receipt-1.jpg'), findsNothing);
+      // What lies in no folder is in sight by itself.
+      expect(find.text('totals.csv'), findsOneWidget);
+      final folder = find.text('2026-10');
+      final before = tester.getTopLeft(folder);
+      await tester.tap(folder);
+      await tester.pump();
+      await tester.pump();
+      expect(find.text('receipt-5.jpg'), findsOneWidget);
+      expect(tester.getTopLeft(folder).dy, closeTo(before.dy, 1));
+      await tester.tap(folder);
+      await tester.pump();
+      await tester.pump();
+      expect(find.text('receipt-5.jpg'), findsNothing);
+      expect(tester.takeException(), isNull);
+    }
+  });
+
+  testWidgets('one button puts all files of an answer on the computer', (
+    tester,
+  ) async {
+    for (final (language, label) in const [
+      ('en-US', 'Open the folder with all 19 files'),
+      ('id-ID', 'Buka folder berisi semua 19 file'),
+    ]) {
+      final (_, opened) = await start(
+        tester,
+        language: language,
+        turns: sorted(),
+      );
+      await tester.pump();
+      await tester.tap(find.text(label));
+      await tester.pumpAndSettle();
+      expect(opened.files, [('*', false)]);
+      final (set, names) = opened.sets.single;
+      expect(set, matches(r'^[0-9a-f]{8}/Sort my receipts by month$'));
+      expect(names, hasLength(19));
+      expect(names, contains('Receipts/2026-12/receipt-7.jpg'));
+      expect(names, contains('totals.csv'));
+
+      // Showing one of them in its folder brings the others along.
+      await tester.tap(find.text('2026-11'));
+      await tester.pump();
+      await tester.pump();
+      await tester.ensureVisible(byKey('reveal-file_2026-11/receipt-2.jpg'));
+      await tester.tap(byKey('reveal-file_2026-11/receipt-2.jpg'));
+      await tester.pumpAndSettle();
+      expect(opened.files.last, ('receipt-2.jpg', true));
+      expect(opened.sets.last.$1, set);
+      expect(opened.sets.last.$2, names);
+      // Opening one copies that one.
+      await tester.tap(byKey('open-file_2026-11/receipt-2.jpg'));
+      await tester.pumpAndSettle();
+      expect(opened.files.last, ('receipt-2.jpg', false));
+      expect(opened.sets.last.$2, ['2026-11/receipt-2.jpg']);
+    }
+  });
+
+  // Use: two lists are made at once, in no folder.
+  testWidgets('two loose files have the same one button', (tester) async {
+    final (_, opened) = await start(
+      tester,
+      turns: [
+        turn(
+          'm1',
+          'Two lists',
+          work: work('finished'),
+          reply: answer(
+            'Done.',
+            files: [file('a.csv', 'text/csv'), file('b.csv', 'text/csv')],
+          ),
+        ),
+      ],
+    );
+    await tester.tap(find.text('Open the folder with all 2 files'));
+    await tester.pumpAndSettle();
+    expect(opened.sets.single.$2, ['a.csv', 'b.csv']);
+    await tester.tap(byKey('reveal-file_b.csv'));
+    await tester.pumpAndSettle();
+    expect(opened.files.last, ('b.csv', true));
+    expect(opened.sets.last.$2, ['a.csv', 'b.csv']);
+  });
+
+  // Use: the sorted files go onto the computer, twice.
+  test('copies of one answer lie in their folders', () async {
+    final folder = Directory('${tempDir().path}/opened');
+    final runs = <List<String>>[];
+    final open = opensIn(folder, run: (args) async => runs.add(args));
+    MadeCopy copy(String at, String name, String words) =>
+        (folder: at, name: name, bytes: Uint8List.fromList(utf8.encode(words)));
+    final files = [
+      copy('2026-10', 'a.txt', 'one'),
+      copy('2026/11', 'a.txt', 'two'),
+      copy('', 'a.txt', 'three'),
+    ];
+    await open('s/Receipts', files);
+    final root = '${folder.path}/s/Receipts';
+    expect(File('$root/2026-10/a.txt').readAsStringSync(), 'one');
+    expect(File('$root/2026/11/a.txt').readAsStringSync(), 'two');
+    expect(File('$root/a.txt').readAsStringSync(), 'three');
+    // The person writes in one. Asking again leaves it and adds the made one.
+    File('$root/2026-10/a.txt').writeAsStringSync('my note');
+    await open('s/Receipts', files, pick: 0, reveal: true);
+    expect(File('$root/2026-10/a.txt').readAsStringSync(), 'my note');
+    expect(File('$root/2026-10/a (2).txt').readAsStringSync(), 'one');
+    expect(runs, [
+      [root],
+      ['-R', '$root/2026-10/a (2).txt'],
+    ]);
+    // At the next start the folders nobody changed are gone.
+    opensIn(folder, run: (args) async {});
+    expect(Directory('$root/2026').existsSync(), isFalse);
+    expect(File('$root/2026-10/a.txt').readAsStringSync(), 'my note');
+  });
+
+  // Misuse: an answer names a folder that leads out of the app's own.
+  test('nothing is written outside the folder of the copies', () async {
+    final base = tempDir();
+    final folder = Directory('${base.path}/opened');
+    final open = opensIn(folder, run: (args) async {});
+    final bytes = Uint8List.fromList([1]);
+    for (final (set, at) in const [
+      ('s', '..'),
+      ('s', '../../out'),
+      ('s', '/tmp'),
+      ('s', 'a//b'),
+      ('s', '.hidden'),
+      ('../s', ''),
+    ]) {
+      await expectLater(
+        open(set, [
+          (folder: '', name: 'first.txt', bytes: bytes),
+          (folder: at, name: 'x.txt', bytes: bytes),
+        ]),
+        throwsA(isA<FileSystemException>()),
+        reason: '$set $at',
+      );
+    }
+    expect(base.listSync(recursive: true).whereType<File>(), isEmpty);
+  });
+
+  // Use: eighteen photos of receipts are added to one message.
+  testWidgets('a long list of added files is folded in the sent message', (
+    tester,
+  ) async {
+    await start(
+      tester,
+      size: const Size(800, 600),
+      turns: [
+        {
+          'messageId': 'm1',
+          'parts': [
+            for (var i = 1; i <= 18; i++)
+              {
+                'kind': 'attachment',
+                'itemId': 'a$i',
+                'version': '1',
+                'name': 'IMG_$i.jpg',
+                'digest': digestA,
+              },
+          ],
+          'work': work('finished'),
+          'reply': answer('Read them.'),
+        },
+      ],
+    );
+    expect(find.text('IMG_1.jpg'), findsOneWidget);
+    expect(find.text('IMG_2.jpg'), findsNothing);
+    await tester.tap(find.text('Show 17 more files'));
+    await tester.pump();
+    await tester.pump();
+    expect(find.text('IMG_18.jpg', skipOffstage: false), findsOneWidget);
+  });
+
+  testWidgets('a long list of added files is folded before sending', (
+    tester,
+  ) async {
+    await pumpApp(
+      tester,
+      DraftStore(tempDir()),
+      size: const Size(800, 600),
+      ports: Ports(
+        files: FixtureFiles([
+          for (var i = 1; i <= 18; i++) IncomingFile('IMG_$i.jpg', 300, '/$i'),
+        ]),
+      ),
+    );
+    await tester.tap(byKey('add'));
+    await tester.pumpAndSettle();
+    expect(find.text('IMG_1.jpg'), findsOneWidget);
+    expect(find.text('IMG_2.jpg'), findsNothing);
+    await tester.tap(find.text('Show 17 more files'));
+    await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(
+      find.text('IMG_18.jpg'),
+      100,
+      // The empty screen scrolls as one.
+      scrollable: find.byType(Scrollable).first,
+    );
+    // The last one can be removed like the first.
+    await tester.ensureVisible(find.text('Remove').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Remove').last);
+    await tester.pumpAndSettle();
+    expect(find.text('IMG_18.jpg'), findsNothing);
+    final fewer = find.text('Show fewer files', skipOffstage: false);
+    await tester.ensureVisible(fewer);
+    await tester.pumpAndSettle();
+    await tester.tap(fewer);
+    await tester.pumpAndSettle();
+    expect(find.text('IMG_2.jpg'), findsNothing);
+  });
+
+  // Use: a review of the answer found a gap below the last card.
+  testWidgets('no space is left below a card that nothing follows', (
+    tester,
+  ) async {
+    for (final words in ['', 'Done.']) {
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: sandyTheme(Brightness.light),
+          home: Align(
+            alignment: Alignment.topLeft,
+            child: SizedBox(
+              width: 400,
+              child: SingleChildScrollView(
+                child: AnswerText(
+                  words,
+                  files: const [SizedBox(key: Key('card'), height: 40)],
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      expect(
+        tester.getBottomLeft(find.byType(AnswerText)).dy,
+        tester.getBottomLeft(byKey('card')).dy,
+        reason: words,
+      );
+    }
   });
 }

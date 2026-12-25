@@ -279,8 +279,13 @@ class MadeFile {
     this.version = 1,
     this.size = 0,
     this.pages,
+    this.folder = '',
   });
   final String fileId, name, mediaType;
+
+  /// The folder the brain sorted it into, with "/" between levels. Empty when
+  /// it lies in none.
+  final String folder;
   final int version, size;
 
   /// There only when the program can picture the first page.
@@ -554,6 +559,7 @@ MadeFile _file(Map<Object?, Object?> file) => MadeFile(
   version: _as<int>(file['version']),
   size: _as<int>(file['size']),
   pages: _as<int?>(file['pages']),
+  folder: _as<String?>(file['folder']) ?? '',
 );
 
 Did _did(Map<Object?, Object?> did) => Did(

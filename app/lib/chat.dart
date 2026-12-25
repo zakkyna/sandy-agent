@@ -1,8 +1,10 @@
 /// The chat of General: each message and, under it, what Sandy did about it.
 library;
 
+import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:crypto/crypto.dart';
 import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -38,8 +40,8 @@ class Chat extends ChangeNotifier {
   final pictures = <String, ImageProvider>{};
   final _asked = <String>{};
 
-  /// The answers, by message, whose files are all asked to be shown.
-  final unfolded = <String>{};
+  /// What the person has opened up: a long list, or a folder of an answer.
+  final unfolded = <Object>{};
   bool _disposed = false;
 
   void take(ChatReply next) {
@@ -59,8 +61,9 @@ class Chat extends ChangeNotifier {
   static bool hasPicture(MadeFile file) =>
       file.pages != null || _shownTypes.contains(file.mediaType);
 
-  void unfold(String messageId) {
-    unfolded.add(messageId);
+  /// Opens up [what], or folds it again.
+  void toggle(Object what) {
+    if (!unfolded.remove(what)) unfolded.add(what);
     notifyListeners();
   }
 
@@ -135,7 +138,8 @@ class ChatTurn extends StatelessWidget {
     required this.onReveal,
     required this.onControl,
     required this.onUsage,
-    required this.onAllFiles,
+    required this.onUnfold,
+    required this.onAll,
     this.free = false,
     this.answerKey,
   });
@@ -145,8 +149,11 @@ class ChatTurn extends StatelessWidget {
   final ValueChanged<MadeFile> onReveal;
   final void Function(WorkItem work, WorkControl control) onControl;
 
-  /// Asked for where an answer has more files than it shows.
-  final VoidCallback onAllFiles;
+  /// Asked for where something folded is pressed, named as in [Chat.unfolded].
+  final ValueChanged<Object> onUnfold;
+
+  /// Asked for where all files of the answer go onto this computer.
+  final VoidCallback onAll;
 
   /// Put on the start of the answer, to open the chat there.
   final Key? answerKey;
@@ -164,8 +171,9 @@ class ChatTurn extends StatelessWidget {
     final text = Theme.of(context).textTheme;
     final t = AppLocalizations.of(context);
     final files = reply?.files ?? const <MadeFile>[];
-    final folded =
-        files.length > _filesShown && !chat.unfolded.contains(turn.messageId);
+    final id = turn.messageId;
+    final inFolders = files.any((file) => file.folder.isNotEmpty);
+    final folded = files.length > _filesShown && !chat.unfolded.contains(id);
     Widget below(Widget child, [double gap = 12]) => Padding(
       padding: EdgeInsets.only(top: gap),
       child: child,
@@ -175,7 +183,11 @@ class ChatTurn extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          RequestBubble(_said(turn)),
+          RequestBubble(
+            _said(turn),
+            all: chat.unfolded.contains(('said', id)),
+            onAll: () => onUnfold(('said', id)),
+          ),
           if (reply != null) ...[
             SizedBox(key: answerKey),
             if (reply.text.trim().isNotEmpty || reply.files.isNotEmpty)
@@ -183,24 +195,44 @@ class ChatTurn extends StatelessWidget {
                 AnswerText(
                   reply.text,
                   files: [
-                    for (final file in folded ? files.take(1) : files)
-                      FileCard(
-                        key: ValueKey(file.fileId),
-                        file: file,
-                        hasPicture: Chat.hasPicture(file),
-                        picture: chat.pictures[file.fileId],
-                        onOpen: () => onOpen(file),
-                        onReveal: () => onReveal(file),
-                      ),
-                    if (folded)
-                      Align(
-                        alignment: AlignmentDirectional.centerStart,
-                        child: TextButton(
-                          key: Key('all-files-${turn.messageId}'),
-                          onPressed: onAllFiles,
-                          child: Text(t.moreFiles(files.length - 1)),
+                    if (inFolders)
+                      FolderSet(
+                        files: files,
+                        isOpen: (folder) =>
+                            chat.unfolded.contains(('folder', id, folder)),
+                        onFolder: (folder) => onUnfold(('folder', id, folder)),
+                        onOpen: onOpen,
+                        onReveal: onReveal,
+                        onAll: onAll,
+                      )
+                    else ...[
+                      if (files.length > 1)
+                        Align(
+                          alignment: AlignmentDirectional.centerStart,
+                          child: FilledButton(
+                            onPressed: onAll,
+                            child: Text(t.openAll(files.length)),
+                          ),
                         ),
-                      ),
+                      for (final file in folded ? files.take(1) : files)
+                        FileCard(
+                          key: ValueKey(file.fileId),
+                          file: file,
+                          hasPicture: Chat.hasPicture(file),
+                          picture: chat.pictures[file.fileId],
+                          onOpen: () => onOpen(file),
+                          onReveal: () => onReveal(file),
+                        ),
+                      if (folded)
+                        Align(
+                          alignment: AlignmentDirectional.centerStart,
+                          child: TextButton(
+                            key: Key('all-files-$id'),
+                            onPressed: () => onUnfold(id),
+                            child: Text(t.moreFiles(files.length - 1)),
+                          ),
+                        ),
+                    ],
                   ],
                 ),
                 16,
@@ -316,16 +348,43 @@ Content _said(ChatEntry turn) {
   }
 }
 
+/// The name of the folder on this computer for the files of one answer: the
+/// person's own first words, below a part of its own for each message.
+String folderFor(ChatEntry turn) {
+  final words = _said(turn)
+      .spelled((_) => '')
+      .text
+      .replaceAll(RegExp(r'[^\p{L}\p{M}\p{N}-]+', unicode: true), ' ')
+      .trim();
+  final name = String.fromCharCodes(words.runes.take(40)).trim();
+  final own = '${sha256.convert(utf8.encode(turn.messageId))}'.substring(0, 8);
+  return '$own/${name.isEmpty ? 'Sandy' : name}';
+}
+
 /// The request as it was written, with the names of its files.
 class RequestBubble extends StatelessWidget {
-  const RequestBubble(this.content, {super.key});
+  const RequestBubble(
+    this.content, {
+    super.key,
+    required this.all,
+    required this.onAll,
+  });
   final Content content;
+
+  /// Whether a long list of files is shown whole, and how it is asked to be.
+  final bool all;
+  final VoidCallback onAll;
 
   @override
   Widget build(BuildContext context) {
     final c = SandyColors.of(context);
     final text = Theme.of(context).textTheme;
     final words = content.spelled((_) => '');
+    final files = [
+      for (final ref in [...content.refs, ...content.files])
+        if (ref.kind == 'attachment') ref,
+    ];
+    final folded = files.length > _filesShown && !all;
     Widget item(IconData icon, String name) => Padding(
       padding: const EdgeInsets.only(bottom: 4),
       child: Row(
@@ -350,9 +409,15 @@ class RequestBubble extends StatelessWidget {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            for (final ref in [...content.refs, ...content.files])
-              if (ref.kind == 'attachment')
-                item(fileIcon(ref.label), ref.label),
+            for (final ref in folded ? files.take(1) : files)
+              item(fileIcon(ref.label), ref.label),
+            if (folded)
+              TextButton(
+                onPressed: onAll,
+                child: Text(
+                  AppLocalizations.of(context).moreFiles(files.length - 1),
+                ),
+              ),
             if (words.text.trim().isNotEmpty)
               SelectableText.rich(
                 markedText(words.text, words.marks, c),
