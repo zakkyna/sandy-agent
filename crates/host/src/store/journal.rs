@@ -3,6 +3,7 @@
 use super::*;
 use sandy_core::agent::{Call, Outcome, Picture, Step, Trouble};
 use sandy_core::policy::gate::Kind;
+use sandy_core::protocol_chat::Changed;
 use serde_json::Value;
 use std::collections::HashMap;
 
@@ -72,6 +73,7 @@ pub(crate) struct NewFile {
     pub pages: Option<u32>,
     pub size: u64,
     pub digest: String,
+    pub changed: Option<Changed>,
 }
 
 fn holds(db: &Connection, store: &Store, job: &Job) -> Result<bool, RefusalCode> {
@@ -94,6 +96,18 @@ fn code(trouble: Trouble) -> &'static str {
         Trouble::Broken => "broken",
     }
 }
+
+/// Why the loop wrote a step of its own, which compares the made files with
+/// those they were made from. These are steps of the brain without words.
+pub(crate) const COMPARE: &str = "sandy:compare";
+/// The same step once a second look at it found nothing to mend.
+pub(crate) const LOOKED: &str = "sandy:looked";
+/// The same step once the look found something, which stands in the outcome of
+/// one of its calls.
+pub(crate) const FOUND: &str = "sandy:found";
+/// Why the loop set down an answer again: mending after the look came to
+/// nothing, so what there is is handed over.
+pub(crate) const AS_IT_IS: &str = "sandy:as_it_is";
 
 /// Why Sandy wrote the step after a reply that broke off or said nothing.
 pub(crate) const CUT: &str = "cut";
@@ -373,6 +387,34 @@ impl Store {
             )
         })
     }
+    /// Notes what the second look at the comparisons of a step came to. A
+    /// finding is put before the outcome of the call `ordinal`, in the same
+    /// write.
+    pub(crate) fn looked(
+        &self,
+        job: &Job,
+        step: i64,
+        finding: Option<(i64, &str)>,
+    ) -> Result<Option<()>, RefusalCode> {
+        let why = if finding.is_some() { FOUND } else { LOOKED };
+        let noted = self.change(job, |tx| {
+            write(
+                tx,
+                "UPDATE steps SET keep=?3 WHERE work_id=?1 AND seq=?2",
+                params![job.id, step, why],
+            )?;
+            if let Some((ordinal, words)) = finding {
+                write(
+                    tx,
+                    "UPDATE calls SET outcome=?4||outcome WHERE work_id=?1 AND step=?2 AND ordinal=?3 AND ended IS NOT NULL",
+                    params![job.id, step, ordinal, words],
+                )?;
+            }
+            Ok(())
+        })?;
+        self.hook("after_look");
+        Ok(noted)
+    }
     /// Throws away the steps of a job that goes on, because the files they were
     /// made with have changed. Nothing a step does reaches outside the job
     /// folder; once something can be sent, what was sent has to stay.
@@ -425,8 +467,8 @@ impl Store {
             for (ordinal, file) in files.iter().enumerate() {
                 write(
                     tx,
-                    "INSERT INTO files(id,work_id,channel_id,ordinal,name,version,media_type,pages,size,digest,folder) SELECT ?1,?2,?3,?4,?5,COALESCE((SELECT version+(digest<>?9) FROM files WHERE channel_id=?3 AND folder=?10 AND name=?5 ORDER BY version DESC LIMIT 1),1),?6,?7,?8,?9,?10",
-                    params![file.id, job.id, job.channel, ordinal as i64, file.name, file.media_type, file.pages, file.size as i64, file.digest, file.folder],
+                    "INSERT INTO files(id,work_id,channel_id,ordinal,name,version,media_type,pages,size,digest,folder,changed) SELECT ?1,?2,?3,?4,?5,COALESCE((SELECT version+(digest<>?9) FROM files WHERE channel_id=?3 AND folder=?10 AND name=?5 ORDER BY version DESC LIMIT 1),1),?6,?7,?8,?9,?10,?11",
+                    params![file.id, job.id, job.channel, ordinal as i64, file.name, file.media_type, file.pages, file.size as i64, file.digest, file.folder, file.changed.as_ref().and_then(|changed| serde_json::to_string(changed).ok())],
                 )?;
             }
             write(tx, "UPDATE work SET state='finished' WHERE id=?1", [&job.id])?;

@@ -82,6 +82,34 @@ pub struct HandedFile {
     pub size: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pages: Option<u32>,
+    /// What changed against the file it was made from. Only when the two were
+    /// compared and differ.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub changed: Option<Changed>,
+}
+
+/// What the program found, not what the brain says. The app writes the sentence.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct Changed {
+    /// The name the person knows the other file by.
+    pub against: String,
+    /// Counts of all lines.
+    pub changed: u32,
+    pub added: u32,
+    pub gone: u32,
+    /// The first of them, at most 100.
+    pub lines: Vec<ChangedLine>,
+}
+
+/// A line that is only gone has no `after`, one that is only new no `before`.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ChangedLine {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub before: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub after: Option<String>,
 }
 
 /// How often a kind of tool ran, and the files it read or made.

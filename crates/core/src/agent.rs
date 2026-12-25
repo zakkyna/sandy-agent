@@ -153,6 +153,12 @@ pub trait Tools: Send + Sync {
     /// a brain gets there.
     fn about(&self, folder: &Path, call: &Call) -> Vec<String>;
 
+    /// The text of a file as lines, to compare a made file with the one it was
+    /// made from. None for a file that cannot be compared.
+    fn lines(&self, _file: &Path, _stop: &dyn Cancellation) -> Option<Vec<String>> {
+        None
+    }
+
     /// Of the files a message brings, as paths in the job folder, those the
     /// loop reads with `read_file` before the brain is first asked.
     fn to_read_first(&self, _folder: &Path, _files: &[String]) -> Vec<String> {

@@ -46,6 +46,15 @@
     ]}}
   },
   {
+    "name": "a changed file says what changed",
+    "request": {"protocol":{"major":1,"minor":0},"operation":"GetChat","channelId":"general"},
+    "reply": {"status":"ok","protocol":{"major":1,"minor":0},"chat":{"channelId":"general","revision":"b8d0","brain":{"state":"ready","with":"chatgpt"},"turns":[
+      {"messageId":"msg_1","parts":[{"kind":"text","text":"Sugar costs 19,000 now, oil is new and we no longer sell salt","marks":[]},{"kind":"attachment","itemId":"item_1","name":"prices.csv","version":"1","digest":"sha256:0f2f32739a4a5b01074b1ccc7becf97f45146948d8fc2b57e9c8ad2d84e6c72d"}],"work":{"workId":"wrk_1","state":"finished","revision":"1"},"reply":{"text":"Here is the new list.","files":[
+        {"fileId":"file_1","name":"prices.csv","version":1,"mediaType":"text/csv","size":52,"changed":{"against":"prices.csv","changed":1,"added":1,"gone":1,"lines":[{"before":"salt,5000"},{"before":"sugar,18000","after":"sugar,19000"},{"after":"oil,20000"}]}}
+      ],"did":[{"kind":"read","times":2,"files":["prices.csv"]},{"kind":"write","times":1,"files":["prices.csv"]}]}}
+    ]}}
+  },
+  {
     "name": "the limit is reached",
     "request": {"protocol":{"major":1,"minor":0},"operation":"GetChat","channelId":"general"},
     "reply": {"status":"ok","protocol":{"major":1,"minor":0},"chat":{"channelId":"general","revision":"e210","brain":{"state":"ready","with":"chatgpt"},"turns":[

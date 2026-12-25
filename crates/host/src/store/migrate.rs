@@ -9,6 +9,11 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
         "002-folders.sql",
         include_str!("migrations/002-folders.sql"),
     ),
+    (
+        3,
+        "003-changes.sql",
+        include_str!("migrations/003-changes.sql"),
+    ),
 ];
 
 fn digest(text: &str) -> String {

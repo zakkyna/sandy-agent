@@ -1,7 +1,7 @@
 //! The chat as the person sees it.
 use super::*;
 use crate::names::one_name;
-use crate::store::journal::{LEFT_OUT, NO_CLOSING};
+use crate::store::journal::{COMPARE, FOUND, LEFT_OUT, LOOKED, NO_CLOSING};
 use sandy_core::agent::Trouble;
 use sandy_core::policy::gate::Kind;
 use sandy_core::ports::Artifact;
@@ -36,7 +36,7 @@ fn trouble(code: &str, go_on_at: Option<i64>) -> Option<Trouble> {
 
 fn files_of(db: &Connection, work: &str) -> Result<Vec<HandedFile>, RefusalCode> {
     let mut statement = err(db.prepare(
-        "SELECT id,name,version,media_type,size,pages,folder FROM files WHERE work_id=?1 ORDER BY ordinal",
+        "SELECT id,name,version,media_type,size,pages,folder,changed FROM files WHERE work_id=?1 ORDER BY ordinal",
     ))?;
     err(err(statement.query_map([work], |r| {
         Ok(HandedFile {
@@ -47,6 +47,9 @@ fn files_of(db: &Connection, work: &str) -> Result<Vec<HandedFile>, RefusalCode>
             size: r.get::<_, i64>(4)? as u64,
             pages: r.get(5)?,
             folder: Some(r.get::<_, String>(6)?).filter(|folder| !folder.is_empty()),
+            changed: r
+                .get::<_, Option<String>>(7)?
+                .and_then(|changed| serde_json::from_str(&changed).ok()),
         })
     }))?
     .collect())
@@ -166,7 +169,7 @@ impl Store {
                     None
                 };
                 if state == WorkState::Finished {
-                    let text = err(db.query_row("SELECT say FROM steps WHERE work_id=?1 AND speaker='brain' ORDER BY seq DESC LIMIT 1", [&work_id], |r| r.get(0)).optional())?;
+                    let text = err(db.query_row("SELECT say FROM steps WHERE work_id=?1 AND speaker='brain' AND COALESCE(keep,'') NOT IN (?2,?3,?4) ORDER BY seq DESC LIMIT 1", [work_id.as_str(), COMPARE, LOOKED, FOUND], |r| r.get(0)).optional())?;
                     let left_out: Option<String> = err(db.query_row("SELECT say FROM steps WHERE work_id=?1 AND speaker='sandy' AND keep=?2", [work_id.as_str(), LEFT_OUT], |r| r.get(0)).optional())?;
                     let words_missing = err(db.query_row("SELECT EXISTS(SELECT 1 FROM steps WHERE work_id=?1 AND speaker='sandy' AND keep=?2)", [work_id.as_str(), NO_CLOSING], |r| r.get(0)))?;
                     let files = files_of(&db, &work_id)?;

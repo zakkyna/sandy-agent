@@ -92,7 +92,7 @@ fn keeps_one_receipt_across_crash_points() {
 fn refuses_a_newer_or_altered_schema_without_touching_it() {
     for alteration in [
         "UPDATE schema_migrations SET sha256='altered' WHERE version=1",
-        "INSERT INTO schema_migrations VALUES(3,'future','digest',0)",
+        "INSERT INTO schema_migrations VALUES(4,'future','digest',0)",
         // A workspace of the development builds before the first schema.
         "UPDATE schema_migrations SET name='001-work.sql' WHERE version=1",
     ] {
@@ -555,7 +555,8 @@ fn a_workspace_of_the_version_before_opens_with_its_files() {
     let first = include_str!("../src/store/migrations/001-chat.sql");
     let files = &first[first.find("CREATE TABLE files").unwrap()..];
     db.execute_batch(&format!(
-        "DROP TABLE files; {files} DELETE FROM schema_migrations WHERE version=2;
+        "DROP TABLE files; {files} DELETE FROM schema_migrations WHERE version>1;
+         ALTER TABLE pictures DROP COLUMN name;
          INSERT INTO messages(id,workspace_id,channel_id,actor,client_message_id,fingerprint,parts,created) SELECT 'm',id,'general','owner','c','f','[]',1 FROM workspace;
          INSERT INTO work(id,message_id,state) VALUES('w','m','finished');
          INSERT INTO files VALUES('file','w','general',0,'March - a.txt',1,'text/plain',NULL,1,'{}');",
@@ -572,6 +573,37 @@ fn a_workspace_of_the_version_before_opens_with_its_files() {
         })
         .unwrap();
     assert_eq!(kept, (String::new(), "March - a.txt".into(), 1));
+}
+
+// Use: a person updates Sandy and opens the workspace of the version that could
+// not yet say what changed in a file.
+#[test]
+fn a_workspace_without_the_names_of_changes_opens_with_its_files() {
+    let temp = tempfile::tempdir().unwrap();
+    drop(open_workspace(temp.path(), FixedClock).unwrap());
+    let path = temp.path().join("state/workspace.db");
+    let db = rusqlite::Connection::open(&path).unwrap();
+    db.execute_batch(&format!(
+        "ALTER TABLE files DROP COLUMN changed; ALTER TABLE pictures DROP COLUMN name;
+         DELETE FROM schema_migrations WHERE version=3;
+         INSERT INTO messages(id,workspace_id,channel_id,actor,client_message_id,fingerprint,parts,created) SELECT 'm',id,'general','owner','c','f','[]',1 FROM workspace;
+         INSERT INTO work(id,message_id,state) VALUES('w','m','finished');
+         INSERT INTO files VALUES('file','w','general',0,'March','a.txt',1,'text/plain',NULL,1,'{}');",
+        "0".repeat(64)
+    ))
+    .unwrap();
+    drop(db);
+    let workspace = open_workspace(temp.path(), FixedClock).unwrap();
+    let chat = workspace.submit(
+        &Session::owner(),
+        br#"{"protocol":{"major":1,"minor":0},"operation":"GetChat","channelId":"general"}"#,
+    );
+    let chat = serde_json::to_value(chat).unwrap();
+    assert_eq!(
+        chat["chat"]["turns"][0]["reply"]["files"][0],
+        serde_json::json!({"fileId":"file","name":"a.txt","folder":"March","version":1,"mediaType":"text/plain","size":1}),
+        "{chat}"
+    );
 }
 
 // Fault: no randomness when a command is replayed.

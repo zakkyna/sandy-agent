@@ -8,6 +8,7 @@ mod program;
 mod read;
 mod reader;
 
+pub(crate) use compare::{Block, NAME as COMPARE_FILES, blocks, card};
 pub(crate) use read::cut_note;
 
 use sandy_core::agent::{Call, Opened, Outcome, ToolSpec, Tools};
@@ -472,6 +473,10 @@ impl Tools for Toolbox {
                 .collect(),
             _ => Vec::new(),
         }
+    }
+
+    fn lines(&self, file: &Path, stop: &dyn Cancellation) -> Option<Vec<String>> {
+        read::lines(file, stop)
     }
 
     fn to_read_first(&self, folder: &Path, files: &[String]) -> Vec<String> {

@@ -42,7 +42,7 @@ fn job(db: &Connection) {
     )
     .unwrap();
     db.execute(
-        "INSERT INTO files VALUES('file','w','general',0,'WORD','WORD.pdf',1,'application/pdf',1,1,?1)",
+        "INSERT INTO files VALUES('file','w','general',0,'WORD','WORD.pdf',1,'application/pdf',1,1,?1,'{\"against\":\"WORD\"}')",
         [digest],
     )
     .unwrap();
@@ -54,6 +54,8 @@ fn schema() -> Connection {
     db.execute_batch(include_str!("../src/store/migrations/001-chat.sql"))
         .unwrap();
     db.execute_batch(include_str!("../src/store/migrations/002-folders.sql"))
+        .unwrap();
+    db.execute_batch(include_str!("../src/store/migrations/003-changes.sql"))
         .unwrap();
     job(&db);
     db
@@ -81,7 +83,7 @@ fn deleting_a_message_deletes_every_word_that_came_of_it() {
     )
     .unwrap();
     db.execute(
-        "INSERT INTO pictures VALUES('w',1,0,0,'image/png',?1)",
+        "INSERT INTO pictures VALUES('w',1,0,0,'image/png',?1,'WORD')",
         params![b"WORD".as_slice()],
     )
     .unwrap();

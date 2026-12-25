@@ -4,18 +4,19 @@ use super::{Job, read, spec};
 use sandy_core::agent::{Outcome, ToolSpec};
 use sandy_core::policy::gate::Kind;
 use sandy_core::ports::Cancellation;
+use sandy_core::protocol_chat::{Changed, ChangedLine};
 use serde_json::json;
 use std::collections::HashMap;
 use std::ops::Range;
 
-pub(super) const NAME: &str = "compare_files";
+pub(crate) const NAME: &str = "compare_files";
 /// The most lines of one file, and the most lines by which two may differ. They
 /// bound the time and the memory of a comparison.
 const MOST_LINES: usize = 50_000;
 const MOST_APART: usize = 2_000;
 /// The most lines of each side that are listed, and the most characters of one.
-pub(crate) const LISTED: usize = 100;
-pub(crate) const SHOWN: usize = 300;
+const LISTED: usize = 100;
+const SHOWN: usize = 300;
 
 /// One place where two files differ: the lines of the first that are gone and
 /// the lines of the second that stand there. One of them may be empty.
@@ -120,8 +121,43 @@ fn back(trace: &[Vec<isize>], n: isize, m: isize) -> (Vec<bool>, Vec<bool>) {
 }
 
 /// A line as it is listed.
-pub(crate) fn short(line: &str) -> String {
+fn short(line: &str) -> String {
     line.chars().take(SHOWN).collect()
+}
+
+/// What the card of a file says changed against the file `against`, from where
+/// the two differ. None when they do not.
+pub(crate) fn card(
+    against: String,
+    old: &[String],
+    new: &[String],
+    blocks: &[Block],
+) -> Option<Changed> {
+    let mut card = Changed {
+        against,
+        changed: 0,
+        added: 0,
+        gone: 0,
+        lines: Vec::new(),
+    };
+    for block in blocks {
+        // The first line gone stands for the first new one, and so on.
+        let (gone, came) = (&old[block.gone.clone()], &new[block.new.clone()]);
+        let both = gone.len().min(came.len());
+        card.changed += both as u32;
+        card.gone += (gone.len() - both) as u32;
+        card.added += (came.len() - both) as u32;
+        for at in 0..gone.len().max(came.len()) {
+            if card.lines.len() == LISTED {
+                break;
+            }
+            card.lines.push(ChangedLine {
+                before: gone.get(at).map(|line| short(line)),
+                after: came.get(at).map(|line| short(line)),
+            });
+        }
+    }
+    (!blocks.is_empty()).then_some(card)
 }
 
 /// What a comparison comes to, in words for the brain.
