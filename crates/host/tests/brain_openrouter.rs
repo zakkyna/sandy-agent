@@ -1548,8 +1548,10 @@ fn after_a_long_job(openrouter: &Pretend, brain: &Connection) -> Desk {
         }
         done(
             "response.completed",
-            &[json!({"type":"function_call","call_id":"c1","name":"write_file",
-                "arguments":r#"{"name":"list.txt","text":"rice"}"#})],
+            &[
+                json!({"type":"function_call","call_id":"c1","name":"write_file",
+                "arguments":r#"{"name":"list.txt","text":"rice"}"#}),
+            ],
             0.0,
         )
     });
