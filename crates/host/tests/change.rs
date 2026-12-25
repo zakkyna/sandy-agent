@@ -649,3 +649,56 @@ fn a_sum_that_cannot_be_added_to_a_list_is_not_reported_as_done() {
     assert_eq!(desk.answer(&message)["code"], "cannot_do_yet");
     assert_eq!(desk.made(), (1, 0));
 }
+
+const WARUNG: &[u8] = b"menu,harga (Rp)\nes teh,5000\nsoto,12000\n";
+
+// Use: the menu is asked for once more, with and without a question waiting.
+#[test]
+fn asking_for_the_same_menu_again_changes_nothing() {
+    let desk = Desk::new();
+    desk.start("warung", WARUNG, "buatkan pdf menu");
+    desk.run();
+    let again = desk.say("again", "buatkan pdf menu");
+    desk.run();
+    assert_eq!(desk.answer(&again)["code"], "already_made");
+    assert_eq!(desk.answer(&again)["name"], "warung.csv");
+    assert_eq!(desk.made(), (1, 0));
+
+    desk.say("missing", "bakso jadi 4rb");
+    desk.run();
+    let asked = desk.view()["questions"].clone();
+    assert_eq!(asked.as_array().map(Vec::len), Some(1), "{asked}");
+    let meanwhile = desk.say("meanwhile", "buatkan pdf menu");
+    desk.run();
+    assert_eq!(desk.answer(&meanwhile)["code"], "still_asking");
+    assert_eq!(desk.view()["questions"], asked);
+    assert_eq!(desk.made(), (1, 1));
+}
+
+// Use: words Sandy does not know, written after a file was sent.
+#[test]
+fn a_file_that_was_sent_is_not_asked_for_again() {
+    let wrong: &[u8] = b"menu,harga (Rp)\nes teh,5000\nTotal,9000\n";
+    for (file, first) in [
+        (wrong, "buatkan pdf menu"),
+        (b"catatan tanpa harga" as &[u8], "halo kak"),
+    ] {
+        let desk = Desk::new();
+        desk.start("warung", file, first);
+        desk.run();
+        let unknown = desk.say("unknown", "yang paling murah ya kak");
+        desk.run();
+        let answer = desk.answer(&unknown);
+        assert_eq!(answer["can"], json!([]), "{first} {answer}");
+        assert_eq!(answer["name"], "warung.csv", "{first} {answer}");
+    }
+
+    let desk = Desk::new();
+    desk.start("warung", WARUNG, "buatkan pdf menu");
+    desk.run();
+    desk.say("missing", "bakso jadi 4rb");
+    desk.run();
+    let unknown = desk.say("unknown", "yang paling murah ya kak");
+    desk.run();
+    assert_eq!(desk.answer(&unknown)["name"], "warung.csv");
+}

@@ -138,14 +138,18 @@ class Chat extends ChangeNotifier {
               .lastOrNull,
     ];
     final last = turns.lastOrNull;
-    if (last != null && last.empty) {
+    if (last != null && (last.empty || last.reply != null)) {
       // What an earlier message left open is answered here, where the person
-      // looks.
+      // looks. Under an answer only a question moves.
       final open = turns.reversed
-          .where((t) => t.question != null || _open(t.work))
+          .where(
+            (t) =>
+                t != last &&
+                (t.question != null || last.empty && _open(t.work)),
+          )
           .firstOrNull;
       if (open == null) {
-        last.running = true;
+        last.running = last.empty;
       } else {
         last
           ..work = open.work
@@ -235,8 +239,9 @@ ResultView resultView(ResultCard card) {
 /// The sentence for an answer the program gave without doing the work.
 String replyWords(AppLocalizations t, SandyReply reply) => switch (reply.code) {
   SandyReplyCode.needsFile => t.replyNeedsFile,
+  SandyReplyCode.cannotDoYet when reply.can.isNotEmpty => t.replyCannot,
   SandyReplyCode.cannotDoYet =>
-    reply.can.isEmpty ? t.replyCannotNoFile : t.replyCannot,
+    reply.name == null ? t.replyCannotNoFile : t.replyCannotHere,
   SandyReplyCode.oneFileOnly => t.replyOneFile,
   SandyReplyCode.fileUnclear => switch (reply.reason) {
     'unsupported_format' => t.replyFileUnreadable(reply.name ?? ''),
@@ -257,6 +262,8 @@ String replyWords(AppLocalizations t, SandyReply reply) => switch (reply.code) {
     reply.name ?? '',
     reply.amount ?? '',
   ),
+  SandyReplyCode.alreadyMade => t.replyAlreadyMade(reply.name ?? ''),
+  SandyReplyCode.stillAsking => t.replyStillAsking,
   SandyReplyCode.other => t.replyOther,
 };
 
@@ -472,7 +479,8 @@ class ChatTurn extends StatelessWidget {
             ),
           if (onAddFile case final add?
               when reply.code == SandyReplyCode.cannotDoYet &&
-                  reply.can.isEmpty)
+                  reply.can.isEmpty &&
+                  reply.name == null)
             press(t.attach, add),
           if (onChoose case final choose?)
             for (final (i, choice) in reply.choices.indexed)

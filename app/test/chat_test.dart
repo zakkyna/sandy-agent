@@ -384,6 +384,32 @@ void main() {
     expect(find.text('bakery.csv'), findsOneWidget);
   });
 
+  // Use: words Sandy does not know, after the file was sent.
+  testWidgets('after a file was sent, none is asked for', (tester) async {
+    final host = FakeHost();
+    await pumpApp(
+      tester,
+      DraftStore(tempDir()),
+      host: host,
+      ports: Ports(files: Picks([bakery]), transfer: HostTransfer(host)),
+    );
+    host.show(
+      messages: [message('m1', 'The cheapest one')],
+      replies: [
+        {
+          'messageId': 'm1',
+          'code': 'cannot_do_yet',
+          'can': <String>[],
+          'name': 'warung.csv',
+          'scripted': true,
+        },
+      ],
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Sandy cannot do that yet.'), findsOneWidget);
+    expect(find.widgetWithText(OutlinedButton, 'Add files'), findsNothing);
+  });
+
   // Use: a warung's menu of twelve dishes, more than a card can picture.
   testWidgets('the card says how many items follow its picture', (
     tester,
@@ -658,6 +684,22 @@ void main() {
         'es teh is already Rp8.000. Nothing was changed.',
         'es teh sudah Rp8.000. Tidak ada yang diubah.',
       ),
+      // Use: the menu is asked for again, or words Sandy does not know follow.
+      (
+        {'code': 'already_made', 'name': 'warung.csv'},
+        'The list from warung.csv is already made',
+        'Daftar dari warung.csv sudah jadi',
+      ),
+      (
+        {'code': 'still_asking'},
+        'still waiting for your answer',
+        'masih menunggu jawaban Anda',
+      ),
+      (
+        {'code': 'cannot_do_yet', 'can': <String>[], 'name': 'warung.csv'},
+        'Sandy cannot do that yet.',
+        'Itu belum bisa Sandy kerjakan.',
+      ),
       ({'code': 'something_new'}, 'Update Sandy', 'Perbarui Sandy'),
       // Last, because only the newest message offers its files.
       (
@@ -703,7 +745,11 @@ void main() {
       for (final (_, english, indonesian) in answers) {
         final words = language == 'en-US' ? english : indonesian;
         expect(
-          sentences.where((sentence) => sentence.contains(words)),
+          sentences.where(
+            (sentence) => words.endsWith('.')
+                ? sentence.endsWith(words)
+                : sentence.contains(words),
+          ),
           hasLength(1),
           reason: '$language: $words in $sentences',
         );
@@ -1022,6 +1068,38 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Es teh yang pertama'), findsOneWidget);
     expect(find.text('Es teh yang kedua'), findsOneWidget);
+  });
+
+  // Use: the list is asked for again while a question waits.
+  testWidgets('an open question stays under what is written after it', (
+    tester,
+  ) async {
+    final host = FakeHost();
+    await pumpApp(tester, DraftStore(tempDir()), host: host);
+    host.show(
+      messages: [
+        message('m1', 'Make the menu PDF'),
+        message('m2', 'Make the menu PDF again'),
+      ],
+      work: [work('m1', 'waiting')],
+      replies: [
+        {'messageId': 'm2', 'code': 'still_asking', 'scripted': true},
+      ],
+      questions: [
+        {
+          'questionId': 'q1',
+          'workId': 'work',
+          'messageId': 'm1',
+          'body': 'missing_product',
+          'detail': {'code': 'missing_product', 'named': 'bakso'},
+        },
+      ],
+    );
+    await tester.pumpAndSettle();
+    expect(
+      tester.getTopLeft(find.byType(QuestionCard)).dy,
+      greaterThan(tester.getTopLeft(byKey('reply')).dy),
+    );
   });
 
   testWidgets('a running change can be stopped and taken up again', (

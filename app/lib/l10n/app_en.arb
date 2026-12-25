@@ -673,5 +673,15 @@
         "type": "int"
       }
     }
-  }
+  },
+  "replyCannotHere": "Sandy cannot do that yet.",
+  "replyAlreadyMade": "The list from {name} is already made. Nothing was changed.",
+  "@replyAlreadyMade": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "replyStillAsking": "Sandy is still waiting for your answer. Nothing was changed."
 }

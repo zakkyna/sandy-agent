@@ -240,11 +240,23 @@ pub fn for_total(mut list: PriceList) -> Result<PriceList, Question> {
 
 /// Whether the file has a sum line of its own, right or wrong. Such a list is
 /// always added up, so its sum is never printed as an item or left behind by a
-/// change.
+/// change. A wrong one counts when its name is only sum words or, on the last
+/// line, begins with one: "Cuci mobil total" is a product.
 pub fn has_sum_line(list: &PriceList) -> bool {
     let mut bare = list.clone();
     bare.line_totals = None;
-    for_total(bare).map_or(true, |added| added.rows.len() < list.rows.len())
+    let last = list.rows.len().saturating_sub(1);
+    let is_sum = |word: &String| SUM_WORDS.contains(&word.as_str());
+    for_total(bare).map_or_else(
+        |_| {
+            list.rows.iter().enumerate().any(|(at, row)| {
+                let name = name_words(&row.name);
+                !name.is_empty() && name.iter().all(is_sum)
+                    || at == last && name.first().is_some_and(is_sum)
+            })
+        },
+        |added| added.rows.len() < list.rows.len(),
+    )
 }
 /// The words a request for a list is made of. One unknown word means that the
 /// person wants something Sandy would leave out, so nothing starts.

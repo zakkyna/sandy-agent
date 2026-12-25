@@ -1086,3 +1086,25 @@ fn the_card_is_cut_between_lines_and_says_how_many_follow() {
     assert_eq!(card["cut"]["more"], 0, "{card}");
     assert_eq!(pictured(&desk, &card), [5, 6, 7, 8, 9, 10, 11, 12]);
 }
+
+// Use: a toothpaste and a car wash package that have the word in their names.
+#[test]
+fn a_product_with_total_in_its_name_is_listed() {
+    for (file, last) in [
+        (
+            "nama,harga (Rp)\nBeras,15000\nPepsodent Total,12000\n",
+            "Pepsodent Total Rp12.000",
+        ),
+        (
+            "nama,harga (Rp)\nCuci motor,15000\nCuci mobil total,50000\n",
+            "Cuci mobil total Rp50.000",
+        ),
+    ] {
+        let desk = Desk::new("warung", file.as_bytes(), "Buat PDF dari warung.csv");
+        desk.run();
+        let card = desk.card();
+        assert_eq!(card["state"], "checked", "{card} {:?}", desk.answers());
+        assert_eq!(card["items"], 2, "{card}");
+        assert_eq!(amounts(&desk, &card)[1], last);
+    }
+}

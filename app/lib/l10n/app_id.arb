@@ -237,5 +237,8 @@
   "replyUnprintable": "Sandy belum bisa mencetak tanda di \"{item}\" pada {name}. Hapus tandanya, lalu kirim lagi.",
   "replyCannotNoFile": "Itu belum bisa Sandy kerjakan. Mulai dengan file daftar Anda.",
   "nthItem": "{n, select, 1{{name} yang pertama} 2{{name} yang kedua} 3{{name} yang ketiga} 4{{name} yang keempat} 5{{name} yang kelima} other{{name} yang keenam}}",
-  "andMore": "dan {count} barang lagi"
+  "andMore": "dan {count} barang lagi",
+  "replyCannotHere": "Itu belum bisa Sandy kerjakan.",
+  "replyAlreadyMade": "Daftar dari {name} sudah jadi. Tidak ada yang diubah.",
+  "replyStillAsking": "Sandy masih menunggu jawaban Anda. Belum ada yang diubah."
 }

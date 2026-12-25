@@ -129,6 +129,7 @@ pub trait Worker {
 }
 
 /// A file attached to a message, as far as Sandy could read it.
+#[derive(Clone)]
 pub struct HeardFile {
     pub source_id: String,
     pub name: String,
@@ -166,6 +167,16 @@ pub enum Said {
         name: Option<String>,
         amount: Option<String>,
     },
+    /// Nothing works here, though the file `name` was sent.
+    NothingForFile {
+        name: String,
+    },
+    /// The list of the file `name` is asked for, and it is already made.
+    AlreadyMade {
+        name: String,
+    },
+    /// The list is asked for while a question about it waits.
+    StillAsking,
     OneFileOnly,
     FileUnclear {
         name: String,
@@ -205,6 +216,11 @@ impl Said {
                     json!({"code":"cannot_do_yet","can":["change_amount"],"name":name,"amount":amount})
                 }
             },
+            Self::NothingForFile { name } => {
+                json!({"code":"cannot_do_yet","can":[],"name":name})
+            }
+            Self::AlreadyMade { name } => json!({"code":"already_made","name":name}),
+            Self::StillAsking => json!({"code":"still_asking"}),
             Self::OneFileOnly => json!({"code":"one_file_only"}),
             Self::FileUnclear { name, reason } => {
                 let mut body = json!({"code":"file_unclear","name":name,"reason":reason["code"]});

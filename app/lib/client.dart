@@ -117,6 +117,12 @@ enum SandyReplyCode {
   /// Every price the request asks for is already so.
   already,
 
+  /// The list asked for is already made.
+  alreadyMade,
+
+  /// The list is asked for while a question about it waits.
+  stillAsking,
+
   /// A newer answer: Sandy did answer, but this app cannot word it.
   other,
 }
@@ -522,6 +528,8 @@ const _replyCodes = {
   'list_stopped': SandyReplyCode.listStopped,
   'what_to_do': SandyReplyCode.whatToDo,
   'already': SandyReplyCode.already,
+  'already_made': SandyReplyCode.alreadyMade,
+  'still_asking': SandyReplyCode.stillAsking,
 };
 
 /// The host leaves the list out when it is empty. Null when one is unreadable.

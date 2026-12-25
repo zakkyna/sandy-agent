@@ -81,6 +81,7 @@ fn read_files(workspace: &Workspace, files: &[Attached]) -> Vec<HeardFile> {
 /// file in question, or a new price in the list made of it.
 fn what_works(
     workspace: &Workspace,
+    interpreter: &dyn Interpreter,
     session: &Session,
     message: &Unread,
     files: &[HeardFile],
@@ -92,29 +93,54 @@ fn what_works(
     } else {
         files
     };
-    let (mut name, mut amount) = (None, None);
-    if let [file] = files
-        && let Ok(list) = &file.list
-    {
-        let lists = workspace.store.lists(session, &message.channel)?;
-        match lists
-            .iter()
-            .find(|own| !own.stopped && own.source_id == file.source_id)
-        {
-            None => name = Some(file.name.clone()),
-            Some(own) => {
-                let offered = own.finished.iter().flatten().find_map(|row| {
-                    let digits: String = row.amount.chars().filter(char::is_ascii_digit).collect();
-                    let thousands = digits.parse::<u64>().ok()? / 1000 + 1;
-                    let new = format_rupiah(Rupiah(thousands.checked_mul(1000)?));
-                    let sentence = format!("ubah {} jadi {new}", row.name);
-                    changes_list(&sentence, list).then(|| (row.name.clone(), new))
-                });
-                (name, amount) = offered.unzip();
-            }
-        }
-    }
-    Ok(Said::CannotDoYet { name, amount })
+    let Some(first) = files.first() else {
+        return Ok(Said::CannotDoYet {
+            name: None,
+            amount: None,
+        });
+    };
+    let nothing = Said::NothingForFile {
+        name: first.name.clone(),
+    };
+    let [file] = files else {
+        return Ok(nothing);
+    };
+    let Ok(list) = &file.list else {
+        return Ok(nothing);
+    };
+    let lists = workspace.store.lists(session, &message.channel)?;
+    let own = lists
+        .iter()
+        .find(|own| !own.stopped && own.source_id == file.source_id);
+    let Some(own) = own else {
+        // Offered only when the sentence behind the button would make the list.
+        let reading = interpreter.interpret(&Heard {
+            text: format!("make a PDF from {}", file.name),
+            output_language: message.output_language.clone(),
+            files: vec![file.clone()],
+        });
+        return Ok(match reading {
+            Reading::MakeList { .. } => Said::CannotDoYet {
+                name: Some(file.name.clone()),
+                amount: None,
+            },
+            _ => nothing,
+        });
+    };
+    let offered = own.finished.iter().flatten().find_map(|row| {
+        let digits: String = row.amount.chars().filter(char::is_ascii_digit).collect();
+        let thousands = digits.parse::<u64>().ok()? / 1000 + 1;
+        let new = format_rupiah(Rupiah(thousands.checked_mul(1000)?));
+        let sentence = format!("ubah {} jadi {new}", row.name);
+        changes_list(&sentence, list).then(|| (row.name.clone(), new))
+    });
+    Ok(match offered {
+        Some((name, amount)) => Said::CannotDoYet {
+            name: Some(name),
+            amount: Some(amount),
+        },
+        None => nothing,
+    })
 }
 
 /// What one sentence about an existing list comes to.
@@ -262,13 +288,19 @@ pub fn read_next(
                     amount: None,
                 })
             }
+            // Nothing would differ, and a correction would drop the question.
+            Some(list) if list.asking => Reading::Say(Said::StillAsking),
+            Some(list) if list.finished.is_some() => Reading::Say(Said::AlreadyMade {
+                name: list.name.clone(),
+            }),
+            // Not done yet, or it failed: the list is asked for again.
             Some(_) => Reading::Change,
             None => interpreter.interpret(&heard),
         };
         let reply = |said| {
             let said = match said {
                 Said::CannotDoYet { .. } => {
-                    what_works(workspace, &session, &message, &heard.files)?
+                    what_works(workspace, interpreter, &session, &message, &heard.files)?
                 }
                 said => said,
             };
