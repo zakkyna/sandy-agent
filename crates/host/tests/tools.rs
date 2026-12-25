@@ -314,6 +314,23 @@ fn a_text_is_saved_into_a_folder_of_the_drafts() {
     assert!(!elsewhere.path().join("o.txt").exists());
 }
 
+// Use: a person has a folder of their own called work or out. With out/ in front
+// it is a folder of the drafts and not one of the job folder.
+#[test]
+fn a_folder_of_the_person_may_share_a_name_with_an_inner_one() {
+    let job = Job::new();
+    for name in ["work", "out", "results", "attached"] {
+        let path = format!("out/{name}/list.csv");
+        job.done("write_file", json!({"name": &path, "text": "a,b"}));
+        assert_eq!(fs::read_to_string(job.path(&path)).unwrap(), "a,b");
+    }
+    // Without it, the other three are not meant.
+    for name in ["work", "results", "attached"] {
+        let name = format!("{name}/list.csv");
+        job.refused("write_file", json!({"name": name, "text": "a,b"}));
+    }
+}
+
 // Fault: a model writes text and names it .pdf or .docx, which does not open.
 #[test]
 fn text_is_never_saved_under_the_name_of_another_format() {

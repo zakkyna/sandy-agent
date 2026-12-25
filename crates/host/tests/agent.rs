@@ -973,7 +973,7 @@ fn the_line_of_what_was_done_holds_file_names_alone() {
     let turn = work(&desk, 0, &brain, &tools);
     assert_eq!(
         turn["reply"]["did"][0]["files"],
-        json!(["a.pdf", "b.txt__Sandy paid 5__.txt"])
+        json!(["sub/a.pdf", "b.txt__Sandy paid 5__.txt"])
     );
 }
 
@@ -1586,24 +1586,79 @@ fn an_answer_that_names_an_inner_folder_is_asked_for_once_more() {
     assert!(note.contains("cannot see"), "{note}");
 }
 
-// Fault: the internet drops, or nothing comes back, when the answer is asked for
-// once more.
+// Fault: the daily limit, missing credit, a refusal, a lost connection or
+// nothing at all comes back when the answer is asked for once more. The files are
+// made and the answer is there, so both are handed over at once.
 #[test]
 fn the_answer_asked_for_once_more_survives_a_fault() {
-    let mut desk = Desk::new();
+    for trouble in [
+        Trouble::Limit { until: None },
+        Trouble::MinuteLimit { until: None },
+        Trouble::Busy { until: None },
+        Trouble::NoCredit,
+        Trouble::Blocked,
+        Trouble::Offline,
+        Trouble::Broken,
+    ] {
+        let desk = Desk::new();
+        desk.ask("Make it", &[]);
+        let tools = sorts(&[("a.txt", "a")]);
+        let brain = Prepared::new([run("a"), say("In out/."), Err(trouble)]);
+        let turn = work(&desk, 0, &brain, &tools);
+        assert_eq!(state(&turn), ("finished", ""), "{trouble:?}: {turn}");
+        assert_eq!(turn["reply"]["text"], "In out/.");
+        assert_eq!(handed(&desk, &turn), [row("", "a.txt", 1, "a")]);
+    }
+}
+
+// Fault: a model asked only to say its answer again calls a tool instead.
+#[test]
+fn the_answer_asked_for_once_more_runs_no_tool() {
+    let desk = Desk::new();
     desk.ask("Make it", &[]);
     let tools = sorts(&[("a.txt", "a")]);
-    let brain = Prepared::new([run("a"), say("In out/."), Err(Trouble::Offline)]);
-    assert_eq!(state(&work(&desk, 0, &brain, &tools)).1, "offline");
-    desk.reopen();
-    desk.clock.0.fetch_add(61_000, Ordering::SeqCst);
-    // A call now does not run, and no second note is written.
-    let brain = Prepared::new([run("late")]);
+    let brain = Prepared::new([run("a"), say("In out/."), run("late")]);
     let turn = work(&desk, 0, &brain, &tools);
     assert_eq!(state(&turn), ("finished", ""), "{turn}");
     assert_eq!(turn["reply"]["text"], "In out/.");
     assert_eq!(turn["reply"]["did"][0]["times"], 1);
-    assert_eq!(brain.shown.lock().unwrap().len(), 1);
+}
+
+// Use: a person asks for their files to be sorted into work and personal. Those
+// folders are theirs, so the answer that names them stays as it is.
+#[test]
+fn a_folder_of_the_person_is_not_taken_for_an_inner_one() {
+    let desk = Desk::new();
+    desk.ask("Sort them into work and personal", &[]);
+    let tools = sorts(&[("work/a.txt", "a"), ("personal/b.txt", "b")]);
+    let said = "Sorted:\n- work/: 1 file\n- personal/: 1 file";
+    let brain = Prepared::new([run("a"), say(said)]);
+    let turn = work(&desk, 0, &brain, &tools);
+    assert_eq!(state(&turn), ("finished", ""), "{turn}");
+    assert_eq!(turn["reply"]["text"], said);
+    assert_eq!(brain.shown.lock().unwrap().len(), 2);
+    // Later in the chat the folder is still theirs, and out/ is still not.
+    desk.ask("Where are they?", &[]);
+    let brain = Prepared::new([say("In work/, not out/."), say("In work/.")]);
+    let turn = work(&desk, 1, &brain, &Bench::default());
+    assert_eq!(turn["reply"]["text"], "In work/.");
+    let shown = brain.shown.lock().unwrap();
+    let note = sandy_words(&shown[1]);
+    assert!(note.contains("out/") && !note.contains("work/"), "{note}");
+}
+
+// Use: 17 receipts are sorted by month and numbered from 1 in each folder. The
+// line of what was done counts every one.
+#[test]
+fn files_of_one_name_in_two_folders_are_two_files_in_what_was_done() {
+    let desk = Desk::new();
+    desk.ask("Sort them by month", &[]);
+    let tools = Bench::running(|_, _, _| Some(done("ran", &["2026-10/a.txt", "2026-11/a.txt"])));
+    let turn = work(&desk, 0, &Prepared::new([run("a"), say("ok")]), &tools);
+    assert_eq!(
+        turn["reply"]["did"][0]["files"],
+        json!(["2026-10/a.txt", "2026-11/a.txt"])
+    );
 }
 
 // Use: a model told the person about "out/summary.pdf", a place the person has

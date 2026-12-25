@@ -282,13 +282,16 @@ fn list_files(job: &Job, stop: &dyn Cancellation) -> Outcome {
 }
 
 /// The name a draft gets: a file name, maybe in folders, with or without
-/// `out/`. A folder of the job folder's own is not meant as one inside out/.
+/// `out/`. Without it, a folder of the job folder's own is not meant as one
+/// inside out/.
 fn draft_name(name: &str) -> Result<&str, String> {
-    let name = name.strip_prefix("out/").unwrap_or(name).trim();
+    let below_out = name.strip_prefix("out/");
+    let name = below_out.unwrap_or(name).trim();
     let hidden = |part: &str| part.is_empty() || part.starts_with('.') || part.contains('\0');
-    let inner = name
-        .split_once('/')
-        .is_some_and(|(first, _)| FOLDERS.contains(&first));
+    let inner = below_out.is_none()
+        && name
+            .split_once('/')
+            .is_some_and(|(first, _)| FOLDERS.contains(&first));
     if inner || name.split('/').any(hidden) {
         return Err("name is a file name such as list.csv or 2026-03/list.csv.".into());
     }

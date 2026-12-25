@@ -1295,8 +1295,8 @@ void main() {
     tester,
   ) async {
     for (final (language, label) in const [
-      ('en-US', 'Open the folder with all 19 files'),
-      ('id-ID', 'Buka folder berisi semua 19 file'),
+      ('en-US', 'Open 19 files in a temporary folder'),
+      ('id-ID', 'Buka 19 file di folder sementara'),
     ]) {
       final (_, opened) = await start(
         tester,
@@ -1347,7 +1347,7 @@ void main() {
         ),
       ],
     );
-    await tester.tap(find.text('Open the folder with all 2 files'));
+    await tester.tap(find.text('Open 2 files in a temporary folder'));
     await tester.pumpAndSettle();
     expect(opened.sets.single.$2, ['a.csv', 'b.csv']);
     await tester.tap(byKey('reveal-file_b.csv'));
