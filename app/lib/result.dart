@@ -739,6 +739,8 @@ class _Changes extends StatelessWidget {
                         before,
                         c.ink2,
                       ),
+                    if (before != null && after != null)
+                      const SizedBox(height: 8),
                     if (after != null)
                       ...line(
                         before == null ? t.lineAdded : t.lineNow,
