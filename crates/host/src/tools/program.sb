@@ -1,0 +1,25 @@
+; The confinement of a script. JOB is the job folder, WORK and OUT the two
+; folders in it that may change, MARK a path by which its processes are known.
+(version 1)
+(deny default)
+(import "dyld-support.sb")
+(allow process-fork)
+(allow process-exec (subpath "/bin") (subpath "/usr/bin"))
+(allow file-read* file-map-executable (subpath "/bin") (subpath "/usr/bin") (subpath "/usr/lib") (subpath "/usr/libexec") (subpath "/usr/share") (subpath "/System") (subpath "/Library/Apple") (subpath "/Library/Fonts"))
+; The same disk as /Users, under another name.
+(deny file-read* file-map-executable (subpath "/System/Volumes/Data"))
+; osascript looks at the folder itself before it finds JavaScript.
+(allow file-read-metadata (literal "/System/Volumes/Data"))
+(allow file-read* (literal "/") (literal "/dev/null") (literal "/dev/zero") (literal "/dev/urandom") (literal "/dev/random") (subpath "/private/var/db/timezone") (subpath "/private/var/select"))
+(allow file-read-metadata (literal "/var") (literal "/etc") (literal "/tmp") (literal "/private") (path-ancestors (param "JOB")))
+(allow file-read* (subpath (param "JOB")))
+(allow file-write* (subpath (param "WORK")) (subpath (param "OUT")))
+; Neither folder itself can be moved away and replaced by a link.
+(deny file-write-unlink (literal (param "WORK")) (literal (param "OUT")))
+(deny file-write-flags file-write-acl)
+(allow file-read* file-write-data (subpath "/dev/fd"))
+(allow file-write-data (literal "/dev/null"))
+(allow sysctl-read (sysctl-name-prefix "hw.") (sysctl-name-prefix "machdep.cpu.") (sysctl-name "kern.osproductversion") (sysctl-name "kern.osrelease") (sysctl-name "kern.osversion") (sysctl-name "kern.ostype") (sysctl-name "kern.version") (sysctl-name "kern.argmax") (sysctl-name "kern.maxfilesperproc") (sysctl-name "kern.ngroups") (sysctl-name "kern.usrstack64") (sysctl-name "kern.hostname") (sysctl-name "vm.loadavg"))
+(allow signal (target same-sandbox))
+(allow process-info* (target same-sandbox))
+(allow file-read-data (literal (param "MARK")))

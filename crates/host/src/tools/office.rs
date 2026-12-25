@@ -1,0 +1,420 @@
+//! The words of web pages and of the zipped office formats. Pure Rust, so it
+//! also works where there is no macOS helper.
+use quick_xml::events::{BytesStart, Event};
+use quick_xml::{Reader, XmlVersion};
+use std::collections::HashMap;
+use std::fs::File;
+use std::io::Read;
+use std::path::Path;
+use zip::ZipArchive;
+
+/// The most one part of a document may unpack to.
+const PART: u64 = 30_000_000;
+type Archive = ZipArchive<File>;
+
+enum Node<'a> {
+    Start(&'a str, &'a HashMap<String, String>),
+    End(&'a str),
+    Text(&'a str),
+}
+
+pub(super) fn archive(path: &Path) -> Result<Archive, String> {
+    let file = File::open(path).map_err(|e| e.to_string())?;
+    ZipArchive::new(file).map_err(|_| "It is not a readable zip container.".to_string())
+}
+
+fn part(zip: &mut Archive, name: &str) -> Result<String, String> {
+    let entry = zip
+        .by_name(name)
+        .map_err(|_| format!("The part {name} is missing."))?;
+    let mut text = String::new();
+    entry
+        .take(PART)
+        .read_to_string(&mut text)
+        .map_err(|_| format!("The part {name} cannot be read."))?;
+    Ok(text)
+}
+
+/// Visits every element and text. Element and attribute names lose their prefix,
+/// except `r:id`, which is another thing than `id`.
+fn walk(xml: &str, mut visit: impl FnMut(Node)) -> Result<(), String> {
+    let mut reader = Reader::from_str(xml);
+    let bad = |_| "Its XML is damaged.".to_string();
+    let mut open = 0usize;
+    let element = |e: &BytesStart, visit: &mut dyn FnMut(Node)| {
+        let attributes = e
+            .attributes()
+            .flatten()
+            .map(|a| {
+                let key = a.key.as_ref();
+                let key = if key == "r:id" {
+                    key
+                } else {
+                    a.key.local_name().into_inner()
+                };
+                let value = a
+                    .normalized_value(XmlVersion::Implicit1_0)
+                    .unwrap_or_default();
+                (key.to_string(), value.into_owned())
+            })
+            .collect();
+        visit(Node::Start(e.local_name().into_inner(), &attributes));
+    };
+    loop {
+        match reader.read_event().map_err(bad)? {
+            Event::Start(e) => {
+                open += 1;
+                element(&e, &mut visit);
+            }
+            Event::Empty(e) => {
+                element(&e, &mut visit);
+                visit(Node::End(e.local_name().into_inner()));
+            }
+            Event::End(e) => {
+                open = open.saturating_sub(1);
+                visit(Node::End(e.local_name().into_inner()));
+            }
+            Event::Text(t) => visit(Node::Text(&t.xml_content(XmlVersion::Implicit1_0))),
+            Event::CData(t) => visit(Node::Text(&t.xml_content(XmlVersion::Implicit1_0))),
+            Event::GeneralRef(r) => {
+                let name = r.xml_content(XmlVersion::Implicit1_0);
+                if let Ok(Some(c)) = r.resolve_char_ref() {
+                    visit(Node::Text(&c.to_string()));
+                } else if let Some(text) = quick_xml::escape::resolve_predefined_entity(&name) {
+                    visit(Node::Text(text));
+                }
+            }
+            Event::Eof if open == 0 => return Ok(()),
+            Event::Eof => return Err("Its XML is cut off.".into()),
+            _ => {}
+        }
+    }
+}
+
+/// Text of a Word file or of one slide. `t` holds the words in both.
+fn flowing(xml: &str, out: &mut String) -> Result<(), String> {
+    let (mut inside, mut cells) = (false, 0);
+    walk(xml, |node| match node {
+        Node::Start("t", _) => inside = true,
+        Node::Start("tab", _) => out.push('\t'),
+        Node::Start("br", _) => out.push('\n'),
+        Node::Start("tc", _) => cells += 1,
+        Node::End("t") => inside = false,
+        // A paragraph inside a table cell must not break the row.
+        Node::End("p") => out.push(if cells > 0 { ' ' } else { '\n' }),
+        Node::End("tc") => {
+            cells -= 1;
+            out.push('\t');
+        }
+        Node::End("tr") => out.push('\n'),
+        Node::Text(text) if inside => out.push_str(text),
+        _ => {}
+    })
+}
+
+fn word(zip: &mut Archive) -> Result<String, String> {
+    let mut names: Vec<String> = zip
+        .file_names()
+        .flatten()
+        .filter(|n| n.starts_with("word/header") || n.starts_with("word/footer"))
+        .filter(|n| n.ends_with(".xml"))
+        .map(String::from)
+        .collect();
+    names.sort_by_key(|n| (n.starts_with("word/footer"), n.clone()));
+    let body = names.partition_point(|n| n.starts_with("word/header"));
+    names.insert(body, "word/document.xml".into());
+    let mut out = String::new();
+    for name in names {
+        flowing(&part(zip, &name)?, &mut out)?;
+    }
+    Ok(out)
+}
+
+/// The sheets or slides in the order the main part lists them, with their names.
+fn listed(zip: &mut Archive, main: &str, element: &str) -> Result<Vec<(String, String)>, String> {
+    let (folder, file) = main.split_once('/').unwrap_or_default();
+    let mut targets = HashMap::new();
+    walk(
+        &part(zip, &format!("{folder}/_rels/{file}.rels"))?,
+        |node| {
+            if let Node::Start("Relationship", a) = node
+                && let (Some(id), Some(target)) = (a.get("Id"), a.get("Target"))
+            {
+                let target = match target.strip_prefix('/') {
+                    Some(whole) => whole.to_string(),
+                    None => format!("{folder}/{target}"),
+                };
+                targets.insert(id.clone(), target);
+            }
+        },
+    )?;
+    let mut parts = Vec::new();
+    walk(&part(zip, main)?, |node| {
+        if let Node::Start(found, a) = node
+            && found == element
+            && let Some(target) = a.get("r:id").and_then(|id| targets.get(id))
+        {
+            parts.push((a.get("name").cloned().unwrap_or_default(), target.clone()));
+        }
+    })?;
+    Ok(parts)
+}
+
+fn slides(zip: &mut Archive) -> Result<String, String> {
+    let mut out = String::new();
+    for (number, (_, name)) in listed(zip, "ppt/presentation.xml", "sldId")?
+        .into_iter()
+        .enumerate()
+    {
+        out.push_str(&format!("[slide {}]\n", number + 1));
+        flowing(&part(zip, &name)?, &mut out)?;
+    }
+    Ok(out)
+}
+
+/// Which cell styles show a number as a date.
+fn date_styles(zip: &mut Archive) -> Vec<bool> {
+    let Ok(xml) = part(zip, "xl/styles.xml") else {
+        return Vec::new();
+    };
+    let mut codes: HashMap<u32, bool> = (14..=22).chain(45..=47).map(|i| (i, true)).collect();
+    let (mut styles, mut cells) = (Vec::new(), false);
+    let _ = walk(&xml, |node| match node {
+        Node::Start("numFmt", a) => {
+            let code = a.get("formatCode").map_or("", |c| c);
+            // Letters in quotes or brackets are words and colours, not a date.
+            let mut quoted = false;
+            let date = code.chars().any(|c| {
+                if matches!(c, '"' | '[' | ']') {
+                    quoted = c == '[' || (c == '"' && !quoted);
+                    return false;
+                }
+                !quoted && matches!(c.to_ascii_lowercase(), 'y' | 'd' | 'm')
+            });
+            if let Some(id) = a.get("numFmtId").and_then(|v| v.parse().ok()) {
+                codes.insert(id, date);
+            }
+        }
+        Node::Start("cellXfs", _) => cells = true,
+        Node::End("cellXfs") => cells = false,
+        Node::Start("xf", a) if cells => {
+            let id = a.get("numFmtId").and_then(|v| v.parse().ok()).unwrap_or(0);
+            styles.push(codes.get(&id).copied().unwrap_or(false));
+        }
+        _ => {}
+    });
+    styles
+}
+
+/// The day a spreadsheet counts as `serial`, as YYYY-MM-DD with the time if any.
+fn date(serial: f64) -> Option<String> {
+    if !(1.0..2_958_466.0).contains(&serial) {
+        return None;
+    }
+    // Days since 1970-01-01, then the civil calendar from the day number.
+    let z = serial.floor() as i64 - 25_569 + 719_468;
+    let era = z / 146_097;
+    let day_of_era = z - era * 146_097;
+    let year = (day_of_era - day_of_era / 1460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
+    let day_of_year = day_of_era - (365 * year + year / 4 - year / 100);
+    let shifted = (5 * day_of_year + 2) / 153;
+    let day = day_of_year - (153 * shifted + 2) / 5 + 1;
+    let month = if shifted < 10 {
+        shifted + 3
+    } else {
+        shifted - 9
+    };
+    let year = year + era * 400 + i64::from(month <= 2);
+    let minutes = (serial.fract() * 1440.0).round() as u32;
+    Some(match minutes {
+        0 => format!("{year:04}-{month:02}-{day:02}"),
+        m => format!("{year:04}-{month:02}-{day:02} {:02}:{:02}", m / 60, m % 60),
+    })
+}
+
+fn column(reference: &str) -> usize {
+    reference
+        .bytes()
+        .take_while(u8::is_ascii_uppercase)
+        .fold(0, |n, b| n * 26 + usize::from(b - b'A' + 1))
+        .min(16_384)
+}
+
+fn sheets(zip: &mut Archive) -> Result<String, String> {
+    let mut shared: Vec<String> = Vec::new();
+    if let Ok(xml) = part(zip, "xl/sharedStrings.xml") {
+        let (mut inside, mut item) = (false, String::new());
+        walk(&xml, |node| match node {
+            Node::Start("t", _) => inside = true,
+            Node::End("t") => inside = false,
+            Node::End("si") => shared.push(std::mem::take(&mut item)),
+            Node::Text(text) if inside => item.push_str(text),
+            _ => {}
+        })?;
+    }
+    let dates = date_styles(zip);
+    let mut out = String::new();
+    for (title, name) in listed(zip, "xl/workbook.xml", "sheet")? {
+        out.push_str(&format!("[sheet {title}]\n"));
+        let (mut at, mut kind, mut dated) = (0, String::new(), false);
+        let (mut value, mut formula, mut inside) = (String::new(), String::new(), "");
+        walk(&part(zip, &name)?, |node| match node {
+            Node::Start("row", _) => at = 1,
+            Node::Start("c", a) => {
+                let here = a.get("r").map_or(at, |r| column(r));
+                while at < here {
+                    out.push('\t');
+                    at += 1;
+                }
+                kind = a.get("t").cloned().unwrap_or_default();
+                let style = a.get("s").and_then(|s| s.parse::<usize>().ok());
+                dated = style.and_then(|s| dates.get(s).copied()).unwrap_or(false);
+                value.clear();
+                formula.clear();
+            }
+            Node::Start("v" | "t", _) => inside = "v",
+            Node::Start("f", _) => inside = "f",
+            Node::End("v" | "t" | "f") => inside = "",
+            Node::Text(text) if inside == "v" => value.push_str(text),
+            Node::Text(text) if inside == "f" => formula.push_str(text),
+            Node::End("c") => {
+                let shown = match kind.as_str() {
+                    "s" => value
+                        .parse()
+                        .ok()
+                        .and_then(|i: usize| shared.get(i))
+                        .cloned(),
+                    "" | "n" if dated => value.parse().ok().and_then(date),
+                    _ => None,
+                };
+                match shown {
+                    Some(text) => out.push_str(&text),
+                    // Never calculated: the formula is all there is.
+                    None if value.is_empty() && !formula.is_empty() => {
+                        out.push('=');
+                        out.push_str(&formula);
+                    }
+                    None => out.push_str(&value),
+                }
+            }
+            Node::End("row") => {
+                out.push('\n');
+                at = 0;
+            }
+            _ => {}
+        })?;
+    }
+    Ok(out)
+}
+
+/// The words of a `docx`, `xlsx` or `pptx` file.
+pub(super) fn text(path: &Path, extension: &str) -> Result<String, String> {
+    let mut zip = archive(path)?;
+    match extension {
+        "docx" => word(&mut zip),
+        "xlsx" => sheets(&mut zip),
+        _ => slides(&mut zip),
+    }
+}
+
+/// Whether an office file would open: its parts are there and well formed.
+pub(super) fn opens(path: &Path, extension: &str) -> Result<(), String> {
+    archive(path)?
+        .by_name("[Content_Types].xml")
+        .map_err(|_| "It has no [Content_Types].xml.".to_string())?;
+    text(path, extension).map(drop)
+}
+
+/// A web page as text: rows stay rows, scripts and styles are left out.
+pub(super) fn html(page: &str) -> String {
+    let lower = page.to_ascii_lowercase();
+    let mut out = String::new();
+    let mut at = 0;
+    while at < page.len() {
+        let Some(open) = page[at..].find('<').map(|i| at + i) else {
+            entities(&page[at..], &mut out);
+            break;
+        };
+        entities(&page[at..open], &mut out);
+        let comment = page[open..].starts_with("<!--");
+        let end = if comment { "-->" } else { ">" };
+        let Some(close) = page[open..].find(end).map(|i| open + i + end.len()) else {
+            break;
+        };
+        let tag = &lower[open + 1..close];
+        let name: String = tag
+            .trim_start_matches('/')
+            .chars()
+            .take_while(char::is_ascii_alphanumeric)
+            .collect();
+        at = close;
+        match name.as_str() {
+            "script" | "style" if !tag.starts_with('/') => {
+                let closing = format!("</{name}");
+                at = lower[close..]
+                    .find(&closing)
+                    .map_or(page.len(), |i| close + i);
+            }
+            "td" | "th" if !tag.starts_with('/') => out.push('\t'),
+            "br" | "p" | "div" | "tr" | "li" | "table" | "h1" | "h2" | "h3" | "h4" | "title" => {
+                out.push('\n');
+            }
+            _ => {}
+        }
+    }
+    let lines: Vec<&str> = out
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .collect();
+    lines.join("\n")
+}
+
+/// Adds a piece of page text: white space runs together, entities are resolved.
+fn entities(piece: &str, out: &mut String) {
+    let mut space = false;
+    let mut words = String::new();
+    for c in piece.chars() {
+        if c.is_ascii_whitespace() {
+            space = true;
+        } else {
+            if space {
+                words.push(' ');
+                space = false;
+            }
+            words.push(c);
+        }
+    }
+    if space {
+        words.push(' ');
+    }
+    let mut rest = words.as_str();
+    while let Some(start) = rest.find('&') {
+        out.push_str(&rest[..start]);
+        rest = &rest[start..];
+        let resolved = rest.find(';').filter(|end| *end <= 10).and_then(|end| {
+            let name = &rest[1..end];
+            let number = name.strip_prefix("#x").map(|h| u32::from_str_radix(h, 16));
+            let number = number.or_else(|| name.strip_prefix('#').map(str::parse));
+            let c = match number {
+                Some(n) => char::from_u32(n.ok()?),
+                None if name == "nbsp" => Some(' '),
+                None => quick_xml::escape::resolve_predefined_entity(name)?
+                    .chars()
+                    .next(),
+            };
+            Some((c?, end))
+        });
+        match resolved {
+            Some((c, end)) => {
+                out.push(c);
+                rest = &rest[end + 1..];
+            }
+            None => {
+                out.push('&');
+                rest = &rest[1..];
+            }
+        }
+    }
+    out.push_str(rest);
+}

@@ -1,7 +1,32 @@
 //! The general tools. Everything they touch lies in the folder of one job.
+#[cfg(target_os = "macos")]
+mod confine;
+mod office;
+#[cfg(target_os = "macos")]
+mod program;
+mod read;
+mod reader;
+
 use sandy_core::agent::{Call, Opened, Outcome, ToolSpec, Tools};
+use sandy_core::policy::gate::Kind;
 use sandy_core::ports::Cancellation;
-use std::path::Path;
+use serde_json::{Value, json};
+#[cfg(target_os = "macos")]
+use std::collections::BTreeMap;
+use std::fs;
+use std::io::{Read, Write};
+use std::os::unix::fs::MetadataExt;
+use std::path::{Component, Path, PathBuf};
+
+/// The folders of a job. No tool sees anything else.
+const FOLDERS: [&str; 4] = ["attached", "results", "out", "work"];
+const PICTURES: [&str; 8] = ["png", "jpg", "jpeg", "gif", "heic", "tif", "tiff", "webp"];
+const ZIPPED: [&str; 3] = ["docx", "xlsx", "pptx"];
+/// Names that promise a format which plain text is not.
+const NOT_TEXT: [&str; 16] = [
+    "pdf", "docx", "doc", "xlsx", "xls", "pptx", "ppt", "odt", "ods", "odp", "pages", "numbers",
+    "key", "zip", "bmp", "mp4",
+];
 
 /// The tools of this computer.
 #[derive(Default)]
@@ -13,17 +38,417 @@ impl Toolbox {
     }
 }
 
+/// One job folder, by its real path.
+struct Job {
+    root: PathBuf,
+}
+
+impl Job {
+    fn new(folder: &Path) -> Result<Self, String> {
+        let root = folder
+            .canonicalize()
+            .map_err(|_| "The job folder is missing.".to_string())?;
+        Ok(Self { root })
+    }
+
+    /// One of the four folders, made if missing. Never a link.
+    fn folder_in(&self, name: &str) -> Result<PathBuf, String> {
+        let path = self.root.join(name);
+        let _ = fs::create_dir(&path);
+        match fs::symlink_metadata(&path) {
+            Ok(found) if found.is_dir() => Ok(path),
+            _ => Err(format!("{name}/ is not a folder.")),
+        }
+    }
+
+    /// A file the brain named: inside one of the four folders, reached through
+    /// no link, and with no second name anywhere else.
+    fn file(&self, path: &str) -> Result<PathBuf, String> {
+        let outside = || format!("Only files of this job can be read, not {path}.");
+        let mut parts = Vec::new();
+        for part in Path::new(path).components() {
+            match part {
+                Component::Normal(name) => parts.push(name),
+                Component::CurDir => {}
+                _ => return Err(outside()),
+            }
+        }
+        if parts.len() < 2 || !FOLDERS.iter().any(|f| parts[0] == *f) {
+            return Err(outside());
+        }
+        let mut full = self.root.clone();
+        for (at, part) in parts.iter().enumerate() {
+            full.push(part);
+            let found = fs::symlink_metadata(&full).map_err(|_| format!("No such file: {path}"))?;
+            let fits = if at + 1 < parts.len() {
+                found.is_dir()
+            } else {
+                found.is_file() && found.nlink() == 1
+            };
+            if !fits {
+                return Err(outside());
+            }
+        }
+        Ok(full)
+    }
+}
+
+fn extension(file: &Path) -> String {
+    file.extension()
+        .map(|e| e.to_string_lossy().to_ascii_lowercase())
+        .unwrap_or_default()
+}
+
+/// Every entry below a folder that is not a folder itself; links are not followed.
+fn below(folder: &Path) -> Vec<(PathBuf, fs::Metadata)> {
+    let mut found = Vec::new();
+    let mut open = vec![folder.to_path_buf()];
+    while let Some(next) = open.pop() {
+        for entry in fs::read_dir(next).into_iter().flatten().flatten() {
+            let Ok(metadata) = fs::symlink_metadata(entry.path()) else {
+                continue;
+            };
+            if metadata.is_dir() {
+                open.push(entry.path());
+            } else {
+                found.push((entry.path(), metadata));
+            }
+        }
+    }
+    found.sort_by(|a, b| a.0.cmp(&b.0));
+    found
+}
+
+fn named(folder: &Path, file: &Path) -> String {
+    file.strip_prefix(folder)
+        .unwrap_or(file)
+        .to_string_lossy()
+        .into_owned()
+}
+
+/// The drafts in `out/`, each with what changes when it is written again.
+#[cfg(target_os = "macos")]
+fn drafts(out: &Path) -> BTreeMap<String, (u64, i64, i64, u64)> {
+    below(out)
+        .into_iter()
+        .map(|(path, m)| {
+            let seen = (m.len(), m.ctime(), m.ctime_nsec(), m.ino());
+            (named(out, &path), seen)
+        })
+        .collect()
+}
+
+/// Takes away what a script left in `out/` that is not a file of its own.
+#[cfg(target_os = "macos")]
+fn remove_links(out: &Path) -> Vec<String> {
+    below(out)
+        .into_iter()
+        .filter(|(_, m)| !m.is_file() || m.nlink() != 1)
+        .map(|(path, _)| {
+            let _ = fs::remove_file(&path);
+            named(out, &path)
+        })
+        .collect()
+}
+
+fn list_files(job: &Job, stop: &dyn Cancellation) -> Outcome {
+    let mut text = String::new();
+    let mut count = 0;
+    for folder in FOLDERS {
+        for (path, metadata) in below(&job.root.join(folder)) {
+            count += 1;
+            if count > 100 || !metadata.is_file() {
+                continue;
+            }
+            text.push_str(&format!(
+                "{}  ({} bytes",
+                named(&job.root, &path),
+                metadata.len()
+            ));
+            if PICTURES.contains(&extension(&path).as_str())
+                && metadata.nlink() == 1
+                && let Ok(size) = reader::ask("size", &path, None, stop)
+            {
+                text.push_str(&format!(", {} x {}", size["width"], size["height"]));
+            }
+            text.push_str(")\n");
+        }
+    }
+    if count > 100 {
+        text.push_str(&format!("and {} more\n", count - 100));
+    }
+    if text.is_empty() {
+        text.push_str("(no files)");
+    }
+    Outcome::Done {
+        text,
+        pictures: Vec::new(),
+        made: Vec::new(),
+    }
+}
+
+/// The name a draft gets: one plain file name, with or without `out/`.
+fn draft_name(name: &str) -> Result<&str, String> {
+    let name = name.strip_prefix("out/").unwrap_or(name).trim();
+    if name.is_empty() || name.starts_with('.') || name.contains(['/', '\0']) {
+        return Err("name is a file name without folders, such as list.csv.".into());
+    }
+    Ok(name)
+}
+
+fn write_file(job: &Job, name: &str, content: &str) -> Result<Outcome, String> {
+    let name = draft_name(name)?;
+    let kind = extension(Path::new(name));
+    if NOT_TEXT.contains(&kind.as_str()) || PICTURES.contains(&kind.as_str()) {
+        return Err(format!(
+            "A .{kind} file is not text, so it would not open. Make it with run_program, or use a name such as .md, .txt, .csv or .html."
+        ));
+    }
+    let path = job.folder_in("out")?.join(name);
+    // Whatever is there, also a link, goes; the new file is not reached through it.
+    let _ = fs::remove_file(&path);
+    fs::File::create_new(&path)
+        .and_then(|mut file| file.write_all(content.as_bytes()))
+        .map_err(|e| format!("{name} could not be saved: {e}"))?;
+    Ok(Outcome::Done {
+        text: format!("Saved out/{name}."),
+        pictures: Vec::new(),
+        made: vec![name.to_string()],
+    })
+}
+
+fn spec(
+    name: &str,
+    kind: Kind,
+    description: &str,
+    properties: Value,
+    required: &[&str],
+) -> ToolSpec {
+    ToolSpec {
+        name: name.into(),
+        description: description.into(),
+        parameters: json!({"type": "object", "properties": properties, "required": required, "additionalProperties": false}),
+        kind,
+    }
+}
+
+fn dispatch(folder: &Path, call: &Call, stop: &dyn Cancellation) -> Result<Outcome, String> {
+    let job = Job::new(folder)?;
+    // What a script left running when Sandy itself was killed ends here, before
+    // anything in the folder is looked at.
+    #[cfg(target_os = "macos")]
+    if let Ok(mark) = confine::mark(&job.root) {
+        confine::sweep(&mark);
+    }
+    let arguments = &call.arguments;
+    if !arguments.is_object() {
+        return Err("The arguments are not a JSON object.".into());
+    }
+    let text = |name: &str| {
+        arguments[name]
+            .as_str()
+            .ok_or_else(|| format!("{name} is missing."))
+    };
+    match call.tool.as_str() {
+        "list_files" => Ok(list_files(&job, stop)),
+        "read_file" => {
+            let paths: Vec<&str> = arguments["paths"]
+                .as_array()
+                .and_then(|a| a.iter().map(Value::as_str).collect())
+                .ok_or("paths is a list of file paths.")?;
+            read::read_file(
+                &job,
+                &paths,
+                arguments["look"].as_bool().unwrap_or(false),
+                arguments["page"].as_u64().unwrap_or(1),
+                usize::try_from(arguments["offset"].as_u64().unwrap_or(0)).unwrap_or(usize::MAX),
+                stop,
+            )
+        }
+        "write_file" => write_file(&job, text("name")?, text("text")?),
+        #[cfg(target_os = "macos")]
+        "run_program" => program::run_program(&job, text("language")?, text("code")?, stop),
+        #[cfg(not(target_os = "macos"))]
+        "run_program" => Err("Running programs is not available on this computer yet.".into()),
+        other => Err(format!("There is no tool named {other}.")),
+    }
+}
+
 impl Tools for Toolbox {
     fn specs(&self) -> Vec<ToolSpec> {
-        Vec::new()
+        let string = json!({"type": "string"});
+        let number = json!({"type": "integer", "minimum": 0});
+        let mut specs = vec![
+            spec(
+                "list_files",
+                Kind::Read,
+                "List the files of this job with their sizes: attached/ (what the person gave; never changed), results/ (finished files of earlier answers), out/ (drafts of this answer), work/ (scratch).",
+                json!({}),
+                &[],
+            ),
+            spec(
+                "read_file",
+                Kind::Read,
+                "Read up to 20 files of the job at once: text, PDF, Word, spreadsheet, presentation, web page, picture. A picture comes back as a picture you can see, with the text found in it. look=true shows a page of a PDF or Word file as it looks (page chooses which). Long text is cut; continue with offset.",
+                json!({
+                    "paths": {"type": "array", "items": string, "minItems": 1, "maxItems": 20},
+                    "look": {"type": "boolean"},
+                    "page": number,
+                    "offset": number,
+                }),
+                &["paths"],
+            ),
+            spec(
+                "write_file",
+                Kind::Write,
+                "Save text (plain text, Markdown, CSV, HTML, SVG ...) as a new file in out/. It cannot make a PDF, Word, sheet or picture file; use run_program for those.",
+                json!({"name": string, "text": string}),
+                &["name", "text"],
+            ),
+        ];
+        if cfg!(target_os = "macos") {
+            specs.push(spec(
+                "run_program",
+                Kind::Run,
+                "Write and run a script on this Mac. \"javascript\" is JavaScript for Automation (osascript -l JavaScript) with the ObjC bridge, so macOS frameworks such as AppKit and PDFKit can be used; in it a method without arguments is read as a property (no parentheses), and text handed to ObjC is written $('...'). \"shell\" is /bin/sh with the programs that come with macOS (sips, textutil, zip, unzip, awk, sed, plutil, xmllint). Nothing else is installed and there is no network. The current folder is the job folder: read from attached/ and results/, use work/ for scratch, and save finished files under out/. Only work/ and out/ can be written. Limit 120 seconds.",
+                json!({"language": {"type": "string", "enum": ["javascript", "shell"]}, "code": string}),
+                &["language", "code"],
+            ));
+        }
+        specs
     }
-    fn about(&self, _folder: &Path, _call: &Call) -> Vec<String> {
-        Vec::new()
+
+    fn about(&self, folder: &Path, call: &Call) -> Vec<String> {
+        let file_name = |path: &Path| Some(path.file_name()?.to_string_lossy().into_owned());
+        match call.tool.as_str() {
+            "read_file" => {
+                let Ok(job) = Job::new(folder) else {
+                    return Vec::new();
+                };
+                call.arguments["paths"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .take(20)
+                    .filter_map(|p| job.file(p.as_str()?).ok())
+                    .filter_map(|p| file_name(&p))
+                    .collect()
+            }
+            "write_file" => call.arguments["name"]
+                .as_str()
+                .and_then(|n| draft_name(n).ok())
+                .map(String::from)
+                .into_iter()
+                .collect(),
+            _ => Vec::new(),
+        }
     }
-    fn run(&self, _folder: &Path, call: &Call, _stop: &dyn Cancellation) -> Outcome {
-        Outcome::Refused(format!("There is no tool named {}.", call.tool))
+
+    fn run(&self, folder: &Path, call: &Call, stop: &dyn Cancellation) -> Outcome {
+        dispatch(folder, call, stop).unwrap_or_else(Outcome::Refused)
     }
-    fn open(&self, _file: &Path) -> Result<Opened, String> {
-        Err("This file cannot be opened.".into())
+
+    fn open(&self, file: &Path) -> Result<Opened, String> {
+        opened(file)
+    }
+}
+
+/// What a made file is, judged by its bytes, which must fit its name.
+fn opened(file: &Path) -> Result<Opened, String> {
+    let found = fs::symlink_metadata(file).map_err(|_| "It is not there.".to_string())?;
+    if !found.is_file() || found.nlink() != 1 {
+        return Err("It is a link, not a file of its own.".into());
+    }
+    let kind = extension(file);
+    let mut head = [0; 32];
+    let read = fs::File::open(file)
+        .and_then(|mut f| f.read(&mut head))
+        .map_err(|e| e.to_string())?;
+    let head = &head[..read];
+    let brand = |names: &[&[u8]]| {
+        head.get(4..8) == Some(b"ftyp") && head.get(8..12).is_some_and(|b| names.contains(&b))
+    };
+    let not = |what: &str| Err(format!("Its name says .{kind}, but it is not {what}."));
+    let mut pages = None;
+    let media_type = match kind.as_str() {
+        "pdf" => {
+            let bytes = fs::read(file).map_err(|e| e.to_string())?;
+            let count = std::panic::catch_unwind(|| {
+                let pdf = hayro::hayro_interpret::hayro_syntax::Pdf::new(bytes.clone()).ok()?;
+                let count = pdf.pages().len();
+                let pictured = crate::files::inspect_pdf::page_png(&bytes, 1).is_ok();
+                Some((count, pictured))
+            });
+            match count {
+                Ok(Some((count @ 1.., pictured))) => {
+                    pages = u32::try_from(count).ok().filter(|_| pictured);
+                }
+                _ => return not("a PDF that opens"),
+            }
+            "application/pdf"
+        }
+        "docx" | "xlsx" | "pptx" => {
+            office::opens(file, &kind)
+                .map_err(|why| format!("The .{kind} does not open. {why}"))?;
+            match kind.as_str() {
+                "docx" => "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                "xlsx" => "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                _ => "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+            }
+        }
+        "png" | "jpg" | "jpeg" | "gif" | "heic" | "tif" | "tiff" | "webp" => {
+            let (media_type, fits) = match kind.as_str() {
+                "png" => ("image/png", head.starts_with(b"\x89PNG\r\n\x1a\n")),
+                "jpg" | "jpeg" => ("image/jpeg", head.starts_with(b"\xff\xd8\xff")),
+                "gif" => ("image/gif", head.starts_with(b"GIF8")),
+                "heic" => (
+                    "image/heic",
+                    brand(&[b"heic", b"heix", b"mif1", b"msf1", b"hevc"]),
+                ),
+                "webp" => ("image/webp", head.get(8..12) == Some(b"WEBP")),
+                _ => (
+                    "image/tiff",
+                    head.starts_with(b"II*\0") || head.starts_with(b"MM\0*"),
+                ),
+            };
+            if !fits {
+                return not("that kind of picture");
+            }
+            if cfg!(target_os = "macos") {
+                reader::ask("size", file, None, &Never)
+                    .map_err(|why| format!("The picture does not open. {why}"))?;
+            }
+            media_type
+        }
+        "txt" | "csv" | "md" => {
+            let bytes = fs::read(file).map_err(|e| e.to_string())?;
+            if bytes.contains(&0) || std::str::from_utf8(&bytes).is_err() {
+                return not("UTF-8 text");
+            }
+            match kind.as_str() {
+                "csv" => "text/csv",
+                "md" => "text/markdown",
+                _ => "text/plain",
+            }
+        }
+        "rtf" => {
+            if !head.starts_with(b"{\\rtf") {
+                return not("rich text");
+            }
+            "application/rtf"
+        }
+        // Opening such a file could run something: the app only shows where it is.
+        _ => "application/octet-stream",
+    };
+    Ok(Opened {
+        media_type: media_type.into(),
+        pages,
+    })
+}
+
+struct Never;
+impl Cancellation for Never {
+    fn cancelled(&self) -> bool {
+        false
     }
 }

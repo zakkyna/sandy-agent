@@ -1,0 +1,199 @@
+//! Running a program inside a Seatbelt sandbox, and ending all of it.
+use nix::libc;
+use nix::sys::signal::{Signal, kill, killpg};
+use nix::unistd::Pid;
+use sandy_core::ports::Cancellation;
+use sha2::{Digest, Sha256};
+use std::ffi::{CString, c_char, c_int};
+use std::fs::{self, DirBuilder};
+use std::io::{self, Read};
+use std::os::unix::fs::{DirBuilderExt, MetadataExt};
+use std::os::unix::process::{CommandExt, ExitStatusExt};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::mpsc;
+use std::thread;
+use std::time::{Duration, Instant};
+
+unsafe extern "C" {
+    /// From libsystem_sandbox: 0 when the process may do this, 1 when not.
+    fn sandbox_check(pid: libc::pid_t, operation: *const c_char, filter: c_int, ...) -> c_int;
+}
+const FILTER_PATH: c_int = 1;
+const NO_REPORT: c_int = 0x4000_0000;
+
+pub(super) struct Run<'a> {
+    pub profile: &'a str,
+    pub params: &'a [(&'a str, &'a Path)],
+    pub command: &'a [&'a std::ffi::OsStr],
+    pub folder: &'a Path,
+    pub env: &'a [(&'a str, &'a Path)],
+    pub limit: Duration,
+    /// How much of each output is kept: this much of its start and of its end.
+    pub keep: usize,
+}
+
+pub(super) enum End {
+    Code(i32),
+    Signal(i32),
+    TimedOut,
+    Stopped,
+}
+
+pub(super) struct Ran {
+    pub end: End,
+    pub output: Vec<u8>,
+    pub errors: Vec<u8>,
+}
+
+/// A folder of Sandy's own in the temporary directory. No script can reach it.
+pub(super) fn private_folder(name: &str) -> io::Result<PathBuf> {
+    let folder = std::env::temp_dir().join(name);
+    let _ = DirBuilder::new().mode(0o700).create(&folder);
+    let found = fs::symlink_metadata(&folder)?;
+    if !found.is_dir() || found.uid() != nix::unistd::geteuid().as_raw() {
+        return Err(io::Error::other("Sandy's own folder is not safe to use"));
+    }
+    folder.canonicalize()
+}
+
+/// A file that only the processes of this folder's sandbox may read. The same
+/// folder gives the same mark, so leftovers of a killed program are found again.
+/// It and its twin must exist, or the question about them means nothing.
+pub(super) fn mark(folder: &Path) -> io::Result<PathBuf> {
+    let digest = Sha256::digest(folder.as_os_str().as_encoded_bytes());
+    let hex: String = digest[..16].iter().map(|b| format!("{b:02x}")).collect();
+    let mark = private_folder("sandy-marks")?.join(hex);
+    fs::write(&mark, "")?;
+    fs::write(twin(&mark), "")?;
+    Ok(mark)
+}
+
+fn twin(mark: &Path) -> PathBuf {
+    mark.with_extension("not")
+}
+
+fn may_read(pid: libc::pid_t, path: &CString) -> bool {
+    // SAFETY: both strings are NUL terminated and outlive the call.
+    unsafe {
+        sandbox_check(
+            pid,
+            c"file-read-data".as_ptr(),
+            FILTER_PATH | NO_REPORT,
+            path.as_ptr(),
+        ) == 0
+    }
+}
+
+/// Every running process whose sandbox carries this mark.
+fn marked(mark: &Path) -> Vec<libc::pid_t> {
+    let name = |path: &Path| CString::new(path.as_os_str().as_encoded_bytes());
+    let (Ok(ours), Ok(other)) = (name(mark), name(&twin(mark))) else {
+        return Vec::new();
+    };
+    let mut pids = vec![0 as libc::pid_t; 16_384];
+    let bytes = c_int::try_from(std::mem::size_of_val(pids.as_slice())).unwrap_or(c_int::MAX);
+    // SAFETY: the buffer is writable and `bytes` is its size.
+    let count = unsafe { libc::proc_listallpids(pids.as_mut_ptr().cast(), bytes) };
+    pids.truncate(usize::try_from(count).unwrap_or(0));
+    // A process without a sandbox may read both files, so it never matches.
+    pids.retain(|&pid| pid > 1 && may_read(pid, &ours) && !may_read(pid, &other));
+    pids
+}
+
+/// Ends everything that runs under this mark, also what left its process group
+/// or started a session of its own: the sandbox stays with every descendant.
+pub(super) fn sweep(mark: &Path) {
+    for _ in 0..50 {
+        let found = marked(mark);
+        if found.is_empty() {
+            return;
+        }
+        // Stopped first, so that none of them starts another meanwhile.
+        for signal in [Signal::SIGSTOP, Signal::SIGKILL] {
+            for &pid in &found {
+                let _ = kill(Pid::from_raw(pid), signal);
+            }
+        }
+        thread::sleep(Duration::from_millis(5));
+    }
+}
+
+fn capture(mut from: impl Read + Send + 'static, keep: usize) -> mpsc::Receiver<Vec<u8>> {
+    let (send, receive) = mpsc::channel();
+    thread::spawn(move || {
+        let (mut head, mut tail, mut cut) = (Vec::new(), Vec::new(), false);
+        let mut piece = [0; 65_536];
+        while let Ok(n @ 1..) = from.read(&mut piece) {
+            let first = n.min(keep - head.len());
+            head.extend_from_slice(&piece[..first]);
+            tail.extend_from_slice(&piece[first..n]);
+            if tail.len() > keep {
+                cut = true;
+                tail.drain(..tail.len() - keep);
+            }
+        }
+        if cut {
+            head.extend_from_slice(b"\n[...]\n");
+        }
+        head.append(&mut tail);
+        let _ = send.send(head);
+    });
+    receive
+}
+
+pub(super) fn run(job: Run, stop: &dyn Cancellation) -> io::Result<Ran> {
+    let mut command = Command::new("/usr/bin/sandbox-exec");
+    for (name, value) in job.params {
+        let mut pair = std::ffi::OsString::from(format!("{name}="));
+        pair.push(value);
+        command.arg("-D").arg(pair);
+    }
+    command
+        .arg("-p")
+        .arg(job.profile)
+        .args(job.command)
+        .current_dir(job.folder)
+        .env_clear()
+        .envs(job.env.iter().copied())
+        .env("PATH", "/usr/bin:/bin")
+        .env("LANG", "en_US.UTF-8")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .process_group(0);
+    let mut child = command.spawn()?;
+    let group = Pid::from_raw(child.id() as i32);
+    let output = child.stdout.take().map(|o| capture(o, job.keep));
+    let errors = child.stderr.take().map(|o| capture(o, job.keep));
+    let started = Instant::now();
+    let end = loop {
+        if let Some(status) = child.try_wait()? {
+            break match status.signal() {
+                Some(signal) => End::Signal(signal),
+                None => End::Code(status.code().unwrap_or(-1)),
+            };
+        }
+        if stop.cancelled() {
+            break End::Stopped;
+        }
+        if started.elapsed() >= job.limit {
+            break End::TimedOut;
+        }
+        thread::sleep(Duration::from_millis(15));
+    };
+    let _ = killpg(group, Signal::SIGKILL);
+    let _ = child.wait();
+    if let Some((_, mark)) = job.params.iter().find(|(name, _)| *name == "MARK") {
+        sweep(mark);
+    }
+    let read = |from: Option<mpsc::Receiver<Vec<u8>>>| {
+        from.and_then(|r| r.recv_timeout(Duration::from_secs(5)).ok())
+            .unwrap_or_default()
+    };
+    Ok(Ran {
+        end,
+        output: read(output),
+        errors: read(errors),
+    })
+}
