@@ -174,10 +174,10 @@ fn kind(name: &str) -> String {
 
 impl Turn<'_> {
     /// Each draft with the file in attached/ or results/ that it was made from:
-    /// one of the same kind that holds at least half of what the draft says of
-    /// its own, the one with the most and, of those, with the least besides. A
-    /// draft with the content of a file of the job is a copy of it, and is not
-    /// compared.
+    /// one of the same kind that has its name, or holds at least half of what the
+    /// draft says of its own. Of several, the one with the most and then with the
+    /// least besides. A draft with the content of a file of the job is a copy of
+    /// it, and is not compared.
     pub(super) fn pairs(&self, drafts: &[(PathBuf, NewFile)]) -> Vec<Pair> {
         let there: Vec<(String, String)> = self
             .manifest()
@@ -224,7 +224,7 @@ impl Turn<'_> {
                     named,
                     original.starts_with("results/"),
                 );
-                if shared > 0 && shared >= apart && best.is_none_or(|(most, _)| rank > most) {
+                if (named || shared > 0 && shared >= apart) && best.is_none_or(|(most, _)| rank > most) {
                     best = Some((rank, original));
                 }
             }

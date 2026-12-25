@@ -707,6 +707,18 @@ fn a_total_in_a_new_file_is_not_a_changed_list() {
     );
 }
 
+// Fault: every row of a list is lost and only its heading is left, under the
+// same name. Nothing of its own says what it was made from; its name does.
+#[test]
+fn a_list_emptied_to_its_heading_says_every_row_is_gone() {
+    let (card, requests) = card_of(&[("list.csv", LIST)], "list.csv", "item,price\n");
+    assert_eq!(
+        (&card["gone"], &card["changed"], requests),
+        (&json!(3), &json!(0), 3),
+        "{card}"
+    );
+}
+
 /// A workbook with one sheet, "Sheet1", of one text in each cell.
 fn workbook(rows: &[[&str; 2]]) -> Vec<u8> {
     const OFFICE: &str = "application/vnd.openxmlformats-officedocument.";
