@@ -210,6 +210,9 @@ fn wrong(info: &Value) -> String {
     if info["edge"] == true {
         text.push_str("\nText is at the very edge of the paper where a page goes on, and a printer may cut it: a coloured box runs over the end of the page. Give @page a margin, or keep the box on one page with break-inside:avoid.");
     }
+    if info["cut"] == true {
+        text.push_str("\nThe end of a page cuts through a picture or a line of text: what stands side by side ends at different heights. Put it in rows that end together, with display:grid and grid-template-columns.");
+    }
     if info["columns"] == true {
         text.push_str("\nA block with CSS columns is taller than a page, so its first column goes down all the pages before the second begins. Use a block of columns for each page, or display:grid with grid-template-columns:1fr 1fr.");
     }

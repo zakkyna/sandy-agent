@@ -226,9 +226,21 @@ const picture = async (css, w, h) => {
 const undrawable = css => /conic-gradient|gradient\(.*(rgba\(|hsla\(| \/ )/.test(css);
 const extra = document.head.appendChild(document.createElement('style'));
 let marked = 0;
-for (const e of document.querySelectorAll('*')) for (const part of ['', '::before', '::after']) {
+const all = Array.from(document.querySelectorAll('*'));
+for (const e of all) for (const part of ['', '::before', '::after']) {
   const s = getComputedStyle(e, part || null), set = {};
   if (part && /^(none|normal)$/.test(s.content)) continue;
+  if (part && s.position === 'fixed') {
+    // It becomes an element that looks the same, so that all that is fixed goes
+    // one way. Beside the body no rule such as :first-child counts it.
+    const own = document.createElement('sandy-fixed'), mark = e.dataset.sandyMark = e.dataset.sandyMark || ++marked;
+    for (const name of s) if (name !== 'content') own.style.setProperty(name, s.getPropertyValue(name), /^(visibility|pointer-events)$/.test(name) ? '' : 'important');
+    own.dataset.sandyMark = ++marked;
+    extra.textContent += `[data-sandy-mark="${marked}"]::before{all:unset;content:${s.content}}[data-sandy-mark="${mark}"]${part}{content:none !important}`;
+    document.body[part.slice(2)](own);
+    all.push(own);
+    continue;
+  }
   if (/url|gradient/.test(s.webkitMaskImage) && !e.closest('svg')) { notes.masks = true; set['-webkit-mask-image'] = 'none'; }
   const bad = undrawable(s.backgroundImage), border = undrawable(s.borderImageSource);
   if (bad || border) {
@@ -299,22 +311,22 @@ return notes;
 let paginate = #"""
 ((room, margin, edge, dot) => {
   // What must not be cut, as [top, bottom], by what gives way first: what asks to
-  // stay together, what belongs to the next line, table rows, lines and pictures.
-  const [kept, tied, rows, solid] = [[], [], [], []];
+  // stay together, the edges of a box with what is next to them, what belongs to
+  // the next line, table rows, lines and pictures.
+  const [kept, edged, tied, rows, solid] = [[], [], [], [], []];
   // The lines of text once more, with their room and where their ink begins and ends.
   const lines = [], pictures = [], pen = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
-  const starts = [], boxes = [], forced = [], heads = [], links = [], notes = {};
+  // Where a part begins that is a sheet of its own: as tall as one, with all it holds.
+  const sheets = [], starts = [], boxes = [], forced = [], heads = [], links = [], notes = {};
   const root = document.documentElement, body = document.body || root, bare = 'rgba(0, 0, 0, 0)';
   const place = r => [r.top + scrollY, r.bottom + scrollY];
   const paint = getComputedStyle(root).backgroundColor !== bare ? getComputedStyle(root).backgroundColor : getComputedStyle(body).backgroundColor;
   const breaks = s => /^(page|always|left|right|recto|verso)$/.test(s), avoids = s => /^avoid/.test(s);
   let titles = [], head = 0, foot = 0;
-  // What is fixed at the top or the foot keeps that room free on the sheets it goes on to.
-  const keep = (top, bottom) => { if (bottom <= room / 3) head = Math.max(head, bottom); else if (top >= room / 1.5) foot = Math.max(foot, room - top); };
   // The highest and the lowest of what was seen inside an element.
   const add = (seen, strip) => { if (!seen.first || strip[0] < seen.first[0]) seen.first = strip; if (!seen.last || strip[1] > seen.last[1]) seen.last = strip; };
-  const see = (seen, [top, bottom], clip, r) => {
-    const strip = [Math.max(top, clip[0]), Math.min(bottom, clip[1]), r.left, r.right];
+  const see = (seen, [top, bottom], clip, r, picture) => {
+    const strip = [Math.max(top, clip[0]), Math.min(bottom, clip[1]), r.left, r.right, picture];
     if (strip[1] <= strip[0]) return;
     solid.push(strip); starts.push(strip); add(seen, strip);
     // A heading goes with the first line below it.
@@ -332,11 +344,10 @@ let paginate = #"""
     // What is fixed to the page is drawn on every sheet, as browsers print it.
     if (s.position === 'fixed') {
       e.dataset.sandyFixed = '';
-      keep(...at);
       return seen;
     }
     if (/^(img|svg|canvas|input|textarea|select|progress|meter|video|iframe|object|embed)$/i.test(e.tagName)) {
-      if (shown && r.width) { see(seen, at, clip, r); pictures.push({ from: at[0], to: at[1] }); }
+      if (shown && r.width) { see(seen, at, clip, r, true); pictures.push({ from: at[0], to: at[1] }); }
       return seen;
     }
     if (e.href && e.getAttribute('href')) for (const l of e.getClientRects()) links.push([e.getAttribute('href').trim(), l.left, ...place(l), l.width]);
@@ -370,13 +381,19 @@ let paginate = #"""
       // across its padding and a margin. More empty room than that, as in the
       // shorter of two columns, is where a page may well end.
       const near = side => (parseFloat(s['padding' + side]) || 0) + (parseFloat(s['border' + side + 'Width']) || 0) + edge;
+      const [top, bottom] = [Math.max(at[0], clip[0]), Math.min(at[1], clip[1])];
+      // Where what is in it begins and ends.
+      let [opens, closes] = [top, bottom];
       if (!seen.first) see(seen, at, clip, r);
       else {
-        if (seen.first[0] - at[0] <= near('Top')) tied.push([at[0], seen.first[1]]);
-        if (at[1] - seen.last[1] <= near('Bottom')) tied.push([seen.last[0], at[1]]);
+        if (seen.first[0] - at[0] <= near('Top')) { edged.push([at[0], seen.first[1]]); opens = seen.first[0]; }
+        if (at[1] - seen.last[1] <= near('Bottom')) { edged.push([seen.last[0], at[1]]); closes = seen.last[1]; }
       }
-      boxes.push([Math.max(at[0], clip[0]), Math.min(at[1], clip[1]), seen.last ? seen.last[1] : at[1], e]);
+      // The cells of a table share their lines, and rows end where they end.
+      if (/^table/.test(s.display)) [opens, closes] = [top, bottom];
+      boxes.push([top, bottom, seen.last ? seen.last[1] : at[1], e, opens, closes]);
     }
+    if (Math.abs(r.height - room) < 2 && !(seen.last && seen.last[1] > at[1] + 1)) sheets.push(at[0]);
     if (/^H[1-6]$/.test(e.tagName) || avoids(s.breakAfter)) titles.push(at);
     // So is a card or a table when it is small: nobody would tear it.
     if (avoids(s.breakInside) || e.tagName === 'FIGURE' || ((box || e.tagName === 'TABLE') && r.height <= room / 3)) kept.push(at);
@@ -392,23 +409,32 @@ let paginate = #"""
     return seen;
   };
   visit(root, [0, Infinity]);
-  // ::before and ::after can be fixed too. And counter(page) counts only in what
-  // is fixed, unless the page keeps a counter of that name itself.
+  // counter(page) counts only in what is fixed, unless the page keeps a counter of
+  // that name itself.
   const counted = { fixed: false, loose: false, own: false };
   for (const e of [root, ...root.querySelectorAll('*')]) for (const part of ['', '::before', '::after']) {
     const s = getComputedStyle(e, part || null);
     if (/\bpages?\b/.test(s.counterReset + ' ' + s.counterIncrement)) counted.own = true;
     if (!part || /^(none|normal)$/.test(s.content) || s.display === 'none') continue;
-    const fixed = s.position === 'fixed';
-    if (fixed) {
-      e.dataset[part === '::before' ? 'sandyBefore' : 'sandyAfter'] = parseFloat(s.zIndex) < 0 ? 'under' : 'over';
-      const px = parseFloat, tall = px(s.height) + (s.boxSizing === 'border-box' ? 0 : px(s.paddingTop) + px(s.paddingBottom) + px(s.borderTopWidth) + px(s.borderBottomWidth));
-      const top = s.top === 'auto' ? room - px(s.bottom) - tall : px(s.top);
-      keep(top, s.bottom === 'auto' ? top + tall : room - px(s.bottom));
-    }
-    if (/counters?\(\s*pages?\b/.test(s.content)) counted[fixed || e.closest('[data-sandy-fixed]') ? 'fixed' : 'loose'] = true;
+    if (/counters?\(\s*pages?\b/.test(s.content)) counted[e.closest('[data-sandy-fixed]') ? 'fixed' : 'loose'] = true;
   }
   if (counted.loose && !counted.own) notes.numbers = true;
+  // What is fixed at the top or the foot keeps that room free on the sheets a
+  // text goes on to. Of what is taller, as a frame, only its lines and what lies
+  // in it do; what stands beside the text needs none.
+  const px = parseFloat, keep = (top, bottom) => (bottom <= room / 3 && (head = Math.max(head, bottom))) || (top >= room / 1.5 && (foot = Math.max(foot, room - top)));
+  const guard = e => {
+    const r = e.getBoundingClientRect(), at = place(r), s = getComputedStyle(e);
+    if (!r.width || !r.height || !solid.some(([, , left, right]) => left < r.right && right > r.left) || keep(...at) || r.height < room / 2) return;
+    for (const part of [null, '::before', '::after']) for (const side of ['Top', 'Bottom']) {
+      const p = getComputedStyle(e, part), width = `border${side}Width`;
+      const line = Math.max(px(p[width]), p.outlineStyle === 'none' ? 0 : -px(p.outlineOffset), p.stroke === 'none' ? 0 : px(p.strokeWidth), ...Array.from(p.boxShadow.matchAll(/([\d.]+)px inset/g), m => +m[1]));
+      const deep = line + (part ? px(s[width]) + px(p[side.toLowerCase()]) : 0);
+      if (line > 0 && deep > 0) side === 'Top' ? keep(at[0], at[0] + deep) : keep(at[1] - deep, at[1]);
+    }
+    Array.from(e.children, guard);
+  };
+  root.querySelectorAll('[data-sandy-fixed]').forEach(guard);
   // What is fixed lies below the content on each sheet when it does so on the
   // screen: a line of text is then found in front of it.
   const touch = document.head.appendChild(document.createElement('style'));
@@ -427,21 +453,25 @@ let paginate = #"""
     e.dataset.sandyFixed = below ? 'under' : 'over';
   }
   touch.remove();
-  const layers = ['under', 'over'].filter(w => root.querySelector(`[data-sandy-fixed=${w}], [data-sandy-before=${w}], [data-sandy-after=${w}]`));
+  const layers = ['under', 'over'].filter(w => root.querySelector(`[data-sandy-fixed=${w}]`));
   const within = (strips, y) => strips.find(([top, bottom]) => top < y - 0.5 && y < bottom - 0.5);
   const shown = solid.concat(boxes), left = y => shown.some(([, bottom]) => bottom > y + 1);
+  const holding = (from, to) => shown.some(([top, bottom]) => bottom > from + 1 && top < to - 1);
   // The lowest place up to `limit` that cuts nothing, or null.
   const lowest = (from, limit) => {
-    // A rule that would leave the page less than a third full gives way to a
-    // weaker one, when that finds a lower place: rows of two tables side by side
-    // never end at one height.
+    // A rule that leaves the page less than 60% full gives way to a weaker one
+    // that fills it much better: rows or cards side by side may never end at one
+    // height. But where only what the end of the page itself would cut moves to
+    // the next one, as a large card, a third is enough.
+    const all = limit - from;
     let best = null;
-    for (const strips of [[kept, tied, rows, solid], [tied, rows, solid], [rows, solid], [solid]].map(all => all.flat())) {
-      const fitting = strips.filter(([top, bottom]) => bottom - top <= limit - from && bottom > from && top < limit);
+    for (const strips of [kept, edged, tied, rows, solid].map((_, i, rules) => rules.slice(i).flat())) {
+      const fitting = strips.filter(([top, bottom, , , picture]) => (picture || bottom - top <= all) && bottom > from && top < limit);
+      const moved = fitting.reduce((least, [top, bottom]) => bottom > limit + 0.5 ? Math.min(least, top) : least, limit);
       let y = limit;
       for (let cut; (cut = within(fitting, y));) y = cut[0];
-      if (y > from + (limit - from) / 3) return y;
-      if (y > from + 2) best = Math.max(best, y);
+      if (holding(from, y) && (best === null || y > best + all / 5)) best = y;
+      if (y > from + all * 0.6 || (y > from + all / 3 && y > moved - edge * 2)) break;
     }
     return best;
   };
@@ -461,29 +491,46 @@ let paginate = #"""
   const ink = lines.concat(pictures);
   const first = ink.reduce((least, l) => Math.min(least, l.from), Infinity), end = solid.reduce((most, strip) => Math.max(most, strip[1]), 0);
   const rim = Math.max(0, Math.min(edge, first) - margin), torn = y => boxes.some(([top, bottom]) => top < y - 1 && bottom > y + 1);
-  if (head) head = Math.max(head, Math.min(first, head + edge / 2));
-  if (foot) foot += edge / 5;
+  // Text keeps the distance from what is fixed that it has on the first sheet.
+  const taken = foot, apart = head ? Math.max(edge / 5, Math.min(first - head, edge / 2)) : edge / 5;
+  // A part with this much room of its own above it has that distance by itself.
+  const spared = first < head ? head + apart : Math.min(first, head + apart);
+  if (foot) foot += apart;
+  if (head) head += apart;
   const pages = [];
   for (let y = 0, on = false; y < Infinity && pages.length <= 200;) {
     // The heads of the tables that go on here are drawn again.
     let again = heads.filter(h => h.from < y + 1 && y < h.to - 1 && h.height <= room / 4);
     again = again.filter(h => !again.some(o => o !== h && o.top < h.top && o.x <= h.x && o.x + o.width >= h.x + h.width));
     const mine = ink.filter(l => l.from >= y - 0.5), high = l => margin + head + l.from - y < edge / 3;
-    const above = pages.length ? Math.max(head, on && (again.length || mine.some(high)) ? rim : 0) : 0;
+    // A part that has that room itself, as a cover or a sheet of its own, gets
+    // none, nor does a picture that needs it.
+    const own = sheets.some(top => Math.abs(top - y) < 1.5) && !lines.some(l => l.from > y && l.from < y + room && l.to > y + room - taken);
+    const tall = pictures.find(p => Math.abs(p.from - y) < 1.5 && p.to - y > room - head - foot), low = own ? 0 : foot;
+    const near = ([top, bottom]) => bottom > y + 1 && top < y + spared - 1;
+    const free = own || tall || !(solid.some(near) || boxes.some(box => near(box) && box[1] - box[0] < room * 0.9));
+    const above = pages.length ? Math.max(free ? 0 : head, on && (again.length || mine.some(high)) ? rim : 0) : 0;
     let top = above + Math.max(0, ...again.map(h => h.height));
     // One pixel is allowed for: 297mm is a little more than A4 in whole points.
     let limit = y + room - top + 1;
     const asked = forced.find(f => f > y + 1 && f <= limit && !within(solid, f) && !within(rows, f) && left(f));
-    if (asked && !shown.some(([a, b]) => b > y + 1 && a < asked - 1)) { y = next(asked); on = false; continue; }
-    const last = !asked && !left(limit) && !(foot && end > limit - foot);
+    if (asked && !holding(y, asked)) { y = next(asked); on = false; continue; }
+    const last = !asked && !left(limit) && !(low && end > limit - taken);
     let to = asked || limit, line;
     if (!asked && !last) {
-      to = lowest(y, limit - foot);
-      if (rim > foot && to !== null && !torn(to) && mine.some(l => l.to <= to + 0.5 && margin + room - top - (l.to - y) < edge / 3)) {
+      to = lowest(y, limit - low);
+      if (rim > low && to !== null && !torn(to) && mine.some(l => l.to <= to + 0.5 && margin + room - top - (l.to - y) < edge / 3)) {
         const higher = lowest(y, limit - rim);
         if (higher !== null && !torn(higher)) to = higher;
       }
-      if (to === null) { again = []; top = above; to = lowest(y, limit) ?? limit; }
+      if (to === null) {
+        // Everything here is cut, but a picture that fits the sheet rather goes
+        // under what is fixed at its foot.
+        again = []; top = above; limit = y + room - top + 1;
+        const through = pictures.find(p => p.from < limit - low && p.to > limit - low && p.to <= limit);
+        to = lowest(y, limit - low) ?? (through ? through.to : limit - low);
+      }
+      if (ink.some(l => l.from < to - 1 && l.to > to + 1)) notes.cut = true;
       line = rows.find(row => row[2] && Math.abs(row[1] - to) < 1);
       if (line) to += Math.max(line[2], dot);
     }
@@ -504,16 +551,20 @@ let paginate = #"""
       if (l.to <= to + 0.5 && l.low > b && l.to > b - 9) b = Math.ceil(l.low / dot) * dot;
     }
     strips.push([0, a, innerWidth, b - a, 0, top + a - y]);
-    // WebKit draws a box that begins just at the end, as in the column beside
-    // what ends there, and a hair of it shows. All of it comes to a later sheet,
-    // so it is not painted on this one.
-    let after = false;
-    for (const [start, , , e] of boxes) if (Math.abs(start - to) < 0.5) { e.dataset.sandyAfterEnd = pages.length; after = true; }
+    // A box of which only an edge or its padding would show, before the end or
+    // after it, is not painted on that sheet. WebKit draws a hair even of one that
+    // begins just at the end.
+    const off = (e, page) => { e.dataset.sandyOff = `${e.dataset.sandyOff || ''} ${page}`; };
+    for (const box of boxes) {
+      const [start, bottom, , e, opens, closes] = box;
+      if (start < to + 0.5 && opens > to - 0.5) off(e, pages.length);
+      else if (start < to && closes < to + 0.5 && bottom > to + 0.5) { off(e, pages.length + 1); box[1] = to; }
+    }
     // What a box left where a printer cuts is said.
     const cuts = l => (pages.length && margin + top + l.from - y < edge / 3) || (!last && !asked && margin + room - top - (l.to - y) < edge / 3);
     if (rim && mine.some(l => l.to <= to + 0.5 && cuts(l))) notes.edge = true;
     on = !asked && !torn(to);
-    pages.push({ strips, from: y, end: to, top, after, links: [], targets: {} });
+    pages.push({ strips, from: y, end: to, top, links: [], targets: {} });
     if (last) break;
     y = next(line ? line[1] : to);
   }
@@ -766,7 +817,7 @@ final class Maker: NSObject, WKNavigationDelegate, WKUIDelegate {
     }
     // What is fixed and lies under or over the content, and all that is inside.
     func pinned(_ which: String) -> String {
-        "[data-sandy-fixed\(which)], [data-sandy-fixed\(which)] *, [data-sandy-before\(which)]::before, [data-sandy-after\(which)]::after"
+        "[data-sandy-fixed\(which)], [data-sandy-fixed\(which)] *"
     }
     // Takes each of these layers by itself, the page's number set if it asks.
     func take(_ which: [String], _ count: String, _ then: @escaping () -> Void) {
@@ -782,12 +833,10 @@ final class Maker: NSObject, WKNavigationDelegate, WKUIDelegate {
         if page == pages.count { pdf.closePDF(); drawn(); return }
         let count = numbered ? "html { counter-reset: page \(page + 1) pages \(pages.count) !important }" : ""
         take(page == 0 || numbered ? layers : [], count) {
-            // What is fixed is drawn by itself, and the sheet has its colour. What
-            // begins where the sheet ends is not painted on it.
-            var hidden = self.layers.isEmpty ? [] : [self.pinned("")]
-            if pages[page]["after"] as? Bool == true { hidden.append("[data-sandy-after-end=\"\(page)\"]") }
+            // What is fixed is drawn by itself, and the sheet has its colour.
+            let hidden = (self.layers.isEmpty ? "" : self.pinned("") + ", ") + "[data-sandy-off~=\"\(page)\"]"
             let clear = self.layers.contains("under") ? "html, body { background-color: transparent !important }" : ""
-            self.look(hidden.isEmpty ? clear : "\(hidden.joined(separator: ", ")) { visibility: hidden !important } \(clear)")
+            self.look("\(hidden) { visibility: hidden !important } \(clear)")
             pdf.beginPDFPage(nil); pdf.setFillColor(self.paint); pdf.fill(CGRect(origin: .zero, size: paper))
             if let under = self.fixed["under"] { self.lay(under, 0, 0, pdf) }
             self.draw(pages, page, 0, pdf)

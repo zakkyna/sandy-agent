@@ -1147,6 +1147,134 @@ mod mac {
         assert!(said.contains("hides it"), "{said}");
     }
 
+    // Use: an invitation whose photo and veil are the ::before and ::after of the
+    // page, with the words lifted above them, then the same with nothing lifted.
+    #[test]
+    fn a_ground_drawn_by_before_and_after_does_not_swallow_the_words() {
+        let job = Job::new();
+        let page = |lifted: &str| {
+            format!(
+                "<style>@page{{margin:0}}body::before{{content:'';position:fixed;inset:0;background:#c00}}body::after{{content:'';position:fixed;inset:0;background:rgba(0,0,0,.5);pointer-events:none}}main{{{lifted}}}main:first-child:last-child h1{{color:#0f0;font:900 60px Arial;padding:80px}}</style><main><h1>Lina and Omar invite you</h1></main>"
+            )
+        };
+        let said = job.make(json!({"name": "a.pdf", "html": page("position:relative;z-index:1")}));
+        assert!(!said.contains("hides it"), "{said}");
+        let seen = &job.pages("out/a.pdf")[0];
+        let (words, ground) = (seen.count(green), seen.count(dim_red));
+        assert!(
+            words > seen.width * 10 && ground > seen.rgb.len() / 2,
+            "{words} {ground} {said}"
+        );
+        // The ground alone lies on the words.
+        let said =
+            job.make(json!({"name": "a.pdf", "html": page("").replace("rgba(0,0,0,.5)", "none")}));
+        assert!(said.contains("hides it"), "{said}");
+    }
+
+    // Use: rules of a house and a song book with a frame on every sheet.
+    #[test]
+    fn a_frame_on_every_sheet_keeps_the_text_off_its_lines() {
+        let job = Job::new();
+        // The rows of a page: where the lines of its frame and its words are.
+        let rows = |page: &Pixels, colour: fn([u8; 3]) -> bool| -> Vec<usize> {
+            let rows = page.rgb.chunks(page.width).enumerate();
+            rows.filter(|(_, row)| row.iter().filter(|&&c| colour(c)).count() > 3)
+                .map(|(y, _)| y)
+                .collect()
+        };
+        let text = "<p>The door is locked at ten and the key hangs by the stairs, where all who live here find it.</p>".repeat(70);
+        for frame in [
+            "main::before{content:'';position:fixed;inset:0;border:6px solid #c00}",
+            "main::before{content:'';position:fixed;inset:6px;outline:6px solid #c00;outline-offset:-6px}",
+        ] {
+            job.make(json!({"name": "a.pdf", "html": format!("<style>@page{{margin:15mm}}{frame}main{{padding:30px;font:16px Arial}}</style><main><h1>House rules</h1>{text}</main>")}));
+            let pages = job.pages("out/a.pdf");
+            assert!(pages.len() > 2);
+            for page in &pages {
+                let (words, near) = (rows(page, black), page.height / 100);
+                let lines: Vec<usize> = page.rgb[page.width / 2..]
+                    .iter()
+                    .step_by(page.width)
+                    .enumerate()
+                    .filter(|&(_, &c)| red(c))
+                    .map(|(y, _)| y)
+                    .collect();
+                let half = page.height / 2;
+                let upper = lines.iter().rfind(|&&y| y < half).unwrap();
+                let lower = lines.iter().find(|&&y| y > half).unwrap();
+                assert!(
+                    words[0] > upper + near && words[words.len() - 1] + near < *lower,
+                    "{upper} {} {} {lower} {frame} {}",
+                    words[0],
+                    words[words.len() - 1],
+                    page.said
+                );
+            }
+        }
+        // Songs that leave that room themselves stand on each sheet as on the first.
+        let songs = "<section><h1>Song</h1><b>1</b></section>".repeat(3);
+        let said = job.make(json!({"name": "a.pdf", "html": format!("<style>@page{{margin:0}}*{{box-sizing:border-box;margin:0}}i{{position:fixed;inset:8mm;border:6px solid #c00}}section{{height:100vh;padding:25mm;position:relative}}b{{position:absolute;bottom:13mm}}</style><i></i>{songs}")}));
+        assert!(said.contains(": 3 pages,"), "{said}");
+        let pages = job.pages("out/a.pdf");
+        for page in &pages {
+            assert_eq!(rows(page, black), rows(&pages[0], black), "{}", page.said);
+        }
+        // A photo as tall as the sheet goes under the foot of the page, not over
+        // the end of the sheet.
+        let job = job.shot("attached/a.png", 300, 200);
+        job.make(json!({"name": "a.pdf", "html": "<style>@page{margin:0}*{margin:0}footer{position:fixed;bottom:0;padding:20px}img{display:block;width:100%;height:100vh}</style><footer>1</footer><img src=attached/a.png><p>The garden in June</p>"}));
+        let pages = job.pages("out/a.pdf");
+        let red: Vec<usize> = pages.iter().map(|page| page.count(red)).collect();
+        assert!(
+            red.len() == 2 && red[0] * 100 > pages[0].rgb.len() * 98 && red[1] == 0,
+            "{red:?}"
+        );
+    }
+
+    // Use: tips on cards in two columns, recipes that are each to stay whole, and
+    // an album whose photos stand in columns.
+    #[test]
+    fn cards_side_by_side_fill_the_sheet_and_large_ones_stay_whole() {
+        let job = Job::new().shot("attached/a.png", 300, 200);
+        let text = "Water the beans before noon and turn the pots to the light. ";
+        let column = |most: usize| -> String {
+            let cards = (0..14).map(|n| {
+                format!(
+                    "<div class=k><h3>Tip {n}</h3><p>{}</p></div>",
+                    text.repeat(1 + n % most * 2)
+                )
+            });
+            format!("<div>{}</div>", cards.collect::<String>())
+        };
+        for whole in ["", "break-inside:avoid"] {
+            job.make(json!({"name": "a.pdf", "html": format!("<style>.r{{display:flex;gap:16px;font:14px Arial}}.r div{{flex:1}}.k{{border:2px solid #000;padding:12px;margin-bottom:14px;{whole}}}</style><h1>Tips</h1><div class=r>{}{}</div>", column(3), column(2))}));
+            let pages = job.pages("out/a.pdf");
+            for page in &pages[..pages.len() - 1] {
+                let last = page.rgb.iter().rposition(|&c| black(c)).unwrap() / page.width;
+                assert!(last * 100 > page.height * 60, "{last} {}", page.said);
+            }
+        }
+        // Each takes half a sheet and more.
+        let recipes: String = (1..=4)
+            .map(|n| format!("<div style='break-inside:avoid;border:1px solid;height:520px'>Soup {n}<p style='margin-top:440px'>End {n}</p></div>"))
+            .collect();
+        job.make(json!({"name": "a.pdf", "html": format!("<h1>Soups</h1>{recipes}")}));
+        let read = job.read("out/a.pdf");
+        for page in read.split("[page ").skip(1) {
+            assert_eq!(
+                page.matches("Soup ").count(),
+                page.matches("End ").count(),
+                "{read}"
+            );
+        }
+        // No place is free in all columns: it is said.
+        let photos = |height: usize| {
+            format!("<div>{}</div>", format!("<img src=attached/a.png style='display:block;width:100%;height:{height}px;margin-bottom:8px'>").repeat(12))
+        };
+        let said = job.make(json!({"name": "a.pdf", "html": format!("<style>.r{{display:flex;gap:8px}}.r div{{flex:1}}</style><div class=r>{}{}{}</div>", photos(290), photos(230), photos(170))}));
+        assert!(said.contains("cuts through a picture"), "{said}");
+    }
+
     // Use: a certificate as tall as the sheet, and a CV whose coloured side
     // column is shorter than the other.
     #[test]
