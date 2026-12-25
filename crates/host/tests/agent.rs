@@ -2253,6 +2253,26 @@ fn a_draft_read_back_is_not_named_as_read() {
     );
 }
 
+// Use: a person asks about a file that turns out to be damaged. Sandy did look
+// at it, which is not "only wrote this answer".
+#[test]
+fn a_file_that_could_not_be_opened_was_looked_at() {
+    for path in ["attached/locked.docx", "./attached/locked.docx"] {
+        let desk = Desk::new();
+        desk.ask("What is in it?", &[("locked.docx", b"not a zip")]);
+        let brain = Prepared::new([
+            call("c", "read_file", json!({"paths":[path]})),
+            say("I could not open it."),
+        ]);
+        run_until_idle(desk.workspace(), &brain, &sandy_host::tools::Toolbox::new());
+        assert_eq!(
+            desk.turn(0)["reply"]["did"],
+            json!([{"kind":"read","times":1,"files":[]}]),
+            "{path}"
+        );
+    }
+}
+
 // Use: a file is handed over again as it was, and fifty others lie between. It
 // counts as handed over then, so it is not the one that makes room.
 #[test]
