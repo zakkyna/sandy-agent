@@ -1,0 +1,324 @@
+//! The adapter against a pretend maker on this computer.
+#[path = "common/maker.rs"]
+mod maker;
+
+use maker::{Maker, Reply, events};
+use sandy_core::agent::{Brain, Call, Entry, Outcome, Picture, Step, ToolSpec, Trouble};
+use sandy_core::policy::gate::Kind;
+use sandy_core::ports::Cancellation;
+use sandy_core::protocol_chat::{BrainMaker, BrainState};
+use sandy_host::brains::Connection;
+use serde_json::{Value, json};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
+
+struct Stop(AtomicBool);
+impl Cancellation for Stop {
+    fn cancelled(&self) -> bool {
+        self.0.load(Ordering::SeqCst)
+    }
+}
+
+fn open(url: &str) -> (tempfile::TempDir, Connection) {
+    let folder = tempfile::tempdir().unwrap();
+    let brain = Connection::open(folder.path(), Some(url), Box::new(|| {})).unwrap();
+    (folder, brain)
+}
+
+fn tool() -> ToolSpec {
+    ToolSpec {
+        name: "read_file".into(),
+        description: "Reads files.".into(),
+        parameters: json!({"type":"object","properties":{"paths":{"type":"array","items":{"type":"string"}}}}),
+        kind: Kind::Read,
+    }
+}
+
+fn person(text: &str) -> Entry {
+    Entry::Person {
+        text: text.into(),
+        files: vec!["attached/bill.pdf".into()],
+    }
+}
+
+fn ask(brain: &Connection, talk: &[Entry]) -> Result<Step, Trouble> {
+    brain.next("Be Sandy.", talk, &[tool()], &Stop(AtomicBool::new(false)))
+}
+
+fn answer(text: &str) -> Value {
+    json!({"type":"message","role":"assistant","content":[{"type":"output_text","text":text}]})
+}
+
+// Use: a person asks about an attached file and gets words back.
+#[test]
+fn a_request_goes_out_whole_and_an_answer_comes_back() {
+    let maker = Maker::serve(|_| Reply::Events(events(&[answer("Due Friday.")], 9, 3)));
+    let (_folder, brain) = open(&maker.url);
+    assert_eq!(
+        brain.state(),
+        BrainState::Ready {
+            with: BrainMaker::Test
+        }
+    );
+    let talk = [
+        person("When is it due?"),
+        Entry::Said {
+            text: "Here.".into(),
+            files: vec!["results/a.pdf".into()],
+            keep: None,
+        },
+        Entry::Sandy("This was stopped.".into()),
+    ];
+    let step = ask(&brain, &talk).unwrap();
+    assert_eq!((step.say.as_str(), step.calls.len()), ("Due Friday.", 0));
+    assert_eq!((step.used.input, step.used.output, step.keep), (9, 3, None));
+
+    let sent = maker.requests().remove(0);
+    assert_eq!(
+        (sent.path.as_str(), sent.bearer.clone()),
+        ("/v1/responses", None)
+    );
+    let body = sent.json();
+    assert_eq!(body["instructions"], "Be Sandy.");
+    assert_eq!(
+        (&body["store"], &body["stream"]),
+        (&json!(false), &json!(true))
+    );
+    // The preview refuses these fields.
+    for field in [
+        "max_output_tokens",
+        "temperature",
+        "previous_response_id",
+        "metadata",
+    ] {
+        assert!(body.get(field).is_none(), "{field}");
+    }
+    assert_eq!(maker::flat_tools(&body), ["read_file"]);
+    let input = body["input"].as_array().unwrap();
+    assert_eq!(input[0]["role"], "user");
+    assert_eq!(
+        input[0]["content"][0]["text"],
+        "When is it due?\n\nAttached files: attached/bill.pdf"
+    );
+    assert_eq!(input[1]["role"], "assistant");
+    // The templates of local models take a system message only at the start,
+    // so a program on this computer hears Sandy as a user.
+    assert_eq!(input[2]["role"], "user");
+}
+
+// Use: Sandy reads a picture for the person. What the model thought and asked
+// goes back unchanged, once, with the outcome after it.
+#[test]
+fn a_call_goes_back_with_its_reasoning_and_its_picture() {
+    let reasoning =
+        json!({"type":"reasoning","id":"rs_1","summary":[],"encrypted_content":"sealed"});
+    let call = json!({"type":"function_call","id":"fc_1","call_id":"c1","name":"read_file",
+        "arguments":"{\"paths\":[\"attached/bill.pdf\"]}"});
+    let first = [reasoning.clone(), call.clone()];
+    let turn = std::sync::atomic::AtomicUsize::new(0);
+    let maker = Maker::serve(move |_| match turn.fetch_add(1, Ordering::SeqCst) {
+        0 => Reply::Events(events(&first, 1, 1)),
+        _ => Reply::Events(events(&[answer("42")], 1, 1)),
+    });
+    let (_folder, brain) = open(&maker.url);
+    let step = ask(&brain, &[person("Read it")]).unwrap();
+    assert_eq!(
+        step.calls,
+        [Call {
+            id: "c1".into(),
+            tool: "read_file".into(),
+            arguments: json!({"paths":["attached/bill.pdf"]}),
+        }]
+    );
+    let talk = [
+        person("Read it"),
+        Entry::Said {
+            text: step.say,
+            files: vec![],
+            keep: step.keep,
+        },
+        Entry::Call(step.calls[0].clone()),
+        Entry::Outcome {
+            call: "c1".into(),
+            outcome: Outcome::Done {
+                text: "page 1".into(),
+                pictures: vec![Picture {
+                    media_type: "image/png".into(),
+                    bytes: b"abc".to_vec(),
+                }],
+                made: vec![],
+            },
+        },
+    ];
+    assert_eq!(ask(&brain, &talk).unwrap().say, "42");
+    let input = maker.requests()[1].json()["input"].clone();
+    assert_eq!(input[1], reasoning);
+    assert_eq!(input[2], call);
+    assert_eq!(input[3]["type"], "function_call_output");
+    assert_eq!(input[3]["call_id"], "c1");
+    assert_eq!(
+        input[3]["output"],
+        json!([{"type":"input_text","text":"page 1"},
+               {"type":"input_image","image_url":"data:image/png;base64,YWJj"}])
+    );
+    assert_eq!(input.as_array().unwrap().len(), 4);
+}
+
+// Fault: the program was updated or the step was stored without what the maker
+// kept. The call is written anew, also one whose arguments could not be read.
+#[test]
+fn a_call_without_kept_items_is_written_from_the_journal() {
+    let maker = Maker::serve(|_| Reply::Events(events(&[answer("ok")], 1, 1)));
+    let (_folder, brain) = open(&maker.url);
+    let talk = [
+        person("Read it"),
+        Entry::Call(Call {
+            id: "c1".into(),
+            tool: "read_file".into(),
+            arguments: Value::String("{broken".into()),
+        }),
+        Entry::Outcome {
+            call: "c1".into(),
+            outcome: Outcome::Refused("Not done.".into()),
+        },
+    ];
+    ask(&brain, &talk).unwrap();
+    let input = maker.requests()[0].json()["input"].clone();
+    assert_eq!(
+        input[1],
+        json!({"type":"function_call","call_id":"c1","name":"read_file","arguments":"{broken"})
+    );
+    assert_eq!(input[2]["output"], "Not done.");
+}
+
+// Fault: the network drops, a limit is reached, the server is down, the chat is
+// too long, or the answer is cut before it is complete.
+#[test]
+fn every_failure_is_one_trouble() {
+    let error = |code: &str| json!({"error":{"code":code}});
+    let half = vec![json!({"type":"response.output_item.done","item":answer("half")})];
+    let cases: Vec<(Box<dyn Fn() -> Reply + Send + Sync>, Trouble)> = vec![
+        (
+            Box::new(move || Reply::Json(401, error("x"))),
+            Trouble::SignedOut,
+        ),
+        (
+            Box::new(move || Reply::Json(503, json!({"detail":"later"}))),
+            Trouble::Offline,
+        ),
+        (
+            Box::new(move || Reply::Json(429, error("x"))),
+            Trouble::Limit { until: None },
+        ),
+        (
+            Box::new(move || Reply::Json(400, error("context_length_exceeded"))),
+            Trouble::TooLong,
+        ),
+        (
+            Box::new(move || {
+                Reply::Json(
+                    400,
+                    json!({"error":{"type":"exceed_context_size_error","code":400}}),
+                )
+            }),
+            Trouble::TooLong,
+        ),
+        (
+            Box::new(move || Reply::Json(400, error("nonsense"))),
+            Trouble::Broken,
+        ),
+        (
+            Box::new(move || Reply::Events(half.clone())),
+            Trouble::Offline,
+        ),
+        (
+            Box::new(|| Reply::Raw("HTTP/1.1 200 OK\r\nContent-Length: 999\r\n\r\ndata: {".into())),
+            Trouble::Offline,
+        ),
+        (
+            Box::new(|| {
+                Reply::Events(vec![
+                    json!({"type":"response.failed","response":{"error":{"code":"subscription_sharing_usage_limit_exceeded"}}}),
+                ])
+            }),
+            Trouble::Limit { until: None },
+        ),
+        (
+            Box::new(|| Reply::Events(vec![json!({"type":"response.incomplete","response":{}})])),
+            Trouble::Broken,
+        ),
+        (
+            Box::new(|| Reply::Events(vec![json!({"type":"error","code":"server_error"})])),
+            Trouble::Offline,
+        ),
+        // Completed, but with neither words nor a call.
+        (
+            Box::new(|| Reply::Events(events(&[], 1, 0))),
+            Trouble::Broken,
+        ),
+    ];
+    for (at, (reply, expected)) in cases.into_iter().enumerate() {
+        let maker = Maker::serve(move |_| reply());
+        let (_folder, brain) = open(&maker.url);
+        assert_eq!(ask(&brain, &[person("Hi")]), Err(expected), "case {at}");
+    }
+    let maker = Maker::start([Err(Trouble::Limit { until: None })]);
+    let (_folder, brain) = open(&maker.url);
+    let Err(Trouble::Limit { until: Some(until) }) = ask(&brain, &[person("Hi")]) else {
+        panic!("a limit with its time");
+    };
+    let now = std::time::UNIX_EPOCH.elapsed().unwrap().as_millis() as u64;
+    assert!(until.0 > now + 50_000 && until.0 <= now + 60_000);
+    let (_folder, brain) = open("http://127.0.0.1:1");
+    assert_eq!(ask(&brain, &[person("Hi")]), Err(Trouble::Offline));
+}
+
+// Use: the person presses Stop while the model is still writing.
+#[test]
+fn stop_cuts_the_connection_at_once() {
+    let (left, gone) = std::sync::mpsc::channel();
+    let maker =
+        Maker::serve(move |_| Reply::Hold(vec![json!({"type":"response.created"})], left.clone()));
+    let (_folder, brain) = open(&maker.url);
+    let stop = std::sync::Arc::new(Stop(AtomicBool::new(false)));
+    let press = stop.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(300));
+        press.0.store(true, Ordering::SeqCst);
+    });
+    let started = Instant::now();
+    assert!(brain.next("", &[person("Hi")], &[], stop.as_ref()).is_err());
+    assert!(started.elapsed() < Duration::from_millis(1300));
+    gone.recv_timeout(Duration::from_secs(1))
+        .expect("the server sees the connection end");
+}
+
+// Misuse: something sets SANDY_BRAIN_URL so that chats and files leave the
+// computer.
+#[test]
+fn a_brain_address_off_this_computer_is_refused() {
+    let folder = tempfile::tempdir().unwrap();
+    for url in [
+        "http://example.com:8080",
+        "https://127.0.0.1:8080",
+        "http://localhost:8080",
+        "http://127.0.0.2:8080",
+        "http://127.0.0.1.example.com",
+        "http://127.0.0.1@example.com",
+        "http://127.0.0.1:8080@example.com",
+        "http://[::2]:8080",
+        "http://127.0.0.1:8080/elsewhere",
+        "",
+    ] {
+        assert!(
+            Connection::open(folder.path(), Some(url), Box::new(|| {})).is_err(),
+            "{url}"
+        );
+    }
+    for url in ["http://127.0.0.1:8080", "http://[::1]:8080/"] {
+        assert!(
+            Connection::open(folder.path(), Some(url), Box::new(|| {})).is_ok(),
+            "{url}"
+        );
+    }
+}

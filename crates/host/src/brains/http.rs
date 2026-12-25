@@ -1,0 +1,295 @@
+//! Just enough HTTP/1.1 for the brain and its sign-in. It is written here
+//! because Stop has to cut the connection while a read is waiting, which needs
+//! the socket. No redirects are followed and no connection is used twice.
+use rustls::pki_types::ServerName;
+use std::io::{self, BufRead, BufReader, Read, Write};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, Shutdown, SocketAddr, TcpStream, ToSocketAddrs};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::Duration;
+
+/// An address. Plain http is accepted for this computer only.
+#[derive(Clone, Debug)]
+pub struct Url {
+    tls: bool,
+    host: String,
+    port: u16,
+    path: String,
+}
+
+impl Url {
+    pub fn parse(text: &str) -> Option<Self> {
+        let (tls, rest) = match text.strip_prefix("https://") {
+            Some(rest) => (true, rest),
+            None => (false, text.strip_prefix("http://")?),
+        };
+        let (authority, path) = match rest.find('/') {
+            Some(at) => rest.split_at(at),
+            None => (rest, "/"),
+        };
+        if text.chars().any(|c| c.is_ascii_control() || c == ' ') || authority.contains('@') {
+            return None;
+        }
+        let default = if tls { 443 } else { 80 };
+        let (host, port) = if let Some(rest) = authority.strip_prefix('[') {
+            let (host, port) = rest.split_once(']')?;
+            let port = match port.strip_prefix(':') {
+                Some(port) => port.parse().ok()?,
+                None if port.is_empty() => default,
+                None => return None,
+            };
+            (host, port)
+        } else {
+            match authority.split_once(':') {
+                Some((host, port)) => (host, port.parse().ok()?),
+                None => (authority, default),
+            }
+        };
+        let url = Self {
+            tls,
+            host: host.to_owned(),
+            port,
+            path: path.to_owned(),
+        };
+        (!url.host.is_empty() && (tls || url.loopback())).then_some(url)
+    }
+
+    /// Exactly 127.0.0.1 or ::1. A name such as localhost can point elsewhere.
+    pub fn loopback(&self) -> bool {
+        self.host
+            .parse::<IpAddr>()
+            .is_ok_and(|ip| ip == Ipv4Addr::LOCALHOST || ip == Ipv6Addr::LOCALHOST)
+    }
+
+    pub fn path(&self) -> &str {
+        &self.path
+    }
+
+    fn authority(&self) -> String {
+        if self.host.contains(':') {
+            format!("[{}]:{}", self.host, self.port)
+        } else {
+            format!("{}:{}", self.host, self.port)
+        }
+    }
+}
+
+/// Ends an exchange from another thread.
+#[derive(Default)]
+pub struct Cut {
+    cut: AtomicBool,
+    socket: Mutex<Option<TcpStream>>,
+}
+
+impl Cut {
+    pub fn cut(&self) {
+        let socket = self.socket.lock().unwrap();
+        self.cut.store(true, Ordering::SeqCst);
+        if let Some(socket) = socket.as_ref() {
+            let _ = socket.shutdown(Shutdown::Both);
+        }
+    }
+
+    fn hold(&self, stream: &TcpStream) -> io::Result<()> {
+        let mut socket = self.socket.lock().unwrap();
+        if self.cut.load(Ordering::SeqCst) {
+            return Err(io::ErrorKind::ConnectionAborted.into());
+        }
+        *socket = Some(stream.try_clone()?);
+        Ok(())
+    }
+}
+
+pub struct Request<'a> {
+    pub url: &'a Url,
+    /// With a body it is a POST, without one a GET.
+    pub body: Option<(&'a str, &'a [u8])>,
+    pub bearer: Option<&'a str>,
+    /// The longest silence that is waited for.
+    pub patience: Duration,
+}
+
+pub struct Response {
+    pub status: u16,
+    /// Seconds, when the server names them.
+    pub retry_after: Option<u64>,
+    pub body: Box<dyn BufRead + Send>,
+}
+
+impl Response {
+    /// The whole body as JSON, or null when it is not that.
+    pub fn json(self) -> io::Result<serde_json::Value> {
+        let mut bytes = Vec::new();
+        self.body.take(1 << 20).read_to_end(&mut bytes)?;
+        Ok(serde_json::from_slice(&bytes).unwrap_or_default())
+    }
+}
+
+trait Duplex: Read + Write + Send {}
+impl<T: Read + Write + Send> Duplex for T {}
+
+fn tls_config() -> io::Result<Arc<rustls::ClientConfig>> {
+    static CONFIG: OnceLock<Option<Arc<rustls::ClientConfig>>> = OnceLock::new();
+    CONFIG
+        .get_or_init(|| {
+            let mut roots = rustls::RootCertStore::empty();
+            roots.add_parsable_certificates(rustls_native_certs::load_native_certs().certs);
+            // rustls marks ring as deprecated for lacking post-quantum key
+            // exchange. Its other provider carries a licence this project does
+            // not take.
+            #[allow(deprecated)]
+            let provider = Arc::new(rustls::crypto::ring::default_provider());
+            let config = rustls::ClientConfig::builder_with_provider(provider)
+                .with_safe_default_protocol_versions()
+                .ok()?
+                .with_root_certificates(roots)
+                .with_no_client_auth();
+            Some(Arc::new(config))
+        })
+        .clone()
+        .ok_or_else(|| io::Error::other("no TLS"))
+}
+
+fn connect(url: &Url) -> io::Result<TcpStream> {
+    let addresses: Vec<SocketAddr> = (url.host.as_str(), url.port).to_socket_addrs()?.collect();
+    let mut failed = io::Error::from(io::ErrorKind::NotFound);
+    for address in addresses {
+        match TcpStream::connect_timeout(&address, Duration::from_secs(10)) {
+            Ok(stream) => return Ok(stream),
+            Err(error) => failed = error,
+        }
+    }
+    Err(failed)
+}
+
+pub fn send(request: Request, cut: &Cut) -> io::Result<Response> {
+    let url = request.url;
+    let socket = connect(url)?;
+    cut.hold(&socket)?;
+    socket.set_read_timeout(Some(request.patience))?;
+    socket.set_write_timeout(Some(Duration::from_secs(60)))?;
+    let mut stream: Box<dyn Duplex> = if url.tls {
+        let name = ServerName::try_from(url.host.clone()).map_err(io::Error::other)?;
+        let session =
+            rustls::ClientConnection::new(tls_config()?, name).map_err(io::Error::other)?;
+        Box::new(rustls::StreamOwned::new(session, socket))
+    } else {
+        Box::new(socket)
+    };
+    let method = if request.body.is_some() {
+        "POST"
+    } else {
+        "GET"
+    };
+    let mut head = format!(
+        "{method} {} HTTP/1.1\r\nHost: {}\r\nUser-Agent: Sandy/{}\r\nConnection: close\r\nAccept-Encoding: identity\r\n",
+        url.path,
+        url.authority(),
+        env!("CARGO_PKG_VERSION"),
+    );
+    if let Some(token) = request.bearer {
+        if token.chars().any(|c| c.is_ascii_control()) {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
+        head.push_str(&format!("Authorization: Bearer {token}\r\n"));
+    }
+    if let Some((kind, body)) = request.body {
+        head.push_str(&format!(
+            "Content-Type: {kind}\r\nContent-Length: {}\r\n",
+            body.len()
+        ));
+    }
+    head.push_str("\r\n");
+    stream.write_all(head.as_bytes())?;
+    if let Some((_, body)) = request.body {
+        stream.write_all(body)?;
+    }
+    stream.flush()?;
+
+    let mut reader = BufReader::new(stream);
+    let status = line(&mut reader)?
+        .split(' ')
+        .nth(1)
+        .and_then(|s| s.parse().ok())
+        .ok_or(io::ErrorKind::InvalidData)?;
+    let (mut length, mut chunked, mut retry_after) = (None, false, None);
+    for _ in 0..200 {
+        let header = line(&mut reader)?;
+        if header.is_empty() {
+            let body: Box<dyn BufRead + Send> = if chunked {
+                Box::new(BufReader::new(Chunked {
+                    inner: reader,
+                    left: 0,
+                    done: false,
+                }))
+            } else if let Some(length) = length {
+                Box::new(reader.take(length))
+            } else {
+                Box::new(reader)
+            };
+            return Ok(Response {
+                status,
+                retry_after,
+                body,
+            });
+        }
+        if let Some((name, value)) = header.split_once(':') {
+            let value = value.trim();
+            match name.to_ascii_lowercase().as_str() {
+                "content-length" => length = value.parse::<u64>().ok(),
+                "transfer-encoding" => chunked = value.eq_ignore_ascii_case("chunked"),
+                "retry-after" => retry_after = value.parse().ok(),
+                _ => {}
+            }
+        }
+    }
+    Err(io::ErrorKind::InvalidData.into())
+}
+
+/// One line without its end. The end of the stream inside it is an error.
+pub fn line(reader: &mut impl BufRead) -> io::Result<String> {
+    let mut text = String::new();
+    reader.take(64 * 1024).read_line(&mut text)?;
+    if text.pop() != Some('\n') {
+        return Err(io::ErrorKind::UnexpectedEof.into());
+    }
+    if text.ends_with('\r') {
+        text.pop();
+    }
+    Ok(text)
+}
+
+struct Chunked<R> {
+    inner: R,
+    left: u64,
+    done: bool,
+}
+
+impl<R: BufRead> Read for Chunked<R> {
+    fn read(&mut self, out: &mut [u8]) -> io::Result<usize> {
+        if self.done || out.is_empty() {
+            return Ok(0);
+        }
+        if self.left == 0 {
+            let size = line(&mut self.inner)?;
+            let size = size.split(';').next().unwrap_or_default().trim();
+            self.left = u64::from_str_radix(size, 16).map_err(|_| io::ErrorKind::InvalidData)?;
+            if self.left == 0 {
+                self.done = true;
+                return Ok(0);
+            }
+        }
+        let most = out
+            .len()
+            .min(usize::try_from(self.left).unwrap_or(usize::MAX));
+        let read = self.inner.read(&mut out[..most])?;
+        if read == 0 {
+            return Err(io::ErrorKind::UnexpectedEof.into());
+        }
+        self.left -= read as u64;
+        if self.left == 0 && !line(&mut self.inner)?.is_empty() {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
+        Ok(read)
+    }
+}
