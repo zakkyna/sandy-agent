@@ -102,7 +102,8 @@ New direct app dependencies are `file_selector` 1.1.0 and `crypto` 3.0.8, both B
 - The system file window was not pressed by anyone. The release build's screen was not seen.
 - No real model (T08), no phone (T10b). Topics, moving messages, the shelf and the news feed are the second part of T06.
 - Stop and Resume on a running line were tested with a stand-in program only. The real program finishes this work in under a second.
-- The same amount asked a second time ends in "needs a look" with unfinished drafts. That is the program's current behaviour.
+- The same amount asked a second time, or naming the price an item already has, ends in "needs a look" with unfinished drafts. This is a known fault in the scripted worker, not yet fixed.
+- A list takes one page. A longer one, about 41 items with short names, is answered with the number of items that fit. Sandy does not make a second page.
 - A file attached and then edited before Send goes with its current content when its size is unchanged.
 - The app assumes authority generation 1. A restore (T09) changes it.
 - The app no longer uses the macOS App Sandbox, so that it can start its work program. The security review of that and of the socket is still open.
