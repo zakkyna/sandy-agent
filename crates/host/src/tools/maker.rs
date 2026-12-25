@@ -234,7 +234,16 @@ pub(super) fn make_document(
         }
         _ => return Err("Give either html or source.".into()),
     };
-    let path = job.folder_in("out")?.join(name);
+    // out/ and every folder of the name, none of them a link.
+    let mut within = String::from("out");
+    job.folder_in(&within)?;
+    if let Some((folders, _)) = name.rsplit_once('/') {
+        for folder in folders.split('/') {
+            within = format!("{within}/{folder}");
+            job.folder_in(&within)?;
+        }
+    }
+    let path = job.root.join("out").join(name);
     // An earlier draft of this name would pass for what could not be made.
     let _ = fs::remove_file(&path);
     let page = Page {
