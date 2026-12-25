@@ -86,9 +86,8 @@ void main() {
   test('an old refusal does not survive Undo or a changed file', () async {
     var refuse = true;
     final box = _copied(
-      (_) async => refuse
-          ? const RefusedReply('unavailable')
-          : const OverviewReply('view', '1'),
+      (_) async =>
+          refuse ? const RefusedReply('unavailable') : const ChatReply('1'),
     );
     await Future<void>.delayed(Duration.zero);
     final r = box.requests.single;

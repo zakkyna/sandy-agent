@@ -145,7 +145,7 @@ void main() {
       ports: Ports(catalog: FixtureCatalog(bakerySnapshot)),
       onSend: (_) async {
         sent++;
-        return const OverviewReply('view', '1');
+        return const ChatReply('1');
       },
     );
     final skill = bakerySnapshot.items.firstWhere((i) => i.target == 'skill');
@@ -191,7 +191,7 @@ void main() {
       tester,
       DraftStore(tempDir()),
       ports: Ports(transfer: transfer),
-      onSend: (_) async => const OverviewReply('view', '1'),
+      onSend: (_) async => const ChatReply('1'),
     );
     const other = Ref(
       kind: 'attachment',

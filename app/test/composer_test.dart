@@ -317,7 +317,7 @@ void main() {
       DraftStore(tempDir()),
       onSend: (frozen) async {
         sent.add(frozen);
-        return const OverviewReply('view', '1');
+        return const ChatReply('1');
       },
     );
     Future<void> enter({LogicalKeyboardKey? with_}) async {

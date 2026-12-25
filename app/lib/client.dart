@@ -12,11 +12,8 @@ const workStates = {
   'pending',
   'pending_inputs',
   'running',
-  'waiting',
-  'needs_permission',
-  'changed',
-  'paused',
   'interrupted',
+  'paused',
   'needs_review',
   'finished',
   'stopped',
@@ -41,15 +38,8 @@ Map<String, Object?> controlWork({
 };
 
 class ControlReply extends HostReply {
-  const ControlReply(
-    this.commandId,
-    this.workId,
-    this.state,
-    this.resultId,
-    this.resultVersion,
-  );
+  const ControlReply(this.commandId, this.workId, this.state);
   final String commandId, workId, state;
-  final String? resultId, resultVersion;
   @override
   bool get operationEnabled => true;
 }
@@ -103,72 +93,6 @@ sealed class HostReply {
   bool get operationEnabled => false;
 }
 
-enum SandyReplyCode {
-  needsFile,
-  cannotDoYet,
-  oneFileOnly,
-  fileUnclear,
-  whichFile,
-  listStopped,
-
-  /// A file came without a word; the app offers the sentence for it.
-  whatToDo,
-
-  /// Every price the request asks for is already so.
-  already,
-
-  /// The list asked for is already made.
-  alreadyMade,
-
-  /// The list is asked for while a question about it waits.
-  stillAsking,
-
-  /// A newer answer: Sandy did answer, but this app cannot word it.
-  other,
-}
-
-/// Sandy's answer to a message it cannot work on. The app writes the sentence.
-class SandyReply {
-  const SandyReply(
-    this.messageId,
-    this.code,
-    this.scripted, {
-    this.name,
-    this.reason,
-    this.stated,
-    this.sum,
-    this.item,
-    this.amount,
-    this.can = const [],
-    this.choices = const [],
-  });
-  final String messageId;
-  final SandyReplyCode code;
-
-  /// Whether fixed rules gave the answer, not a model.
-  final bool scripted;
-  final String? name, reason;
-
-  /// The file's own total and the sum of its rows, when they differ.
-  final String? stated, sum;
-
-  /// The name in the file that Sandy cannot print.
-  final String? item;
-
-  /// The price that is already so.
-  final String? amount;
-  final List<String> can;
-
-  /// The files the person may have meant, the newest first.
-  final List<FileChoice> choices;
-}
-
-/// A finished file to pick from.
-class FileChoice {
-  const FileChoice(this.resultId, this.version, this.title, this.name);
-  final String resultId, version, title, name;
-}
-
 /// The program holds the request under [messageId].
 class SentReply extends HostReply {
   const SentReply(this.commandId, this.messageId);
@@ -191,97 +115,7 @@ class SentMessage {
   final List<Object?> parts;
 }
 
-/// What a person may do with a file now. The host decides.
-enum CardState { checked, incomplete, outdated, changedOutside }
-
-enum CheckOutcome { pass, fail, missing, stated }
-
-/// One value that differs from the version before.
-class ResultChange {
-  const ResultChange(
-    this.name,
-    this.before,
-    this.after,
-    this.at, [
-    this.page = 1,
-  ]);
-  final String name, before, after;
-
-  /// The page the new value stands on, counted from one.
-  final int page;
-
-  /// Left, top, right and bottom of the new value, as shares of that page.
-  final List<double>? at;
-}
-
-class ResultCheck {
-  const ResultCheck(
-    this.name,
-    this.outcome, {
-    this.item = '',
-    this.expected = '',
-    this.found = '',
-  });
-  final String name;
-  final CheckOutcome outcome;
-  final String item, expected, found;
-}
-
-/// A finished file. A result the host cannot describe has only its id, its
-/// version and its state.
-class ResultCard {
-  const ResultCard({
-    required this.id,
-    required this.version,
-    required this.state,
-    this.workId = '',
-    this.messageId = '',
-    this.current = false,
-    this.language = '',
-    this.title = '',
-    this.items = 0,
-    this.total,
-    this.sourceName = '',
-    this.othersMatch = false,
-    this.changes = const [],
-    this.checks = const [],
-    this.olderVersions = const [],
-    this.pageWidth,
-    this.pageHeight,
-    this.pages = 1,
-    this.cut,
-    this.size = 0,
-    this.scripted = false,
-  });
-  final String id, version, workId, messageId, language, title, sourceName;
-  final CardState state;
-  final bool current, othersMatch, scripted;
-  final int items, size;
-
-  /// The sum printed under the rows, for a list that has one.
-  final String? total;
-  final List<ResultChange> changes;
-  final List<ResultCheck> checks;
-  final List<String> olderVersions;
-  final double? pageWidth, pageHeight;
-  final int pages;
-
-  /// The part of the pictured page a card shows, as shares of its height, cut
-  /// between lines, and how many items come after it.
-  final ({double top, double bottom, int more})? cut;
-
-  /// The page whose picture the card shows: the first with a change.
-  int get shownPage => changes.firstOrNull?.page ?? 1;
-}
-
-class ResultReply extends HostReply {
-  const ResultReply(this.card);
-  final ResultCard card;
-  @override
-  bool get operationEnabled => true;
-}
-
-/// A part of a file or of a page picture.
+/// A part of a file or of the picture of its first page.
 class ArtifactReply extends HostReply {
   const ArtifactReply(this.bytes);
   final Uint8List bytes;
@@ -289,114 +123,152 @@ class ArtifactReply extends HostReply {
   bool get operationEnabled => true;
 }
 
-Map<String, Object?> openResult({
-  required String resultId,
-  required String version,
-}) => {
-  'protocol': {'major': 1, 'minor': 0},
-  'operation': 'OpenResult',
-  'resultId': resultId,
-  'version': version,
-};
-
-/// Asks for part of the file, or with [page] for part of that page's picture.
-Map<String, Object?> readArtifact({
-  required String resultId,
-  required String version,
+/// Asks for part of a file Sandy made, or with [page] for part of that page's
+/// picture.
+Map<String, Object?> readFile({
+  required String fileId,
   required int offset,
   required int length,
   int? page,
 }) => {
   'protocol': {'major': 1, 'minor': 0},
-  'operation': 'ReadArtifact',
-  'resultId': resultId,
-  'version': version,
+  'operation': 'ReadFile',
+  'fileId': fileId,
+  'page': ?page,
   'offset': offset,
   'length': length,
-  'page': ?page,
 };
 
-/// A ready answer. Tapping it sends [text].
-class QuestionChoice {
-  const QuestionChoice(
-    this.choiceId,
-    this.name,
-    this.row,
-    this.amount,
-    this.text,
-  );
-  final String choiceId, name, amount, text;
+/// The connection to the brain.
+enum BrainStatus { missing, signingIn, ready, signedOut }
 
-  /// The place in the file, counted from 1.
-  final int? row;
+/// Why the last sign-in came to nothing.
+enum SignInProblem { declined, notAllowed, timedOut, offline, failed }
+
+class Brain {
+  const Brain(this.status, {this.address, this.test = false, this.problem});
+  final BrainStatus status;
+
+  /// Where the person signs in, while they do.
+  final String? address;
+
+  /// A program on this computer stands in for the brain.
+  final bool test;
+  final SignInProblem? problem;
 }
 
-/// What Sandy needs to know before a piece of work goes on. The app writes the
-/// sentence from [code] and [named].
-class SandyQuestion {
-  const SandyQuestion(
-    this.questionId,
-    this.workId,
-    this.messageId,
-    this.code,
-    this.named,
-    this.choices,
-  );
-  final String questionId, workId, messageId, code, named;
-  final List<QuestionChoice> choices;
+enum BrainControl { signIn, cancel, signOut }
+
+Map<String, Object?> controlBrain(
+  BrainControl control, {
+  required String authorityGeneration,
+}) => {
+  'protocol': {'major': 1, 'minor': 0},
+  'operation': 'ControlBrain',
+  'authorityGeneration': authorityGeneration,
+  'control': switch (control) {
+    BrainControl.signIn => 'sign_in',
+    BrainControl.cancel => 'cancel',
+    BrainControl.signOut => 'sign_out',
+  },
+};
+
+class BrainReply extends HostReply {
+  const BrainReply(this.brain);
+  final Brain brain;
+  @override
+  bool get operationEnabled => true;
 }
+
+/// What Sandy does now, or did. The kinds that have a tool.
+enum ToolKind { read, write, run }
+
+class Doing {
+  const Doing(this.kind, [this.file]);
+  final ToolKind kind;
+  final String? file;
+}
+
+/// Why a job stands still.
+enum Trouble { needsBrain, signedOut, limit, offline, tooLong, broken }
 
 class WorkItem {
   const WorkItem(
     this.workId,
-    this.messageId,
     this.state,
     this.revision, {
-    this.scopeRef,
-    this.reason,
+    this.doing,
+    this.trouble,
+    this.until,
   });
-  final String workId, messageId, state, revision;
-  final String? scopeRef, reason;
+  final String workId, state, revision;
+  final Doing? doing;
+  final Trouble? trouble;
+
+  /// When a limit ends, if the maker says.
+  final DateTime? until;
 }
 
-/// Answers a question with one of its ready choices.
-Map<String, Object?> answerQuestion({
-  required String commandId,
-  required String authorityGeneration,
-  required WorkItem work,
-  required QuestionChoice choice,
-}) => {
-  'protocol': {'major': 1, 'minor': 0},
-  'operation': 'ReviseDirection',
-  'commandId': commandId,
-  'authorityGeneration': authorityGeneration,
-  'directionRef': work.workId,
-  'expectedRevision': work.revision,
-  'scopeRef':
-      work.scopeRef ??
-      (throw ArgumentError.value(work.workId, 'work', 'cannot be changed')),
-  'change': {'kind': 'text_choice', 'text': choice.text},
-};
-
-class OverviewReply extends HostReply {
-  const OverviewReply(
-    this.viewRef,
-    this.revision, {
-    this.messages = const [],
-    this.replies = const [],
-    this.results = const [],
-    this.questions = const [],
-    this.work = const [],
+/// A file Sandy made. Every version has its own id.
+class MadeFile {
+  const MadeFile(
+    this.fileId,
+    this.name,
+    this.mediaType, {
+    this.version = 1,
+    this.size = 0,
+    this.pages,
   });
-  final String viewRef;
-  final String revision;
+  final String fileId, name, mediaType;
+  final int version, size;
 
-  /// In the order the program took them.
-  final List<SentMessage> messages;
-  final List<SandyReply> replies;
-  final List<ResultCard> results;
-  final List<SandyQuestion> questions;
-  final List<WorkItem> work;
+  /// There only when the program can picture the first page.
+  final int? pages;
+}
+
+/// How often a kind of tool ran and the files it read or made.
+class Did {
+  const Did(this.kind, this.times, this.files);
+  final ToolKind kind;
+  final int times;
+  final List<String> files;
+}
+
+class Answer {
+  const Answer(this.text, this.files, this.did);
+  final String text;
+  final List<MadeFile> files;
+  final List<Did> did;
+}
+
+/// One message and what came of it.
+class ChatEntry {
+  const ChatEntry(
+    this.messageId,
+    this.parts, {
+    this.work,
+    this.queued = false,
+    this.reply,
+  });
+  final String messageId;
+  final List<Object?> parts;
+  final WorkItem? work;
+
+  /// It waits behind other work.
+  final bool queued;
+  final Answer? reply;
+}
+
+/// The chat as the program holds it, oldest message first.
+class ChatReply extends HostReply {
+  const ChatReply(
+    this.revision, {
+    this.brain = const Brain(BrainStatus.ready),
+    this.turns = const [],
+  });
+  final String revision;
+  final Brain brain;
+  final List<ChatEntry> turns;
   @override
   bool get operationEnabled => true;
 }
@@ -441,17 +313,7 @@ HostReply decodeReply(Object? json) {
           'state': final String state,
         }) {
           if (!workStates.contains(state)) return update;
-          final item = work.single as Map;
-          if (!item.containsKey('result')) {
-            return ControlReply(commandId, workId, state, null, null);
-          }
-          if (item['result'] case {
-            'resultId': final String id,
-            'version': final String version,
-          }) {
-            return ControlReply(commandId, workId, state, id, version);
-          }
-          return update;
+          return ControlReply(commandId, workId, state);
         }
       }
     }
@@ -468,46 +330,25 @@ HostReply decodeReply(Object? json) {
         when received >= 0 && (state == 'pending' || state == 'available')) {
       return InputReply(itemId, version, received, state == 'available');
     }
-    if (json case {'status': 'ok', 'result': final Object? result}) {
-      return _readable(() => ResultReply(_card(result)));
-    }
     if (json case {'status': 'ok', 'data': final String data}) {
       return _readable(() => ArtifactReply(base64.decode(data)));
     }
+    if (json case {'status': 'ok', 'brain': final Object? brain}) {
+      return _readable(() => BrainReply(_brain(brain)));
+    }
     if (json case {
       'status': 'ok',
-      'view':
-          {
-            'viewRef': final String viewRef,
-            'revision': final String revision,
-            'results': final List<Object?> results,
-            'questions': final List<Object?> questions,
-            'work': final List<Object?> work,
-          } &&
-          final Map<Object?, Object?> view,
+      'chat': {
+        'revision': final String revision,
+        'brain': final Object? brain,
+        'turns': final List<Object?> turns,
+      },
     }) {
-      final replies = _replies(view['replies']);
-      if (replies == null) return update;
       return _readable(
-        () => OverviewReply(
-          viewRef,
+        () => ChatReply(
           revision,
-          // The program leaves the list out when it is empty.
-          messages: [
-            for (final message
-                in _as<List<Object?>?>(view['messages']) ?? const [])
-              _message(message),
-          ],
-          replies: replies,
-          results: [for (final result in results) _card(result)],
-          // A shared decision has its own shape, which this app does not show.
-          questions: [
-            for (final question in questions)
-              if (!_as<Map<Object?, Object?>>(question)
-                  .containsKey('decisionId'))
-                _question(question),
-          ],
-          work: [for (final item in work) _workItem(item)],
+          brain: _brain(brain),
+          turns: [for (final turn in turns) _entry(turn)],
         ),
       );
     }
@@ -518,140 +359,6 @@ HostReply decodeReply(Object? json) {
   }
   return update;
 }
-
-const _replyCodes = {
-  'needs_file': SandyReplyCode.needsFile,
-  'cannot_do_yet': SandyReplyCode.cannotDoYet,
-  'one_file_only': SandyReplyCode.oneFileOnly,
-  'file_unclear': SandyReplyCode.fileUnclear,
-  'which_file': SandyReplyCode.whichFile,
-  'list_stopped': SandyReplyCode.listStopped,
-  'what_to_do': SandyReplyCode.whatToDo,
-  'already': SandyReplyCode.already,
-  'already_made': SandyReplyCode.alreadyMade,
-  'still_asking': SandyReplyCode.stillAsking,
-};
-
-/// The host leaves the list out when it is empty. Null when one is unreadable.
-List<SandyReply>? _replies(Object? json) {
-  if (json == null) return const [];
-  if (json is! List) return null;
-  final replies = <SandyReply>[];
-  for (final item in json) {
-    if (item case {
-      'messageId': final String messageId,
-      'code': final String code,
-      'scripted': final bool scripted,
-    }) {
-      final name = item['name'], reason = item['reason'];
-      final stated = item['stated'], sum = item['sum'];
-      final amount = item['amount'], unprintable = item['item'];
-      final can = item['can'], choices = _fileChoices(item['choices']);
-      if (choices == null) return null;
-      replies.add(
-        SandyReply(
-          messageId,
-          _replyCodes[code] ?? SandyReplyCode.other,
-          scripted,
-          name: name is String ? name : null,
-          reason: reason is String ? reason : null,
-          stated: stated is String ? stated : null,
-          sum: sum is String ? sum : null,
-          item: unprintable is String ? unprintable : null,
-          amount: amount is String ? amount : null,
-          can: can is List ? can.whereType<String>().toList() : const [],
-          choices: choices,
-        ),
-      );
-    } else {
-      return null;
-    }
-  }
-  return replies;
-}
-
-/// Null when one is unreadable.
-List<FileChoice>? _fileChoices(Object? json) {
-  if (json == null) return const [];
-  if (json is! List) return null;
-  final choices = <FileChoice>[];
-  for (final item in json) {
-    if (item case {
-      'resultId': final String resultId,
-      'version': final String version,
-      'title': final String title,
-      'name': final String name,
-    }) {
-      choices.add(FileChoice(resultId, version, title, name));
-    } else {
-      return null;
-    }
-  }
-  return choices;
-}
-
-SentMessage _message(Object? json) {
-  final message = _as<Map<Object?, Object?>>(json);
-  return SentMessage(
-    _as<String>(message['messageId']),
-    _as<List<Object?>>(message['parts']),
-  );
-}
-
-SandyQuestion _question(Object? json) {
-  final question = _as<Map<Object?, Object?>>(json);
-  // A question from an older host has no detail, only its code as the body.
-  final detail = _as<Map<Object?, Object?>?>(question['detail']);
-  return SandyQuestion(
-    _as<String>(question['questionId']),
-    _as<String>(question['workId']),
-    _as<String>(question['messageId']),
-    _as<String>(detail?['code'] ?? question['body']),
-    _as<String?>(detail?['named']) ?? '',
-    [
-      for (final choice in _as<List<Object?>?>(detail?['choices']) ?? const [])
-        _questionChoice(choice),
-    ],
-  );
-}
-
-QuestionChoice _questionChoice(Object? json) {
-  final choice = _as<Map<Object?, Object?>>(json);
-  final change = _as<Map<Object?, Object?>>(choice['change']);
-  if (change['kind'] != 'text_choice') {
-    throw const FormatException('not a sentence');
-  }
-  return QuestionChoice(
-    _as<String>(choice['choiceId']),
-    _as<String>(choice['name']),
-    _as<int?>(choice['row']),
-    _as<String>(choice['amount']),
-    _as<String>(change['text']),
-  );
-}
-
-WorkItem _workItem(Object? json) {
-  final item = _as<Map<Object?, Object?>>(json);
-  final state = _as<String>(item['state']);
-  if (!workStates.contains(state)) {
-    throw const FormatException('unknown state');
-  }
-  return WorkItem(
-    _as<String>(item['workId']),
-    _as<String>(item['messageId']),
-    state,
-    _as<String>(item['revision']),
-    scopeRef: _as<String?>(item['scopeRef']),
-    reason: _as<String?>(item['reason']),
-  );
-}
-
-const _cardStates = {
-  'checked': CardState.checked,
-  'incomplete': CardState.incomplete,
-  'outdated': CardState.outdated,
-  'changed_outside': CardState.changedOutside,
-};
 
 HostReply _readable(HostReply Function() decode) {
   try {
@@ -664,93 +371,113 @@ HostReply _readable(HostReply Function() decode) {
 T _as<T>(Object? value) =>
     value is T ? value : throw const FormatException('unreadable field');
 
-ResultCard _card(Object? json) {
-  final card = _as<Map<Object?, Object?>>(json);
-  final id = _as<String>(card['resultId']);
-  final version = _as<String>(card['version']);
-  final state = _as<CardState>(_cardStates[card['state']]);
-  if (card['status'] == 'unavailable' && !card.containsKey('outcomeId')) {
-    return ResultCard(id: id, version: version, state: state);
-  }
-  final source = _as<Map<Object?, Object?>>(card['source']);
-  final page = _as<Map<Object?, Object?>?>(card['page']);
-  final cut = _as<Map<Object?, Object?>?>(card['cut']);
-  return ResultCard(
-    id: id,
-    version: version,
-    state: state,
-    workId: _as<String>(card['outcomeId']),
-    messageId: _as<String>(card['messageId']),
-    current: _as<bool>(card['current']),
-    language: _as<String>(card['language']),
-    title: _as<String?>(card['title']) ?? '',
-    items: _as<int?>(card['items']) ?? 0,
-    total: _as<String?>(card['total']),
-    sourceName: _as<String?>(source['name']) ?? '',
-    othersMatch: _as<bool?>(source['othersMatch']) ?? false,
-    changes: [
-      for (final change in _as<List<Object?>?>(card['changes']) ?? const [])
-        _change(change),
-    ],
-    checks: [
-      for (final check in _as<List<Object?>>(card['checks'])) _check(check),
-    ],
-    olderVersions: [
-      for (final older in _as<List<Object?>>(card['olderVersions']))
-        _as<String>(older),
-    ],
-    pageWidth: _as<num?>(page?['width'])?.toDouble(),
-    pageHeight: _as<num?>(page?['height'])?.toDouble(),
-    pages: _as<int?>(card['pages']) ?? 1,
-    cut: cut == null
+const _trouble = {
+  'needs_brain': Trouble.needsBrain,
+  'signed_out': Trouble.signedOut,
+  'limit': Trouble.limit,
+  'offline': Trouble.offline,
+  'too_long': Trouble.tooLong,
+  'broken': Trouble.broken,
+};
+
+const _problems = {
+  'declined': SignInProblem.declined,
+  'not_allowed': SignInProblem.notAllowed,
+  'timed_out': SignInProblem.timedOut,
+  'offline': SignInProblem.offline,
+  'failed': SignInProblem.failed,
+};
+
+Brain _brain(Object? json) {
+  final brain = _as<Map<Object?, Object?>>(json);
+  final status = switch (brain['state']) {
+    'missing' => BrainStatus.missing,
+    'signing_in' => BrainStatus.signingIn,
+    'ready' => BrainStatus.ready,
+    'signed_out' => BrainStatus.signedOut,
+    _ => throw const FormatException('unknown state'),
+  };
+  return Brain(
+    status,
+    address: status == BrainStatus.signingIn
+        ? _as<String>(brain['address'])
+        : null,
+    test: brain['with'] == 'test',
+    // A reason this app does not know is still a sign-in that failed.
+    problem: brain['problem'] == null
         ? null
-        : (
-            top: _as<num>(cut['top']).toDouble(),
-            bottom: _as<num>(cut['bottom']).toDouble(),
-            more: _as<int>(cut['more']),
-          ),
-    size: _as<int>(_as<Map<Object?, Object?>>(card['artifact'])['size']),
-    scripted: _as<bool?>(card['scripted']) ?? false,
+        : _problems[brain['problem']] ?? SignInProblem.failed,
   );
 }
 
-ResultChange _change(Object? json) {
-  final change = _as<Map<Object?, Object?>>(json);
-  final at = _as<List<Object?>?>(change['at'])?.map((value) {
-    final share = _as<num>(value).toDouble();
-    return share >= 0 && share <= 1
-        ? share
-        : throw const FormatException('outside the page');
-  }).toList();
-  if (at != null && at.length != 4) {
-    throw const FormatException('not a rectangle');
+ToolKind _kind(Object? name) =>
+    _as<ToolKind>(ToolKind.values.asNameMap()[name]);
+
+ChatEntry _entry(Object? json) {
+  final turn = _as<Map<Object?, Object?>>(json);
+  final work = _as<Map<Object?, Object?>?>(turn['work']);
+  final reply = _as<Map<Object?, Object?>?>(turn['reply']);
+  return ChatEntry(
+    _as<String>(turn['messageId']),
+    _as<List<Object?>>(turn['parts']),
+    work: work == null ? null : _workItem(work),
+    queued: turn['queued'] != null,
+    reply: reply == null ? null : _answer(reply),
+  );
+}
+
+WorkItem _workItem(Map<Object?, Object?> item) {
+  final state = _as<String>(item['state']);
+  if (!workStates.contains(state)) {
+    throw const FormatException('unknown state');
   }
-  return ResultChange(
-    _as<String>(change['name']),
-    _as<String>(change['before']),
-    _as<String>(change['after']),
-    at,
-    _as<int?>(change['page']) ?? 1,
+  final doing = _as<Map<Object?, Object?>?>(item['doing']);
+  final trouble = _as<Map<Object?, Object?>?>(item['trouble']);
+  final until = _as<int?>(trouble?['until']);
+  return WorkItem(
+    _as<String>(item['workId']),
+    state,
+    _as<String>(item['revision']),
+    doing: doing == null
+        ? null
+        : Doing(_kind(doing['kind']), _as<String?>(doing['file'])),
+    trouble: trouble == null ? null : _as<Trouble>(_trouble[trouble['code']]),
+    until: until == null ? null : DateTime.fromMillisecondsSinceEpoch(until),
   );
 }
 
-ResultCheck _check(Object? json) {
-  final check = _as<Map<Object?, Object?>>(json);
-  final evidence = _as<Map<Object?, Object?>>(check['evidence']);
-  return ResultCheck(
-    _as<String>(check['name']),
-    _as<CheckOutcome>(CheckOutcome.values.asNameMap()[check['outcome']]),
-    item: _as<String?>(evidence['item']) ?? '',
-    expected: _as<String?>(evidence['expected']) ?? '',
-    found: _as<String>(evidence['found']),
-  );
-}
+Answer _answer(Map<Object?, Object?> reply) => Answer(
+  _as<String>(reply['text']),
+  [
+    for (final file in _as<List<Object?>>(reply['files']))
+      _file(_as<Map<Object?, Object?>>(file)),
+  ],
+  [
+    for (final entry in _as<List<Object?>>(reply['did']))
+      _did(_as<Map<Object?, Object?>>(entry)),
+  ],
+);
 
-/// Asks for everything General shows.
-const getGeneral = {
+MadeFile _file(Map<Object?, Object?> file) => MadeFile(
+  _as<String>(file['fileId']),
+  _as<String>(file['name']),
+  _as<String>(file['mediaType']),
+  version: _as<int>(file['version']),
+  size: _as<int>(file['size']),
+  pages: _as<int?>(file['pages']),
+);
+
+Did _did(Map<Object?, Object?> did) => Did(
+  _kind(did['kind']),
+  _as<int>(did['times']),
+  [for (final name in _as<List<Object?>>(did['files'])) _as<String>(name)],
+);
+
+/// Asks for the whole chat of General.
+const getChat = {
   'protocol': {'major': 1, 'minor': 0},
-  'operation': 'GetOverview',
-  'viewRef': 'general',
+  'operation': 'GetChat',
+  'channelId': 'general',
 };
 
 /// The host as the client sees it.

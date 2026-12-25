@@ -23,17 +23,20 @@ class Counter extends StatelessWidget {
 
   /// Once something is written, the examples step aside.
   final bool writing;
-  final ValueChanged<String> onExample;
+
+  /// The words of an example, and whether it needs a file.
+  final void Function(String request, bool files) onExample;
 
   @override
   Widget build(BuildContext context) {
     final t = AppLocalizations.of(context);
     final c = SandyColors.of(context);
     final text = Theme.of(context).textTheme;
-    // Only what works, each with what comes out of it.
+    // Three different abilities, each with what comes out of it.
     final examples = [
-      (_Sketch.menu, t.exampleMenu, t.exampleMenuGives),
-      (_Sketch.list, t.exampleExpenses, t.exampleExpensesGives),
+      (_Sketch.letter, t.exampleWrite, t.exampleWriteGives, false),
+      (_Sketch.sheet, t.exampleSheet, t.exampleSheetGives, true),
+      (_Sketch.photos, t.examplePhotos, t.examplePhotosGives, true),
     ];
     return Stack(
       clipBehavior: Clip.none,
@@ -79,7 +82,7 @@ class Counter extends StatelessWidget {
                             t.examplesLabel,
                             style: text.bodyLarge!.copyWith(color: c.onCounter),
                           ),
-                          for (final (i, (sketch, request, gives))
+                          for (final (i, (sketch, request, gives, files))
                               in examples.indexed)
                             Padding(
                               padding: const EdgeInsets.only(top: 12),
@@ -88,7 +91,7 @@ class Counter extends StatelessWidget {
                                 sketch: sketch,
                                 request: request,
                                 gives: gives,
-                                onTap: () => onExample(request),
+                                onTap: () => onExample(request, files),
                               ),
                             ),
                         ],
@@ -196,18 +199,19 @@ class _Sketch extends CustomPainter {
   const _Sketch(this._draw);
   final void Function(_Sheet sheet) _draw;
 
-  static const menu = _Sketch(_menu);
-  static const list = _Sketch(_list);
+  static const letter = _Sketch(_letter);
+  static const sheet = _Sketch(_table);
+  static const photos = _Sketch(_photos);
 
-  static void _menu(_Sheet s) {
-    s.bar(.30, .18, .40, strong: true);
-    for (final y in [.38, .52, .66, .80]) {
-      s.bar(.14, y, .42);
-      s.bar(.70, y, .16, strong: true);
+  static void _letter(_Sheet s) {
+    s.bar(.14, .20, .34, strong: true);
+    for (final y in [.40, .50, .60, .70]) {
+      s.bar(.14, y, .72);
     }
+    s.bar(.14, .84, .30);
   }
 
-  static void _list(_Sheet s) {
+  static void _table(_Sheet s) {
     s.bar(.14, .20, .52, strong: true);
     for (final y in [.38, .52, .66]) {
       s.bar(.14, y, .36);
@@ -216,6 +220,12 @@ class _Sketch extends CustomPainter {
     s.mark(.58, .84, .30);
     s.bar(.14, .84, .24, strong: true);
     s.bar(.62, .84, .24, strong: true);
+  }
+
+  static void _photos(_Sheet s) {
+    for (final (x, y) in [(.12, .14), (.54, .14), (.12, .52), (.54, .52)]) {
+      s.mark(x, y + .16, .34, height: .30);
+    }
   }
 
   @override

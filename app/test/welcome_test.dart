@@ -6,8 +6,22 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:sandy/draft.dart';
+import 'package:sandy/ports.dart';
 
 import 'support.dart';
+
+class CountingFiles implements FileSource {
+  int asked = 0;
+
+  @override
+  Future<List<IncomingFile>> browse() async {
+    asked++;
+    return const [];
+  }
+
+  @override
+  Stream<List<IncomingFile>> get drops => const Stream.empty();
+}
 
 Future<double> luminanceAt(WidgetTester tester, Offset spot) async {
   final view = tester.binding.renderViews.single;
@@ -44,13 +58,15 @@ void main() {
     expect(find.text('Mau dibantu apa?'), findsOneWidget);
     await tester.tap(find.byKey(const Key('example-0')));
     await tester.pumpAndSettle();
-    expect(state.composer.text, 'Buatkan PDF menu');
+    const words =
+        'Tulis pesan sopan meminta pemilik kos memperbaiki keran yang bocor';
+    expect(state.composer.text, words);
     expect(sent, isEmpty);
 
     // The examples give way, so a second tap cannot add to the request.
     await tester.tap(find.byKey(const Key('example-0')), warnIfMissed: false);
     await tester.pumpAndSettle();
-    expect(state.composer.text, 'Buatkan PDF menu');
+    expect(state.composer.text, words);
   });
 
   testWidgets('an example says what comes out, until something is written', (
@@ -60,8 +76,8 @@ void main() {
     await pumpApp(tester, DraftStore(tempDir()));
     final works = find.semantics.byLabel(
       RegExp(
-        r'^Make the menu PDF\s+From a price list file, a page ready to print'
-        r'\s+Try it$',
+        r'^Add up this sheet and tell me what stands out\s+From a sheet or a '
+        r'document: an answer with the figures\s+Try it$',
       ),
     );
     expect(works, findsOne);
@@ -72,18 +88,18 @@ void main() {
   });
 
   // Use: a first look at Sandy.
-  testWidgets('only what works is offered on the first screen', (tester) async {
-    await pumpApp(tester, DraftStore(tempDir()), languages: ['id-ID']);
-    expect(
-      find.text('Dari file daftar harga jadi halaman siap cetak'),
-      findsOneWidget,
-    );
-    expect(
-      find.text('Dari file catatan jadi daftar dengan total'),
-      findsOneWidget,
-    );
-    expect(find.byKey(const Key('example-2')), findsNothing);
-    expect(find.textContaining('Segera'), findsNothing);
+  testWidgets('the examples ask for a file only when they need one', (
+    tester,
+  ) async {
+    for (final (example, asks) in [(0, 0), (1, 1), (2, 1)]) {
+      final files = CountingFiles();
+      await pumpApp(tester, DraftStore(tempDir()), ports: Ports(files: files));
+      await tester.ensureVisible(find.byKey(Key('example-$example')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(Key('example-$example')));
+      await tester.pumpAndSettle();
+      expect(files.asked, asks, reason: 'example $example');
+    }
   });
 
   testWidgets('the screen says that it is an early version', (tester) async {
@@ -155,8 +171,8 @@ void main() {
       tester,
     ) async {
       for (final (language, example) in [
-        ('en-US', 'From a file of notes, a list with its total'),
-        ('id-ID', 'Dari file catatan jadi daftar dengan total'),
+        ('en-US', 'From many photos at once: smaller ones'),
+        ('id-ID', 'Dari banyak foto sekaligus: foto yang lebih kecil'),
       ]) {
         tester.platformDispatcher.textScaleFactorTestValue = 2;
         addTearDown(tester.platformDispatcher.clearAllTestValues);

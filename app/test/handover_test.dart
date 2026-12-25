@@ -12,7 +12,7 @@ import 'package:sandy/ports.dart';
 
 import 'support.dart';
 
-const accepted = OverviewReply('view', '1');
+const accepted = ChatReply('1');
 
 class _Full extends DraftStore {
   _Full(super.directory);

@@ -61,12 +61,13 @@ class TransferUpdate {
 /// The computer the app runs on. The screen words it.
 const thisComputer = 'this-computer';
 
-/// Puts a copy of a finished file on this computer and shows it.
+/// Puts a copy of a made file on this computer and opens it, or with [reveal]
+/// shows it in its folder.
 typedef Opener = Future<void> Function(
-  String title,
-  String version,
-  Uint8List bytes,
-);
+  String name,
+  Uint8List bytes, {
+  bool reveal,
+});
 
 /// Copies attached files to the computer that does the work.
 abstract interface class Transfer {
@@ -143,6 +144,7 @@ class Ports {
     this.capture,
     this.suggester,
     this.open,
+    this.browse,
   });
   final Catalog? catalog;
   final FileSource? files;
@@ -151,4 +153,8 @@ class Ports {
   final Capture? capture;
   final Suggester? suggester;
   final Opener? open;
+
+  /// Opens an address in the person's web browser. The app only ever gives it
+  /// the sign-in and usage pages of OpenAI.
+  final Future<void> Function(Uri address)? browse;
 }

@@ -5,11 +5,11 @@ import 'dart:typed_data';
 
 import 'client.dart';
 
-/// Well above the largest reply, an overview of everything in General.
+/// Well above the largest reply, the whole chat of General.
 const _replyLimit = 32 * 1024 * 1024;
 
 /// The states in which work goes on without the person.
-const _moving = {'pending', 'pending_inputs', 'running', 'changed'};
+const _moving = {'pending', 'pending_inputs', 'running', 'interrupted'};
 
 /// The work program on this computer: one JSON line each way over its private
 /// socket, one request at a time.
@@ -39,8 +39,12 @@ class SocketHost implements HostClient {
   @override
   Future<HostReply> exchange(Map<String, Object?> request) async {
     final reply = decodeReply(await _send(request));
-    // A command that was taken changes what General shows.
-    if (request.containsKey('commandId') && reply is! RefusedReply) _poll();
+    // What was taken changes what General shows.
+    if ((request.containsKey('commandId') ||
+            request['operation'] == 'ControlBrain') &&
+        reply is! RefusedReply) {
+      _poll();
+    }
     return reply;
   }
 
@@ -129,13 +133,16 @@ class SocketHost implements HostClient {
     if (!_updates.hasListener) return;
     var soon = false;
     try {
-      final json = await _send(getGeneral);
-      final reply = decodeReply(json);
-      if (reply is OverviewReply && reply.revision != _revision) {
-        _revision = reply.revision;
+      final reply = decodeReply(await _send(getChat));
+      if (reply is ChatReply) {
+        if (reply.revision != _revision) {
+          _revision = reply.revision;
+          _updates.add(reply);
+        }
+        soon = _unfinished(reply);
+      } else if (reply is UpdateNeededReply) {
         _updates.add(reply);
       }
-      soon = _unfinished(json);
     } catch (_) {
       // The next turn connects again.
     }
@@ -145,24 +152,8 @@ class SocketHost implements HostClient {
     }
   }
 
-  /// Work that goes on by itself, or a new message nothing answers yet.
-  static bool _unfinished(Object? json) {
-    if (json case {'view': final Map<Object?, Object?> view}) {
-      Iterable<Map<Object?, Object?>> items(String key) =>
-          (view[key] as List<Object?>? ?? const []).whereType();
-      if (items('work').any((work) => _moving.contains(work['state']))) {
-        return true;
-      }
-      // While a question is open the next step is the person's.
-      final latest = items('messages').lastOrNull;
-      return latest != null &&
-          items('questions').isEmpty &&
-          !['replies', 'results', 'work'].any(
-            (key) =>
-                items(key)
-                    .any((item) => item['messageId'] == latest['messageId']),
-          );
-    }
-    return false;
-  }
+  /// Something goes on without the person: a job, or a sign-in in the browser.
+  static bool _unfinished(ChatReply chat) =>
+      chat.brain.status == BrainStatus.signingIn ||
+      chat.turns.any((turn) => _moving.contains(turn.work?.state));
 }
