@@ -1,0 +1,19 @@
+; The confinement of sandy-reader, which looks into files other people made.
+; It reads the one file it is given, writes to nothing but its standard output
+; and its own cache, and has no network.
+(version 1)
+(deny default)
+(import "dyld-support.sb")
+(allow process-exec (literal (param "PROGRAM")))
+(allow file-read* file-map-executable (subpath "/usr/lib") (subpath "/usr/share") (subpath "/System") (subpath "/Library/Apple") (subpath "/Library/Fonts"))
+(deny file-read* file-map-executable (subpath "/System/Volumes/Data"))
+(allow file-read* file-map-executable (literal (param "PROGRAM")))
+; BESIDE is the folder the program lies in: its names are listed at start.
+(allow file-read* (literal "/") (literal "/dev/null") (literal "/dev/urandom") (literal "/dev/random") (literal (param "INPUT")) (literal (param "BESIDE")))
+(allow file-read-metadata (path-ancestors (param "INPUT")) (path-ancestors (param "PROGRAM")) (path-ancestors (param "CACHE")) (literal "/etc") (literal "/tmp") (literal "/var"))
+(allow file-write-data (literal "/dev/null"))
+(allow sysctl-read)
+; Text recognition: the neural engine, and a cache of its compiled models.
+(allow mach-lookup (global-name "com.apple.appleneuralengine"))
+(allow iokit-open-user-client (iokit-user-client-class "AGXDeviceUserClient") (iokit-user-client-class "H1xANELoadBalancerDirectPathClient") (iokit-user-client-class "IOSurfaceRootUserClient"))
+(allow file-read* file-write* file-issue-extension (subpath (param "CACHE")))
