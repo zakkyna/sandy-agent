@@ -321,7 +321,7 @@ void main() {
   });
 
   // Use: the words are not understood, and the person presses what Sandy
-  // offers. Then a first word with no file at all.
+  // offers.
   testWidgets('what Sandy offers after words it does not know works with one '
       'press', (tester) async {
     final host = Program().host();
@@ -354,6 +354,84 @@ void main() {
       findsWidgets,
     );
     await leave(tester);
+  });
+
+  // Use: a first word to Sandy that is about no file at all.
+  testWidgets('with no file ever sent, the one thing offered adds a file', (
+    tester,
+  ) async {
+    final host = FakeHost();
+    await pumpApp(
+      tester,
+      DraftStore(tempDir()),
+      host: host,
+      ports: Ports(files: Picks([bakery]), transfer: HostTransfer(host)),
+    );
+    host.show(
+      messages: [message('m1', 'What is the weather?')],
+      replies: [
+        {
+          'messageId': 'm1',
+          'code': 'cannot_do_yet',
+          'can': <String>[],
+          'scripted': true,
+        },
+      ],
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(OutlinedButton, 'Add files'));
+    await tester.pumpAndSettle();
+    expect(find.text('bakery.csv'), findsOneWidget);
+  });
+
+  // Use: a warung's menu of twelve dishes, more than a card can picture.
+  testWidgets('the card says how many items follow its picture', (
+    tester,
+  ) async {
+    final warung = File('${tempDir().path}/warung.csv')
+      ..writeAsStringSync(
+        [
+          'menu,harga (Rp)',
+          for (var n = 1; n <= 12; n++) 'masakan $n,12000',
+        ].join('\n'),
+      );
+    final host = Program().host();
+    await pumpApp(
+      tester,
+      DraftStore(tempDir()),
+      languages: ['id-ID'],
+      host: host,
+      ports: Ports(files: Picks([warung.path]), transfer: HostTransfer(host)),
+      size: const Size(1000, 1400),
+    );
+    await tester.tap(byKey('example-0'));
+    await tester.pump();
+    await tester.tap(byKey('send'));
+    await until(tester, () => pageOf(tester) != null);
+    expect(find.text('dan 4 barang lagi'), findsOneWidget);
+    await leave(tester);
+  });
+
+  // Use: reading an earlier answer, then writing the next request.
+  testWidgets('Send while scrolled up shows what was just sent', (
+    tester,
+  ) async {
+    final host = FakeHost();
+    await pumpApp(tester, DraftStore(tempDir()), host: host);
+    host.show(
+      messages: [for (var i = 0; i < 30; i++) message('m$i', 'Request $i')],
+      replies: [
+        for (var i = 0; i < 30; i++)
+          {'messageId': 'm$i', 'code': 'needs_file', 'scripted': true},
+      ],
+    );
+    await tester.pumpAndSettle();
+    await tester.drag(find.text('Request 29'), const Offset(0, 900));
+    await tester.pumpAndSettle();
+    expect(find.text('Request 29').hitTestable(), findsNothing);
+    await say(tester, 'Change es teh to 6,000');
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.text('Change es teh to 6,000').hitTestable(), findsOneWidget);
   });
 
   // Use: a price list longer than a page, and a price further down it.

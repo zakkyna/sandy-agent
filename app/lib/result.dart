@@ -61,6 +61,7 @@ class ResultView {
     this.pageRatio = 842 / 595,
     this.pages = 1,
     this.shownPage = 1,
+    this.cut,
   });
   final String id;
   final int version;
@@ -84,6 +85,9 @@ class ResultView {
 
   /// How many pages the file has, and which one is pictured.
   final int pages, shownPage;
+
+  /// Where a card cuts the pictured page, and how many items follow there.
+  final ({double top, double bottom, int more})? cut;
 }
 
 /// What the host's checks mean to the person, in the order they matter.
@@ -266,13 +270,42 @@ class _ResultSheetState extends State<ResultSheet>
                             sweep: _part(.4, 1),
                             onOpen: current ? widget.onOpen : null,
                           ),
-                          if (result.pages > 1)
-                            Padding(
-                              padding: const EdgeInsets.fromLTRB(20, 8, 20, 0),
-                              child: Text(
-                                t.pageNumber(result.shownPage, result.pages),
-                                textAlign: TextAlign.center,
-                                style: Theme.of(context).textTheme.bodySmall,
+                          if ((result.cut?.more ?? 0) > 0 || result.pages > 1)
+                            // Painted over the shadow of the picture, so the
+                            // words stand on the card itself.
+                            ColoredBox(
+                              color: current
+                                  ? SandyColors.of(context).raised
+                                  : SandyColors.of(context).attentionGround,
+                              child: Padding(
+                                padding: const EdgeInsets.fromLTRB(
+                                  20,
+                                  12,
+                                  20,
+                                  4,
+                                ),
+                                child: Column(
+                                  children: [
+                                    if (result.cut case final cut?
+                                        when cut.more > 0)
+                                      Text(
+                                        t.andMore(cut.more),
+                                        style: Theme.of(context)
+                                            .textTheme
+                                            .bodyMedium,
+                                      ),
+                                    if (result.pages > 1)
+                                      Text(
+                                        t.pageNumber(
+                                          result.shownPage,
+                                          result.pages,
+                                        ),
+                                        style: Theme.of(context)
+                                            .textTheme
+                                            .bodySmall,
+                                      ),
+                                  ],
+                                ),
                               ),
                             ),
                           _Docket(
@@ -384,11 +417,17 @@ class _Page extends StatelessWidget {
     final t = AppLocalizations.of(context);
     final c = SandyColors.of(context);
     final full = width * result.pageRatio;
-    final shown = math.min(full, height ?? (width * .44).clamp(212.0, 300.0));
-    // The part in view follows the first change.
+    // A card is cut where the program says, between lines. A given height,
+    // as on a shelf, shows the top of the page or the first change.
+    final cut = height == null ? result.cut : null;
+    final shown = cut != null
+        ? (cut.bottom - cut.top) * full
+        : math.min(full, height ?? (width * .44).clamp(212.0, 300.0));
     final change = result.changes.map((c) => c.at).nonNulls.firstOrNull;
     final visible = shown - 12;
-    final top = change == null || change.bottom * full < visible
+    final top = cut != null
+        ? cut.top * full
+        : change == null || change.bottom * full < visible
         ? 0.0
         : (change.center.dy * full - visible / 2).clamp(0.0, full - shown);
 

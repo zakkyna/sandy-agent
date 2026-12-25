@@ -243,6 +243,7 @@ class ResultCard {
     this.pageWidth,
     this.pageHeight,
     this.pages = 1,
+    this.cut,
     this.size = 0,
     this.scripted = false,
   });
@@ -258,6 +259,10 @@ class ResultCard {
   final List<String> olderVersions;
   final double? pageWidth, pageHeight;
   final int pages;
+
+  /// The part of the pictured page a card shows, as shares of its height, cut
+  /// between lines, and how many items come after it.
+  final ({double top, double bottom, int more})? cut;
 
   /// The page whose picture the card shows: the first with a change.
   int get shownPage => changes.firstOrNull?.page ?? 1;
@@ -661,6 +666,7 @@ ResultCard _card(Object? json) {
   }
   final source = _as<Map<Object?, Object?>>(card['source']);
   final page = _as<Map<Object?, Object?>?>(card['page']);
+  final cut = _as<Map<Object?, Object?>?>(card['cut']);
   return ResultCard(
     id: id,
     version: version,
@@ -688,6 +694,13 @@ ResultCard _card(Object? json) {
     pageWidth: _as<num?>(page?['width'])?.toDouble(),
     pageHeight: _as<num?>(page?['height'])?.toDouble(),
     pages: _as<int?>(card['pages']) ?? 1,
+    cut: cut == null
+        ? null
+        : (
+            top: _as<num>(cut['top']).toDouble(),
+            bottom: _as<num>(cut['bottom']).toDouble(),
+            more: _as<int>(cut['more']),
+          ),
     size: _as<int>(_as<Map<Object?, Object?>>(card['artifact'])['size']),
     scripted: _as<bool?>(card['scripted']) ?? false,
   );

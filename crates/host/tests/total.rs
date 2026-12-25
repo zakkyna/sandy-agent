@@ -1044,3 +1044,45 @@ fn a_name_with_brackets_or_rupiah_in_it_is_checked() {
         assert_eq!(printed, names);
     }
 }
+
+// Use: a warung's menu of twelve dishes, looked at on the card in the chat.
+#[test]
+fn the_card_is_cut_between_lines_and_says_how_many_follow() {
+    let file = |count: usize| {
+        (1..=count).fold(String::from("menu,harga (Rp)\n"), |file, n| {
+            file + &format!("masakan {n},12000\n")
+        })
+    };
+    // Which rows are whole within the cut; none may be crossed by it.
+    let pictured = |desk: &Desk, card: &Value| -> Vec<usize> {
+        let read = pdf_of(desk, card);
+        let height = f64::from(read.page_size.1);
+        let top = card["cut"]["top"].as_f64().unwrap() * height;
+        let bottom = card["cut"]["bottom"].as_f64().unwrap() * height;
+        let mut whole = Vec::new();
+        for (at, row) in read.rows.iter().enumerate() {
+            let (from, to) = (f64::from(row.bounds[1]), f64::from(row.bounds[3]));
+            if from >= top && to <= bottom {
+                whole.push(at + 1);
+            } else {
+                assert!(to <= top || from >= bottom, "row {} is cut", at + 1);
+            }
+        }
+        whole
+    };
+    let six = Desk::new("warung", file(6).as_bytes(), "buatkan pdf daftar harga");
+    six.run();
+    let card = six.card();
+    assert_eq!(card["cut"]["more"], 0, "{card}");
+    assert_eq!(pictured(&six, &card), [1, 2, 3, 4, 5, 6]);
+
+    let desk = Desk::new("warung", file(12).as_bytes(), "buatkan pdf daftar harga");
+    desk.run();
+    let card = desk.card();
+    assert_eq!(card["cut"]["more"], 4, "{card}");
+    assert_eq!(pictured(&desk, &card), [1, 2, 3, 4, 5, 6, 7, 8]);
+    desk.say("second", "masakan 11 jadi 15rb");
+    let card = desk.card();
+    assert_eq!(card["cut"]["more"], 0, "{card}");
+    assert_eq!(pictured(&desk, &card), [5, 6, 7, 8, 9, 10, 11, 12]);
+}

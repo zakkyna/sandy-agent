@@ -198,6 +198,7 @@ ResultView resultView(ResultCard card) {
     pageRatio: width == null || height == null ? 842 / 595 : height / width,
     pages: card.pages,
     shownPage: card.shownPage,
+    cut: card.cut,
     changes: [
       for (final change in card.changes)
         Change(

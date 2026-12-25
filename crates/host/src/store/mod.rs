@@ -1122,7 +1122,7 @@ impl Store {
                 card[field] = facts[field].take();
             }
             card["source"]["othersMatch"] = facts["othersMatch"].take();
-            for field in ["total", "pages"] {
+            for field in ["total", "pages", "cut"] {
                 if let Some(value) = facts.get(field) {
                     card[field] = value.clone();
                 }

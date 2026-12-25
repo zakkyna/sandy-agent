@@ -74,6 +74,7 @@ class GeneralScreenState extends State<GeneralScreen>
   final composer = ComposerController();
   final _focus = FocusNode(debugLabel: 'composer');
   final _scroll = ScrollController();
+  final _chatScroll = ScrollController();
   final _composerKey = GlobalKey();
   final _menu = MenuController();
   final _plus = MenuController();
@@ -638,6 +639,8 @@ class GeneralScreenState extends State<GeneralScreen>
       return;
     }
     if (editId != null) return _finishEdit();
+    // What was just sent stands above the box, also after reading further up.
+    if (_chatScroll.hasClients) _chatScroll.jumpTo(0);
     setState(() {
       _draft = _newDraft();
       _load(const Content());
@@ -1200,6 +1203,7 @@ class GeneralScreenState extends State<GeneralScreen>
     composer.dispose();
     _focus.dispose();
     _scroll.dispose();
+    _chatScroll.dispose();
     super.dispose();
   }
 
@@ -1359,6 +1363,7 @@ class GeneralScreenState extends State<GeneralScreen>
     if (constraints.maxHeight < scale.scale(320)) {
       // Too short to dock: everything scrolls, starting at the editor.
       return CustomScrollView(
+        controller: _chatScroll,
         reverse: true,
         slivers: [
           box(composerBox),
@@ -1373,11 +1378,16 @@ class GeneralScreenState extends State<GeneralScreen>
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Expanded(
-          child: ListView(
-            // Reversed: the first child sits nearest the composer.
-            reverse: true,
-            padding: const EdgeInsets.symmetric(vertical: 12),
-            children: [...history, ...waiting, ...chat],
+          child: ClipRect(
+            clipper: const _RoomBeside(),
+            child: ListView(
+              controller: _chatScroll,
+              // Reversed: the first child sits nearest the composer.
+              reverse: true,
+              clipBehavior: Clip.none,
+              padding: const EdgeInsets.symmetric(vertical: 12),
+              children: [...history, ...waiting, ...chat],
+            ),
           ),
         ),
         if (extras.isNotEmpty || _suggestion != null)
@@ -2742,4 +2752,15 @@ class _LinkDialogState extends State<_LinkDialog> {
       ],
     );
   }
+}
+
+/// Cuts the chat above and below only, so the shadow of a card, which stands at
+/// the very edge, is drawn whole beside it.
+class _RoomBeside extends CustomClipper<Rect> {
+  const _RoomBeside();
+  @override
+  Rect getClip(Size size) =>
+      Rect.fromLTRB(-24, 0, size.width + 24, size.height);
+  @override
+  bool shouldReclip(_RoomBeside old) => false;
 }

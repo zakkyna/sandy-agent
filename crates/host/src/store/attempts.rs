@@ -113,9 +113,14 @@ impl Seen {
                 shown
             })
             .collect();
+        let cut = cut(
+            document,
+            rows.len(),
+            changed.first().map(|change| change.row),
+        );
         let title = document.title.as_ref().map(|title| title.text.as_str());
         let total = total.map(|row| row.amount.clone());
-        let mut facts = serde_json::json!({"title":title.unwrap_or_default(),"items":rows.len(),"page":{"width":width,"height":height},"othersMatch":card::others_match(&self.file_rows, &rows, &changed),"changes":changes,"rows":rows,"scripted":self.scripted});
+        let mut facts = serde_json::json!({"title":title.unwrap_or_default(),"items":rows.len(),"page":{"width":width,"height":height},"othersMatch":card::others_match(&self.file_rows, &rows, &changed),"changes":changes,"rows":rows,"scripted":self.scripted,"cut":cut});
         if let Some(total) = total {
             facts["total"] = total.into();
         }
@@ -124,6 +129,46 @@ impl Seen {
         }
         facts
     }
+}
+/// The most lines of a list the picture on a card shows.
+const PICTURED: usize = 8;
+
+/// The part of the pictured page a card shows, as shares of its height, cut
+/// between lines, and how many of the `items` come after it. It is the page of
+/// the `changed` row, else the first.
+fn cut(document: &ObservedDocument, items: usize, changed: Option<usize>) -> serde_json::Value {
+    let page = changed.and_then(|row| document.row_pages.get(row)).copied();
+    let on_page: Vec<usize> = (0..document.rows.len())
+        .filter(|&row| document.row_pages.get(row) == Some(&page.unwrap_or(1)))
+        .collect();
+    let (Some(&first), Some(&last)) = (on_page.first(), on_page.last()) else {
+        return serde_json::Value::Null;
+    };
+    // The items of this page, without a total under them.
+    let end_of_items = (last + 1).min(items);
+    let lines = end_of_items.saturating_sub(first);
+    let from = changed.map_or(first, |row| {
+        first
+            + (row - first)
+                .saturating_sub(PICTURED / 2)
+                .min(lines.saturating_sub(PICTURED))
+    });
+    let to = (from + PICTURED).min(end_of_items);
+    let between =
+        |above: usize| (document.rows[above].bounds[3] + document.rows[above + 1].bounds[1]) / 2.0;
+    let top = if from == first {
+        0.0
+    } else {
+        between(from - 1)
+    };
+    let bottom = if to == end_of_items {
+        document.rows[last].bounds[3] + 12.0
+    } else {
+        between(to - 1)
+    };
+    let share =
+        |value: f32| (f64::from(value / document.page_size.1) * 10_000.0).round() / 10_000.0;
+    serde_json::json!({"top":share(top),"bottom":share(bottom).min(1.0),"more":items - to})
 }
 /// The rows of the version the person has now.
 fn accepted_rows(tx: &Connection, work: &str) -> Result<Option<Vec<Row>>, RefusalCode> {
