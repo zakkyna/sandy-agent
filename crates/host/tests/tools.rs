@@ -1113,13 +1113,26 @@ $.CGPDFContextClose(ctx);
         let program = program.with_file_name("sandy-reader");
         let cache = tempfile::tempdir().unwrap();
         let cache = cache.path().canonicalize().unwrap();
+        let version = Command::new("/usr/bin/sw_vers")
+            .arg("-productVersion")
+            .output()
+            .unwrap();
+        let version = String::from_utf8(version.stdout).unwrap();
+        let version: u32 = version.split('.').next().unwrap().parse().unwrap();
         // The reader's own confinement, which ends it at the first word to the
-        // service that takes apps in.
-        let profile = format!(
-            "{}\n(deny mach-lookup (global-name \"com.apple.coreservices.launchservicesd\") (with send-signal SIGKILL))",
-            include_str!("../src/tools/reader.sb")
-        );
-        for question in ["pdf", "page", "look"] {
+        // service that takes apps in. Up to macOS 15 PDFKit asks that service about
+        // the screen each time it opens a PDF, which nothing here can prevent.
+        // Being refused that has not ended a reader, so there it is asked often.
+        let (rule, times) = if version >= 26 {
+            (
+                "(deny mach-lookup (global-name \"com.apple.coreservices.launchservicesd\") (with send-signal SIGKILL))",
+                1,
+            )
+        } else {
+            ("", 10)
+        };
+        let profile = format!("{}\n{rule}", include_str!("../src/tools/reader.sb"));
+        for question in ["pdf", "page", "look"].repeat(times) {
             let mut command = Command::new("/usr/bin/sandbox-exec");
             for (name, value) in [
                 ("PROGRAM", program.as_path()),
