@@ -112,7 +112,7 @@ A sentence with any other word starts no list, for example "make a pdf without p
 ### Gaps
 
 - No real model, no phone and no second computer.
-- A sum inside a file is left out when it adds up. One that does not add up is asked about when it is the last line or is called only total, subtotal or jumlah. "Total minggu 1" with a wrong sum in the middle is still read as an item.
+- A sum inside a file is left out when it adds up. One that does not add up is asked about when it is the last line or is called only total, subtotal or jumlah. "Total minggu 1" with a wrong sum in the middle is still read as an item. For a menu asked for without a total, a wrong last line such as "Belanja total", with the word at its end, is printed as an item.
 - A column of numbers under an unlisted heading, such as a phone number, is taken as a count, and the total is refused (`no_line_totals`). So is a unit column that holds "pcs" or "kg".
 - A column headed hari or bulan that holds day or month numbers, or one headed berat that holds the size of a pack, is taken as a count, and the total is refused.
 - In a table with a count, a total line that leaves the price cell empty is refused as an unclear amount.
@@ -160,7 +160,15 @@ The review of the joined branch found faults in the path above. Each was repeate
 - The choices named line numbers. The first screen said "Early version".
 - The card cut its picture through the list without saying that more follows. Its shadow was cut on the left. Send while scrolled up left the answer out of sight.
 
+A second review found three more. Each was repeated with a failing test, then fixed.
+
+- A product with "total" at the end of its name, last in a menu, refused the menu and said the file's total was wrong.
+- Asking for the same menu again without the file made an identical version, or dropped the open question. Sandy now says the list is made, or that it still waits for the answer. The question moves under what was written last.
+- After unknown words Sandy asked for a file that had been sent, and could offer a button that would be refused. It now asks for a file only when none was sent, and offers the list only when the sentence would make it.
+
 The running app was driven again with the Flutter driver, in Indonesian, light, at its default window only. Seen: a spending list with its subtotal gave the right total on the card, and "gas jadi 200.000" moved it. A warung list of 12 showed 8 lines and "dan 4 barang lagi". The offered button made the page from the file sent before. Two items called Kerupuk were named with their prices, and choosing the price one already had was answered without a new version. Long names with brackets and "Rp" were checked. A hot restart kept the chat. The driver read no runtime error. English, dark and the narrow window were not looked at again.
+
+After the second fixes the debug app was driven once more, in Indonesian, light, at its default window. A car wash list ending in "Cuci mobil total" gave its page. Asking for it again, asking during a question and unknown words gave the new answers. The question stood under the last one after a restart of the app.
 
 ### Tests of this unit and where they come from
 
@@ -178,6 +186,7 @@ The running app was driven again with the Flutter driver, in Indonesian, light, 
 | `a_price_after_a_subtotal_is_changed`, `a_column_that_tells_two_items_apart_is_printed`, `a_name_the_page_cannot_print_is_named`, `a_name_with_brackets_or_rupiah_in_it_is_checked`, `the_card_is_cut_between_lines_and_says_how_many_follow` | Use |
 | `a_total_line_of_the_file_is_never_an_item`, `empty_rows_say_nothing` | Fault, an ordinary wrong or untidy file |
 | `choosing_the_item_that_already_has_the_price_makes_no_new_version`, `a_list_asked_for_without_a_file_uses_the_file_sent_last`, `with_no_file_ever_sent_nothing_is_offered`, `a_sum_that_cannot_be_added_to_a_list_is_not_reported_as_done` | Use |
+| `a_product_with_total_in_its_name_is_listed`, `asking_for_the_same_menu_again_changes_nothing`, `a_file_that_was_sent_is_not_asked_for_again`, "after a file was sent, none is asked for", "an open question stays under what is written after it" | Use |
 | "what Sandy offers after words it does not know works with one press", "with no file ever sent, the one thing offered adds a file", "two items that read the same are told apart by which comes first", "the card says how many items follow its picture", "Send while scrolled up shows what was just sent" | Use |
 
 ### Command output
@@ -190,7 +199,7 @@ The running app was driven again with the Flutter driver, in Indonesian, light, 
 | sandy-host unit tests | 2 |
 | boot | 7 |
 | card | 9 |
-| change | 17 |
+| change | 19 |
 | headless | 20 |
 | inputs | 17 |
 | menu | 23 |
@@ -198,8 +207,8 @@ The running app was driven again with the Flutter driver, in Indonesian, light, 
 | restart | 41 |
 | revision | 101 |
 | shared_decision | 23 |
-| total | 35 |
-| Flutter | 310 |
+| total | 36 |
+| Flutter | 312 |
 
 `flutter test integration_test/local_menu_test.dart -d macos` passed with the real program in a temporary workspace. Flutter analyze reported no issues. Schema version is 4. App dependencies `file_selector` 1.1.0 and `crypto` 3.0.8 are BSD-3-Clause. The PDF font is now Roboto (Apache-2.0). No new Rust dependency. Not run on Linux here.
 
