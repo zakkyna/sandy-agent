@@ -258,13 +258,13 @@ void main() {
       (
         'en-US',
         [
-          'OpenRouter and to the company that runs the AI, Model Co or Other Co',
-          'listed as not learning from it',
-          'how long they keep it',
-          'It costs nothing',
+          'through OpenRouter to the company that runs it, Model Co or Other Co',
+          'not used to train AI',
+          'How long it is kept is not clearly said',
+          'It costs nothing. No card is needed',
           'original files stay unchanged',
-          'free OpenRouter account',
-          'About 7 small jobs a day',
+          'free account at OpenRouter',
+          'about 7 small requests a day',
         ],
         [
           'sent to OpenAI to be read',
@@ -277,13 +277,13 @@ void main() {
       (
         'id-ID',
         [
-          'perusahaan yang menjalankan AI-nya, Model Co atau Other Co',
-          'tercatat tidak belajar darinya',
-          'Berapa lama disimpan',
-          'Tidak ada biaya',
+          'lewat OpenRouter ke perusahaan yang menjalankannya, Model Co atau Other Co',
+          'tidak dipakai untuk melatih AI',
+          'Berapa lama disimpan tidak dijelaskan',
+          'Gratis. Kartu tidak diperlukan',
           'File asli Anda tetap utuh',
-          'akun OpenRouter gratis',
-          'Sekitar 7 pekerjaan kecil sehari',
+          'akun gratis di OpenRouter',
+          'sekitar 7 permintaan kecil sehari',
         ],
         [
           'dikirim ke OpenAI untuk dibaca',
@@ -325,12 +325,12 @@ void main() {
     await start(tester, brain: missing);
     await tester.tap(byKey('start-free'));
     await tester.pumpAndSettle();
-    expect(find.textContaining('the company that runs the AI'), findsOneWidget);
+    expect(find.textContaining('the company that runs it'), findsOneWidget);
     expect(
       find.textContaining('do not clearly say whether it is kept'),
       findsOneWidget,
     );
-    expect(find.textContaining('jobs a day'), findsNothing);
+    expect(find.textContaining('requests a day'), findsNothing);
   });
 
   // Use: a person starts free, sees what is left of the day, and signs out.
@@ -411,7 +411,10 @@ void main() {
     final (host, opened) = await start(tester, brain: missing);
     await open(tester, 'sign-in');
     expect(opened.pages.single.host, 'auth.openai.com');
-    expect(find.text('Waiting for your browser'), findsOneWidget);
+    expect(
+      find.text('Waiting for you to finish in the browser'),
+      findsOneWidget,
+    );
     await tester.tap(byKey('cancel-sign-in'));
     await tester.pumpAndSettle();
     expect(find.text('Use my ChatGPT plan'), findsOneWidget);
@@ -491,15 +494,15 @@ void main() {
         'Open',
         'Version 2',
         'What Sandy did: read notes.txt and ran a small program 2 times, '
-            'making Ana.pdf. Sandy sent and posted nothing for you',
+            'making Ana.pdf. Nothing was sent to anyone except the AI you connected',
       ),
       (
         'id-ID',
         'Buka',
         'Versi 2',
         'Yang Sandy lakukan: membaca notes.txt dan menjalankan program kecil 2 '
-            'kali untuk membuat Ana.pdf. Sandy tidak mengirim atau memposting apa '
-            'pun atas nama Anda',
+            'kali untuk membuat Ana.pdf. Tidak ada yang dikirim ke siapa pun '
+            'selain AI yang Anda hubungkan',
       ),
     ]) {
       final (_, opened) = await start(
@@ -572,7 +575,7 @@ void main() {
       ],
     );
     expect(find.text('Open'), findsNothing);
-    expect(find.text('Show in Finder'), findsNWidgets(3));
+    expect(find.text('Open its folder'), findsNWidgets(3));
   });
 
   // Misuse: an answer that would carry a file's words out in an address.

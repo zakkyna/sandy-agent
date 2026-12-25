@@ -1938,7 +1938,7 @@ class GeneralScreenState extends State<GeneralScreen>
       focusNode: _focus,
       scrollController: _scroll,
       label: t.composerLabel,
-      hint: t.composerHint,
+      hint: _chat.turns.isEmpty ? t.composerHint : t.composerHintNext,
       sendLabel: t.send,
       onSend: send,
       enterAddsLine: widget.settings.enterAddsLine,
