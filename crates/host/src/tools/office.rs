@@ -4,9 +4,9 @@ use quick_xml::events::{BytesStart, Event};
 use quick_xml::{Reader, XmlVersion};
 use sandy_core::ports::Cancellation;
 use std::borrow::Cow;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs::File;
-use std::io::{BufRead, Read};
+use std::io::{BufRead, Read, Seek, SeekFrom};
 use std::path::Path;
 use zip::ZipArchive;
 
@@ -103,7 +103,7 @@ fn walk(xml: &str, stop: &dyn Cancellation, mut visit: impl FnMut(Node)) -> Resu
             if key == "xmlns" || key.starts_with("xmlns:") {
                 continue;
             }
-            let key = if key == "r:id" {
+            let key = if key == "r:id" || key == "r:link" {
                 key
             } else {
                 a.key.local_name().into_inner()
@@ -426,8 +426,33 @@ pub(super) fn opens(path: &Path, extension: &str, stop: &dyn Cancellation) -> Re
         .by_name("[Content_Types].xml")
         .map_err(|_| "It has no [Content_Types].xml.".to_string())?;
     read(&mut doc, extension)?;
+    // A part listed twice is read once here, and another program may take the
+    // other copy.
+    if entries(path, doc.zip.central_directory_start())? != doc.zip.len() {
+        return Err(UNUSUAL.into());
+    }
     doc.left = ALL;
     only_what_is_known(&mut doc, extension)
+}
+
+/// How many entries the directory of the zip file at `path` holds, which starts
+/// at `at`.
+fn entries(path: &Path, at: u64) -> Result<usize, String> {
+    let bad = |e: std::io::Error| e.to_string();
+    let mut file = std::io::BufReader::new(File::open(path).map_err(bad)?);
+    file.seek(SeekFrom::Start(at)).map_err(bad)?;
+    let mut count = 0;
+    let mut head = [0; 46];
+    while file.read_exact(&mut head).is_ok() && head.starts_with(b"PK\x01\x02") {
+        // The lengths of the name, the extra field and the comment.
+        let rest: i64 = [28, 30, 32]
+            .iter()
+            .map(|&i| i64::from(u16::from_le_bytes([head[i], head[i + 1]])))
+            .sum();
+        file.seek_relative(rest).map_err(bad)?;
+        count += 1;
+    }
+    Ok(count)
 }
 
 const OUTSIDE: &str = "Opening it would load something from elsewhere. Put pictures and other content inside the file; only links that the person presses may point outside it.";
@@ -547,23 +572,56 @@ fn allowed(instruction: &str) -> bool {
     FIELDS.iter().any(|field| name.eq_ignore_ascii_case(field))
 }
 
+/// The elements that stand for a link the person presses.
+const PRESSED: [&str; 4] = ["hyperlink", "hlinkClick", "hlinkHover", "hlinkMouseOver"];
+
+/// The part whose relationships a part named as `name` holds.
+fn owner(name: &str) -> Option<String> {
+    let (folder, file) = name.strip_suffix(".rels")?.rsplit_once("_rels/")?;
+    Some(format!("{folder}{file}"))
+}
+
 /// Whether an address inside the file leads out of it.
 fn leads_out(address: &str) -> bool {
     address.contains(':') || address.starts_with("//") || address.starts_with('\\')
 }
 
 /// Whether a formula has a function that loads from the internet on opening.
-/// What stands between quotes is words and not a function.
+/// What stands in a text, a sheet name or a column name is words and not a
+/// function.
 fn fetches(formula: &str) -> bool {
-    let mut quoted = false;
-    let bare: String = formula
-        .chars()
-        .filter(|c| {
-            quoted ^= *c == '"';
-            !quoted && *c != '"'
-        })
-        .collect::<String>()
-        .to_ascii_uppercase();
+    let (mut quote, mut brackets, mut escaped) = (None, 0usize, false);
+    let mut bare = String::new();
+    for c in formula.chars() {
+        if let Some(open) = quote {
+            // A quotation mark written twice closes and opens again.
+            if c == open {
+                quote = None;
+            }
+        } else if brackets > 0 {
+            // In a column name only the apostrophe has a meaning of its own.
+            match c {
+                _ if escaped => escaped = false,
+                '\'' => escaped = true,
+                '[' => brackets += 1,
+                ']' => brackets -= 1,
+                _ => {}
+            }
+        } else {
+            match c {
+                '"' | '\'' => quote = Some(c),
+                '[' => brackets = 1,
+                _ => bare.push(c),
+            }
+            continue;
+        }
+        bare.push(' ');
+    }
+    // What does not close cannot be told apart, so all of it counts.
+    if quote.is_some() || brackets > 0 {
+        bare = formula.to_owned();
+    }
+    bare.make_ascii_uppercase();
     let calls = |name: &str| {
         bare.match_indices(name).any(|(at, _)| {
             !bare[..at].ends_with(|c: char| c.is_alphanumeric() || c == '_')
@@ -685,6 +743,8 @@ fn only_what_is_known(doc: &mut Doc, extension: &str) -> Result<(), String> {
     }
     // What the parts are to each other first: it says best what is wrong.
     names.sort_by_key(|name| (!name.to_ascii_lowercase().ends_with(".rels"), name.clone()));
+    // The relationships of each part that lead out of the file.
+    let mut away: HashMap<String, HashSet<String>> = HashMap::new();
     for name in names {
         if name.ends_with('/') {
             continue;
@@ -701,19 +761,30 @@ fn only_what_is_known(doc: &mut Doc, extension: &str) -> Result<(), String> {
                 .any(|ending| lower.ends_with(ending));
         if xml || starts_like_xml(doc, &name)? {
             let text = part(doc, &name)?;
-            known_part(&text, &lower, doc.stop)?;
+            let leading = known_part(&text, &lower, away.get(&lower), doc.stop)?;
+            if let Some(owner) = owner(&lower) {
+                away.entry(owner).or_default().extend(leading);
+            }
         }
     }
     Ok(())
 }
 
-fn known_part(xml: &str, name: &str, stop: &dyn Cancellation) -> Result<(), String> {
+/// Gives the relationships in this part that lead out of the file. `away` are
+/// those of the part itself, which only a link to press may use.
+fn known_part(
+    xml: &str,
+    name: &str,
+    away: Option<&HashSet<String>>,
+    stop: &dyn Cancellation,
+) -> Result<Vec<String>, String> {
     if xml.contains('\0') {
         return Err(UNKNOWN.into());
     }
     let relations = name.ends_with(".rels");
     let chart = name.contains("/charts/_rels/");
     let mut why = None;
+    let mut leading = Vec::new();
     // The instructions of the fields that are still open, and of those done.
     let (mut open, mut fields) = (Vec::<String>::new(), Vec::<String>::new());
     let (mut inside, mut formula) = (false, None::<String>);
@@ -724,12 +795,17 @@ fn known_part(xml: &str, name: &str, stop: &dyn Cancellation) -> Result<(), Stri
                 why = Some(UNKNOWN);
             }
             root = false;
-            let read = matches!(
-                element,
-                "Relationship" | "fldSimple" | "fldChar" | "imagedata" | "fill" | "stroke"
-            );
+            let read = matches!(element, "Relationship" | "fldSimple" | "fldChar");
             if read && a.contains_key(UNSURE) {
                 why = Some(UNKNOWN);
+            }
+            let used_outside = !PRESSED.contains(&element)
+                && away.is_some_and(|away| a.values().any(|value| away.contains(value)));
+            let addressed = ["src", "href"]
+                .iter()
+                .any(|key| a.get(*key).is_some_and(|v| leads_out(v)));
+            if used_outside || addressed || a.contains_key("r:link") {
+                why = Some(OUTSIDE);
             }
             match element {
                 "Relationship" if relations => {
@@ -741,24 +817,17 @@ fn known_part(xml: &str, name: &str, stop: &dyn Cancellation) -> Result<(), Stri
                     let known = RELATIONS.contains(&kind) || (chart && kind == "package");
                     if matches!(kind, "connections" | "externalLink" | "queryTable") {
                         why = Some(DATA);
-                    } else if kind != "hyperlink"
-                        && (external || a.get("Target").is_some_and(|t| leads_out(t)))
-                    {
-                        why = Some(OUTSIDE);
+                    } else if external || a.get("Target").is_some_and(|t| leads_out(t)) {
+                        if kind != "hyperlink" {
+                            why = Some(OUTSIDE);
+                        }
+                        leading.extend(a.get("Id").cloned());
                     } else if !known {
                         why = Some(UNKNOWN);
                     }
                 }
                 // A part of another kind, such as a web page, taken into the text.
                 "altChunk" => why = Some(UNKNOWN),
-                "imagedata" | "fill" | "stroke" => {
-                    if ["src", "href"]
-                        .iter()
-                        .any(|key| a.get(*key).is_some_and(|v| leads_out(v)))
-                    {
-                        why = Some(OUTSIDE);
-                    }
-                }
                 "fldSimple" => fields.extend(a.get("instr").cloned()),
                 "fldChar" => match a.get("fldCharType").map(String::as_str) {
                     Some("begin") => {
@@ -817,7 +886,7 @@ fn known_part(xml: &str, name: &str, stop: &dyn Cancellation) -> Result<(), Stri
     if !fields.iter().chain(&open).all(|field| allowed(field)) {
         return Err(FIELD.into());
     }
-    Ok(())
+    Ok(leading)
 }
 
 /// A rich text file with no field, object or template. Control words cannot be
