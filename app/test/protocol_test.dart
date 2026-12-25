@@ -157,6 +157,30 @@ void main() {
     }
   });
 
+  test('a file without words is answered with its name', () {
+    final overview = decodeReply({
+      'protocol': {'major': 1, 'minor': 0},
+      'status': 'ok',
+      'view': {
+        'viewRef': 'general',
+        'revision': 'r',
+        'results': <Object?>[],
+        'questions': <Object?>[],
+        'work': <Object?>[],
+        'replies': [
+          {
+            'messageId': 'msg_1',
+            'code': 'what_to_do',
+            'name': 'warung.csv',
+            'scripted': true,
+          },
+        ],
+      },
+    }) as OverviewReply;
+    final reply = overview.replies.single;
+    expect((reply.code, reply.name), (SandyReplyCode.whatToDo, 'warung.csv'));
+  });
+
   test('which file and stopped decode', () {
     final cases = (fixture('reply-overview.json')! as List<Object?>)
         .cast<Map<String, Object?>>();

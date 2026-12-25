@@ -12,7 +12,7 @@ use sandy_core::ports::{
 };
 use sandy_core::protocol::RefusalCode;
 use sandy_core::use_cases::choose_target::{Listed, Pointers, Target, choose_target};
-use sandy_core::work::menu::{Question, changes_list};
+use sandy_core::work::menu::{PriceList, Question, changes_list};
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
@@ -62,6 +62,10 @@ fn heard(workspace: &Workspace, message: &Unread) -> Heard {
                         &file.digest[..16],
                         DeclaredFormat::default(),
                     )
+                })
+                .map(|list| PriceList {
+                    name: file.name.clone(),
+                    ..list
                 });
             HeardFile {
                 source_id,
@@ -95,7 +99,12 @@ fn sentence(
         .map(|list| {
             documents.read(&list.source_id).and_then(|bytes| {
                 // Only names and amounts are read, so no version is needed.
-                read_price_list(&bytes, &list.source_id, "", DeclaredFormat::default()).ok()
+                let rows =
+                    read_price_list(&bytes, &list.source_id, "", DeclaredFormat::default()).ok()?;
+                Some(PriceList {
+                    name: list.name.clone(),
+                    ..rows
+                })
             })
         })
         .collect();

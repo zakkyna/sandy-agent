@@ -228,6 +228,15 @@ fn an_unclear_base_offers_both_amounts() {
     assert_eq!(desk.amounts()[0], "Rp49.500");
 }
 
+// U24: the same, written politely.
+#[test]
+fn a_polite_sentence_still_offers_ready_answers() {
+    let desk = Desk::new(BAKERY, "Change banana bread to 48,000");
+    desk.say("raise", "Please raise banana bread by 10%, please");
+    desk.run();
+    assert_eq!(desk.choices().len(), 2, "{}", desk.question());
+}
+
 #[test]
 fn a_question_and_its_choices_survive_a_restart() {
     let desk = Desk::new(BREADS, "Change bread to 48,000");

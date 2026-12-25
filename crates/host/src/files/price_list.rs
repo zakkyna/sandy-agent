@@ -227,5 +227,9 @@ pub fn read_price_list(
             amount: Rupiah(amount),
         })
         .collect();
-    Ok(PriceList { source, rows })
+    Ok(PriceList {
+        source,
+        name: String::new(),
+        rows,
+    })
 }

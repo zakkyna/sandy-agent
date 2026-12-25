@@ -480,6 +480,34 @@ fn a_request_sandy_cannot_do_gets_one_honest_answer() {
     no_work(temp.path());
 }
 
+// U44 and U33: a list shared without a word, then the offered sentence.
+#[test]
+fn a_file_without_words_is_offered_one_sentence_that_works() {
+    let temp = tempfile::tempdir().unwrap();
+    let workspace = open(temp.path());
+    let list = b"item,price (Rp)\nNasi goreng,15000\nEs teh,4000\n";
+    let file: Sent = ("warung", "warung-bu-sari.csv", list);
+    let replies = said(&workspace, &[("file", "", &[file])]);
+    assert_eq!(
+        replies,
+        [
+            json!({"messageId":"file","code":"what_to_do","name":"warung-bu-sari.csv","scripted":true})
+        ]
+    );
+    no_work(temp.path());
+
+    // The button sends the same file with that sentence.
+    let mut request = message("button", "Buat PDF dari warung-bu-sari.csv", None);
+    let mut part = attachment(file.0, file.2);
+    part["name"] = file.1.into();
+    request["parts"].as_array_mut().unwrap().push(part);
+    assert_eq!(send(&workspace, &request)["status"], "ok");
+    run(&workspace);
+    let view = view(&workspace, &Session::owner());
+    assert_eq!(view["results"][0]["state"], "checked", "{view}");
+    assert_eq!(view["results"][0]["language"], "id", "{view}");
+}
+
 #[test]
 fn a_change_without_a_file_asks_for_the_file() {
     let temp = tempfile::tempdir().unwrap();

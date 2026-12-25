@@ -28,6 +28,8 @@ pub struct PriceRow {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PriceList {
     pub source: SourceVersion,
+    /// The file's own name, whose words a sentence may use. Empty when unknown.
+    pub name: String,
     pub rows: Vec<PriceRow>,
 }
 
@@ -158,28 +160,7 @@ pub struct Replay {
     pub applied: Vec<usize>,
 }
 
-const MAKE_LIST: [&str; 8] = [
-    "make the menu pdf",
-    "make the menu",
-    "buatkan pdf menu",
-    "buat pdf menu",
-    "make the list",
-    "make the list pdf",
-    "buat daftar",
-    "buatkan pdf daftar",
-];
-const TIDY: [&str; 4] = [
-    "tidy up this month's expenses from my file",
-    "tidy up my expense notes",
-    "rapikan pengeluaran bulan ini dari file saya",
-    "rapikan catatan pengeluaran saya",
-];
 const OWN_TOTAL: [&str; 4] = ["total", "grand total", "jumlah", "total pengeluaran"];
-
-/// Whether the sentence asks for a list with a total under it.
-pub fn wants_total(text: &str) -> bool {
-    TIDY.contains(&plain(text).replace('\u{2019}', "'").as_str())
-}
 
 /// Adds amounts. A sum too large to hold is asked about, never wrapped.
 fn sum(rows: &[PriceRow]) -> Result<Rupiah, Question> {
@@ -209,6 +190,106 @@ pub fn without_own_total(mut list: PriceList) -> Result<PriceList, Question> {
     list.rows.pop();
     Ok(list)
 }
+/// The words a request for a list is made of. One unknown word means that the
+/// person wants something Sandy would leave out, so nothing starts.
+const MAKING: [&str; 16] = [
+    "buat", "buatkan", "buatin", "bikin", "bikinkan", "bikinin", "jadikan", "rapikan", "susun",
+    "cetak", "make", "create", "turn", "tidy", "format", "prepare",
+];
+/// Asking for the sum of a list asks for the list.
+const ADD_UP: [&str; 3] = ["jumlahkan", "hitung totalnya", "add it up"];
+const ABOUT_A_LIST: [&str; 25] = [
+    "pdf",
+    "csv",
+    "txt",
+    "daftar",
+    "daftarnya",
+    "list",
+    "tabel",
+    "table",
+    "menu",
+    "harga",
+    "harganya",
+    "price",
+    "prices",
+    "file",
+    "ini",
+    "this",
+    "it",
+    "catatan",
+    "notes",
+    "pengeluaran",
+    "expense",
+    "expenses",
+    "belanja",
+    "shopping",
+    "total",
+];
+const FILLING: [&str; 39] = [
+    "tolong", "coba", "dong", "ya", "please", "can", "you", "could", "bisa", "saya", "my", "me",
+    "for", "untuk", "dari", "from", "of", "the", "a", "an", "yang", "rapi", "neat", "clean",
+    "jadi", "menjadi", "ke", "to", "in", "as", "into", "dan", "and", "sebuah", "satu", "one", "up",
+    "halaman", "page",
+];
+/// Filling words that are only harmless together.
+const FILLING_PHRASES: [&str; 6] = [
+    "this month's",
+    "this month",
+    "bulan ini",
+    "with a total",
+    "with total",
+    "dengan total",
+];
+/// Words that leave something out. A file's name never makes them harmless.
+const LEAVING_OUT: [&str; 7] = [
+    "not", "jangan", "tanpa", "except", "kecuali", "only", "hanya",
+];
+
+fn words(text: &str) -> Vec<String> {
+    folded(text)
+        .replace('\u{2019}', "'")
+        .split(|c: char| c.is_whitespace() || "._-,!?:;()/".contains(c))
+        .filter(|word| !word.is_empty())
+        .map(str::to_owned)
+        .collect()
+}
+
+/// Whether the sentence is a request to make a list from the file named
+/// `file`, and if so whether it wants a total under it.
+fn list_request(text: &str, file: &str) -> Option<bool> {
+    if plain(text).contains("what if") || plain(text).contains("bagaimana kalau") {
+        return None;
+    }
+    let spoken = words(text);
+    let has = |word: &str| spoken.iter().any(|w| w == word);
+    let mut rest = format!(" {} ", spoken.join(" "));
+    let adds_up = ADD_UP.iter().any(|p| rest.contains(&format!(" {p} ")));
+    let making = adds_up
+        || MAKING.iter().any(|word| has(word))
+        || (has("ubah") && (rest.contains(" jadi pdf ") || rest.contains(" menjadi pdf ")));
+    let total = adds_up
+        || ["total", "totalnya", "pengeluaran", "expense", "expenses"]
+            .iter()
+            .any(|word| has(word));
+    for phrase in ADD_UP.iter().chain(&FILLING_PHRASES) {
+        rest = rest.replace(&format!(" {phrase} "), " ");
+    }
+    let named = words(file);
+    let known = |word: &str| {
+        word == "ubah"
+            || MAKING.contains(&word)
+            || ABOUT_A_LIST.contains(&word)
+            || FILLING.contains(&word)
+            || (named.iter().any(|w| w == word) && !LEAVING_OUT.contains(&word))
+    };
+    (making && rest.split_whitespace().all(known)).then_some(total)
+}
+
+/// Whether the sentence asks for a list with a total under it.
+pub fn wants_total(text: &str, file: &str) -> bool {
+    list_request(text, file) == Some(true)
+}
+
 const KEEP_UNCHANGED: [&str; 4] = [
     "keep the list unchanged",
     "keep the menu unchanged",
@@ -223,11 +304,79 @@ fn plain(instruction: &str) -> String {
         .to_string()
 }
 
+/// A sentence without the polite words around it.
+fn without_politeness(mut s: &str) -> &str {
+    loop {
+        let shorter = ["tolong ", "please "]
+            .iter()
+            .find_map(|word| s.strip_prefix(word))
+            .or_else(|| {
+                // The comma goes only with its word: "48.000," stays unclear.
+                [", ya", ", dong", ", please", " ya", " dong", " please"]
+                    .iter()
+                    .find_map(|word| s.strip_suffix(word))
+            });
+        match shorter {
+            Some(shorter) => s = shorter,
+            None => return s,
+        }
+    }
+}
+
+/// The changes a sentence joins with "and", "dan" or a comma. A comma inside
+/// an amount has no space after it.
+fn clauses(s: &str) -> Vec<String> {
+    s.replace(", and ", " and ")
+        .replace(", dan ", " dan ")
+        .split(", ")
+        .flat_map(|part| part.split(" and "))
+        .flat_map(|part| part.split(" dan "))
+        .map(str::to_owned)
+        .collect()
+}
+
+/// What may stand between a product and its new amount.
+const NEW_AMOUNT: [&str; 7] = [
+    " to ",
+    " at ",
+    " jadi ",
+    " menjadi ",
+    " ke ",
+    " is now ",
+    " sekarang ",
+];
+
+/// The product and the amount of a change written without a verb, such as
+/// "es teh jadi 5rb". "sekarang" needs "harga", or it would be any remark
+/// about the present.
+fn says_the_new_amount(clause: &str) -> Option<(&str, &str)> {
+    [" jadi ", " menjadi ", " is now ", " sekarang "]
+        .iter()
+        .filter(|word| **word != " sekarang " || clause.starts_with("harga "))
+        .find_map(|word| clause.split_once(word))
+}
+
+/// Splits "banana bread 48 ribu" before its amount.
+fn split_amount(s: &str) -> Option<(&str, &str)> {
+    let (name, last) = s.rsplit_once(' ')?;
+    if UNITS.iter().any(|(unit, _)| *unit == last)
+        && let Some((name, _)) = name.rsplit_once(' ')
+    {
+        return Some((name, &s[name.len() + 1..]));
+    }
+    Some((name, last))
+}
+
+fn is_amount(s: &str) -> bool {
+    parse_number(s.trim_end_matches('%'), "").is_ok()
+}
+
 /// How an instruction with one clause may start, and what it does.
-const VERBS: [(&str, &str); 11] = [
+const VERBS: [(&str, &str); 12] = [
     ("change ", "set"),
     ("set ", "set"),
     ("ubah ", "set"),
+    ("ganti ", "set"),
     ("raise ", "up"),
     ("increase ", "up"),
     ("naikkan ", "up"),
@@ -248,19 +397,27 @@ pub enum Asked {
 
 /// What a sentence asks to have done with a list, whether or not it can be done.
 /// A hypothetical question asks for nothing.
-pub fn asked(text: &str) -> Option<Asked> {
+pub fn asked(text: &str, file: &str) -> Option<Asked> {
     let s = plain(text);
     if s.contains("what if") || s.contains("bagaimana kalau") {
         return None;
     }
-    if MAKE_LIST.contains(&s.as_str()) || wants_total(text) {
+    if list_request(text, file).is_some() {
         return Some(Asked::Make);
     }
-    let change = KEEP_UNCHANGED.contains(&s.as_str())
+    let s = without_politeness(&s);
+    let change = KEEP_UNCHANGED.contains(&s)
         || ONLY_FOR.iter().any(|start| s.starts_with(start))
         || VERBS.iter().any(|(verb, op)| {
-            s.starts_with(verb) && (*op != "match" || s.contains(" the same price as "))
-        });
+            s.strip_prefix(verb).is_some_and(|rest| {
+                *op != "match"
+                    || rest.contains(" the same price as ")
+                    || split_amount(rest).is_some_and(|(_, amount)| is_amount(amount))
+            })
+        })
+        // A product name may hold "and", so only the amount's end is split off.
+        || says_the_new_amount(s)
+            .is_some_and(|(_, after)| clauses(after).first().is_some_and(|a| is_amount(a)));
     change.then_some(Asked::Change)
 }
 
@@ -375,7 +532,7 @@ pub(crate) fn folded(s: &str) -> String {
         .to_lowercase()
 }
 
-const NAME_SEPARATORS: [(&str, char); 9] = [
+const NAME_SEPARATORS: [(&str, char); 11] = [
     (" the same price as ", '\u{e000}'),
     (" menjadi ", '\u{e001}'),
     (" dengan ", '\u{e002}'),
@@ -385,12 +542,13 @@ const NAME_SEPARATORS: [(&str, char); 9] = [
     (" at ", '\u{e006}'),
     (" jadi ", '\u{e007}'),
     (" by ", '\u{e008}'),
+    (" ke ", '\u{e009}'),
+    (", ", '\u{e00a}'),
 ];
 
 fn decode_name(s: &str) -> String {
     NAME_SEPARATORS
         .iter()
-        .take(9)
         .fold(s.to_string(), |value, (word, marker)| {
             value.replace(*marker, word)
         })
@@ -451,6 +609,28 @@ pub fn grouped_amount(number: &str) -> Option<(u64, Option<char>)> {
     Some((digits.parse().ok()?, separator))
 }
 
+const UNITS: [(&str, u64); 4] = [
+    ("rb", 1_000),
+    ("ribu", 1_000),
+    ("jt", 1_000_000),
+    ("juta", 1_000_000),
+];
+
+/// "48" of a thousand, or "1,5" of a million. A part after the separator has
+/// one or two digits, so it cannot be read as a group of thousands.
+fn in_units(number: &str, unit: u64) -> Option<u64> {
+    if let Some((whole, _)) = grouped_amount(number) {
+        return whole.checked_mul(unit);
+    }
+    let (whole, part) = number.split_once(['.', ','])?;
+    let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    if !digits(whole) || !digits(part) || part.len() > 2 {
+        return None;
+    }
+    let hundredths: u64 = format!("{whole}{part:0<2}").parse().ok()?;
+    hundredths.checked_mul(unit / 100)
+}
+
 fn parse_number(s: &str, text: &str) -> Result<u64, Question> {
     let s = s
         .trim()
@@ -458,8 +638,13 @@ fn parse_number(s: &str, text: &str) -> Result<u64, Question> {
         .or_else(|| s.trim().strip_prefix("idr"))
         .unwrap_or(s.trim())
         .trim();
-    grouped_amount(s)
-        .map(|(amount, _)| amount)
+    UNITS
+        .iter()
+        .find_map(|(word, unit)| Some((s.strip_suffix(word)?.trim_end(), *unit)))
+        .map_or_else(
+            || grouped_amount(s).map(|(amount, _)| amount),
+            |(number, unit)| in_units(number, unit),
+        )
         .ok_or_else(|| Question::UnclearAmount { text: text.into() })
 }
 
@@ -564,8 +749,8 @@ pub fn ground_instruction(instruction: &str, context: &MenuContext) -> Result<Di
             depends_on_amounts: false,
         })
     };
-    // These carry an apostrophe, which would otherwise read as a quote.
-    if wants_total(instruction) {
+    // Before the quotes: "this month's" carries an apostrophe.
+    if list_request(instruction, &list.name).is_some() {
         return unchanged();
     }
     if s.contains('"')
@@ -578,7 +763,7 @@ pub fn ground_instruction(instruction: &str, context: &MenuContext) -> Result<Di
         return Err(Question::UnclearOperation { text });
     }
     s = s.trim_end_matches(['.', '!', '?']).trim().to_string();
-    if MAKE_LIST.contains(&s.as_str()) || KEEP_UNCHANGED.contains(&s.as_str()) {
+    if KEEP_UNCHANGED.contains(&s.as_str()) {
         return unchanged();
     }
     if s.contains("don't ")
@@ -589,6 +774,7 @@ pub fn ground_instruction(instruction: &str, context: &MenuContext) -> Result<Di
     {
         return Err(Question::UnclearOperation { text });
     }
+    s = without_politeness(&s).to_string();
     if let Some(name) = ONLY_FOR.iter().find_map(|start| s.strip_prefix(start)) {
         let row = find_row(name, list, &text)?;
         let previous = context
@@ -639,11 +825,11 @@ pub fn ground_instruction(instruction: &str, context: &MenuContext) -> Result<Di
             depends_on_amounts: true,
         });
     }
-    if s.chars().any(|c| ('\u{e000}'..='\u{e008}').contains(&c))
+    if s.chars().any(|c| ('\u{e000}'..='\u{e00a}').contains(&c))
         || list.rows.iter().any(|r| {
             r.name
                 .chars()
-                .any(|c| ('\u{e000}'..='\u{e008}').contains(&c))
+                .any(|c| ('\u{e000}'..='\u{e00a}').contains(&c))
         })
     {
         return Err(Question::UnclearTarget { text });
@@ -664,7 +850,8 @@ pub fn ground_instruction(instruction: &str, context: &MenuContext) -> Result<Di
     let mut relative = true;
     let mut depends_on_amounts = false;
     let mut unclear_amount = false;
-    let clauses: Vec<_> = s.split(" and ").flat_map(|p| p.split(" dan ")).collect();
+    let mut setting = false;
+    let clauses = clauses(&s);
     for clause in &clauses {
         let (part, selector) = split_selector(clause, list, &text)?;
         if selector.is_some() && clauses.len() > 1 {
@@ -673,9 +860,14 @@ pub fn ground_instruction(instruction: &str, context: &MenuContext) -> Result<Di
                 text,
             });
         }
-        let (op, rest) = VERBS
+        let (mut op, rest) = VERBS
             .iter()
             .find_map(|(verb, op)| part.strip_prefix(verb).map(|rest| (*op, rest)))
+            // "change A to 5 and B to 6" says the verb once.
+            .or_else(|| {
+                (says_the_new_amount(part).is_some() || (setting && part.contains(" to ")))
+                    .then_some(("set", part))
+            })
             .ok_or_else(|| Question::UnclearOperation { text: text.clone() })?;
         depends_on_amounts |= matches!(op, "up" | "down" | "match" | "match_id");
         let rest = rest
@@ -683,18 +875,33 @@ pub fn ground_instruction(instruction: &str, context: &MenuContext) -> Result<Di
             .or_else(|| rest.strip_prefix("price of "))
             .or_else(|| rest.strip_prefix("harga "))
             .unwrap_or(rest);
+        // "make A 48,000" sets an amount, "make A the same price as B" does not.
+        if op == "match"
+            && !rest.contains(" the same price as ")
+            && split_amount(rest).is_some_and(|(_, amount)| is_amount(amount))
+        {
+            op = "set";
+        }
+        setting |= op == "set";
         let delimiters: &[&str] = match op {
-            "set" => &[" to ", " at ", " jadi ", " menjadi "],
+            "set" => &NEW_AMOUNT,
             "match" => &[" the same price as "],
             "match_id" => &[" dengan "],
             _ => &[" by "],
         };
-        let split = delimiters.iter().find_map(|d| rest.split_once(d));
+        // "ke" also names a format, so only an amount may follow it.
+        let split = delimiters.iter().find_map(|d| {
+            rest.split_once(d)
+                .filter(|(_, value)| *d != " ke " || is_amount(value))
+        });
         let (name, value) = if let Some(pair) = split {
             pair
         } else if op == "up" || op == "down" {
-            rest.rsplit_once(' ')
-                .ok_or_else(|| Question::UnclearAmount { text: text.clone() })?
+            split_amount(rest).ok_or_else(|| Question::UnclearAmount { text: text.clone() })?
+        } else if let Some(pair) =
+            split_amount(rest).filter(|_| op == "set" && part.starts_with("make "))
+        {
+            pair
         } else {
             return Err(Question::UnclearOperation { text });
         };
@@ -811,7 +1018,7 @@ const MAX_CHOICE_TEXT: usize = 1000;
 /// a part of a long list would hide the answer the person means.
 pub fn choices(question: &Question, instruction: &str, context: &MenuContext) -> Vec<Choice> {
     let list = context.approved.as_ref().unwrap_or(&context.original);
-    let text = plain(instruction);
+    let text = without_politeness(&plain(instruction)).to_string();
     let row_choice = |row: &PriceRow, named: &str, with: String| {
         let place = row.row.position + 1;
         Some(Choice {
@@ -889,7 +1096,7 @@ mod tests {
     #[test]
     fn asked_reads_both_languages() {
         for text in ["Make the menu PDF.", "Buatkan PDF menu"] {
-            assert_eq!(asked(text), Some(Asked::Make), "{text}");
+            assert_eq!(asked(text, ""), Some(Asked::Make), "{text}");
         }
         for text in [
             "Change banana bread to 48,000",
@@ -900,7 +1107,7 @@ mod tests {
             "Hanya untuk brownies",
             "Jangan ubah",
         ] {
-            assert_eq!(asked(text), Some(Asked::Change), "{text}");
+            assert_eq!(asked(text, ""), Some(Asked::Change), "{text}");
         }
         for text in [
             "What is the weather tomorrow?",
@@ -910,7 +1117,262 @@ mod tests {
             "Make me a short invitation",
             "",
         ] {
-            assert_eq!(asked(text), None, "{text}");
+            assert_eq!(asked(text, ""), None, "{text}");
+        }
+    }
+
+    fn list(name: &str, rows: &[(&str, u64)]) -> PriceList {
+        let source = SourceVersion {
+            source_id: "list".into(),
+            version: "1".into(),
+            digest: "digest".into(),
+        };
+        let rows = rows
+            .iter()
+            .enumerate()
+            .map(|(position, (name, amount))| PriceRow {
+                row: RowRef {
+                    source: source.clone(),
+                    position: position as u32,
+                },
+                name: (*name).into(),
+                amount: Rupiah(*amount),
+            })
+            .collect();
+        PriceList {
+            source,
+            name: name.into(),
+            rows,
+        }
+    }
+
+    /// What Sandy does with a sentence and an attached list: "list", "total",
+    /// the new amounts, "ask <code>" or "no".
+    fn outcome(text: &str, list: &PriceList) -> String {
+        let context = MenuContext {
+            original: list.clone(),
+            approved: None,
+            confirmed: Vec::new(),
+        };
+        let direction = match ground_instruction(text, &context) {
+            Ok(direction) => direction,
+            Err(Question::UnclearOperation { .. }) => return "no".into(),
+            Err(question) => {
+                return format!("ask {}", question.detail()["code"].as_str().unwrap());
+            }
+        };
+        if direction.changes.is_empty() {
+            return if wants_total(text, &list.name) {
+                "total".into()
+            } else {
+                "list".into()
+            };
+        }
+        // Without the file, as a later correction arrives, it is still a change.
+        assert_eq!(asked(text, ""), Some(Asked::Change), "{text}");
+        direction
+            .changes
+            .iter()
+            .map(|c| format!("{}={}", list.rows[c.row.position as usize].name, c.amount.0))
+            .collect::<Vec<_>>()
+            .join(", ")
+    }
+
+    // U24 and U44: what a person with a small list types.
+    #[test]
+    fn the_obvious_indonesian_sentences_are_understood() {
+        let warung = list(
+            "warung bu sari.csv",
+            &[
+                ("Nasi goreng", 15_000),
+                ("Mie ayam", 12_000),
+                ("Es teh", 4_000),
+                ("Ayam geprek", 18_000),
+            ],
+        );
+        let laundry = list(
+            "laundry.csv",
+            &[
+                ("Cuci kering", 6_000),
+                ("Cuci setrika", 8_000),
+                ("Antar ke rumah", 5_000),
+            ],
+        );
+        let pulsa = list(
+            "pulsa.csv",
+            &[("Pulsa 10 ribu", 12_000), ("Token 20 ribu", 22_000)],
+        );
+        let bulanan = list(
+            "pengeluaran desember.txt",
+            &[("listrik", 450_000), ("belanja dapur", 1_250_000)],
+        );
+        for (text, list, expected) in [
+            ("buat pdf daftar harga", &warung, "list"),
+            ("tolong buatkan PDF daftar harga ini dong", &warung, "list"),
+            ("bikin daftar harga yang rapi", &laundry, "list"),
+            ("buatin pdf dong", &warung, "list"),
+            ("jadikan pdf", &pulsa, "list"),
+            ("ubah ini jadi pdf", &warung, "list"),
+            ("bisa cetak daftar ini?", &laundry, "list"),
+            ("Buat PDF dari warung bu sari.csv", &warung, "list"),
+            ("susun catatan pengeluaran saya", &bulanan, "total"),
+            ("rapikan pengeluaran bulan ini", &bulanan, "total"),
+            ("buat daftar dengan total", &warung, "total"),
+            ("jumlahkan pengeluaran ini", &bulanan, "total"),
+            ("buatkan pdf, hitung totalnya ya", &pulsa, "total"),
+            ("ubah es teh jadi 5.000", &warung, "Es teh=5000"),
+            ("ubah es teh menjadi 5000", &warung, "Es teh=5000"),
+            ("ganti harga mie ayam ke 13rb", &warung, "Mie ayam=13000"),
+            ("nasi goreng jadi 16 ribu", &warung, "Nasi goreng=16000"),
+            (
+                "harga ayam geprek sekarang 19.000",
+                &warung,
+                "Ayam geprek=19000",
+            ),
+            (
+                "tolong naikkan nasi goreng 2.000 ya",
+                &warung,
+                "Nasi goreng=17000",
+            ),
+            ("naikkan es teh 25%", &warung, "Es teh=5000"),
+            (
+                "belanja dapur jadi 1,5 jt",
+                &bulanan,
+                "belanja dapur=1500000",
+            ),
+            ("pulsa 10 ribu jadi 13 ribu", &pulsa, "Pulsa 10 ribu=13000"),
+            ("antar ke rumah jadi 7rb", &laundry, "Antar ke rumah=7000"),
+            (
+                "nasi goreng jadi 16rb dan es teh jadi 5rb",
+                &warung,
+                "Nasi goreng=16000, Es teh=5000",
+            ),
+            (
+                "cuci kering jadi 7rb, cuci setrika jadi 9rb",
+                &laundry,
+                "Cuci kering=7000, Cuci setrika=9000",
+            ),
+            ("ubah es teh jadi 48", &warung, "ask unclear_amount"),
+            ("es kopi jadi 8rb", &warung, "ask missing_product"),
+            ("naikkan semua harga 2.000", &warung, "ask missing_product"),
+            ("es teh jadi 5rb dan mie ayam 13rb", &warung, "no"),
+            ("buat pdf hanya untuk es teh", &warung, "no"),
+            ("buat pdf tanpa harga", &warung, "no"),
+            ("buat pdf kecuali es teh", &warung, "no"),
+            ("jangan buat pdf dulu", &warung, "no"),
+            ("buat pdf warna pink", &warung, "no"),
+            ("buat poster promo es teh", &warung, "no"),
+            ("bagaimana kalau es teh jadi 5000?", &warung, "no"),
+            ("kirim daftar harga ke pelanggan", &warung, "no"),
+            (
+                "buatkan pdf daftar harga terus kirim lewat WA",
+                &warung,
+                "no",
+            ),
+            ("daftar harga", &warung, "no"),
+            ("berapa harga es teh?", &warung, "no"),
+            ("ubah harga", &warung, "no"),
+            ("buat pdfnya lebih menarik", &warung, "no"),
+            ("tolong dong", &warung, "no"),
+            ("terima kasih ya", &warung, "no"),
+            ("hapus es teh", &warung, "no"),
+            ("tambah es jeruk 5rb", &warung, "no"),
+            ("ubah daftar ini ke excel", &warung, "no"),
+            ("buat tulisan promo untuk es teh", &warung, "no"),
+            (
+                "tolong terjemahkan daftar ini ke bahasa inggris",
+                &warung,
+                "no",
+            ),
+            ("cetak 3 rangkap", &warung, "no"),
+        ] {
+            assert_eq!(outcome(text, list), expected, "{text}");
+        }
+    }
+
+    // U24 and U44, the same in English.
+    #[test]
+    fn the_obvious_english_sentences_are_understood() {
+        let stall = list(
+            "food stall.csv",
+            &[
+                ("fried rice", 15_000),
+                ("chicken noodles", 12_000),
+                ("iced tea", 4_000),
+            ],
+        );
+        let laundry = list(
+            "laundry.csv",
+            &[("wash and fold", 6_000), ("ironing", 8_000)],
+        );
+        let canteen = list(
+            "school_canteen.csv",
+            &[("toast", 7_000), ("milk box", 5_000)],
+        );
+        let spending = list(
+            "december spending.csv",
+            &[("electricity", 450_000), ("groceries", 1_250_000)],
+        );
+        for (text, list, expected) in [
+            ("make a PDF of this price list", &stall, "list"),
+            ("please turn this into a PDF", &laundry, "list"),
+            ("can you make me a neat one page list?", &canteen, "list"),
+            ("create a table from my file", &stall, "list"),
+            ("format this menu, please", &stall, "list"),
+            ("prepare a price list", &laundry, "list"),
+            ("Make a PDF from school_canteen.csv", &canteen, "list"),
+            ("tidy up my expenses", &spending, "total"),
+            ("make a list of my expenses this month", &spending, "total"),
+            ("make a list with a total", &canteen, "total"),
+            ("add it up", &spending, "total"),
+            ("change iced tea to 5,000", &stall, "iced tea=5000"),
+            ("set fried rice to 16000", &stall, "fried rice=16000"),
+            ("make fried rice 16,000", &stall, "fried rice=16000"),
+            ("iced tea is now 5,000", &stall, "iced tea=5000"),
+            ("please raise iced tea by 25%", &stall, "iced tea=5000"),
+            (
+                "raise chicken noodles 2,000",
+                &stall,
+                "chicken noodles=14000",
+            ),
+            (
+                "change wash and fold to 7,000",
+                &laundry,
+                "wash and fold=7000",
+            ),
+            (
+                "change iced tea to 5,000 and fried rice to 16,000",
+                &stall,
+                "iced tea=5000, fried rice=16000",
+            ),
+            (
+                "wash and fold is now 7,000, and ironing is now 9,000",
+                &laundry,
+                "wash and fold=7000, ironing=9000",
+            ),
+            ("change iced tea to 48", &stall, "ask unclear_amount"),
+            ("change coffee to 8,000", &stall, "ask missing_product"),
+            ("change iced tea to 5,000 and ironing", &stall, "no"),
+            ("make a pdf without prices", &stall, "no"),
+            ("make a pdf for the iced tea only", &stall, "no"),
+            ("make a pdf except the toast", &canteen, "no"),
+            ("don't make a pdf yet", &stall, "no"),
+            ("do not change the prices", &stall, "no"),
+            ("what if iced tea is 5,000?", &stall, "no"),
+            ("make the pdf pink", &stall, "no"),
+            ("make it cheaper", &stall, "no"),
+            ("make a poster for my stall", &stall, "no"),
+            ("send this price list to my customers", &stall, "no"),
+            ("make a pdf and email it to me", &stall, "no"),
+            ("translate this price list", &stall, "no"),
+            ("how much is everything?", &stall, "no"),
+            ("price list", &stall, "no"),
+            ("thank you", &stall, "no"),
+            ("can you help me?", &stall, "no"),
+            ("remove the iced tea", &stall, "no"),
+            ("add orange juice for 5,000", &stall, "no"),
+        ] {
+            assert_eq!(outcome(text, list), expected, "{text}");
         }
     }
 
@@ -924,6 +1386,7 @@ mod tests {
         let context = MenuContext {
             original: PriceList {
                 source,
+                name: String::new(),
                 rows: Vec::new(),
             },
             approved: None,
@@ -933,7 +1396,7 @@ mod tests {
             "Tidy up this month's expenses from my file",
             "Tidy up this month\u{2019}s expenses from my file.",
         ] {
-            assert!(wants_total(text), "{text}");
+            assert!(wants_total(text, ""), "{text}");
             assert!(ground_instruction(text, &context).is_ok(), "{text}");
         }
         for text in [
@@ -941,7 +1404,7 @@ mod tests {
             "Make the month's list",
             "Keep the 'list' unchanged",
         ] {
-            assert!(!wants_total(text), "{text}");
+            assert!(!wants_total(text, ""), "{text}");
             assert!(
                 matches!(
                     ground_instruction(text, &context),
@@ -990,6 +1453,7 @@ mod tests {
         .collect();
         let list = PriceList {
             source: source.clone(),
+            name: String::new(),
             rows,
         };
         let context = MenuContext {
@@ -1102,6 +1566,7 @@ mod tests {
         .collect();
         let list = PriceList {
             source: source.clone(),
+            name: String::new(),
             rows,
         };
         let context = MenuContext {
@@ -1191,7 +1656,11 @@ mod tests {
             published: true,
         };
         let context = replay(
-            PriceList { source, rows },
+            PriceList {
+                source,
+                name: String::new(),
+                rows,
+            },
             &[
                 published("Change banana bread to 48,000"),
                 published("Raise brownies by 10%"),
@@ -1236,7 +1705,11 @@ mod tests {
         })
         .collect();
         let context = MenuContext {
-            original: PriceList { source, rows },
+            original: PriceList {
+                source,
+                name: String::new(),
+                rows,
+            },
             approved: None,
             confirmed: Vec::new(),
         };
@@ -1345,6 +1818,7 @@ mod tests {
         };
         let list = PriceList {
             source: source.clone(),
+            name: String::new(),
             rows: vec![PriceRow {
                 row: RowRef {
                     source: source.clone(),

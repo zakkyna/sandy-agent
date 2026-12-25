@@ -67,9 +67,22 @@ Use cases U24 and U44. The app side is not part of this, so no box of T06 is tic
 
 The page picture of the December list was looked at: the title "December", eight rows, then a bold "Total" with Rp2.685.000. That is the sum in the fixture's key, worked out by hand.
 
+### Sentences that work
+
+Fixed rules read the sentences until a real model does (T08). A list starts only when every word is known.
+
+| What the person wants | English | Indonesian |
+|---|---|---|
+| A list from the file | make a PDF of this price list; please turn this into a PDF | tolong buatkan PDF daftar harga ini dong; ubah ini jadi pdf |
+| A list with a total | tidy up my expenses; add it up | rapikan pengeluaran bulan ini; jumlahkan pengeluaran ini |
+| A new amount | change iced tea to 5,000; iced tea is now 5,000; raise iced tea by 25% | es teh jadi 5rb; ganti harga mie ayam ke 13rb; naikkan es teh 25% |
+| Two changes | change iced tea to 5,000 and fried rice to 16,000 | nasi goreng jadi 16rb dan es teh jadi 5rb |
+
+A sentence with any other word starts no list, for example "make a pdf without prices" or "buat pdf hanya untuk es teh". A file sent without a word is answered with `what_to_do` and its name, so that the app can offer the sentence "Buat PDF dari {name}". The app does not draw that button in this change.
+
 ### Commands
 
-`cargo test -p sandy-host --test total --locked` (7 passed), `cargo test -p sandy-host --test headless --locked` (11 passed, real process and private socket) and `./scripts/check` (exit 0) on macOS, rustc 1.100.1, Flutter 3.50.3. Not run on Linux here.
+`cargo test -p sandy-core --locked` (18 passed, holds one table of sentences for each language), `cargo test -p sandy-host --test total --locked` (7 passed), `cargo test -p sandy-host --test headless --locked` (11 passed, real process and private socket) and `./scripts/check` (exit 0) on macOS, rustc 1.100.1, Flutter 3.50.3. Not run on Linux here.
 
 ### Gaps
 

@@ -108,6 +108,9 @@ enum SandyReplyCode {
   whichFile,
   listStopped,
 
+  /// A file came without a word; the app offers the sentence for it.
+  whatToDo,
+
   /// A newer answer: Sandy did answer, but this app cannot word it.
   other,
 }
@@ -438,6 +441,7 @@ const _replyCodes = {
   'file_unclear': SandyReplyCode.fileUnclear,
   'which_file': SandyReplyCode.whichFile,
   'list_stopped': SandyReplyCode.listStopped,
+  'what_to_do': SandyReplyCode.whatToDo,
 };
 
 /// The host leaves the list out when it is empty. Null when one is unreadable.

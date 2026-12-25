@@ -53,6 +53,8 @@ pub(crate) struct Leased {
     pub revision: String,
     pub title: String,
     pub language: String,
+    /// The attached file's own name, whose words the request may use.
+    pub name: String,
     pub source_id: String,
     pub digest: String,
     pub current: Approved,
@@ -1065,6 +1067,8 @@ impl Store {
             )?;
             touched.insert(channel.clone());
             changes_in(&tx, &touched, change)?;
+            let attached = source.rsplit('_').next().unwrap_or_default();
+            let name = attached_name(&tx, &message, attached)?.unwrap_or_default();
             let lease = Leased {
                 operation,
                 work_id: work,
@@ -1073,6 +1077,7 @@ impl Store {
                 deadline: UnixMillis(deadline),
                 revision,
                 title,
+                name,
                 language,
                 source_id: source,
                 digest: digest.clone(),

@@ -400,6 +400,43 @@ fn the_first_screen_example_works_over_the_socket() {
     assert_eq!(opened["result"]["total"], "Rp2.610.000", "{opened}");
 }
 
+// U24: the sentences a person would type, over the socket.
+#[test]
+fn the_way_a_person_writes_it_makes_the_list_and_changes_a_price() {
+    let workspace = tempfile::tempdir().unwrap();
+    let runtime = private_runtime();
+    let (_host, path) = start(workspace.path(), runtime.path());
+    put(&path, "bakery", BAKERY, 0, BAKERY.len());
+    let ready = |version: &str| {
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        loop {
+            let view = overview(&path);
+            let card = &view["results"][0];
+            if card["version"] == version && card["state"] == "checked" {
+                break card.clone();
+            }
+            assert!(std::time::Instant::now() < until, "no checked file: {view}");
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+    };
+    exchange(
+        &path,
+        &upload::message(
+            "make",
+            "tolong buatkan PDF daftar harga ini dong",
+            Some(("bakery", BAKERY)),
+        ),
+    );
+    let first = ready("1");
+    assert_eq!(first["changes"], serde_json::json!([]), "{first}");
+    assert!(first.get("total").is_none(), "{first}");
+    exchange(
+        &path,
+        &upload::message("correct", "banana bread jadi 48rb", None),
+    );
+    assert_eq!(ready("2")["changes"][0]["after"], "Rp48.000");
+}
+
 #[test]
 fn stops_in_time_while_work_is_waiting_or_running() {
     let workspace = tempfile::tempdir().unwrap();

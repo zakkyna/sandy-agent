@@ -155,6 +155,10 @@ pub enum Reading {
 /// this carries no prose.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Said {
+    /// A file came without a word about what to do with it.
+    WhatToDo {
+        name: String,
+    },
     NeedsFile,
     CannotDoYet,
     OneFileOnly,
@@ -180,6 +184,7 @@ impl Said {
     pub fn body(&self, scripted: bool) -> serde_json::Value {
         use serde_json::json;
         let mut body = match self {
+            Self::WhatToDo { name } => json!({"code":"what_to_do","name":name}),
             Self::NeedsFile => json!({"code":"needs_file"}),
             Self::CannotDoYet => {
                 json!({"code":"cannot_do_yet","can":["list_from_file","change_amount"]})

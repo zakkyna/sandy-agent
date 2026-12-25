@@ -15,13 +15,20 @@ pub struct Scripted;
 
 impl Interpreter for Scripted {
     fn interpret(&self, heard: &Heard) -> Reading {
-        let wanted = asked(&heard.text);
+        let name = match heard.files.as_slice() {
+            [file] => file.name.as_str(),
+            _ => "",
+        };
+        let wanted = asked(&heard.text, name);
         let asked = wanted.is_some();
         let said = match heard.files.as_slice() {
             [] if wanted == Some(Asked::Change) => return Reading::Change,
             [] if asked => Said::NeedsFile,
+            [file] if heard.text.trim().is_empty() => Said::WhatToDo {
+                name: file.name.clone(),
+            },
             [file] => {
-                let with_total = wants_total(&heard.text);
+                let with_total = wants_total(&heard.text, name);
                 let unclear = |question: &Question| Said::FileUnclear {
                     name: file.name.clone(),
                     reason: question.detail(),
@@ -54,8 +61,29 @@ impl Interpreter for Scripted {
 }
 
 fn language(heard: &Heard) -> &'static str {
-    const INDONESIAN: [&str; 9] = [
-        "ubah", "naikkan", "turunkan", "samakan", "buat", "buatkan", "hanya", "jangan", "rapikan",
+    const INDONESIAN: [&str; 22] = [
+        "ubah",
+        "ganti",
+        "harga",
+        "naikkan",
+        "turunkan",
+        "samakan",
+        "buat",
+        "buatkan",
+        "buatin",
+        "bikin",
+        "bikinkan",
+        "bikinin",
+        "jadikan",
+        "rapikan",
+        "susun",
+        "cetak",
+        "jumlahkan",
+        "tolong",
+        "coba",
+        "bisa",
+        "hanya",
+        "jangan",
     ];
     match heard.output_language.as_deref() {
         Some("en") => "en",

@@ -219,6 +219,10 @@ fn run_leased(
         Ok(v) => v,
         Err(q) => return ask(workspace, session, &lease, q, About::Other),
     };
+    let list = menu::PriceList {
+        name: lease.name.clone(),
+        ..list
+    };
     let with_total = lease.operation == Operation::ListTotalPdf;
     let list = match if with_total {
         menu::without_own_total(list)
