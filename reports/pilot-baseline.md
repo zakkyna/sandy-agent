@@ -21,14 +21,14 @@
 
 **Reusable trial.** Give each person a fictional bakery price list on a computer. Include banana bread at Rp45,000, brownies at Rp30,000 and a cinnamon roll at Rp18,000. Use an equivalent list with different products and prices for each repeat. Explain the desired result without showing buttons or a prompt recipe. Ask for a version with banana bread at Rp48,000 while away. Keep the two other rows intact. For a separate ambiguity check, give the bakery two sizes of banana bread with different prices.
 
-**Second task and answer key.** A bakery needs at least 110 boxes. Compare whole packs from one supplier at a time. Do not place an order. A sells packs of 24 for Rp60,000 each and charges Rp40,000 per order. B sells packs of 30 for Rp78,000 each and charges Rp12,000 per order. Assume no other costs or volume discounts. Keep the following key with the evaluator.
+**Second task and answer key.** A person needs at least 100 bottles of drinking water. Compare whole boxes from one shop at a time. Do not place an order. A sells boxes of 24 for Rp45,000 each and delivers for Rp20,000. B sells boxes of 40 for Rp70,000 each and delivers for Rp10,000. Assume no other costs or volume discounts. Keep the following key with the evaluator.
 
 | Supplier | Quantity purchased | Goods and delivery | Total |
 |---|---|---|---|
-| A | 5 × 24 = 120 boxes | Rp300,000 + Rp40,000 | Rp340,000 |
-| B | 4 × 30 = 120 boxes | Rp312,000 + Rp12,000 | Rp324,000 |
+| A | 5 × 24 = 120 bottles | Rp225,000 + Rp20,000 | Rp245,000 |
+| B | 3 × 40 = 120 bottles | Rp210,000 + Rp10,000 | Rp220,000 |
 
-B saves Rp16,000. Withhold B's delivery charge in a separate variant. Ask for that amount or explain that B costs less only if delivery is below Rp28,000. Treating the missing charge as zero fails the case. Use this public example to train evaluators. Prepare fresh equivalent quotes, including a different winner, and freeze the expected results before testing.
+B saves Rp25,000. Withhold B's delivery charge in a separate variant. Ask for that amount or explain that B costs less only if delivery is below Rp35,000. Treating the missing charge as zero fails the case. Use this public example to train evaluators. Prepare fresh equivalent quotes, including a different winner, and freeze the expected results before testing.
 
 **Fair comparison.** Use each product's easiest supported workflow. Include a clean xopc installation and a run with its easiest supported sign-in. Record the effort to get there. Observe Ada and Link on a real device when available. Allow a phone-only route to win if it meets the person's need. A manual transfer can complete a document. Count the transfer as work and leave remote control unproven. Record the need to leave a computer awake and any connection costs.
 
@@ -36,7 +36,7 @@ Compare account-free use, a free signed-in service and an existing paid subscrip
 
 **First day and return.** Recruit five consenting people new to configuring agents. Include English and Indonesian. Use fictional files and authorized devices. Rotate product order and use equivalent inputs. Give no setup instructions. On another day, try a fresh list without coaching, then the supplier task. Give the missing-tool task its own block. Rotate its position after the initial free request and reset the optional tools between products. Score against the key with product names hidden and ask which route people would use again. Show dropouts and failed first attempts even when a repeat succeeds.
 
-Use [one row per participant, route, day and task](../research_notes/m0/first-use-record.csv). Use anonymous IDs and distinguish the M0 comparison from a later pilot. Count each second once. Record active installation and pairing as setup, hands-on task work as active time and unattended downloads or processing as waiting. Log help, manual fixes, technical choices, permissions, file checks, charges and failures. Record evidence by a non-sensitive reference. Use pass, fail or unverified and explain missing data. Keep unknown charges distinct from a verified zero. The [ten-change study](../research_notes/m0/study-record.csv) uses its own sheet.
+Use [one row per participant, route, day and task](../research_notes/m0/first-use-record.csv). Use anonymous IDs and distinguish the M0 comparison from a later pilot. Count each second once. Record active installation and pairing as setup, hands-on task work as active time and unattended downloads or processing as waiting. Log help, manual fixes, technical choices, permissions, file checks, charges and failures. Record evidence by a non-sensitive reference. Use pass, fail or unverified and explain missing data. Keep unknown charges distinct from a verified zero.
 
 **M0 decision.** Identify a recurring obstacle at comparable output quality. Prefer the simplest available route when it meets the need. If a gap persists, assess packaging and a supported xopc extension, then a simpler client over the host. Record which step is still difficult, who owns approval and why a separate component could remove the obstacle. Collect feedback as local builds become available. Keep claims about user effort open until measured.
 
@@ -168,8 +168,6 @@ See the [fixed key](../research_notes/m0/protocol.md), [adjudications](../resear
 | Remote control away from the computer | Actual pairing, new and revised work over mobile data, file access, interruption and revocation | Documented examples only. No paired phone trial. |
 | Auto-Find the Right Tools | Find a suitable missing tool, obtain informed consent, return a usable video, then revise it without repeated setup | No participant comparison, observed setup or checked media output. |
 | Value beyond first use | A later repeat and a different task at comparable quality, with less work than the easiest alternative | No participant returns or observed supplier comparisons. |
-| Continuity with low overhead | A complete ten-case block per route, accepted quality, no serious mistake, at most two cases with avoidable intervention and coordination below 20% of active time including upkeep | No observed blocks. Setup, repairs, waits, quota and additional charges remain unknown. |
-| Project return on two devices | At least four of five people meet both the 60-second phone and 30-second desktop tasks without coaching | No timed participants. No physical device comparison. |
-| Benefit of the multi-project feature | At least 20% median paired reduction in active time, fewer avoidable interventions, equivalent quality and comparable completion | No Sandy implementation. This is a separate later test. |
+| Coming back later | A person finds a file made earlier and sees what is ready (U01, U10) | No participant returns. |
 
-For the supporting continuity question, start with [a short diary of real returns](../research_notes/m0/field-guide.md#a-small-personal-trial) using the familiar assistant. Identify the intended result privately before asking. Check whether the person can open the correct version and explain its limits without another search. Compare that experience with the saved preference, then add a decision note only for missing context. Include a stale note and an unavailable source. Record effort to keep the note correct. A personal trial informs a personal choice. The [counterbalanced study](../research_notes/m0/field-guide.md) and [empty recording sheet](../research_notes/m0/study-record.csv) cover the broader comparison. Do not count a simulated person as a participant.
+The study of several linked projects was retired on 25 December 2026. Its story is no longer a test. See [real cases](../docs/real-cases.md). The recorded results above stay as they were.
