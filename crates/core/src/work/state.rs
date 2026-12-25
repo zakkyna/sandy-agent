@@ -70,34 +70,3 @@ mod tests {
         assert_eq!(WorkState::parse(""), None);
     }
 }
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Reason {
-    InputChanged,
-    InputHidden,
-    WordingCheck,
-    ChecksFailed,
-    WorkerFailed,
-}
-impl Reason {
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::InputChanged => "input_changed",
-            Self::InputHidden => "input_hidden",
-            Self::WordingCheck => "wording_check",
-            Self::ChecksFailed => "checks_failed",
-            Self::WorkerFailed => "worker_failed",
-        }
-    }
-    pub fn parse(value: &str) -> Option<Self> {
-        [
-            Self::InputChanged,
-            Self::InputHidden,
-            Self::WordingCheck,
-            Self::ChecksFailed,
-            Self::WorkerFailed,
-        ]
-        .into_iter()
-        .find(|reason| reason.as_str() == value)
-    }
-}

@@ -4,6 +4,7 @@ use nix::sys::signal::{Signal, kill, killpg};
 use nix::unistd::Pid;
 use sandy_core::ports::Cancellation;
 use sha2::{Digest, Sha256};
+use std::collections::HashSet;
 use std::ffi::{CString, c_char, c_int};
 use std::fs::{self, DirBuilder};
 use std::io::{self, Read};
@@ -85,36 +86,63 @@ fn may_read(pid: libc::pid_t, path: &CString) -> bool {
     }
 }
 
-/// Every running process whose sandbox carries this mark.
-fn marked(mark: &Path) -> Vec<libc::pid_t> {
-    let name = |path: &Path| CString::new(path.as_os_str().as_encoded_bytes());
-    let (Ok(ours), Ok(other)) = (name(mark), name(&twin(mark))) else {
-        return Vec::new();
-    };
+/// Every running process, the newest ones first.
+fn running() -> Vec<libc::pid_t> {
     let mut pids = vec![0 as libc::pid_t; 16_384];
     let bytes = c_int::try_from(std::mem::size_of_val(pids.as_slice())).unwrap_or(c_int::MAX);
     // SAFETY: the buffer is writable and `bytes` is its size.
     let count = unsafe { libc::proc_listallpids(pids.as_mut_ptr().cast(), bytes) };
     pids.truncate(usize::try_from(count).unwrap_or(0));
-    // A process without a sandbox may read both files, so it never matches.
-    pids.retain(|&pid| pid > 1 && may_read(pid, &ours) && !may_read(pid, &other));
+    pids.retain(|&pid| pid > 1);
     pids
 }
 
 /// Ends everything that runs under this mark, also what left its process group
 /// or started a session of its own: the sandbox stays with every descendant.
-pub(super) fn sweep(mark: &Path) {
-    for _ in 0..50 {
-        let found = marked(mark);
-        if found.is_empty() {
-            return;
-        }
-        // Stopped first, so that none of them starts another meanwhile.
-        for signal in [Signal::SIGSTOP, Signal::SIGKILL] {
-            for &pid in &found {
-                let _ = kill(Pid::from_raw(pid), signal);
+/// False when something still runs after all that.
+pub(super) fn sweep(mark: &Path) -> bool {
+    let name = |path: &Path| CString::new(path.as_os_str().as_encoded_bytes());
+    let (Ok(ours), Ok(other)) = (name(mark), name(&twin(mark))) else {
+        return false;
+    };
+    let started = Instant::now();
+    // Looked at once: what runs under no mark of ours is not asked about again,
+    // so that a round is quick enough to catch a copy that just started.
+    let (mut others, mut stopped) = (HashSet::new(), HashSet::new());
+    loop {
+        let (mut new, everyone) = (false, others.is_empty());
+        for pid in running() {
+            if others.contains(&pid) || stopped.contains(&pid) {
+                continue;
+            }
+            // A process without a sandbox may read both files, so it never
+            // matches.
+            if may_read(pid, &ours) && !may_read(pid, &other) {
+                // Stopped at once, so that it starts nothing meanwhile.
+                let _ = kill(Pid::from_raw(pid), Signal::SIGSTOP);
+                stopped.insert(pid);
+                new = true;
+            } else {
+                others.insert(pid);
             }
         }
+        let late = started.elapsed() > Duration::from_secs(5);
+        if new && !late {
+            continue;
+        }
+        // Nothing is left that is not stopped, so all of them can go.
+        for &pid in &stopped {
+            let _ = kill(Pid::from_raw(pid), Signal::SIGKILL);
+        }
+        if late {
+            return false;
+        }
+        if everyone && stopped.is_empty() {
+            return true;
+        }
+        // The last word is said after a look at every process.
+        others.clear();
+        stopped.clear();
         thread::sleep(Duration::from_millis(5));
     }
 }
@@ -184,8 +212,10 @@ pub(super) fn run(job: Run, stop: &dyn Cancellation) -> io::Result<Ran> {
     };
     let _ = killpg(group, Signal::SIGKILL);
     let _ = child.wait();
-    if let Some((_, mark)) = job.params.iter().find(|(name, _)| *name == "MARK") {
-        sweep(mark);
+    if let Some((_, mark)) = job.params.iter().find(|(name, _)| *name == "MARK")
+        && !sweep(mark)
+    {
+        return Err(io::Error::other("a program it started could not be ended"));
     }
     let read = |from: Option<mpsc::Receiver<Vec<u8>>>| {
         from.and_then(|r| r.recv_timeout(Duration::from_secs(5)).ok())

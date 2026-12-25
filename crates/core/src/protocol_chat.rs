@@ -123,6 +123,8 @@ pub enum SignInProblem {
     TimedOut,
     Offline,
     Failed,
+    /// Signed out here, but OpenAI has not confirmed it. Sandy tries again.
+    SignOutUnconfirmed,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]

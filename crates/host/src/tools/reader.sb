@@ -6,7 +6,8 @@
 (import "dyld-support.sb")
 (allow process-exec (literal (param "PROGRAM")))
 (allow file-read* file-map-executable (subpath "/usr/lib") (subpath "/usr/share") (subpath "/System") (subpath "/Library/Apple") (subpath "/Library/Fonts"))
-(deny file-read* file-map-executable (subpath "/System/Volumes/Data"))
+(deny file-read* file-map-executable (subpath "/System/Volumes"))
+(allow file-read* file-map-executable (subpath "/System/Volumes/Preboot/Cryptexes"))
 (allow file-read* file-map-executable (literal (param "PROGRAM")))
 ; BESIDE is the folder the program lies in: its names are listed at start.
 (allow file-read* (literal "/") (literal "/dev/null") (literal "/dev/urandom") (literal "/dev/random") (literal (param "INPUT")) (literal (param "BESIDE")))

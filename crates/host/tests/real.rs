@@ -83,7 +83,9 @@ impl Drop for Host {
 }
 
 fn until<T>(what: &str, mut found: impl FnMut() -> Option<T>) -> T {
-    let end = Instant::now() + Duration::from_secs(30);
+    // Longer than the reader's own limit: the first text recognition on a busy
+    // Mac can be slow.
+    let end = Instant::now() + Duration::from_secs(150);
     loop {
         if let Some(found) = found() {
             return found;
@@ -191,6 +193,26 @@ fn stop_ends_a_running_program() {
     assert_eq!(maker.requests().len(), 1);
 }
 
+// Fault: the program is killed while a script runs, and the person has stopped
+// the job by the time it goes on. What was left running ends all the same.
+#[test]
+fn what_a_killed_host_left_running_ends_also_when_the_job_is_over() {
+    let maker = program();
+    let (_temp, workspace, runtime) = folders();
+    let first = Host::start(&workspace, runtime.path(), &maker.url);
+    first.ask();
+    let asleep = sleeper(&workspace);
+    drop(first);
+    assert!(alive(asleep), "the script outlives the killed host");
+    rusqlite::Connection::open(workspace.join("state/workspace.db"))
+        .unwrap()
+        .execute("UPDATE work SET state='stopped'", [])
+        .unwrap();
+    let _second = Host::start(&workspace, runtime.path(), &maker.url);
+    until("the leftover ends", || (!alive(asleep)).then_some(()));
+    assert_eq!(maker.requests().len(), 1);
+}
+
 /// A one page PDF that says "Invoice total 4815 euro".
 fn invoice() -> Vec<u8> {
     let words = "BT /F1 36 Tf 60 700 Td (Invoice total 4815 euro) Tj ET";
@@ -286,4 +308,45 @@ fn the_pair_inside_an_app_reads_a_pdf_and_a_picture() {
     let (of_pdf, of_picture) = read.split_once("attached/photo.png").unwrap();
     assert!(of_pdf.contains("Invoice total 4815 euro"), "{read}");
     assert!(of_picture.contains("Invoice total 4815 euro"), "{read}");
+}
+
+// Use: a person gets a made PDF and sees its first page on the card.
+#[test]
+fn the_card_of_a_made_pdf_gets_a_picture_of_its_page() {
+    let (temp, workspace, runtime) = folders();
+    // The reader lies beside the program, as in a build.
+    let program = temp.path().join("sandy-host");
+    std::fs::copy(env!("CARGO_BIN_EXE_sandy-host"), &program).unwrap();
+    ran(Command::new(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../native/build.sh"
+    ))
+    .arg(temp.path()));
+    let maker = Maker::start([
+        call(
+            "c1",
+            "run_program",
+            json!({"language":"shell","code":"cp attached/bill.pdf out/copy.pdf"}),
+        ),
+        say("Made."),
+    ]);
+    let host = Host::run(&program, &workspace, runtime.path(), &maker.url);
+    let bytes = invoice();
+    let mut put = upload::put("i1", &bytes, 0, bytes.len());
+    put["name"] = "bill.pdf".into();
+    assert_eq!(host.send(&put)["status"], "ok");
+    let mut part = upload::attachment("i1", &bytes);
+    part["name"] = "bill.pdf".into();
+    let mut request = upload::message("cmd1", "Copy it", None);
+    request["parts"].as_array_mut().unwrap().push(part);
+    assert_eq!(host.send(&request)["status"], "ok");
+    let file = until("the answer", || {
+        let turn = host.turns().remove(0);
+        (turn["work"]["state"] == "finished").then(|| turn["reply"]["files"][0].clone())
+    });
+    assert_eq!(file["pages"], 1, "{file}");
+    let page = host.send(&json!({"protocol":{"major":1,"minor":0},"operation":"ReadFile","fileId":file["fileId"],"page":1,"offset":0,"length":32768}));
+    // The start of a PNG, as base64.
+    let data = page["data"].as_str().unwrap_or_default();
+    assert!(data.starts_with("iVBORw0KGgo"), "{page}");
 }

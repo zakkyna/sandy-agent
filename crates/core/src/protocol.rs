@@ -330,8 +330,7 @@ pub struct Receipt {
 }
 
 impl Receipt {
-    /// The channel of the stored message. A decision has none: its work may
-    /// belong to several channels.
+    /// The channel of the stored message. A receipt for a control has none.
     pub fn channel_id(&self) -> Option<&str> {
         self.message
             .as_ref()

@@ -118,7 +118,13 @@ pub trait Tools: Send + Sync {
     fn run(&self, folder: &Path, call: &Call, stop: &dyn Cancellation) -> Outcome;
 
     /// Opens a made file before the person gets it. The error is for the brain.
-    fn open(&self, file: &Path) -> Result<Opened, String>;
+    fn open(&self, file: &Path, stop: &dyn Cancellation) -> Result<Opened, String>;
+
+    /// Ends whatever still runs for this job folder. False when something could
+    /// not be ended.
+    fn end(&self, _folder: &Path) -> bool {
+        true
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -129,6 +135,8 @@ pub enum Outcome {
         pictures: Vec<Picture>,
         /// The drafts it made or changed, as names in `out/`.
         made: Vec<String>,
+        /// Of the files the call is about, those that could not be read.
+        unread: Vec<String>,
     },
     /// It did not run. In words for the brain.
     Refused(String),

@@ -47,6 +47,10 @@ struct Account {
     /// The person said no to the use of their plan.
     ask_consent: bool,
     model: Option<String>,
+    /// Sessions to end at OpenAI, as client and refresh token, until it says
+    /// that it did.
+    #[serde(default)]
+    to_revoke: Vec<(String, String)>,
 }
 
 #[derive(Default)]
@@ -125,7 +129,8 @@ impl Connection {
             Err(error) if error.kind() == io::ErrorKind::NotFound => Account::default(),
             Err(error) => return Err(error),
         };
-        Ok(Self {
+        let unconfirmed = test.is_none() && !account.to_revoke.is_empty();
+        let connection = Self {
             inner: Arc::new(Inner {
                 file,
                 openai,
@@ -137,7 +142,11 @@ impl Connection {
                 }),
                 refreshing: Mutex::new(()),
             }),
-        })
+        };
+        if unconfirmed {
+            Inner::revoke_in_background(&connection.inner);
+        }
+        Ok(connection)
     }
 
     pub fn state(&self) -> BrainState {
@@ -291,9 +300,19 @@ impl Inner {
             };
             let mut state = inner.lock();
             if cancel.load(Ordering::SeqCst) {
+                drop(state);
+                let session = match result {
+                    Ok(signed_in) => Some((signed_in.client_id, signed_in.tokens.refresh)),
+                    Err(failed) => failed.dropped,
+                };
+                if let Some(session) = session {
+                    inner.to_end(session);
+                    Inner::revoke_in_background(&inner);
+                }
                 return;
             }
             state.attempt = None;
+            let mut dropped = None;
             let account = &mut state.account;
             match result {
                 Ok(signed_in) => {
@@ -309,6 +328,7 @@ impl Inner {
                     state.model_listed = false;
                 }
                 Err(failed) => {
+                    dropped = failed.dropped;
                     if let Some(client) = failed.without_plan {
                         account.client_id = Some(client);
                         account.ask_consent = true;
@@ -321,9 +341,14 @@ impl Inner {
                     state.problem = Some(failed.problem);
                 }
             }
+            let unkept = dropped.is_some();
+            state.account.to_revoke.extend(dropped);
             inner.save(&state.account);
             drop(state);
             (inner.changed)();
+            if unkept {
+                Inner::revoke_in_background(&inner);
+            }
         });
     }
 
@@ -342,17 +367,51 @@ impl Inner {
         account.expires_at = 0;
         account.signed_out = false;
         account.model = None;
-        let client = account.client_id.clone();
+        let session = account.client_id.clone().zip(token);
+        let ends = session.is_some();
+        account.to_revoke.extend(session);
+        // Saved with the token still named, so that the end of the session is
+        // not forgotten when the program ends now.
         self.save(account);
         drop(state);
-        if let (Some(client), Some(token)) = (client, token) {
-            let issuer = self.openai.issuer.clone();
-            std::thread::spawn(move || {
-                if !sign_in::revoke(&issuer, &client, &token) {
-                    eprintln!("brain: OpenAI did not confirm the sign-out");
-                }
-            });
+        if ends {
+            Self::revoke_in_background(self);
         }
+    }
+
+    /// Keeps a session that has to be ended at OpenAI.
+    fn to_end(&self, session: (String, String)) {
+        let mut state = self.lock();
+        state.account.to_revoke.push(session);
+        self.save(&state.account);
+    }
+
+    fn revoke_in_background(inner: &Arc<Self>) {
+        let inner = inner.clone();
+        std::thread::spawn(move || inner.revoke_all());
+    }
+
+    /// Ends the sessions that wait for it. What OpenAI does not confirm stays,
+    /// is said to the person, and is tried again at the next start.
+    fn revoke_all(&self) {
+        let waiting = self.lock().account.to_revoke.clone();
+        for session in waiting {
+            if sign_in::revoke(&self.openai.issuer, &session.0, &session.1) {
+                let mut state = self.lock();
+                state.account.to_revoke.retain(|left| *left != session);
+                self.save(&state.account);
+            } else {
+                eprintln!("brain: OpenAI did not confirm the sign-out");
+            }
+        }
+        let mut state = self.lock();
+        if !state.account.to_revoke.is_empty() {
+            state.problem = Some(SignInProblem::SignOutUnconfirmed);
+        } else if state.problem == Some(SignInProblem::SignOutUnconfirmed) {
+            state.problem = None;
+        }
+        drop(state);
+        (self.changed)();
     }
 
     /// The token to send, refreshed when it is about to end or when `rejected`
@@ -383,7 +442,8 @@ impl Inner {
             // The person signed out or in meanwhile.
             drop(state);
             if let Ok(tokens) = answer {
-                sign_in::revoke(&self.openai.issuer, &client, &tokens.refresh);
+                self.to_end((client, tokens.refresh));
+                self.revoke_all();
             }
             return Err(Trouble::Offline);
         }
@@ -440,7 +500,7 @@ impl Inner {
         let mut token = self.token(None)?;
         let mut again = true;
         loop {
-            let result = self.model(&token, cut).and_then(|model| {
+            let result = self.model(&token, epoch, cut).and_then(|model| {
                 body["model"] = model.into();
                 self.post(&self.openai.api, &body, Some(&token), cut)
             });
@@ -457,12 +517,21 @@ impl Inner {
                     Err(Trouble::SignedOut)
                 }
                 Err(Failure::NotEligible) => {
-                    self.lock().not_eligible = true;
-                    (self.changed)();
+                    let mut state = self.lock();
+                    // A late word about an account that was left says nothing
+                    // about the present one.
+                    if state.epoch == epoch {
+                        state.not_eligible = true;
+                        drop(state);
+                        (self.changed)();
+                    }
                     Err(Trouble::NeedsBrain)
                 }
                 Err(Failure::Model) => {
-                    self.lock().model_listed = false;
+                    let mut state = self.lock();
+                    if state.epoch == epoch {
+                        state.model_listed = false;
+                    }
                     Err(Trouble::Broken)
                 }
             };
@@ -493,7 +562,7 @@ impl Inner {
 
     /// The chosen model. The list is read once after the program starts; the
     /// choice stays while the list has it.
-    fn model(&self, token: &str, cut: &http::Cut) -> Result<String, Failure> {
+    fn model(&self, token: &str, epoch: u64, cut: &http::Cut) -> Result<String, Failure> {
         let chosen = {
             let state = self.lock();
             match &state.account.model {
@@ -530,9 +599,11 @@ impl Inner {
             .or_else(|| visible.first().map(|m| (*m).to_owned()))
             .ok_or(Trouble::Broken)?;
         let mut state = self.lock();
-        state.account.model = Some(model.clone());
-        state.model_listed = true;
-        self.save(&state.account);
+        if state.epoch == epoch {
+            state.account.model = Some(model.clone());
+            state.model_listed = true;
+            self.save(&state.account);
+        }
         Ok(model)
     }
 }

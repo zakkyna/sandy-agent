@@ -73,7 +73,8 @@ mod mac {
                     ("CFFIXED_USER_HOME", &cache),
                     ("TMPDIR", &cache),
                 ],
-                limit: Duration::from_secs(120),
+                // Somebody waits for one page; a whole file may take longer.
+                limit: Duration::from_secs(if question == "page" { 30 } else { 120 }),
                 keep: 8_000_000,
             },
             stop,

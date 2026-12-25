@@ -22,6 +22,20 @@ use std::path::{Component, Path, PathBuf};
 const FOLDERS: [&str; 4] = ["attached", "results", "out", "work"];
 const PICTURES: [&str; 8] = ["png", "jpg", "jpeg", "gif", "heic", "tif", "tiff", "webp"];
 const ZIPPED: [&str; 3] = ["docx", "xlsx", "pptx"];
+/// Endings of files that macOS runs or installs when they are opened.
+const RUNS: [&str; 11] = [
+    "terminal",
+    "command",
+    "tool",
+    "webloc",
+    "inetloc",
+    "fileloc",
+    "mobileconfig",
+    "scpt",
+    "workflow",
+    "pkg",
+    "dmg",
+];
 /// Names that promise a format which plain text is not.
 const NOT_TEXT: [&str; 16] = [
     "pdf", "docx", "doc", "xlsx", "xls", "pptx", "ppt", "odt", "ods", "odp", "pages", "numbers",
@@ -184,6 +198,7 @@ fn list_files(job: &Job, stop: &dyn Cancellation) -> Outcome {
         text,
         pictures: Vec::new(),
         made: Vec::new(),
+        unread: Vec::new(),
     }
 }
 
@@ -214,6 +229,7 @@ fn write_file(job: &Job, name: &str, content: &str) -> Result<Outcome, String> {
         text: format!("Saved out/{name}."),
         pictures: Vec::new(),
         made: vec![name.to_string()],
+        unread: Vec::new(),
     })
 }
 
@@ -348,18 +364,70 @@ impl Tools for Toolbox {
         dispatch(folder, call, stop).unwrap_or_else(Outcome::Refused)
     }
 
-    fn open(&self, file: &Path) -> Result<Opened, String> {
-        opened(file)
+    fn open(&self, file: &Path, stop: &dyn Cancellation) -> Result<Opened, String> {
+        opened(file, stop)
+    }
+
+    #[cfg(target_os = "macos")]
+    fn end(&self, folder: &Path) -> bool {
+        Job::new(folder)
+            .ok()
+            .and_then(|job| confine::mark(&job.root).ok())
+            .is_none_or(|mark| confine::sweep(&mark))
     }
 }
 
+/// How many pages a PDF has, when it can be read and drawn. A file made to take
+/// for ever must not be drawn inside Sandy itself.
+#[cfg(target_os = "macos")]
+fn pdf_pages(file: &Path, stop: &dyn Cancellation) -> Result<Option<u32>, String> {
+    let seen = reader::ask("page", file, Some(1), stop)?;
+    let count = seen["pages"].as_u64().filter(|count| *count > 0);
+    let count = count.ok_or("It has no pages.")?;
+    Ok(u32::try_from(count).ok())
+}
+
+#[cfg(not(target_os = "macos"))]
+fn pdf_pages(file: &Path, _: &dyn Cancellation) -> Result<Option<u32>, String> {
+    let bytes = fs::read(file).map_err(|e| e.to_string())?;
+    let counted = std::panic::catch_unwind(|| {
+        let pdf = hayro::hayro_interpret::hayro_syntax::Pdf::new(bytes.clone()).ok()?;
+        let count = pdf.pages().len();
+        let pictured = crate::files::inspect_pdf::page_png(&bytes, 1).is_ok();
+        Some((count, pictured))
+    });
+    match counted {
+        Ok(Some((count @ 1.., pictured))) => Ok(u32::try_from(count).ok().filter(|_| pictured)),
+        _ => Err("It cannot be read.".into()),
+    }
+}
+
+/// The picture of one page of a PDF, as PNG.
+#[cfg(target_os = "macos")]
+pub(crate) fn page_picture(
+    file: &Path,
+    page: u64,
+    stop: &dyn Cancellation,
+) -> Result<Vec<u8>, String> {
+    let seen = reader::ask("page", file, Some(page), stop)?;
+    seen["picture"]
+        .as_str()
+        .and_then(crate::workspace::decode_base64)
+        .ok_or_else(|| "No picture came of it.".into())
+}
+
 /// What a made file is, judged by its bytes, which must fit its name.
-fn opened(file: &Path) -> Result<Opened, String> {
+fn opened(file: &Path, stop: &dyn Cancellation) -> Result<Opened, String> {
     let found = fs::symlink_metadata(file).map_err(|_| "It is not there.".to_string())?;
     if !found.is_file() || found.nlink() != 1 {
         return Err("It is a link, not a file of its own.".into());
     }
     let kind = extension(file);
+    if RUNS.contains(&kind.as_str()) {
+        return Err(format!(
+            "A .{kind} file runs or installs something when it is opened, so it cannot be handed over."
+        ));
+    }
     let mut head = [0; 32];
     let read = fs::File::open(file)
         .and_then(|mut f| f.read(&mut head))
@@ -372,23 +440,13 @@ fn opened(file: &Path) -> Result<Opened, String> {
     let mut pages = None;
     let media_type = match kind.as_str() {
         "pdf" => {
-            let bytes = fs::read(file).map_err(|e| e.to_string())?;
-            let count = std::panic::catch_unwind(|| {
-                let pdf = hayro::hayro_interpret::hayro_syntax::Pdf::new(bytes.clone()).ok()?;
-                let count = pdf.pages().len();
-                let pictured = crate::files::inspect_pdf::page_png(&bytes, 1).is_ok();
-                Some((count, pictured))
-            });
-            match count {
-                Ok(Some((count @ 1.., pictured))) => {
-                    pages = u32::try_from(count).ok().filter(|_| pictured);
-                }
-                _ => return not("a PDF that opens"),
-            }
+            pages = pdf_pages(file, stop).map_err(|why| {
+                format!("Its name says .pdf, but it is not a PDF that opens. {why}")
+            })?;
             "application/pdf"
         }
         "docx" | "xlsx" | "pptx" => {
-            office::opens(file, &kind)
+            office::opens(file, &kind, stop)
                 .map_err(|why| format!("The .{kind} does not open. {why}"))?;
             match kind.as_str() {
                 "docx" => "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
@@ -415,7 +473,7 @@ fn opened(file: &Path) -> Result<Opened, String> {
                 return not("that kind of picture");
             }
             if cfg!(target_os = "macos") {
-                reader::ask("size", file, None, &Never)
+                reader::ask("size", file, None, stop)
                     .map_err(|why| format!("The picture does not open. {why}"))?;
             }
             media_type
@@ -435,6 +493,8 @@ fn opened(file: &Path) -> Result<Opened, String> {
             if !head.starts_with(b"{\\rtf") {
                 return not("rich text");
             }
+            let bytes = fs::read(file).map_err(|e| e.to_string())?;
+            office::rtf_opens(&bytes)?;
             "application/rtf"
         }
         // Opening such a file could run something: the app only shows where it is.
@@ -444,11 +504,4 @@ fn opened(file: &Path) -> Result<Opened, String> {
         media_type: media_type.into(),
         pages,
     })
-}
-
-struct Never;
-impl Cancellation for Never {
-    fn cancelled(&self) -> bool {
-        false
-    }
 }

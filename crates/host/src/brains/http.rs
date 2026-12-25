@@ -207,14 +207,14 @@ pub fn send(request: Request, cut: &Cut) -> io::Result<Response> {
     stream.flush()?;
 
     let mut reader = BufReader::new(stream);
-    let status = line(&mut reader)?
+    let status = line(&mut reader, HEAD_LINE)?
         .split(' ')
         .nth(1)
         .and_then(|s| s.parse().ok())
         .ok_or(io::ErrorKind::InvalidData)?;
     let (mut length, mut chunked, mut retry_after) = (None, false, None);
     for _ in 0..200 {
-        let header = line(&mut reader)?;
+        let header = line(&mut reader, HEAD_LINE)?;
         if header.is_empty() {
             let body: Box<dyn BufRead + Send> = if chunked {
                 Box::new(BufReader::new(Chunked {
@@ -246,10 +246,14 @@ pub fn send(request: Request, cut: &Cut) -> io::Result<Response> {
     Err(io::ErrorKind::InvalidData.into())
 }
 
-/// One line without its end. The end of the stream inside it is an error.
-pub fn line(reader: &mut impl BufRead) -> io::Result<String> {
+/// The longest line of a header or of a chunk's size.
+pub const HEAD_LINE: u64 = 64 * 1024;
+
+/// One line without its end, at most `most` bytes long. The end of the stream
+/// inside it is an error.
+pub fn line(reader: &mut impl BufRead, most: u64) -> io::Result<String> {
     let mut text = String::new();
-    reader.take(64 * 1024).read_line(&mut text)?;
+    reader.take(most).read_line(&mut text)?;
     if text.pop() != Some('\n') {
         return Err(io::ErrorKind::UnexpectedEof.into());
     }
@@ -271,7 +275,7 @@ impl<R: BufRead> Read for Chunked<R> {
             return Ok(0);
         }
         if self.left == 0 {
-            let size = line(&mut self.inner)?;
+            let size = line(&mut self.inner, HEAD_LINE)?;
             let size = size.split(';').next().unwrap_or_default().trim();
             self.left = u64::from_str_radix(size, 16).map_err(|_| io::ErrorKind::InvalidData)?;
             if self.left == 0 {
@@ -287,7 +291,7 @@ impl<R: BufRead> Read for Chunked<R> {
             return Err(io::ErrorKind::UnexpectedEof.into());
         }
         self.left -= read as u64;
-        if self.left == 0 && !line(&mut self.inner)?.is_empty() {
+        if self.left == 0 && !line(&mut self.inner, HEAD_LINE)?.is_empty() {
             return Err(io::ErrorKind::InvalidData.into());
         }
         Ok(read)

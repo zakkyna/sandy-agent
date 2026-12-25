@@ -48,6 +48,7 @@ pub fn done(text: &str, made: &[&str]) -> Outcome {
         text: text.into(),
         pictures: Vec::new(),
         made: made.iter().map(|name| name.to_string()).collect(),
+        unread: Vec::new(),
     }
 }
 impl Tools for Bench {
@@ -95,7 +96,7 @@ impl Tools for Bench {
                 .unwrap_or_else(|| done("ran", &[])),
         }
     }
-    fn open(&self, file: &Path) -> Result<Opened, String> {
+    fn open(&self, file: &Path, _stop: &dyn Cancellation) -> Result<Opened, String> {
         if std::fs::read(file).unwrap().starts_with(b"damaged") {
             return Err("It is damaged.".into());
         }

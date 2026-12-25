@@ -1,8 +1,9 @@
 use crate::brains::Connection;
 use crate::files::artifacts::{Files, private_dir};
-use crate::files::inspect_pdf::page_png;
 use crate::store::Store;
 use nix::unistd::Uid;
+#[cfg(target_os = "macos")]
+use sandy_core::ports::Cancellation;
 use sandy_core::ports::{Artifacts, Clock, IdSource, Session, UnixMillis};
 use sandy_core::protocol::{
     InputState, MessagePart, PROTOCOL, PutInput, Query, RefusalCode, Reply, Request, TransferState,
@@ -56,6 +57,16 @@ pub struct Workspace {
 }
 
 type Signal = (Mutex<u64>, Condvar);
+
+/// Ends a page picture when the program closes.
+#[cfg(target_os = "macos")]
+struct Closing<'a>(&'a Workspace);
+#[cfg(target_os = "macos")]
+impl Cancellation for Closing<'_> {
+    fn cancelled(&self) -> bool {
+        self.0.closed()
+    }
+}
 
 fn raise((count, changed): &Signal) {
     *count.lock().unwrap_or_else(PoisonError::into_inner) += 1;
@@ -190,6 +201,13 @@ fn open(
     let store = Store::open(&path, opened_at, new_ids, hook)?;
     let files = Files::new(directory)?;
     files.remove_stale_partials(opened_at, PARTIAL_AGE)?;
+    // Nothing is being stored yet, so what nothing names can go at once. A file
+    // that cannot be removed does not keep the program from starting.
+    let _ = store.collect_orphans(
+        &[&files.staging, &files.objects],
+        UnixMillis(u64::MAX),
+        Duration::ZERO,
+    );
     let jobs = directory.join("jobs");
     private_dir(&jobs)?;
     let brain = directory.join("brain");
@@ -324,8 +342,8 @@ impl Workspace {
         };
         let digest = artifact.digest;
         if !matches!(&*last, Some((of, number, _)) if *of == digest && *number == page) {
-            match page_png(&bytes, page) {
-                Ok(png) if png.len() <= MAX_PICTURE_BYTES => {
+            match self.page_picture(&digest, &bytes, page) {
+                Some(png) if png.len() <= MAX_PICTURE_BYTES => {
                     *last = Some((digest, page, png));
                 }
                 _ => return refused(),
@@ -335,6 +353,15 @@ impl Workspace {
             Some((_, _, png)) => chunk(png, offset, length),
             None => refused(),
         }
+    }
+    /// Drawn by the confined reader, which has a time limit.
+    #[cfg(target_os = "macos")]
+    fn page_picture(&self, digest: &str, _: &[u8], page: u64) -> Option<Vec<u8>> {
+        crate::tools::page_picture(&self.files.objects.join(digest), page, &Closing(self)).ok()
+    }
+    #[cfg(not(target_os = "macos"))]
+    fn page_picture(&self, _: &str, bytes: &[u8], page: u64) -> Option<Vec<u8>> {
+        crate::files::inspect_pdf::page_png(bytes, page).ok()
     }
     pub fn submit(&self, session: &Session, bytes: &[u8]) -> Reply {
         if self.closed.load(Ordering::SeqCst) {

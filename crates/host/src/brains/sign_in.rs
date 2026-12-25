@@ -49,6 +49,8 @@ pub struct Failed {
     pub problem: SignInProblem,
     /// The client that was registered before the person said no to the plan.
     pub without_plan: Option<String>,
+    /// A session that was opened and is not kept: its client and refresh token.
+    pub dropped: Option<(String, String)>,
 }
 
 impl From<SignInProblem> for Failed {
@@ -56,6 +58,7 @@ impl From<SignInProblem> for Failed {
         Self {
             problem,
             without_plan: None,
+            dropped: None,
         }
     }
 }
@@ -244,10 +247,10 @@ fn callback(stream: &mut TcpStream, state: &str) -> Option<Vec<(String, String)>
     stream.set_nonblocking(false).ok()?;
     stream.set_read_timeout(Some(Duration::from_secs(2))).ok()?;
     let mut reader = BufReader::new(stream);
-    let first = http::line(&mut reader).ok()?;
+    let first = http::line(&mut reader, http::HEAD_LINE).ok()?;
     // The rest of the request is read so that closing does not reset it.
     for _ in 0..100 {
-        if http::line(&mut reader).ok()?.is_empty() {
+        if http::line(&mut reader, http::HEAD_LINE).ok()?.is_empty() {
             break;
         }
     }
@@ -308,6 +311,22 @@ fn exchange(
         eprintln!("brain: sign-in code refused, status {status}");
         return Err(SignInProblem::Failed.into());
     }
+    // From here on a session is open at OpenAI: what is not kept is ended.
+    kept(attempt, issuer, client_id, &reply).map_err(|mut failed| {
+        failed.dropped = reply["refresh_token"]
+            .as_str()
+            .map(|token| (client_id.to_owned(), token.to_owned()));
+        failed
+    })
+}
+
+/// The sign-in that the reply to a code stands for, when it may be kept.
+fn kept(
+    attempt: &Attempt,
+    issuer: &str,
+    client_id: &str,
+    reply: &Value,
+) -> Result<SignedIn, Failed> {
     let id_token = reply["id_token"].as_str().ok_or(SignInProblem::Failed)?;
     let subject = subject(issuer, client_id, &attempt.nonce, id_token)?;
     let expected = attempt.known.as_ref().and_then(|k| k.1.as_ref());
@@ -319,12 +338,13 @@ fn exchange(
         return Err(Failed {
             problem: SignInProblem::Declined,
             without_plan: Some(client_id.to_owned()),
+            dropped: None,
         });
     }
     Ok(SignedIn {
         client_id: client_id.to_owned(),
         subject,
-        tokens: tokens(&reply).ok_or(SignInProblem::Failed)?,
+        tokens: tokens(reply).ok_or(SignInProblem::Failed)?,
     })
 }
 

@@ -8,6 +8,8 @@ use std::fs;
 use std::time::Duration;
 
 const PROFILE: &str = include_str!("program.sb");
+/// The most drafts one answer names.
+const NAMED: usize = 50;
 const LIMIT: Duration = Duration::from_secs(120);
 /// 200 MB in the 1024 byte blocks of `ulimit -f`.
 const LIMITS: &str = "ulimit -f 195312 && ulimit -t 120 && exec \"$@\"";
@@ -50,12 +52,13 @@ pub(super) fn run_program(
         },
         stop,
     )
-    .map_err(|e| format!("The script could not be started: {e}"))?;
+    .map_err(|e| format!("The script could not be run: {e}"))?;
     let removed = super::remove_links(&out);
     let made: Vec<String> = drafts(&out)
         .into_iter()
         .filter(|(name, seen)| before.get(name) != Some(seen))
         .map(|(name, _)| name)
+        .take(NAMED)
         .collect();
     let end = match ran.end {
         End::Code(code) => format!("exit: {code}"),
@@ -79,12 +82,19 @@ pub(super) fn run_program(
         text,
         pictures: Vec::new(),
         made,
+        unread: Vec::new(),
     })
 }
 
 fn list(names: &[String]) -> String {
     if names.is_empty() {
         "none".into()
+    } else if names.len() > NAMED {
+        format!(
+            "{} and {} more",
+            names[..NAMED].join(", "),
+            names.len() - NAMED
+        )
     } else {
         names.join(", ")
     }

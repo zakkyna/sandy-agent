@@ -171,7 +171,8 @@ impl Store {
         db.busy_timeout(std::time::Duration::from_secs(5))
             .map_err(io::Error::other)?;
         db.execute_batch(
-            "PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;",
+            // What is deleted is overwritten, not only forgotten.
+            "PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA secure_delete=ON;",
         )
         .map_err(io::Error::other)?;
         #[cfg(target_os = "macos")]
@@ -198,6 +199,9 @@ impl Store {
             [],
         )
         .map_err(io::Error::other)?;
+        // Old pages in the log may still hold what was deleted.
+        db.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()))
+            .map_err(io::Error::other)?;
         let (workspace_id, ownership_generation) = db
             .query_row(
                 "SELECT id,ownership_generation FROM workspace WHERE activation='active'",

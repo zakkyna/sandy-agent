@@ -930,6 +930,7 @@ dependencies = [
 name = "sandy-host"
 version = "0.1.0"
 dependencies = [
+ "core-foundation-sys",
  "getrandom 0.4.4",
  "hayro",
  "hayro-interpret",

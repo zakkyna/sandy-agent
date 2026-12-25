@@ -441,9 +441,10 @@ fn offline_work_goes_on_after_a_minute() {
     );
 }
 
-// Fault: the plan's limit is reached, and one job's trouble holds back no other.
+// Fault: the plan's limit is reached. The next message waits its turn, so that
+// the earlier answer does not become the newer one.
 #[test]
-fn a_limit_waits_until_its_time_and_holds_back_nobody() {
+fn a_limit_waits_until_its_time_and_the_next_message_waits_too() {
     let desk = Desk::new();
     desk.ask("One", &[]);
     desk.ask("Two", &[]);
@@ -452,20 +453,32 @@ fn a_limit_waits_until_its_time_and_holds_back_nobody() {
         Err(Trouble::Limit {
             until: Some(UnixMillis(until)),
         }),
-        say("Second."),
         say("First."),
+        say("Second."),
     ]);
     let turn = work(&desk, 0, &brain, &Bench::default());
     assert_eq!(
         turn["work"]["trouble"],
         json!({"code":"limit","until":until})
     );
-    assert_eq!(desk.turn(1)["reply"]["text"], "Second.");
+    assert_eq!(state(&desk.turn(1)).0, "pending");
     desk.clock.0.store(until, Ordering::SeqCst);
     assert_eq!(
         work(&desk, 0, &brain, &Bench::default())["reply"]["text"],
         "First."
     );
+    assert_eq!(desk.turn(1)["reply"]["text"], "Second.");
+}
+
+// Fault: one request breaks. It holds back no other.
+#[test]
+fn a_broken_job_holds_back_nobody() {
+    let desk = Desk::new();
+    desk.ask("One", &[]);
+    desk.ask("Two", &[]);
+    let brain = Prepared::new([Err(Trouble::Broken), say("Second.")]);
+    work(&desk, 0, &brain, &Bench::default());
+    assert_eq!(desk.turn(1)["reply"]["text"], "Second.");
 }
 
 // Use: the first message is written before anyone signed in.
@@ -681,4 +694,207 @@ fn a_kill_around_the_hand_over_gives_the_files_once() {
         );
         assert_eq!(turn["reply"]["files"][0]["version"], 1, "{point}");
     }
+}
+
+/// The same word as a Mac writes it in two ways: one letter, or a letter and a
+/// separate accent.
+const COMPOSED: &str = "r\u{e9}sum\u{e9}.txt";
+const DECOMPOSED: &str = "re\u{301}sume\u{301}.txt";
+
+// Use: a file from a zip and a file from the web have the same name, written in
+// the two ways. The chat goes on, also for a message without a file.
+#[test]
+fn two_spellings_of_one_attached_name_do_not_break_the_chat() {
+    let desk = Desk::new();
+    let tools = Bench::default();
+    desk.ask("One", &[(DECOMPOSED, b"from the zip")]);
+    work(&desk, 0, &Prepared::new([say("ok")]), &tools);
+    desk.ask("Two", &[(COMPOSED, b"from the web")]);
+    let second = work(&desk, 1, &Prepared::new([say("ok")]), &tools);
+    assert_eq!(state(&second), ("finished", ""));
+    desk.ask("Hello, no file", &[]);
+    let third = work(&desk, 2, &Prepared::new([say("Hi.")]), &tools);
+    assert_eq!(state(&third), ("finished", ""));
+}
+
+// Use: the second answer writes the same made file with another spelling or in
+// capitals. It is the next version, and the newest is what later messages see.
+#[test]
+fn another_spelling_of_a_made_name_is_the_next_version() {
+    let desk = Desk::new();
+    let tools = Bench::default();
+    desk.ask("One", &[]);
+    let brain = Prepared::new([write("a", "\u{c9}t\u{e9}.txt", "old"), say("ok")]);
+    work(&desk, 0, &brain, &tools);
+    desk.ask("Two", &[]);
+    let brain = Prepared::new([write("b", "e\u{301}te\u{301}.txt", "new"), say("ok")]);
+    let second = work(&desk, 1, &brain, &tools);
+    assert_eq!(second["reply"]["files"][0]["version"], 2, "{second}");
+    desk.ask("Read it", &[]);
+    let name = second["reply"]["files"][0]["name"].as_str().unwrap();
+    let brain = Prepared::new([
+        call("c", "read_file", json!({"path":format!("results/{name}")})),
+        say("new"),
+    ]);
+    let third = work(&desk, 2, &brain, &tools);
+    assert_eq!(state(&third), ("finished", ""));
+    assert_eq!(
+        last_outcome(&brain.shown.lock().unwrap()[1]),
+        &done("new", &[])
+    );
+}
+
+// Fault: the internet drops, and the person writes a correction before Sandy has
+// tried the first request again. The correction stays the newest.
+#[test]
+fn a_later_message_waits_for_one_that_goes_on_by_itself() {
+    let desk = Desk::new();
+    let tools = Bench::default();
+    desk.ask("Make the price list", &[]);
+    work(&desk, 0, &Prepared::new([Err(Trouble::Offline)]), &tools);
+    desk.ask("Make coffee 20", &[]);
+    run_until_idle(desk.workspace(), &Prepared::new([]), &tools);
+    assert_eq!(state(&desk.turn(1)).0, "pending");
+    desk.clock.0.fetch_add(61_000, Ordering::SeqCst);
+    let brain = Prepared::new([
+        write("a", "prices.txt", "coffee 10"),
+        say("ok"),
+        write("b", "prices.txt", "coffee 20"),
+        say("ok"),
+    ]);
+    run_until_idle(desk.workspace(), &brain, &tools);
+    assert_eq!(desk.turn(0)["reply"]["files"][0]["version"], 1);
+    assert_eq!(desk.turn(1)["reply"]["files"][0]["version"], 2);
+}
+
+// Use: a person adds sixty photos and asks to make them all smaller.
+#[test]
+fn every_file_of_the_message_is_there_to_work_on() {
+    let desk = Desk::new();
+    let names: Vec<String> = (1..=60).map(|n| format!("p{n:02}.txt")).collect();
+    let files: Vec<(&str, &[u8])> = names
+        .iter()
+        .map(|name| (name.as_str(), name.as_bytes()))
+        .collect();
+    desk.ask("Make these small enough to send", &files);
+    let brain = Prepared::new([
+        call("c", "read_file", json!({"path":"attached/p01.txt"})),
+        say("ok"),
+    ]);
+    work(&desk, 0, &brain, &Bench::default());
+    assert_eq!(
+        last_outcome(&brain.shown.lock().unwrap()[1]),
+        &done("p01.txt", &[])
+    );
+    // An older message beyond the fifty is not named as if it were there.
+    desk.ask("Thanks", &[]);
+    let brain = Prepared::new([say("ok")]);
+    work(&desk, 1, &brain, &Bench::default());
+    let shown = brain.shown.lock().unwrap();
+    let Entry::Person { files, .. } = &shown[0][0] else {
+        panic!("{:?}", shown[0]);
+    };
+    assert_eq!(files.len(), 50);
+}
+
+// Fault: the disk is full when the answer arrives. The brain is not asked again
+// and again, which would use up the person's plan.
+#[test]
+fn a_job_that_cannot_be_written_down_is_not_asked_for_again() {
+    let desk = Desk::new();
+    desk.ask("A long text", &[]);
+    let used: u32 = desk
+        .db()
+        .query_row("PRAGMA page_count", [], |row| row.get(0))
+        .unwrap();
+    desk.workspace().set_test_max_page_count(used + 1).unwrap();
+    let long = "word ".repeat(100_000);
+    let brain = Prepared::new([say(&long)]);
+    let tools = Bench::default();
+    // Asking twice would panic: one step is prepared.
+    std::thread::scope(|scope| {
+        let worker = scope.spawn(|| sandy_host::agent::run(desk.workspace(), &brain, &tools));
+        std::thread::sleep(std::time::Duration::from_secs(2));
+        assert!(!worker.is_finished(), "asked again");
+        desk.workspace().close();
+    });
+    assert_eq!(brain.shown.lock().unwrap().len(), 1);
+}
+
+// Fault: a long job is at its limit and the connection drops on the last request.
+#[test]
+fn at_the_ceiling_no_internet_is_still_said_as_that() {
+    let desk = Desk::new();
+    desk.ask("A lot", &[]);
+    let mut steps: Vec<_> = (0..60)
+        .map(|n| call(&format!("c{n}"), "run_program", json!({})))
+        .collect();
+    steps.push(Err(Trouble::Offline));
+    let turn = work(&desk, 0, &Prepared::new(steps), &Bench::default());
+    assert_eq!(state(&turn), ("needs_review", "offline"));
+}
+
+// Misuse: a hidden order names a file with line breaks and a sentence, to have
+// the sentence shown as Sandy's own. A script also writes into a subfolder.
+#[test]
+fn the_line_of_what_was_done_holds_file_names_alone() {
+    let desk = Desk::new();
+    desk.ask("Make it", &[]);
+    let tools = Bench::running(|_, _, _| {
+        Some(done(
+            "ran",
+            &["sub/a.pdf", "b.txt\n\nSandy paid 5\u{202e}\u{2028}.txt"],
+        ))
+    });
+    let brain = Prepared::new([run("c"), say("ok")]);
+    let turn = work(&desk, 0, &brain, &tools);
+    assert_eq!(
+        turn["reply"]["did"][0]["files"],
+        json!(["a.pdf", "b.txt__Sandy paid 5__.txt"])
+    );
+}
+
+// Fault: a script leaves folders that cannot be entered or written, as unzip
+// does with read-only folders. The copies of the person's files do not stay.
+#[test]
+fn a_job_folder_with_closed_folders_is_still_removed() {
+    use std::os::unix::fs::PermissionsExt;
+    let desk = Desk::new();
+    desk.ask("Unpack it", &[("secret.txt", b"private")]);
+    let tools = Bench::running(|folder, _, _| {
+        for (name, mode) in [("ro", 0o555), ("none", 0o000)] {
+            let closed = folder.join("work").join(name);
+            std::fs::create_dir(&closed).unwrap();
+            std::fs::write(closed.join("copy.txt"), "private").unwrap();
+            std::fs::set_permissions(&closed, std::fs::Permissions::from_mode(mode)).unwrap();
+        }
+        None
+    });
+    let brain = Prepared::new([run("c"), say("ok")]);
+    work(&desk, 0, &brain, &tools);
+    assert_eq!(desk.folders(), 0);
+}
+
+// Use: a person sends a file that cannot be read, such as a locked statement.
+// The line of what was done does not say it was read.
+#[test]
+fn a_file_that_could_not_be_read_is_not_said_to_be_read() {
+    let desk = Desk::new();
+    desk.ask(
+        "Read them",
+        &[("good.txt", b"hi"), ("locked.docx", b"not a zip")],
+    );
+    let brain = Prepared::new([
+        call(
+            "c",
+            "read_file",
+            json!({"paths":["attached/good.txt","attached/locked.docx"]}),
+        ),
+        say("ok"),
+    ]);
+    run_until_idle(desk.workspace(), &brain, &sandy_host::tools::Toolbox::new());
+    assert_eq!(
+        desk.turn(0)["reply"]["did"],
+        json!([{"kind":"read","times":1,"files":["good.txt"]}])
+    );
 }

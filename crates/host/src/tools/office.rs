@@ -2,15 +2,55 @@
 //! also works where there is no macOS helper.
 use quick_xml::events::{BytesStart, Event};
 use quick_xml::{Reader, XmlVersion};
+use sandy_core::ports::Cancellation;
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::fs::File;
 use std::io::Read;
 use std::path::Path;
 use zip::ZipArchive;
 
-/// The most one part of a document may unpack to.
+/// The most one part of a document may unpack to, and the most text one document
+/// may hold.
 const PART: u64 = 30_000_000;
+/// The most all parts that are looked at may unpack to together, a part that is
+/// listed twice counted twice.
+const ALL: u64 = 200_000_000;
+const TOO_MUCH: &str = "It holds too much to be read.";
 type Archive = ZipArchive<File>;
+
+/// One document being read: what is still allowed of it.
+struct Doc<'a> {
+    zip: Archive,
+    left: u64,
+    stop: &'a dyn Cancellation,
+}
+
+/// The words found so far. It takes no more than a document may hold.
+#[derive(Default)]
+struct Words {
+    all: String,
+    over: bool,
+}
+
+impl Words {
+    fn push_str(&mut self, text: &str) {
+        self.over |= self.all.len() + text.len() > PART as usize;
+        if !self.over {
+            self.all.push_str(text);
+        }
+    }
+    fn push(&mut self, c: char) {
+        self.push_str(c.encode_utf8(&mut [0; 4]));
+    }
+    fn room(&self) -> Result<(), String> {
+        if self.over {
+            Err(TOO_MUCH.into())
+        } else {
+            Ok(())
+        }
+    }
+}
 
 enum Node<'a> {
     Start(&'a str, &'a HashMap<String, String>),
@@ -23,21 +63,27 @@ pub(super) fn archive(path: &Path) -> Result<Archive, String> {
     ZipArchive::new(file).map_err(|_| "It is not a readable zip container.".to_string())
 }
 
-fn part(zip: &mut Archive, name: &str) -> Result<String, String> {
-    let entry = zip
+fn part(doc: &mut Doc, name: &str) -> Result<String, String> {
+    let entry = doc
+        .zip
         .by_name(name)
         .map_err(|_| format!("The part {name} is missing."))?;
-    let mut text = String::new();
+    let mut bytes = Vec::new();
     entry
-        .take(PART)
-        .read_to_string(&mut text)
+        .take(PART.min(doc.left) + 1)
+        .read_to_end(&mut bytes)
         .map_err(|_| format!("The part {name} cannot be read."))?;
-    Ok(text)
+    let size = bytes.len() as u64;
+    if size > PART.min(doc.left) {
+        return Err(TOO_MUCH.into());
+    }
+    doc.left -= size;
+    String::from_utf8(bytes).map_err(|_| format!("The part {name} cannot be read."))
 }
 
 /// Visits every element and text. Element and attribute names lose their prefix,
 /// except `r:id`, which is another thing than `id`.
-fn walk(xml: &str, mut visit: impl FnMut(Node)) -> Result<(), String> {
+fn walk(xml: &str, stop: &dyn Cancellation, mut visit: impl FnMut(Node)) -> Result<(), String> {
     let mut reader = Reader::from_str(xml);
     let bad = |_| "Its XML is damaged.".to_string();
     let mut open = 0usize;
@@ -60,7 +106,10 @@ fn walk(xml: &str, mut visit: impl FnMut(Node)) -> Result<(), String> {
             .collect();
         visit(Node::Start(e.local_name().into_inner(), &attributes));
     };
-    loop {
+    for number in 0u64.. {
+        if number.is_multiple_of(10_000) && stop.cancelled() {
+            return Err("Stopped.".into());
+        }
         match reader.read_event().map_err(bad)? {
             Event::Start(e) => {
                 open += 1;
@@ -89,12 +138,17 @@ fn walk(xml: &str, mut visit: impl FnMut(Node)) -> Result<(), String> {
             _ => {}
         }
     }
+    Ok(())
 }
 
 /// Text of a Word file or of one slide. `t` holds the words in both.
-fn flowing(xml: &str, out: &mut String) -> Result<(), String> {
-    let (mut inside, mut cells) = (false, 0);
-    walk(xml, |node| match node {
+fn flowing(xml: &str, stop: &dyn Cancellation, out: &mut Words) -> Result<(), String> {
+    let (mut inside, mut cells, mut again) = (false, 0, 0);
+    walk(xml, stop, |node| match node {
+        // A text box is saved a second time, for older programs.
+        Node::Start("Fallback", _) => again += 1,
+        Node::End("Fallback") => again -= 1,
+        _ if again > 0 => {}
         Node::Start("t", _) => inside = true,
         Node::Start("tab", _) => out.push('\t'),
         Node::Start("br", _) => out.push('\n'),
@@ -109,11 +163,13 @@ fn flowing(xml: &str, out: &mut String) -> Result<(), String> {
         Node::End("tr") => out.push('\n'),
         Node::Text(text) if inside => out.push_str(text),
         _ => {}
-    })
+    })?;
+    out.room()
 }
 
-fn word(zip: &mut Archive) -> Result<String, String> {
-    let mut names: Vec<String> = zip
+fn word(doc: &mut Doc) -> Result<String, String> {
+    let mut names: Vec<String> = doc
+        .zip
         .file_names()
         .flatten()
         .filter(|n| n.starts_with("word/header") || n.starts_with("word/footer"))
@@ -123,19 +179,20 @@ fn word(zip: &mut Archive) -> Result<String, String> {
     names.sort_by_key(|n| (n.starts_with("word/footer"), n.clone()));
     let body = names.partition_point(|n| n.starts_with("word/header"));
     names.insert(body, "word/document.xml".into());
-    let mut out = String::new();
+    let mut out = Words::default();
     for name in names {
-        flowing(&part(zip, &name)?, &mut out)?;
+        flowing(&part(doc, &name)?, doc.stop, &mut out)?;
     }
-    Ok(out)
+    Ok(out.all)
 }
 
 /// The sheets or slides in the order the main part lists them, with their names.
-fn listed(zip: &mut Archive, main: &str, element: &str) -> Result<Vec<(String, String)>, String> {
+fn listed(doc: &mut Doc, main: &str, element: &str) -> Result<Vec<(String, String)>, String> {
     let (folder, file) = main.split_once('/').unwrap_or_default();
     let mut targets = HashMap::new();
     walk(
-        &part(zip, &format!("{folder}/_rels/{file}.rels"))?,
+        &part(doc, &format!("{folder}/_rels/{file}.rels"))?,
+        doc.stop,
         |node| {
             if let Node::Start("Relationship", a) = node
                 && let (Some(id), Some(target)) = (a.get("Id"), a.get("Target"))
@@ -149,7 +206,7 @@ fn listed(zip: &mut Archive, main: &str, element: &str) -> Result<Vec<(String, S
         },
     )?;
     let mut parts = Vec::new();
-    walk(&part(zip, main)?, |node| {
+    walk(&part(doc, main)?, doc.stop, |node| {
         if let Node::Start(found, a) = node
             && found == element
             && let Some(target) = a.get("r:id").and_then(|id| targets.get(id))
@@ -160,26 +217,26 @@ fn listed(zip: &mut Archive, main: &str, element: &str) -> Result<Vec<(String, S
     Ok(parts)
 }
 
-fn slides(zip: &mut Archive) -> Result<String, String> {
-    let mut out = String::new();
-    for (number, (_, name)) in listed(zip, "ppt/presentation.xml", "sldId")?
+fn slides(doc: &mut Doc) -> Result<String, String> {
+    let mut out = Words::default();
+    for (number, (_, name)) in listed(doc, "ppt/presentation.xml", "sldId")?
         .into_iter()
         .enumerate()
     {
         out.push_str(&format!("[slide {}]\n", number + 1));
-        flowing(&part(zip, &name)?, &mut out)?;
+        flowing(&part(doc, &name)?, doc.stop, &mut out)?;
     }
-    Ok(out)
+    Ok(out.all)
 }
 
 /// Which cell styles show a number as a date.
-fn date_styles(zip: &mut Archive) -> Vec<bool> {
-    let Ok(xml) = part(zip, "xl/styles.xml") else {
+fn date_styles(doc: &mut Doc) -> Vec<bool> {
+    let Ok(xml) = part(doc, "xl/styles.xml") else {
         return Vec::new();
     };
     let mut codes: HashMap<u32, bool> = (14..=22).chain(45..=47).map(|i| (i, true)).collect();
     let (mut styles, mut cells) = (Vec::new(), false);
-    let _ = walk(&xml, |node| match node {
+    let _ = walk(&xml, doc.stop, |node| match node {
         Node::Start("numFmt", a) => {
             let code = a.get("formatCode").map_or("", |c| c);
             // Letters in quotes or brackets are words and colours, not a date.
@@ -240,11 +297,12 @@ fn column(reference: &str) -> usize {
         .min(16_384)
 }
 
-fn sheets(zip: &mut Archive) -> Result<String, String> {
+fn sheets(doc: &mut Doc) -> Result<String, String> {
     let mut shared: Vec<String> = Vec::new();
-    if let Ok(xml) = part(zip, "xl/sharedStrings.xml") {
+    if doc.zip.index_for_name("xl/sharedStrings.xml").is_some() {
+        let xml = part(doc, "xl/sharedStrings.xml")?;
         let (mut inside, mut item) = (false, String::new());
-        walk(&xml, |node| match node {
+        walk(&xml, doc.stop, |node| match node {
             Node::Start("t", _) => inside = true,
             Node::End("t") => inside = false,
             Node::End("si") => shared.push(std::mem::take(&mut item)),
@@ -252,17 +310,17 @@ fn sheets(zip: &mut Archive) -> Result<String, String> {
             _ => {}
         })?;
     }
-    let dates = date_styles(zip);
-    let mut out = String::new();
-    for (title, name) in listed(zip, "xl/workbook.xml", "sheet")? {
+    let dates = date_styles(doc);
+    let mut out = Words::default();
+    for (title, name) in listed(doc, "xl/workbook.xml", "sheet")? {
         out.push_str(&format!("[sheet {title}]\n"));
         let (mut at, mut kind, mut dated) = (0, String::new(), false);
         let (mut value, mut formula, mut inside) = (String::new(), String::new(), "");
-        walk(&part(zip, &name)?, |node| match node {
+        walk(&part(doc, &name)?, doc.stop, |node| match node {
             Node::Start("row", _) => at = 1,
             Node::Start("c", a) => {
                 let here = a.get("r").map_or(at, |r| column(r));
-                while at < here {
+                while at < here && !out.over {
                     out.push('\t');
                     at += 1;
                 }
@@ -283,8 +341,8 @@ fn sheets(zip: &mut Archive) -> Result<String, String> {
                         .parse()
                         .ok()
                         .and_then(|i: usize| shared.get(i))
-                        .cloned(),
-                    "" | "n" if dated => value.parse().ok().and_then(date),
+                        .map(|text| Cow::Borrowed(text.as_str())),
+                    "" | "n" if dated => value.parse().ok().and_then(date).map(Cow::Owned),
                     _ => None,
                 };
                 match shown {
@@ -303,26 +361,191 @@ fn sheets(zip: &mut Archive) -> Result<String, String> {
             }
             _ => {}
         })?;
+        out.room()?;
     }
-    Ok(out)
+    Ok(out.all)
+}
+
+fn doc<'a>(path: &Path, stop: &'a dyn Cancellation) -> Result<Doc<'a>, String> {
+    Ok(Doc {
+        zip: archive(path)?,
+        left: ALL,
+        stop,
+    })
+}
+
+fn read(doc: &mut Doc, extension: &str) -> Result<String, String> {
+    match extension {
+        "docx" => word(doc),
+        "xlsx" => sheets(doc),
+        _ => slides(doc),
+    }
 }
 
 /// The words of a `docx`, `xlsx` or `pptx` file.
-pub(super) fn text(path: &Path, extension: &str) -> Result<String, String> {
-    let mut zip = archive(path)?;
-    match extension {
-        "docx" => word(&mut zip),
-        "xlsx" => sheets(&mut zip),
-        _ => slides(&mut zip),
-    }
+pub(super) fn text(
+    path: &Path,
+    extension: &str,
+    stop: &dyn Cancellation,
+) -> Result<String, String> {
+    read(&mut doc(path, stop)?, extension)
 }
 
-/// Whether an office file would open: its parts are there and well formed.
-pub(super) fn opens(path: &Path, extension: &str) -> Result<(), String> {
-    archive(path)?
+/// Whether an office file may be handed over: its parts are there and well
+/// formed, and opening it loads nothing from elsewhere.
+pub(super) fn opens(path: &Path, extension: &str, stop: &dyn Cancellation) -> Result<(), String> {
+    let mut doc = doc(path, stop)?;
+    doc.zip
         .by_name("[Content_Types].xml")
         .map_err(|_| "It has no [Content_Types].xml.".to_string())?;
-    text(path, extension).map(drop)
+    read(&mut doc, extension)?;
+    doc.left = ALL;
+    nothing_from_elsewhere(&mut doc)
+}
+
+const FETCHES: &str = "Opening it would load something from elsewhere. Only links that the person presses may point outside the file.";
+
+/// The fields of a Word or rich text file that fetch something when it is opened.
+fn fetches(instruction: &str) -> bool {
+    let name = instruction
+        .split_whitespace()
+        .next()
+        .unwrap_or_default()
+        .to_ascii_uppercase();
+    matches!(
+        name.as_str(),
+        "INCLUDEPICTURE"
+            | "INCLUDETEXT"
+            | "INCLUDE"
+            | "IMPORT"
+            | "LINK"
+            | "DDE"
+            | "DDEAUTO"
+            | "DATABASE"
+    )
+}
+
+fn nothing_from_elsewhere(doc: &mut Doc) -> Result<(), String> {
+    let names: Vec<String> = doc
+        .zip
+        .file_names()
+        .flatten()
+        .filter(|n| n.ends_with(".rels") || (n.starts_with("word/") && n.ends_with(".xml")))
+        .map(String::from)
+        .collect();
+    for name in names {
+        let mut outside = false;
+        // The instructions of the fields that are still open, and of those done.
+        let (mut open, mut fields) = (Vec::<String>::new(), Vec::<String>::new());
+        let mut inside = false;
+        walk(&part(doc, &name)?, doc.stop, |node| match node {
+            Node::Start("Relationship", a) => {
+                let external = a
+                    .get("TargetMode")
+                    .is_some_and(|mode| mode.eq_ignore_ascii_case("external"));
+                let pressed = a
+                    .get("Type")
+                    .is_some_and(|kind| kind.ends_with("/hyperlink"));
+                outside |= external && !pressed;
+            }
+            Node::Start("fldSimple", a) => fields.extend(a.get("instr").cloned()),
+            Node::Start("fldChar", a) => match a.get("fldCharType").map(String::as_str) {
+                Some("begin") => open.push(String::new()),
+                Some("end") => fields.extend(open.pop()),
+                _ => {}
+            },
+            Node::Start("instrText" | "delInstrText", _) => inside = true,
+            Node::End("instrText" | "delInstrText") => inside = false,
+            Node::Text(text) if inside => {
+                if open.is_empty() {
+                    open.push(String::new());
+                }
+                if let Some(field) = open.last_mut() {
+                    field.push_str(text);
+                }
+            }
+            _ => {}
+        })?;
+        if outside || fields.iter().chain(&open).any(|field| fetches(field)) {
+            return Err(FETCHES.into());
+        }
+    }
+    Ok(())
+}
+
+/// A rich text file that fetches nothing when it is opened.
+pub(super) fn rtf_opens(bytes: &[u8]) -> Result<(), String> {
+    let mut at = 0;
+    while let Some(found) = bytes[at..].iter().position(|b| *b == b'\\') {
+        at += found;
+        let (word, after) = control(bytes, at);
+        at = after;
+        match word {
+            b"template" | b"objautlink" | b"objupdate" => return Err(FETCHES.into()),
+            b"fldinst" if fetches(&instruction(bytes, at)) => return Err(FETCHES.into()),
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+/// The control word or symbol that starts with the backslash at `at`, and where
+/// it ends.
+fn control(bytes: &[u8], at: usize) -> (&[u8], usize) {
+    let start = at + 1;
+    let mut end = start;
+    while bytes.get(end).is_some_and(u8::is_ascii_alphabetic) {
+        end += 1;
+    }
+    if end == start {
+        return (
+            &bytes[start.min(bytes.len())..(start + 1).min(bytes.len())],
+            (start + 1).min(bytes.len()),
+        );
+    }
+    let word = &bytes[start..end];
+    // A number and one space belong to it.
+    while bytes
+        .get(end)
+        .is_some_and(|b| b.is_ascii_digit() || *b == b'-')
+    {
+        end += 1;
+    }
+    if bytes.get(end) == Some(&b' ') {
+        end += 1;
+    }
+    (word, end)
+}
+
+/// The plain text of the group from `at`, as far as a field name can reach.
+fn instruction(bytes: &[u8], mut at: usize) -> String {
+    let (mut depth, mut text) = (0usize, String::new());
+    while at < bytes.len() && text.trim_start().len() < 64 {
+        match bytes[at] {
+            b'{' => depth += 1,
+            b'}' if depth == 0 => break,
+            b'}' => depth -= 1,
+            b'\\' => {
+                let (word, after) = control(bytes, at);
+                at = after;
+                // A letter written as its number.
+                if word == b"'" {
+                    let hex = bytes
+                        .get(at..at + 2)
+                        .and_then(|h| std::str::from_utf8(h).ok());
+                    if let Some(byte) = hex.and_then(|h| u8::from_str_radix(h, 16).ok()) {
+                        text.push(char::from(byte));
+                    }
+                    at += 2;
+                }
+                continue;
+            }
+            b'\r' | b'\n' => {}
+            byte => text.push(char::from(byte)),
+        }
+        at += 1;
+    }
+    text
 }
 
 /// A web page as text: rows stay rows, scripts and styles are left out.
@@ -392,7 +615,9 @@ fn entities(piece: &str, out: &mut String) {
     while let Some(start) = rest.find('&') {
         out.push_str(&rest[..start]);
         rest = &rest[start..];
-        let resolved = rest.find(';').filter(|end| *end <= 10).and_then(|end| {
+        // Only as far as the longest name: the rest of the page is not searched.
+        let semicolon = rest.bytes().take(11).position(|b| b == b';');
+        let resolved = semicolon.and_then(|end| {
             let name = &rest[1..end];
             let number = name.strip_prefix("#x").map(|h| u32::from_str_radix(h, 16));
             let number = number.or_else(|| name.strip_prefix('#').map(str::parse));

@@ -204,7 +204,8 @@ pub fn step(response: http::Response) -> Result<Step, Failure> {
     let mut items: Vec<Value> = Vec::new();
     let mut data = String::new();
     loop {
-        let line = match http::line(&mut reader) {
+        // One event is one line and holds a whole item, or the whole answer.
+        let line = match http::line(&mut reader, MOST) {
             Ok(line) => line,
             Err(_) if reader.limit() == 0 => return Err(Trouble::TooLong.into()),
             // Cut off on the way.

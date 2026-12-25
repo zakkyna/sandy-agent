@@ -100,6 +100,10 @@ struct World {
     models: Vec<(&'static str, &'static str)>,
     answer: Option<(u16, &'static str)>,
     revoked: Vec<String>,
+    /// OpenAI cannot take a sign-out just now.
+    no_revoke: bool,
+    /// How long the next code or question waits for its reply.
+    slow: u64,
 }
 
 struct Pretend {
@@ -146,6 +150,15 @@ impl Pretend {
         let (shared, known) = (world.clone(), issuer.clone());
         let maker = Maker::serve(move |seen: &Seen| {
             let issuer = known.lock().unwrap().clone();
+            let slow = match seen.path.as_str() {
+                "/v1/responses" | "/api/accounts/oauth/token" => {
+                    std::mem::take(&mut shared.lock().unwrap().slow)
+                }
+                _ => 0,
+            };
+            // What this request is answered with was decided when it came.
+            let answer = shared.lock().unwrap().answer;
+            std::thread::sleep(Duration::from_millis(slow));
             let mut world = shared.lock().unwrap();
             match (seen.method.as_str(), seen.path.as_str()) {
                 ("GET", "/.well-known/jwks.json") => Reply::Json(200, real.jwks()),
@@ -153,6 +166,7 @@ impl Pretend {
                     200,
                     json!({"revocation_endpoint":format!("{issuer}/revoke")}),
                 ),
+                ("POST", "/revoke") if world.no_revoke => Reply::Json(503, json!({})),
                 ("POST", "/revoke") => {
                     world.revoked.push(form(&seen.body)["token"].clone());
                     Reply::Raw("HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n".into())
@@ -201,7 +215,7 @@ impl Pretend {
                         .collect();
                     Reply::Json(200, json!({"models":models}))
                 }
-                ("POST", "/v1/responses") => match world.answer {
+                ("POST", "/v1/responses") => match answer {
                     Some((status, code)) => Reply::Json(status, json!({"error":{"code":code}})),
                     None => Reply::Events(events(
                         &[json!({"type":"message","content":[{"type":"output_text","text":"hi"}]})],
@@ -619,4 +633,79 @@ fn cancel_stops_listening() {
         .unwrap()
         .to_owned();
     until(|| std::net::TcpStream::connect(&address).is_err());
+}
+
+// Fault: the person signs out while OpenAI cannot be reached. The session is
+// ended later, and the person is told that it is still open.
+#[test]
+fn a_sign_out_openai_did_not_confirm_is_said_and_tried_again() {
+    let openai = Pretend::new();
+    let brain = openai.open();
+    openai.sign_in(&brain);
+    openai.world.lock().unwrap().no_revoke = true;
+    brain.control(BrainControl::SignOut);
+    let problem =
+        |brain: &Connection| serde_json::to_value(brain.state()).unwrap()["problem"].clone();
+    until(|| problem(&brain) == "sign_out_unconfirmed");
+    assert!(openai.account()["refresh_token"].is_null());
+    openai.world.lock().unwrap().no_revoke = false;
+    let brain = openai.open();
+    until(|| openai.world.lock().unwrap().revoked == ["r0"]);
+    until(|| problem(&brain).is_null());
+    until(|| {
+        openai.account()["to_revoke"]
+            .as_array()
+            .is_none_or(Vec::is_empty)
+    });
+}
+
+// Use: the person says yes to signing in and no to the use of their plan. Nothing
+// stays open at OpenAI.
+#[test]
+fn tokens_that_are_not_kept_are_revoked() {
+    let openai = Pretend::new();
+    let brain = openai.open();
+    openai.world.lock().unwrap().scope = "openid".into();
+    openai.sign_in(&brain);
+    until(|| openai.world.lock().unwrap().revoked == ["r0"]);
+}
+
+// Use: the person presses Cancel while the sign-in is being finished.
+#[test]
+fn a_sign_in_cancelled_on_the_way_leaves_no_session() {
+    let openai = Pretend::new();
+    let brain = openai.open();
+    let asked = openai.begin(&brain);
+    let client = openai.world.lock().unwrap().client.clone();
+    openai.world.lock().unwrap().slow = 500;
+    let state = asked["state"].clone();
+    std::thread::scope(|scope| {
+        scope.spawn(|| openai.back(&format!("code=the-code&state={state}&client_id={client}")));
+        until(|| !openai.asked("/api/accounts/oauth/token").is_empty());
+        brain.control(BrainControl::Cancel);
+    });
+    until(|| openai.world.lock().unwrap().revoked == ["r0"]);
+}
+
+// Use: a person signs out of an account that may not be used and signs in with
+// another while the old question is still on its way.
+#[test]
+fn a_late_refusal_of_the_old_account_does_not_touch_the_new_one() {
+    let openai = Pretend::new();
+    let brain = openai.open();
+    openai.sign_in(&brain);
+    {
+        let mut world = openai.world.lock().unwrap();
+        world.answer = Some((403, "subscription_sharing_user_not_eligible"));
+        world.slow = 3000;
+    }
+    std::thread::scope(|scope| {
+        let old = scope.spawn(|| ask(&brain));
+        until(|| !openai.asked("/v1/responses").is_empty());
+        brain.control(BrainControl::SignOut);
+        openai.world.lock().unwrap().answer = None;
+        assert_eq!(openai.sign_in(&brain), READY);
+        let _ = old.join();
+    });
+    assert_eq!(brain.state(), READY);
 }

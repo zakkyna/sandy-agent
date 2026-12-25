@@ -28,6 +28,7 @@ pub(super) fn read_file(
         .map(|path| job.file(path).map(|file| (*path, file)))
         .collect::<Result<Vec<_>, _>>()?;
     let (mut text, mut pictures) = (String::new(), Vec::new());
+    let mut unread = Vec::new();
     for (path, file) in files {
         if stop.cancelled() {
             return Err("Stopped.".into());
@@ -35,6 +36,10 @@ pub(super) fn read_file(
         text.push_str(&format!("== {path}"));
         if let Err(why) = one(&file, look, page, stop, &mut text, &mut pictures) {
             text.push_str(&format!("\nIt could not be read: {why}"));
+            unread.extend(
+                file.file_name()
+                    .map(|name| name.to_string_lossy().into_owned()),
+            );
         }
         if !text.ends_with('\n') {
             text.push('\n');
@@ -56,6 +61,7 @@ pub(super) fn read_file(
         text: part,
         pictures,
         made: Vec::new(),
+        unread,
     })
 }
 
@@ -150,8 +156,22 @@ fn one(
             read["width"],
             read["height"]
         ));
+        // Said first, so that a cut answer still holds it.
+        let skipped: Vec<String> = (1..)
+            .zip(&pages)
+            .filter(|(_, page)| page["skipped"] == true)
+            .map(|(number, _): (u32, _)| number.to_string())
+            .collect();
+        if !skipped.is_empty() {
+            text.push_str(&format!(
+                "Pages {} are pictures of text and were not read; use look=true with page=N.\n",
+                skipped.join(", ")
+            ));
+        }
         for (number, page) in pages.iter().enumerate() {
-            let seen = if page["seen"] == true {
+            let seen = if page["skipped"] == true {
+                ", not read"
+            } else if page["seen"] == true {
                 ", a picture of text: this is what was recognised"
             } else {
                 ""
@@ -161,7 +181,7 @@ fn one(
         return Ok(());
     }
     let found = if ZIPPED.contains(&extension) {
-        Some(office::text(file, extension)?)
+        Some(office::text(file, extension, stop)?)
     } else if matches!(extension, "doc" | "rtf" | "odt") {
         Some(words(&reader::ask("text", file, None, stop)?).to_string())
     } else {

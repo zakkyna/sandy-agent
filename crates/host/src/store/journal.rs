@@ -4,6 +4,7 @@ use super::*;
 use sandy_core::agent::{Call, Outcome, Picture, Trouble, Usage};
 use sandy_core::policy::gate::Kind;
 use serde_json::Value;
+use std::collections::HashSet;
 
 /// A job this program took, at the revision it had then.
 #[derive(Clone, Debug)]
@@ -96,10 +97,28 @@ impl Store {
     }
     /// Takes the job of the oldest message that can go on. There is one worker,
     /// so a job still running was left by a failed write.
-    pub(crate) fn take(&self) -> Result<Option<Job>, RefusalCode> {
+    pub(crate) fn take(&self, aside: &HashSet<(String, i64)>) -> Result<Option<Job>, RefusalCode> {
         let mut db = self.db()?;
         let tx = self.write_tx(&mut db)?;
-        let job = err(tx.query_row("SELECT w.id,w.revision,m.channel_id,m.seq FROM work w JOIN messages m ON m.id=w.message_id WHERE w.state IN ('pending','interrupted','running') ORDER BY m.seq LIMIT 1", [], |r| Ok(Job { id: r.get(0)?, revision: r.get(1)?, channel: r.get(2)?, seq: r.get(3)? })).optional())?;
+        // A message that goes on by itself is finished first: its answer must not
+        // become the newer one.
+        let job = {
+            let mut statement = err(tx.prepare("SELECT w.id,w.revision,m.channel_id,m.seq FROM work w JOIN messages m ON m.id=w.message_id WHERE w.state IN ('pending','interrupted','running') AND NOT EXISTS(SELECT 1 FROM work o JOIN messages om ON om.id=o.message_id WHERE om.channel_id=m.channel_id AND om.seq<m.seq AND o.state='needs_review' AND o.go_on_at IS NOT NULL) ORDER BY m.seq"))?;
+            let mut waiting = err(statement.query_map([], |r| {
+                Ok(Job {
+                    id: r.get(0)?,
+                    revision: r.get(1)?,
+                    channel: r.get(2)?,
+                    seq: r.get(3)?,
+                })
+            }))?;
+            err(waiting
+                .find(|job| {
+                    job.as_ref()
+                        .map_or(true, |job| !aside.contains(&(job.id.clone(), job.revision)))
+                })
+                .transpose())?
+        };
         if let Some(job) = &job {
             write(
                 &tx,
@@ -311,6 +330,7 @@ impl Store {
                     (Some(words), Some(true)) => Some(Outcome::Refused(words)),
                     (Some(text), _) => Some(Outcome::Done {
                         text,
+                        unread: Vec::new(),
                         pictures: Vec::new(),
                         made: match kind {
                             Some(Kind::Write | Kind::Run) => files.clone(),
@@ -372,6 +392,12 @@ impl Store {
         .collect())?;
         asked.reverse();
         Ok(asked)
+    }
+    /// The names under which files were handed over in a channel.
+    pub(crate) fn names(&self, channel: &str) -> Result<Vec<String>, RefusalCode> {
+        let db = self.db()?;
+        let mut statement = err(db.prepare("SELECT name FROM files WHERE channel_id=?1"))?;
+        err(err(statement.query_map([channel], |r| r.get(0)))?.collect())
     }
     /// Every file the messages of the chat up to this job name, and every file
     /// handed over for them, both in the order of the chat.

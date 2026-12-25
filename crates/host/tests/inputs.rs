@@ -342,3 +342,26 @@ fn only_an_existing_channel_takes_a_message() {
     assert_eq!(refused["code"], "unavailable");
     assert_eq!(number(temp.path(), "SELECT count(*) FROM messages"), 0);
 }
+
+// Use, U07: a forgotten message leaves no word and no file behind, on disk too.
+#[test]
+fn a_deleted_message_leaves_nothing_on_disk() {
+    let temp = tempfile::tempdir().unwrap();
+    let workspace = open(temp.path());
+    upload_whole(&workspace, "bakery", BAKERY);
+    let request = message("cmd1", "FORGETME please", Some(("bakery", BAKERY)));
+    assert_eq!(send(&workspace, &request)["status"], "ok");
+    drop(workspace);
+    let database = temp.path().join("state/workspace.db");
+    let db = rusqlite::Connection::open(&database).unwrap();
+    // As the program's own connection does.
+    db.execute_batch("PRAGMA foreign_keys=ON; PRAGMA secure_delete=ON; DELETE FROM messages;")
+        .unwrap();
+    drop(db);
+    drop(open(temp.path()));
+    assert!(stored(temp.path(), BAKERY).is_none());
+    for file in ["state/workspace.db", "state/workspace.db-wal"] {
+        let bytes = std::fs::read(temp.path().join(file)).unwrap_or_default();
+        assert!(!bytes.windows(8).any(|w| w == b"FORGETME"), "{file}");
+    }
+}

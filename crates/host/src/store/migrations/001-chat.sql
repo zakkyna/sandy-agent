@@ -27,7 +27,8 @@ CREATE TABLE receipts (
     created INTEGER NOT NULL,
     PRIMARY KEY (authority_generation, actor, command_id)
 ) STRICT;
--- A file that arrived. Its name stands only in the parts of the message.
+-- A file that arrived. Its name stands only in the parts of the message. It goes
+-- with the last message that names it, and its bytes at the next start.
 CREATE TABLE inputs (
     actor TEXT NOT NULL,
     item_id TEXT NOT NULL,
@@ -37,6 +38,11 @@ CREATE TABLE inputs (
     created INTEGER NOT NULL,
     PRIMARY KEY (actor, item_id, version)
 ) STRICT;
+CREATE TRIGGER forget_inputs AFTER DELETE ON messages BEGIN
+    DELETE FROM inputs WHERE actor = old.actor
+        AND EXISTS (SELECT 1 FROM json_each(old.parts) p WHERE json_extract(p.value,'$.itemId') = inputs.item_id AND json_extract(p.value,'$.version') = inputs.version)
+        AND NOT EXISTS (SELECT 1 FROM messages m, json_each(m.parts) p WHERE m.actor = inputs.actor AND json_extract(p.value,'$.itemId') = inputs.item_id AND json_extract(p.value,'$.version') = inputs.version);
+END;
 -- One message is one job. revision moves with every pause, resume and stop, and
 -- whoever works on the job may only write while it is running at the revision
 -- they took it at.

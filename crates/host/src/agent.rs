@@ -1,5 +1,6 @@
 //! The loop: ask the brain, run what it asks for, write both down, repeat.
 //! What it needs to go on after a crash is in the journal.
+use crate::names::one_name;
 use crate::store::journal::{Asked, Attached, CallRow, Handed, Job, NewFile, StepRow};
 use crate::workspace::Workspace;
 use sandy_core::agent::{Brain, Entry, Outcome, Step, ToolSpec, Tools, Trouble};
@@ -7,10 +8,11 @@ use sandy_core::policy::gate::{allows, repeats};
 use sandy_core::ports::{Artifact, Artifacts, Cancellation, UnixMillis};
 use sandy_core::protocol::{MessagePart, ReferenceTarget, RefusalCode};
 use sha2::{Digest, Sha256};
+use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::fs::{self, DirBuilder, OpenOptions};
 use std::io::{self, Read, Write};
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -30,10 +32,20 @@ const CEILING: &str = "ceiling";
 
 /// Works on jobs until the workspace closes.
 pub fn run(workspace: &Workspace, brain: &dyn Brain, tools: &dyn Tools) {
-    let mut was_ready = false;
+    // What a script left running when Sandy was killed ends now.
+    for entry in fs::read_dir(&workspace.jobs)
+        .into_iter()
+        .flatten()
+        .flatten()
+    {
+        if entry.path().is_dir() {
+            tools.end(&entry.path());
+        }
+    }
+    let (mut was_ready, mut aside) = (false, HashSet::new());
     while !workspace.closed() {
         let seen = workspace.signals();
-        match once(workspace, brain, tools, &mut was_ready) {
+        match once(workspace, brain, tools, &mut was_ready, &mut aside) {
             Ok(true) => {}
             // A second is short enough for work that waits for a time or a brain.
             Ok(false) => workspace.wait(Some(seen), Duration::from_secs(1)),
@@ -44,9 +56,13 @@ pub fn run(workspace: &Workspace, brain: &dyn Brain, tools: &dyn Tools) {
 
 /// Works until no job can go on.
 pub fn run_until_idle(workspace: &Workspace, brain: &dyn Brain, tools: &dyn Tools) {
-    let mut was_ready = false;
-    while once(workspace, brain, tools, &mut was_ready) == Ok(true) {}
+    let (mut was_ready, mut aside) = (false, HashSet::new());
+    while once(workspace, brain, tools, &mut was_ready, &mut aside) == Ok(true) {}
 }
+
+/// Jobs, each at its revision, whose progress could not be written down. Asking
+/// for them again would only use up the person's plan.
+type Aside = HashSet<(String, i64)>;
 
 /// Works on one job. False when there is none.
 fn once(
@@ -54,6 +70,7 @@ fn once(
     brain: &dyn Brain,
     tools: &dyn Tools,
     was_ready: &mut bool,
+    aside: &mut Aside,
 ) -> Result<bool, RefusalCode> {
     if workspace.closed() {
         return Ok(false);
@@ -64,25 +81,35 @@ fn once(
     let ready = brain.ready();
     store.wake(workspace.clock.now(), ready && !*was_ready)?;
     *was_ready = ready;
-    sweep(&workspace.jobs, &store.unfinished()?);
-    let Some(job) = store.take()? else {
+    sweep(&workspace.jobs, &store.unfinished()?, tools);
+    let Some(job) = store.take(aside)? else {
         return Ok(false);
     };
     let folder = workspace.jobs.join(&job.id);
-    Turn {
+    let turn = Turn {
+        lost: Cell::new(false),
         workspace,
         brain,
         tools,
         taken: workspace.clock.now(),
         job,
         folder,
+    };
+    if let Err(code) = turn.work() {
+        // Going on would ask the brain or run the tool again. Other failures
+        // cost nothing to try again.
+        if turn.lost.get() && !workspace.closed() {
+            aside.insert((turn.job.id.clone(), turn.job.revision));
+            // A change this small may fit where the answer did not.
+            let _ = turn.trouble(Trouble::Broken);
+        }
+        return Err(code);
     }
-    .work()?;
     Ok(true)
 }
 
 /// Removes the folders of jobs that are over.
-fn sweep(jobs: &Path, unfinished: &[String]) {
+fn sweep(jobs: &Path, unfinished: &[String], tools: &dyn Tools) {
     let Ok(entries) = fs::read_dir(jobs) else {
         return;
     };
@@ -92,12 +119,51 @@ fn sweep(jobs: &Path, unfinished: &[String]) {
         let id = name.strip_suffix(".json").unwrap_or(&name);
         if !unfinished.iter().any(|job| job == id) {
             let path = entry.path();
-            let _ = if path.is_dir() {
-                fs::remove_dir_all(path)
+            if path.is_dir() {
+                tools.end(&path);
+                remove_folder(&path);
             } else {
-                fs::remove_file(path)
-            };
+                let _ = fs::remove_file(path);
+            }
         }
+    }
+}
+
+/// Removes a folder, also when a script closed folders inside it. What fails is
+/// tried again at the next sweep.
+fn remove_folder(folder: &Path) {
+    open_folders(folder);
+    if let Err(error) = fs::remove_dir_all(folder) {
+        eprintln!("host: a job folder could not be removed: {}", error.kind());
+    }
+}
+
+fn remove_folder_if_there(folder: &Path) {
+    if folder.exists() {
+        remove_folder(folder);
+    }
+}
+
+/// Every plain name once, as the person may be shown it.
+fn shown_names(files: &[String]) -> Vec<String> {
+    let mut names = Vec::new();
+    for file in files {
+        let name = clean_name(file.rsplit('/').next().unwrap_or(file));
+        if !names.contains(&name) {
+            names.push(name);
+        }
+    }
+    names
+}
+
+/// Makes every folder below enterable and writable. Links are not followed.
+fn open_folders(folder: &Path) {
+    if !fs::symlink_metadata(folder).is_ok_and(|found| found.is_dir()) {
+        return;
+    }
+    let _ = fs::set_permissions(folder, fs::Permissions::from_mode(0o700));
+    for entry in fs::read_dir(folder).into_iter().flatten().flatten() {
+        open_folders(&entry.path());
     }
 }
 
@@ -109,6 +175,8 @@ struct Turn<'a> {
     job: Job,
     folder: PathBuf,
     taken: UnixMillis,
+    /// What the brain or a tool said could not be written down.
+    lost: Cell<bool>,
 }
 
 impl Cancellation for Turn<'_> {
@@ -134,7 +202,9 @@ struct Paths {
     copies: Vec<Copy>,
 }
 
-fn paths(attached: &[Attached], handed: &[Handed]) -> Paths {
+/// `seq` is the message being worked on and `referenced` the earlier results it
+/// points at: its files are all there, whatever their number.
+fn paths(attached: &[Attached], handed: &[Handed], seq: i64, referenced: &[String]) -> Paths {
     let mut names = HashMap::new();
     let mut used = HashSet::new();
     let mut copies = Vec::new();
@@ -168,17 +238,16 @@ fn paths(attached: &[Attached], handed: &[Handed]) -> Paths {
             });
         }
     }
-    // Two names that differ only in case are one file on a Mac.
     let mut newest: HashMap<String, &Handed> = HashMap::new();
     for file in handed {
-        let held = newest.entry(file.name.to_lowercase()).or_insert(file);
+        let held = newest.entry(one_name(&file.name)).or_insert(file);
         if file.version > held.version {
             *held = file;
         }
     }
     let mut results = HashMap::new();
     for file in handed {
-        let latest = newest[&file.name.to_lowercase()];
+        let latest = newest[&one_name(&file.name)];
         results.insert(file.id.clone(), format!("results/{}", latest.name));
     }
     for file in newest.into_values() {
@@ -192,7 +261,24 @@ fn paths(attached: &[Attached], handed: &[Handed]) -> Paths {
         });
     }
     copies.sort_by(|a, b| (a.seq, &a.path).cmp(&(b.seq, &b.path)));
-    copies.drain(..copies.len().saturating_sub(MAX_FOLDER_FILES));
+    let current: HashSet<String> = attached
+        .iter()
+        .filter(|file| file.seq == seq)
+        .filter_map(|file| names.get(&(file.name.clone(), file.digest.clone())))
+        .chain(referenced.iter().filter_map(|id| results.get(id)))
+        .cloned()
+        .collect();
+    let older = copies.iter().filter(|c| !current.contains(&c.path)).count();
+    let mut too_many = older.saturating_sub(MAX_FOLDER_FILES);
+    copies.retain(|copy| {
+        let goes = too_many > 0 && !current.contains(&copy.path);
+        too_many -= usize::from(goes);
+        !goes
+    });
+    // The brain is told of no file that is not there.
+    let copied: HashSet<&String> = copies.iter().map(|copy| &copy.path).collect();
+    names.retain(|_, path| copied.contains(path));
+    results.retain(|_, path| copied.contains(path));
     Paths {
         attached: names,
         results,
@@ -206,6 +292,8 @@ fn clean_name(name: &str) -> String {
         .chars()
         .map(|c| match c {
             '/' | '\\' => '_',
+            // Characters that start a new line.
+            '\u{2028}' | '\u{2029}' => '_',
             // Characters that change the direction text is read in.
             '\u{061c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' => '_',
             '\u{2066}'..='\u{2069}' => '_',
@@ -245,7 +333,7 @@ fn free_name(name: &str, used: &mut HashSet<String>) -> String {
     let (stem, ending) = split_name(name);
     let mut free = name.to_string();
     let mut number = 1;
-    while !used.insert(free.to_lowercase()) {
+    while !used.insert(one_name(&free)) {
         number += 1;
         free = format!("{stem} ({number}){ending}");
     }
@@ -265,7 +353,9 @@ fn read_plain(path: &Path) -> io::Result<Vec<u8>> {
         .read(true)
         .custom_flags(nix::libc::O_NOFOLLOW | nix::libc::O_NONBLOCK)
         .open(path)?;
-    if !file.metadata()?.is_file() {
+    let found = file.metadata()?;
+    // A second name anywhere would make it somebody else's file too.
+    if !found.is_file() || found.nlink() != 1 {
         return Err(io::Error::other("not a file"));
     }
     let mut bytes = Vec::new();
@@ -350,6 +440,21 @@ fn in_full(steps: &[StepRow], answer_files: &[String], talk: &mut Vec<Entry>) {
     }
 }
 
+/// The time shifted so that its UTC date is the date on this computer.
+fn local(now: UnixMillis) -> UnixMillis {
+    let seconds = (now.0 / 1000) as nix::libc::time_t;
+    // SAFETY: tm is plain data, and both pointers are valid for the call.
+    let offset = unsafe {
+        let mut tm: nix::libc::tm = std::mem::zeroed();
+        if nix::libc::localtime_r(&seconds, &mut tm).is_null() {
+            0
+        } else {
+            tm.tm_gmtoff
+        }
+    };
+    UnixMillis(now.0.saturating_add_signed(offset * 1000))
+}
+
 /// The date of a time, in UTC.
 fn date(now: UnixMillis) -> String {
     // Howard Hinnant's days-to-civil.
@@ -370,7 +475,16 @@ impl Turn<'_> {
     fn work(&self) -> Result<(), RefusalCode> {
         let store = &self.workspace.store;
         let (attached, handed) = store.chat_files(&self.job)?;
-        let paths = paths(&attached, &handed);
+        let referenced: Vec<String> = store
+            .asked(&self.job, 1)?
+            .iter()
+            .flat_map(|asked| &asked.parts)
+            .filter_map(|part| match part {
+                MessagePart::Reference { id, .. } => Some(id.clone()),
+                _ => None,
+            })
+            .collect();
+        let paths = paths(&attached, &handed, self.job.seq, &referenced);
         // A folder that cannot be made must not hold back the other jobs.
         if self.make_folder(&paths.copies).is_err() {
             return self.trouble(Trouble::Broken);
@@ -434,16 +548,17 @@ impl Turn<'_> {
                             (call.clone(), spec.map(|spec| spec.kind))
                         })
                         .collect();
-                    store.add_brain_step(
+                    self.kept(store.add_brain_step(
                         &self.job,
                         &step.say,
                         step.keep.as_deref(),
                         step.used,
                         &known,
                         self.workspace.clock.now(),
-                    )?;
+                    ))?;
                 }
-                Err(_) if ceiling => return self.trouble(Trouble::TooLong),
+                // What the person can wait out or mend is said as it is.
+                Err(Trouble::Broken) if ceiling => return self.trouble(Trouble::TooLong),
                 Err(trouble) => return self.trouble(trouble),
             }
         }
@@ -451,10 +566,17 @@ impl Turn<'_> {
     }
 
     fn trouble(&self, trouble: Trouble) -> Result<(), RefusalCode> {
-        self.workspace
-            .store
-            .trouble(&self.job, trouble, self.workspace.clock.now())?;
+        let now = self.workspace.clock.now();
+        self.kept(self.workspace.store.trouble(&self.job, trouble, now))?;
         Ok(())
+    }
+
+    /// Notes a write that lost what cost something to get.
+    fn kept<T>(&self, written: Result<T, RefusalCode>) -> Result<T, RefusalCode> {
+        if written.is_err() {
+            self.lost.set(true);
+        }
+        written
     }
 
     fn at_ceiling(&self, calls: usize) -> bool {
@@ -516,7 +638,8 @@ impl Turn<'_> {
         steps: &[StepRow],
         specs: &[ToolSpec],
     ) -> Result<Step, Trouble> {
-        let rules = format!("{RULES}\nToday is {}.\n", date(self.workspace.clock.now()));
+        let today = date(local(self.workspace.clock.now()));
+        let rules = format!("{RULES}\nToday is {today}.\n");
         let ask = |short: bool| {
             let talk = self
                 .talk(paths, handed, steps, short)
@@ -596,30 +719,33 @@ impl Turn<'_> {
                 Some(words) => (Outcome::Refused(words.into()), row.files.clone()),
                 None => {
                     let mut files = self.tools.about(&self.folder, &row.call);
+                    let asked = shown_names(&files);
                     let now = self.workspace.clock.now();
                     if store
-                        .begin(&self.job, step.seq, row.ordinal, &files, now)?
+                        .begin(&self.job, step.seq, row.ordinal, &asked, now)?
                         .is_none()
                     {
                         return Ok(());
                     }
                     let outcome = self.tools.run(&self.folder, &row.call, self);
-                    if let Outcome::Done { made, .. } = &outcome {
-                        for name in made {
-                            if !files.contains(name) {
-                                files.push(name.clone());
+                    if let Outcome::Done { made, unread, .. } = &outcome {
+                        for name in unread {
+                            if let Some(at) = files.iter().position(|file| file == name) {
+                                files.remove(at);
                             }
                         }
+                        files.extend(made.iter().cloned());
                     }
                     (outcome, files)
                 }
             };
+            let files = shown_names(&files);
             // What came of a call that was stopped is not used.
             if self.cancelled() {
                 return Ok(());
             }
             let now = self.workspace.clock.now();
-            store.end(&self.job, step.seq, row.ordinal, &outcome, &files, now)?;
+            self.kept(store.end(&self.job, step.seq, row.ordinal, &outcome, &files, now))?;
         }
         Ok(())
     }
@@ -648,16 +774,26 @@ impl Turn<'_> {
     /// has to do more first.
     fn hand_over(&self, steps: &[StepRow]) -> Result<bool, RefusalCode> {
         let store = &self.workspace.store;
+        // Nothing is checked or handed over while a program could still write.
+        if !self.tools.end(&self.folder) {
+            self.trouble(Trouble::Broken)?;
+            return Ok(true);
+        }
         if !self.originals_unchanged() {
             // Also the journal: what it says may rest on the changed file.
             store.start_over(&self.job)?;
-            let _ = fs::remove_dir_all(&self.folder);
+            remove_folder(&self.folder);
             return Ok(true);
         }
         let ceiling = steps.len() > 1
             && steps[steps.len() - 2].sandy
             && steps[steps.len() - 2].keep.as_deref() == Some(CEILING);
-        match self.open_drafts() {
+        // Beside the job folder, where no script writes: what is checked here is
+        // what is handed over.
+        let checked = self.folder.with_extension("check");
+        remove_folder_if_there(&checked);
+        let drafts = self.open_drafts(&checked);
+        let handed = match drafts {
             Ok(drafts) => {
                 // Held over storing and naming, so the bytes are not collected between.
                 let _guard = self
@@ -691,11 +827,13 @@ impl Turn<'_> {
                 self.trouble(Trouble::Broken)?;
                 Ok(true)
             }
-        }
+        };
+        remove_folder_if_there(&checked);
+        handed
     }
 
     /// Opens the files in out/, or says what to tell the brain.
-    fn open_drafts(&self) -> Result<Vec<(PathBuf, NewFile)>, String> {
+    fn open_drafts(&self, checked: &Path) -> Result<Vec<(PathBuf, NewFile)>, String> {
         let out = self.folder.join("out");
         let mut found = Vec::new();
         // A program may have removed out/ or put a link in its place.
@@ -708,9 +846,16 @@ impl Turn<'_> {
                 found.len()
             ));
         }
+        let mut private = DirBuilder::new();
+        private.mode(0o700).recursive(true);
+        let earlier = self
+            .workspace
+            .store
+            .names(&self.job.channel)
+            .map_err(|_| "The files cannot be stored.".to_string())?;
         let mut used = HashSet::new();
         let mut files = Vec::new();
-        for path in found {
+        for (number, path) in found.into_iter().enumerate() {
             let own = path
                 .file_name()
                 .unwrap_or_default()
@@ -721,15 +866,37 @@ impl Turn<'_> {
                     "The file {own} in out/ cannot be handed over: {why} Make it again or remove it."
                 )
             };
-            let opened = self.tools.open(&path).map_err(|why| cannot(&why))?;
-            let bytes = read_plain(&path).map_err(|_| cannot("It cannot be read."))?;
+            let bytes = read_plain(&path)
+                .map_err(|_| cannot("It cannot be read, or is a link and not a file."))?;
+            let folder = checked.join(number.to_string());
+            let copy = folder.join(&own);
+            private
+                .create(&folder)
+                .and_then(|()| {
+                    OpenOptions::new()
+                        .write(true)
+                        .create_new(true)
+                        .mode(0o400)
+                        .open(&copy)?
+                        .write_all(&bytes)
+                })
+                .map_err(|_| cannot("It cannot be stored."))?;
+            let opened = self.tools.open(&copy, self).map_err(|why| cannot(&why))?;
+            let name = free_name(&clean_name(&own), &mut used);
+            // Under the spelling the chat already has, so it is its next version.
+            let same = one_name(&name);
+            let name = earlier
+                .iter()
+                .find(|earlier| one_name(earlier) == same)
+                .cloned()
+                .unwrap_or(name);
             let file = NewFile {
                 id: self
                     .workspace
                     .ids
                     .id("file_")
                     .map_err(|_| cannot("It cannot be stored."))?,
-                name: free_name(&clean_name(&own), &mut used),
+                name,
                 media_type: opened.media_type,
                 pages: opened.pages.filter(|pages| *pages > 0),
                 size: bytes.len() as u64,
@@ -770,5 +937,17 @@ mod tests {
         assert_eq!(date(UnixMillis(0)), "1970-01-01");
         assert_eq!(date(UnixMillis(1_798_236_000_000)), "2026-12-25");
         assert_eq!(date(UnixMillis(951_782_400_000)), "2000-02-29");
+    }
+
+    // Use: a person east of Greenwich asks for a letter dated today, at night.
+    #[test]
+    fn the_brain_is_told_the_date_of_this_computer() {
+        let evening = 1_798_142_400; // 2026-12-24 20:00 UTC
+        let told = date(local(UnixMillis(evening * 1000)));
+        let here = std::process::Command::new("/bin/date")
+            .args(["-r", &evening.to_string(), "+%Y-%m-%d"])
+            .output()
+            .unwrap();
+        assert_eq!(told, String::from_utf8_lossy(&here.stdout).trim());
     }
 }

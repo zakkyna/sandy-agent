@@ -1,7 +1,7 @@
 // Sandy's eyes: what macOS can already read. It reads the one file named and
 // writes one JSON object to standard output. sandy-host runs it confined.
 //
-// usage: sandy-reader pdf|text|picture|size <file> | sandy-reader look <file> <page>
+// usage: sandy-reader pdf|text|picture|size <file> | sandy-reader look|page <file> <page>
 import AppKit
 import ImageIO
 import PDFKit
@@ -106,7 +106,7 @@ func layout(_ url: URL, page number: Int) -> (CGImage, Int) {
 }
 
 let arguments = CommandLine.arguments
-if arguments.count < 3 { fail("usage: sandy-reader pdf|text|picture|size|look <file> [page]") }
+if arguments.count < 3 { fail("usage: sandy-reader pdf|text|picture|size|look|page <file> [page]") }
 let url = URL(fileURLWithPath: arguments[2])
 let answer: [String: Any]
 switch arguments[1] {
@@ -116,14 +116,24 @@ case "pdf":
     let pages: [[String: Any]] = (0..<pdf.pageCount).map { index in
         let page = pdf.page(at: index)!
         let text = page.string ?? ""
-        if !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || scanned >= scannedPages {
+        if !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             return ["text": text, "seen": false]
         }
+        if scanned >= scannedPages { return ["text": "", "seen": false, "skipped": true] }
         scanned += 1
         return ["text": autoreleasepool { words(in: picture(of: page)) }, "seen": true]
     }
     let size = pdf.page(at: 0)!.bounds(for: .cropBox).size
     answer = ["pages": pages, "width": Int(size.width), "height": Int(size.height)]
+case "page":
+    // One page of a PDF for the person, whatever the file is called.
+    let pdf = document(url)
+    let number = arguments.count > 3 ? Int(arguments[3]) ?? 1 : 1
+    if number < 1 || number > pdf.pageCount { fail("there is no such page") }
+    let bitmap = NSBitmapImageRep(cgImage: picture(of: pdf.page(at: number - 1)!))
+    guard let data = bitmap.representation(using: .png, properties: [:])
+    else { fail("no picture could be made") }
+    answer = ["pages": pdf.pageCount, "picture": data.base64EncodedString()]
 case "text":
     answer = ["text": written(url).string]
 case "picture", "size":

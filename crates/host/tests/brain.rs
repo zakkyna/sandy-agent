@@ -146,6 +146,7 @@ fn a_call_goes_back_with_its_reasoning_and_its_picture() {
                     media_type: "image/png".into(),
                     bytes: b"abc".to_vec(),
                 }],
+                unread: vec![],
                 made: vec![],
             },
         },
@@ -321,4 +322,22 @@ fn a_brain_address_off_this_computer_is_refused() {
             "{url}"
         );
     }
+}
+
+// Use: a person asks for a long table, which arrives as one long line.
+#[test]
+fn a_long_file_in_one_call_arrives() {
+    let long = "a long row,123\n".repeat(14_000);
+    let step = Step {
+        calls: vec![Call {
+            id: "c1".into(),
+            tool: "read_file".into(),
+            arguments: json!({"text":long}),
+        }],
+        ..Step::default()
+    };
+    let maker = Maker::start([Ok(step)]);
+    let (_folder, brain) = open(&maker.url);
+    let step = ask(&brain, &[person("A long table")]).unwrap();
+    assert_eq!(step.calls[0].arguments["text"], long);
 }
