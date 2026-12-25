@@ -79,10 +79,25 @@ impl Fingerprint for Sha256Fingerprint {
     }
 }
 
-/// A device compares revisions to see whether its view changed. Taken from what
-/// is shown, one cannot tell it about anything hidden. Scope references are left
-/// out because the clock alone renews them.
-fn shown_revision(parts: [&Vec<serde_json::Value>; 7]) -> Result<String, RefusalCode> {
+/// Work's revision without its count of wording questions. A question can follow
+/// a hidden change, and only a Resume has to tell one question from the next.
+fn without_asks(revision: &str) -> &str {
+    revision.split_once('?').map_or(revision, |(rest, _)| rest)
+}
+
+/// A device compares revisions to see whether its view changed. Taken from the
+/// finished view, one cannot tell it about anything hidden. Scope references are
+/// left out because the clock alone renews them.
+pub(crate) fn shown_revision(view: &View) -> Result<String, RefusalCode> {
+    let parts = [
+        &view.results,
+        &view.questions,
+        &view.decisions,
+        &view.work,
+        &view.queue,
+        &view.messages,
+        &view.replies,
+    ];
     if parts.iter().all(|part| part.is_empty()) {
         return Ok("0".into());
     }
@@ -248,12 +263,9 @@ impl Store {
             without_hidden_state(&db, session, &mut work)?;
             let questions = decisions::restricted_questions(&db, session, "asked")?;
             let decisions = decisions::restricted_questions(&db, session, "settled")?;
-            let revision = Sha256Fingerprint.fingerprint(
-                &serde_json::json!({"work":work,"questions":questions,"decisions":decisions}),
-            )?;
             return Ok(View {
                 view_ref,
-                revision,
+                revision: String::new(),
                 results: vec![],
                 questions,
                 decisions,
@@ -290,15 +302,12 @@ impl Store {
         let mut stmt = db.prepare("SELECT m.id,COALESCE((SELECT s.parts FROM queued_messages q JOIN queue_snapshots s ON s.queue_id=q.id AND s.revision=q.revision WHERE q.message_id=m.id),json_extract(m.body,'$.parts')) FROM messages m WHERE m.channel_id=?1 ORDER BY m.rowid").map_err(|_| RefusalCode::StorageUnavailable)?;
         let messages = stmt.query_map([&view_ref], |r| Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?))).map_err(|_| RefusalCode::StorageUnavailable)?.map(|row| { let (id,body)=row.map_err(|_| RefusalCode::StorageUnavailable)?; let missing=queue::missing(&db,&id,&body)?; let inputs=queue::input_states(&db,&id,&body)?; let parts: serde_json::Value=serde_json::from_str(&body).map_err(|_| RefusalCode::StorageUnavailable)?; Ok(serde_json::json!({"messageId":id,"parts":parts,"inputState":if missing {"pending"} else {"available"},"inputs":inputs})) }).collect::<Result<Vec<_>,RefusalCode>>()?;
         let replies = interpret::replies(&db, &view_ref)?;
-        let revision = shown_revision([
-            &results, &questions, &decisions, &work, &queue, &messages, &replies,
-        ])?;
         Ok(View {
             queue,
             messages,
             replies,
             view_ref,
-            revision,
+            revision: String::new(),
             results,
             questions,
             decisions,
@@ -607,7 +616,7 @@ impl Store {
                 .map_err(|_| RefusalCode::StorageUnavailable)?;
             let (direction, state) = match target {
                 None => return Err(RefusalCode::Unavailable),
-                Some((token, _, _)) if token != *target_revision => {
+                Some((token, _, _)) if without_asks(&token) != without_asks(target_revision) => {
                     return Err(RefusalCode::Conflict);
                 }
                 Some((_, direction, state))
@@ -782,6 +791,7 @@ fn without_hidden_state(
             .ok_or(RefusalCode::StorageUnavailable)?;
         let (state, reason) = attempts::state_without_dependencies(state);
         item["state"] = state.as_str().into();
+        item["revision"] = without_asks(item["revision"].as_str().unwrap_or_default()).into();
         if let Some(fields) = item.as_object_mut() {
             fields.remove("reason");
         }

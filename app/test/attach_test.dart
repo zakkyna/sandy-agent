@@ -112,7 +112,7 @@ void main() {
       expect(state.composer.text, isEmpty);
       expect(FocusManager.instance.primaryFocus?.debugLabel, 'composer');
       expect(DraftStore(dir).outbox(), hasLength(1));
-      expect(stateOf(tester, saved(state).single), contains('Copying'));
+      expect(stateOf(tester, saved(state).single), contains('Sending'));
       await tester.enterText(field, 'next');
       final selection = state.composer.selection;
       transfer.late(
@@ -278,14 +278,14 @@ void main() {
         '20.0 KB, Read all of it',
         '912 B, Read all of it',
         '4.0 KB, Kept, no reader available',
-        'Too large to copy',
+        'Too large to send',
         'Damaged file',
         'Password protected',
         '30.0 KB, On Studio Mac (example)',
         '500.0 KB, Text only, charts skipped',
         '240.0 KB, Read all of it',
-        '62.5 KB, Copying to Studio Mac (example), 60%',
-        'Copy stopped',
+        '62.5 KB, Sending to Studio Mac (example), 60%',
+        'Sending stopped',
       ],
     );
     expect(tester.getRect(field), sentEditorAt, reason: 'failures');
@@ -354,8 +354,8 @@ void main() {
     final file = saved(state).single;
     await press(tester, 'stop-${file.id}');
     expect(transfer.cancelled, [transfer.attempts.single]);
-    expect(find.text('Not sent. Copying stopped'), findsOneWidget);
-    expect(stateOf(tester, file), '912 B, Not copied yet');
+    expect(find.text('Not sent yet. Sending the file stopped'), findsOneWidget);
+    expect(stateOf(tester, file), '912 B, Not sent yet');
 
     transfer.outcomes = {};
     await press(tester, 'continue-0');

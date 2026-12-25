@@ -53,6 +53,7 @@ pub(super) fn covers(
     Ok(!work.is_empty() && grants_cover(db, session, &work)?)
 }
 /// A receipt names the work it changed, so reading it needs the same channels.
+/// Where it also tells how work stands, it needs whatever that work uses.
 fn readable(db: &Connection, session: &Session, receipt: Receipt) -> Result<Receipt, RefusalCode> {
     let named: Vec<String> = [&receipt.applied, &receipt.held]
         .into_iter()
@@ -60,11 +61,16 @@ fn readable(db: &Connection, session: &Session, receipt: Receipt) -> Result<Rece
         .flatten()
         .cloned()
         .collect();
-    if grants_cover(db, session, &named)? {
-        Ok(receipt)
-    } else {
-        Err(RefusalCode::Unavailable)
+    if !grants_cover(db, session, &named)? {
+        return Err(RefusalCode::Unavailable);
     }
+    for item in &receipt.work {
+        let id = item["workId"].as_str().unwrap_or_default();
+        if !attempts::reads_dependencies(db, session, id)? {
+            return Err(RefusalCode::Unavailable);
+        }
+    }
+    Ok(receipt)
 }
 fn value_json(value: &DecisionValue) -> Result<String, RefusalCode> {
     serde_json::to_string(value).map_err(|_| RefusalCode::InvalidRequest)
@@ -562,7 +568,7 @@ impl Store {
         if !grants_cover(&tx, session, std::slice::from_ref(&request.direction_ref))? {
             return Err(RefusalCode::Unavailable);
         }
-        if current.as_deref() != Some(&request.expected_revision) {
+        if current.as_deref().map(without_asks) != Some(without_asks(&request.expected_revision)) {
             return Err(RefusalCode::Conflict);
         }
         let mut stmt = db_error(tx.prepare("SELECT d.id,d.current_revision FROM decisions d JOIN decision_memberships m ON m.decision_id=d.id WHERE m.work_id=?1 AND m.end_revision IS NULL ORDER BY d.id"))?;
@@ -704,9 +710,12 @@ impl Store {
                 .ok()?;
             return Some(json!({"revision":revision,"members":affected}));
         }
-        let revision: String = db
+        let mut revision: String = db
             .query_row("SELECT token FROM work WHERE id=?1", [id], |r| r.get(0))
             .ok()?;
+        if !super::attempts::reads_dependencies(&db, session, id).ok()? {
+            revision = without_asks(&revision).into();
+        }
         Some(json!({"revision":revision,"members":affected}))
     }
 }

@@ -506,4 +506,153 @@ void main() {
     expect(part['name'], isNull);
     expect(part['digest'], isNull);
   });
+
+  const skill = Ref.reference('skill', 's', '1', 'Menu');
+  const named = Content(placeholder, [], [skill]);
+
+  for (final (reply, status) in const [
+    (OverviewReply('view', '1'), RequestStatus.sent),
+    (null, RequestStatus.unknown),
+  ]) {
+    test('a request that may have arrived never says it was not sent '
+        '($status)', () async {
+      final box = Outbox(DraftStore(tempDir()), onSend: (_) async => reply);
+      addTearDown(box.dispose);
+      box.add(request, named);
+      await Future<void>.delayed(Duration.zero);
+      final r = box.requests.single;
+      box.revoke('s', '1');
+      expect(box.statusOf(r), status);
+    });
+  }
+
+  for (final (reply, status) in const [
+    (OverviewReply('view', '1'), RequestStatus.sent),
+    (null, RequestStatus.unknown),
+  ]) {
+    test('a request that may have arrived loses no item and keeps its ID '
+        '($status)', () async {
+      final box = Outbox(DraftStore(tempDir()), onSend: (_) async => reply);
+      addTearDown(box.dispose);
+      box.add(request, const Content('Use $placeholder', [], [skill]));
+      await Future<void>.delayed(Duration.zero);
+      final r = box.requests.single;
+      box.revoke('s', '1');
+      expect(box.removeFile(r.key, 's'), isFalse);
+      expect(r.id, 'm');
+      expect(box.statusOf(r), status);
+    });
+  }
+
+  test('a request brought back waits for Send, which frees the next', () async {
+    final answer = Completer<HostReply?>();
+    var asked = 0;
+    final box = Outbox(
+      DraftStore(tempDir()),
+      onSend: (_) => ++asked == 1
+          ? answer.future
+          : Future.value(const OverviewReply('view', '1')),
+    );
+    addTearDown(box.dispose);
+    box.add(request, const Content('A'));
+    box.add({'clientMessageId': 'b'}, const Content('B'));
+    final [first, second] = box.requests;
+    box.remove(second.key);
+    box.undoRemove();
+    answer.complete(const OverviewReply('view', '1'));
+    await Future<void>.delayed(Duration.zero);
+    box.add({'clientMessageId': 'c'}, const Content('C'));
+    expect(box.statusOf(first), RequestStatus.sent);
+    expect(box.statusOf(second), RequestStatus.saved);
+    expect(box.statusOf(box.requests.last), RequestStatus.behind);
+    expect(box.resume(second.key), isTrue);
+    await Future<void>.delayed(Duration.zero);
+    expect(asked, 3);
+    expect(box.requests.map(box.statusOf), everyElement(RequestStatus.sent));
+    expect(box.resume(second.key), isFalse);
+  });
+
+  test('an answered request is still sent after a restart', () async {
+    final dir = tempDir();
+    var asked = 0;
+    Outbox open() => Outbox(
+      DraftStore(dir),
+      onSend: (_) async {
+        asked++;
+        return const OverviewReply('view', '1');
+      },
+    );
+    final box = open();
+    box.add(request, const Content('A'));
+    await Future<void>.delayed(Duration.zero);
+    box.dispose();
+    final after = open();
+    addTearDown(after.dispose);
+    expect(after.statusOf(after.requests.single), RequestStatus.sent);
+    // And it holds nothing behind it.
+    after.add({'clientMessageId': 'b'}, const Content('B'));
+    await Future<void>.delayed(Duration.zero);
+    expect(asked, 2);
+  });
+
+  test('requests can still be saved after a revocation rewrote them', () {
+    final box = Outbox(DraftStore(tempDir()));
+    addTearDown(box.dispose);
+    box.add(request, named);
+    expect(box.revoke('s', '1'), isTrue);
+    expect(box.add({'clientMessageId': 'b'}, const Content('B')), isTrue);
+  });
+
+  test('a name the disk still holds stays off the screen', () {
+    final dir = tempDir();
+    final store = _Stuck(dir);
+    final box = Outbox(store);
+    addTearDown(box.dispose);
+    box.add(request, named);
+    store.stuck = true;
+    box.revoke('s', '1');
+    // The process stops here, with the old list still on disk.
+    final after = Outbox(DraftStore(dir));
+    addTearDown(after.dispose);
+    final ref = after.requests.single.content!.refs.single;
+    expect(ref.unavailable, isTrue);
+    expect(ref.label, isEmpty);
+  });
+
+  test('a copy belongs to the computer it was started for', () async {
+    final transfer = _Moving();
+    var asked = 0;
+    final box = Outbox(
+      DraftStore(tempDir()),
+      transfer: transfer,
+      onSend: (_) async {
+        asked++;
+        return null;
+      },
+    );
+    addTearDown(box.dispose);
+    box.add(request, content);
+    transfer.computer = 'Rented';
+    transfer.tell(
+      TransferUpdate(transfer.started.single.$1, 'available', digest: digestA),
+    );
+    await Future<void>.delayed(Duration.zero);
+    final r = box.requests.single;
+    expect(box.copyOf(r, r.files.single).state, CopyState.stopped);
+    expect(asked, 0);
+  });
+}
+
+/// Takes no new list of requests, as when only that file is held.
+class _Stuck extends DraftStore {
+  _Stuck(super.directory);
+  bool stuck = false;
+  @override
+  bool write(File file, String text) =>
+      !(stuck && file.path.endsWith('outbox.json')) && super.write(file, text);
+}
+
+class _Moving extends ManualTransfer {
+  @override
+  String computer = 'Studio';
 }

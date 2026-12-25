@@ -22,7 +22,8 @@
   "send": "Send",
   "statusSending": "Sending",
   "statusUnknown": "Sent, but no answer. It may have arrived",
-  "savedNotSent": "Not sent yet",
+  "statusSent": "Sent",
+  "statusWaiting": "Not sent yet",
   "notSaved": "Not saved yet",
   "helperDown": "Sandy could not start its helper. Press Try again.",
   "updateNeeded": "Update Sandy to send this. Your request is kept on this device.",
@@ -99,7 +100,7 @@
     }
   },
   "stateAttached": "Attached here",
-  "stateCopying": "Copying to {computer}, {percent}%",
+  "stateCopying": "Sending to {computer}, {percent}%",
   "@stateCopying": {
     "placeholders": {
       "computer": {
@@ -129,9 +130,9 @@
   },
   "coverageTextOnly": "Text only, charts skipped",
   "coverageNoReader": "Kept, no reader available",
-  "failInterrupted": "Copy stopped",
+  "failInterrupted": "Sending stopped",
   "failEmpty": "This file is empty",
-  "failTooLarge": "Too large to copy",
+  "failTooLarge": "Too large to send",
   "failDamaged": "Damaged file",
   "failLocked": "Password protected",
   "failMissing": "No longer on this device",
@@ -202,7 +203,6 @@
   "quoteMessage": "Quote",
   "edit": "Edit",
   "removedRequest": "Request removed",
-  "cancelReply": "Cancel reply",
   "recording": "Recording",
   "paused": "Paused",
   "pause": "Pause",
@@ -232,7 +232,7 @@
   },
   "statusRefused": "Not sent. Your computer did not accept it",
   "statusUpdate": "Not sent. Sandy needs an update first",
-  "statusStopped": "Not sent. Copying stopped",
+  "statusStopped": "Not sent yet. Sending the file stopped",
   "continueCopy": "Continue",
   "statusCopying": "Goes when the files are on {computer}",
   "@statusCopying": {
@@ -244,7 +244,7 @@
   },
   "statusBehind": "Goes after the request above",
   "stopCopy": "Stop",
-  "stopCopyOf": "Stop copying {name}",
+  "stopCopyOf": "Stop sending {name}",
   "@stopCopyOf": {
     "placeholders": {
       "name": {
@@ -252,9 +252,8 @@
       }
     }
   },
-  "stateStopped": "Not copied yet",
+  "stateStopped": "Not sent yet",
   "changingRequest": "Changing your request",
-  "cancelChange": "Cancel the change",
   "statusChanging": "You are changing this",
   "tooLong": "This is {size} long. One request can hold {limit}",
   "@tooLong": {"placeholders": {"size": {"type": "String"}, "limit": {"type": "String"}}},

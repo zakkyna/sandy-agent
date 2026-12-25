@@ -31,7 +31,7 @@ Direct: flutter and flutter_localizations (BSD-3), intl 0.20.3 (BSD-3), material
 | Gate | Exercised | On what | Not exercised |
 |---|---|---|---|
 | U31 long draft and recovery | Restart, older format kept, offline restore, long paste folded and unfolded byte for byte, undo | Widget tests; one integration test on macOS | Forced termination cycles, editor upgrade, real keyboards |
-| U32 slash, mention, touch | Same IDs from typing and from the plus menu; literals in addresses, paths, code, quotes and pasted text; aliases in both languages; equal names told apart | Fixture catalog | Restricted or hidden names (there is no permission filter yet), real screen readers |
+| Slash, mention, touch (U32, retired on 25 December 2026, now an extra) | Same IDs from typing and from the plus menu; literals in addresses, paths, code, quotes and pasted text; aliases in both languages; equal names told apart | Fixture catalog | Restricted or hidden names (there is no permission filter yet), real screen readers |
 | U33 mixed files | 12 items with duplicate names, order, drag and keyboard reorder, independent failures. A request leaves the composer on Send and its files copy in the conversation. Each copy is known by its attempt. A missing file always holds the request | Fixture picker and fixture transfer with a fake clock | Real drop, picker, image paste, bytes, coverage or digests |
 | U34 queue, steer, Stop | A saved request can be stopped, continued, changed in a draft of its own, removed and brought back. Requests of one channel go in order | Model tests and widget tests | Queue next, steer, Stop of a running job, branching, retry against a host, races with a host |
 | U35 voice and capture | Idle, recording, paused, cancelled, finished with an editable transcript, permission refused | Fixture capture only. The running app shows no microphone or capture control | Any real recording, transcription, route or choice of AI or effort |
@@ -54,10 +54,15 @@ No character was lost, the caret stayed where expected and focus stayed in the e
 ## Behaviour worth knowing
 
 - Attaching copies nothing. Send is the permission to copy. Send frees the composer at once and the request stands in the conversation while its files are copied for it. It goes when every file is on the computer.
-- After Stop, a restart or Undo nothing is copied until Continue. A file that was copied to another computer is copied again only after Continue.
+- After Stop, a restart or Undo nothing is copied until Continue. A file that was copied to another computer is copied again only after Continue. A copy belongs to the computer it was started for.
+- With a computer connected, a request that waits for the person after a restart or Undo says "Not sent yet" and has Send. Without one it says the computer is not connected.
 - After the last attached file is removed with the keyboard, the next Enter in the editor does not send.
 - Requests of one channel go in order. A later one waits while an earlier one has not been answered, after a lost answer and after a restart too.
 - A request is marked on disk before it is handed over. Without an answer it says that it may have arrived. An edit of it keeps the earlier IDs on this device.
+- An answered request says "Sent", also after a restart. Neither it nor an unanswered one says "Not sent" until the person edits it. Neither loses an item from this list, so an item taken back stays and reads "Unavailable item".
+- A saved request this version cannot read asks for an update. It offers Remove only.
+- When a button under a saved request goes away, the keyboard moves to that request, so the next Enter does nothing.
+- A revoked item chosen again is marked unavailable at once and blocks Send. The app can give access back, but no host message does so yet.
 - Edit opens a separate draft. It replaces the request only on Send.
 - A request over 200 parts, 48 KiB of text or one 64 KiB line cannot be sent.
 - A changed or removed skill blocks Send until the person decides.
@@ -69,12 +74,14 @@ No character was lost, the caret stayed where expected and focus stayed in the e
 
 ## Words and first screen
 
-- The plus button says **Add** at every width and text size. Send takes its own line when the tools leave it no room. Dictation and formatting stay as icons on a phone, with a name for screen readers and on long press.
+- The plus button says **Add files** at every width and text size. Send takes its own line when the tools leave it no room. Dictation and formatting stay as icons on a phone, with a name for screen readers and on long press.
 - Send is never greyed out. Pressed with nothing to send, it moves the cursor into the box, opens the keyboard and reads the line that explains again.
 - An empty box has one microphone, for dictation. Live voice is in the Add menu. On a phone, Format shows only for a selection or formatted words.
 - Actions in the menu say what they are for ("Create: a PDF, a document or an image") and no longer show the typed shortcut. The shortcut still works.
 - What needs a connected computer sits under one heading that says so, instead of a reason on every row.
-- A saved request shows its state, one word and a menu. The word is Continue after copying stopped, else Edit. The menu holds Remove and Quote, and Edit when Continue took its place. While another request is being changed, only Quote is left, and only for selected words.
+- Under a saved request its state is followed by a word for every step: Continue when sending its file stopped, or Send when it waits for the person, then Edit and Remove. There is no menu. Quote stands there only while words of the request are selected, and leaves with the highlight. While a request is being changed, only Quote is left.
+- Cancel is a word at every width, on an open change and on a reply.
+- The app says a file is sent, never copied.
 - Rendered and inspected in Indonesian at 1280×800 and 360×780: empty, `@`, `/`, plus menu with and without a catalog, four files, a held request (before this change), dictation, long paste and two saved requests. No physical window or phone was photographed.
 - After this change, rendered from a widget test and inspected in English and Indonesian: a saved request with a copying, a failed and a stopped file at 1280×800 and 360×780; the bar of an open change; the length and changed skill lines; and the first screen at 360×780 with 200% text and 320 points of keyboard, empty, written and too long. These renders are not kept in the repository.
 
@@ -85,7 +92,7 @@ No character was lost, the caret stayed where expected and focus stayed in the e
 - At 100% text on a phone, a very long text on the first screen can put Send below an open keyboard until the screen is scrolled. The layout there did not change in this unit.
 - Removing a failed file from a saved request sends the rest at once and has no undo of its own.
 - The app cannot yet ask the host whether a lost request arrived. Editing it and sending again can run it twice. T06 has to ask the host by the IDs kept with the request.
-- The contract has no receipt for a sent request yet. One the host answered without refusing stays in the list and still reads as saved here. After a restart it reads as sent without an answer.
+- The contract has no receipt for a sent request yet. One the host answered without refusing stays in the list and reads "Sent" until the person removes it. Editing it sends it as a new message.
 - A second copy of the app over the same folder cannot save requests once the first has changed the list. It says "Not saved yet" until it is restarted. This was tested with two stores in one process, not two processes. Two writes at the very same moment are not guarded.
 - A saved request is not checked against a changed catalog. The host has to refuse an old version.
 - A revocation is taken out of every stored draft and request at once. If the disk takes no write until the app is closed, it is lost on this device and the host has to send it again (T07). Files set aside as unreadable are not rewritten.
@@ -110,6 +117,18 @@ No character was lost, the caret stayed where expected and focus stayed in the e
 24 December 2026, on the same Mac. A temporary widget test with the app's fonts rendered the empty screen, a written sentence, a saved request, its open menu, a stopped copy and an open change in Indonesian at 390×844, and a saved request with a file in English at 1280×800. The pictures were inspected and are not kept in the repository. No phone or person has tried these controls.
 
 `./scripts/check` exited 0 and ended with `All checks passed`. It ran 97 Rust tests and 213 Flutter tests with no failure, on Flutter 3.50.3. No package was added. The integration tests were not run again. Nothing was run on Linux, Android or iPhone.
+
+## Check of the plain words under a request
+
+25 December 2026, on the same Mac. A temporary widget test with the app's fonts rendered the empty screen, a written sentence, a waiting request, the same request with two words selected, a stopped file and an open change in Indonesian at 390×844, and a saved request with a file in English at 1280×800. Extra renders showed a sent and a waiting request with a computer connected, and 360 points wide with 200% text. The pictures were inspected and are not kept in the repository. Nothing was run on a phone, and no person has tried these controls.
+
+`./scripts/check` exited 0 and ended with `All checks passed`. It ran 97 Rust tests and 240 Flutter tests with no failure. No package was added. The integration tests were not run again.
+
+## Check of the keyboard and received requests
+
+25 December 2026, on the same Mac. Three review findings were reproduced as failing widget tests and fixed. A temporary widget test rendered a text request holding the keyboard at 900×560, in Indonesian in light colours and in English in dark colours. Both pictures were inspected: the request is tinted as a focused file row is, and Tab goes on to its Edit and Remove. The pictures are not kept in the repository. The running app was not driven by hand.
+
+`./scripts/check` exited 0 and ended with `All checks passed`. It ran 97 Rust tests and 244 Flutter tests with no failure. No package was added. The integration tests were not run again.
 
 ## Device gaps
 

@@ -17,22 +17,22 @@ Sandy is in early development. It is built as a Rust host and a shared Flutter a
 | Better copy or translation | The affected keys in `app/lib/l10n` and examples | Same meaning, placeholders, direction and focus at phone width. Check a long label, an error and a confirmation. |
 | New locale | Locale registry, catalogs and locale fixtures | All L1–L7 checks, six flows and a fluent review. No Core rule needs editing. |
 | Desktop or phone behavior | A shared Flutter view or the relevant platform adapter | Reproduce the journey and show accessible English and Indonesian renders. For remote claims use U25 on a real phone away from the computer’s network. |
-| [Chat input](docs/chat-composer.md) or a file reader | Shared client state, native input bridge or one isolated reader | U31–U36 as applicable. Exercise keyboard and touch, interruption, truthful coverage, denied transfers and a draft that survives streaming. |
-| [Server operation](docs/self-hosting.md) | The shared host, scoped transport or server packaging | U26–U30 as applicable. Show the desktop still works offline. Record what happens with the laptop off and after a restart or stale restore. |
+| [Chat input](docs/chat-composer.md) or a file reader | Shared client state, native input bridge or one isolated reader | U31 and U33–U36 as applicable. Exercise keyboard and touch, interruption, truthful coverage, denied transfers and a draft that survives streaming. |
+| [Server operation](docs/self-hosting.md) | The shared host, scoped transport or server packaging | U26, U28 and U29 as applicable. Show the desktop still works offline. Record what happens with the laptop off and after a restart or stale restore. |
 | New model or provider | One provider adapter, capability declaration and fixtures | A successful bounded request plus denial, cancellation, stale result, unknown usage, quota exhaustion and revocation. A fake service is enough for a normal review. |
 | New skill using existing tools | Reviewed guidance with fictional examples | The skill succeeds with existing permissions and cannot grant itself new ones. |
-| [Auto-Find the Right Tools](SANDY-AGENT.md#auto-find-the-right-tools) | Matching rule, catalog adapter, isolated installer or one verified output format | U37–U40. An ordinary request, missing and denied options, actual output, reuse and the permission boundary. Separate simulated and real setup. |
+| [Auto-Find the Right Tools](SANDY-AGENT.md#auto-find-the-right-tools) | Matching rule, catalog adapter, isolated installer or one verified output format | U37, U38 and U40. An ordinary request, missing and denied options, actual output, reuse and the permission boundary. Separate simulated and real setup. |
 | External action or new permission | Delivery adapter and Core-controlled eligibility rules | Exact preview, risk and recovery behavior, a counted fake endpoint and independent safety review. |
-| Decision or persistence rule | Work or policy rule, use case and storage adapter as needed | Failure before the change, a valid success, stale and conflicting input, atomic rollback and migration evidence. |
+| Question or persistence rule | Work or policy rule, use case and storage adapter as needed | Failure before the change, a valid success, stale and conflicting input, atomic rollback and migration evidence. |
 | Research correction | The relevant report and source note | A direct source, version or date, what changed and what remains unknown. Distinguish tests read from tests executed. |
 
-**For an AI integration**, follow the [access study](reports/ai-access.md) and [U19–U23](SANDY-AGENT.md#acceptance-scenarios-for-the-capabilities-being-released). Identify the actual service, supported tasks and languages, sign-in method, destination, limits and billing behavior. Include a plain-text example when the model has no tools. Use fictional data. A contributor needs no personal subscription. Maintainers separately verify real access and costs before making a support claim. For a bundled model, include the license, notices, device requirements and offline test results.
+**For an AI integration**, follow the [access study](reports/ai-access.md) and [U08, U13, U22 and U23](SANDY-AGENT.md#acceptance-scenarios-for-the-capabilities-being-released). Identify the actual service, supported tasks and languages, sign-in method, destination, limits and billing behavior. Include a plain-text example when the model has no tools. Use fictional data. A contributor needs no personal subscription. Maintainers separately verify real access and costs before making a support claim. For a bundled model, include the license, notices, device requirements and offline test results.
 
 ### Make a useful report
 
 Give the starting state, the action, what happened, what should happen and the smallest example that reproduces the difference. Mention device, language and product version where relevant. Include a sanitized screenshot or text transcript only if it helps. Do not attach private prompts, account information, provider credentials, databases, logs containing personal material or local reviewer output.
 
-A useful example is “I detached Book from the February launch on my phone. After restoring an older backup, a March change moved Book too. I expected April to remain unchanged.” Include whether the computer had confirmed the first decision.
+A useful example is “I removed my lost phone, then restored an older backup and the phone had access again. I expected it to stay removed.” Include whether the computer had confirmed the removal.
 
 For a sensitive problem, avoid public reproduction details, personal data and live credentials. Use a private security reporting route if the repository has enabled one. If none is available, request a private contact without disclosing the sensitive details.
 
@@ -52,7 +52,7 @@ One change should have a clear user-visible outcome or a single engineering inva
 |---|---|---|
 | Documentation, copy and locales | A contributor familiar with the feature or fluent in the language | The policy owner if wording changes what a person authorizes |
 | Screens, accessibility and platform behavior | Desktop or phone maintainer | The contract owner if wire meaning changes |
-| Work and shared decisions | Core maintainer | Storage for new invariants, client for changed conflict behavior |
+| Work and questions | Core maintainer | Storage for new invariants, client for changed conflict behavior |
 | Storage and migrations | Storage maintainer | A second reviewer for recovery, deletion or irreversible transitions |
 | Integration | Adapter owner | Core safety for credentials, network access, spending or effects |
 | Protocol, security checks and releases | Responsible maintainer | Independent reviewer for a new trust boundary, privileged job or approval path |
@@ -169,6 +169,10 @@ The owner can paste this single line into Claude Code to start work immediately.
 **Review only**
 
 > Read the active task, the stated acceptance case and the saved changes. Flag concrete defects, missing evidence and conflicts with the plan. Distinguish observed failures from assumptions. Do not change files or start another writer.
+
+## Cases and tests
+
+Every example, scenario and test names its origin as [real cases](docs/real-cases.md) defines it: Use, Fault, Misuse or Owner. A case ID is enough. One without an origin is removed, also when an older plan asks for it.
 
 ## Planned checks after T01
 

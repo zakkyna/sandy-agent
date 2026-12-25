@@ -53,6 +53,20 @@ Future<void> wait(WidgetTester tester) async {
   await tester.pumpAndSettle();
 }
 
+/// Where the first word of a request lies from the corner of its words.
+const onWord = Offset(20, 10);
+
+Future<void> doubleClick(WidgetTester tester, Finder words) async {
+  for (var i = 0; i < 2; i++) {
+    await tester.tapAt(
+      tester.getTopLeft(words) + onWord,
+      kind: PointerDeviceKind.mouse,
+    );
+    await tester.pump(const Duration(milliseconds: 50));
+  }
+  await tester.pumpAndSettle();
+}
+
 void main() {
   late FixtureFiles picker;
   late FixtureTransfer transfer;
@@ -192,12 +206,66 @@ void main() {
     await tester.tap(find.byKey(const Key('send')));
     await wait(tester);
     picker.next = [batch[0]];
-    await tabTo(tester, 'act ${saved(state).single.id}');
+    await tabTo(
+      tester,
+      'act ${state.outbox.requests.single.key} ${saved(state).single.id}',
+    );
     await press(tester, LogicalKeyboardKey.enter);
     await wait(tester);
-    expect(focused(), 'saved ${saved(state).single.id}');
+    expect(
+      focused(),
+      'saved ${state.outbox.requests.single.key} ${saved(state).single.id}',
+    );
     await press(tester, LogicalKeyboardKey.enter);
     expect(sent, isEmpty);
+  }, variant: macOS);
+
+  testWidgets('a second Enter after Send under a request sends no draft', (
+    tester,
+  ) async {
+    var asked = 0;
+    final state = await pumpApp(
+      tester,
+      DraftStore(tempDir()),
+      onSend: (_) {
+        asked++;
+        return Completer<HostReply?>().future;
+      },
+    );
+    state.outbox.add(
+      {'clientMessageId': 'm'},
+      const Content('Brought back'),
+      send: false,
+    );
+    await tester.pumpAndSettle();
+    await tester.enterText(field, 'half written');
+    await tester.pumpAndSettle();
+    await tabTo(tester, 'continue ${state.outbox.requests.single.key}');
+    await press(tester, LogicalKeyboardKey.enter);
+    expect(asked, 1);
+    await press(tester, LogicalKeyboardKey.enter);
+    expect(state.outbox.requests, hasLength(1));
+    expect(state.composer.text, 'half written');
+  }, variant: macOS);
+
+  testWidgets('a second Enter after Send under a request removes no other', (
+    tester,
+  ) async {
+    final state = await pumpApp(
+      tester,
+      DraftStore(tempDir()),
+      onSend: (_) => Completer<HostReply?>().future,
+    );
+    for (final (id, words) in [('a', 'first'), ('b', 'second')]) {
+      state.outbox.add({'clientMessageId': id}, Content(words), send: false);
+    }
+    await tester.pumpAndSettle();
+    final key = state.outbox.requests.last.key;
+    await tabTo(tester, 'continue $key');
+    await press(tester, LogicalKeyboardKey.enter);
+    await press(tester, LogicalKeyboardKey.enter);
+    expect(state.outbox.requests, hasLength(2));
+    expect(focused(), 'saved $key');
   }, variant: macOS);
 
   testWidgets('a request that names a revoked item twice still shows', (
@@ -218,7 +286,10 @@ void main() {
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
     expect(find.byKey(const Key('saved-menu')), findsOneWidget);
-    expect(find.text('Not sent. 1 file needs you'), findsOneWidget);
+    expect(
+      find.text('Sent, but no answer. It may have arrived'),
+      findsOneWidget,
+    );
   }, variant: macOS);
 
   testWidgets('the Undo of a removed request stays on a narrow screen', (
@@ -237,10 +308,6 @@ void main() {
     await tester.ensureVisible(find.byKey(const Key('send')));
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('send')));
-    await tester.pumpAndSettle();
-    await tester.ensureVisible(find.byKey(const Key('more-0')));
-    await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const Key('more-0')));
     await tester.pumpAndSettle();
     await tester.ensureVisible(find.byKey(const Key('remove-0')));
     await tester.pumpAndSettle();
@@ -261,22 +328,20 @@ void main() {
     expect(focused(), first);
   }, variant: macOS);
 
-  testWidgets('More never starts on Remove, and Quote returns to the box', (
-    tester,
-  ) async {
+  testWidgets('Quote by keyboard returns to the box, and the next Enter sends '
+      'nothing', (tester) async {
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
     final state = await open(tester);
     await tester.enterText(field, 'Price list');
     await tester.pump();
     await tester.tap(find.byKey(const Key('send')));
     await tester.pumpAndSettle();
-    await tabTo(tester, 'more-0');
-    await press(tester, LogicalKeyboardKey.enter);
-    await press(tester, LogicalKeyboardKey.enter);
-    expect(state.outbox.requests, hasLength(1));
-    await tabTo(tester, 'quote-0');
+    await doubleClick(tester, find.byType(SelectableText));
+    await tabTo(tester, 'quote ${state.outbox.requests.single.key}');
     await press(tester, LogicalKeyboardKey.enter);
     expect(focused(), 'composer');
-    expect(state.composer.text, 'Price list\n');
+    expect(state.composer.text, 'Price\n');
+    await press(tester, LogicalKeyboardKey.enter);
     expect(state.outbox.requests, hasLength(1));
   }, variant: macOS);
 
@@ -290,9 +355,7 @@ void main() {
     await tester.pumpAndSettle();
     final key = state.outbox.requests.single.key;
     await tester.enterText(field, 'half written');
-    await tabTo(tester, 'more-0');
-    await press(tester, LogicalKeyboardKey.enter);
-    await tabTo(tester, 'remove-0');
+    await tabTo(tester, 'remove $key');
     await press(tester, LogicalKeyboardKey.enter);
     expect(focused(), 'undo-request');
     await press(tester, LogicalKeyboardKey.enter);
@@ -324,19 +387,60 @@ void main() {
     final [first, second, third] = saved(state);
     final key = state.outbox.requests.single.key;
     Future<void> remove(Ref file) async {
-      await tabTo(tester, 'act ${file.id}');
+      await tabTo(tester, 'act $key ${file.id}');
       await press(tester, LogicalKeyboardKey.enter);
     }
 
     await remove(second);
-    expect(focused(), 'saved ${third.id}');
+    expect(focused(), 'saved $key ${third.id}');
     await remove(third);
-    expect(focused(), 'saved ${first.id}');
+    expect(focused(), 'saved $key ${first.id}');
     await remove(first);
     // Nothing is missing any more, so the words go.
     await wait(tester);
     expect(focused(), 'edit $key');
     expect(sent, hasLength(1));
+  }, variant: macOS);
+
+  testWidgets('the same item in two requests has a row of its own in each', (
+    tester,
+  ) async {
+    const menu = Ref.reference('skill', 'menu', '1', 'Menu layout');
+    final state = await open(tester);
+    for (final id in ['a', 'b']) {
+      state.outbox.add(
+        {'clientMessageId': id},
+        Content('Words $id $placeholder', const [], const [menu]),
+        send: false,
+      );
+    }
+    state.revoke('menu', '1');
+    await tester.pumpAndSettle();
+    int tinted() => tester
+        .widgetList<Material>(
+          find.descendant(
+            of: find.byKey(const Key('saved-menu')),
+            matching: find.byType(Material),
+          ),
+        )
+        .where((m) => m.shape is Border && m.color != Colors.transparent)
+        .length;
+    // One round with Tab passes both rows, one at a time.
+    final rows = <String>[];
+    for (var i = 0; i < 40; i++) {
+      await press(tester, LogicalKeyboardKey.tab);
+      if (tinted() > 0) {
+        expect(tinted(), 1);
+        if (rows.contains(focused())) break;
+        rows.add(focused());
+      }
+    }
+    expect(rows, hasLength(2));
+    for (final request in [...state.outbox.requests]) {
+      await tabTo(tester, 'act ${request.key} menu');
+      await press(tester, LogicalKeyboardKey.enter);
+      expect(request.content!.refs, isEmpty);
+    }
   }, variant: macOS);
 
   testWidgets('a copy that ends leaves focus on its own row', (tester) async {
@@ -348,17 +452,17 @@ void main() {
     final key = state.outbox.requests.single.key;
     await tester.enterText(field, 'half written');
 
-    await tabTo(tester, 'act ${file.id}');
+    await tabTo(tester, 'act $key ${file.id}');
     await press(tester, LogicalKeyboardKey.enter);
-    expect(focused(), 'saved ${file.id}', reason: 'after Stop');
+    expect(focused(), 'saved $key ${file.id}', reason: 'after Stop');
     await press(tester, LogicalKeyboardKey.enter);
     expect(transfer.attempts, hasLength(1));
 
     await tabTo(tester, 'continue $key');
     await press(tester, LogicalKeyboardKey.enter);
-    expect(focused(), 'saved ${file.id}', reason: 'after Continue');
+    expect(focused(), 'saved $key ${file.id}', reason: 'after Continue');
 
-    await tabTo(tester, 'act ${file.id}');
+    await tabTo(tester, 'act $key ${file.id}');
     transfer.late(
       TransferUpdate(
         transfer.attempts.last,
@@ -368,7 +472,7 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    expect(focused(), 'saved ${file.id}', reason: 'the copy ended');
+    expect(focused(), 'saved $key ${file.id}', reason: 'the copy ended');
     await press(tester, LogicalKeyboardKey.enter);
     expect(sent, hasLength(1));
     expect(state.composer.text, 'half written');
@@ -402,69 +506,53 @@ void main() {
       'undo-request',
     ),
   ]) {
-    testWidgets('Quote and Remove work from the menu by ${kind.name}', (
-      tester,
-    ) async {
+    testWidgets('Quote and Remove work by ${kind.name}', (tester) async {
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
       final state = await open(tester, size: size);
       await tester.enterText(field, 'Price list');
       await tester.pump();
       await tester.tap(find.byKey(const Key('send')));
       await tester.pumpAndSettle();
+      final words = find.byType(SelectableText);
+      if (kind == PointerDeviceKind.touch) {
+        await tester.longPressAt(tester.getTopLeft(words) + onWord);
+        await tester.pumpAndSettle();
+      } else {
+        await doubleClick(tester, words);
+      }
       for (final entry in ['quote-0', 'remove-0']) {
-        for (final key in ['more-0', entry]) {
-          await tester.tap(find.byKey(Key(key)), kind: kind);
-          await tester.pumpAndSettle();
-        }
+        await tester.tap(find.byKey(Key(entry)), kind: kind);
+        await tester.pumpAndSettle();
         expect(focused(), entry == 'quote-0' ? 'composer' : afterRemove);
       }
-      expect(state.composer.text, 'Price list\n');
+      expect(state.composer.text, 'Price\n');
       expect(state.outbox.requests, isEmpty);
     }, variant: TargetPlatformVariant.only(platform));
   }
 
-  testWidgets('the menu of a saved request works with the keyboard alone', (
-    tester,
-  ) async {
-    final remove = find.byKey(const Key('remove-0'));
-    final state = await open(tester);
-    await tester.enterText(field, 'Price list');
-    await tester.pump();
-    await tester.tap(find.byKey(const Key('send')));
-    await tester.pumpAndSettle();
-    await tester.enterText(field, 'half written');
-    await tabTo(tester, 'more-0');
-    await press(tester, LogicalKeyboardKey.enter);
-    await press(tester, LogicalKeyboardKey.escape);
-    expect(remove, findsNothing);
-    expect(focused(), 'more-0');
-    await press(tester, LogicalKeyboardKey.enter);
-    // Nothing is chosen yet, so a second Enter does nothing.
-    await press(tester, LogicalKeyboardKey.enter);
-    expect(state.outbox.requests, hasLength(1));
-    await tabTo(tester, 'remove-0');
-    await press(tester, LogicalKeyboardKey.enter);
-    expect(focused(), 'undo-request');
-    expect(sent, hasLength(1));
-  }, variant: macOS);
-
-  testWidgets('Undo of a stopped request focuses its menu, so Enter sends and '
+  testWidgets('Undo of a stopped request focuses Edit, so Enter sends and '
       'copies nothing', (tester) async {
     transfer.outcomes = {'NOTES': const FixtureOutcome.stuck()};
     final state = await attach(tester, [batch[2]], words: 'Use this');
     await tester.tap(find.byKey(const Key('send')));
     await tester.pumpAndSettle();
+    final key = state.outbox.requests.single.key;
     await tester.enterText(field, 'half written');
-    await tabTo(tester, 'more-0');
-    await press(tester, LogicalKeyboardKey.enter);
-    await tabTo(tester, 'remove-0');
+    await tabTo(tester, 'remove $key');
     await press(tester, LogicalKeyboardKey.enter);
     await press(tester, LogicalKeyboardKey.enter);
-    expect(focused(), 'more-0');
+    expect(focused(), 'edit $key');
     await press(tester, LogicalKeyboardKey.enter);
+    expect(state.outbox.editing, isNotNull);
+    await tabTo(tester, 'cancel-edit');
+    await press(tester, LogicalKeyboardKey.enter);
+    await press(tester, LogicalKeyboardKey.enter);
+    expect(state.outbox.requests, hasLength(1));
     expect(transfer.attempts, hasLength(1));
     expect(sent, isEmpty);
     expect(state.composer.text, 'half written');
   }, variant: macOS);
+
   testWidgets('a tap on a phone never takes focus from the editor', (
     tester,
   ) async {
@@ -478,7 +566,14 @@ void main() {
     await tester.showKeyboard(field);
     await tester.pumpAndSettle();
     final id = state.composer.files.first.id;
-    for (final key in ['options-$id', 'remove', 'more-0', 'quote-0']) {
+    tester
+        .widget<SelectableText>(find.byType(SelectableText))
+        .onSelectionChanged!(
+      const TextSelection(baseOffset: 0, extentOffset: 10),
+      null,
+    );
+    await tester.pumpAndSettle();
+    for (final key in ['options-$id', 'remove', 'quote-0']) {
       await tester.ensureVisible(find.byKey(Key(key)));
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(Key(key)));
@@ -532,7 +627,10 @@ void main() {
     await send(tester, state, 'A words', [batch[2]]);
     await send(tester, state, 'B words');
     await edit(tester, 1, 'B half cha');
-    await tabTo(tester, 'act ${state.outbox.requests.first.files.single.id}');
+    await tabTo(
+      tester,
+      'act ${state.outbox.requests.first.key} ${state.outbox.requests.first.files.single.id}',
+    );
     await press(tester, LogicalKeyboardKey.enter);
     expect(focused(), 'composer');
     await press(tester, LogicalKeyboardKey.enter);
@@ -570,14 +668,44 @@ void main() {
     );
     await send(tester, state, 'Check', [batch[2]]);
     await tester.enterText(field, 'half written');
-    await tabTo(tester, 'act ${saved(state).single.id}');
+    await tabTo(
+      tester,
+      'act ${state.outbox.requests.single.key} ${saved(state).single.id}',
+    );
     await press(tester, LogicalKeyboardKey.enter);
     await press(tester, LogicalKeyboardKey.enter);
     expect(sent, hasLength(1));
     expect(state.composer.text, 'half written');
   }, variant: macOS);
 
-  for (final control in ['edit', 'more']) {
+  testWidgets('an Edit that leaves on news never leaves Enter to remove '
+      'another request', (tester) async {
+    final answer = Completer<HostReply?>();
+    var asked = 0;
+    final state = await pumpApp(
+      tester,
+      DraftStore(tempDir()),
+      onSend: (_) => switch (++asked) {
+        1 => Future.value(const OverviewReply('view', '1')),
+        2 => answer.future,
+        _ => Completer<HostReply?>().future,
+      },
+    );
+    for (final text in ['first', 'second', 'third']) {
+      await send(tester, state, text);
+    }
+    final key = state.outbox.requests.last.key;
+    await tabTo(tester, 'edit $key');
+    answer.complete(const OverviewReply('view', '1'));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('edit-2')), findsNothing);
+    await press(tester, LogicalKeyboardKey.enter);
+    expect(words(state), ['first', 'second', 'third']);
+    expect(state.outbox.editing, isNull);
+    expect(focused(), 'saved $key');
+  }, variant: macOS);
+
+  for (final control in ['edit', 'remove']) {
     testWidgets('$control leaving by itself keeps Enter from sending the '
         'draft', (tester) async {
       transfer.outcomes = {'NOTES': const FixtureOutcome.stuck()};
@@ -597,9 +725,7 @@ void main() {
       await send(tester, state, 'first', [batch[2]]);
       await send(tester, state, 'second');
       await tester.enterText(field, 'half written');
-      final name = control == 'edit'
-          ? 'edit ${state.outbox.requests.last.key}'
-          : 'more-1';
+      final name = '$control ${state.outbox.requests.last.key}';
       // Backwards, so the editor is the control held before these two.
       await tester.sendKeyDownEvent(LogicalKeyboardKey.shift);
       await tabTo(tester, name);

@@ -8,6 +8,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:sandy/client.dart';
 import 'package:sandy/composer.dart';
 import 'package:sandy/draft.dart';
+import 'package:sandy/fixtures.dart';
+import 'package:sandy/ports.dart';
 
 import 'support.dart';
 
@@ -552,14 +554,32 @@ void main() {
     await IOOverrides.runZoned(
       () async {
         final dir = tempDir();
-        await pumpApp(tester, DraftStore(dir));
-        expect(tester.testTextInput.hasAnyClients, isTrue, reason: 'focused');
-        await tester.enterText(
-          find.byKey(const Key('composer')),
-          'https://example.com/menu.png see',
+        final state = await pumpApp(
+          tester,
+          DraftStore(dir),
+          ports: Ports(
+            clipboard: FixtureClipboard(
+              const PasteData(
+                text: ' https://example.com/menu.png',
+                files: [
+                  IncomingFile(
+                    'photo.jpg',
+                    245760,
+                    '/p/photo.jpg',
+                    kind: 'image',
+                  ),
+                ],
+              ),
+            ),
+          ),
         );
+        expect(tester.testTextInput.hasAnyClients, isTrue, reason: 'focused');
+        await tester.enterText(find.byKey(const Key('composer')), 'see');
+        await state.composer.paste();
         await tester.pump(const Duration(seconds: 1));
-        await restart(tester, dir);
+        final back = await restart(tester, dir);
+        expect(back.composer.text, 'see https://example.com/menu.png');
+        expect(back.composer.files.single.label, 'photo.jpg');
         expect(attempts, isEmpty);
         // The guard itself works.
         expect(() => HttpClient(), throwsStateError);

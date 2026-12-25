@@ -141,18 +141,16 @@ impl Store {
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(|_| RefusalCode::StorageUnavailable)?;
         active(&tx, self)?;
-        let work: Option<(String, String, String)> = tx
+        let work: Option<(String, String)> = tx
             .query_row(
-                "SELECT state,revision,channel_id FROM work WHERE id=?1",
+                "SELECT state,channel_id FROM work WHERE id=?1",
                 [target],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                |r| Ok((r.get(0)?, r.get(1)?)),
             )
             .optional()
             .map_err(|_| RefusalCode::StorageUnavailable)?;
-        let (state, revision, channel) = work.ok_or(RefusalCode::Unavailable)?;
-        tx.execute("UPDATE queued_messages SET state='held' WHERE work_id=?1 AND state='waiting' AND (target_revision!=?2 OR ?3 IN ('stopped','waiting','needs_permission'))",params![target,revision,state]).map_err(|_|RefusalCode::StorageUnavailable)?;
+        let (state, channel) = work.ok_or(RefusalCode::Unavailable)?;
         if state != "finished" {
-            tx.commit().map_err(|_| RefusalCode::StorageUnavailable)?;
             return Ok(None);
         }
         let next: Option<(String,String)>=tx.query_row("SELECT id,state FROM queued_messages WHERE work_id=?1 AND state IN ('waiting','held') ORDER BY position,rowid LIMIT 1",[target],|r|Ok((r.get(0)?,r.get(1)?))).optional().map_err(|_|RefusalCode::StorageUnavailable)?;
@@ -167,7 +165,6 @@ impl Store {
             tx.commit().map_err(|_| RefusalCode::StorageUnavailable)?;
             Ok(Some(id))
         } else {
-            tx.commit().map_err(|_| RefusalCode::StorageUnavailable)?;
             Ok(None)
         }
     }

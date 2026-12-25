@@ -752,6 +752,16 @@ class DraftStore {
   /// A revocation is not on disk everywhere yet.
   bool get pending => _pending;
 
+  /// Taken back and not given again.
+  bool revoked(String id, String version) => _revoked.contains((id, version));
+
+  /// The item may be used again. What was taken out of the files stays out.
+  bool grant(String id, String version) {
+    if (!_revoked.remove((id, version))) return true;
+    _pending = true;
+    return retry();
+  }
+
   /// Takes the details of an item out of every stored file, drafts that are
   /// not open included. False when a file could not be written; [retry]
   /// finishes it.
