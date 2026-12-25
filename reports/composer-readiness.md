@@ -124,6 +124,12 @@ No character was lost, the caret stayed where expected and focus stayed in the e
 
 `./scripts/check` exited 0 and ended with `All checks passed`. It ran 97 Rust tests and 240 Flutter tests with no failure. No package was added. The integration tests were not run again.
 
+## Check of the keyboard and received requests
+
+25 December 2026, on the same Mac. Three review findings were reproduced as failing widget tests and fixed. A temporary widget test rendered a text request holding the keyboard at 900×560, in Indonesian in light colours and in English in dark colours. Both pictures were inspected: the request is tinted as a focused file row is, and Tab goes on to its Edit and Remove. The pictures are not kept in the repository. The running app was not driven by hand.
+
+`./scripts/check` exited 0 and ended with `All checks passed`. It ran 97 Rust tests and 244 Flutter tests with no failure. No package was added. The integration tests were not run again.
+
 ## Device gaps
 
 No Android device is attached. An iPhone and an iPad are known to this Mac over wireless and were not used. No VoiceOver, TalkBack or desktop screen reader run was made; screen reader text was checked only in widget tests. No real input method composition was tried.
