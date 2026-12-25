@@ -1,0 +1,23 @@
+; The confinement of sandy-maker, which turns a page the brain wrote into a PDF
+; or a picture. It reads the job folder, writes its output folder and its own
+; cache, and has no network. The one way out is named below.
+(version 1)
+(deny default)
+(import "dyld-support.sb")
+(allow process-exec (literal (param "PROGRAM")))
+(allow file-read* file-map-executable (subpath "/usr/lib") (subpath "/usr/share") (subpath "/System") (subpath "/Library/Apple") (subpath "/Library/Fonts"))
+(deny file-read* file-map-executable (subpath "/System/Volumes"))
+(allow file-read* file-map-executable (subpath "/System/Volumes/Preboot/Cryptexes"))
+(allow file-read* file-map-executable (literal (param "PROGRAM")))
+(allow file-read* (literal "/") (literal "/dev/null") (literal "/dev/urandom") (literal "/dev/random") (literal (param "BESIDE")) (subpath (param "JOB")))
+(allow file-read-metadata (path-ancestors (param "JOB")) (path-ancestors (param "PROGRAM")) (path-ancestors (param "CACHE")) (path-ancestors (param "OUT")) (literal "/etc") (literal "/tmp") (literal "/var"))
+(allow sysctl-read)
+(allow file-read* file-write* (subpath (param "CACHE")) (subpath (param "OUT")))
+; WebKit: its three helper processes, each in Apple's own sandbox.
+(allow mach-lookup (xpc-service-name "com.apple.WebKit.WebContent") (xpc-service-name "com.apple.WebKit.Networking") (xpc-service-name "com.apple.WebKit.GPU"))
+; WebKit will not start its helpers without this one (found by trying). Through
+; it a helper that was taken over could ask for a download in the background.
+(allow mach-lookup (global-name "com.apple.nsurlsessiond"))
+; Without this a picture comes out blank, with no error: WebKit hands the drawn
+; page over as shared graphics memory.
+(allow iokit-open-user-client (iokit-user-client-class "IOSurfaceRootUserClient"))

@@ -1,0 +1,376 @@
+//! The tool `make_document`, and the pictures of web pages and SVG drawings:
+//! the Swift helper `sandy-maker`, which lies beside the program that runs.
+use super::confine::{End, Run, private_folder, run};
+use super::{Job, draft_name, extension};
+use sandy_core::agent::Outcome;
+use sandy_core::ports::Cancellation;
+use serde_json::Value;
+use std::ffi::OsStr;
+use std::fs;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, TryLockError};
+use std::thread;
+use std::time::{Duration, SystemTime};
+
+const PROFILE: &str = include_str!("maker.sb");
+const LIMIT: Duration = Duration::from_secs(45);
+/// The largest file that is taken from the helper.
+const LARGEST: u64 = 100_000_000;
+/// One render at a time: each takes much memory.
+static ONE: Mutex<()> = Mutex::new(());
+
+fn beside() -> Option<PathBuf> {
+    let program = std::env::current_exe().ok()?.canonicalize().ok()?;
+    let folder = program.parent()?;
+    let in_app = folder.parent()?.join("Helpers/sandy-maker");
+    Some(if in_app.is_file() {
+        in_app
+    } else {
+        folder.join("sandy-maker")
+    })
+}
+
+/// Whether the first element of a text is that of an SVG drawing.
+fn is_svg(mut text: &str) -> bool {
+    loop {
+        text = text.trim_start_matches(|c: char| c.is_whitespace() || c == '\u{feff}');
+        let end = if text.starts_with("<?") {
+            "?>"
+        } else if text.starts_with("<!--") {
+            "-->"
+        } else if text
+            .get(..14)
+            .is_some_and(|d| d.eq_ignore_ascii_case("<!doctype html"))
+        {
+            return false;
+        } else if text.starts_with("<!") {
+            // A doctype may hold names of its own between [ and ].
+            match text.find(['[', '>']) {
+                Some(at) if text[at..].starts_with('[') => "]>",
+                _ => ">",
+            }
+        } else {
+            return text.starts_with("<svg");
+        };
+        match text.split_once(end) {
+            Some((_, rest)) => text = rest,
+            None => return false,
+        }
+    }
+}
+
+struct Page<'a> {
+    /// An HTML page, or an SVG drawing by its ending.
+    file: &'a Path,
+    /// Where the files it names lie. None for none at all.
+    job: Option<&'a Path>,
+}
+
+/// Draws a page into a file of this `kind` and gives what the helper said of it
+/// and the bytes.
+fn render(
+    page: Page,
+    kind: &str,
+    paper: &str,
+    landscape: bool,
+    width: u64,
+    stop: &dyn Cancellation,
+) -> Result<(Value, Vec<u8>), String> {
+    let program = beside()
+        .filter(|p| p.is_file())
+        .ok_or("Sandy's maker is missing on this computer.")?;
+    let beside = program.parent().ok_or("Sandy's maker is missing.")?;
+    let _one = loop {
+        match ONE.try_lock() {
+            Ok(held) => break held,
+            Err(TryLockError::Poisoned(held)) => break held.into_inner(),
+            Err(TryLockError::WouldBlock) if stop.cancelled() => return Err("Stopped.".into()),
+            Err(TryLockError::WouldBlock) => thread::sleep(Duration::from_millis(50)),
+        }
+    };
+    let failed = |e: std::io::Error| format!("It could not be drawn: {e}");
+    let folder = private_folder("sandy-maker").map_err(failed)?;
+    forget_old(&folder);
+    // A cache and an output of its own for this render, gone after it.
+    let own = tempfile::tempdir_in(&folder).map_err(failed)?;
+    let [cache, out, empty] = ["cache", "out", "job"].map(|name| own.path().join(name));
+    for made in [&cache, &out, &empty] {
+        fs::create_dir(made).map_err(failed)?;
+    }
+    let job = page.job.unwrap_or(&empty);
+    // The sandbox reads nothing but the job and these folders.
+    let copy = cache.join(if extension(page.file) == "svg" {
+        "page.svg"
+    } else {
+        "page.html"
+    });
+    fs::copy(page.file, &copy).map_err(failed)?;
+    let result = out.join(format!("result.{kind}"));
+    let width = width.to_string();
+    let shape = if landscape { "landscape" } else { "portrait" };
+    // WebKit glues names to TMPDIR as it is: without the last slash its network
+    // rule cannot be kept, and nothing is drawn.
+    let temporary = cache.join("");
+    let ran = run(
+        Run {
+            profile: PROFILE,
+            params: &[
+                ("PROGRAM", &program),
+                ("BESIDE", beside),
+                ("JOB", job),
+                ("CACHE", &cache),
+                ("OUT", &out),
+            ],
+            command: &[
+                program.as_os_str(),
+                job.as_os_str(),
+                copy.as_os_str(),
+                result.as_os_str(),
+                OsStr::new(paper),
+                OsStr::new(shape),
+                OsStr::new(&width),
+            ],
+            folder: &cache,
+            env: &[
+                ("HOME", &cache),
+                ("CFFIXED_USER_HOME", &cache),
+                ("TMPDIR", &temporary),
+            ],
+            limit: LIMIT,
+            keep: 100_000,
+            whole: 0,
+            nice: 0,
+        },
+        stop,
+    )
+    .map_err(|e| format!("Sandy's maker could not be started: {e}"))?;
+    match ran.end {
+        End::Code(0) => {}
+        End::TimedOut => return Err("Drawing it took too long.".into()),
+        End::Stopped => return Err("Stopped.".into()),
+        _ => {
+            let said = String::from_utf8_lossy(&ran.errors.shown);
+            let why = said.lines().last().unwrap_or("it could not be laid out");
+            return Err(format!("Nothing was made: {why}."));
+        }
+    }
+    let info = serde_json::from_slice(&ran.output.shown)
+        .map_err(|_| "Sandy's maker gave no answer.")?;
+    let size = fs::symlink_metadata(&result).map_err(failed)?;
+    if !size.is_file() || size.len() > LARGEST {
+        return Err("Nothing was made: the file is larger than 100 MB.".into());
+    }
+    Ok((info, fs::read(&result).map_err(failed)?))
+}
+
+/// Takes away what a render left when Sandy itself was killed during it.
+fn forget_old(folder: &Path) {
+    for entry in fs::read_dir(folder).into_iter().flatten().flatten() {
+        let old = entry
+            .metadata()
+            .and_then(|m| m.modified())
+            .ok()
+            .and_then(|at| SystemTime::now().duration_since(at).ok())
+            .is_some_and(|age| age > LIMIT * 4);
+        if old {
+            let _ = fs::remove_dir_all(entry.path());
+        }
+    }
+}
+
+/// What the helper found wrong with what it made, and what to change, for the
+/// brain to mend.
+fn wrong(info: &Value) -> String {
+    let mut text = String::new();
+    if let Some(wide) = info["wider"].as_u64() {
+        text.push_str(&format!("\nCut at the right: something is {wide} pixels wide, more than the picture. Give it max-width:100% or a smaller width, or ask for a larger width."));
+    }
+    if let Some(most) = info["tall"].as_u64() {
+        text.push_str(&format!("\nCut at the bottom: a picture this wide is at most {most} pixels tall. Make the content shorter, or make a .pdf instead."));
+    }
+    if info["grown"] == true {
+        text.push_str("\nCut at the bottom: parts sized in % or vh of the height grew with the picture. Give them a height in px, or none.");
+    }
+    if let Some(percent) = info["shrunk"].as_u64() {
+        text.push_str(&format!(
+            "\nEverything was made smaller, to {percent}% of its normal size, because something is {} pixels wide and a page holds {}. Give it max-width:100% or a smaller width, or use landscape.",
+            info["wide"], info["holds"]
+        ));
+    }
+    if info["boxes"] == true {
+        text.push_str("\nBoxes in @page such as @bottom-right are not drawn, so their text and page numbers are missing. Write an element with position:fixed and bottom:0 instead: it is on every page, and counter(page) and counter(pages) count in it.");
+    }
+    if info["selected"] == true {
+        text.push_str("\n@page rules with a name or :first, :left or :right are not followed: every page has the paper and margins of the plain @page. For a cover to the edge use @page { margin: 0 } and give the other parts padding; a part on other paper needs a document of its own.");
+    }
+    if info["numbers"] == true {
+        text.push_str("\nPage numbers are wrong: counter(page) and counter(pages) count only in something with position:fixed. Put them in a footer with position:fixed and bottom:0.");
+    }
+    if info["hidden"] == true {
+        text.push_str("\nSomething with position:fixed lies over text and hides it. Give it z-index:-1 to put it behind, or leave it room with padding.");
+    }
+    if info["edge"] == true {
+        text.push_str("\nText is at the very edge of the paper where a page goes on, and a printer may cut it: a coloured box runs over the end of the page. Give @page a margin, or keep the box on one page with break-inside:avoid.");
+    }
+    if info["cut"] == true {
+        text.push_str("\nThe end of a page cuts through a picture or a line of text: what stands side by side ends at different heights. Put it in rows that end together, with display:grid and grid-template-columns.");
+    }
+    if info["columns"] == true {
+        text.push_str("\nA block with CSS columns is taller than a page, so its first column goes down all the pages before the second begins. Use a block of columns for each page, or display:grid with grid-template-columns:1fr 1fr.");
+    }
+    if info["masks"] == true {
+        text.push_str("\nA PDF cannot show mask-image, so it was left out. Use border-radius, clip-path or a picture that is see-through itself.");
+    }
+    if info["gradients"] == true {
+        text.push_str("\nGradients with see-through colours or conic-gradient were left out: this computer cannot draw them in a PDF. Use a solid colour, a background of one rgba() colour, or a chart of SVG shapes.");
+    }
+    if info["blank"] == true {
+        text.push_str("\nBlank: nothing shows on it. Check that the page has text or pictures that are not hidden.");
+    }
+    if info["scripts"] == true {
+        text.push_str("\nScripts did not run, so anything they would draw is missing. Write the content without scripts: a chart is shapes in an SVG drawing.");
+    }
+    let refused: Vec<&str> = info["refused"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect();
+    if !refused.is_empty() {
+        text.push_str(&format!("\nNot loaded:\n{}", refused.join("\n")));
+    }
+    text
+}
+
+pub(super) fn make_document(
+    job: &Job,
+    arguments: &Value,
+    stop: &dyn Cancellation,
+) -> Result<Outcome, String> {
+    let name = draft_name(arguments["name"].as_str().ok_or("name is missing.")?)?;
+    let kind = extension(Path::new(name));
+    if kind != "pdf" && kind != "png" {
+        return Err("name ends in .pdf or .png.".into());
+    }
+    let paper = match arguments["paper"].as_str() {
+        None => "A4",
+        Some(paper @ ("A4" | "Letter")) => paper,
+        Some(_) => return Err("paper is \"A4\" or \"Letter\".".into()),
+    };
+    let landscape = arguments["landscape"].as_bool().unwrap_or(false);
+    let width = arguments["width"].as_u64().unwrap_or(1200);
+    let (html, source) = (arguments["html"].as_str(), arguments["source"].as_str());
+    // Held until the page is drawn.
+    let written;
+    let file = match (html, source) {
+        (Some(html), None) => {
+            written = tempfile::Builder::new()
+                .suffix(".html")
+                .tempfile()
+                .and_then(|mut file| file.write_all(html.as_bytes()).map(|()| file))
+                .map_err(|e| format!("It could not be drawn: {e}"))?;
+            written.path().to_path_buf()
+        }
+        (None, Some(source)) => {
+            let file = job.file(source)?;
+            if !matches!(extension(&file).as_str(), "html" | "svg") {
+                return Err("source is an .html or .svg file.".into());
+            }
+            file
+        }
+        _ => return Err("Give either html or source.".into()),
+    };
+    // out/ and every folder of the name, none of them a link.
+    let mut within = String::from("out");
+    job.folder_in(&within)?;
+    if let Some((folders, _)) = name.rsplit_once('/') {
+        for folder in folders.split('/') {
+            within = format!("{within}/{folder}");
+            job.folder_in(&within)?;
+        }
+    }
+    let path = job.root.join("out").join(name);
+    let page = Page {
+        file: &file,
+        job: Some(&job.root),
+    };
+    let (info, bytes) = render(page, &kind, paper, landscape, width, stop).map_err(|why| {
+        // An earlier draft of this name must not pass for what was not made.
+        if fs::symlink_metadata(&path).is_ok_and(|found| found.is_file()) {
+            format!("{why} out/{name} is still the earlier draft, without this change.")
+        } else {
+            why
+        }
+    })?;
+    // Whatever is there, also a link, goes; the new file is not reached through it.
+    let _ = fs::remove_file(&path);
+    fs::File::create_new(&path)
+        .and_then(|mut file| file.write_all(&bytes))
+        .map_err(|e| format!("{name} could not be saved: {e}"))?;
+    let what = if kind == "png" {
+        format!("a picture of {} x {} pixels", info["width"], info["height"])
+    } else {
+        let pages = info["pages"].as_u64().unwrap_or(0);
+        // The page may have asked for a paper of its own.
+        format!(
+            "{pages} page{}, {} ({} x {} points)",
+            if pages == 1 { "" } else { "s" },
+            info["paper"].as_str().unwrap_or("a size of its own"),
+            info["width"],
+            info["height"]
+        )
+    };
+    Ok(Outcome::Done {
+        text: format!("Saved out/{name}: {what}.{}", wrong(&info)),
+        pictures: Vec::new(),
+        made: vec![name.to_string()],
+        unread: Vec::new(),
+    })
+}
+
+/// A web page or an SVG drawing as a PNG picture, and what was wrong with it.
+/// `job` is where the files it names lie. The page is known by its first
+/// element, not its name: a stored file has no ending.
+pub(super) fn picture(
+    file: &Path,
+    job: Option<&Path>,
+    stop: &dyn Cancellation,
+) -> Result<(Vec<u8>, String), String> {
+    let text = fs::read(file).map_err(|e| e.to_string())?;
+    let named = tempfile::Builder::new()
+        .suffix(if is_svg(&String::from_utf8_lossy(&text)) {
+            ".svg"
+        } else {
+            ".html"
+        })
+        .tempfile()
+        .and_then(|mut named| named.write_all(&text).map(|()| named))
+        .map_err(|e| e.to_string())?;
+    let page = Page {
+        file: named.path(),
+        job,
+    };
+    let (info, bytes) = render(page, "png", "A4", false, 1000, stop)?;
+    Ok((bytes, wrong(&info)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_svg;
+
+    // Use: drawings as programs and drawing apps write them, and web pages.
+    #[test]
+    fn a_drawing_is_told_from_a_page() {
+        for drawing in [
+            "<svg/>",
+            "\u{feff}<?xml version='1.0'?>\n<!-- made -->\n<!DOCTYPE svg PUBLIC 'x'>\n<svg>",
+            "<!DOCTYPE svg PUBLIC 'x' [\n <!ENTITY ns 'http://www.w3.org/2000/svg'>\n]>\n<svg xmlns='&ns;'/>",
+        ] {
+            assert!(is_svg(drawing), "{drawing}");
+        }
+        for page in ["<!doctype html><svg/>", "<h1>x</h1><svg/>", "<!-- x", "x"] {
+            assert!(!is_svg(page), "{page}");
+        }
+    }
+}

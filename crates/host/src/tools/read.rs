@@ -42,7 +42,7 @@ pub(super) fn read_file(
         }
         let before = (text.len(), pictures.len());
         text.push_str(&format!("== {path}"));
-        if let Err(why) = one(&file, look, page, stop, &mut text, &mut pictures) {
+        if let Err(why) = one(job, &file, look, page, stop, &mut text, &mut pictures) {
             text.push_str(&format!("\nIt could not be read: {why}"));
             unread.extend(
                 file.file_name()
@@ -240,6 +240,7 @@ pub(super) fn lines(file: &Path, stop: &dyn Cancellation) -> Option<Vec<String>>
 }
 
 fn one(
+    job: &Job,
     file: &Path,
     look: bool,
     page: u64,
@@ -277,6 +278,19 @@ fn one(
         ));
         return Ok(());
     }
+    #[cfg(target_os = "macos")]
+    if look && matches!(extension, "svg" | "html" | "htm") {
+        let (bytes, wrong) = super::maker::picture(file, Some(&job.root), stop)?;
+        pictures.push(Picture {
+            name: String::new(),
+            media_type: "image/png".into(),
+            bytes,
+        });
+        text.push_str(&format!(" (as it looks: see the picture){wrong}"));
+        return Ok(());
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = job;
     if look {
         text.push_str(" (there is no picture of this kind of file; this is its text)");
     }
