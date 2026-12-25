@@ -1,24 +1,22 @@
 # Sandy Agent architecture
 
-**Implementation design for Rust and Flutter · 23 December 2026 · The [current handoff](CONTEXT.txt) names what is built**
+**Implementation design for Rust and Flutter · 23 December 2026, revised 25 December 2026 · The [current handoff](CONTEXT.txt) names what is built**
+
+**The new core.** Sandy runs one general loop: the brain gets the conversation and a few tools, a gate checks each use by its kind of action, a journal records it and Sandy checks what it made before handing it over. There is no list of operations and no sorting of requests. The [specification](SANDY-AGENT.md#3-how-sandy-works) describes it. `main` does not have it yet: the code there still has the price list path, which [piece 1 deletes](docs/superpowers/plans/2026-12-23-sandy-agent.md#code-the-new-core-deletes).
 
 Sandy is a personal AI agent. A person describes a result. Sandy plans and performs the technical steps, checks the work and returns the result within that person's permissions. Start free on a supported computer and let a paired phone direct the same agent over mobile data. For overnight operation, the user can choose a private Linux server. The [same chat composer](docs/chat-composer.md) works with either host. A contributor should be able to improve one tool, integration, translation or view without changing how the rest of the agent operates.
 
 **Owner decision.** Build a small independent host while [comparing existing alternatives](reports/m0-reassessment.md#what-would-justify-building-independently). Use what works from established libraries. Test the first usable slice early. Keep changes reversible as feedback comes in.
 
-**Runtime.** A Rust host runs the agent on a computer or a private Linux server. One Flutter app presents the conversation on desktop, Android and iOS. A person can close a window, reconnect from a phone and see the same checked file. The host owns the workspace, so a client disconnect never doubles as a Stop request. Sleeping hardware cannot serve a phone. Use the optional server for continuous operation.
+**Runtime.** A Rust host runs the agent on a computer or a private Linux server. One Flutter app presents the conversation on desktop, Android and iOS. A person can close a window, reconnect from a phone and see the same file. The host owns the workspace, so a client disconnect never doubles as a Stop request. Sleeping hardware cannot serve a phone. Use the optional server for continuous operation.
 
 Read the [product scenarios](SANDY-AGENT.md), [foundation evidence](reports/foundation-evaluation.md), [delivery sequence](docs/superpowers/plans/2026-12-23-sandy-agent.md) and [contributor guide](CONTRIBUTING.md) alongside this document. Rust for desktop and server execution and Flutter for mobile are owner decisions. Reusing Flutter for desktop presentation is an engineering choice. Reconsider that view alone if measured editing or accessibility failures cannot be resolved.
 
 ## 1. What the first slice proves
 
-Start with a draft-only task that produces a file from a selected source. For the [bakery example](SANDY-AGENT.md#a-first-task-worth-delegating), read one approved price list, interpret the requested change, generate a separate PDF and verify the rendered contents against the source and the instruction. Give the person the checked file. Keep the original untouched. If a check fails, preserve the work and explain what is still wrong.
+[Piece 1](docs/superpowers/plans/2026-12-23-sandy-agent.md#next-work-the-new-core) proves that a person can ask for anything, with or without files, get an answer or files back, kill the program in the middle and still finish, with no original changed. A brain behind one small interface says something or asks for a tool. Tools work on copies inside the job's folder. Core owns the gate and the journal.
 
-Use the existing worker, file and result boundaries. A candidate model can propose the intended change. A local tool performs exact calculations and formatting. Core checks access, source versions and evidence. An optional connected agent can replace the planning step without changing the user's conversation, approval rules or source access. Keep provider setup, execution details and recovery out of the ordinary request.
-
-**Order of proof.** Start with scripted failures as well as successes. Use fresh English and Indonesian tasks to evaluate a real model before committing to the package. Verify the packaged application offline, then open the checked revision on a real phone over mobile data. Local inference should need no cloud AI account. Remote control requires a reachable host. Check transfer to a second kind of task with new supplier quotes. The separate launch scenario exercises continuity after session loss. The [server installation](docs/self-hosting.md) has its own evidence track. Live delivery stays outside both.
-
-**Implementation references.** Use [the command rules](docs/superpowers/plans/2026-12-23-sandy-agent-m1.md#shared-command-rules) from the first working host. After T01, [model screening](docs/superpowers/plans/2026-12-23-sandy-agent-m2.md#t08a-establish-feasibility-before-spending-on-packaging) and [transport assessment](docs/superpowers/plans/2026-12-23-sandy-agent-m2.md#t10a-decide-whether-a-route-is-viable) can run in isolated environments. Keep these experiments out of the M1 application. Integrated desktop and phone checks require the permission and recovery evidence in the [task index](docs/superpowers/plans/2026-12-23-sandy-agent.md#task-index).
+**Implementation references.** Use [the command rules](docs/superpowers/plans/2026-12-23-sandy-agent-m1.md#shared-command-rules). [Model screening](docs/superpowers/plans/2026-12-23-sandy-agent-m2.md#t08a-establish-feasibility-before-spending-on-packaging) and [transport assessment](docs/superpowers/plans/2026-12-23-sandy-agent-m2.md#t10a-decide-whether-a-route-is-viable) are records of isolated trials. The order of work is in the [task index](docs/superpowers/plans/2026-12-23-sandy-agent.md#task-index).
 
 ### The shape of the system
 
@@ -43,21 +41,21 @@ Use the existing worker, file and result boundaries. A candidate model can propo
                        Restricted worker             Service adapter
                       proposal and evidence          receipt or uncertainty
 
-Only Core can accept an answer, make a result current, authorize an effect or change a budget. The worker cannot write the database. Both clients submit the same commands. AI helps interpret, plan, draft and critique. Deterministic rules apply decisions and determine what can be claimed. A process boundary enables isolation only with actual credential, file, tool and network restrictions.
+Only Core can accept an answer, make a result current, authorize an effect or change a budget. The brain and tools cannot write the database. Both clients submit the same commands. The brain decides how to do the work. Deterministic rules decide what it may do and what can be claimed. A process boundary enables isolation only with actual credential, file, tool and network restrictions.
 
 ## 2. Decisions and their costs
 
 | Choice | Why start here | What would change the choice |
 |---|---|---|
 | Independent MIT Core, existing workers | One component can own task state, permission, cost limits, file verification and recovery across devices. | Reconsider if a supported integration delivers the same outcomes with less effort. See the [decision matrix](reports/foundation-evaluation.md). |
-| Modular monolith in one repository | A single correction can atomically update a decision, membership and pending work. One release keeps compatible versions together. | Split a process for trust, a measured resource problem or an independently shipped platform. Enable a host change only after verified handover. |
+| Modular monolith in one repository | A single step can atomically update the journal, work and files. One release keeps compatible versions together. | Split a process for trust, a measured resource problem or an independently shipped platform. |
 | One [Cargo workspace](https://doc.rust-lang.org/cargo/reference/workspaces.html) and two Rust crates | `sandy-core` owns rules. `sandy-host` owns OS access and wires them to real storage and workers. Run the same binary without a display. | Add another crate when it removes a demonstrated dependency, build or isolation problem. A separate crate alone cannot confine untrusted code. |
 | One [Flutter app](https://docs.flutter.dev/platform-integration/desktop) with adaptive desktop and phone views | Share the editor, draft format, translations, command mapping and accessibility tests. Use native pickers, sharing, secure storage and notifications at the edges. | Compare another editor only for a measured gap. Test the real keyboards and screen readers before claiming parity. |
 | A private local connection and a separate paired connection | Both carry the same commands. The UI can reconnect without embedding the agent or opening an HTTP port. | Test a local [Unix socket](https://doc.rust-lang.org/std/os/unix/net/struct.UnixListener.html) with [Dart](https://api.dart.dev/dart-io/InternetAddressType/unix-constant.html) on macOS first. Add a platform-specific adapter only for a supported target that needs one. |
-| [SQLite](https://www.sqlite.org/lang_transaction.html) through one [rusqlite](https://docs.rs/rusqlite/latest/rusqlite/) adapter, with immutable files | A single transaction can change a decision, its affected work and a receipt. Start with literal search. | Add [FTS5](https://www.sqlite.org/fts5.html) only if representative search fails. Keep the live database and its journal on one host. |
+| [SQLite](https://www.sqlite.org/lang_transaction.html) through one [rusqlite](https://docs.rs/rusqlite/latest/rusqlite/) adapter, with immutable files | A single transaction can record a step, its work and a receipt. Start with literal search. | Add [FTS5](https://www.sqlite.org/fts5.html) only if representative search fails. Keep the live database and its journal on one host. |
 | Typed request and response messages with a resumable change feed | Local IPC and a paired device can share validation, conflict handling and evidence. | Introduce an external public SDK only after independent implementations demonstrate stable requirements. |
 
-Pin tested toolchains and commit `Cargo.lock` at T01 and `app/pubspec.lock` at T02. Recheck library terms, native binaries, bundled model weights and fonts before distribution. Start with standard Rust, [Serde](https://docs.rs/serde/latest/serde/) and JSON. Use ordinary Flutter state and generated localizations. Add a runtime, queue, index or service only in response to a demonstrated need. No broker, cloud account, mandatory vector store, public plugin SDK or hosted backend is required to make the first PDF.
+Pin tested toolchains and commit `Cargo.lock` at T01 and `app/pubspec.lock` at T02. Recheck library terms, native binaries, bundled model weights and fonts before distribution. Start with standard Rust, [Serde](https://docs.rs/serde/latest/serde/) and JSON. Use ordinary Flutter state and generated localizations. Add a runtime, queue, index or service only in response to a demonstrated need. No broker, mandatory vector store, public plugin SDK or hosted backend is required.
 
 ### Host lifetime
 
@@ -69,13 +67,7 @@ Pin tested toolchains and commit `Cargo.lock` at T01 and `app/pubspec.lock` at T
 
 ### Build only the part in use
 
-| Stage | First change that earns its place | Leave out until needed |
-|---|---|---|
-| T01–T03 | Open General, preserve a draft and accept one message once across restart. | AI runtime, remote transport, background installation and a general job scheduler. |
-| T04–T06 | One work revision, one attempted edit and an independently checked file. A scripted interpreter makes errors reproducible. | General workflow language, automatic downloads and real external effects. |
-| T07–T11 | Apply access rules, recover safely, run a local model, pair one phone and prove isolated setup separately. | A second host for the same workspace and any dependency on an online AI account. |
-| T12–T17 | Validate another job, bound service usage, find and reuse tools, schedule drafts and simulate delivery. | Automatic provider escalation, paid fallback and actual delivery. |
-| T18–T21 | Check languages, devices, upgrades, contributor effort and readiness by capability. | Publishing or enabling an unverified route. |
+Add a part when a piece or unit needs it. The [delivery map](docs/superpowers/plans/2026-12-23-sandy-agent.md#delivery-map) has the order. Every later ability is one more tool or one more way into the same loop.
 
 ## 3. Repository map and dependency rules
 
@@ -84,13 +76,13 @@ Create each area at first use. Start with `crates/core/src/lib.rs`, `crates/host
 | Proposed path | Owns | Allowed dependencies |
 |---|---|---|
 | `crates/core/src/protocol` | Public request, response, change and refusal types with version rules. | Rust data types and serialization only. |
-| `crates/core/src/work` | Outcomes, directions, decisions, exceptions, versions, acceptance and review rules. | Pure Rust. Pass time and identifiers as inputs. |
+| `crates/core/src/work` and `agent.rs` | Work states, versions, review rules and the types the loop shares. | Pure Rust. Pass time and identifiers as inputs. |
 | `crates/core/src/policy` | Access, spending, revocation, approval and dispatch decisions. | Only data and rules. No provider code. |
 | `crates/core/src/use_cases` | Apply a user action to the latest authorized state and describe changes and pending work. | Protocol, work, policy and any small local port needed by that use case. |
 | `crates/core/src/ports` | Narrow interfaces introduced only when a use case needs an external dependency. | Core types. Prefer a value or function argument when sufficient. |
 | `crates/host/src/store` and `files` | SQLite transactions, ordered migrations, snapshots, staged files and cleanup. | Core types, database and OS APIs. A transaction applies the checked change set without duplicating the rule. |
-| `crates/host/src/providers`, `tools` and `delivery` | Provider mapping, confined workers, document checks, installation and receipt lookup. | Core contracts and the relevant integration only. Workers have no database handle. |
-| `crates/host/src` and `link` | Binary entry, composition, session authentication, local and paired transports, lock, lifecycle and dispatch. | The only place that wires concrete adapters to Core. No Flutter dependency. |
+| `crates/host/src/brains`, `tools` and `delivery` | Brain adapters, confined tools, checks of made files, installation and receipt lookup. | Core contracts and the relevant integration only. Workers have no database handle. |
+| `crates/host/src` and `link` | The loop (`agent.rs`), binary entry, composition, session authentication, local and paired transports, lock, lifecycle and dispatch. | The only place that wires concrete adapters to Core. No Flutter dependency. |
 | `packaging/server` | Optional Docker image and Linux service for the same host release. | Consume a pinned build. No independent scheduler, AI routing or business rules. |
 | `app/lib` | Flutter views, composer, drafts, typed client, synchronization, platform adapters and `l10n` catalogs. | The protocol and platform APIs. No direct database, model or tool access. |
 | `protocol/fixtures` and `tests/fixtures` | Wire examples shared by Rust and Dart, then synthetic task inputs and expected outputs. | Data only. No production credentials, private files or test accounts. |
@@ -108,11 +100,11 @@ A user works with messages, results and decisions. Internal records below exist 
 |---|---|---|
 | Channel, message | Stable channel ID, allowed sources, message ID, author, time, reply target and referenced versions | General is a conversation and permitted view. Ordinary chat can end without creating work. |
 | Input selection and attachment | Message part ID, ordinal, kind, scoped reference, version, digest when applicable, coverage and recipient | The submitted snapshot preserves explicit choices. Temporary uploads grant no authority. Missing bytes cannot pass as a complete input. |
-| Workspace owner | Workspace ID, host ID, ownership generation, activation state and latest verified handover reference when applicable | One active writer and scheduler. Restoring a snapshot cannot grant authority to another host. |
+| Workspace owner | Workspace ID, host ID, ownership generation and activation state | One active writer and scheduler. Restoring a snapshot cannot grant authority to another host. |
 | Work | Outcome ID, owning channel, acceptance criteria, state, priority, deadline, current direction revision, checkpoint | A goal survives new sessions, provider replacement and restarts. |
-| Decision and membership | Decision ID and revision, question, source, authorized actor, typed value, linked outcome IDs, effective revision range and explicit exceptions | Equal values do not create a link. A detached outcome stays detached until an authorized new decision reconnects it. |
-| Direction and input | Immutable work revision, relevant decision revisions, selected source versions, precision, constraints and dependency purpose | A worker proves which inputs it used. A change in another project alone cannot invalidate everything. |
-| Attempt | Attempt ID, work ID, pinned inputs, lease generation, worker, actual model and service when known, access and billing mode, checkpoint, usage reservation and result | A delayed or superseded attempt cannot publish as current. A replacement is accountable for its own access and cost. Never store credentials here. |
+| Journal step | Work, order, what was said, or a tool call with its kind, "begun" and its outcome | After a kill, read, write and run are done again. Install, money and send without an outcome are never repeated by themselves. |
+| Question and permission | The exact thing, size or amount, recipient and full text, and the answer | One yes covers exactly one thing. A change voids it. |
+| Job guard | Work state and revision; what each step used, the actual model and service when known | A write of a job applies only while it runs at the revision it was taken at. Pause, resume and stop raise the revision, so a late worker cannot publish. Never store credentials here. |
 | Result and evidence | Outcome ID and version, artifact reference, provenance, checks, failed or missing checks, current pointer and status | A usable comparison can still be incomplete for choosing a contractor. A source claim can be checked. |
 | Device and grant | Device identity and generation, actor, channel, source, service, capability, scope, expiry and revocation version | Reading a summary, changing a date, exporting data and sending are distinct. |
 | Tool selection and installation | Work revision, operation, host, reviewed package and dependency digests, approval, state, test evidence and revocation | A valid installation can be reused on its host. Each job checks input rights separately. Removing a tool preserves completed output. |
@@ -123,7 +115,7 @@ A user works with messages, results and decisions. Internal records below exist 
 
 Use opaque identifiers. Never use translated text, a channel name, title, date or provider conversation ID as a key. Persist a calendar month without a day, a date without a time and a timestamp without losing its named scheduling zone. Keep the source of the year explicit. For the fixtures below use 2027. Resolve a missing year before an irreversible action.
 
-**Storage constraints.** Enforce one successful answer per decision revision, one current result pointer per outcome, one receipt per authority, actor and command ID, one consumption per approval, one active lease generation per attempt and one occurrence per routine and scheduled slot. Use unique constraints, foreign keys and conditional writes inside the same transaction as the state change. A later correction creates a new revision and preserves history. Prefer current rows with a compact audit history over rebuilding state from a complete event log.
+**Storage constraints.** Enforce one successful answer per question, one current result pointer per outcome, one receipt per authority, actor and command ID, one consumption per approval, one guarded running revision per job and one occurrence per routine and scheduled slot. Use unique constraints, foreign keys and conditional writes inside the same transaction as the state change. A later correction creates a new revision and preserves history. Prefer current rows with a compact audit history over rebuilding state from a complete event log.
 
 ## 5. Commands, queries and synchronization
 
@@ -131,30 +123,27 @@ Define wire types in `sandy-core` and decode only the required client fields in 
 
 **Initial exchange.** One UTF-8 JSON object per line on the local control channel. Start with one outstanding request per connection, a 64 KiB provisional frame cap before buffering and a bounded read deadline. Handle split characters, combined frames, invalid input, a closed peer and an oversized line. Close a desynchronized connection. Keep diagnostics out of the channel. A longer text or file uses a separate scoped transfer. While streaming, keep control and cancellation responsive. Reuse the same payloads over a message transport without requiring newline framing there.
 
-| T01 example | Expected wire value |
-|---|---|
-| Read | `{"protocol":{"major":1,"minor":0},"operation":"GetOverview","viewRef":"general"}` |
-| Fresh reply | `{"status":"ok","protocol":{"major":1,"minor":0},"view":{"viewRef":"general","revision":"0","results":[],"questions":[],"work":[]}}` |
-| Request that claims an actor | `{"status":"refused","protocol":{"major":1,"minor":0},"code":"invalid_request"}` |
-| Unsupported major on a write | `{"status":"refused","protocol":{"major":1,"minor":0},"code":"upgrade_required"}` |
+The messages of the new core are `GetChat`, `SubmitMessage`, `GetReceipt`, `PutInput`, `ControlWork`, `ReadFile` and `ControlBrain`. Their examples live in `protocol/fixtures/`. `main` still has the earlier set: piece 1 removes `GetOverview`, `OpenResult`, `ReadArtifact`, `AnswerDecision` and `ReviseDirection`.
 
-T01 exposes the read and safe refusals only. T03 introduces the first accepted write. Treat IDs, revisions and cursors as opaque strings. Carry ordered text and reference parts across the boundary. Keep Dart's selection offsets inside the editor so emoji and non-Latin text cannot shift references in Rust. Test round trips and refusals in both languages. A user initiating a job does not hold a connection open until completion. Commit a receipt, then query the work by reference.
+Treat IDs, revisions and cursors as opaque strings. Carry ordered text and reference parts across the boundary. Keep Dart's selection offsets inside the editor so emoji and non-Latin text cannot shift references in Rust. Test round trips and refusals in both languages. A user initiating a job does not hold a connection open until completion. Commit a receipt, then query the work by reference.
 
 | Interaction | Request | Reply or durable effect |
 |---|---|---|
-| `SubmitMessage` | Stable command and message IDs, channel, ordered text, formatting marks and reference parts, optional reply or branch, output language, route and delivery timing | Revalidate the frozen snapshot. Store one message and any accepted work or queued intent. Return their references or a scoped clarification. |
-| `GetComposerOptions` | Channel, device scope, capability version and permitted source | Filter by access before caching. Search locally as the user types. A choice identifies an action, skill or input version. |
-| `InstallCapability` | Core-issued preview reference, task revision and decision on an exact component set for one host | Return the decision receipt. Track download, sample check and activation separately. Neither approval nor installation marks the task complete. |
-| `StageAttachment` | Consented host, draft and item IDs, content length and expected digest | Return a scoped, expiring transfer reference. Transfer bytes separately with bounded, resumable writes. Verify and finalize before submission. |
-| `GetHostStatus` | Paired device and workspace | Return host identity, authority generation, eligible operations, last accepted sequence and scoped blockers. The client derives reachability from contact time. |
-| `AnswerDecision` | Decision ID, expected revision, visible scope reference, typed answer, included outcomes and explicit exceptions | One receipt listing applied and held references that the caller may see, or no change and a conflict. |
-| `ReviseDirection` | Current direction reference, expected revision, proposed change and intended scope | New revision, affected outcomes and safe next work. |
+| `GetChat` | Channel | The chat's messages, job states, answers, files, what was done and the brain's state. Reading never starts a send. |
+| `SubmitMessage` | Stable command and message IDs, channel, draft ID and revision, ordered text, formatting marks and reference parts, optional reply target and output language | Revalidate the frozen snapshot. Store one message and its job. Return their references. |
+| `PutInput` | Item ID, version, name, size, digest, offset and data | Bounded, resumable pieces of one file, verified before the job starts. |
+| `ReadFile` | File ID, optional page, offset and length | A piece of a made file or of the picture of a page. |
+| `ControlBrain` | Sign in, cancel or sign out | The brain's state. |
+| `GetComposerOptions` (later) | Channel, device scope, capability version and permitted source | Filter by access before caching. Search locally as the user types. A choice identifies an action, skill or input version. |
+| `InstallCapability` (later) | Core-issued preview reference, task revision and decision on an exact component set for one host | Return the decision receipt. Track download, sample check and activation separately. Neither approval nor installation marks the task complete. |
+| `GetHostStatus` (later) | Paired device and workspace | Return host identity, authority generation, eligible operations, last accepted sequence and scoped blockers. The client derives reachability from contact time. |
+| Answer a question (piece 3) | Question ID, expected revision and yes or no | One receipt. The yes covers exactly the shown content. A no goes back to the brain. |
 | `ControlWork` | Work ID, expected revision and pause, resume or stop | Acknowledged control state plus separately identified effects already started. |
-| `ApproveAction` | Single-use preview reference, action revision, exact reviewed intent reference, expiry and required user verification | Accepted, declined, stale, expired or blocked. Acceptance queues an action. It makes no claim of delivery. |
-| `GetReceipt` and `GetOverview` | Original command ID or an allowed view and cursor | Current authorized evidence or an explicit need to refresh. Reading never starts a send. |
-| `GetChanges` | Device-bound opaque cursor and negotiated protocol version | Authorized changes and a new cursor, or a fresh scoped snapshot when stale. |
+| `ApproveAction` (later) | Single-use preview reference, action revision, exact reviewed intent reference, expiry and required user verification | Accepted, declined, stale, expired or blocked. Acceptance queues an action. It makes no claim of delivery. |
+| `GetReceipt` | Original command ID | The stored receipt or an explicit need to refresh. |
+| `GetChanges` (later) | Device-bound opaque cursor and negotiated protocol version | Authorized changes and a new cursor, or a fresh scoped snapshot when stale. |
 
-Every write also includes the protocol major, command ID generated before submission, target version when applicable and current authority generation. The host establishes the actor and device from the authenticated session. Reject attempts to assert a role in a payload. A preview is issued by Core and names the real scope and version. A restricted view cannot approve a broader hidden change.
+Every write includes the protocol major and the current authority generation. `SubmitMessage` and `ControlWork` carry a command ID generated before submission, and `ControlWork` the expected revision. `PutInput` and `ControlBrain` need no command ID, because repeating them is harmless. The host establishes the actor and device from the authenticated session. Reject attempts to assert a role in a payload. A preview is issued by Core and names the real scope and version. A restricted view cannot approve a broader hidden change.
 
 **Processing order**
 
@@ -170,7 +159,7 @@ Keep command receipts through the accepted replay window. Beyond it invalidate t
 
 **Recovery of views.** A device receives only permitted changes. Cursors are opaque and bound to the view, device, principal and authority generation. Exclude global counts, gaps and hidden channel names. Apply permission changes before resuming a feed. If data is missing or an authorization boundary changes, discard the affected cached projection and request a fresh snapshot. Use a generic notification as a wake-up hint. A missing push must never erase a decision.
 
-**Changing a channel.** A move request identifies the selected messages and their source and destination revisions. Preview the selection and check both scopes. Commit the move once or preserve the original on conflict. A move cannot silently add readers, broaden model access or transfer an action grant. Preserve the user’s draft and position. Resolve links to the origin only for viewers who can still read it. Renaming and archiving use the stable channel ID. Archiving asks separately about pausing routines.
+**Channels.** Moving selected messages between channels is not offered. Renaming and archiving use the stable channel ID. Archiving asks separately about pausing routines.
 
 ### Chat input and submission
 
@@ -178,42 +167,34 @@ Keep [editing](docs/chat-composer.md) independent of streaming, model inference,
 
 Store unsubmitted drafts in protected device storage scoped to the user, workspace, conversation and reply. Bind temporary uploads to a single owner, destination and expiry. Clean up discarded items. Stream large files outside IPC control messages and database transactions. Verify size, bytes and version. An isolated reader returns supported coverage and provenance. Unknown formats can remain opaque. Allow bounded local previews only through a trusted reader. Prevent automatic execution, external lookups or model disclosure.
 
-Freeze the exact user intent before the submission starts. If attached bytes are still in transit, keep that request pending locally. File transfers and request acceptance have separate receipts. Link verified inputs to the message atomically. Preserve typing in a successor draft while reconciling the original. A queued message holds a target, revision and independent queue entry ID. Edits, removal and reordering use conditional writes until dispatch claims it. Recheck scope before execution. **Steer now** uses `ReviseDirection` and **Stop** uses `ControlWork`. A late queued edit must report what already started. Branches and regenerated answers never inherit external approval.
+Freeze the exact user intent before the submission starts. If attached bytes are still in transit, keep that request pending locally. File transfers and request acceptance have separate receipts. Link verified inputs to the message atomically. Preserve typing in a successor draft while reconciling the original. A message sent while Sandy works is the next job and waits its turn. **Stop** is separate and uses `ControlWork`. There is no queue to edit or reorder and no steering of a running job; neither is planned in the current units. Branches and regenerated answers never inherit external approval.
 
 ## 6. A change through to the result
 
-The following is a design walkthrough. It does not report an executed Sandy test. It follows cases from [real cases](docs/real-cases.md).
+A design walkthrough, not an executed test.
 
 | Event | One authoritative change | Visible effect |
 |---|---|---|
-| A person asks for a PDF from a price list, then corrects the request before the first result is there. | Advance the direction. The earlier attempt cannot become current. | Only the corrected result is shown as finished. |
-| The phone asks to change one price. The answer to that command is lost. | Record the command once. A retry reads the same receipt. | One new version. The older version still opens. |
-| The price list changes while Sandy works. | Hold the proposal. Recheck the current source. | Sandy says what changed and asks only if needed. |
+| A person corrects the request before the answer is there. | The correction is the next message and waits its turn. Stop cuts the running job, and its late writes are refused. | The corrected result is a new version. |
+| The phone asks for a change and the answer is lost. | Record the command once. A retry reads the same receipt. | One new version. The older version still opens. |
+| The program is killed during a tool run. | On restart, read the journal and repeat the unfinished safe step. | The same job finishes. |
 | A message may have been accepted before an outage. | Keep the attempt unresolved until there is evidence. | “Not certain.” No second message by itself. |
-
-**Impact rule.** Start with exact recorded references to a decision, input or requirement. Classify an output as unaffected, invalidated or uncertain. Reuse unaffected evidence, schedule only invalidated parts, and hold uncertain parts for a focused check. An AI can flag missing relationships for inspection. It cannot authorize sharing or decide that an uncertain artifact is safe. Track false holds as well as failures to stop stale work.
-
-**Scope safety.** If a hidden channel is involved, an unprivileged request must look the same as one for an unavailable target. To avoid exposing even the existence of a hidden dependency, offer an action only through a scoped authority covering its full visible effect. Separate groups with conflicting sharing boundaries. Never disclose a hidden count or ask the user to approve unseen work. Use opaque per-view versions, invalidate only affected projections and keep explanations in their permitted channel. Test two otherwise equal worlds with different hidden membership, including stale replies and conflict codes. Do not expose a global revision counter.
 
 ## 7. Execution, results and external effects
 
 ### Work and checkpoints
 
-A work item moves from queued to running, then to waiting, paused, interrupted, needs review, complete or stopped. A manual pause is durable. The worker releases its slot while waiting. Keep bounded concurrency, reserve capacity for interactive requests and avoid starving older work. A worker leases one attempt with an expiry and generation. Only a current generation can propose a current result. Expired local analysis can be rescheduled after validation. An expired external attempt requires reconciliation.
+A job is pending, waiting for its files, running, interrupted, paused, in need of review, finished or stopped. The jobs of a chat run in order and one job runs at a time. A manual pause is durable. There are no attempt leases: every write of a job applies only while it is running at the revision it was taken at, and pause, resume and stop raise the revision. A restart turns running into interrupted and goes on from the journal. A step begun without an outcome follows the rule for its kind.
 
-Workers get selected inputs, target revision, permitted operations, budget and a deadline. Use separate staging directories. Recheck current versions and grants before accepting their proposals. If a user edited the source, retain both versions and show the conflict. Do not apply an edit to the user's original unless the adapter can protect against a change between verification and replacement. Offer an exported copy when conditional replacement is unavailable.
+Tools get copies of the files, permitted kinds of action, limits and a deadline. Use separate staging directories. Recheck current versions and grants before accepting their proposals. If a user edited the source, retain both versions and show the conflict. Do not apply an edit to the user's original unless the adapter can protect against a change between verification and replacement. Offer an exported copy when conditional replacement is unavailable.
 
-**What counts as a correct result.** Check the permitted source version and the user's latest instruction independently of the proposed edit. For the menu, identify the intended row, derive the requested price, open the generated PDF and compare every row and the page count. Verify that the original is intact. For quotes, compute whole packs and delivery from the authorized figures. If the target or a decisive amount is ambiguous, ask one focused question. A self-consistent wrong proposal, an absent file or a successful process exit without evidence cannot pass. Bind the checks to the exact file revision opened on either device.
+**What counts as a correct result.** No rule can know this for every request. The host compares the originals, opens each made file, shows the brain its made pages once, traces figures to something read or calculated and names what was not checked. See [honest results](SANDY-AGENT.md#honest-results). This does not prove an answer right.
 
 **Artifact consistency.** Write to a temporary file on the managed volume, finish and verify the bytes, then promote to a new immutable location before committing its metadata. Keep the current pointer and evidence in one transaction. A crash before commit can leave an unreferenced file. Collect it only after checking live work, backup references and a grace period. A missing or corrupt referenced file makes the result unavailable until verified recovery. Never silently point to an older file as current.
 
 ### Auto-Find the Right Tools
 
-Keep [tool discovery](SANDY-AGENT.md#from-request-to-capability) inside the existing work and permission rules. The lead describes required operations. Core matches the host inventory and asks a catalog adapter about gaps. The adapter returns candidate facts and provenance. Only Core can select an eligible combination, request installation approval or report a gap. Use generic operation names in permitted lookups. No remote search while typing or on the bundled offline path.
-
-Resolve the exact dependency set before showing the choice. Bind the preview to host, scope, versions, integrity records, access, cost and expiry. After approval, the host stages the set privately, verifies it, runs a confined sample and switches to the working version only if the decision is still current. A failed or interrupted setup leaves a trusted prior version or a disabled tool. Reconcile the original receipt before retrying. See [T08e](docs/superpowers/plans/2026-12-23-sandy-agent-m2.md#t08e-install-a-reviewed-test-package-in-isolation).
-
-For an official sign-in, checkpoint the blocked step. On return verify the account, current grants, revision and budget. Resume once or keep the job paused. Run with selected material only, verify the delivered artifact and store the versions used. [T15a](docs/superpowers/plans/2026-12-23-sandy-agent-m3.md#t15a-find-set-up-and-use-the-right-tools) exercises this path across tools. A paired phone directs the active host. It never acquires a second installer or copies the owner's credentials.
+A missing tool is an action of kind install. The brain notices what is missing. After one [yes](SANDY-AGENT.md#from-request-to-capability) bound to the exact package, host, version, access, size and cost, the host installs it privately, tries it on a harmless sample and lets `run_program` use it. A failed setup leaves the tool off. There is no matcher. See [T15a](docs/superpowers/plans/2026-12-23-sandy-agent-m3.md#t15a-find-set-up-and-use-the-right-tools).
 
 ### One route for every consequential action
 
@@ -236,41 +217,23 @@ The dispatch claim is the local cutoff. Recheck any newly visible cancellation i
 
 A replacement computer may lack the journal or a trustworthy latest checkpoint. Treat a missing interval, a rolled-back copy or unresolvable audience as unknown. Freeze affected accounts, or all sends when the set is unclear. Reconcile against authoritative provider records or separately preserved evidence. Where evidence remains unavailable, keep the route draft-only and show the gap. Never resolve uncertainty by restoring an older snapshot or simply checking a box. No separate cloud ledger is needed for the draft-only slice.
 
-**Version overlap.** Tie a revision to its original communication and sending account. Compare actual recipients, including copies, with every unsettled attempt in that family. When membership is unresolved, such as a dynamic list, treat overlap as possible. Hold the entire new send on any overlap. Never trim recipients automatically. Keep unrelated communications independent. If partial acceptance is provable, show separately confirmed and unknown subsets. A correction is a new, self-contained action that explicitly acknowledges possible prior delivery and receives fresh permission. Record the link to the uncertain original without declaring it resolved. A user may close the reminder without converting uncertainty into proof.
+**Sending again.** A new send after "not certain" needs a new yes that says it may already have gone out.
 
 **Recovery.** Local deduplication prevents competing local claims. It cannot guarantee a remote effect exactly once. After a crash, reconcile dispatching records by their stable reference without treating timeout, absence in a partial search or a local retry ID as proof. A route unable to support truthful recovery stays draft-only. See [OWASP transaction authorization](https://cheatsheetseries.owasp.org/cheatsheets/Transaction_Authorization_Cheat_Sheet.html). Adapters return typed observations rather than deciding success. Core classifies them, defaulting to unconfirmed. The Core team owns independent adapter tests that count actual requests at a fake endpoint after acceptance followed by disconnection. Rerun these on SDK and transport changes.
 
-## 8. Providers, collaboration and cost
+## 8. Brains, collaboration and cost
 
-### One worker interface
+### One brain interface
 
-Separate the way a model is reached from the work it may lead. Use the same worker interface for a local text model, an authorized online call and a signed-in agent. Keep the runtime, provider SDK and authentication details in their respective adapters. A normal chat request needs no persistent team of agents, separate router service or second model to plan it.
+A brain gets the rules, the conversation and the tool list and returns text or tool calls, with what it used. It keeps no state. Runtime, SDK and sign-in details stay in its adapter. Failures are named: no brain, signed out, limit, offline, too long, broken. The first adapter speaks the OpenAI "Responses" format. A test must show the brain can see its tools, because a local server can accept a grouped tool list and silently drop it.
 
-| Route | Test before offering it |
-|---|---|
-| Included local model | Package weights and runtime together under their own terms. Check integrity and run offline on a clean supported computer. Verify the actual request succeeds without downloads, accounts, telemetry or a background network request. |
-| Optional local runtime | Confirm the selected model runs locally. An endpoint on the same computer could still forward requests. Reject remote inference when local-only is selected. |
-| Anonymous online trial | Restrict to a one-time, previewed public text request. Disclose the destination, possible downstream processing, logging, retention and limits. Deny access to memory, tools, files and hidden context. Do not retry elsewhere. |
-| Official signed-in agent | Verify the account, authorization method, plan, tool isolation and billing behavior. Leave login and account credentials with the official client. Refuse an unsafe execution mode even if sign-in succeeds. |
-| Optional metered connection | Require a separate grant and a provable maximum across all attempts. Keep it disabled by default. |
+Free models come first, and the ChatGPT sign-in is a second way. Which free brain is the default is open and being measured. A brain is offered for real work only after it passes the [exam](SANDY-AGENT.md#9-the-exam). The small models on the computer passed 0 or 1 of 14 requests in a [throwaway trial](reports/general-loop-trial.md), so they can only help with words. See the [AI access study](reports/ai-access.md) for the earlier candidates.
 
-Start with plain text. The adapter declares what it can accept and return, including language, context, tool and cancellation limits. Verify those claims with representative tasks. A small model may rewrite text while Core supplies a total computed by a local tool. If the model cannot supply a reliable structured proposal, limit it to drafts. It never has to format a privileged command correctly to keep a user safe.
-
-The [offline model check](research_notes/m0/offline-checks.md#scorecard) exposed wrong rows and lost context in a standalone model. Use its public examples to test rejection and clarification. Evaluate new candidates on unseen tasks by language, version and hardware. Grade interpretation, tool results and the final artifact separately. Verify that routine work still succeeds with no connected service after quota exhaustion or a model update.
-
-An eligible agent may lead interpretation, planning, execution in isolation and verification. It requests further assignments through Core. Bound inherited tools, history, hooks, plugins, subprocesses and network access before giving it project context. If that cannot be demonstrated, offer only a proven isolated operation or disable the route. See the [AI access study](reports/ai-access.md) for candidate integrations and open questions.
-
-**Claims about actions.** Render authoritative amounts, permissions and action states from Core records. For questions about an order or send, compose the relevant sentence from a verified state and its evidence. Exclude unchecked model prose about the effect from that reply. A pending receipt must remain uncertain even when a model asserts delivery or failure. Keep an absent or mismatched receipt unresolved across restart and restore. Reconcile it against the exact attempt before deciding whether any retry is safe.
+**Claims about actions.** Sandy says what was done from the journal, never from the brain's words. A missing receipt stays uncertain.
 
 ### Selecting and changing services
 
-A service connection records its provider identity, authentication route, supported models, boundary of execution, evidence of costs, account entitlement and the time capabilities were checked. Two aliases of one service cannot count as independent providers. Record common model families when known and avoid claiming independent evidence merely because two tools gave the same answer.
-
-Count a service once across models, accounts and gateway aliases. Do not count an unknown upstream, an installed binary or a one-time guest grant toward automatic collaboration. A local model becomes eligible for review only when the user connects and authorizes that service for review.
-
-**Route selection.** Resolve deterministic controls locally. Filter by permission to receive each input and permitted outputs, capability, account availability, language, risk and enforceable cost. Rank eligible routes by completion quality, latency and total work including context transfer. Never call an extra model just to choose one when a rule suffices. Distinguish an inaccessible file from poor analysis before escalating. Use the [provider checks](reports/foundation-evaluation.md) for every integration.
-
-**Handoff.** On exhaustion, disconnection or revocation, stop new calls on the affected route. Save the last validated checkpoint. Rebuild a minimal request from current instructions, accessible sources, accepted results and unresolved effects. Discard revoked material and stale proposals. Honor a pinned service, local-only choice and review opt-out. Continue only with equivalent capability and authorization. Otherwise preserve the draft and name the blocked step. Never replay an unresolved effect or import the previous provider's conversation by default.
+A connection records who runs the brain, how it signs in, what it costs and when that was checked. Count a service once across models, accounts and gateway aliases. On a limit, sign-out or revocation, stop new calls, keep the journal and go on only with a brain the person has already allowed. Never switch to paid use and never repeat an unresolved effect.
 
 ### Review and spending
 
@@ -283,13 +246,11 @@ Count a service once across models, accounts and gateway aliases. Do not count a
 | One-task request for review or a single AI | Override the preference only for this task, subject to all grants and budgets. Never widen scope. |
 | Reviewer lacks access, times out, loses quota or is revoked | Continue permitted work. Report an omitted requested or material review. Never mark it complete or silently buy another route. |
 
-For difficult work, the lead proposes. Core prepares a minimal packet for a different authorized service, including an evidence question, approved excerpts, work ID and pinned direction. The reviewer has no tools, credentials for actions, direct access to the lead's workspace or nested delegation. Its only output is a critique with references. Recheck data rights on both legs, including before returning any critique to the lead. Ignore obsolete feedback. The lead verifies and revises once. The user gets one conclusion with an optional summary of changes, evidence and unresolved differences. A second call occurs only when current authorization covers this task. Changing the saved preference to off cancels pending optional reviews and prevents a result from a withdrawn review being forwarded. A reviewer has no write or approval authority.
+For a second opinion, a different authorized service gets the result and the permitted material through the same brain interface, without tools. The reviewer has no credentials for actions, direct access to the lead's workspace or nested delegation. Its only output is a critique with references. Recheck data rights on both legs, including before returning any critique to the lead. Ignore obsolete feedback. The lead verifies and revises once. The user gets one conclusion with an optional summary of changes, evidence and unresolved differences. A second call occurs only when current authorization covers this task. Changing the saved preference to off cancels pending optional reviews and prevents a result from a withdrawn review being forwarded. A reviewer has no write or approval authority.
 
-**Budget rule.** Default extra spend is zero. In one transaction reserve the worst permitted usage for a call against the root request and applicable service, channel and user limits. Use distinct ledgers for tokens, provider-reported quota and monetary amounts by currency. At 10,000 allowed tokens with 4,000 and 3,500 reserved, a third request for 3,000 must wait or shrink. Include failures, review, revision and retries. Settle each reservation once from trustworthy usage reports. Quarantine unresolved liability after a crash. Neither a timeout nor a missing price releases money for another attempt.
+**Budget rule.** Default extra spend is zero. A route whose extra cost cannot be ruled out or capped is not called. Check for automatic use of purchased credits, reloads, paid fallback models and inherited API billing, and if any could spend beyond the limit, block the call before sharing data. Count what each step used and stop before the next one would cross a limit. Keep tokens, provider quota and money apart. A missing price or timeout releases no money for another attempt.
 
-Do not use a billable route when the maximum cannot be enforced. A reported subscription or unknown quota alone cannot prove zero extra spend. Check for automatic use of purchased credits, reloads, paid fallback models and inherited API billing. If any could spend beyond the limit, block the call before sharing data. For verified no-extra-charge routes with unknown remaining quota, serialize calls and disclose uncertainty.
-
-Balanced is the initial mode. Token Saver trims context, avoids optional calls and allows at most one automatic escalation per original request. After two failures of the same method for one objective, stop that method. Compare costs per verified outcome and track cases where review makes a correct answer wrong.
+Balanced is the initial mode. Token Saver trims context and avoids optional calls. A job ends after 60 tool calls or 15 minutes.
 
 ## 9. Trust, memory and devices
 
@@ -320,7 +281,7 @@ Desktop and phone use the same commands and live authority. A sleeping desktop h
 
 An optional relay forwards encrypted traffic without dispatch or storage authority. Evaluate its metadata exposure, operating cost, reliability and notification dependencies separately. A relay cannot run work on a sleeping computer. The [server](docs/self-hosting.md) runs the same host in a new workspace by default. The relay cannot elect an owner.
 
-**Moving control.** Protect an ordinary installation with a local lock. A cross-machine move also needs an independently verifiable current owner outside all restorable copies. Freeze dispatch and reconcile pending effects, verify selected data at the inactive target, change ownership once, invalidate old grants and re-pair. Enforce the current generation before execution. A generation read solely from a restored database is insufficient. Fail closed when proof is missing. Keep moves disabled until [the handover checks](docs/self-hosting.md#moving-an-existing-workspace) pass. Ordinary fresh installations retain offline use.
+**Moving control.** Protect an ordinary installation with a local lock. Moving a workspace to another host is [not offered](docs/self-hosting.md#moving-an-existing-workspace).
 
 ### User attention and language
 
@@ -340,7 +301,7 @@ Use the [language guide](docs/localization.md). Core records stable IDs and type
 
 ## 11. Maintainability checks
 
-A change to one language should touch one catalog area, locale registration and fixtures. A provider should implement one bounded interface and pass the same conformance tests without editing work rules. A new external action must pass the existing recovery and approval scenarios. A new shared-decision rule needs a pure rule test and a persistence test demonstrating a single commit. The [contribution guide](CONTRIBUTING.md) maps changes to checks and review responsibility.
+A change to one language should touch one catalog area, locale registration and fixtures. A provider should implement one bounded interface and pass the same conformance tests without editing work rules. A new external action must pass the existing recovery and approval scenarios. A new tool needs its kind at the gate and a test of what the gate refuses. The [contribution guide](CONTRIBUTING.md) maps changes to checks and review responsibility.
 
 Measure clean setup time, independent test time, areas touched per routine change, flaky checks, migration conflicts and review wait. Ask a new contributor to add a fake provider and another to add a locale in separate branches. If both need to edit Core or understand the dispatch loop, fix the boundary before expanding integrations.
 

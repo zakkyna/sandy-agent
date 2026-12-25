@@ -1,5 +1,7 @@
 # Starting free and using an existing AI account
 
+**Note, 25 December 2026.** Later trials showed that the small free models on a computer do 0 or 1 of 14 requests in a [throwaway loop](general-loop-trial.md), so a model in the installer is not enough for real work. Free models still come first; which one is being measured. See the [specification](../SANDY-AGENT.md#1-what-should-feel-simple).
+
 **Design research · 23 December 2026 · No Sandy integration has been built**
 
 The first message should produce a useful AI answer without setup or a bill. People who already pay for an AI service should be able to use it directly when their account and the integration allow it. These are product requirements. The choices of model, runtime and online services below are proposals.

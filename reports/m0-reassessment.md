@@ -1,8 +1,10 @@
 # Sandy Agent and xopc
 
+**Note, 25 December 2026.** The owner has since changed direction: build what Sandy can do, and free models come first. The [current plan](../docs/superpowers/plans/2026-12-23-sandy-agent.md) replaces the milestone changes and fixed tasks discussed here.
+
 **M0 reassessment · 23 December 2026 UTC · Evidence collection continues alongside the independent build**
 
-[Trial protocol and answer key](pilot-baseline.md#the-first-task-and-phone-comparison) · [Offline checks](../research_notes/m0/offline-checks.md) · [Milestone changes](../docs/superpowers/plans/2026-12-23-sandy-agent.md#what-the-m0-reassessment-changes)
+[Trial protocol and answer key](pilot-baseline.md#the-first-task-and-phone-comparison) · [Offline checks](../research_notes/m0/offline-checks.md) · [Current plan](../docs/superpowers/plans/2026-12-23-sandy-agent.md#task-index)
 
 **Earlier research judgment.** The strongest reason to choose Sandy would be the ability to delegate a useful task for free on an ordinary computer, then change it from a phone, without knowing how to set up AI. A separate product might deliver this through an existing engine. This research alone did not establish the need for a new engine.
 

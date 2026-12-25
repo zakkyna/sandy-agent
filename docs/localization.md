@@ -19,9 +19,9 @@ Example. A person uses an Indonesian interface on a phone and an English interfa
 
 No extra model call is required to select a menu or display a saved fact. Translation by an external service is data sharing. Apply the same permission and cost checks as for any model. Where a service cannot handle the requested language, offer an eligible alternative or explain the gap.
 
-Test the free first response in English and Indonesian independently of menu coverage. Use new prompts and check names, quantities, negation and dates. A local model that struggles with a language cannot silently transfer the text to a translation service. Describe the limitation in the selected interface language and preserve the original wording.
+Test the free first response in English and Indonesian. Use new prompts and check names, quantities, negation and dates. A local model that struggles with a language cannot silently transfer the text to a translation service. Describe the limitation in the selected interface language and preserve the original wording.
 
-The [M0 text checks](../research_notes/m0/offline-checks.md#scorecard) exposed incorrect edits in both languages. Check task support independently of the translated interface. Try unseen price changes, two sizes with the same name and quotes with different pack sizes. Compare amounts in the original source and the opened result. Ask for a missing charge or explain when it would change the recommendation.
+The [M0 text checks](../research_notes/m0/offline-checks.md#scorecard) exposed incorrect edits in both languages. Check task support independently of the translated interface. The [exam](../SANDY-AGENT.md#9-the-exam) uses unseen requests in both languages. Compare amounts in the original source and the opened result. Ask for a missing charge or explain when it would change the recommendation.
 
 ## Planned coverage
 
@@ -70,6 +70,6 @@ Use [Flutter localization generation](https://docs.flutter.dev/ui/internationali
 
 **Tool setup.** For U37, U38 and U40, verify the same installation decision, exact host, download size, price, access, decline path and sign-in return in English and Indonesian. Keep an approved installation distinct from a finished job. Check an unavailable tool and a partial result. Preserve package identities when changing the interface language.
 
-Distinguish **Not sent yet**, **Received by server**, **Server unreachable**, **Queue next**, **Steer now** and **Stop pending** in both primary languages. A lost connection must never sound like confirmation. Test a removed phone (U11) and a server restart (U29).
+Distinguish **Not sent yet**, **Received by server**, **Server unreachable**, **Waiting its turn** and **Stop pending** in both primary languages. A lost connection must never sound like confirmation. Test a removed phone (U11) and a server restart (U29).
 
-The [implementation plan](superpowers/plans/2026-12-23-sandy-agent.md) starts with [language selection and draft continuity](superpowers/plans/2026-12-23-sandy-agent-m1.md#t02-start-in-general-in-either-language). Compare [offline task results](superpowers/plans/2026-12-23-sandy-agent-m2.md#t08c-grade-the-installed-experience) and [supplier comparisons](superpowers/plans/2026-12-23-sandy-agent-m3.md#t12a-transfer-the-workflow-to-a-different-job) by language. Record [L1–L7 at T18](superpowers/plans/2026-12-23-sandy-agent-m5.md#t18-verify-both-languages-and-accessibility) for each claimed pack. The cases are defined in [real cases](real-cases.md).
+The [implementation plan](superpowers/plans/2026-12-23-sandy-agent.md) starts with [language selection and draft continuity](superpowers/plans/2026-12-23-sandy-agent-m1.md#t02-start-in-general-in-either-language). Grade [exam requests](../SANDY-AGENT.md#9-the-exam) by language. Record [L1–L7 at T18](superpowers/plans/2026-12-23-sandy-agent-m5.md#t18-verify-both-languages-and-accessibility) for each claimed pack. The cases are defined in [real cases](real-cases.md).
