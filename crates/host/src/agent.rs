@@ -1098,7 +1098,7 @@ impl Turn<'_> {
     ) -> Result<Step, Trouble> {
         let today = date(local(self.workspace.clock.now()));
         let rules = format!("{RULES}\nToday is {today}.\n");
-        let ask = |short: bool| {
+        let talk = |short: bool| {
             let mut talk = self
                 .talk(paths, handed, steps, short)
                 .map_err(|_| Trouble::Broken)?;
@@ -1116,17 +1116,23 @@ impl Turn<'_> {
                     )),
                 );
             }
-            self.brain.next(&rules, &talk, specs, self)
+            Ok(talk)
         };
-        match ask(false) {
-            Err(Trouble::TooLong) => ask(true),
-            // The shorter talk first, and only then the wait.
-            Err(Trouble::Crowded { .. }) => match ask(true) {
-                Err(Trouble::Crowded { until }) => {
-                    Err(until.map_or(Trouble::Failed, |at| Trouble::Busy { until: Some(at) }))
-                }
-                step => step,
-            },
+        let ask = |talk: &[Entry]| self.brain.next(&rules, talk, specs, self);
+        let whole = talk(false)?;
+        let mut step = ask(&whole);
+        // The shorter talk first, and only then the wait. The same talk again
+        // would only be refused again.
+        if matches!(step, Err(Trouble::TooLong | Trouble::Crowded { .. })) {
+            let shorter = talk(true)?;
+            if shorter != whole {
+                step = ask(&shorter);
+            }
+        }
+        match step {
+            Err(Trouble::Crowded { until }) => {
+                Err(until.map_or(Trouble::Failed, |at| Trouble::Busy { until: Some(at) }))
+            }
             step => step,
         }
     }

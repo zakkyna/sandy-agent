@@ -599,10 +599,7 @@ impl Inner {
                     }
                     broke = Some(step);
                 }
-                Err(openrouter::No::Key) => {
-                    inner.end_free(epoch, true, None);
-                    return Err(Trouble::SignedOut);
-                }
+                // Money is told of, whichever connection it was.
                 Err(openrouter::No::Charged) => {
                     inner.end_free(epoch, false, Some(SignInProblem::Charged));
                     return Err(Trouble::Charged);
@@ -610,6 +607,13 @@ impl Inner {
                 // Stopped: nothing more is sent, and nothing is held against
                 // the model.
                 Err(_) if cut.is_cut() => return Err(Trouble::Failed),
+                // What a connection that is gone was told says nothing about
+                // the present one.
+                Err(_) if !connected() => return Err(Trouble::NeedsBrain),
+                Err(openrouter::No::Key) => {
+                    inner.end_free(epoch, true, None);
+                    return Err(Trouble::SignedOut);
+                }
                 Err(openrouter::No::Busy(seconds)) => {
                     let wait = seconds.unwrap_or(60).saturating_mul(1000);
                     inner.lock().rest(model, wait, false);

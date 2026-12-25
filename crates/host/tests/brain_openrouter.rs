@@ -1502,12 +1502,23 @@ fn after_sign_out_nothing_more_is_sent() {
 }
 
 // Fault: the person disconnects and connects again while a request is under way,
-// and that request then fails. What it says is about a connection that is gone:
-// the job goes on with the present one.
+// and that request then fails. What it says is about a connection that is gone,
+// also a used-up day, missing credit or a block: the job goes on with the
+// present one.
 #[test]
 fn a_job_goes_on_with_a_connection_made_while_it_was_asking() {
-    for status in [500, 401] {
+    // The last: no other model is left to be asked after the one that failed.
+    let all = vec![GLM, GEMMA, FLINT];
+    for (status, listed) in [
+        (500, all.clone()),
+        (401, all.clone()),
+        (429, all.clone()),
+        (402, all.clone()),
+        (403, all),
+        (500, vec![GLM]),
+    ] {
         let openrouter = Pretend::new();
+        openrouter.world.lock().unwrap().listed = listed.clone();
         let brain = openrouter.signed_in();
         let desk = Desk::new();
         desk.ask("Hello", &[]);
@@ -1520,7 +1531,13 @@ fn a_job_goes_on_with_a_connection_made_while_it_was_asking() {
             }
             arrived.send(()).unwrap();
             wait.recv_timeout(Duration::from_secs(20)).unwrap();
-            refusal(status, "", json!({}))
+            // The day's cap of the account that was left ends in ten hours.
+            let cap = if status == 429 {
+                format!("X-RateLimit-Reset: {}\r\n", now_ms() + 36_000_000)
+            } else {
+                String::new()
+            };
+            refusal(status, &cap, json!({}))
         });
         std::thread::scope(|scope| {
             scope.spawn(|| run_until_idle(desk.workspace(), &brain, &Bench::default()));
@@ -1529,8 +1546,9 @@ fn a_job_goes_on_with_a_connection_made_while_it_was_asking() {
             openrouter.connect(&brain);
             connected.send(()).unwrap();
         });
-        assert_eq!(desk.turn(0)["reply"]["text"], "hi", "{status}");
-        assert_eq!(openrouter.requests().len(), 2, "{status}");
+        let turn = desk.turn(0);
+        assert_eq!(turn["reply"]["text"], "hi", "{status} {listed:?} {turn}");
+        assert_eq!(openrouter.requests().len(), 2, "{status} {listed:?}");
     }
 }
 
@@ -1559,18 +1577,24 @@ fn after_a_long_job(openrouter: &Pretend, brain: &Connection) -> Desk {
 }
 
 // Fault: the first model is busy or failing and the talk is too long for the
-// second. The second is asked the shorter talk before anything is waited for,
-// and the job waits only when that is refused too.
+// others, or all of them find the whole talk too long and the first is busy or
+// failing for the shorter one. The shorter talk is asked before anything is
+// waited for, and when that is refused too the job waits and goes on by itself.
 #[test]
 fn the_shorter_talk_is_tried_before_waiting() {
     let full = |body: &Value| body.to_string().contains("function_call_output");
     for (status, code) in [(503, "busy"), (500, "offline")] {
-        for takes_short in [true, false] {
+        for (takes_short, long_for_all) in
+            [(true, false), (false, false), (true, true), (false, true)]
+        {
+            let what = format!("{code} {takes_short} {long_for_all}");
             let openrouter = Pretend::new();
             let brain = openrouter.signed_in();
             let desk = after_a_long_job(&openrouter, &brain);
             openrouter.answer(move |body| match body["model"].as_str() {
-                Some(GLM) => refusal(status, "Retry-After: 20\r\n", json!({})),
+                Some(GLM) if !(long_for_all && full(body)) => {
+                    refusal(status, "Retry-After: 1\r\n", json!({}))
+                }
                 _ if takes_short && !full(body) => hi(),
                 _ => refusal(400, "", json!({"error_type":"context_length_exceeded"})),
             });
@@ -1578,12 +1602,39 @@ fn the_shorter_talk_is_tried_before_waiting() {
             run_until_idle(desk.workspace(), &brain, &Bench::default());
             let turn = desk.turn(1);
             let asked = openrouter.requests().split_off(before);
-            assert!(full(&asked[0]) && !full(asked.last().unwrap()), "{code}");
+            assert!(full(&asked[0]) && !full(asked.last().unwrap()), "{what}");
             if takes_short {
-                assert_eq!(turn["reply"]["text"], "hi", "{code}");
-            } else {
-                assert_eq!(turn["work"]["trouble"]["code"], code, "{turn}");
+                assert_eq!(turn["reply"]["text"], "hi", "{what}");
+                continue;
             }
+            assert_eq!(turn["work"]["trouble"]["code"], code, "{what} {turn}");
+            // Hours later, with room again, nobody has to press anything.
+            openrouter.answer(|_| hi());
+            desk.clock.0.store(now_ms() + 36_000_000, Ordering::SeqCst);
+            run_until_idle(desk.workspace(), &brain, &Bench::default());
+            assert_eq!(desk.turn(1)["reply"]["text"], "hi", "{what}");
         }
+    }
+}
+
+// Fault: the first message of a chat has grown too long for two models and the
+// third is busy, failing or finds it too long as well. There is nothing to leave
+// out, so no model is sent the same talk again: each request is one of the day's
+// few.
+#[test]
+fn a_talk_with_nothing_to_leave_out_is_sent_once() {
+    for (status, code) in [(503, "busy"), (500, "offline"), (413, "too_long")] {
+        let openrouter = Pretend::new();
+        let brain = openrouter.signed_in();
+        let desk = Desk::new();
+        desk.ask("Hello", &[]);
+        openrouter.answer(move |body| match body["model"].as_str() {
+            Some(GLM) => refusal(status, "Retry-After: 1\r\n", json!({})),
+            _ => refusal(400, "", json!({"error_type":"context_length_exceeded"})),
+        });
+        run_until_idle(desk.workspace(), &brain, &Bench::default());
+        let turn = desk.turn(0);
+        assert_eq!(turn["work"]["trouble"]["code"], code, "{turn}");
+        assert_eq!(openrouter.models_asked(), [GLM, GEMMA, FLINT], "{code}");
     }
 }
