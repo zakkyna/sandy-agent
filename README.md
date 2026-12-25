@@ -11,11 +11,13 @@ Start for free or connect an AI subscription you already have. Either way, you c
 ## Try the early version on a Mac
 
 1. With Xcode, Rust and Flutter 3.50.3 installed, run `scripts/open-app` in this folder.
-2. Make a file with one name and one amount on each line (CSV or text): a price list or your spending.
-3. On the first screen press "Try it" under "Make the menu PDF" or "Tidy up my expense notes", pick your file and press Send. In Indonesian the two are "Buatkan PDF menu" and "Rapikan catatan pengeluaran saya". Spending gets its total.
-4. Press "Ask for a change" and write, for example, "Change fried rice to 16,000". A long list takes as many pages as it needs.
+2. On the first screen press **Start free** (a free OpenRouter account) or **Use my ChatGPT plan** (ChatGPT Plus or Pro). Read what it says about who reads your words and files, then open the browser and sign in.
+3. Write what you need, with or without files, and press **Send**. In Indonesian the buttons are **Mulai gratis**, **Pakai paket ChatGPT saya** and **Kirim**.
+4. Files Sandy makes appear under the answer. Ask for a change in your next message. Your own files are not changed.
 
-That is all it can do so far. Fixed rules read the sentences. No AI model runs and nothing leaves the Mac.
+It reads files, makes new ones and runs small programs on copies. It cannot use the internet, install anything or send anything yet, and there is no phone app.
+
+**Not proven.** No real free AI account and no real ChatGPT account has been used with it. It has only been run against a pretend AI on the same computer, so nothing is known yet about the quality of the answers, the sign-in pages or the daily limits.
 
 ## What makes Sandy different?
 

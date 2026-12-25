@@ -2,6 +2,8 @@
 
 This report is not complete. It holds the T05b part and the first part of T06 only. The M1 exit walkthrough in the [plan](../docs/superpowers/plans/2026-12-23-sandy-agent-m1.md#m1-exit-and-recovery) has not been run.
 
+**25 December 2026.** The price list path this report describes (fixed sentences, menu and expense PDFs) was replaced by the general loop of piece 1 on branch `feat/ask-anything`. What follows is kept as a record and no longer describes the program.
+
 ## T05b: stale work and controls, 24 December 2026
 
 ### What works in tests
