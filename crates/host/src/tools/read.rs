@@ -15,6 +15,10 @@ const MOST_FILES: usize = 20;
 const HELD: usize = 100_000_000;
 /// The most bytes of one plain file that are read.
 const PLAIN: u64 = 20_000_000;
+/// What some program or model takes for the end of a line.
+const LINE_ENDS: [char; 7] = [
+    '\n', '\r', '\u{b}', '\u{c}', '\u{85}', '\u{2028}', '\u{2029}',
+];
 
 pub(super) fn read_file(
     job: &Job,
@@ -190,14 +194,16 @@ fn plain(file: &Path) -> Result<Option<String>, String> {
     Ok(Some(String::from_utf8_lossy(&bytes).into_owned()))
 }
 
-/// The text of a file that has no pages, or None when it is not text.
+/// The text of a file that has no pages, or None when it is not text. With
+/// `names`, each sheet and slide begins with its name.
 fn text_of(
     file: &Path,
     extension: &str,
+    names: bool,
     stop: &dyn Cancellation,
 ) -> Result<Option<String>, String> {
     Ok(if ZIPPED.contains(&extension) {
-        Some(office::text(file, extension, stop)?)
+        Some(office::text(file, extension, names, stop)?)
     } else if matches!(extension, "doc" | "rtf" | "odt") {
         Some(words(&reader::ask("text", file, None, stop)?).to_string())
     } else {
@@ -214,8 +220,9 @@ fn not_read(page: &Value) -> bool {
 }
 
 /// The text of a file line by line, for comparing: what read_file gives, without
-/// what it says about the file, and without empty lines. None for a picture, for
-/// what is no text and for a PDF that was not read whole.
+/// what it says about the file. An empty line stands where a sheet, a slide or a
+/// page begins, and nowhere else. None for a picture, for what is no text and for
+/// a PDF that was not read whole.
 pub(super) fn lines(file: &Path, stop: &dyn Cancellation) -> Option<Vec<String>> {
     let extension = extension(file);
     let text = match extension.as_str() {
@@ -226,17 +233,23 @@ pub(super) fn lines(file: &Path, stop: &dyn Cancellation) -> Option<Vec<String>>
             if pages.iter().any(not_read) {
                 return None;
             }
-            pages.iter().map(words).collect::<Vec<_>>().join("\n")
+            let page = |page| format!("\u{c}\n{}\n", words(page));
+            pages.iter().map(page).collect()
         }
-        other => text_of(file, other, stop).ok()??,
+        other => text_of(file, other, false, stop).ok()??,
     };
-    let lines = text.lines().map(str::trim_end);
-    Some(
-        lines
-            .filter(|line| !line.is_empty())
-            .map(String::from)
-            .collect(),
-    )
+    let mut lines = Vec::new();
+    // Some programs put a mark in front that nobody sees.
+    for line in text.trim_start_matches('\u{feff}').split('\n') {
+        if line == "\u{c}" {
+            lines.push(String::new());
+            continue;
+        }
+        // Whatever else ends a line for somebody ends it here.
+        let parts = line.split(LINE_ENDS).map(str::trim_end);
+        lines.extend(parts.filter(|part| !part.is_empty()).map(String::from));
+    }
+    Some(lines)
 }
 
 fn one(
@@ -327,7 +340,7 @@ fn one(
         }
         return Ok(());
     }
-    let found = text_of(file, extension, stop)?;
+    let found = text_of(file, extension, true, stop)?;
     text.push('\n');
     match found {
         Some(found) if found.trim().is_empty() => text.push_str("(no text)"),
@@ -338,8 +351,7 @@ fn one(
             if let Ok(zip) = office::archive(file) {
                 text.push_str("\nA zip container with these entries:\n");
                 for name in zip.file_names().flatten().take(200) {
-                    text.push_str(&name);
-                    text.push('\n');
+                    text.push_str(&format!("- {}\n", name.replace(LINE_ENDS, " ")));
                 }
             }
         }
