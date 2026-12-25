@@ -20,8 +20,12 @@ class FileCard extends StatelessWidget {
     this.picture,
     this.changesOpen = false,
     this.onChanges,
+    this.pageHeight = 360,
   });
   final MadeFile file;
+
+  /// How high the picture and its mat are.
+  final double pageHeight;
 
   /// Whether the changed lines are shown, and how that is asked for.
   final bool changesOpen;
@@ -141,6 +145,7 @@ class FileCard extends StatelessWidget {
           picture: picture,
           label: t.pagePicture(file.name),
           onOpen: openable ? onOpen : null,
+          height: pageHeight,
         ),
       slip,
     ]);
@@ -512,10 +517,12 @@ class _Page extends StatelessWidget {
     required this.picture,
     required this.label,
     required this.onOpen,
+    required this.height,
   });
   final ImageProvider? picture;
   final String label;
   final VoidCallback? onOpen;
+  final double height;
 
   @override
   Widget build(BuildContext context) => Semantics(
@@ -529,8 +536,9 @@ class _Page extends StatelessWidget {
       child: GestureDetector(
         onTap: onOpen,
         child: Container(
-          height: 360,
-          padding: const EdgeInsets.all(16),
+          height: height,
+          // A low page keeps its size by a narrower mat.
+          padding: EdgeInsets.all(height < 200 ? 8 : 16),
           color: SandyColors.of(context).muted.withValues(alpha: .14),
           child: picture == null
               ? null

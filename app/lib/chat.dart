@@ -140,11 +140,15 @@ class ChatTurn extends StatelessWidget {
     required this.onUsage,
     required this.onUnfold,
     required this.onAll,
+    required this.room,
     this.free = false,
     this.answerKey,
   });
   final ChatEntry turn;
   final Chat chat;
+
+  /// The height the chat and the box share, by which cards are sized.
+  final double room;
   final ValueChanged<MadeFile> onOpen;
   final ValueChanged<MadeFile> onReveal;
   final void Function(WorkItem work, WorkControl control) onControl;
@@ -222,6 +226,11 @@ class ChatTurn extends StatelessWidget {
                           key: ValueKey(file.fileId),
                           file: file,
                           hasPicture: Chat.hasPicture(file),
+                          // In a low window the page gives way, so that the
+                          // name and Open are seen with the first sentence.
+                          // What is taken off is the box and that sentence
+                          // and the slip.
+                          pageHeight: (room - 420).clamp(104, 360),
                           picture: chat.pictures[file.fileId],
                           onOpen: () => onOpen(file),
                           onReveal: () => onReveal(file),

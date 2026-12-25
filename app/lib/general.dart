@@ -1442,7 +1442,8 @@ class GeneralScreenState extends State<GeneralScreen>
       // Nearest the box, where the person looks.
       if (_connectCard() case final card?)
         Padding(padding: const EdgeInsets.only(top: 16), child: card),
-      for (final turn in _chat.turns.reversed) _turnView(turn),
+      for (final turn in _chat.turns.reversed)
+        _turnView(turn, constraints.maxHeight),
     ];
     if (constraints.maxHeight < scale.scale(320)) {
       // Too short to dock: everything scrolls, starting at the editor.
@@ -2542,10 +2543,13 @@ class GeneralScreenState extends State<GeneralScreen>
     );
   }
 
-  Widget _turnView(ChatEntry turn) => ChatTurn(
+  /// [room] is the height the chat and the box share. It does not move while the
+  /// person writes, so neither do the cards.
+  Widget _turnView(ChatEntry turn, double room) => ChatTurn(
     key: _turnKeys.putIfAbsent(turn.messageId, GlobalKey.new),
     turn: turn,
     chat: _chat,
+    room: room,
     onOpen: (file) => _openFiles(turn, file: file),
     onReveal: (file) => _openFiles(turn, file: file, reveal: true),
     onControl: _control,

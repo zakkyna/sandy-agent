@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -16,7 +18,20 @@ List<Object?> answered(String words, List<Object?> files) => [
   ),
 ];
 
+/// The app's own letters, so that what is in view is measured as a person sees
+/// it.
+Future<void> _letters() async {
+  final loader = FontLoader('Atkinson');
+  for (final weight in const ['Regular', 'Medium', 'SemiBold']) {
+    final file = File('assets/fonts/AtkinsonHyperlegibleNext-$weight.ttf');
+    loader.addFont(Future.value(ByteData.sublistView(file.readAsBytesSync())));
+  }
+  await loader.load();
+}
+
 void main() {
+  setUpAll(_letters);
+
   // Use, U24: a person has prices changed in their own list and reads what
   // changed before handing the file on.
   testWidgets('the card says what changed and shows the lines when pressed', (
@@ -67,11 +82,7 @@ void main() {
       expect(find.text('salt   5,000'), findsNothing);
       expect(
         tester.getSemantics(find.text(line)),
-        containsSemantics(
-          isButton: true,
-          hasExpandedState: true,
-          isExpanded: false,
-        ),
+        isSemantics(isButton: true, hasExpandedState: true, isExpanded: false),
       );
       await tester.ensureVisible(find.text(line));
       await tester.pumpAndSettle();
@@ -130,5 +141,58 @@ void main() {
     await tester.tap(line);
     await tester.pumpAndSettle();
     expect(find.text('Only the first 100 are listed'), findsOneWidget);
+  });
+
+  // Use: on a small laptop window a person sees the file's name and its Open
+  // button together with what Sandy answered, without scrolling.
+  testWidgets('a short window shows the name and Open below a smaller page', (
+    tester,
+  ) async {
+    for (final (size, language, first, open) in const [
+      (Size(800, 600), 'en-US', 'Here is your invoice.', 'Open'),
+      (Size(800, 600), 'id-ID', 'Ini tagihan Anda.', 'Buka'),
+      (Size(390, 844), 'en-US', 'Here is your invoice.', 'Open'),
+    ]) {
+      await start(
+        tester,
+        language: language,
+        size: size,
+        turns: answered('$first\n\nThe total is 120,000.', [
+          {
+            ...file('Invoice.pdf', 'application/pdf', version: 2, pages: 1),
+            'changed': {
+              'against': 'Invoice.pdf',
+              'changed': 1,
+              'added': 0,
+              'gone': 0,
+              'lines': [
+                {'before': 'a', 'after': 'b'},
+              ],
+            },
+          },
+        ]),
+      );
+      await tester.pumpAndSettle();
+      final chat = tester.getRect(find.byType(ListView));
+      for (final seen in [
+        find.text(first),
+        find.text('Invoice.pdf'),
+        find.text(open),
+      ]) {
+        final rect = tester.getRect(seen);
+        expect(rect.top, greaterThanOrEqualTo(chat.top), reason: '$size $seen');
+        expect(
+          rect.bottom,
+          lessThanOrEqualTo(chat.bottom),
+          reason: '$size $seen',
+        );
+      }
+      // Still a page that can be made out.
+      final page = find.ancestor(
+        of: find.byType(Image),
+        matching: find.byType(Container),
+      );
+      expect(tester.getSize(page.first).height, greaterThan(100));
+    }
   });
 }
