@@ -63,7 +63,7 @@ fn is_svg(mut text: &str) -> bool {
 struct Page<'a> {
     /// An HTML page, or an SVG drawing by its ending.
     file: &'a Path,
-    /// Where the files it names lie. None for none at all.
+    /// Where the files it names lie. None for a page that gets none.
     job: Option<&'a Path>,
 }
 
@@ -98,7 +98,6 @@ fn render(
     for made in [&cache, &out, &empty] {
         fs::create_dir(made).map_err(failed)?;
     }
-    let job = page.job.unwrap_or(&empty);
     // The sandbox reads nothing but the job and these folders.
     let copy = cache.join(if extension(page.file) == "svg" {
         "page.svg"
@@ -118,13 +117,13 @@ fn render(
             params: &[
                 ("PROGRAM", &program),
                 ("BESIDE", beside),
-                ("JOB", job),
+                ("JOB", page.job.unwrap_or(&empty)),
                 ("CACHE", &cache),
                 ("OUT", &out),
             ],
             command: &[
                 program.as_os_str(),
-                job.as_os_str(),
+                page.job.map_or(OsStr::new("-"), Path::as_os_str),
                 copy.as_os_str(),
                 result.as_os_str(),
                 OsStr::new(paper),
@@ -155,8 +154,14 @@ fn render(
             return Err(format!("Nothing was made: {why}."));
         }
     }
-    let info =
+    let info: Value =
         serde_json::from_slice(&ran.output.shown).map_err(|_| "Sandy's maker gave no answer.")?;
+    if let Some(fault) = info["fault"].as_str() {
+        return Err(format!(
+            "Nothing was made: the drawing is not valid SVG: {}. In that place write & as &amp; and < as &lt; in text, and close every tag.",
+            quoted(fault)
+        ));
+    }
     let size = fs::symlink_metadata(&result).map_err(failed)?;
     if !size.is_file() || size.len() > LARGEST {
         return Err("Nothing was made: the file is larger than 100 MB.".into());
@@ -179,8 +184,25 @@ fn forget_old(folder: &Path) {
     }
 }
 
-/// What the helper found wrong with what it made, and what to change, for the
-/// brain to mend.
+/// The job, unless this page came from outside: such a page could take other files
+/// of the person into the document, where nobody sees them.
+fn trusted<'a>(root: &'a Path, page: &Path) -> Option<&'a Path> {
+    (!page.starts_with(root.join("attached"))).then_some(root)
+}
+
+/// What a page says, among Sandy's own words: short, on one line and in quotes, so
+/// that it cannot pass for them.
+fn quoted(text: &str) -> String {
+    let plain = text.replace(|c: char| c.is_control() || c == '"', " ");
+    let mut short: String = plain.split_whitespace().collect::<Vec<_>>().join(" ");
+    if let Some((end, _)) = short.char_indices().nth(120) {
+        short.replace_range(end.., "...");
+    }
+    format!("\"{short}\"")
+}
+
+/// What went into it and what the helper found wrong with it, and what to change,
+/// for the brain to mend.
 fn wrong(info: &Value) -> String {
     let mut text = String::new();
     if let Some(wide) = info["wider"].as_u64() {
@@ -207,14 +229,22 @@ fn wrong(info: &Value) -> String {
     if info["numbers"] == true {
         text.push_str("\nPage numbers are wrong: counter(page) and counter(pages) count only in something with position:fixed. Put them in a footer with position:fixed and bottom:0.");
     }
-    if info["hidden"] == true {
-        text.push_str("\nSomething with position:fixed lies over text and hides it. Give it z-index:-1 to put it behind, or leave it room with padding.");
+    if let Some(words) = info["unseen"].as_str() {
+        text.push_str(&format!("\nSome words do not show, or not whole: {}. Something lies over them, or they have the colour of what is behind them. Give what has position:fixed z-index:-1 to put it behind, or leave it room with padding.", quoted(words)));
     }
     if info["edge"] == true {
         text.push_str("\nText is at the very edge of the paper where a page goes on, and a printer may cut it: a coloured box runs over the end of the page. Give @page a margin, or keep the box on one page with break-inside:avoid.");
     }
     if info["cut"] == true {
         text.push_str("\nThe end of a page cuts through a picture or a line of text: what stands side by side ends at different heights. Put it in rows that end together, with display:grid and grid-template-columns.");
+    }
+    if info["torn"] == true && info["cut"] != true {
+        text.push_str("\nThe end of a page cuts through a box or table that would fit on one page. Where boxes stand side by side, put them in rows that end together, with display:grid and grid-template-columns.");
+    }
+    if info["rest"] == true {
+        text.push_str(
+            "\nA box goes on below the last page with nothing more in it. That part was left out.",
+        );
     }
     if info["columns"] == true {
         text.push_str("\nA block with CSS columns is taller than a page, so its first column goes down all the pages before the second begins. Use a block of columns for each page, or display:grid with grid-template-columns:1fr 1fr.");
@@ -231,14 +261,31 @@ fn wrong(info: &Value) -> String {
     if info["scripts"] == true {
         text.push_str("\nScripts did not run, so anything they would draw is missing. Write the content without scripts: a chart is shapes in an SVG drawing.");
     }
-    let refused: Vec<&str> = info["refused"]
-        .as_array()
-        .into_iter()
-        .flatten()
+    let list = |name: &str| info[name].as_array().cloned().unwrap_or_default();
+    let loaded: Vec<String> = list("loaded")
+        .iter()
         .filter_map(Value::as_str)
+        .map(quoted)
         .collect();
+    if !loaded.is_empty() {
+        let more = info["more"].as_u64().unwrap_or(0);
+        text.push_str(&format!(
+            "\nLoaded from this job: {}{}.",
+            loaded.join(", "),
+            if more > 0 {
+                format!(" and {more} more")
+            } else {
+                String::new()
+            }
+        ));
+    }
+    let refused = list("refused");
     if !refused.is_empty() {
-        text.push_str(&format!("\nNot loaded:\n{}", refused.join("\n")));
+        text.push_str("\nNot loaded:");
+    }
+    for one in &refused {
+        let [address, why] = [0, 1].map(|at| one[at].as_str().unwrap_or_default());
+        text.push_str(&format!("\n{}: {why}", quoted(address)));
     }
     text
 }
@@ -293,7 +340,7 @@ pub(super) fn make_document(
     let path = job.root.join("out").join(name);
     let page = Page {
         file: &file,
-        job: Some(&job.root),
+        job: trusted(&job.root, &file),
     };
     let (info, bytes) = render(page, &kind, paper, landscape, width, stop).map_err(|why| {
         // An earlier draft of this name must not pass for what was not made.
@@ -349,7 +396,7 @@ pub(super) fn picture(
         .map_err(|e| e.to_string())?;
     let page = Page {
         file: named.path(),
-        job,
+        job: job.and_then(|root| trusted(root, file)),
     };
     let (info, bytes) = render(page, "png", "A4", false, 1000, stop)?;
     Ok((bytes, wrong(&info)))
