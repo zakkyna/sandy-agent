@@ -564,18 +564,22 @@ class ResultHistory extends StatefulWidget {
     required this.versions,
     required this.pages,
     required this.onOpen,
-    required this.onSave,
+    this.onSave,
     this.onRevise,
     this.onRedo,
+    this.selected,
   }) : assert(versions.length > 0);
 
   /// Newest first.
   final List<ResultView> versions;
 
-  /// Page pictures by result ID.
-  final Map<String, ImageProvider> pages;
+  /// Page pictures by version number. All versions share one result ID.
+  final Map<int, ImageProvider> pages;
   final ValueChanged<ResultView> onOpen;
-  final ValueChanged<ResultView> onSave;
+  final ValueChanged<ResultView>? onSave;
+
+  /// The version shown first, when not the newest.
+  final int? selected;
 
   /// Only the newest version can be changed further.
   final VoidCallback? onRevise;
@@ -586,7 +590,7 @@ class ResultHistory extends StatefulWidget {
 }
 
 class _ResultHistoryState extends State<ResultHistory> {
-  String? _shown;
+  late int? _shown = widget.selected;
 
   @override
   Widget build(BuildContext context) {
@@ -595,18 +599,18 @@ class _ResultHistoryState extends State<ResultHistory> {
     final text = Theme.of(context).textTheme;
     final newest = widget.versions.first;
     final shown = widget.versions.firstWhere(
-      (v) => v.id == _shown,
+      (v) => v.version == _shown,
       orElse: () => newest,
     );
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         ResultSheet(
-          key: ValueKey(shown.id),
+          key: ValueKey(shown.version),
           result: shown,
-          page: widget.pages[shown.id],
+          page: widget.pages[shown.version],
           onOpen: () => widget.onOpen(shown),
-          onSave: () => widget.onSave(shown),
+          onSave: widget.onSave == null ? null : () => widget.onSave!(shown),
           onRevise: shown == newest ? widget.onRevise : null,
           onRedo: widget.onRedo,
         ),
@@ -623,7 +627,7 @@ class _ResultHistoryState extends State<ResultHistory> {
               checked: version == shown,
               child: InkWell(
                 key: Key('version-${version.version}'),
-                onTap: () => setState(() => _shown = version.id),
+                onTap: () => setState(() => _shown = version.version),
                 child: Container(
                   constraints: const BoxConstraints(minHeight: 48),
                   padding: const EdgeInsets.symmetric(vertical: 8),

@@ -11,6 +11,7 @@ import 'package:sandy/draft.dart';
 import 'package:sandy/host.dart';
 import 'package:sandy/launcher.dart';
 import 'package:sandy/ports.dart';
+import 'package:sandy/question.dart';
 import 'package:sandy/result.dart';
 
 import 'support.dart';
@@ -64,6 +65,18 @@ class Program {
   });
 }
 
+/// Lets what is still being asked of the program arrive, then takes the screen
+/// away.
+Future<void> leave(WidgetTester tester) async {
+  for (var i = 0; i < 60; i++) {
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 25)),
+    );
+    await tester.pump(const Duration(milliseconds: 200));
+  }
+  await tester.pumpWidget(const SizedBox());
+}
+
 /// Lets the program answer in real time until [done], then fails if it never is.
 Future<void> until(WidgetTester tester, bool Function() done) async {
   for (var i = 0; i < 200 && !done(); i++) {
@@ -105,22 +118,32 @@ class FakeHost implements HostClient {
     List<Object?> results = const [],
     List<Object?> work = const [],
     List<Object?> replies = const [],
-  }) => news.add(
-    decodeReply({
-      'protocol': {'major': 1, 'minor': 0},
-      'status': 'ok',
-      'view': {
-        'viewRef': 'general',
-        'revision': '${++_revision}',
-        'messages': messages,
-        'results': results,
-        'questions': <Object?>[],
-        'work': work,
-        'replies': replies,
-      },
-    }),
-  );
+    List<Object?> questions = const [],
+  }) {
+    _view = {
+      'viewRef': 'general',
+      'revision': '${++_revision}',
+      'messages': messages,
+      'results': results,
+      'questions': questions,
+      'work': work,
+      'replies': replies,
+    };
+    news.add(_overview());
+  }
+
   int _revision = 0;
+  Map<String, Object?> _view = const {};
+
+  /// What the program answers when it is asked for General now, if that is
+  /// not what it last told.
+  List<Object?>? workNow;
+
+  HostReply _overview() => decodeReply({
+    'protocol': {'major': 1, 'minor': 0},
+    'status': 'ok',
+    'view': {..._view, 'work': ?workNow},
+  });
 
   @override
   Future<HostReply> exchange(Map<String, Object?> request) async {
@@ -138,9 +161,37 @@ class FakeHost implements HostClient {
             (offset + (request['length']! as int)).clamp(0, bytes.length),
           ),
         );
+      case 'GetOverview':
+        return _overview();
+      case 'ControlWork' || 'ReviseDirection':
+        sent.add(request);
+        return const RefusedReply('unavailable');
       default:
         return const RefusedReply('unavailable');
     }
+  }
+}
+
+/// Passes everything on, and loses the reply to the first request that was
+/// sent.
+class LosesReply implements HostClient {
+  LosesReply(this.real);
+  final HostClient real;
+  final asked = <Object?>[];
+  bool _lost = false;
+
+  @override
+  Stream<HostReply> get updates => real.updates;
+
+  @override
+  Future<HostReply> exchange(Map<String, Object?> request) async {
+    final reply = await real.exchange(request);
+    asked.add(request['operation']);
+    if (request['operation'] == 'SubmitMessage' && !_lost) {
+      _lost = true;
+      throw const SocketException('reply lost');
+    }
+    return reply;
   }
 }
 
@@ -386,6 +437,18 @@ void main() {
     host.show(messages: [message('m1', 'Please')], results: [card('m1')]);
     await tester.pumpAndSettle();
     expect(pageOf(tester)?.last, 1);
+    // While the next one is made, the old card stays and says so.
+    host.show(
+      messages: [message('m1', 'Please'), message('m2', 'Change it')],
+      results: [card('m1')],
+      work: [
+        {...work('m1', 'running'), 'workId': card('m1')['outcomeId']},
+      ],
+    );
+    await tester.pump();
+    await tester.pump();
+    expect(find.byType(ResultSheet), findsOneWidget);
+    expect(find.text('A new version is being made'), findsOneWidget);
     host.show(
       messages: [message('m1', 'Please'), message('m2', 'Change it')],
       results: [
@@ -394,6 +457,180 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(find.byType(ResultSheet), findsOneWidget);
+    expect(find.text('A new version is being made'), findsNothing);
     expect(pageOf(tester)?.last, 2);
+  });
+
+  testWidgets('one change gives a new card with the new amount, and the older '
+      'version opens with its own bytes', (tester) async {
+    final host = Program().host();
+    final opened = <(String, Uint8List)>[];
+    await pumpApp(
+      tester,
+      DraftStore(tempDir()),
+      host: host,
+      ports: Ports(
+        files: Picks([bakery]),
+        transfer: HostTransfer(host),
+        open: (title, version, bytes) async => opened.add((version, bytes)),
+      ),
+      // Both cards on the screen at once.
+      size: const Size(1000, 2000),
+    );
+    await tester.tap(byKey('example-0'));
+    await tester.pump();
+    await tester.tap(byKey('send'));
+    await until(tester, () => pageOf(tester) != null);
+    await tester.tap(byKey('open-result'));
+    await until(tester, () => opened.length == 1);
+
+    await tester.tap(byKey('revise-result'));
+    await tester.pump();
+    expect(find.text('Changing: Bakery'), findsOneWidget);
+    expect(find.text('What should change?'), findsOneWidget);
+    await tester.tap(byKey('cancel-about'));
+    await tester.pump();
+    expect(find.text('Changing: Bakery'), findsNothing);
+    await tester.tap(byKey('revise-result'));
+    await tester.pump();
+    await say(tester, 'Change banana bread to 48,000');
+    await until(
+      tester,
+      () => shows(find.textContaining('banana bread is now Rp48.000')),
+    );
+    // Which file was meant stands on the message it was sent with.
+    expect(find.text('Changing: Bakery'), findsOneWidget);
+    expect(find.byType(ResultSheet), findsOneWidget);
+    await tester.tap(byKey('open-result'));
+    await until(tester, () => opened.length == 2);
+    expect(opened.last.$1, '2');
+    expect(opened.last.$2, isNot(opened.first.$2));
+
+    await tester.tap(byKey('previous-version'));
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.descendant(
+        of: find.byType(ResultHistory),
+        matching: byKey('open-result'),
+      ),
+    );
+    await until(tester, () => opened.length == 3);
+    expect(opened.last.$1, '1');
+    expect(opened.last.$2, opened.first.$2);
+    await leave(tester);
+  });
+
+  testWidgets('two items with one name ask which, and one press finishes the '
+      'change', (tester) async {
+    final host = Program().host();
+    final breads = File('${tempDir().path}/breads.csv')
+      ..writeAsStringSync(
+        'product,price (Rp)\nbread,30000\nbread,45000\nrolls,18000\n',
+      );
+    await pumpApp(
+      tester,
+      DraftStore(tempDir()),
+      host: host,
+      ports: Ports(files: Picks([breads.path]), transfer: HostTransfer(host)),
+      size: const Size(1000, 1400),
+    );
+    await tester.tap(byKey('example-0'));
+    await tester.pump();
+    await tester.tap(byKey('send'));
+    await until(tester, () => pageOf(tester) != null);
+    await say(tester, 'Change bread to 48,000');
+    await until(tester, () => shows(find.byType(QuestionCard)));
+    expect(find.textContaining('line 1'), findsOneWidget);
+    await tester.tap(find.textContaining('line 2'));
+    await tester.pump();
+    await until(
+      tester,
+      () => shows(find.textContaining('bread is now Rp48.000, was Rp45.000')),
+    );
+    expect(find.byType(QuestionCard), findsNothing);
+    await leave(tester);
+  });
+
+  testWidgets('an answer given long after the question is sent with what the '
+      'program says now', (tester) async {
+    final host = FakeHost();
+    await pumpApp(tester, DraftStore(tempDir()), host: host);
+    Map<String, Object?> waiting(String scope) => {
+      ...work('m1', 'waiting'),
+      'scopeRef': scope,
+    };
+    host
+      ..workNow = [waiting('scope_new')]
+      ..show(
+        messages: [message('m1', 'Please')],
+        work: [waiting('scope_old')],
+        questions: [
+          {
+            'questionId': 'q1',
+            'workId': 'work',
+            'messageId': 'm1',
+            'body': 'duplicate_name',
+            'detail': {
+              'code': 'duplicate_name',
+              'named': 'bread',
+              'choices': [
+                {
+                  'choiceId': 'c1',
+                  'name': 'bread',
+                  'row': 1,
+                  'amount': 'Rp30.000',
+                  'change': {'kind': 'text_choice', 'text': 'bread #1'},
+                },
+              ],
+            },
+          },
+        ],
+      );
+    await tester.pumpAndSettle();
+    await tester.tap(byKey('choice-c1'));
+    await tester.pump();
+    expect(host.sent, hasLength(1));
+    expect(host.sent.single['scopeRef'], 'scope_new');
+  });
+
+  testWidgets('a running change can be stopped and taken up again', (
+    tester,
+  ) async {
+    final host = FakeHost();
+    await pumpApp(tester, DraftStore(tempDir()), host: host);
+    void show(String state) => host.show(
+      messages: [message('m1', 'Please')],
+      work: [work('m1', state)],
+    );
+    show('running');
+    await tester.pump();
+    await tester.pump();
+    await tester.tap(byKey('stop'));
+    await tester.pump();
+    expect(host.sent, hasLength(1));
+    expect(host.sent.single['control'], 'pause');
+    show('paused');
+    await tester.pump();
+    await tester.pump();
+    expect(find.text('Stopped'), findsOneWidget);
+    await tester.tap(byKey('resume'));
+    await tester.pump();
+    expect(host.sent.last['control'], 'resume');
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  test('a lost reply is recovered by its command id and nothing is sent '
+      'twice', () async {
+    final host = LosesReply(Program().host());
+    final request =
+        (ComposerDraft(draftId: 'd1')..content = const Content('Hi')).freeze(
+          commandId: 'c1',
+          authorityGeneration: localAuthority,
+          clientMessageId: 'm1',
+        );
+    expect(await submit(host, request), isA<SentReply>());
+    expect(host.asked, ['SubmitMessage', 'GetReceipt']);
+    final now = await host.exchange(getGeneral);
+    expect((now as OverviewReply).messages, hasLength(1));
   });
 }

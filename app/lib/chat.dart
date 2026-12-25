@@ -62,6 +62,7 @@ class Chat extends ChangeNotifier {
       if (card.workId.isEmpty) continue;
       _fetchPage((card.id, card.version));
       for (final version in card.olderVersions) {
+        _fetchPage((card.id, version));
         _fetchOlder((card.id, version));
       }
     }
@@ -256,7 +257,11 @@ class ChatTurn extends StatelessWidget {
     required this.onChoose,
     required this.onOpen,
     required this.onRevise,
+    required this.onVersions,
+    required this.onAnswer,
+    required this.answering,
     required this.onStop,
+    required this.onResume,
   });
   final Turn turn;
   final Chat chat;
@@ -268,7 +273,15 @@ class ChatTurn extends StatelessWidget {
   final ValueChanged<FileChoice> onChoose;
   final ValueChanged<ResultCard> onOpen;
   final ValueChanged<ResultCard> onRevise;
+
+  /// Opens the versions of a file at this one.
+  final ValueChanged<ResultCard> onVersions;
+  final void Function(SandyQuestion question, String choiceId) onAnswer;
+
+  /// Questions whose answer is on its way.
+  final Set<String> answering;
   final ValueChanged<WorkItem> onStop;
+  final ValueChanged<WorkItem> onResume;
 
   @override
   Widget build(BuildContext context) {
@@ -301,14 +314,15 @@ class ChatTurn extends StatelessWidget {
               child: WorkLine(
                 state: state,
                 onStop: state.active ? () => onStop(work!) : null,
+                onResume: () => onResume(work!),
               ),
             ),
           if (question != null)
             Padding(
               padding: const EdgeInsets.only(top: 12),
               child: QuestionCard(
-                sending: true,
-                onAnswer: (_) {},
+                sending: answering.contains(question.questionId),
+                onAnswer: (answer) => onAnswer(question, answer.choice),
                 question: QuestionView(
                   id: question.questionId,
                   text: questionWords(t, question),
@@ -317,6 +331,14 @@ class ChatTurn extends StatelessWidget {
                       Choice(choice.choiceId, _choice(t, question, choice)),
                   ],
                 ),
+              ),
+            ),
+          if (card != null && chat.renewing(card))
+            Padding(
+              padding: const EdgeInsets.only(top: 16),
+              child: Text(
+                t.newVersionComing,
+                style: text.bodyMedium!.copyWith(color: c.ink2),
               ),
             ),
           if (card != null)
@@ -338,6 +360,16 @@ class ChatTurn extends StatelessWidget {
                     ? t.notAllChecked
                     : resultSentence(t, resultView(earlier)),
                 style: text.titleMedium!.copyWith(color: c.ink2),
+              ),
+            ),
+            Align(
+              alignment: AlignmentDirectional.centerStart,
+              child: TextButton(
+                key: const Key('previous-version'),
+                // In line with the sentence above it.
+                style: TextButton.styleFrom(padding: EdgeInsets.zero),
+                onPressed: () => onVersions(earlier),
+                child: Text(t.previousVersion),
               ),
             ),
           ],

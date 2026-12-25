@@ -357,8 +357,17 @@ class ComposerController extends TextEditingController {
     notifyListeners();
   }
 
+  /// The file a change is about stays behind the attached ones.
   void addFiles(List<Ref> added) {
-    if (added.isNotEmpty) _change(() => _files = [..._files, ...added]);
+    if (added.isEmpty) return;
+    bool about(Ref f) => f.target == 'result';
+    _change(
+      () => _files = [
+        ..._files.where((f) => !about(f)),
+        ...added,
+        ..._files.where(about),
+      ],
+    );
   }
 
   /// Where the item [id] stands in the sentence, if it does.

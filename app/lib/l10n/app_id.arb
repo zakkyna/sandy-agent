@@ -245,5 +245,8 @@
   "askChange": "Apa yang perlu diubah? Tulis misalnya: ubah brownies jadi 35.000",
   "rowNumber": "baris {row}",
   "aboutFile": "Mengubah: {title}",
-  "openFailed": "File itu belum bisa dibuka. Coba lagi."
+  "openFailed": "File itu belum bisa dibuka. Coba lagi.",
+  "changeHint": "Apa yang perlu diubah?",
+  "newVersionComing": "Versi baru sedang dibuat",
+  "previousVersion": "Versi sebelumnya"
 }

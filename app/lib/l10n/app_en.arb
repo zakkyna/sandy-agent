@@ -619,5 +619,11 @@
       }
     }
   },
-  "openFailed": "The file could not be opened. Try again."
+  "openFailed": "The file could not be opened. Try again.",
+  "changeHint": "What should change?",
+  "@changeHint": {"description": "Hint in the box while a change to a file is being written"},
+  "newVersionComing": "A new version is being made",
+  "@newVersionComing": {"description": "Above a file while a newer version of it is being made"},
+  "previousVersion": "Previous version",
+  "@previousVersion": {"description": "Opens the version a newer one replaced"}
 }

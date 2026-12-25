@@ -8,6 +8,12 @@ Start for free or connect an AI subscription you already have. Either way, you c
 
 > **Project status** · Design and implementation plan. There is no downloadable Sandy app yet. The first build will use Rust for the agent on your computer or server and Flutter for the desktop and phone interface. The [handoff](CONTEXT.txt) tracks what has actually been tested.
 
+## Try the early version on a Mac
+
+1. With Xcode, Rust and Flutter 3.50.3 installed, run `scripts/open-app` in this folder.
+2. Add one price list (CSV or text), write "Make the menu PDF" or "Buatkan PDF menu" and press Send.
+3. Press "Ask for a change" and write, for example, "Change banana bread to 48,000". That is all it can do so far.
+
 ## What makes Sandy different?
 
 Imagine you run a bakery. Your price list is on the computer at the shop. Before heading out, you give Sandy access to that file and pair your phone.

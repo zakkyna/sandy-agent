@@ -22,6 +22,7 @@ import 'outbox.dart';
 import 'paste.dart';
 import 'picker.dart';
 import 'ports.dart';
+import 'result.dart';
 import 'saved.dart';
 import 'theme.dart';
 import 'welcome.dart';
@@ -484,7 +485,22 @@ class GeneralScreenState extends State<GeneralScreen>
       composer.files.isEmpty;
 
   bool get _canSend =>
-      !composer.content.isEmpty && !_unavailable && _stale == null && _fits;
+      !composer.content.isEmpty &&
+      // Which file is meant says nothing about what to change.
+      !(_about != null && composer.text.trim().isEmpty && _attached.isEmpty) &&
+      !_unavailable &&
+      _stale == null &&
+      _fits;
+
+  /// The finished file that the next message is about.
+  Ref? get _about =>
+      composer.files.where((f) => f.target == 'result').firstOrNull;
+
+  /// The files listed beside the text.
+  List<Ref> get _attached => [
+    for (final f in composer.files)
+      if (f.target != 'result') f,
+  ];
 
   @visibleForTesting
   bool get canSend => _canSend;
@@ -663,15 +679,14 @@ class GeneralScreenState extends State<GeneralScreen>
     }
     final query = picker.query(composer.text, composer.selection);
     // Without an index or a file there is nothing to suggest.
-    if (query == null ||
-        (widget.ports.catalog == null && composer.files.isEmpty)) {
+    if (query == null || (widget.ports.catalog == null && _attached.isEmpty)) {
       return _closePicker();
     }
     picker.show(
       picker.results(
         query,
         _catalog ?? const CatalogSnapshot(),
-        composer.files,
+        _attached,
         _language,
       ),
     );
@@ -844,7 +859,7 @@ class GeneralScreenState extends State<GeneralScreen>
 
   Widget _choiceMenu(VoidCallback close) => ChoiceMenu(
     snapshot: _catalog ?? const CatalogSnapshot(),
-    files: composer.files,
+    files: _attached,
     language: _language,
     commands: _menuCommands(close),
     onChoose: (item) {
@@ -1385,7 +1400,7 @@ class GeneralScreenState extends State<GeneralScreen>
     final t = AppLocalizations.of(context);
     final c = SandyColors.of(context);
     final text = Theme.of(context).textTheme;
-    final files = composer.files;
+    final files = _attached;
     final transfer = widget.ports.transfer;
     final computer = transfer?.computer ?? '';
     final muted = text.bodySmall!.copyWith(color: c.muted);
@@ -1885,7 +1900,7 @@ class GeneralScreenState extends State<GeneralScreen>
       focusNode: _focus,
       scrollController: _scroll,
       label: t.composerLabel,
-      hint: t.composerHint,
+      hint: _about == null ? t.composerHint : t.changeHint,
       sendLabel: t.send,
       onSend: send,
       enterAddsLine: widget.settings.enterAddsLine,
@@ -1895,7 +1910,11 @@ class GeneralScreenState extends State<GeneralScreen>
       onExpand: _toggleExpanded,
       onAttach: widget.ports.files == null ? null : browse,
       onSuggestion: _takeSuggestion,
-      header: scope.replyId == null && scope.editId == null && problem == null
+      header:
+          scope.replyId == null &&
+              scope.editId == null &&
+              problem == null &&
+              _about == null
           ? null
           : Padding(
               padding: const EdgeInsets.fromLTRB(16, 8, 8, 0),
@@ -1937,6 +1956,30 @@ class GeneralScreenState extends State<GeneralScreen>
                             _focus.requestFocus();
                           },
                           tooltip: t.cancelReply,
+                        ),
+                      ],
+                    ),
+                  if (_about case final about?)
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            t.aboutFile(about.label),
+                            style: quiet,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                        _tool(
+                          context,
+                          'cancel-about',
+                          Icons.close,
+                          t.cancel,
+                          () {
+                            composer.removeFile(about.id);
+                            _focus.requestFocus();
+                          },
+                          alwaysNamed: true,
                         ),
                       ],
                     ),
@@ -2337,9 +2380,95 @@ class GeneralScreenState extends State<GeneralScreen>
     },
     onChoose: (choice) => _sendAbout(turn.message, choice),
     onOpen: _openFile,
-    onRevise: (_) => _focus.requestFocus(),
+    onRevise: _askChange,
+    onVersions: _openVersions,
+    onAnswer: _answer,
+    answering: _answering,
     onStop: (work) => _control(work, WorkControl.pause),
+    onResume: (work) => _control(work, WorkControl.resume),
   );
+
+  /// The next message is about this file.
+  void _askChange(ResultCard card) {
+    if (_about case final old?) composer.removeFile(old.id);
+    composer.addFiles([
+      Ref.reference('result', card.id, card.version, card.title),
+    ]);
+    _focus.requestFocus();
+  }
+
+  /// Questions whose answer is on its way.
+  final _answering = <String>{};
+
+  /// What an answer may change is only offered for a few minutes, so it is
+  /// asked for at the press.
+  Future<void> _answer(SandyQuestion question, String choiceId) async {
+    final host = widget.host!;
+    final choice = question.choices.firstWhere((c) => c.choiceId == choiceId);
+    setState(() => _answering.add(question.questionId));
+    try {
+      final now = await host.exchange(getGeneral);
+      final work = now is OverviewReply
+          ? now.work.where((w) => w.workId == question.workId).firstOrNull
+          : null;
+      if (work?.scopeRef != null) {
+        final reply = await host.exchange(
+          answerQuestion(
+            commandId: newId(),
+            authorityGeneration: localAuthority,
+            work: work!,
+            choice: choice,
+          ),
+        );
+        if (reply is! RefusedReply) return;
+      }
+    } on Exception {
+      // Not taken, so it can be pressed again.
+    }
+    if (mounted) setState(() => _answering.remove(question.questionId));
+  }
+
+  /// Every version of a file, opened at the one that [card] is.
+  void _openVersions(ResultCard card) {
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (context) => Scaffold(
+          appBar: AppBar(title: Text(card.title)),
+          body: ListenableBuilder(
+            listenable: _chat,
+            builder: (context, _) {
+              final versions = _chat.versionsOf(card.id);
+              ResultCard of(ResultView view) =>
+                  versions.firstWhere((v) => v.version == '${view.version}');
+              return SingleChildScrollView(
+                padding: const EdgeInsets.all(16),
+                // One column, as wide as a card.
+                child: Center(
+                  child: SizedBox(
+                    width: 640,
+                    child: ResultHistory(
+                      versions: [for (final v in versions) resultView(v)],
+                      pages: {
+                        for (final v in versions)
+                          resultView(v).version:
+                              ?_chat.pages[(v.id, v.version)],
+                      },
+                      selected: resultView(card).version,
+                      onOpen: (view) => _openFile(of(view)),
+                      onRevise: () {
+                        Navigator.of(context).pop();
+                        _askChange(versions.first);
+                      },
+                    ),
+                  ),
+                ),
+              );
+            },
+          ),
+        ),
+      ),
+    );
+  }
 
   /// The same words again, now about the file the person pointed at.
   void _sendAbout(SentMessage message, FileChoice choice) {
