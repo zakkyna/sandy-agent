@@ -195,6 +195,21 @@ fn wrong(info: &Value) -> String {
             info["wide"], info["holds"]
         ));
     }
+    if info["boxes"] == true {
+        text.push_str("\nBoxes in @page such as @bottom-right are not drawn, so their text and page numbers are missing. Write an element with position:fixed and bottom:0 instead: it is on every page, and counter(page) and counter(pages) count in it.");
+    }
+    if info["selected"] == true {
+        text.push_str("\n@page rules with a name or :first, :left or :right are not followed: every page has the paper and margins of the plain @page. For a cover to the edge use @page { margin: 0 } and give the other parts padding; a part on other paper needs a document of its own.");
+    }
+    if info["numbers"] == true {
+        text.push_str("\nPage numbers are wrong: counter(page) and counter(pages) count only in something with position:fixed. Put them in a footer with position:fixed and bottom:0.");
+    }
+    if info["hidden"] == true {
+        text.push_str("\nSomething with position:fixed lies over text and hides it. Give it z-index:-1 to put it behind, or leave it room with padding.");
+    }
+    if info["edge"] == true {
+        text.push_str("\nText is at the very edge of the paper where a page goes on, and a printer may cut it: a coloured box runs over the end of the page. Give @page a margin, or keep the box on one page with break-inside:avoid.");
+    }
     if info["columns"] == true {
         text.push_str("\nA block with CSS columns is taller than a page, so its first column goes down all the pages before the second begins. Use a block of columns for each page, or display:grid with grid-template-columns:1fr 1fr.");
     }

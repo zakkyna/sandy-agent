@@ -1130,6 +1130,135 @@ mod mac {
         assert!(pages[0].count(blue) == 0 && pages[2].count(blue) > 10_000);
     }
 
+    // Use: an invitation with a background fixed behind its words, then the same
+    // without the line that puts it behind.
+    #[test]
+    fn a_fixed_background_does_not_swallow_the_words() {
+        let job = Job::new();
+        let page = |behind: &str| {
+            format!(
+                "<style>.bg{{position:fixed;inset:0;background:#fbb;{behind}}}</style><div class=bg></div><h1>Lina and Omar invite you</h1>"
+            )
+        };
+        let said = job.make(json!({"name": "a.pdf", "html": page("z-index:-1")}));
+        assert!(!said.contains("hides it"), "{said}");
+        assert!(job.pages("out/a.pdf")[0].count(black) > 200, "{said}");
+        let said = job.make(json!({"name": "a.pdf", "html": page("")}));
+        assert!(said.contains("hides it"), "{said}");
+    }
+
+    // Use: a certificate as tall as the sheet, and a CV whose coloured side
+    // column is shorter than the other.
+    #[test]
+    fn a_page_does_not_end_in_a_boxs_empty_room() {
+        let job = Job::new();
+        let said = job.make(json!({"name": "a.pdf",
+            "html": "<div style='height:100vh;border:8px double #00c;box-sizing:border-box;display:flex;align-items:center;justify-content:center'><h1>Certificate</h1></div>"}));
+        assert!(said.contains(": 1 page,"), "{said}");
+        let years: String = (1..=12)
+            .map(|n| format!("<section style='break-inside:avoid;height:120px'>Year {n}</section>"))
+            .collect();
+        job.make(json!({"name": "a.pdf", "html": format!(
+            "<div style='display:flex'><aside style='width:150px;background:#cec'>Contact</aside><main>{years}</main></div>"
+        )}));
+        let read = job.read("out/a.pdf");
+        let first = read.split("[page ").nth(1).unwrap();
+        assert!(first.contains("Year 7"), "{read}");
+    }
+
+    // Use: two guest lists side by side, whose rows never end at one height.
+    #[test]
+    fn lists_side_by_side_begin_on_the_first_sheet() {
+        let job = Job::new();
+        let list = |hall: &str, rows: usize, more: &str| {
+            let rows: String = (1..=rows)
+                .map(|n| format!("<tr><td>Guest {hall}{n}{more}</td></tr>"))
+                .collect();
+            format!("<table><thead><tr><th>Hall {hall}</th></tr></thead>{rows}</table>")
+        };
+        let html = format!(
+            "<style>body{{font-family:Arial}}tr{{page-break-inside:avoid}}table{{flex:1;border-collapse:collapse}}td,th{{border-bottom:1px solid #aaa;padding:6px;text-align:left}}</style><h1>Seating</h1><div style='display:flex;gap:20px'>{}{}</div>",
+            list("A", 70, ""),
+            list("B", 44, "<br><small>window</small>")
+        );
+        let said = job.make(json!({"name": "a.pdf", "html": html}));
+        assert!(said.contains(": 3 pages,"), "{said}");
+        let read = job.read("out/a.pdf");
+        let first = read.split("[page ").nth(1).unwrap();
+        assert!(
+            first.contains("Guest A20") && first.contains("Guest B10"),
+            "{read}"
+        );
+    }
+
+    // Use: a menu with a frame and a numbered foot on every sheet, and page
+    // numbers written the ways a brain knows from other programs.
+    #[test]
+    fn every_sheet_has_its_frame_and_its_number() {
+        let job = Job::new();
+        let text = "<p>Soup of the day, with bread from the oven.</p>".repeat(60);
+        job.make(json!({"name": "a.pdf", "html": format!(
+            "<style>body::before{{content:'';position:fixed;inset:0;border:6px solid #c00}}footer{{position:fixed;bottom:8px;left:20px}}footer::after{{content:'Page ' counter(page) ' of ' counter(pages)}}</style><footer></footer>{text}"
+        )}));
+        let read = job.read("out/a.pdf");
+        let pages = job.pages("out/a.pdf");
+        assert!(pages.len() > 1, "{read}");
+        for (at, page) in pages.iter().enumerate() {
+            let number = format!("Page {} of {}", at + 1, pages.len());
+            assert!(read.contains(&number), "{read}");
+            assert!(page.count(red) > 1000, "{}", page.said);
+        }
+        let said = job.make(json!({"name": "a.pdf", "html":
+            "<style>@page{@bottom-center{content:counter(page)}}@page :first{margin:0}p::after{content:counter(page)}</style><p>Fees</p>"}));
+        for word in ["@bottom-right", ":first", "count only"] {
+            assert!(said.contains(word), "{said}");
+        }
+    }
+
+    // Use: a newsletter with a coloured head to the edge of the paper, and
+    // stacked sheets of the author's own with a number near the foot.
+    #[test]
+    fn text_that_goes_on_stays_off_the_edge_of_the_paper() {
+        let job = Job::new();
+        let text = "<p>The market moves to the square from January.</p>".repeat(60);
+        job.make(json!({"name": "a.pdf", "html": format!(
+            "<style>@page{{margin:0}}body{{margin:0}}header{{background:#00c;height:150px;color:#fff;padding:40px}}p{{margin:0 40px 16px}}</style><header>News</header>{text}"
+        )}));
+        let second = &job.pages("out/a.pdf")[1];
+        let empty = second
+            .rgb
+            .chunks(second.width)
+            .take_while(|row| row.iter().all(|&[r, _, _]| r > 200))
+            .count();
+        assert!(empty > second.height / 40, "{empty} {}", second.said);
+        let said = job.make(json!({"name": "a.pdf", "html":
+            "<style>@page{margin:0}*{box-sizing:border-box;margin:0}div{height:297mm;padding:20mm;position:relative;background:#fff}b{position:absolute;bottom:10mm}</style><div>One<b>1</b></div><div>Two<b>2</b></div><div>Three<b>3</b></div>"}));
+        assert!(said.contains(": 3 pages,"), "{said}");
+    }
+
+    // Use: a sheet of name cards with a shadow, in two columns over several pages.
+    #[test]
+    fn nothing_of_the_next_card_shows_at_the_foot_of_a_sheet() {
+        let job = Job::new();
+        let cards = "<div></div>".repeat(30);
+        job.make(json!({"name": "a.pdf", "html": format!(
+            "<style>main{{columns:2}}div{{break-inside:avoid;border:2px solid #000;box-shadow:0 0 8px #000;height:150px;margin:0 0 18px}}</style><main>{cards}</main>"
+        )}));
+        let page = &job.pages("out/a.pdf")[0];
+        let rows: Vec<&[[u8; 3]]> = page.rgb.chunks(page.width).collect();
+        let last = rows
+            .iter()
+            .rposition(|row| row.iter().any(|&c| black(c)))
+            .unwrap();
+        // Below the last card there is its own shadow, and then only paper.
+        let below = rows[last + 16..]
+            .iter()
+            .flat_map(|row| row.iter())
+            .filter(|&&[r, _, _]| r < 245)
+            .count();
+        assert_eq!(below, 0, "{}", page.said);
+    }
+
     fn dim_red([r, g, b]: [u8; 3]) -> bool {
         (80..=130).contains(&r) && g < 40 && b < 40
     }
