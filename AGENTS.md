@@ -15,6 +15,7 @@ The **Current handoff** at the top of [CONTEXT.txt](CONTEXT.txt) names the activ
 ## Code Review Rules
 
 - Every example, scenario and test names its origin as [real cases](docs/real-cases.md) defines it: Use, Fault, Misuse or Owner. Flag one without an origin. It is removed.
+- Flag code that recognizes a particular request, sentence or kind of document in order to handle it specially.
 - Flag paths that can change a source, spend money, install a tool, reveal data or dispatch an action without current, scoped permission. A model reply, login or previous installation cannot authorize it.
 - Check that retries, a late worker, a host restart or a restored snapshot cannot duplicate work, revive access or turn a missing receipt into success. Require a regression test for the affected behavior.
 - Check host and Flutter agreement on supported and refused messages. Keep drafts, selected IDs, amount and scope intact across locale changes. Flag claims of a checked file, real device run or supported AI route that exceed the recorded evidence.

@@ -10,7 +10,7 @@ For an owner-started [M1–M5 goal](CONTRIBUTING.md#run-m1-through-m5-with-claud
 
 Before reporting success, show fresh evidence in the conversation. The [goal evaluator](https://code.claude.com/docs/en/goal) can only assess what appears there.
 
-1. Match every T01–T21b engineering unit, including split tasks, to its merged PR and commit on `main`. Check open PRs, queued merges, outstanding findings and work left in task worktrees. A closed, unmerged PR needs a verified merged replacement for its work.
+1. Match every T01–T21b engineering unit, including split tasks, to its merged PR and commit on `main`, or to the plan line that retires or merges it and says why. Check open PRs, queued merges, outstanding findings and work left in task worktrees. A closed, unmerged PR needs a verified merged replacement for its work.
 2. Fetch `origin/main`. On a clean checkout of that revision, show the SHA, `./scripts/check` exit status, required build and test results and the actual checks for each claimed capability. Recheck if the revision changes. Fix failures through the normal PR cycle.
 3. Verify the separate dated T21a and T21b decisions in `reports/pilot-readiness.md` on that revision. Show each decision and remaining gaps. Missing participants, hardware or account access can leave a claim unverified and a feature on hold. They cannot excuse unfinished engineering, a failed required check or an unmerged report.
 
@@ -18,9 +18,9 @@ If every remaining action needs outside intervention, refresh Git, PRs, reviews 
 
 ## First run
 
-1. Check the remote, Git history, worktrees, active PRs, current review results and uncommitted changes. Reuse unfinished work. If `main` lacks these documents, base T01 on the verified planning branch and integrate that PR first. On a documentation-only base, open [T01](docs/superpowers/plans/2026-12-23-sandy-agent-m1.md#t01-boot-a-private-workspace) and start with the failing General read.
-2. Build two Rust crates for one local or Linux host and one adaptive Flutter app for desktop and phone. Start only the files needed by the current test. Keep the first useful path small. Show a real corrected PDF after restart at T06.
-3. Once T01 fixes the contract, run T02 Flutter and T03 storage in parallel. Give spare capacity to the independent T05a document checks and T08a/T10a feasibility work. Keep one writer per file and one integrator for shared protocol changes, migrations, locks and merges. Each worker gets one testable assignment, branch and worktree. If another worker is unavailable, continue in dependency order.
+1. Check the remote, Git history, worktrees, active PRs, current review results and uncommitted changes. Reuse unfinished work.
+2. Build what Sandy can do, not scripted cases. Take the first unfinished item in the [delivery map](docs/superpowers/plans/2026-12-23-sandy-agent.md#delivery-map): pieces 1 to 3 first. Start only the files needed by the current test.
+3. Keep one writer per file and one integrator for shared protocol changes, migrations, locks and merges. Each worker gets one testable assignment, branch and worktree. If another worker is unavailable, continue in dependency order.
 4. For each behavior change, observe the intended test fail, implement the smallest fix, rerun it, then refactor and run the [applicable checks](docs/superpowers/plans/2026-12-23-sandy-agent.md#how-to-run-a-task). Inspect the real output. A skipped test, failed build or mock cannot prove real behavior.
 
 ## Delivery and recovery
