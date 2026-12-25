@@ -1,0 +1,184 @@
+//! The program as the app starts it, with the real tools and the real brain
+//! adapter, against a pretend maker. Programs run on a Mac only.
+#![cfg(target_os = "macos")]
+use serde_json::{Value, json};
+use std::io::{BufRead, BufReader, Write};
+use std::os::unix::fs::PermissionsExt;
+use std::os::unix::net::UnixStream;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::time::{Duration, Instant};
+
+#[path = "common/maker.rs"]
+mod maker;
+#[allow(dead_code)]
+#[path = "common/prepared.rs"]
+mod prepared;
+#[path = "common/upload.rs"]
+mod upload;
+
+use maker::Maker;
+use prepared::{call, say};
+
+const BILL: &[u8] = b"item,price\nrent,4815\n";
+
+/// One host process on a workspace, killed outright when it goes.
+struct Host {
+    child: Child,
+    socket: String,
+}
+impl Host {
+    fn start(workspace: &Path, runtime: &Path, brain: &str) -> Self {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_sandy-host"))
+            .args(["serve", "--workspace"])
+            .arg(workspace)
+            .arg("--runtime-dir")
+            .arg(runtime)
+            .env("SANDY_BRAIN_URL", brain)
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut line = String::new();
+        BufReader::new(child.stdout.take().unwrap())
+            .read_line(&mut line)
+            .unwrap();
+        let ready: Value = serde_json::from_str(&line).expect("the host says where it listens");
+        let socket = ready["endpoint"].as_str().unwrap().to_owned();
+        Self { child, socket }
+    }
+    fn send(&self, request: &Value) -> Value {
+        let mut stream = UnixStream::connect(&self.socket).unwrap();
+        writeln!(stream, "{request}").unwrap();
+        let mut line = String::new();
+        BufReader::new(stream).read_line(&mut line).unwrap();
+        serde_json::from_str(&line).unwrap()
+    }
+    fn turns(&self) -> Vec<Value> {
+        let chat = self.send(
+            &json!({"protocol":{"major":1,"minor":0},"operation":"GetChat","channelId":"general"}),
+        );
+        chat["chat"]["turns"].as_array().unwrap().clone()
+    }
+    /// Sends a message with a file.
+    fn ask(&self) {
+        let put = self.send(&upload::put("bill", BILL, 0, BILL.len()));
+        assert_eq!(put["input"]["state"], "available", "{put}");
+        let sent = self.send(&upload::message("cmd1", "Total it", Some(("bill", BILL))));
+        assert_eq!(sent["status"], "ok", "{sent}");
+    }
+}
+impl Drop for Host {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+fn until<T>(what: &str, mut found: impl FnMut() -> Option<T>) -> T {
+    let end = Instant::now() + Duration::from_secs(30);
+    loop {
+        if let Some(found) = found() {
+            return found;
+        }
+        assert!(Instant::now() < end, "never: {what}");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// The number the running script wrote down: that of its sleeping child.
+fn sleeper(workspace: &Path) -> u32 {
+    until("the program runs", || {
+        let jobs = std::fs::read_dir(workspace.join("jobs")).ok()?;
+        jobs.flatten().find_map(|job| {
+            let text = std::fs::read_to_string(job.path().join("work/pid")).ok()?;
+            text.strip_suffix('\n')?.parse().ok()
+        })
+    })
+}
+
+fn alive(pid: u32) -> bool {
+    Command::new("/bin/kill")
+        .args(["-0", &pid.to_string()])
+        .stderr(Stdio::null())
+        .status()
+        .unwrap()
+        .success()
+}
+
+/// Sleeps the first time it runs; the next time it makes the answer file. Both
+/// times it tries to change what the person gave.
+const SCRIPT: &str = "echo changed >> attached/bill.csv
+if [ -e work/ran ]; then
+  echo 4815 > out/total.txt
+else
+  : > work/ran
+  /bin/sleep 60 &
+  echo $! > work/pid
+  wait
+fi";
+
+fn folders() -> (tempfile::TempDir, PathBuf, tempfile::TempDir) {
+    let temp = tempfile::tempdir().unwrap();
+    let workspace = temp.path().join("workspace");
+    // A socket path has to be short.
+    let runtime = tempfile::tempdir_in("/tmp").unwrap();
+    std::fs::set_permissions(runtime.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+    (temp, workspace, runtime)
+}
+
+fn program() -> Maker {
+    Maker::start([
+        call(
+            "c1",
+            "run_program",
+            json!({"language":"shell","code":SCRIPT}),
+        ),
+        say("The total is 4815."),
+    ])
+}
+
+// Fault: the program is killed while a script of the brain runs, and is started
+// again.
+#[test]
+fn a_host_killed_while_a_program_runs_ends_with_one_answer_and_one_file() {
+    let maker = program();
+    let (_temp, workspace, runtime) = folders();
+    let first = Host::start(&workspace, runtime.path(), &maker.url);
+    first.ask();
+    let asleep = sleeper(&workspace);
+    drop(first);
+    assert!(alive(asleep), "the script outlives the killed host");
+    let second = Host::start(&workspace, runtime.path(), &maker.url);
+    let turns = until("the answer", || {
+        let turns = second.turns();
+        (turns[0]["work"]["state"] == "finished").then_some(turns)
+    });
+    assert_eq!(turns.len(), 1);
+    assert_eq!(turns[0]["reply"]["text"], "The total is 4815.");
+    let files = turns[0]["reply"]["files"].as_array().unwrap();
+    assert_eq!(files.len(), 1, "{files:?}");
+    assert_eq!(
+        (&files[0]["name"], &files[0]["version"]),
+        (&json!("total.txt"), &json!(1))
+    );
+    let stored = workspace.join("files/objects").join(upload::hex(BILL));
+    assert_eq!(std::fs::read(stored).unwrap(), BILL);
+    assert_eq!(maker.requests().len(), 2);
+    assert!(!alive(asleep), "what the killed host left running ended");
+}
+
+// Use: the person presses Stop while a script runs.
+#[test]
+fn stop_ends_a_running_program() {
+    let maker = program();
+    let (_temp, workspace, runtime) = folders();
+    let host = Host::start(&workspace, runtime.path(), &maker.url);
+    host.ask();
+    let asleep = sleeper(&workspace);
+    let work = host.turns()[0]["work"].clone();
+    let stopped = host.send(&json!({"protocol":{"major":1,"minor":0},"operation":"ControlWork","commandId":"stop","authorityGeneration":"1","workId":work["workId"],"expectedRevision":work["revision"],"control":"stop"}));
+    assert_eq!(stopped["status"], "ok", "{stopped}");
+    until("the program ends", || (!alive(asleep)).then_some(()));
+    assert_eq!(host.turns()[0]["work"]["state"], "stopped");
+    assert_eq!(maker.requests().len(), 1);
+}
