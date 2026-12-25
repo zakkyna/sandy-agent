@@ -1257,8 +1257,14 @@ mod tests {
     fn the_brain_is_told_the_date_of_this_computer() {
         let evening = 1_798_142_400; // 2026-12-24 20:00 UTC
         let told = date(local(UnixMillis(evening * 1000)));
+        let when = if cfg!(target_os = "macos") {
+            ["-r".into(), evening.to_string()]
+        } else {
+            ["-d".into(), format!("@{evening}")]
+        };
         let here = std::process::Command::new("/bin/date")
-            .args(["-r", &evening.to_string(), "+%Y-%m-%d"])
+            .args(when)
+            .arg("+%Y-%m-%d")
             .output()
             .unwrap();
         assert_eq!(told, String::from_utf8_lossy(&here.stdout).trim());

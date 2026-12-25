@@ -15,7 +15,8 @@ check_rust() {
   cargo fmt --all -- --check
   cargo clippy --workspace --all-targets --locked -- -D warnings
   build_reader
-  cargo test --workspace --locked
+  # Every failure at once: Linux is seen only on GitHub.
+  cargo test --workspace --locked --no-fail-fast
   core_tree=$(cargo tree --locked -p sandy-core -e normal)
   if [[ "$core_tree" == *sandy-host* ]]; then
     echo 'sandy-core must not depend on sandy-host' >&2
