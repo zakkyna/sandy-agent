@@ -398,7 +398,7 @@ fn card_exchanges_match_the_host() {
         desk.send(&request)
     };
     assert_like(&cases[0]["reply"], &live(&cases[0]), "open");
-    for case in &cases[2..] {
+    for case in &cases[2..4] {
         let mut expected = case["reply"].clone();
         let found = live(case);
         if expected.get("data").is_some() {
@@ -412,4 +412,11 @@ fn card_exchanges_match_the_host() {
         b"changed",
     );
     assert_like(&cases[1]["reply"], &live(&cases[1]), "overview");
+    let tidy = Desk::with("expenses", EXPENSES, "Tidy up my expense notes");
+    let found = tidy.open(&tidy.card(), "1");
+    assert_like(&cases[4]["reply"], &found, "total");
+    assert_eq!(
+        cases[4]["reply"]["result"]["total"],
+        found["result"]["total"]
+    );
 }

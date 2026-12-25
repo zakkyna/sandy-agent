@@ -349,6 +349,58 @@ fn a_file_and_one_sentence_become_a_checked_pdf_that_survives_a_restart() {
 }
 
 #[test]
+fn the_first_screen_example_works_over_the_socket() {
+    let expenses = include_bytes!("../../../tests/fixtures/expenses/december.csv");
+    let workspace = tempfile::tempdir().unwrap();
+    let runtime = private_runtime();
+    let (mut host, path) = start(workspace.path(), runtime.path());
+    put(&path, "december", expenses, 0, expenses.len());
+    let ready = |path: &str, version: &str| {
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        loop {
+            let view = overview(path);
+            let card = &view["results"][0];
+            if card["version"] == version && card["state"] == "checked" {
+                break card.clone();
+            }
+            assert!(std::time::Instant::now() < until, "no checked file: {view}");
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+    };
+    exchange(
+        &path,
+        &upload::message(
+            "tidy",
+            "Tidy up this month's expenses from my file",
+            Some(("december", expenses)),
+        ),
+    );
+    let first = ready(&path, "1");
+    assert_eq!(first["total"], "Rp2.685.000", "{first}");
+    let picture = exchange(
+        &path,
+        &serde_json::json!({"protocol":{"major":1,"minor":0},"operation":"ReadArtifact","resultId":first["resultId"],"version":"1","page":1,"offset":0,"length":8}),
+    );
+    assert_eq!(
+        decode(picture["data"].as_str().unwrap()),
+        b"\x89PNG\r\n\x1a\n"
+    );
+    exchange(
+        &path,
+        &upload::message("correct", "Change internet to 300,000", None),
+    );
+    assert_eq!(ready(&path, "2")["total"], "Rp2.610.000");
+    terminate(&mut host, "-KILL");
+    let (_host, path) = start(workspace.path(), runtime.path());
+    let opened = exchange(
+        &path,
+        &serde_json::json!({"protocol":{"major":1,"minor":0},"operation":"OpenResult","resultId":first["resultId"],"version":"2"}),
+    );
+    assert_eq!(opened["result"]["state"], "checked", "{opened}");
+    assert_eq!(opened["result"]["total"], "Rp2.610.000", "{opened}");
+}
+
+#[test]
 fn stops_in_time_while_work_is_waiting_or_running() {
     let workspace = tempfile::tempdir().unwrap();
     let runtime = private_runtime();

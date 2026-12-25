@@ -2,7 +2,7 @@
 mod menu_fixture;
 
 use sandy_core::work::menu::{
-    MenuContext, PriceList, Question, Rupiah, apply_direction, ground_instruction,
+    MenuContext, PriceList, Question, Rupiah, apply_direction, format_rupiah, ground_instruction,
 };
 use sandy_host::files::price_list::{DeclaredFormat, Locale, read_price_list};
 use serde_json::Value;
@@ -452,6 +452,30 @@ fn reads_csv_and_plain_lists_the_same_way() {
         plain.rows.iter().map(|r| &r.name).collect::<Vec<_>>()
     );
     assert_ne!(csv.source.digest, plain.source.digest);
+}
+
+#[test]
+fn the_expense_lists_are_read() {
+    let keys: Value =
+        serde_json::from_str(include_str!("../../../tests/fixtures/expenses/keys.json")).unwrap();
+    for (name, bytes) in [
+        (
+            "december.csv",
+            &include_bytes!("../../../tests/fixtures/expenses/december.csv")[..],
+        ),
+        (
+            "desember.txt",
+            include_bytes!("../../../tests/fixtures/expenses/desember.txt"),
+        ),
+    ] {
+        let list = read(bytes, "1").unwrap();
+        let rows: Vec<_> = list
+            .rows
+            .iter()
+            .map(|row| serde_json::json!([row.name, format_rupiah(row.amount)]))
+            .collect();
+        assert_eq!(Value::from(rows), keys[name]["rows"], "{name}");
+    }
 }
 
 #[test]

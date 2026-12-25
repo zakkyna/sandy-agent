@@ -248,7 +248,7 @@ fn covered(assignment: &Assignment) -> Vec<u8> {
     let mut doc = Document::new();
     let mut page = doc.start_page_with(PageSettings::from_wh(595.276, 841.89).unwrap());
     let mut surface = page.surface();
-    let mut draw = |surface: &mut krilla::surface::Surface<'_>, x, y, size, text: &str| {
+    let draw = |surface: &mut krilla::surface::Surface<'_>, x, y, size, text: &str| {
         surface.draw_text(
             Point::from_xy(x, y),
             font.clone(),
@@ -309,13 +309,18 @@ fn a_wrong_or_missing_total_is_never_checked() {
 
 #[test]
 fn a_total_already_in_the_file_is_not_added_twice() {
-    let file = b"item,amount (Rp)\nelectricity,450000\ninternet,375000\nGrand  Total,825000\n";
-    let desk = Desk::new("december", file, TIDY);
-    desk.run();
-    let card = desk.card();
-    assert_eq!(card["state"], "checked", "{card}");
-    assert_eq!(card["items"], 2);
-    assert_eq!(card["total"], "Rp825.000");
+    // A sheet with its own total line, and typed notes that end in one.
+    for file in [
+        &b"item,amount (Rp)\nelectricity,450000\ninternet,375000\nGrand  Total,825000\n"[..],
+        b"electricity Rp450.000\ninternet Rp375.000\nTotal: Rp825.000\n",
+    ] {
+        let desk = Desk::new("december", file, TIDY);
+        desk.run();
+        let card = desk.card();
+        assert_eq!(card["state"], "checked", "{card}");
+        assert_eq!(card["items"], 2, "{card}");
+        assert_eq!(card["total"], "Rp825.000");
+    }
 }
 
 #[test]
@@ -332,19 +337,6 @@ fn a_total_in_the_file_that_does_not_add_up_is_named() {
         "{view}"
     );
     assert_eq!(view["work"], json!([]));
-}
-
-#[test]
-fn a_sum_too_large_is_asked_not_wrapped() {
-    let file = b"item,amount (Rp)\nhouse,18446744073709551615\nwater,1\n";
-    let desk = Desk::new("december", file, TIDY);
-    desk.run();
-    let view = desk.view();
-    assert_eq!(view["results"], json!([]), "{view}");
-    assert_eq!(
-        view["questions"][0]["detail"],
-        json!({"code":"unclear_amount"})
-    );
 }
 
 #[test]

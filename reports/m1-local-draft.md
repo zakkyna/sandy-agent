@@ -1,6 +1,6 @@
 # M1 local draft
 
-This report is not complete. It holds the T05b part only. The M1 exit walkthrough in the [plan](../docs/superpowers/plans/2026-12-23-sandy-agent-m1.md#m1-exit-and-recovery) has not been run.
+This report is not complete. It holds the T05b part and the host part of T06. The M1 exit walkthrough in the [plan](../docs/superpowers/plans/2026-12-23-sandy-agent-m1.md#m1-exit-and-recovery) has not been run.
 
 ## T05b: stale work and controls, 24 December 2026
 
@@ -39,10 +39,10 @@ Flutter analyze reported no issues. Schema version is 3 (`003-attempts.sql`). No
 
 ### Gaps
 
-- The menu is the only kind of job. The tests for work that depends on other work use menu files as stand-ins. That case was retired on 25 December 2026 ([real cases](../docs/real-cases.md)). Nothing in the running host declares such a dependency, and the code for it is removed in a later pull request.
-- The worker is scripted, so this says nothing about AI quality. The loop is not wired into the running host.
-- Tests read real files from a temporary folder. The owner's file grants come later.
-- The source is read again inside the publish transaction. A file edited after that read and before the commit is not seen. T06 must check when the file is opened.
+- There are two kinds of job: a list, and a list with a total. The tests for work that depends on other work use menu files as stand-ins. That case was retired on 25 December 2026 ([real cases](../docs/real-cases.md)). Nothing in the running host declares such a dependency, and the code for it is removed in a later pull request.
+- The worker is scripted, so this says nothing about AI quality. No real model has run.
+- A file reaches the host by upload from the client. The owner's file grants come later. No app sends one yet.
+- The source is read again inside the publish transaction. A file edited after that read and before the commit is not seen. The card says when the checked file changed outside.
 - An instruction Sandy asked about is replaced by the next one. This includes a question the worker raised about the instruction.
 - A person cannot yet see why a result waits for a look, beyond the state and a fixed reason. T06 draws it.
 - A device that may not read an input of a job sees no result of it, in the overview or by its number, even one it opened before, and cannot control the job. A question Sandy asks about that job still shows.
@@ -52,3 +52,26 @@ Flutter analyze reported no issues. Schema version is 3 (`003-attempts.sql`). No
 - Results outside General are still not listed in the General overview. Open questions from every granted channel now are.
 - The crash tests kill the process. They do not prove durability against a power cut.
 - The forty-seed race test does not record how often each order happened. Separate tests force each order.
+
+## T06 host work, 25 December 2026
+
+Use cases U24 and U44. The app side is not part of this, so no box of T06 is ticked.
+
+### What works in tests
+
+- The running host takes an uploaded file and one sentence, saves a PDF and checks it with an independent reader. It survives a killed host.
+- A correction makes the next version. The older one still opens.
+- An unclear or missing item gets one question with ready answers.
+- "Tidy up this month's expenses from my file" and "Rapikan pengeluaran bulan ini dari file saya" give a list with the person's own title and a total. Sandy adds the rows, prints the sum, reads it back from the PDF and compares it in the check `total`. A wrong, missing or hidden total is never marked checked.
+- A total line that is already in the file is not added twice. One that does not add up is named with both amounts and nothing is made.
+
+The page picture of the December list was looked at: the title "December", eight rows, then a bold "Total" with Rp2.685.000. That is the sum in the fixture's key, worked out by hand.
+
+### Commands
+
+`cargo test -p sandy-host --test total --locked` (7 passed), `cargo test -p sandy-host --test headless --locked` (11 passed, real process and private socket) and `./scripts/check` (exit 0) on macOS, rustc 1.100.1, Flutter 3.50.3. Not run on Linux here.
+
+### Gaps
+
+- No real model, no phone and no second computer.
+- Only a total line at the end of the file is recognised, named total, grand total, jumlah or total pengeluaran. A line with another name, such as "Total belanja", is read as an item and added. The person sees it above Sandy's total.

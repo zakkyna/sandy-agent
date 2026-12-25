@@ -190,13 +190,21 @@ Revised 25 December 2026: moving single messages and a recap of many activities 
 **Interfaces.** `GetOverview` projects only permitted results and questions. `MoveSelection(messageIds, fromRef, toRef, expectedRevisions)` consumes a reviewed selection and returns scoped origin links. `MarkRead(itemRef, revision)` records reading only. `OpenResult` and `ControlWork` reuse the earlier handlers.
 
 - [ ] U31, U34. A person types a reply while a result arrives. Run `keeps my reply stable while work changes`. The reply target and scroll stay. Reading a question does not answer it. Use the real T03 process in a temporary workspace, in both languages.
+  Partial 2026-12-25: nothing of this is host work yet. Open: the whole item in the app.
 - [ ] U24, U38. A person asks for a PDF from their price list, changes one price, says no once and gives an unclear item once. Each shows one file action, what changed, what was checked and any caveat. Only the needed question is asked. A file changed after checking is not offered as current. Label scripted answers.
+  Partial 2026-12-25: the host makes the PDF, the next version, one question and a list with a checked total (`total.rs`, `card.rs`, `question.rs`). Open: saying no once, and every part in the app.
 - [ ] U04, U31. A person presses Send right after the last keystroke, sends only a file, or sends a file that lost access. Current text is sent. Save the frozen request and both IDs locally first. If saving fails, the draft stays editable and nothing is sent.
+  Partial 2026-12-25: the host stores an upload once and waits for it (`inputs.rs`). Open: the whole item in the app.
 - [ ] U04. The answer to a Send is lost. Against the local host, the stored message matches the sent text and file versions, and one retry gives the same receipt. A refused request stays recoverable. Grants are simulated until T07.
+  Partial 2026-12-25: a repeated message gives the same receipt after a killed host (`keeps_committed_work_across_a_killed_host`). Open: the app's retry, file versions against the app's outbox and refused requests.
 - [ ] U34, U41. While a reply streams, the person writes the next thing, says “shorter” or “not that”, edits it or presses Stop. New typing stays. The original result stays. Repeat the races and draft recovery from the [input gates](../../chat-composer.md#how-to-prove-it-feels-right). T10 repeats this with a lost connection.
+  Partial 2026-12-25: a correction while running wins over the late answer (`change.rs`). Open: streaming, Stop from the app and new typing.
 - [ ] U01, U10. A person opens the chat, My files and simple topics. They find an earlier file by name or by what it was about, open an older version and see the checked result while the worker is off. When two files could be meant, Sandy asks which.
+  Partial 2026-12-25: with two possible lists Sandy asks which (`two_possible_lists_are_asked_not_guessed`). Open: My files, topics and search.
 - [ ] U10. A person opens Sandy after a day. They see what is ready and what needs an answer at a glance. Reading does not answer a question. A thing already seen does not interrupt again.
+  Partial 2026-12-25: nothing of this is host work yet.
 - [ ] U21, U17. A person compares two offers where one term is missing. The known prices show with the line each came from and the missing term is named. Test at desktop width and 320 CSS pixels, both languages, keyboard only and large text.
+  Partial 2026-12-25: nothing of this is host work yet.
 
 **Verify** with `flutter test test/language_test.dart test/return_test.dart test/composer_test.dart`, `flutter test integration_test/local_menu_test.dart -d macos` and `./scripts/check`. Change language mid-draft, close and reopen the window and find the checked PDF and reply target intact. A narrow desktop layout proves layout only.
 

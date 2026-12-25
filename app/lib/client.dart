@@ -120,6 +120,8 @@ class SandyReply {
     this.scripted, {
     this.name,
     this.reason,
+    this.stated,
+    this.sum,
     this.can = const [],
     this.choices = const [],
   });
@@ -129,6 +131,9 @@ class SandyReply {
   /// Whether fixed rules gave the answer, not a model.
   final bool scripted;
   final String? name, reason;
+
+  /// The file's own total and the sum of its rows, when they differ.
+  final String? stated, sum;
   final List<String> can;
 
   /// The files the person may have meant, the newest first.
@@ -181,6 +186,7 @@ class ResultCard {
     this.language = '',
     this.title = '',
     this.items = 0,
+    this.total,
     this.sourceName = '',
     this.othersMatch = false,
     this.changes = const [],
@@ -195,6 +201,9 @@ class ResultCard {
   final CardState state;
   final bool current, othersMatch, scripted;
   final int items, size;
+
+  /// The sum printed under the rows, for a list that has one.
+  final String? total;
   final List<ResultChange> changes;
   final List<ResultCheck> checks;
   final List<String> olderVersions;
@@ -443,6 +452,7 @@ List<SandyReply>? _replies(Object? json) {
       'scripted': final bool scripted,
     }) {
       final name = item['name'], reason = item['reason'];
+      final stated = item['stated'], sum = item['sum'];
       final can = item['can'], choices = _fileChoices(item['choices']);
       if (choices == null) return null;
       replies.add(
@@ -452,6 +462,8 @@ List<SandyReply>? _replies(Object? json) {
           scripted,
           name: name is String ? name : null,
           reason: reason is String ? reason : null,
+          stated: stated is String ? stated : null,
+          sum: sum is String ? sum : null,
           can: can is List ? can.whereType<String>().toList() : const [],
           choices: choices,
         ),
@@ -569,6 +581,7 @@ ResultCard _card(Object? json) {
     language: _as<String>(card['language']),
     title: _as<String?>(card['title']) ?? '',
     items: _as<int?>(card['items']) ?? 0,
+    total: _as<String?>(card['total']),
     sourceName: _as<String?>(source['name']) ?? '',
     othersMatch: _as<bool?>(source['othersMatch']) ?? false,
     changes: [

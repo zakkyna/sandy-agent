@@ -197,7 +197,9 @@ pub fn without_own_total(mut list: PriceList) -> Result<PriceList, Question> {
     let Some((last, rows)) = list.rows.split_last() else {
         return Ok(list);
     };
-    if rows.is_empty() || !OWN_TOTAL.contains(&folded(&last.name).as_str()) {
+    // Typed notes often write it as "Total:".
+    let name = folded(&last.name);
+    if rows.is_empty() || !OWN_TOTAL.contains(&name.trim_end_matches(':').trim_end()) {
         return Ok(list);
     }
     let (stated, sum) = (last.amount, sum(rows)?);

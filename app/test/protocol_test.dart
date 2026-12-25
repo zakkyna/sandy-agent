@@ -360,6 +360,45 @@ void main() {
     );
   });
 
+  test('a total decodes and a wrong type is refused', () {
+    final cases = (fixture('card-exchanges.json')! as List<Object?>)
+        .cast<Map<String, Object?>>();
+    final reply = cases[4]['reply']! as Map<String, Object?>;
+    expect((decodeReply(reply) as ResultReply).card.total, 'Rp715.000');
+    final plain = cases[0]['reply'];
+    expect((decodeReply(plain) as ResultReply).card.total, isNull);
+    final copy = jsonDecode(jsonEncode(reply)) as Map<String, dynamic>;
+    copy['result']['total'] = 715000;
+    expect(decodeReply(copy), isA<UpdateNeededReply>());
+
+    final unclear = (decodeReply({
+      'protocol': {'major': 1, 'minor': 0},
+      'status': 'ok',
+      'view': {
+        'viewRef': 'general',
+        'revision': 'r',
+        'results': <Object?>[],
+        'questions': <Object?>[],
+        'work': <Object?>[],
+        'replies': [
+          {
+            'messageId': 'msg_1',
+            'code': 'file_unclear',
+            'name': 'december.csv',
+            'reason': 'total_in_file',
+            'stated': 'Rp800.000',
+            'sum': 'Rp825.000',
+            'scripted': true,
+          },
+        ],
+      },
+    }) as OverviewReply).replies.single;
+    expect(
+      (unclear.reason, unclear.stated, unclear.sum),
+      ('total_in_file', 'Rp800.000', 'Rp825.000'),
+    );
+  });
+
   test('the table covers every fixture exchange', () {
     expect(expected.keys, exchanges.map((e) => e['name']));
   });
