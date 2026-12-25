@@ -171,7 +171,12 @@ fn sweep(jobs: &Path, unfinished: &[String], tools: &dyn Tools) {
     for entry in entries.flatten() {
         let name = entry.file_name();
         let name = name.to_string_lossy();
-        let id = name.strip_suffix(".json").unwrap_or(&name);
+        // Beside each job folder: the list of its files, and its made files as
+        // they were before a mend.
+        let id = name
+            .strip_suffix(".json")
+            .or_else(|| name.strip_suffix(".kept"))
+            .unwrap_or(&name);
         if !unfinished.iter().any(|job| job == id) {
             let path = entry.path();
             if path.is_dir() {
@@ -1503,6 +1508,11 @@ impl Turn<'_> {
             .any(|step| step.keep.as_deref() == Some(AS_IT_IS));
         // Nothing more is asked of the brain.
         let last_chance = ceiling || no_closing || as_it_is;
+        // The mend broke off: the answer speaks of the files from before it.
+        if as_it_is && self.put_back().is_err() {
+            self.trouble(Trouble::Broken)?;
+            return Ok(true);
+        }
         // Beside the job folder, where no script writes: what is checked here is
         // what is handed over.
         let checked = self.folder.with_extension("check");

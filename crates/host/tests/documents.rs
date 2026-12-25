@@ -238,7 +238,7 @@ fn handed(desk: &Desk, turn: &Value) -> (String, Value) {
 }
 
 fn raised_card() -> Value {
-    json!({"against":"list.csv","changed":1,"added":0,"gone":0,
+    json!({"against":"list.csv","given":true,"changed":1,"added":0,"gone":0,
            "lines":[{"before":"sugar,18000","after":"sugar,19000"}]})
 }
 
@@ -255,7 +255,7 @@ fn a_changed_file_says_what_changed() {
     let turn = desk.turn(0);
     assert_eq!(
         handed(&desk, &turn).1,
-        json!({"against":"list.csv","changed":1,"added":1,"gone":0,
+        json!({"against":"list.csv","given":true,"changed":1,"added":1,"gone":0,
                "lines":[{"before":"sugar,18000","after":"sugar,19000"},{"after":"oil,20000"}]})
     );
     assert_eq!(brain.requests(), 2);
@@ -615,4 +615,504 @@ fn the_programs_comparison_is_not_taken_for_a_repeat() {
         found.contains("The rice line is missing.") && !found.contains("Same call"),
         "{found}"
     );
+}
+
+/// Sends these files, lets the model write `text` as `name` and answer, and
+/// gives the card of that file and the requests it cost. A second look, if one
+/// is asked for, is answered with "OK".
+fn card_of(files: &[(&str, &[u8])], name: &str, text: &str) -> (Value, usize) {
+    let desk = Desk::new();
+    desk.ask("Do it", files);
+    let brain = Seeing::new([write("a", name, text), say("Done."), say("OK")]);
+    let turn = work(&desk, 0, &brain);
+    (handed(&desk, &turn).1, brain.requests())
+}
+
+fn table(rows: &[String]) -> String {
+    format!("nr,name,price\n{}\n", rows.join("\n"))
+}
+
+fn rows(many: usize) -> Vec<String> {
+    (0..many)
+        .map(|n| format!("{},item {n},{}", (n * 379) % 1_000, n * 10 + 10))
+        .collect()
+}
+
+// Use: a person asks to sort a list. Every line is still there, so no card says
+// that one is gone, and no request is spent on a second look.
+#[test]
+fn a_sorted_list_has_lost_no_line() {
+    let list = table(&rows(40));
+    let mut sorted = rows(40);
+    sorted.sort();
+    assert_eq!(
+        card_of(
+            &[("list.csv", list.as_bytes())],
+            "list.csv",
+            &table(&sorted)
+        ),
+        (Value::Null, 2)
+    );
+
+    // Sorted, and one price raised: only that row is said to differ.
+    let at = sorted.iter().position(|row| row.ends_with(",item 7,80"));
+    sorted[at.unwrap()] = sorted[at.unwrap()].replace(",80", ",85");
+    let (card, _) = card_of(
+        &[("list.csv", list.as_bytes())],
+        "list.csv",
+        &table(&sorted),
+    );
+    let count = |key: &str| card[key].as_u64().unwrap();
+    assert_eq!(
+        (
+            count("changed") + count("gone"),
+            count("changed") + count("added")
+        ),
+        (1, 1),
+        "{card}"
+    );
+    let said = card["lines"].to_string();
+    assert!(
+        said.contains("item 7,80") && said.contains("item 7,85") && !said.contains("item 8,"),
+        "{said}"
+    );
+}
+
+// Use: a shift plan has many rows that are alike, and one of them is changed.
+// That is one line changed, not one gone and one new, and costs no second look.
+#[test]
+fn one_of_many_equal_rows_changed_is_one_line_changed() {
+    let plan = "day,shift\n,free\n,free\n,free\n,free\n,free\n";
+    let now = "day,shift\n,free\n,early\n,free\n,free\n,free\n";
+    let (card, requests) = card_of(&[("plan.csv", plan.as_bytes())], "plan.csv", now);
+    assert_eq!(
+        (card, requests),
+        (
+            json!({"against":"plan.csv","given":true,"changed":1,"added":0,"gone":0,
+                   "lines":[{"before":",free","after":",early"}]}),
+            2
+        )
+    );
+}
+
+// Use, U44: a person adds a sales list and asks for the total in a new file. A
+// shared heading does not make the total a changed copy of the list.
+#[test]
+fn a_total_in_a_new_file_is_not_a_changed_list() {
+    let sales = table(&rows(40));
+    let total = "nr,name,price\n,Total,7800\n";
+    assert_eq!(
+        card_of(&[("sales.csv", sales.as_bytes())], "total.csv", total),
+        (Value::Null, 2)
+    );
+}
+
+/// A workbook with one sheet, "Sheet1", of one text in each cell.
+fn workbook(rows: &[[&str; 2]]) -> Vec<u8> {
+    const OFFICE: &str = "application/vnd.openxmlformats-officedocument.";
+    let cells: String = rows
+        .iter()
+        .map(|row| {
+            let cells: String = row
+                .iter()
+                .map(|text| format!(r#"<c t="inlineStr"><is><t>{text}</t></is></c>"#))
+                .collect();
+            format!("<row>{cells}</row>")
+        })
+        .collect();
+    let parts = [
+        (
+            "[Content_Types].xml",
+            format!(
+                r#"<Types><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="{OFFICE}spreadsheetml.sheet.main+xml"/></Types>"#
+            ),
+        ),
+        (
+            "_rels/.rels",
+            r#"<Relationships><Relationship Id="r1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>"#.into(),
+        ),
+        (
+            "xl/workbook.xml",
+            r#"<workbook><sheets><sheet name="Sheet1" r:id="r1"/></sheets></workbook>"#.into(),
+        ),
+        (
+            "xl/_rels/workbook.xml.rels",
+            r#"<Relationships><Relationship Id="r1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>"#.into(),
+        ),
+        (
+            "xl/worksheets/sheet1.xml",
+            format!("<worksheet><sheetData>{cells}</sheetData></worksheet>"),
+        ),
+    ];
+    let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    for (name, xml) in parts {
+        zip.start_file(name, zip::write::SimpleFileOptions::default())
+            .unwrap();
+        zip.write_all(xml.as_bytes()).unwrap();
+    }
+    zip.finish().unwrap().into_inner()
+}
+
+/// A script that puts `bytes` at `path`, for a file that write_file cannot make.
+fn put_by_script(path: &str, bytes: &[u8]) -> Result<Step, Trouble> {
+    let code: String = bytes.iter().map(|byte| format!("\\{byte:03o}")).collect();
+    call(
+        "p",
+        "run_program",
+        json!({"language":"shell","code":format!("printf '{code}' > {path}")}),
+    )
+}
+
+// Use, U44: the same with Excel. The name of a sheet is the program's own line,
+// and two workbooks that share only it and a heading have no cell in common.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_total_in_a_new_workbook_is_not_a_changed_list() {
+    let names: Vec<String> = (0..40).map(|n| format!("item {n}")).collect();
+    let mut sales = vec![["name", "price"]];
+    sales.extend(names.iter().map(|name| [name.as_str(), "10"]));
+    let desk = Desk::new();
+    desk.ask("What is the total?", &[("sales.xlsx", &workbook(&sales))]);
+    let total = workbook(&[["Total", "400"]]);
+    let brain = Seeing::new([
+        put_by_script("out/total.xlsx", &total),
+        say("400."),
+        say("OK"),
+    ]);
+    let turn = work(&desk, 0, &brain);
+    assert_eq!(turn["reply"]["files"][0]["name"], "total.xlsx", "{turn}");
+    assert_eq!(turn["reply"]["files"][0]["changed"], Value::Null, "{turn}");
+    assert_eq!(brain.requests(), 2);
+}
+
+// Use: a January list and a February list that holds the January rows and more.
+// A change to January is compared with January, not with the longer file.
+#[test]
+fn a_change_is_compared_with_the_closer_of_two_files() {
+    let all = rows(90);
+    let (january, february) = (table(&all[..30]), table(&all));
+    let raised = january.replace("item 7,80", "item 7,85");
+    for other in ["february.csv", "all prices.csv"] {
+        let (card, requests) = card_of(
+            &[
+                (other, february.as_bytes()),
+                ("january.csv", january.as_bytes()),
+            ],
+            "new prices.csv",
+            &raised,
+        );
+        assert_eq!(
+            (&card["against"], &card["gone"], &card["changed"], requests),
+            (&json!("january.csv"), &json!(0), &json!(1), 2),
+            "{card}"
+        );
+    }
+}
+
+// Use: a new rent is written into a letter, where a paragraph is one line. The
+// card shows the words that differ, though they stand late in the line.
+#[test]
+fn a_change_late_in_a_long_line_is_seen() {
+    let start = "The tenant pays the rent on the first day of each month. ".repeat(6);
+    let letter = |rent: &str| format!("Lease\n{start}The rent is {rent} rupiah.\nSigned\n");
+    let (card, _) = card_of(
+        &[("lease.txt", letter("18,000").as_bytes())],
+        "lease.txt",
+        &letter("25,000"),
+    );
+    let side = |side: &str| card["lines"][0][side].as_str().unwrap().to_string();
+    let (before, after) = (side("before"), side("after"));
+    assert!(
+        before.contains("18,000") && after.contains("25,000"),
+        "{card}"
+    );
+    assert!(
+        before.starts_with('…') && before.chars().count() <= 300,
+        "{before}"
+    );
+
+    // A line that is only new is cut at its end, and that is said.
+    let longer = format!("{}{start}{start}\n", letter("18,000"));
+    let (card, _) = card_of(
+        &[("lease.txt", letter("18,000").as_bytes())],
+        "lease.txt",
+        &longer,
+    );
+    let new = card["lines"][0]["after"].as_str().unwrap();
+    assert!(new.ends_with('…') && new.chars().count() == 300, "{new}");
+}
+
+// Use: a small model puts a sentence after its OK. Nothing was found, so the
+// first answer goes out and no further request is spent.
+#[test]
+fn a_look_that_says_ok_and_more_found_nothing() {
+    for ok in [
+        "OK.\n\nThe line was removed as requested.",
+        "OK, all is right.",
+        "Okay - the other lines are there.",
+    ] {
+        let desk = Desk::new();
+        asked_to_raise(&desk);
+        let brain = Seeing::new([write("a", "list.csv", LOST), say("Changed."), say(ok)]);
+        let turn = work(&desk, 0, &brain);
+        assert_eq!(turn["reply"]["text"], "Changed.", "{ok}");
+        assert_eq!(brain.requests(), 3, "{ok}");
+        let (rules, _) = brain.1.lock().unwrap()[2].clone();
+        assert!(rules.contains("do not begin with OK"), "{rules}");
+    }
+}
+
+// Fault: the free day ends or the model fails while it mends what the look
+// found, after it has already spoiled or removed the file. The file from before
+// the mend is handed over, which the first answer speaks of.
+#[test]
+fn a_mend_that_breaks_off_keeps_the_file_from_before_it() {
+    let spoil = || write("b", "list.csv", "item,price\n");
+    let remove = || {
+        call(
+            "b",
+            "run_program",
+            json!({"language":"shell","code":"rm out/list.csv"}),
+        )
+    };
+    let limit = || Err(Trouble::Limit { until: None });
+    let mut cases = vec![
+        vec![spoil(), limit()],
+        vec![spoil(), Err(Trouble::Broken)],
+        vec![spoil(), say(""), say(""), say("")],
+    ];
+    if cfg!(target_os = "macos") {
+        cases.push(vec![remove(), limit()]);
+    }
+    for (number, rest) in cases.into_iter().enumerate() {
+        let desk = Desk::new();
+        asked_to_raise(&desk);
+        let mut steps = vec![
+            write("a", "list.csv", LOST),
+            say("Changed."),
+            say("The rice line is missing."),
+        ];
+        steps.extend(rest);
+        let brain = Seeing::new(steps);
+        let turn = work(&desk, 0, &brain);
+        assert_eq!(turn["reply"]["text"], "Changed.", "{number}: {turn}");
+        assert_eq!(handed(&desk, &turn).0, LOST, "{number}");
+        assert_eq!(handed(&desk, &turn).1["gone"], 1, "{number}");
+    }
+}
+
+/// Like [`Mender`], but it spoils the file while it mends and then fails.
+struct Spoiler(PathBuf);
+impl Brain for Spoiler {
+    fn next(
+        &self,
+        rules: &str,
+        talk: &[Entry],
+        tools: &[ToolSpec],
+        stop: &dyn Cancellation,
+    ) -> Result<Step, Trouble> {
+        let writes = talk
+            .iter()
+            .filter(|entry| matches!(entry, Entry::Call(call) if call.tool == "write_file"))
+            .count();
+        match writes {
+            2 => Err(Trouble::Broken),
+            1 if talk.iter().any(|entry| {
+                matches!(entry, Entry::Outcome { outcome: Outcome::Done { text, .. }, .. } if text.contains("rice line is missing"))
+            }) =>
+            {
+                write("b", "list.csv", "item,price\n")
+            }
+            _ => Mender(self.0.clone()).next(rules, talk, tools, stop),
+        }
+    }
+    fn ready(&self) -> bool {
+        true
+    }
+}
+
+// Fault, U04: the program is killed at any point of a mend that breaks off. The
+// file from before the mend is still what is handed over.
+#[test]
+fn a_mend_that_breaks_off_survives_a_kill_at_every_point() {
+    if let Ok(root) = std::env::var("SANDY_SPOIL_WORKSPACE") {
+        let point: usize = std::env::var("SANDY_SPOIL_POINT").unwrap().parse().unwrap();
+        let seen = AtomicUsize::new(0);
+        let workspace = sandy_host::workspace::open_workspace_with_hook(
+            std::path::Path::new(&root),
+            desk::TestClock(Default::default()),
+            Ids,
+            move |_| {
+                if seen.fetch_add(1, Ordering::SeqCst) == point {
+                    std::process::abort();
+                }
+            },
+        )
+        .unwrap();
+        let log = PathBuf::from(&root).with_file_name("requests");
+        run_until_idle(&workspace, &Spoiler(log), &Toolbox::new());
+        return;
+    }
+    for point in 0.. {
+        let mut desk = Desk::new();
+        asked_to_raise(&desk);
+        desk.close();
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "a_mend_that_breaks_off_survives_a_kill_at_every_point",
+            ])
+            .env("SANDY_SPOIL_WORKSPACE", desk.root())
+            .env("SANDY_SPOIL_POINT", point.to_string())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .unwrap();
+        desk.reopen();
+        let turn = work(&desk, 0, &Spoiler(desk.temp.path().join("requests")));
+        assert_eq!(turn["reply"]["text"], "Changed.", "{point}: {turn}");
+        assert_eq!(handed(&desk, &turn).0, LOST, "{point}");
+        if status.success() {
+            break;
+        }
+    }
+}
+
+/// Puts `sandy-reader` beside this test, where the toolbox looks for it.
+#[cfg(target_os = "macos")]
+fn reader() {
+    static BUILT: std::sync::Once = std::sync::Once::new();
+    BUILT.call_once(|| {
+        let here = std::env::current_exe().unwrap();
+        let built = tempfile::tempdir_in(here.parent().unwrap()).unwrap();
+        let script = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../native/build.sh");
+        let status = std::process::Command::new(script)
+            .arg(built.path())
+            .status()
+            .unwrap();
+        assert!(status.success(), "sandy-reader did not build");
+        std::fs::rename(
+            built.path().join("sandy-reader"),
+            here.with_file_name("sandy-reader"),
+        )
+        .unwrap();
+    });
+}
+
+/// A one-page PDF of these paragraphs in letters of `size` points, wrapped as a
+/// page of that letter size wraps them.
+fn pdf(paragraphs: &[&str], size: usize) -> Vec<u8> {
+    let mut lines = Vec::new();
+    for paragraph in paragraphs {
+        let mut line = String::new();
+        for word in paragraph.split(' ') {
+            if !line.is_empty() && (line.len() + 1 + word.len()) * size > 900 {
+                lines.push(std::mem::take(&mut line));
+            }
+            if !line.is_empty() {
+                line.push(' ');
+            }
+            line.push_str(word);
+        }
+        lines.push(line);
+    }
+    let page: String = lines
+        .iter()
+        .enumerate()
+        .map(|(at, line)| {
+            format!(
+                "BT /F1 {size} Tf 40 {} Td ({line}) Tj ET\n",
+                1_500 - at * size * 2
+            )
+        })
+        .collect();
+    let objects = [
+        "<</Type/Catalog/Pages 2 0 R>>".to_string(),
+        "<</Type/Pages/Kids[3 0 R]/Count 1>>".into(),
+        "<</Type/Page/Parent 2 0 R/MediaBox[0 0 1200 1600]/Contents 4 0 R/Resources<</Font<</F1 5 0 R>>>>>>".into(),
+        format!("<</Length {}>>stream\n{page}\nendstream", page.len()),
+        "<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>".into(),
+    ];
+    let mut pdf = String::from("%PDF-1.4\n");
+    let mut table = format!("xref\n0 {}\n0000000000 65535 f \n", objects.len() + 1);
+    for (at, object) in objects.iter().enumerate() {
+        table.push_str(&format!("{:010} 00000 n \n", pdf.len()));
+        pdf.push_str(&format!("{} 0 obj\n{object}\nendobj\n", at + 1));
+    }
+    let start = pdf.len();
+    pdf.push_str(&format!(
+        "{table}trailer\n<</Size {}/Root 1 0 R>>\nstartxref\n{start}\n%%EOF\n",
+        objects.len() + 1
+    ));
+    pdf.into_bytes()
+}
+
+// Use: a person asks for larger or smaller letters in an invoice. The lines of
+// a page break at other places, and every word is the same.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_page_in_other_letters_says_no_line_changed() {
+    reader();
+    let paragraphs = [
+        "Invoice 14 for the work of October and November in the shop on Melati street",
+        "Total",
+        "Please pay within fourteen days to the account below and give the number of this invoice with your payment so that we can find it.",
+        "Thank you for your trust.",
+    ];
+    for (from, to) in [(11, 18), (18, 11)] {
+        let desk = Desk::new();
+        desk.ask("Other letters", &[("invoice.pdf", &pdf(&paragraphs, from))]);
+        let made = put_by_script("out/invoice.pdf", &pdf(&paragraphs, to));
+        let brain = Seeing::new([made, say("Done."), say("OK")]);
+        let turn = work(&desk, 0, &brain);
+        assert_eq!(turn["reply"]["files"][0]["name"], "invoice.pdf", "{turn}");
+        assert_eq!(turn["reply"]["files"][0]["changed"], Value::Null, "{turn}");
+        assert_eq!(brain.requests(), 2, "{from} to {to}");
+    }
+
+    // A word that changed is still told.
+    let now: Vec<String> = paragraphs
+        .iter()
+        .map(|p| p.replace("fourteen", "seven"))
+        .collect();
+    let now: Vec<&str> = now.iter().map(String::as_str).collect();
+    let desk = Desk::new();
+    desk.ask("Other letters", &[("invoice.pdf", &pdf(&paragraphs, 11))]);
+    let made = put_by_script("out/invoice.pdf", &pdf(&now, 18));
+    let brain = Seeing::new([made, say("Done."), say("OK")]);
+    let turn = work(&desk, 0, &brain);
+    let card = turn["reply"]["files"][0]["changed"].to_string();
+    assert!(
+        card.contains("fourteen") && card.contains("seven") && !card.contains("Invoice 14"),
+        "{card}"
+    );
+}
+
+// Use: a person saves a large file. It comes to the app in pieces, and is read
+// and checked once for them all, not once for every piece.
+#[test]
+fn a_file_taken_in_pieces_is_read_once() {
+    let desk = Desk::new();
+    desk.ask("Make it", &[]);
+    let long = "row of a long list\n".repeat(4_000);
+    let brain = Seeing::new([write("a", "list.txt", &long), say("Made.")]);
+    let turn = work(&desk, 0, &brain);
+    let id = turn["reply"]["files"][0]["fileId"].clone();
+    let piece = |offset: usize| {
+        desk.request(
+            &json!({"protocol":{"major":1,"minor":0},"operation":"ReadFile",
+                             "fileId":id,"offset":offset,"length":32768}),
+        )
+    };
+    let first = piece(0);
+    assert_eq!(first["status"], "ok", "{first}");
+    let objects = desk.root().join("files/objects");
+    let stored = std::fs::read_dir(&objects)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .find(|path| path.metadata().unwrap().len() == long.len() as u64)
+        .unwrap();
+    std::fs::remove_file(stored).unwrap();
+    assert_eq!(piece(32_768)["status"], "ok");
+    assert_eq!(piece(65_536)["status"], "ok");
 }

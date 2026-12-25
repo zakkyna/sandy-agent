@@ -97,6 +97,9 @@ pub struct HandedFile {
 pub struct Changed {
     /// The name the person knows the other file by.
     pub against: String,
+    /// The other file is one the person gave, not one Sandy made before.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub given: bool,
     /// Counts of all lines.
     pub changed: u32,
     pub added: u32,

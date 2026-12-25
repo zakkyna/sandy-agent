@@ -8,7 +8,7 @@ mod program;
 mod read;
 mod reader;
 
-pub(crate) use compare::{Block, NAME as COMPARE_FILES, blocks, card};
+pub(crate) use compare::{Difference, NAME as COMPARE_FILES, card, difference, wrapped};
 pub(crate) use read::cut_note;
 #[cfg(target_os = "macos")]
 pub(crate) use reader::warm_up;

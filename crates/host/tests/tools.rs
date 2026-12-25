@@ -319,6 +319,28 @@ fn two_files_are_compared_line_by_line() {
     );
 }
 
+// Use, U21: a person has a list and the same list sorted, and asks what
+// changed. No line is gone, so none is said to be.
+#[test]
+fn a_sorted_list_differs_only_in_its_order() {
+    let job = Job::new()
+        .with("attached/old.csv", "b,2\nc,3\na,1\n")
+        .with("out/new.csv", "a,1\nb,2\nc,3\n")
+        .with("out/more.csv", "a,1\nb,2\nc,3\nd,4\n");
+    let compare = |new: &str| {
+        let arguments = json!({"original":"attached/old.csv","new":new});
+        job.done("compare_files", arguments).0
+    };
+    assert_eq!(
+        compare("out/new.csv"),
+        "Every line is in both files. Only their order or the places where they break differ."
+    );
+    assert_eq!(
+        compare("out/more.csv"),
+        "Lines that are new:\nd,4\nAll other lines are in both files, some in another place or broken at another point."
+    );
+}
+
 // Fault: two files that are very long, or share almost nothing, or one that is
 // no text. Sandy says so and does not work on for minutes.
 #[test]
