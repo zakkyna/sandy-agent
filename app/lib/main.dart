@@ -31,6 +31,7 @@ Future<void> main() async {
       files: const LocalFiles(),
       transfer: HostTransfer(host),
       open: opensIn(Directory('${support.path}/opened')),
+      keep: const LocalKeeper(),
       browse: (address) => Process.run('/usr/bin/open', ['$address']),
     ),
   );

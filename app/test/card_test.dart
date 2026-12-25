@@ -1,10 +1,15 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:sandy/computer.dart';
+import 'package:sandy/draft.dart';
+import 'package:sandy/ports.dart';
 
 import 'chat_test.dart' hide main;
+import 'support.dart';
 
 const _xlsx =
     'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
@@ -29,8 +34,232 @@ Future<void> _letters() async {
   await loader.load();
 }
 
+/// The Mac's windows of the test, which answer at once.
+class _Keeper implements Keeper {
+  final saved = <List<String>>[];
+  final shown = <String>[];
+
+  /// What the next save comes to: a place, nothing, or a failure.
+  Object? next = (folder: 'Documents', name: null, show: '/d/a.pdf');
+
+  @override
+  Future<SavedPlace?> save(List<MadeCopy> files) async {
+    saved.add([
+      for (final f in files)
+        f.folder.isEmpty ? f.name : '${f.folder}/${f.name}',
+    ]);
+    if (next case final Exception failure) throw failure;
+    return next as SavedPlace?;
+  }
+
+  @override
+  Future<void> show(String place) async => shown.add(place);
+}
+
+Future<_Keeper> _keeping(
+  WidgetTester tester,
+  List<Object?> turns, {
+  String language = 'en-US',
+}) async {
+  final host = FakeHost()..turns = turns;
+  final keeper = _Keeper();
+  await pumpApp(
+    tester,
+    DraftStore(tempDir()),
+    languages: [language],
+    host: host,
+    ports: Ports(
+      keep: keeper,
+      open: (set, files, {pick, reveal = false}) async {},
+    ),
+    size: const Size(1000, 1400),
+  );
+  host.show();
+  await tester.pumpAndSettle();
+  return keeper;
+}
+
+MadeCopy _copy(String folder, String name, String words) =>
+    (folder: folder, name: name, bytes: Uint8List.fromList(utf8.encode(words)));
+
+/// Everything below [root], by its path inside it.
+List<String> _below(Directory root) => [
+  for (final entry in root.listSync(recursive: true))
+    if (entry is File) entry.path.substring(root.path.length + 1),
+]..sort();
+
 void main() {
   setUpAll(_letters);
+
+  // Use: a person keeps the invoice Sandy made, then looks where it went.
+  testWidgets('Save asks for a place and the card says where the file is', (
+    tester,
+  ) async {
+    for (final (language, save, said, show) in const [
+      ('en-US', 'Save…', 'Saved in Documents', 'Show in Finder'),
+      ('id-ID', 'Simpan…', 'Disimpan di Documents', 'Tampilkan di Finder'),
+    ]) {
+      final keeper = await _keeping(
+        tester,
+        answered('Done.', [file('Invoice.pdf', 'application/pdf')]),
+        language: language,
+      );
+      // Saving stands first, opening after it.
+      expect(
+        tester.getTopLeft(find.text(save)).dx,
+        lessThan(tester.getTopLeft(byKey('open-file_Invoice.pdf')).dx),
+      );
+      expect(find.textContaining('temporary'), findsNothing);
+      await tester.tap(find.text(save));
+      await tester.pumpAndSettle();
+      expect(keeper.saved, [
+        ['Invoice.pdf'],
+      ]);
+      expect(find.text(said), findsOneWidget);
+      await tester.tap(find.text(show));
+      await tester.pumpAndSettle();
+      expect(keeper.shown, ['/d/a.pdf']);
+    }
+  });
+
+  // Use: the name is taken in the folder the person chose.
+  testWidgets('a file saved under a free name is named', (tester) async {
+    final keeper = await _keeping(
+      tester,
+      answered('Done.', [file('Report.pdf', 'application/pdf')]),
+    );
+    keeper.next = (folder: 'Desktop', name: 'Report 2.pdf', show: '/d');
+    await tester.tap(find.text('Save…'));
+    await tester.pumpAndSettle();
+    expect(find.text('Saved in Desktop as Report 2.pdf'), findsOneWidget);
+  });
+
+  // Use: sorted receipts are kept together.
+  testWidgets('one Save puts all files of an answer in one folder', (
+    tester,
+  ) async {
+    final keeper = await _keeping(
+      tester,
+      answered('Sorted.', [
+        file('a.jpg', 'image/jpeg', folder: '2026-10'),
+        file('b.jpg', 'image/jpeg', folder: '2026-11'),
+        file('totals.csv', 'text/csv'),
+      ]),
+    );
+    await tester.tap(find.text('Save…'));
+    await tester.pumpAndSettle();
+    expect(keeper.saved, [
+      ['2026-10/a.jpg', '2026-11/b.jpg', 'totals.csv'],
+    ]);
+    expect(find.text('3 files saved in Documents'), findsOneWidget);
+  });
+
+  // Fault: the disk is full, or the folder may not be written to.
+  testWidgets('a save that fails is said in words', (tester) async {
+    for (final (code, said) in const [
+      (28, 'Not saved: there is no room left there'),
+      (13, 'Not saved: Sandy may not write there. Choose another folder'),
+      (5, 'Not saved. Try again'),
+    ]) {
+      final keeper = await _keeping(
+        tester,
+        answered('Done.', [file('Invoice.pdf', 'application/pdf')]),
+      );
+      keeper.next = FileSystemException('no', '/d', OSError('no', code));
+      await tester.tap(find.text('Save…'));
+      await tester.pumpAndSettle();
+      expect(find.text(said), findsOneWidget);
+      expect(find.text('Show in Finder'), findsNothing);
+      // Closing the window without a choice says nothing new.
+      keeper.next = null;
+      await tester.tap(find.text('Save…'));
+      await tester.pumpAndSettle();
+      expect(find.text(said), findsOneWidget);
+    }
+  });
+
+  // Use: a person saves a report twice into the same folder.
+  test('a saved file takes a free name and replaces nothing', () async {
+    final documents = tempDir();
+    File('${documents.path}/Report.pdf').writeAsStringSync('mine');
+    final keeper = LocalKeeper(
+      askFile: (name) async => '${documents.path}/$name',
+    );
+    final first = await keeper.save([_copy('', 'Report.pdf', 'one')]);
+    final second = await keeper.save([_copy('', 'Report.pdf', 'two')]);
+    expect(first!.name, 'Report 2.pdf');
+    expect(second!.name, 'Report 3.pdf');
+    expect(first.folder, documents.path.split('/').last);
+    expect(second.show, '${documents.path}/Report 3.pdf');
+    // Nothing else is left beside them.
+    expect(_below(documents), ['Report 2.pdf', 'Report 3.pdf', 'Report.pdf']);
+    expect(File('${documents.path}/Report.pdf').readAsStringSync(), 'mine');
+    expect(File('${documents.path}/Report 2.pdf').readAsStringSync(), 'one');
+  });
+
+  // Use: sorted files go into a folder that already holds some of them.
+  test('saved files lie in their folders beside what is there', () async {
+    final chosen = tempDir();
+    Directory('${chosen.path}/2026-10').createSync();
+    File('${chosen.path}/2026-10/a.txt').writeAsStringSync('mine');
+    final keeper = LocalKeeper(askFolder: () async => chosen.path);
+    final place = await keeper.save([
+      _copy('2026-10', 'a.txt', 'one'),
+      _copy('Receipts/2026-11', 'b.txt', 'two'),
+      _copy('', 'c.txt', 'three'),
+    ]);
+    expect(_below(chosen), [
+      '2026-10/a 2.txt',
+      '2026-10/a.txt',
+      'Receipts/2026-11/b.txt',
+      'c.txt',
+    ]);
+    expect(File('${chosen.path}/2026-10/a.txt').readAsStringSync(), 'mine');
+    expect(place!.show, '${chosen.path}/2026-10');
+  });
+
+  // Fault: one folder of the chosen place may not be written to.
+  test('a save that fails leaves nothing of itself behind', () async {
+    final chosen = tempDir();
+    final closed = Directory('${chosen.path}/closed')..createSync();
+    Process.runSync('/bin/chmod', ['500', closed.path]);
+    addTearDown(() => Process.runSync('/bin/chmod', ['700', closed.path]));
+    final keeper = LocalKeeper(askFolder: () async => chosen.path);
+    await expectLater(
+      keeper.save([
+        _copy('new', 'a.txt', 'one'),
+        _copy('closed', 'b.txt', 'two'),
+      ]),
+      throwsA(
+        isA<FileSystemException>().having(
+          (e) => e.osError?.errorCode,
+          'code',
+          13,
+        ),
+      ),
+    );
+    expect(_below(chosen), isEmpty);
+    expect(Directory('${chosen.path}/new').existsSync(), isFalse);
+    expect(closed.existsSync(), isTrue);
+  });
+
+  // Misuse: a made file that runs something is saved and opened from there.
+  // macOS warns only for a file marked as coming from elsewhere.
+  test('a saved file is marked as not made on this computer', () async {
+    final documents = tempDir();
+    final keeper = LocalKeeper(
+      askFile: (name) async => '${documents.path}/$name',
+    );
+    await keeper.save([_copy('', 'run.command', 'echo')]);
+    final mark = Process.runSync('/usr/bin/xattr', [
+      '-p',
+      'com.apple.quarantine',
+      '${documents.path}/run.command',
+    ]);
+    expect('${mark.stdout}', contains('Sandy'), reason: '${mark.stderr}');
+    // Saving does not make it runnable.
+    expect(File('${documents.path}/run.command').statSync().mode & 0x49, 0);
+  }, skip: !Platform.isMacOS);
 
   // Use, U24: a person has prices changed in their own list and reads what
   // changed before handing the file on.

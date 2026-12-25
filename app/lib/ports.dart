@@ -75,6 +75,24 @@ typedef Opener = Future<void> Function(
   bool reveal,
 });
 
+/// Where saved files went: the name of the folder as the person knows it, the
+/// name one file got when it is not the one it was made with, and what to show
+/// of it.
+typedef SavedPlace = ({String folder, String? name, String show});
+
+/// What came of saving: a place, or what stood in the way.
+typedef Kept = ({SavedPlace? place, Object? trouble});
+
+/// Puts made files where the person says, for them to keep.
+abstract interface class Keeper {
+  /// Asks for a place and puts copies there: one file by a name, several into a
+  /// folder, each in its folders. Null when the person chose no place.
+  Future<SavedPlace?> save(List<MadeCopy> files);
+
+  /// Shows [SavedPlace.show] in its folder.
+  Future<void> show(String place);
+}
+
 /// Copies attached files to the computer that does the work.
 abstract interface class Transfer {
   /// The computer that receives the files.
@@ -150,6 +168,7 @@ class Ports {
     this.capture,
     this.suggester,
     this.open,
+    this.keep,
     this.browse,
   });
   final Catalog? catalog;
@@ -159,6 +178,7 @@ class Ports {
   final Capture? capture;
   final Suggester? suggester;
   final Opener? open;
+  final Keeper? keep;
 
   /// Opens an address in the person's web browser. The app only ever gives it
   /// the sign-in and usage pages of OpenAI.

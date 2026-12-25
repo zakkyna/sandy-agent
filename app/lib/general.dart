@@ -2552,6 +2552,8 @@ class GeneralScreenState extends State<GeneralScreen>
     room: room,
     onOpen: (file) => _openFiles(turn, file: file),
     onReveal: (file) => _openFiles(turn, file: file, reveal: true),
+    onSave: widget.ports.keep == null ? null : (file) => _keep(turn, file),
+    onShow: (place) => widget.ports.keep?.show(place),
     onControl: _control,
     onUnfold: (what) {
       // What comes in goes below what was pressed, which stays put. A long
@@ -2676,12 +2678,7 @@ class GeneralScreenState extends State<GeneralScreen>
     final show = file != null && (reveal || !mayOpen(file));
     final wanted = file == null || show ? turn.reply!.files : [file];
     try {
-      final copies = <MadeCopy>[];
-      for (final made in wanted) {
-        final bytes = await readWhole(widget.host!, made.fileId);
-        if (bytes == null) throw const FormatException('not served');
-        copies.add((folder: made.folder, name: made.name, bytes: bytes));
-      }
+      final copies = await _copies(wanted);
       await open(
         folderFor(turn),
         copies,
@@ -2692,6 +2689,30 @@ class GeneralScreenState extends State<GeneralScreen>
       );
     } on Exception {
       messenger.showSnackBar(SnackBar(content: Text(t.openFailed)));
+    }
+  }
+
+  /// The bytes of made files as the program holds them.
+  Future<List<MadeCopy>> _copies(List<MadeFile> files) async {
+    final copies = <MadeCopy>[];
+    for (final made in files) {
+      final bytes = await readWhole(widget.host!, made.fileId);
+      if (bytes == null) throw const FormatException('not served');
+      copies.add((folder: made.folder, name: made.name, bytes: bytes));
+    }
+    return copies;
+  }
+
+  /// Puts copies where the person says, to keep: one file, or without [file]
+  /// all of the answer. The card then says where they are, or why not.
+  Future<void> _keep(ChatEntry turn, MadeFile? file) async {
+    final key = file?.fileId ?? turn.messageId;
+    try {
+      final copies = await _copies(file == null ? turn.reply!.files : [file]);
+      final place = await widget.ports.keep!.save(copies);
+      if (place != null) _chat.keep(key, (place: place, trouble: null));
+    } on Exception catch (trouble) {
+      _chat.keep(key, (place: null, trouble: trouble));
     }
   }
 

@@ -153,7 +153,7 @@
   "showInFinder": "Buka foldernya",
   "fewerFiles": "Tampilkan lebih sedikit",
   "noFolder": "Di luar folder",
-  "openAll": "Buka {count} file di folder sementara",
+  "openAll": "Buka {count} file",
   "filesInFolders": "{files, plural, one{{files} file} other{{files} file}}, {folders, plural, one{{folders} folder} other{{folders} folder}}",
   "filesSomeOutside": "{files} file: {inside} di {folders, plural, one{{folders} folder} other{{folders} folder}}, {outside} di luar folder",
   "moreFiles": "Tampilkan {count} file lainnya",
@@ -263,5 +263,15 @@
   "lineNow": "Sekarang",
   "lineRemoved": "Dibuang",
   "lineAdded": "Ditambahkan",
-  "linesFirst": "Hanya {count} yang pertama ditampilkan"
+  "linesFirst": "Hanya {count} yang pertama ditampilkan",
+  "save": "Simpan…",
+  "savedIn": "Disimpan di {folder}",
+  "savedAs": "Disimpan di {folder} dengan nama {name}",
+  "savedMany": "{count} file disimpan di {folder}",
+  "showSaved": "Tampilkan di Finder",
+  "saveNoRoom": "Belum disimpan: tidak ada ruang lagi di sana",
+  "saveNotAllowed": "Belum disimpan: Sandy tidak boleh menulis di sana. Pilih folder lain",
+  "saveFailed": "Belum disimpan. Coba lagi",
+  "openIsCopy": "Buka menampilkan salinan. Simpan… menyimpan file di tempat yang Anda pilih",
+  "openAreCopies": "Buka menampilkan salinan. Simpan… menyimpan file di tempat yang Anda pilih"
 }

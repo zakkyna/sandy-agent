@@ -2,12 +2,15 @@
 /// torn off below, a slip with its name and what to do with it.
 library;
 
+import 'dart:io' show FileSystemException;
+
 import 'package:material_ui/material_ui.dart';
 
 import 'client.dart';
 import 'computer.dart' show mayOpen;
 import 'files.dart' show fileIcon, formatSize;
 import 'l10n/app_localizations.dart';
+import 'ports.dart';
 import 'theme.dart';
 
 class FileCard extends StatelessWidget {
@@ -21,7 +24,20 @@ class FileCard extends StatelessWidget {
     this.changesOpen = false,
     this.onChanges,
     this.pageHeight = 360,
+    this.onSave,
+    this.onShow,
+    this.kept,
+    this.saysCopies = true,
   });
+
+  /// Saves the file where the person says. Null where nothing can be saved, and
+  /// then the folder of its copy can be opened instead.
+  final VoidCallback? onSave;
+  final ValueChanged<String>? onShow;
+  final Kept? kept;
+
+  /// Whether this card is the one to say that Open shows a copy.
+  final bool saysCopies;
   final MadeFile file;
 
   /// How high the picture and its mat are.
@@ -53,17 +69,20 @@ class FileCard extends StatelessWidget {
       formatSize(file.size, Localizations.localeOf(context).languageCode),
       if ((file.pages ?? 1) > 1) t.pageCount(file.pages!),
     ];
-    final reveal = openable
-        ? TextButton(
-            key: Key('reveal-${file.fileId}'),
-            onPressed: onReveal,
-            child: Text(t.showInFinder),
-          )
-        : FilledButton(
-            key: Key('reveal-${file.fileId}'),
-            onPressed: onReveal,
-            child: Text(t.showInFinder),
-          );
+    // Saving comes first. Without it, the copy can be shown in its folder.
+    Widget button(String what, String word, VoidCallback run, bool first) {
+      final key = Key('$what-${file.fileId}');
+      return first
+          ? FilledButton(key: key, onPressed: run, child: Text(word))
+          : TextButton(key: key, onPressed: run, child: Text(word));
+    }
+
+    final save = onSave;
+    final actions = [
+      if (save != null) button('save', t.save, save, true),
+      if (openable) button('open', t.openFile, onOpen, save == null),
+      if (save == null) button('reveal', t.showInFinder, onReveal, !openable),
+    ];
     final slip = Material(
       color: c.raised,
       child: Column(
@@ -120,19 +139,15 @@ class FileCard extends StatelessWidget {
                     ),
                   ),
                 const SizedBox(height: 12),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 4,
-                  children: [
-                    if (openable)
-                      FilledButton(
-                        key: Key('open-${file.fileId}'),
-                        onPressed: onOpen,
-                        child: Text(t.openFile),
-                      ),
-                    reveal,
-                  ],
-                ),
+                Wrap(spacing: 8, runSpacing: 4, children: actions),
+                if (save != null)
+                  _AfterSave(
+                    id: file.fileId,
+                    kept: kept,
+                    count: 1,
+                    note: saysCopies && openable ? t.openIsCopy : null,
+                    onShow: onShow,
+                  ),
               ],
             ),
           ),
@@ -198,7 +213,17 @@ class FolderSet extends StatelessWidget {
     required this.onAll,
     required this.changesOpen,
     required this.onChanges,
+    this.onSave,
+    required this.onShow,
+    required this.kept,
   });
+
+  /// Saves one file, or with null all of them. Null where nothing can be saved.
+  final ValueChanged<MadeFile?>? onSave;
+  final ValueChanged<String> onShow;
+
+  /// What came of saving one file, or with null all of them.
+  final Kept? Function(MadeFile? file) kept;
   final List<MadeFile> files;
   final bool Function(String folder) isOpen;
   final bool Function(MadeFile file) changesOpen;
@@ -298,9 +323,12 @@ class FolderSet extends StatelessWidget {
                       style: text.titleMedium,
                     ),
                     const SizedBox(height: 12),
-                    FilledButton(
-                      onPressed: onAll,
-                      child: Text(t.openAll(files.length)),
+                    AllFiles(
+                      count: files.length,
+                      onOpen: onAll,
+                      onSave: onSave == null ? null : () => onSave!(null),
+                      onShow: onShow,
+                      kept: kept(null),
                     ),
                   ],
                 ),
@@ -355,7 +383,26 @@ class FolderSet extends StatelessWidget {
               ],
             ),
           ),
-          if (openable) ...[
+          if (onSave case final save?) ...[
+            if (openable) ...[
+              TextButton(
+                key: Key('open-${file.fileId}'),
+                onPressed: () => onOpen(file),
+                child: Text(t.openFile),
+              ),
+              IconButton(
+                key: Key('save-${file.fileId}'),
+                tooltip: t.save,
+                onPressed: () => save(file),
+                icon: const Icon(Icons.save_alt),
+              ),
+            ] else
+              TextButton(
+                key: Key('save-${file.fileId}'),
+                onPressed: () => save(file),
+                child: Text(t.save),
+              ),
+          ] else if (openable) ...[
             TextButton(
               key: Key('open-${file.fileId}'),
               onPressed: () => onOpen(file),
@@ -377,7 +424,8 @@ class FolderSet extends StatelessWidget {
       ),
     );
     final changed = file.changed;
-    if (changed == null) return row;
+    final came = onSave == null ? null : kept(file);
+    if (changed == null && came == null) return row;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -385,14 +433,157 @@ class FolderSet extends StatelessWidget {
         Padding(
           // Under the name of its file.
           padding: EdgeInsetsDirectional.fromSTEB(44 + indent, 0, 20, 8),
-          child: _Changes(
-            changed,
-            fileId: file.fileId,
-            open: changesOpen(file),
-            onToggle: () => onChanges(file),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (changed != null)
+                _Changes(
+                  changed,
+                  fileId: file.fileId,
+                  open: changesOpen(file),
+                  onToggle: () => onChanges(file),
+                ),
+              if (came != null)
+                _AfterSave(
+                  id: file.fileId,
+                  kept: came,
+                  count: 1,
+                  onShow: onShow,
+                ),
+            ],
           ),
         ),
       ],
+    );
+  }
+}
+
+/// The two ways for all files of an answer at once.
+class AllFiles extends StatelessWidget {
+  const AllFiles({
+    super.key,
+    required this.count,
+    required this.onOpen,
+    required this.onSave,
+    required this.onShow,
+    required this.kept,
+  });
+  final int count;
+  final VoidCallback onOpen;
+  final VoidCallback? onSave;
+  final ValueChanged<String> onShow;
+  final Kept? kept;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = AppLocalizations.of(context);
+    final open = Text(t.openAll(count));
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Wrap(
+          spacing: 8,
+          runSpacing: 4,
+          children: [
+            if (onSave case final save?) ...[
+              FilledButton(
+                key: const Key('save-all'),
+                onPressed: save,
+                child: Text(t.save),
+              ),
+              TextButton(onPressed: onOpen, child: open),
+            ] else
+              FilledButton(onPressed: onOpen, child: open),
+          ],
+        ),
+        if (onSave != null)
+          _AfterSave(
+            id: 'all',
+            kept: kept,
+            count: count,
+            note: t.openAreCopies,
+            onShow: onShow,
+          ),
+      ],
+    );
+  }
+}
+
+/// Below the buttons: where the saved files are or why they were not saved, and
+/// before that [note].
+class _AfterSave extends StatelessWidget {
+  const _AfterSave({
+    required this.id,
+    required this.kept,
+    required this.count,
+    required this.onShow,
+    this.note,
+  });
+  final String id;
+  final Kept? kept;
+  final int count;
+  final ValueChanged<String>? onShow;
+  final String? note;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = AppLocalizations.of(context);
+    final c = SandyColors.of(context);
+    final style = Theme.of(context).textTheme.bodySmall!;
+    final came = kept;
+    if (came == null) {
+      return note == null
+          ? const SizedBox.shrink()
+          : Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: Text(note!, style: style.copyWith(color: c.muted)),
+            );
+    }
+    final place = came.place;
+    final String words;
+    if (place == null) {
+      final code = switch (came.trouble) {
+        FileSystemException(:final osError) => osError?.errorCode,
+        _ => null,
+      };
+      words = switch (code) {
+        // No room, or no share of the disk left for this person.
+        28 || 69 => t.saveNoRoom,
+        // Not permitted, denied, or a disk that only reads.
+        1 || 13 || 30 => t.saveNotAllowed,
+        _ => t.saveFailed,
+      };
+    } else if (count > 1) {
+      words = t.savedMany(count, place.folder);
+    } else if (place.name case final name?) {
+      words = t.savedAs(place.folder, name);
+    } else {
+      words = t.savedIn(place.folder);
+    }
+    return Padding(
+      padding: const EdgeInsets.only(top: 4),
+      child: Wrap(
+        spacing: 8,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          Semantics(
+            liveRegion: true,
+            child: Text(
+              words,
+              style: style.copyWith(
+                color: place == null ? c.attention : c.ink2,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ),
+          if (place != null)
+            TextButton(
+              key: Key('shown-$id'),
+              onPressed: () => onShow?.call(place.show),
+              child: Text(t.showSaved),
+            ),
+        ],
+      ),
     );
   }
 }

@@ -15,6 +15,7 @@ import 'draft.dart';
 import 'files.dart' show fileIcon;
 import 'l10n/app_localizations.dart';
 import 'markdown.dart';
+import 'ports.dart';
 import 'result.dart';
 import 'theme.dart';
 import 'work.dart';
@@ -42,7 +43,16 @@ class Chat extends ChangeNotifier {
 
   /// What the person has opened up: a long list, or a folder of an answer.
   final unfolded = <Object>{};
+
+  /// What came of saving, by the file, or by the message for all its files.
+  final kept = <String, Kept>{};
   bool _disposed = false;
+
+  void keep(String key, Kept came) {
+    if (_disposed) return;
+    kept[key] = came;
+    notifyListeners();
+  }
 
   void take(ChatReply next) {
     turns = next.turns;
@@ -136,6 +146,8 @@ class ChatTurn extends StatelessWidget {
     required this.chat,
     required this.onOpen,
     required this.onReveal,
+    required this.onSave,
+    required this.onShow,
     required this.onControl,
     required this.onUsage,
     required this.onUnfold,
@@ -151,6 +163,13 @@ class ChatTurn extends StatelessWidget {
   final double room;
   final ValueChanged<MadeFile> onOpen;
   final ValueChanged<MadeFile> onReveal;
+
+  /// Saves one file, or with null all files of the answer. Null where nothing
+  /// can be saved.
+  final ValueChanged<MadeFile?>? onSave;
+
+  /// Shows a saved place in its folder.
+  final ValueChanged<String> onShow;
   final void Function(WorkItem work, WorkControl control) onControl;
 
   /// Asked for where something folded is pressed, named as in [Chat.unfolded].
@@ -178,6 +197,7 @@ class ChatTurn extends StatelessWidget {
     final id = turn.messageId;
     final inFolders = files.any((file) => file.folder.isNotEmpty);
     final folded = files.length > _filesShown && !chat.unfolded.contains(id);
+    final save = onSave;
     Widget below(Widget child, [double gap = 12]) => Padding(
       padding: EdgeInsets.only(top: gap),
       child: child,
@@ -211,15 +231,18 @@ class ChatTurn extends StatelessWidget {
                         changesOpen: (file) =>
                             chat.unfolded.contains(('changes', file.fileId)),
                         onChanges: (file) => onUnfold(('changes', file.fileId)),
+                        onSave: save,
+                        onShow: onShow,
+                        kept: (file) => chat.kept[file?.fileId ?? id],
                       )
                     else ...[
                       if (files.length > 1)
-                        Align(
-                          alignment: AlignmentDirectional.centerStart,
-                          child: FilledButton(
-                            onPressed: onAll,
-                            child: Text(t.openAll(files.length)),
-                          ),
+                        AllFiles(
+                          count: files.length,
+                          onOpen: onAll,
+                          onSave: save == null ? null : () => save(null),
+                          onShow: onShow,
+                          kept: chat.kept[id],
                         ),
                       for (final file in folded ? files.take(1) : files)
                         FileCard(
@@ -239,6 +262,11 @@ class ChatTurn extends StatelessWidget {
                             file.fileId,
                           )),
                           onChanges: () => onUnfold(('changes', file.fileId)),
+                          onSave: save == null ? null : () => save(file),
+                          onShow: onShow,
+                          kept: chat.kept[file.fileId],
+                          // Said once for a set, above its cards.
+                          saysCopies: files.length == 1,
                         ),
                       if (files.length > _filesShown)
                         Align(
