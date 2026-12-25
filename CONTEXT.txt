@@ -60,7 +60,7 @@ Pair once by scanning a code and confirming in the desktop or trusted server own
 Propose the same host as a Linux service or Docker installation on a VPS, home server or compatible always-on machine. Start a new private workspace. No automatic laptop upload, credential migration or standby takeover. Keep usage limits, missed-slot rules, receipts and revocations through restart. Moving a workspace between hosts is not offered. Managed hosting remains a future option.
 
 The brain and the gate
-One loop: the brain gets the conversation and a few general tools and says something or asks for a tool. A gate checks every tool use by kind: read, write, run, internet, install, money, send. A journal lets a killed program finish without sending twice. Before the first file leaves the computer, Sandy says who will read it. A brain is offered only after it passes the exam. Never import sessions, copy credentials or bill by API silently.
+One loop: the brain gets the conversation and a few general tools and says something or asks for a tool. A gate checks every tool use by kind: read, write, run, internet, install, money, send. A journal lets a killed program finish without sending twice. Before the first text or file goes to an online brain, Sandy says who will read it and whether they may keep it or train on it. A brain is offered only after it passes the exam. Never import sessions, copy credentials or bill by API silently.
 
 Settings and review
 Token Saver starts off. AI collaboration turns on once two distinct services are connected and authorized, and an opt-out stays off, also after a restore. A second brain reads the result without tools. Extra spending is zero by default.

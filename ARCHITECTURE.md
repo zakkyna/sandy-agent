@@ -142,7 +142,7 @@ Treat IDs, revisions and cursors as opaque strings. Carry ordered text and refer
 | `GetReceipt` | Original command ID | The stored receipt or an explicit need to refresh. |
 | `GetChanges` (later) | Device-bound opaque cursor and negotiated protocol version | Authorized changes and a new cursor, or a fresh scoped snapshot when stale. |
 
-Every write includes the protocol major. `SubmitMessage` and `ControlWork` carry a command ID generated before submission, and `ControlWork` the expected revision. `PutInput` and `ControlBrain` need no command ID, because repeating them is harmless. Later writes that act outside the workspace also carry the current authority generation. The host establishes the actor and device from the authenticated session. Reject attempts to assert a role in a payload. A preview is issued by Core and names the real scope and version. A restricted view cannot approve a broader hidden change.
+Every write includes the protocol major and the current authority generation. `SubmitMessage` and `ControlWork` carry a command ID generated before submission, and `ControlWork` the expected revision. `PutInput` and `ControlBrain` need no command ID, because repeating them is harmless. The host establishes the actor and device from the authenticated session. Reject attempts to assert a role in a payload. A preview is issued by Core and names the real scope and version. A restricted view cannot approve a broader hidden change.
 
 **Processing order**
 
