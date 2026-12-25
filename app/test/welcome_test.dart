@@ -42,43 +42,47 @@ void main() {
       },
     );
     expect(find.text('Mau dibantu apa?'), findsOneWidget);
-    await tester.tap(find.byKey(const Key('example-1')));
+    await tester.tap(find.byKey(const Key('example-0')));
     await tester.pumpAndSettle();
-    expect(state.composer.text, 'Bandingkan dua penawaran harga');
+    expect(state.composer.text, 'Buatkan PDF menu');
     expect(sent, isEmpty);
 
     // The examples give way, so a second tap cannot add to the request.
-    await tester.tap(find.byKey(const Key('example-2')), warnIfMissed: false);
+    await tester.tap(find.byKey(const Key('example-0')), warnIfMissed: false);
     await tester.pumpAndSettle();
-    expect(state.composer.text, 'Bandingkan dua penawaran harga');
+    expect(state.composer.text, 'Buatkan PDF menu');
 
+    // One that cannot be done yet offers nothing to press.
     state.composer.clear();
     await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const Key('example-2')));
+    await tester.tap(find.byKey(const Key('example-2')), warnIfMissed: false);
     await tester.pumpAndSettle();
-    expect(state.composer.text, 'Buat undangan kumpul keluarga');
+    expect(state.composer.text, isEmpty);
   });
 
-  testWidgets('an example says that it can be tried, until something is '
+  testWidgets('an example says whether it can be tried, until something is '
       'written', (tester) async {
     final handle = tester.ensureSemantics();
     await pumpApp(tester, DraftStore(tempDir()));
-    final example = find.semantics.byLabel(
-      RegExp(r'^Compare two price quotes\s+Try it$'),
+    final works = find.semantics.byLabel(
+      RegExp(r'^Make the menu PDF\s+Try it$'),
     );
-    expect(example, findsOne);
+    final later = find.semantics.byLabel(
+      RegExp(r'^Compare two price quotes\s+Soon$'),
+    );
+    expect(works, findsOne);
+    expect(later, findsOne);
     await tester.enterText(find.byKey(const Key('composer')), 'Hello');
     await tester.pumpAndSettle();
-    expect(example, findsNothing);
+    expect(works, findsNothing);
+    expect(later, findsNothing);
     handle.dispose();
   });
 
-  testWidgets('the screen says that nothing reaches the computer yet', (
-    tester,
-  ) async {
+  testWidgets('the screen says that it is an early version', (tester) async {
     for (final (language, before, after) in [
-      ('en-US', 'computer is not connected yet', 'Not sent yet'),
-      ('id-ID', 'Komputer Anda belum tersambung', 'Belum terkirim'),
+      ('en-US', 'Early version', 'Not sent yet'),
+      ('id-ID', 'Versi awal', 'Belum terkirim'),
     ]) {
       await pumpApp(tester, DraftStore(tempDir()), languages: [language]);
       expect(find.textContaining(before), findsOneWidget);

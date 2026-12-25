@@ -17,7 +17,7 @@
 
 **PDF font.** Atkinson Hyperlegible Next, Copyright 2020-2024 The Atkinson Hyperlegible Next Project Authors, [SIL Open Font License 1.1](crates/host/assets/fonts/OFL-AtkinsonHyperlegibleNext.txt), from [the project repository](https://github.com/googlefonts/atkinson-hyperlegible-next) at commit 7925f50f. Generated PDFs embed the glyphs they use.
 
-**App.** Flutter 3.50.3 (BSD-3-Clause), `material_ui`, `path_provider` and `intl` (BSD-3-Clause), all from the Flutter and Dart teams. `app/pubspec.lock` records the exact versions.
+**App.** Flutter 3.50.3 (BSD-3-Clause), `material_ui`, `path_provider`, `file_selector`, `crypto` and `intl` (BSD-3-Clause), all from the Flutter and Dart teams. `app/pubspec.lock` records the exact versions.
 
 **App fonts.** [Atkinson Hyperlegible Next](https://github.com/googlefonts/atkinson-hyperlegible-next) at commit 7925f50f and [Atkinson Hyperlegible Mono](https://github.com/googlefonts/atkinson-hyperlegible-next-mono) at commit 154d5036, SIL Open Font License 1.1. The license texts are in `app/assets/fonts` and appear on the app's license page.
 

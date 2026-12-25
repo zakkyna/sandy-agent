@@ -39,6 +39,7 @@ void main() {
     InputReply() => 'ok',
     ResultReply() => 'ok',
     ArtifactReply() => 'ok',
+    SentReply() => 'ok',
     RefusedReply(:final code) => code,
     UpdateNeededReply() => 'update',
     UnreachableReply() => 'unreachable',

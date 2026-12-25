@@ -169,10 +169,7 @@ void main() {
   ) async {
     await pumpApp(tester, DraftStore(tempDir()), size: phone);
     await sendWords(tester, 'Price list');
-    expect(
-      find.text('Not sent yet. Your computer is not connected'),
-      findsOneWidget,
-    );
+    expect(find.text('Not sent yet'), findsOneWidget);
     expect(byKey('edit-0'), findsOneWidget);
     expect(byKey('more-0'), findsOneWidget);
     expect(find.byTooltip('More'), findsOneWidget);
@@ -374,7 +371,7 @@ void main() {
     for (final (language, saved, goes, behind, stopped, resume, needs) in [
       (
         'en-US',
-        'Not sent yet. Your computer is not connected',
+        'Not sent yet',
         'Goes when the files are on Studio Mac (example)',
         'Goes after the request above',
         'Not sent. Copying stopped',
@@ -383,7 +380,7 @@ void main() {
       ),
       (
         'id-ID',
-        'Belum terkirim. Komputer Anda belum tersambung',
+        'Belum terkirim',
         'Terkirim setelah file sampai di Studio Mac (example)',
         'Terkirim setelah permintaan di atas',
         'Belum terkirim. Penyalinan berhenti',

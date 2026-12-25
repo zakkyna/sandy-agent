@@ -8,6 +8,8 @@ environment:
   flutter: 3.50.3
 
 dependencies:
+  crypto: ^3.0.8
+  file_selector: ^1.1.0
   flutter:
     sdk: flutter
   flutter_localizations:

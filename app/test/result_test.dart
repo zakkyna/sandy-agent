@@ -105,7 +105,7 @@ void main() {
   ) async {
     await show(tester, result());
     const always = [
-      'Banana bread is now Rp48.000, was Rp45.000',
+      'Done. Banana bread is now Rp48.000, was Rp45.000',
       'Every other number still matches prices.csv',
     ];
     const details = [

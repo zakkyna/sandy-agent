@@ -265,7 +265,7 @@ class _ResultSheetState extends State<ResultSheet>
                                   onPressed: widget.onOpen,
                                   child: Text(t.openFile),
                                 )
-                              else
+                              else if (widget.onRedo != null)
                                 FilledButton(
                                   key: const Key('redo-result'),
                                   onPressed: widget.onRedo,

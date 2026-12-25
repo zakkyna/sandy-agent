@@ -5,6 +5,9 @@ import 'dart:typed_data';
 /// The protocol major this client can read.
 const protocolMajor = 1;
 
+/// The authority of a program on this computer. A restore (T09) changes it.
+const localAuthority = '1';
+
 const workStates = {
   'pending',
   'pending_inputs',
@@ -139,6 +142,28 @@ class SandyReply {
 class FileChoice {
   const FileChoice(this.resultId, this.version, this.title, this.name);
   final String resultId, version, title, name;
+}
+
+/// The program holds the request under [messageId].
+class SentReply extends HostReply {
+  const SentReply(this.commandId, this.messageId);
+  final String commandId, messageId;
+  @override
+  bool get operationEnabled => true;
+}
+
+/// Asks what became of a command whose reply was lost.
+Map<String, Object?> getReceipt(String commandId) => {
+  'protocol': {'major': 1, 'minor': 0},
+  'operation': 'GetReceipt',
+  'commandId': commandId,
+};
+
+/// A request as the program holds it.
+class SentMessage {
+  const SentMessage(this.messageId, this.parts);
+  final String messageId;
+  final List<Object?> parts;
 }
 
 /// What a person may do with a file now. The host decides.
@@ -309,6 +334,7 @@ class OverviewReply extends HostReply {
   const OverviewReply(
     this.viewRef,
     this.revision, {
+    this.messages = const [],
     this.replies = const [],
     this.results = const [],
     this.questions = const [],
@@ -316,6 +342,9 @@ class OverviewReply extends HostReply {
   });
   final String viewRef;
   final String revision;
+
+  /// In the order the program took them.
+  final List<SentMessage> messages;
   final List<SandyReply> replies;
   final List<ResultCard> results;
   final List<SandyQuestion> questions;
@@ -342,6 +371,15 @@ class UnreachableReply extends HostReply {
 HostReply decodeReply(Object? json) {
   const update = UpdateNeededReply();
   if (json case {'protocol': {'major': protocolMajor}}) {
+    if (json case {
+      'status': 'ok',
+      'receipt': {
+        'commandId': final String commandId,
+        'message': {'messageId': final String messageId},
+      },
+    }) {
+      return SentReply(commandId, messageId);
+    }
     if (json case {
       'status': 'ok',
       'receipt': {
@@ -406,6 +444,12 @@ HostReply decodeReply(Object? json) {
         () => OverviewReply(
           viewRef,
           revision,
+          // The program leaves the list out when it is empty.
+          messages: [
+            for (final message
+                in _as<List<Object?>?>(view['messages']) ?? const [])
+              _message(message),
+          ],
           replies: replies,
           results: [for (final result in results) _card(result)],
           // A shared decision has its own shape, which this app does not show.
@@ -486,6 +530,14 @@ List<FileChoice>? _fileChoices(Object? json) {
     }
   }
   return choices;
+}
+
+SentMessage _message(Object? json) {
+  final message = _as<Map<Object?, Object?>>(json);
+  return SentMessage(
+    _as<String>(message['messageId']),
+    _as<List<Object?>>(message['parts']),
+  );
 }
 
 SandyQuestion _question(Object? json) {

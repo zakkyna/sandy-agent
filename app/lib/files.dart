@@ -8,6 +8,7 @@ import 'package:material_ui/material_ui.dart';
 import 'composer.dart' show isDesktop;
 import 'draft.dart';
 import 'l10n/app_localizations.dart';
+import 'ports.dart' show thisComputer;
 import 'theme.dart';
 
 String formatSize(int bytes, String language) {
@@ -24,16 +25,21 @@ String formatSize(int bytes, String language) {
 String failureReason(AppLocalizations t, String? detail) => switch (detail) {
   'tooLarge' => t.failTooLarge,
   'damaged' => t.failDamaged,
+  'changed' => t.failChanged,
   'locked' => t.failLocked,
   'missing' => t.failMissing,
   _ => t.failInterrupted,
 };
 
+/// The computer's name as the screen says it.
+String computerName(AppLocalizations t, String computer) =>
+    computer == thisComputer ? t.thisComputer : computer;
+
 /// Where an item of a draft, or one already on the computer, stands in words.
 String itemState(AppLocalizations t, Ref file, String computer) {
   final detail = file.detail ?? '';
   return switch (file.elsewhere(computer) ? 'attached' : file.state) {
-    'available' => t.stateAvailable(computer),
+    'available' => t.stateAvailable(computerName(t, computer)),
     'readable' when detail.startsWith('sheets:') => t.coverageSheets(
       detail.substring(7),
     ),

@@ -64,6 +64,9 @@ class SavedRequest {
 
   /// The host answered and did not turn it down.
   bool delivered = false;
+
+  /// What the host calls it, once the host said that it holds it.
+  String? messageId;
   static Content? parse(Map<String, Object?> json) {
     try {
       final local = json['local'];
@@ -205,7 +208,13 @@ class Outbox extends ChangeNotifier {
     } else {
       transfer!.start(
         copy.attempt,
-        IncomingFile(f.label, f.size ?? 0, f.handle!),
+        IncomingFile(
+          f.label,
+          f.size ?? 0,
+          f.handle!,
+          id: f.id,
+          version: f.version,
+        ),
       );
     }
   }
@@ -442,7 +451,7 @@ class Outbox extends ChangeNotifier {
           .length;
   RequestStatus statusOf(SavedRequest r) {
     if (_editing != null && r.id == _editing) return RequestStatus.changing;
-    if (r.sending) return RequestStatus.sending;
+    if (r.sending || r.messageId != null) return RequestStatus.sending;
     if (needsYouCount(r) > 0) return RequestStatus.needsYou;
     switch (r.answer) {
       case UpdateNeededReply() || RefusedReply(code: 'upgrade_required'):
@@ -457,8 +466,41 @@ class Outbox extends ChangeNotifier {
     if (r.files.any((f) => copyOf(r, f).state == CopyState.copying)) {
       return RequestStatus.copying;
     }
-    if (r.handed && !r.delivered) return RequestStatus.unknown;
+    if (r.handed && !r.delivered && !r.wanted) return RequestStatus.unknown;
     return r.wanted ? RequestStatus.behind : RequestStatus.saved;
+  }
+
+  /// The messages the screen shows now.
+  Set<String> _shown = const {};
+
+  /// Their requests are in the chat, so they leave this list.
+  void shown(Iterable<String> messageIds) {
+    _shown = messageIds.toSet();
+    if (_leave()) _changed();
+  }
+
+  bool _leave() {
+    final left = [
+      for (final r in requests)
+        if (!_shown.contains(r.messageId)) r,
+    ];
+    if (left.length == requests.length || !_write(left)) return false;
+    requests
+      ..clear()
+      ..addAll(left);
+    return true;
+  }
+
+  /// The program answers, so what was on its way to it goes again, under the
+  /// same IDs.
+  void reached() {
+    var any = false;
+    for (final r in requests) {
+      if (r.handed && !r.delivered && !r.sending && r.answer == null) {
+        any = r.wanted = true;
+      }
+    }
+    if (any) _changed();
   }
 
   void _changed() {
@@ -509,6 +551,8 @@ class Outbox extends ChangeNotifier {
       _write(requests);
     } else if (reply != null) {
       r.delivered = true;
+      if (reply is SentReply) r.messageId = reply.messageId;
+      _leave();
     }
     if (reply != null) onReply?.call(reply);
     _changed();

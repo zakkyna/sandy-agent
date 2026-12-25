@@ -8,8 +8,18 @@ import 'catalog.dart';
 
 /// A file as a picker, a drop or a paste hands it over.
 class IncomingFile {
-  const IncomingFile(this.name, this.size, this.handle, {this.kind = 'file'});
+  const IncomingFile(
+    this.name,
+    this.size,
+    this.handle, {
+    this.kind = 'file',
+    this.id = '',
+    this.version = '',
+  });
   final String name;
+
+  /// Which item of a request this is, once it is one.
+  final String id, version;
 
   /// In bytes.
   final int size;
@@ -47,6 +57,16 @@ class TransferUpdate {
   /// `interrupted`, `tooLarge`, `damaged`, `locked` or `missing`.
   final String? detail;
 }
+
+/// The computer the app runs on. The screen words it.
+const thisComputer = 'this-computer';
+
+/// Puts a copy of a finished file on this computer and shows it.
+typedef Opener = Future<void> Function(
+  String title,
+  String version,
+  Uint8List bytes,
+);
 
 /// Copies attached files to the computer that does the work.
 abstract interface class Transfer {
@@ -122,6 +142,7 @@ class Ports {
     this.clipboard = const SystemClipboard(),
     this.capture,
     this.suggester,
+    this.open,
   });
   final Catalog? catalog;
   final FileSource? files;
@@ -129,4 +150,5 @@ class Ports {
   final ClipboardPort clipboard;
   final Capture? capture;
   final Suggester? suggester;
+  final Opener? open;
 }

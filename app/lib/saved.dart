@@ -159,7 +159,7 @@ class SavedRequestView extends StatelessWidget {
       RequestStatus.updateNeeded => (t.statusUpdate, true),
       RequestStatus.stopped => (t.statusStopped, true),
       RequestStatus.copying => (
-        t.statusCopying(outbox.transfer?.computer ?? ''),
+        t.statusCopying(computerName(t, outbox.transfer?.computer ?? '')),
         false,
       ),
       RequestStatus.sending => (t.statusSending, false),
@@ -275,7 +275,10 @@ class SavedRequestView extends StatelessWidget {
     String sized(String state) => size == null ? state : '$size, $state';
     final status = switch (copy.state) {
       CopyState.copying => sized(
-        t.stateCopying(computer, '${(copy.progress * 100).round()}'),
+        t.stateCopying(
+          computerName(t, computer),
+          '${(copy.progress * 100).round()}',
+        ),
       ),
       CopyState.stopped => sized(t.stateStopped),
       // A failure needs the words more than the size.

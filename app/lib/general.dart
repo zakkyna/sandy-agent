@@ -11,8 +11,10 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'catalog.dart';
+import 'chat.dart';
 import 'client.dart';
 import 'composer.dart';
+import 'computer.dart';
 import 'draft.dart';
 import 'files.dart';
 import 'l10n/app_localizations.dart';
@@ -23,6 +25,7 @@ import 'ports.dart';
 import 'saved.dart';
 import 'theme.dart';
 import 'welcome.dart';
+import 'work.dart';
 
 export 'outbox.dart' show SendHandler;
 
@@ -113,6 +116,9 @@ class GeneralScreenState extends State<GeneralScreen>
 
   /// Requests that left the composer and wait here.
   late final Outbox outbox;
+
+  /// What the program holds of General, shown as the chat.
+  late final Chat _chat;
   int _seenVersion = 0;
   bool _opening = false;
   TextSelection _seenSelection = const TextSelection.collapsed(offset: -1);
@@ -127,10 +133,14 @@ class GeneralScreenState extends State<GeneralScreen>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    final host = widget.host;
+    _chat = Chat(host)..addListener(_redraw);
     outbox = Outbox(
       widget.store,
       transfer: widget.ports.transfer,
-      onSend: widget.onSend,
+      onSend:
+          widget.onSend ??
+          (host == null ? null : (frozen) => submit(host, frozen)),
       onReply: receive,
     )..addListener(_redraw);
     final editing = widget.settings.editing['general'] as String?;
@@ -252,7 +262,7 @@ class GeneralScreenState extends State<GeneralScreen>
         !outbox.add(
           draft.freeze(
             commandId: newId(),
-            authorityGeneration: '0',
+            authorityGeneration: localAuthority,
             clientMessageId: newId(),
           ),
           draft.content,
@@ -441,13 +451,19 @@ class GeneralScreenState extends State<GeneralScreen>
       final down = reply is UnreachableReply;
       if (down != _helperDown && mounted) setState(() => _helperDown = down);
     }
+    if (reply is OverviewReply && mounted) {
+      _chat.take(reply);
+      outbox
+        ..shown(reply.messages.map((m) => m.messageId))
+        ..reached();
+    }
     final notice = switch (reply) {
       UpdateNeededReply() ||
       RefusedReply(code: 'upgrade_required') => _Notice.updateNeeded,
       RefusedReply() => _Notice.refused,
       OverviewReply() => null,
       ControlReply() => null,
-      InputReply() || ResultReply() || ArtifactReply() => null,
+      InputReply() || ResultReply() || ArtifactReply() || SentReply() => null,
       UnreachableReply() => null,
     };
     if (notice != null && mounted) setState(() => _notice = notice);
@@ -589,8 +605,7 @@ class GeneralScreenState extends State<GeneralScreen>
     _focus.requestFocus();
     final frozen = snapshot().freeze(
       commandId: newId(),
-      // No host has granted any authority yet.
-      authorityGeneration: '0',
+      authorityGeneration: localAuthority,
       clientMessageId: newId(),
     );
     // On disk first, so a stopped process cannot lose the words.
@@ -1163,6 +1178,7 @@ class GeneralScreenState extends State<GeneralScreen>
     }
     _transcript.dispose();
     outbox.dispose();
+    _chat.dispose();
     composer.dispose();
     _focus.dispose();
     _scroll.dispose();
@@ -1203,7 +1219,10 @@ class GeneralScreenState extends State<GeneralScreen>
           builder: (context, constraints) {
             final wide = constraints.maxWidth >= _wideAt;
             final main =
-                outbox.requests.isEmpty && outbox.removed == null && !_expanded
+                outbox.requests.isEmpty &&
+                    outbox.removed == null &&
+                    (_chat.view?.messages.isEmpty ?? true) &&
+                    !_expanded
                 ? LayoutBuilder(builder: _welcome)
                 : Padding(
                     padding: EdgeInsets.fromLTRB(
@@ -1310,6 +1329,18 @@ class GeneralScreenState extends State<GeneralScreen>
       ?notice,
       if (outbox.removed != null) _removedLine(context),
     ];
+    // Newest first, as both lists below are built from the composer upwards.
+    final waiting = [
+      for (var i = outbox.requests.length - 1; i >= 0; i--) ...[
+        if (_onItsWay(outbox.requests[i]))
+          const Padding(
+            padding: EdgeInsets.only(top: 12),
+            child: WorkLine(state: WorkState.running),
+          ),
+        _savedView(i),
+      ],
+    ];
+    final chat = [for (final turn in _chat.turns.reversed) _turnView(turn)];
     if (constraints.maxHeight < scale.scale(320)) {
       // Too short to dock: everything scrolls, starting at the editor.
       return CustomScrollView(
@@ -1318,9 +1349,7 @@ class GeneralScreenState extends State<GeneralScreen>
           box(composerBox),
           const SliverToBoxAdapter(child: SizedBox(height: 12)),
           ...extras.reversed,
-          for (var i = outbox.requests.length - 1; i >= 0; i--)
-            box(_savedView(i)),
-          for (final line in history) box(line),
+          for (final line in [...history, ...waiting, ...chat]) box(line),
         ],
       );
     }
@@ -1333,11 +1362,7 @@ class GeneralScreenState extends State<GeneralScreen>
             // Reversed: the first child sits nearest the composer.
             reverse: true,
             padding: const EdgeInsets.symmetric(vertical: 12),
-            children: [
-              ...history,
-              for (var i = outbox.requests.length - 1; i >= 0; i--)
-                _savedView(i),
-            ],
+            children: [...history, ...waiting, ...chat],
           ),
         ),
         if (extras.isNotEmpty || _suggestion != null)
@@ -1436,7 +1461,7 @@ class GeneralScreenState extends State<GeneralScreen>
           child: Text(
             [
               t.fileCount(files.length),
-              if (transfer != null) t.filesGoTo(computer),
+              if (transfer != null) t.filesGoTo(computerName(t, computer)),
             ].join('. '),
             style: muted,
           ),
@@ -1736,6 +1761,8 @@ class GeneralScreenState extends State<GeneralScreen>
             onExample: (example) {
               composer.insertText(example);
               _focus.requestFocus();
+              // It needs a file, so the file window opens right away.
+              browse();
             },
           ),
         ),
@@ -2289,6 +2316,99 @@ class GeneralScreenState extends State<GeneralScreen>
         ],
       ),
     );
+  }
+
+  /// Sandy is at work on it as far as the person can tell.
+  bool _onItsWay(SavedRequest request) =>
+      widget.host != null &&
+      !_helperDown &&
+      const {
+        RequestStatus.copying,
+        RequestStatus.sending,
+      }.contains(outbox.statusOf(request));
+
+  Widget _turnView(Turn turn) => ChatTurn(
+    key: ValueKey(turn.message.messageId),
+    turn: turn,
+    chat: _chat,
+    onSentence: (sentence) {
+      composer.insertText(sentence);
+      _focus.requestFocus();
+    },
+    onChoose: (choice) => _sendAbout(turn.message, choice),
+    onOpen: _openFile,
+    onRevise: (_) => _focus.requestFocus(),
+    onStop: (work) => _control(work, WorkControl.pause),
+  );
+
+  /// The same words again, now about the file the person pointed at.
+  void _sendAbout(SentMessage message, FileChoice choice) {
+    final words = Content.fromParts(message.parts);
+    final content = Content(words.text, words.marks, words.refs, [
+      ...words.files,
+      Ref.reference('result', choice.resultId, choice.version, choice.title),
+    ]);
+    final kept = outbox.add(
+      (_newDraft()..content = content).freeze(
+        commandId: newId(),
+        authorityGeneration: localAuthority,
+        clientMessageId: newId(),
+      ),
+      content,
+    );
+    if (!kept) setState(() => _saveFailed = true);
+  }
+
+  /// Stop, or go on. The revision is asked for now, so the press is never late.
+  Future<void> _control(WorkItem work, WorkControl control) async {
+    final host = widget.host!;
+    try {
+      final now = await host.exchange(getGeneral);
+      if (now is! OverviewReply) return;
+      final fresh = now.work.where((w) => w.workId == work.workId).firstOrNull;
+      if (fresh == null) return;
+      await host.exchange(
+        controlWork(
+          commandId: newId(),
+          authorityGeneration: localAuthority,
+          workId: fresh.workId,
+          expectedRevision: fresh.revision,
+          control: control,
+        ),
+      );
+    } on Exception {
+      // The line stays as it is and the button can be pressed again.
+    }
+  }
+
+  /// The program checks the file again, then a verified copy is opened.
+  Future<void> _openFile(ResultCard card) async {
+    final host = widget.host!;
+    final open = widget.ports.open;
+    if (open == null) return;
+    final t = AppLocalizations.of(context);
+    final messenger = ScaffoldMessenger.of(context);
+    String? problem;
+    try {
+      final checked = await host.exchange(
+        openResult(resultId: card.id, version: card.version),
+      );
+      final sound =
+          checked is ResultReply &&
+          (checked.card.state == CardState.checked ||
+              checked.card.state == CardState.incomplete);
+      final bytes = sound ? await readWhole(host, card.id, card.version) : null;
+      if (bytes == null) {
+        problem = t.resultChangedOutside;
+      } else {
+        await open(card.title, card.version, bytes);
+      }
+    } on Exception {
+      problem = t.openFailed;
+    }
+    if (problem != null) {
+      messenger.showSnackBar(SnackBar(content: Text(problem)));
+    }
   }
 
   Widget _savedView(int index) {

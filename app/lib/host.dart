@@ -145,17 +145,23 @@ class SocketHost implements HostClient {
     }
   }
 
-  /// Work that goes on by itself, or a message nothing answers yet.
+  /// Work that goes on by itself, or a new message nothing answers yet.
   static bool _unfinished(Object? json) {
     if (json case {'view': final Map<Object?, Object?> view}) {
       Iterable<Map<Object?, Object?>> items(String key) =>
           (view[key] as List<Object?>? ?? const []).whereType();
-      final answered = {
-        for (final key in ['replies', 'results', 'questions', 'work'])
-          for (final item in items(key)) item['messageId'],
-      };
-      return items('work').any((work) => _moving.contains(work['state'])) ||
-          items('messages').any((m) => !answered.contains(m['messageId']));
+      if (items('work').any((work) => _moving.contains(work['state']))) {
+        return true;
+      }
+      // While a question is open the next step is the person's.
+      final latest = items('messages').lastOrNull;
+      return latest != null &&
+          items('questions').isEmpty &&
+          !['replies', 'results', 'work'].any(
+            (key) =>
+                items(key)
+                    .any((item) => item['messageId'] == latest['messageId']),
+          );
     }
     return false;
   }

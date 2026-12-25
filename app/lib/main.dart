@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:path_provider/path_provider.dart';
 
 import 'client.dart';
+import 'computer.dart';
 import 'draft.dart';
 import 'general.dart';
 import 'host.dart';
@@ -23,13 +24,24 @@ Future<void> main() async {
       Directory('${Directory.systemTemp.path}/dev.sandyagent.sandy'),
     ),
   );
-  runSandy(Directory('${support.path}/drafts'), host);
+  runSandy(
+    Directory('${support.path}/drafts'),
+    host,
+    Ports(
+      files: const LocalFiles(),
+      transfer: HostTransfer(host),
+      open: opensIn(Directory('${support.path}/opened')),
+    ),
+  );
 }
 
 /// Runs the app over one private directory and, when given, the program that
 /// does the work. No network code exists.
-void runSandy(Directory drafts, [HostClient? host]) =>
-    runApp(SandyApp(store: DraftStore(drafts), host: host));
+void runSandy(
+  Directory drafts, [
+  HostClient? host,
+  Ports ports = const Ports(),
+]) => runApp(SandyApp(store: DraftStore(drafts), host: host, ports: ports));
 
 class SandyApp extends StatefulWidget {
   const SandyApp({

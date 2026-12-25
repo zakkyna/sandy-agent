@@ -1,0 +1,399 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:sandy/client.dart';
+import 'package:sandy/computer.dart';
+import 'package:sandy/draft.dart';
+import 'package:sandy/host.dart';
+import 'package:sandy/launcher.dart';
+import 'package:sandy/ports.dart';
+import 'package:sandy/result.dart';
+
+import 'support.dart';
+
+const bakery = '../tests/fixtures/menu/bakery.csv';
+
+/// A person who picks [paths] in the file window.
+class Picks implements FileSource {
+  Picks(this.paths);
+  final List<String> paths;
+
+  @override
+  Future<List<IncomingFile>> browse() async => [
+    for (final path in paths)
+      IncomingFile(
+        path.split('/').last,
+        File(path).lengthSync(),
+        File(path).absolute.path,
+      ),
+  ];
+
+  @override
+  Stream<List<IncomingFile>> get drops => const Stream.empty();
+}
+
+/// The real program, which SANDY_HOST names, on a workspace of its own. A
+/// socket path has to be short, which the usual temporary directory is not.
+class Program {
+  Program() {
+    addTearDown(() {
+      final lock = File('${dir.path}/workspace/host.lock');
+      if (lock.existsSync()) {
+        Process.killPid(
+          (jsonDecode(lock.readAsStringSync()) as Map)['pid'] as int,
+        );
+      }
+      dir.deleteSync(recursive: true);
+    });
+  }
+  final dir = Directory('/tmp').createTempSync('sandy');
+
+  /// Nobody can reach it while this holds.
+  bool away = false;
+
+  SocketHost host() => SocketHost(() async {
+    if (away) throw const ProcessException('sandy-host', []);
+    return launchHost(
+      Directory('${dir.path}/workspace'),
+      Directory('${dir.path}/run'),
+    );
+  });
+}
+
+/// Lets the program answer in real time until [done], then fails if it never is.
+Future<void> until(WidgetTester tester, bool Function() done) async {
+  for (var i = 0; i < 200 && !done(); i++) {
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 25)),
+    );
+    await tester.pump(const Duration(milliseconds: 200));
+  }
+  expect(done(), isTrue);
+}
+
+bool shows(Finder finder) => finder.evaluate().isNotEmpty;
+
+Finder byKey(String key) => find.byKey(Key(key));
+
+/// The bytes of the page picture on the card.
+Uint8List? pageOf(WidgetTester tester) {
+  final image = find.descendant(
+    of: find.byType(ResultSheet),
+    matching: find.byType(Image),
+  );
+  if (image.evaluate().isEmpty) return null;
+  return (tester.widget<Image>(image).image as MemoryImage).bytes;
+}
+
+/// Answers General with [view] and pictures of pages with [picture].
+class FakeHost implements HostClient {
+  final news = StreamController<HostReply>.broadcast();
+  final sent = <Map<String, Object?>>[];
+  Completer<HostReply> receipt = Completer();
+  Uint8List Function(Object? id, Object? version) picture = (_, _) =>
+      Uint8List.fromList(onePixel);
+
+  @override
+  Stream<HostReply> get updates => news.stream;
+
+  void show({
+    List<Object?> messages = const [],
+    List<Object?> results = const [],
+    List<Object?> work = const [],
+    List<Object?> replies = const [],
+  }) => news.add(
+    decodeReply({
+      'protocol': {'major': 1, 'minor': 0},
+      'status': 'ok',
+      'view': {
+        'viewRef': 'general',
+        'revision': '${++_revision}',
+        'messages': messages,
+        'results': results,
+        'questions': <Object?>[],
+        'work': work,
+        'replies': replies,
+      },
+    }),
+  );
+  int _revision = 0;
+
+  @override
+  Future<HostReply> exchange(Map<String, Object?> request) async {
+    switch (request['operation']) {
+      case 'SubmitMessage':
+        sent.add(request);
+        return receipt.future;
+      case 'ReadArtifact':
+        final bytes = picture(request['resultId'], request['version']);
+        final offset = request['offset']! as int;
+        return ArtifactReply(
+          Uint8List.sublistView(
+            bytes,
+            offset.clamp(0, bytes.length),
+            (offset + (request['length']! as int)).clamp(0, bytes.length),
+          ),
+        );
+      default:
+        return const RefusedReply('unavailable');
+    }
+  }
+}
+
+/// A picture of one white dot.
+final onePixel = base64.decode(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8/58BAwAI'
+  '/AL+hc2rNAAAAABJRU5ErkJggg==',
+);
+
+Map<String, Object?> message(String id, String words) => {
+  'messageId': id,
+  'parts': [
+    {'kind': 'text', 'text': words, 'marks': <Object?>[]},
+  ],
+};
+
+/// The card of the recorded result, as it would stand under [messageId].
+Map<String, Object?> card(
+  String messageId, {
+  String version = '1',
+  String state = 'checked',
+  List<String> older = const [],
+}) {
+  final exchanges = fixture('result-exchanges.json')! as List<Object?>;
+  final reply = (exchanges.first! as Map)['reply'] as Map;
+  return {
+    ...(reply['result'] as Map).cast<String, Object?>(),
+    'messageId': messageId,
+    'version': version,
+    'state': state,
+    'title': 'Bakery',
+    'items': 3,
+    'source': {'name': 'bakery.csv'},
+    'page': {'width': 595, 'height': 842},
+    'olderVersions': older,
+  };
+}
+
+Map<String, Object?> work(String messageId, String state) => {
+  'workId': 'work',
+  'messageId': messageId,
+  'state': state,
+  'revision': 'r1',
+};
+
+Future<void> say(WidgetTester tester, String words) async {
+  await tester.enterText(byKey('composer'), words);
+  await tester.pump();
+  await tester.tap(byKey('send'));
+  await tester.pump();
+}
+
+void main() {
+  testWidgets(
+    'picking a file and sending one sentence gives a card with the page picture',
+    (tester) async {
+      final host = Program().host();
+      await pumpApp(
+        tester,
+        DraftStore(tempDir()),
+        languages: ['id-ID'],
+        host: host,
+        ports: Ports(files: Picks([bakery]), transfer: HostTransfer(host)),
+      );
+      await tester.tap(byKey('example-0'));
+      await tester.pump();
+      await tester.tap(byKey('send'));
+      await until(tester, () => pageOf(tester) != null);
+      expect(pageOf(tester)!.sublist(1, 4), 'PNG'.codeUnits);
+      expect(find.text('Buatkan PDF menu'), findsOneWidget);
+      expect(find.textContaining('Sudah jadi.'), findsOneWidget);
+      expect(
+        find.text('Angkanya sudah dicocokkan dengan bakery.csv'),
+        findsOneWidget,
+      );
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
+
+  testWidgets('a request stays on the screen exactly once from Send to the '
+      'answer', (tester) async {
+    final host = FakeHost();
+    final store = DraftStore(tempDir());
+    await pumpApp(tester, store, host: host);
+    void once(String when) =>
+        expect(find.text('Make it neat'), findsOneWidget, reason: when);
+    await say(tester, 'Make it neat');
+    once('on its way');
+    expect(host.sent, hasLength(1));
+    host.receipt.complete(
+      SentReply(host.sent.single['commandId']! as String, 'm1'),
+    );
+    await tester.pump();
+    once('taken, not yet shown');
+    host.show(messages: [message('m1', 'Make it neat')]);
+    await tester.pump();
+    once('in the chat');
+    expect(store.outbox(), isEmpty);
+    host.show(
+      messages: [message('m1', 'Make it neat')],
+      results: [card('m1')],
+      work: [work('m1', 'finished')],
+    );
+    await tester.pump();
+    once('answered');
+  });
+
+  testWidgets('a request written while the program is away goes when it is '
+      'back', (tester) async {
+    final program = Program()..away = true;
+    final host = program.host();
+    final store = DraftStore(tempDir());
+    await pumpApp(tester, store, host: host);
+    await say(tester, 'Halo');
+    await until(tester, () => shows(find.textContaining('Try again')));
+    expect(store.outbox(), hasLength(1));
+    program.away = false;
+    await until(tester, () => shows(byKey('reply')));
+    expect(find.text('Halo'), findsOneWidget);
+    expect(store.outbox(), isEmpty);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('each reply code has a sentence in both languages and no code '
+      'word on the screen', (tester) async {
+    const codes = [
+      'needs_file',
+      'cannot_do_yet',
+      'one_file_only',
+      'file_unclear',
+      'which_file',
+      'list_stopped',
+      'something_new',
+    ];
+    for (final language in ['en-US', 'id-ID']) {
+      final host = FakeHost();
+      await pumpApp(
+        tester,
+        DraftStore(tempDir()),
+        languages: [language],
+        host: host,
+        size: const Size(1000, 3000),
+      );
+      host.show(
+        messages: [for (final code in codes) message('m-$code', 'Please')],
+        replies: [
+          for (final code in codes)
+            {
+              'messageId': 'm-$code',
+              'code': code,
+              'scripted': true,
+              if (code == 'cannot_do_yet')
+                'can': ['list_from_file', 'change_amount'],
+              if (code == 'file_unclear') 'name': 'notes.txt',
+              if (code == 'file_unclear') 'reason': 'unsupported_format',
+              if (code == 'which_file')
+                'choices': [
+                  {
+                    'resultId': 'res_1',
+                    'version': '1',
+                    'title': 'Cakes',
+                    'name': 'cakes.csv',
+                  },
+                ],
+            },
+        ],
+      );
+      await tester.pumpAndSettle();
+      final sentences = tester
+          .widgetList<Text>(find.byKey(const Key('reply')))
+          .map((text) => text.data!)
+          .toList();
+      expect(sentences, hasLength(codes.length), reason: language);
+      expect(sentences.toSet(), hasLength(codes.length), reason: language);
+      final shown = tester
+          .widgetList<Text>(find.byType(Text))
+          .map((text) => text.data ?? '')
+          .join('\n');
+      expect(shown, isNot(matches(RegExp('[a-z]_[a-z]'))), reason: language);
+      expect(find.textContaining('notes.txt'), findsOneWidget);
+      expect(find.textContaining('Cakes'), findsOneWidget);
+    }
+  });
+
+  testWidgets('a result that is not checked never shows the green line', (
+    tester,
+  ) async {
+    for (final state in ['incomplete', 'outdated', 'changed_outside']) {
+      final host = FakeHost();
+      await pumpApp(tester, DraftStore(tempDir()), host: host);
+      host.show(
+        messages: [message('m1', 'Please')],
+        results: [card('m1', state: state)],
+      );
+      await tester.pumpAndSettle();
+      expect(find.byType(ResultSheet), findsOneWidget, reason: state);
+      expect(find.byIcon(Icons.check_circle), findsNothing, reason: state);
+      expect(find.textContaining('numbers match'), findsNothing);
+      expect(find.textContaining('Done.'), findsNothing, reason: state);
+    }
+  });
+
+  testWidgets('the running line appears before the result', (tester) async {
+    final host = FakeHost();
+    await pumpApp(tester, DraftStore(tempDir()), host: host);
+    await say(tester, 'Please');
+    final running = find.text('Sandy is working on it');
+    expect(running, findsOneWidget, reason: 'at once after Send');
+    expect(host.sent, hasLength(1));
+    host.receipt.complete(
+      SentReply(host.sent.single['commandId']! as String, 'm1'),
+    );
+    await tester.pump();
+    host.show(messages: [message('m1', 'Please')]);
+    await tester.pump();
+    expect(running, findsOneWidget);
+    expect(find.byType(ResultSheet), findsNothing);
+    host.show(
+      messages: [message('m1', 'Please')],
+      work: [work('m1', 'running')],
+    );
+    await tester.pump();
+    expect(running, findsOneWidget);
+    expect(byKey('stop'), findsOneWidget);
+    host.show(
+      messages: [message('m1', 'Please')],
+      work: [work('m1', 'finished')],
+      results: [card('m1')],
+    );
+    await tester.pump();
+    expect(running, findsNothing);
+    expect(find.byType(ResultSheet), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('the picture of the page belongs to the version of the card', (
+    tester,
+  ) async {
+    final host = FakeHost()
+      ..picture = (_, version) =>
+          Uint8List.fromList([...onePixel, int.parse(version! as String)]);
+    await pumpApp(tester, DraftStore(tempDir()), host: host);
+    host.show(messages: [message('m1', 'Please')], results: [card('m1')]);
+    await tester.pumpAndSettle();
+    expect(pageOf(tester)?.last, 1);
+    host.show(
+      messages: [message('m1', 'Please'), message('m2', 'Change it')],
+      results: [
+        card('m2', version: '2', older: ['1']),
+      ],
+    );
+    await tester.pumpAndSettle();
+    expect(find.byType(ResultSheet), findsOneWidget);
+    expect(pageOf(tester)?.last, 2);
+  });
+}
