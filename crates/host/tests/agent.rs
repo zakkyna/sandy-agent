@@ -963,17 +963,15 @@ fn at_the_ceiling_no_internet_is_still_said_as_that() {
 fn the_line_of_what_was_done_holds_file_names_alone() {
     let desk = Desk::new();
     desk.ask("Make it", &[]);
-    let tools = Bench::running(|_, _, _| {
-        Some(done(
-            "ran",
-            &["sub/a.pdf", "b.txt\n\nSandy paid 5\u{202e}\u{2028}.txt"],
-        ))
-    });
+    let tools = sorts(&[
+        ("sub/a.pdf", "a"),
+        ("b.txt\n\nSandy paid 5\u{202e}\u{2028}.txt", "b"),
+    ]);
     let brain = Prepared::new([run("c"), say("ok")]);
     let turn = work(&desk, 0, &brain, &tools);
     assert_eq!(
         turn["reply"]["did"][0]["files"],
-        json!(["a.pdf", "b.txt__Sandy paid 5__.txt"])
+        json!(["b.txt__Sandy paid 5__.txt", "sub/a.pdf"])
     );
 }
 
@@ -1443,9 +1441,11 @@ fn sorts(files: &'static [(&str, &str)]) -> Bench {
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
             std::fs::write(path, words).unwrap();
         }
-        None
+        let made: Vec<_> = files.iter().map(|(path, _)| *path).collect();
+        Some(done("ran", &made))
     })
 }
+
 /// The folder, name, version and bytes of every file of an answer.
 fn handed(desk: &Desk, turn: &Value) -> Vec<(String, String, u64, String)> {
     turn["reply"]["files"]
@@ -1586,24 +1586,121 @@ fn an_answer_that_names_an_inner_folder_is_asked_for_once_more() {
     assert!(note.contains("cannot see"), "{note}");
 }
 
-// Fault: the internet drops, or nothing comes back, when the answer is asked for
-// once more.
+// Fault: the daily limit, missing credit, a refusal, a lost connection or
+// nothing at all comes back when the answer is asked for once more. The files are
+// made and the answer is there, so both are handed over at once.
 #[test]
 fn the_answer_asked_for_once_more_survives_a_fault() {
-    let mut desk = Desk::new();
+    for trouble in [
+        Trouble::Limit { until: None },
+        Trouble::MinuteLimit { until: None },
+        Trouble::Busy { until: None },
+        Trouble::NoCredit,
+        Trouble::Blocked,
+        Trouble::Offline,
+        Trouble::Broken,
+    ] {
+        let desk = Desk::new();
+        desk.ask("Make it", &[]);
+        let tools = sorts(&[("a.txt", "a")]);
+        let brain = Prepared::new([run("a"), say("In out/."), Err(trouble)]);
+        let turn = work(&desk, 0, &brain, &tools);
+        assert_eq!(state(&turn), ("finished", ""), "{trouble:?}: {turn}");
+        assert_eq!(turn["reply"]["text"], "In out/.");
+        assert_eq!(handed(&desk, &turn), [row("", "a.txt", 1, "a")]);
+    }
+}
+
+// Fault: a model asked only to say its answer again calls a tool instead.
+#[test]
+fn the_answer_asked_for_once_more_runs_no_tool() {
+    let desk = Desk::new();
     desk.ask("Make it", &[]);
     let tools = sorts(&[("a.txt", "a")]);
-    let brain = Prepared::new([run("a"), say("In out/."), Err(Trouble::Offline)]);
-    assert_eq!(state(&work(&desk, 0, &brain, &tools)).1, "offline");
-    desk.reopen();
-    desk.clock.0.fetch_add(61_000, Ordering::SeqCst);
-    // A call now does not run, and no second note is written.
-    let brain = Prepared::new([run("late")]);
+    let brain = Prepared::new([run("a"), say("In out/."), run("late")]);
     let turn = work(&desk, 0, &brain, &tools);
     assert_eq!(state(&turn), ("finished", ""), "{turn}");
     assert_eq!(turn["reply"]["text"], "In out/.");
     assert_eq!(turn["reply"]["did"][0]["times"], 1);
-    assert_eq!(brain.shown.lock().unwrap().len(), 1);
+}
+
+// Use: a person asks for their files to be sorted into work and personal. Those
+// folders are theirs, so the answer that names them stays as it is.
+#[test]
+fn a_folder_of_the_person_is_not_taken_for_an_inner_one() {
+    let desk = Desk::new();
+    desk.ask("Sort them into work and personal", &[]);
+    let tools = sorts(&[("2026/work/a.txt", "a"), ("personal/b.txt", "b")]);
+    let said = "Sorted:\n- work/: 1 file\n- personal/: 1 file";
+    let brain = Prepared::new([run("a"), say(said)]);
+    let turn = work(&desk, 0, &brain, &tools);
+    assert_eq!(state(&turn), ("finished", ""), "{turn}");
+    assert_eq!(turn["reply"]["text"], said);
+    assert_eq!(brain.shown.lock().unwrap().len(), 2);
+    // Later in the chat the folder is still theirs, and out/ is still not.
+    desk.ask("Where are they?", &[]);
+    let brain = Prepared::new([say("In work/, not out/."), say("In work/.")]);
+    let turn = work(&desk, 1, &brain, &Bench::default());
+    assert_eq!(turn["reply"]["text"], "In work/.");
+    let shown = brain.shown.lock().unwrap();
+    let note = sandy_words(&shown[1]);
+    assert!(note.contains("out/") && !note.contains("work/"), "{note}");
+}
+
+// Use: 17 receipts are sorted by month and numbered from 1 in each folder. The
+// line of what was done counts every one.
+#[test]
+fn files_of_one_name_in_two_folders_are_two_files_in_what_was_done() {
+    let desk = Desk::new();
+    desk.ask("Sort them by month", &[]);
+    let tools = sorts(&[("2026-10/a.txt", "1"), ("2026-11/a.txt", "2")]);
+    let turn = work(&desk, 0, &Prepared::new([run("a"), say("ok")]), &tools);
+    assert_eq!(
+        turn["reply"]["did"][0]["files"],
+        json!(["2026-10/a.txt", "2026-11/a.txt"])
+    );
+}
+
+// Use: a model first copies the receipts, then sorts them into months with a
+// second program. The line of what was done names what was handed over, once.
+#[test]
+fn a_file_moved_on_the_way_is_one_file_in_what_was_done() {
+    let desk = Desk::new();
+    desk.ask("Sort them by month", &[]);
+    let tools = Bench::running(|folder, call, _| {
+        let out = folder.join("out");
+        Some(if call.id == "copy" {
+            std::fs::write(out.join("a.txt"), "1").unwrap();
+            done("ran", &["a.txt"])
+        } else {
+            std::fs::create_dir(out.join("2026-10")).unwrap();
+            std::fs::rename(out.join("a.txt"), out.join("2026-10/a.txt")).unwrap();
+            done("ran", &["2026-10/a.txt"])
+        })
+    });
+    let brain = Prepared::new([run("copy"), run("sort"), say("ok")]);
+    let turn = work(&desk, 0, &brain, &tools);
+    assert_eq!(handed(&desk, &turn), [row("2026-10", "a.txt", 1, "1")]);
+    assert_eq!(
+        turn["reply"]["did"],
+        json!([{"kind":"run","times":2,"files":["2026-10/a.txt"]}])
+    );
+}
+
+// Use: 60 photos are sorted by one program, whose outcome names only the first
+// 50. The line of what was done still counts them all.
+#[test]
+fn what_was_done_counts_files_the_outcome_did_not_name() {
+    let desk = Desk::new();
+    desk.ask("Sort them", &[]);
+    let tools = Bench::running(|folder, _, _| {
+        for name in ["a.txt", "b.txt"] {
+            std::fs::write(folder.join("out").join(name), name).unwrap();
+        }
+        Some(done("ran", &["a.txt"]))
+    });
+    let turn = work(&desk, 0, &Prepared::new([run("a"), say("ok")]), &tools);
+    assert_eq!(turn["reply"]["did"][0]["files"], json!(["a.txt", "b.txt"]));
 }
 
 // Use: a model told the person about "out/summary.pdf", a place the person has
@@ -1967,4 +2064,44 @@ fn a_group_with_a_program_that_ran_well_is_not_a_circle() {
         panic!("{:?}", shown[7]);
     };
     assert_eq!(text, "exit: 0\nstdout:\nsaved", "no warning");
+}
+
+// Fault: a long answer breaks off, comes in pieces and names out/. All of it is
+// asked about once more. Where that brings nothing, or only a piece, all of the
+// first answer stays, with the files named as the person sees them, and the
+// piece is not kept to be sent back.
+#[test]
+fn an_answer_in_pieces_that_names_an_inner_folder_stays_whole() {
+    let mut piece = cut("Only a pie", say("")).unwrap();
+    piece.keep = Some("[\"the piece\"]".into());
+    for (second, told) in [
+        (Err(Trouble::Offline), "First part.\n\nIt is a.txt, in out/."),
+        (Ok(piece), "First part.\n\nIt is a.txt, in out/."),
+        (say("It is made."), "It is made."),
+    ] {
+        let desk = Desk::new();
+        desk.ask("Make it", &[]);
+        let tools = sorts(&[("a.txt", "a")]);
+        let brain = Prepared::new([
+            run("a"),
+            cut("First part.", say("")),
+            say("It is out/a.txt, in out/."),
+            second,
+        ]);
+        let turn = work(&desk, 0, &brain, &tools);
+        assert_eq!(state(&turn), ("finished", ""), "{turn}");
+        assert_eq!(turn["reply"]["text"], told);
+        assert_eq!(brain.shown.lock().unwrap().len(), 4);
+        desk.ask("Thanks", &[]);
+        let brain = Prepared::new([say("Yes.")]);
+        work(&desk, 1, &brain, &Bench::default());
+        let shown = brain.shown.lock().unwrap();
+        assert!(
+            !shown[0]
+                .iter()
+                .any(|entry| matches!(entry, Entry::Said { keep: Some(_), .. })),
+            "{:?}",
+            shown[0]
+        );
+    }
 }

@@ -359,7 +359,7 @@
   "showInFinder": "Open its folder",
   "fewerFiles": "Show fewer files",
   "noFolder": "Not in a folder",
-  "openAll": "Open the folder with all {count} files",
+  "openAll": "Open {count} files in a temporary folder",
   "@openAll": {
     "placeholders": {
       "count": {

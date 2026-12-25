@@ -13,7 +13,7 @@ Start for free or connect an AI subscription you already have. Either way, you c
 1. With Xcode, Rust and Flutter 3.50.3 installed, run `scripts/open-app` in this folder.
 2. On the first screen press **Start free** (a free OpenRouter account) or **Use my ChatGPT plan** (ChatGPT Plus or Pro). Read what it says about who reads your words and files, then open the browser and sign in.
 3. Write what you need, with or without files, and press **Send**. In Indonesian the buttons are **Mulai gratis**, **Pakai paket ChatGPT saya** and **Kirim**.
-4. Files Sandy makes appear in the answer, near its start. Files it sorted into folders show as those folders. With more than one file, one button puts them all on this computer, in their folders, and opens that folder. Ask for a change in your next message. Your own files are not changed.
+4. Files Sandy makes appear in the answer, near its start. Files it sorted into folders show as those folders. With more than one file, one button puts them all in a temporary folder on this computer, in their folders, and opens it. The next time Sandy starts it removes the copies you did not change there, so copy the folder to a place of your own to keep them; the chat still has them. Ask for a change in your next message. Your own files are not changed.
 
 It reads files, makes new ones and runs small programs on copies. It cannot use the internet, install anything or send anything yet, and there is no phone app.
 

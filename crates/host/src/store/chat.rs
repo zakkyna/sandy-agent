@@ -1,5 +1,6 @@
 //! The chat as the person sees it.
 use super::*;
+use crate::names::one_name;
 use crate::store::journal::LEFT_OUT;
 use sandy_core::agent::Trouble;
 use sandy_core::policy::gate::Kind;
@@ -51,13 +52,23 @@ fn files_of(db: &Connection, work: &str) -> Result<Vec<HandedFile>, RefusalCode>
     .collect())
 }
 
-/// What ran, from the journal: one entry for each kind.
-fn did(db: &Connection, work: &str) -> Result<Vec<Did>, RefusalCode> {
+/// What ran, from the journal: one entry for each kind. Of the made files it
+/// names those of the answer, `handed`: others were moved or removed on the way,
+/// and the journal does not name every file of a large job.
+fn did(db: &Connection, work: &str, handed: &[HandedFile]) -> Result<Vec<Did>, RefusalCode> {
     let mut statement = err(db.prepare(
         "SELECT kind,files FROM calls WHERE work_id=?1 AND refused=0 ORDER BY step,ordinal",
     ))?;
     let calls: Vec<(String, String)> =
         err(err(statement.query_map([work], |r| Ok((r.get(0)?, r.get(1)?))))?.collect())?;
+    let handed: Vec<String> = handed
+        .iter()
+        .map(|file| match &file.folder {
+            Some(folder) => format!("{folder}/{}", file.name),
+            None => file.name.clone(),
+        })
+        .collect();
+    let mut written = Vec::new();
     let mut done = Vec::new();
     for kind in Kind::ALL {
         let mut entry = Did {
@@ -72,6 +83,22 @@ fn did(db: &Connection, work: &str) -> Result<Vec<Did>, RefusalCode> {
                     entry.files.push(file);
                 }
             }
+        }
+        let named: Vec<_> = entry.files.iter().map(|file| one_name(file)).collect();
+        let named = |file: &String| named.contains(&one_name(file));
+        match kind {
+            Kind::Write => {
+                entry.files = handed.iter().filter(|file| named(file)).cloned().collect();
+                written = entry.files.clone();
+            }
+            Kind::Run => {
+                entry.files = handed
+                    .iter()
+                    .filter(|file| named(file) || !written.contains(file))
+                    .cloned()
+                    .collect();
+            }
+            _ => {}
         }
         if entry.times > 0 {
             done.push(entry);
@@ -139,10 +166,11 @@ impl Store {
                 if state == WorkState::Finished {
                     let text = err(db.query_row("SELECT say FROM steps WHERE work_id=?1 AND speaker='brain' ORDER BY seq DESC LIMIT 1", [&work_id], |r| r.get(0)).optional())?;
                     let left_out: Option<String> = err(db.query_row("SELECT say FROM steps WHERE work_id=?1 AND speaker='sandy' AND keep=?2", [work_id.as_str(), LEFT_OUT], |r| r.get(0)).optional())?;
+                    let files = files_of(&db, &work_id)?;
                     turn.reply = Some(ChatReply {
                         text: text.unwrap_or_default(),
-                        files: files_of(&db, &work_id)?,
-                        did: did(&db, &work_id)?,
+                        did: did(&db, &work_id, &files)?,
+                        files,
                         left_out: left_out
                             .iter()
                             .flat_map(|names| names.lines())

@@ -45,9 +45,13 @@ func recognised(_ image: CGImage) -> [String: Any] {
 
 func sample() -> CGImage {
     let context = sheet(CGSize(width: 240, height: 80), scale: 1)
-    NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: false)
-    ("Sandy" as NSString).draw(
-        at: NSPoint(x: 40, y: 20), withAttributes: [.font: NSFont.systemFont(ofSize: 36)])
+    // Not with AppKit, which asks macOS to take the reader in as an app.
+    let font = CTFontCreateWithName("Helvetica" as CFString, 36, nil)
+    let word = NSAttributedString(
+        string: "Sandy",
+        attributes: [NSAttributedString.Key(kCTFontAttributeName as String): font])
+    context.textPosition = CGPoint(x: 40, y: 24)
+    CTLineDraw(CTLineCreateWithAttributedString(word), context)
     return context.makeImage()!
 }
 

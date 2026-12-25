@@ -153,7 +153,7 @@
   "showInFinder": "Buka foldernya",
   "fewerFiles": "Tampilkan lebih sedikit",
   "noFolder": "Di luar folder",
-  "openAll": "Buka folder berisi semua {count} file",
+  "openAll": "Buka {count} file di folder sementara",
   "filesInFolders": "{files, plural, one{{files} file} other{{files} file}}, {folders, plural, one{{folders} folder} other{{folders} folder}}",
   "moreFiles": "Tampilkan {count} file lainnya",
   "freeLine": "Tanpa bayar. Anda membuat akun gratis",

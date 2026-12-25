@@ -184,11 +184,13 @@ fn remove_folder_if_there(folder: &Path) {
     }
 }
 
-/// Every plain name once, as the person may be shown it.
+/// Every file once, as the person may be shown it: its name, with the folder it
+/// was sorted into.
 fn shown_names(files: &[String]) -> Vec<String> {
     let mut names = Vec::new();
     for file in files {
-        let name = clean_name(file.rsplit('/').next().unwrap_or(file));
+        let (folder, name) = made_place(Path::new(""), Path::new(file));
+        let name = within(&folder, &name);
         if !names.contains(&name) {
             names.push(name);
         }
@@ -518,9 +520,9 @@ fn as_seen(say: &str, mut files: Vec<(String, String)>) -> String {
     told
 }
 
-/// Whether `say` names a folder of the job folder as a word of its own.
-fn names_inner_folder(say: &str) -> bool {
-    INNER.iter().any(|folder| {
+/// Whether `say` names one of these folders as a word of its own.
+fn names_any(say: &str, folders: &[&str]) -> bool {
+    folders.iter().any(|folder| {
         say.match_indices(folder)
             .any(|(at, _)| alone(&say[..at], &say[at + folder.len()..]))
     })
@@ -913,31 +915,31 @@ impl Turn<'_> {
             if self.cancelled() {
                 break;
             }
-            // Whatever comes back is the answer. Where nothing usable does, the
-            // answer there was stays.
-            let asked = match asked {
-                Ok(_) | Err(Trouble::Broken | Trouble::TooLong) if again => {
-                    let mut step = asked.unwrap_or_default();
-                    // No piece of an answer is asked for again.
-                    if step.cut {
-                        step.cut = false;
-                        step.say.clear();
-                    }
-                    if !step.calls.is_empty() {
-                        // What it keeps may tell of calls that will not run.
-                        step.calls.clear();
-                        step.keep = None;
-                    }
-                    if step.say.trim().is_empty() {
-                        step.say = steps
-                            .iter()
-                            .rposition(|step| !step.sandy)
-                            .map(|at| whole_answer(&steps[..=at]))
-                            .unwrap_or_default();
-                    }
-                    Ok(step)
+            // Whatever comes back is the answer. Where nothing does, the answer
+            // there was stays: finished work does not wait to be said better.
+            let asked = if again {
+                let mut step = asked.unwrap_or_default();
+                // No piece of an answer is asked for again.
+                if step.cut {
+                    step.cut = false;
+                    step.say.clear();
+                    step.keep = None;
                 }
-                asked => asked,
+                if !step.calls.is_empty() {
+                    // What it keeps may tell of calls that will not run.
+                    step.calls.clear();
+                    step.keep = None;
+                }
+                if step.say.trim().is_empty() {
+                    step.say = steps
+                        .iter()
+                        .rposition(|step| !step.sandy)
+                        .map(|at| whole_answer(&steps[..=at]))
+                        .unwrap_or_default();
+                }
+                Ok(step)
+            } else {
+                asked
             };
             match asked {
                 Ok(step) => {
@@ -1322,18 +1324,29 @@ impl Turn<'_> {
                 let asked_again = steps
                     .iter()
                     .any(|step| step.sandy && step.keep.as_deref() == Some(INNER_NAMES));
+                // A folder the person was handed is theirs, whatever its name.
+                let inner: Vec<_> = INNER
+                    .into_iter()
+                    .filter(|inner| {
+                        !handed_before
+                            .iter()
+                            .map(|file| &file.folder)
+                            .chain(files.iter().map(|file| &file.folder))
+                            .flat_map(|folder| folder.split('/'))
+                            .any(|part| one_name(&format!("{part}/")) == one_name(inner))
+                    })
+                    .collect();
                 if !asked_again
                     && answer
                         .as_ref()
-                        .is_some_and(|(_, say)| names_inner_folder(say))
+                        .is_some_and(|(_, say)| names_any(say, &inner))
                 {
                     let now = self.workspace.clock.now();
-                    store.add_sandy_step(
-                        &self.job,
-                        "The person cannot see the folders attached/, results/, work/ and out/. Give the same answer again without these names.",
-                        INNER_NAMES,
-                        now,
-                    )?;
+                    let words = format!(
+                        "The person cannot see these folders: {}. Give the same answer again without these names.",
+                        inner.join(", ")
+                    );
+                    store.add_sandy_step(&self.job, &words, INNER_NAMES, now)?;
                     Ok(false)
                 } else {
                     store.finish(&self.job, &files, &left_out, answer)?;
