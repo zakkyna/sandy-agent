@@ -92,6 +92,7 @@
       }
     }
   },
+  "filesReadAfterSend": "Sandy reads them after you press Send",
   "fileCount": "{count, plural, one{{count} file} other{{count} files}}",
   "@fileCount": {
     "placeholders": {
@@ -432,7 +433,7 @@
   "doingWriteFile": "Making a file",
   "doingRun": "Working with a small program",
   "workSending": "Sending to Sandy",
-  "troubleNeedsBrain": "Sandy starts on this once you connect. Your request is kept",
+  "troubleNeedsBrain": "Sandy starts on this once an AI is connected. Your request is kept",
   "troubleSignedOut": "Sandy goes on once you sign in again",
   "troubleLimit": "Your ChatGPT plan has reached its limit",
   "troubleLimitUntil": "Your ChatGPT plan has reached its limit. Sandy goes on by itself at {time}",

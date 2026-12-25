@@ -44,6 +44,7 @@ void main() {
     expect(decodeReply(bad).operationEnabled, false);
   });
 
+  // Use: a person attaches a file to a request.
   test('input fixtures decode and build', () {
     final cases = (fixture('input-exchanges.json')! as List<Object?>)
         .cast<Map<String, Object?>>();
@@ -95,6 +96,7 @@ void main() {
   Map<String, Object?> chat(String name) =>
       chats.firstWhere((e) => e['name'] == name);
 
+  // Use: a person connects an AI, cancels, signs out and opens a result.
   test('the app builds the chat requests of the contract', () {
     expect(getChat, chat('a new chat without a brain')['request']);
     for (final (name, control) in [
@@ -117,6 +119,7 @@ void main() {
     );
   });
 
+  // Use: a person reads the answers, the work and the trouble Sandy shows.
   test('every chat reply of the contract is read', () {
     for (final exchange in chats) {
       final reply = decodeReply(exchange['reply']);

@@ -52,6 +52,7 @@ void main() {
 
   Matcher answered() => isA<ChatReply>();
 
+  // Use: the person opens the app and the chat is there.
   test('starts the program and asks for General', () async {
     expect(await app().exchange(getChat), answered());
   });
@@ -101,6 +102,7 @@ void main() {
     expect(told.map((r) => r.revision), ['1', '2']);
   });
 
+  // Use: the app is opened while its program is already running.
   test('a second app uses the same program', () async {
     expect(await app().exchange(getChat), answered());
     final first = running();
@@ -108,6 +110,7 @@ void main() {
     expect(running(), first);
   });
 
+  // Fault: the program is killed while the app is open.
   test(
     'a killed program is started again and the next request answers',
     () async {
@@ -122,6 +125,7 @@ void main() {
     },
   );
 
+  // Fault: the program stops in the middle of a reply.
   test('a reply that ends in the middle is an error, never success', () async {
     final path = '${dir.path}/cut.sock';
     final server = await ServerSocket.bind(
@@ -198,6 +202,7 @@ void main() {
     expect(end?.state, 'available');
   });
 
+  // Fault: the program cannot be started.
   test('a program that cannot start is told to the screen', () async {
     final host = SocketHost(
       () async => throw const ProcessException('sandy-host', []),
@@ -205,6 +210,7 @@ void main() {
     expect(await host.updates.first, isA<UnreachableReply>());
   });
 
+  // Fault: the program cannot be started, and the person tries again.
   testWidgets('the screen says that the helper did not start and tries again', (
     tester,
   ) async {

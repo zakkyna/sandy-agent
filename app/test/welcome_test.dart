@@ -69,6 +69,7 @@ void main() {
     expect(state.composer.text, words);
   });
 
+  // Owner: before trying an example a person reads what comes out of it.
   testWidgets('an example says what comes out, until something is written', (
     tester,
   ) async {
@@ -102,6 +103,7 @@ void main() {
     }
   });
 
+  // Owner: the person knows this is a trial version before relying on it.
   testWidgets('the screen says that it is an early version', (tester) async {
     for (final (language, before, after) in [
       ('en-US', 'still a trial version', 'Not sent yet'),

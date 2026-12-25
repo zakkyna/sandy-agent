@@ -65,6 +65,12 @@ class SlowFiles implements FileSource {
   void drop(List<IncomingFile> files) => _drops.add(files);
 }
 
+/// The program on the computer the screen is on.
+class OwnTransfer extends ManualTransfer {
+  @override
+  String get computer => thisComputer;
+}
+
 void main() {
   late FixtureFiles picker;
   late FixtureTransfer transfer;
@@ -222,6 +228,35 @@ void main() {
     await copy(tester);
     expect(names(state), ['oven.bin']);
     expect([for (final f in saved(state)) f.label], ['NOTES']);
+  });
+
+  // Use: files added where the program runs on the same computer, and where it
+  // runs on another one.
+  testWidgets('under the files stands what happens to them at Send', (
+    tester,
+  ) async {
+    for (final (language, transfer, line) in [
+      ('en-US', OwnTransfer(), 'Sandy reads them after you press Send'),
+      ('id-ID', OwnTransfer(), 'Sandy membacanya setelah Anda menekan Kirim'),
+      ('en-US', ManualTransfer(), 'These go to Test computer when you send'),
+      (
+        'id-ID',
+        ManualTransfer(),
+        'Dikirim ke Test computer saat Anda menekan Kirim',
+      ),
+    ]) {
+      await pumpApp(
+        tester,
+        DraftStore(tempDir()),
+        languages: [language],
+        ports: Ports(
+          files: FixtureFiles(batch.take(2).toList()),
+          transfer: transfer,
+        ),
+      );
+      await press(tester, 'add');
+      expect(find.textContaining(line), findsOneWidget, reason: line);
+    }
   });
 
   // Use: one price list attached to a request.

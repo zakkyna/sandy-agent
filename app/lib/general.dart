@@ -76,8 +76,15 @@ class GeneralScreenState extends State<GeneralScreen>
   final _scroll = ScrollController();
   final _chatScroll = ScrollController();
 
-  /// Stands where the newest answer starts.
+  /// Stands where the newest answer starts, which is under [_answered].
   final _newestAnswer = GlobalKey();
+  String? _answered;
+
+  /// By message, to measure how much one grows.
+  final _turnKeys = <String, GlobalKey>{};
+
+  /// The box scrolls with the chat, in a window too short to hold it still.
+  bool _boxScrolls = false;
   final _composerKey = GlobalKey();
   final _menu = MenuController();
   final _plus = MenuController();
@@ -451,6 +458,32 @@ class GeneralScreenState extends State<GeneralScreen>
     WidgetsBinding.instance.scheduleFrame();
   }
 
+  /// The person looks at the end of the chat, and is not writing in a box
+  /// that would leave with it.
+  bool get _atEnd =>
+      _chatScroll.hasClients &&
+      _chatScroll.position.pixels <= 24 &&
+      !(_boxScrolls && _focus.hasFocus);
+
+  double? _heightOf(String messageId) =>
+      (_turnKeys[messageId]?.currentContext?.findRenderObject() as RenderBox?)
+          ?.size
+          .height;
+
+  /// The chat is built from its end, so what grows there pushes everything
+  /// above it up. A person who reads further up keeps their place.
+  void _keepPlace(Map<String, double> before) {
+    if (!mounted || !_chatScroll.hasClients) return;
+    final position = _chatScroll.position;
+    // A hand that scrolls is not interrupted.
+    if (position.isScrollingNotifier.value) return;
+    var grown = 0.0;
+    for (final MapEntry(key: id, value: height) in before.entries) {
+      grown += (_heightOf(id) ?? height) - height;
+    }
+    if (grown != 0) position.jumpTo(position.pixels + grown);
+  }
+
   /// A long answer is read from its start, not from where it ends.
   void _showAnswer() {
     final answer = _newestAnswer.currentContext;
@@ -467,9 +500,27 @@ class GeneralScreenState extends State<GeneralScreen>
     }
     if (reply is ChatReply && mounted) {
       final opening = _chat.turns.isEmpty;
+      final watching = _atEnd;
+      final answered = {
+        for (final turn in _chat.turns)
+          if (turn.reply != null) turn.messageId,
+      };
+      // What an answer can still grow.
+      final waiting = {
+        for (final turn in _chat.turns)
+          if (turn.reply == null) turn.messageId: ?_heightOf(turn.messageId),
+      };
       _chat.take(reply);
-      if (opening) {
+      final arrived = reply.turns
+          .where((t) => t.reply != null && !answered.contains(t.messageId))
+          .lastOrNull;
+      _answered = arrived?.messageId ?? _answered;
+      if (opening || (watching && arrived != null)) {
         WidgetsBinding.instance.addPostFrameCallback((_) => _showAnswer());
+      } else if (!watching) {
+        WidgetsBinding.instance.addPostFrameCallback(
+          (_) => _keepPlace(waiting),
+        );
       }
       outbox
         ..shown(reply.turns.map((turn) => turn.messageId))
@@ -1336,6 +1387,7 @@ class GeneralScreenState extends State<GeneralScreen>
           slivers: slivers,
         );
     Widget box(Widget child) => SliverToBoxAdapter(child: child);
+    _boxScrolls = false;
 
     if (_expanded) {
       return Column(
@@ -1375,6 +1427,7 @@ class GeneralScreenState extends State<GeneralScreen>
     ];
     if (constraints.maxHeight < scale.scale(320)) {
       // Too short to dock: everything scrolls, starting at the editor.
+      _boxScrolls = true;
       return CustomScrollView(
         controller: _chatScroll,
         reverse: true,
@@ -1499,7 +1552,10 @@ class GeneralScreenState extends State<GeneralScreen>
           child: Text(
             [
               t.fileCount(files.length),
-              if (transfer != null) t.filesGoTo(computerName(t, computer)),
+              if (transfer != null)
+                computer == thisComputer
+                    ? t.filesReadAfterSend
+                    : t.filesGoTo(computer),
             ].join('. '),
             style: muted,
           ),
@@ -2447,15 +2503,13 @@ class GeneralScreenState extends State<GeneralScreen>
   }
 
   Widget _turnView(ChatEntry turn) => ChatTurn(
-    key: ValueKey(turn.messageId),
+    key: _turnKeys.putIfAbsent(turn.messageId, GlobalKey.new),
     turn: turn,
     chat: _chat,
     onOpen: (file) => _openFile(file),
     onReveal: (file) => _openFile(file, reveal: true),
     onControl: _control,
-    answerKey: turn.messageId == _chat.turns.last.messageId
-        ? _newestAnswer
-        : null,
+    answerKey: turn.messageId == _answered ? _newestAnswer : null,
     free: _chat.brain?.free ?? false,
     onUsage: widget.ports.browse == null
         ? null

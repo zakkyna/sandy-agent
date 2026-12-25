@@ -479,7 +479,10 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(find.text('Make this more polite'), findsOneWidget);
-    expect(find.textContaining('once you connect'), findsOneWidget);
+    expect(
+      find.textContaining('once an AI is connected. Your request'),
+      findsOneWidget,
+    );
     expect(find.text('Use my ChatGPT plan'), findsOneWidget);
     expect(byKey('retry'), findsNothing);
   });
@@ -926,5 +929,70 @@ void main() {
     await tester.pump();
     final top = tester.getTopLeft(find.text('Start here', findRichText: true));
     expect(top.dy, inInclusiveRange(40, 200));
+  });
+  // A long answer with a page to print, as it comes while the app is open.
+  Map<String, Object?> longAnswer() => answer(
+    ['Start here', for (var i = 1; i < 40; i++) 'Day $i'].join('\n\n'),
+    files: [file('plan.pdf', 'application/pdf', pages: 1)],
+  );
+  List<Object?> asked({bool answered = false}) => [
+    for (var i = 0; i < 12; i++)
+      turn('m$i', 'Request $i', work: work('finished'), reply: answer('.')),
+    turn(
+      'm12',
+      'Plan the week',
+      work: work(answered ? 'finished' : 'running'),
+      reply: answered ? longAnswer() : null,
+    ),
+  ];
+  final opening = find.text('Start here', findRichText: true);
+
+  // Use: a person waits at the end of the chat and the answer arrives.
+  testWidgets('an answer that arrives is shown from its start', (tester) async {
+    for (final size in const [Size(800, 600), Size(390, 844)]) {
+      final (host, _) = await start(tester, size: size, turns: asked());
+      host.show(turns: asked(answered: true));
+      await tester.pump();
+      await tester.pump();
+      expect(opening.hitTestable(), findsOneWidget, reason: '$size');
+      expect(
+        tester.getTopLeft(opening).dy,
+        inInclusiveRange(40, 200),
+        reason: '$size',
+      );
+    }
+  });
+
+  // Use: a person reads something further up while the answer arrives.
+  testWidgets('an answer that arrives does not move a person who reads', (
+    tester,
+  ) async {
+    for (final up in const [150.0, 500.0]) {
+      final (host, _) = await start(
+        tester,
+        size: const Size(800, 600),
+        turns: asked(),
+      );
+      await tester.drag(find.byType(ListView), Offset(0, up));
+      await tester.pump(const Duration(seconds: 1));
+      // The first request in view.
+      final seen = find.textContaining('Request').hitTestable();
+      final read = find.text(
+        tester
+            .widget<SelectableText>(
+              find.ancestor(
+                of: seen.first,
+                matching: find.byType(SelectableText),
+              ),
+            )
+            .textSpan!
+            .toPlainText(),
+      );
+      final before = tester.getTopLeft(read);
+      host.show(turns: asked(answered: true));
+      await tester.pump();
+      await tester.pump();
+      expect(tester.getTopLeft(read).dy, closeTo(before.dy, 1), reason: '$up');
+    }
   });
 }
