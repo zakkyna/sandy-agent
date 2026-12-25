@@ -269,7 +269,6 @@
   "useNew": "Use the new one",
   "itemGone": "{name} is no longer available",
   "@itemGone": {"placeholders": {"name": {"type": "String"}}},
-  "general": "Chat",
   "openFile": "Open file",
   "saveCopy": "Save",
   "changeAgain": "Ask for a change",
@@ -415,71 +414,10 @@
   "workStopped": "Stopped",
   "stopWork": "Stop",
   "needsYou": "Waiting for you",
-  "showMore": "{count} more",
-  "@showMore": {
-    "placeholders": {
-      "count": {
-        "type": "int"
-      }
-    }
-  },
-  "showLess": "Show less",
-  "newSince": "New",
-  "look": "Look",
-  "notNow": "Not now",
   "library": "My files",
-  "libraryEmpty": "No files yet",
-  "libraryEmptyHint": "Every file Sandy makes for you appears here",
-  "allTopics": "All",
   "resultChecked": "Checked",
-  "newTopic": "New topic",
-  "topics": "Topics",
   "latest": "Newest",
   "versions": "Versions",
-  "stillUnknown": "Still unknown",
-  "askSupplier": "Write a question to send",
-  "offerCheaper": "{name} saves you",
-  "@offerCheaper": {
-    "placeholders": {
-      "name": {
-        "type": "String"
-      }
-    }
-  },
-  "offersSame": "Both cost the same",
-  "offerWinsBelow": "{name} is cheaper if {missing} stays under",
-  "@offerWinsBelow": {
-    "placeholders": {
-      "name": {
-        "type": "String"
-      },
-      "missing": {
-        "type": "String"
-      }
-    }
-  },
-  "offerTieAt": "At exactly {amount} both cost the same",
-  "@offerTieAt": {
-    "placeholders": {
-      "amount": {
-        "type": "String"
-      }
-    }
-  },
-  "offersOpen": "These cannot be compared yet",
-  "notStated": "not stated",
-  "free": "free",
-  "writtenIn": "Written in {file}",
-  "@writtenIn": {
-    "placeholders": {
-      "file": {
-        "type": "String"
-      }
-    }
-  },
-  "pressFigure": "Press a figure to see where it was written",
-  "whileAway": "News about your work",
-  "answerIt": "Answer",
   "checkedShort": "Sandy checked this file",
   "checkedAgainst": "The numbers match {source}",
   "@checkedAgainst": {

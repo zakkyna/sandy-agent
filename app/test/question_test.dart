@@ -199,12 +199,7 @@ void main() {
           children: [
             QuestionCard(key: UniqueKey(), question: date, onAnswer: (_) {}),
             for (final state in WorkState.values)
-              WorkLine(
-                state: state,
-                onPause: () {},
-                onResume: () {},
-                onStop: () {},
-              ),
+              WorkLine(state: state, onResume: () {}, onStop: () {}),
           ],
         ),
         language: language,
@@ -231,16 +226,16 @@ void main() {
     Future<List<String>> controls(WorkState state) async {
       await show(
         tester,
-        WorkLine(state: state, onPause: () {}, onResume: () {}, onStop: () {}),
+        WorkLine(state: state, onResume: () {}, onStop: () {}),
         still: true,
       );
       return [
-        for (final name in ['pause', 'resume', 'stop'])
+        for (final name in ['resume', 'stop'])
           if (key(name).evaluate().isNotEmpty) name,
       ];
     }
 
-    expect(await controls(WorkState.running), ['pause', 'stop']);
+    expect(await controls(WorkState.running), ['stop']);
     expect(await controls(WorkState.paused), ['resume', 'stop']);
     expect(await controls(WorkState.waiting), ['stop']);
     expect(await controls(WorkState.finished), isEmpty);

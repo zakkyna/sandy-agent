@@ -163,6 +163,57 @@ void main() {
     }
   });
 
+  testWidgets('an earlier version opens as itself and cannot be changed', (
+    tester,
+  ) async {
+    final opened = <int>[];
+    Finder key(String name) => find.byKey(Key(name));
+    Future<void> tap(String name) async {
+      await tester.ensureVisible(key(name));
+      await tester.tap(key(name));
+      await tester.pumpAndSettle();
+    }
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: sandyTheme(Brightness.light),
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: Scaffold(
+          body: SingleChildScrollView(
+            child: ResultHistory(
+              versions: const [
+                ResultView(
+                  id: 'new',
+                  version: 2,
+                  title: 'Menu',
+                  state: ResultState.checked,
+                ),
+                ResultView(
+                  id: 'old',
+                  version: 1,
+                  title: 'Menu',
+                  state: ResultState.checked,
+                ),
+              ],
+              pages: const {},
+              onOpen: (v) => opened.add(v.version),
+              onSave: (_) {},
+              onRevise: () {},
+            ),
+          ),
+        ),
+      ),
+    );
+    expect(key('revise-result'), findsOneWidget);
+    await tap('version-1');
+    expect(key('revise-result'), findsNothing);
+    await tap('open-result');
+    await tap('version-2');
+    await tap('open-result');
+    expect(opened, [1, 2]);
+  });
+
   testWidgets('a check that could not run is named in words', (tester) async {
     await show(
       tester,

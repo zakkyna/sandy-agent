@@ -40,15 +40,8 @@ enum WorkState {
 }
 
 class WorkLine extends StatelessWidget {
-  const WorkLine({
-    super.key,
-    required this.state,
-    this.onPause,
-    this.onResume,
-    this.onStop,
-  });
+  const WorkLine({super.key, required this.state, this.onResume, this.onStop});
   final WorkState state;
-  final VoidCallback? onPause;
   final VoidCallback? onResume;
   final VoidCallback? onStop;
 
@@ -98,8 +91,6 @@ class WorkLine extends StatelessWidget {
             ),
             Wrap(
               children: [
-                if (state.active && onPause != null)
-                  action('pause', t.pause, onPause!),
                 if (state == WorkState.paused && onResume != null)
                   action('resume', t.resume, onResume!),
                 if ((state.active || state == WorkState.paused || state.asks) &&
