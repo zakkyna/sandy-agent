@@ -14,7 +14,7 @@ use sandy_core::protocol_chat::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::{self, Write};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
@@ -76,6 +76,8 @@ struct State {
     /// What each free model did with a picture, so that it is not found out
     /// again at every step.
     sight: HashMap<&'static str, openrouter::Sight>,
+    /// Each model with the digest of pictures it refused.
+    refused: HashSet<(&'static str, [u8; 32])>,
     account: Account,
     /// Moves when the person signs in or out, so that an older request does not
     /// write over that.
@@ -467,8 +469,16 @@ impl Inner {
         let mut last = Trouble::NoModel { until: None };
         // Models that refused the request with a picture in it.
         let mut refused = Vec::new();
+        let shown = openrouter::digest(talk);
         for model in models {
-            let seen = inner.lock().sight.get(model).copied();
+            let seen = {
+                let state = inner.lock();
+                if state.refused.contains(&(model, shown)) {
+                    Some(openrouter::Sight::Refused)
+                } else {
+                    state.sight.get(model).copied()
+                }
+            };
             match asked.step(model, seen, cut) {
                 Ok((step, sight)) => {
                     let mut state = inner.lock();
@@ -477,7 +487,7 @@ impl Inner {
                     }
                     // Another model took the same talk, so it was the pictures.
                     for model in refused {
-                        state.sight.insert(model, openrouter::Sight::Refused);
+                        state.refused.insert((model, shown));
                     }
                     drop(state);
                     Self::count_in_background(inner);

@@ -258,6 +258,24 @@ pub fn pictures(talk: &[Entry]) -> bool {
     })
 }
 
+/// What the pictures of a talk are, so that a refusal of them is not taken for
+/// one of others.
+pub fn digest(talk: &[Entry]) -> [u8; 32] {
+    let mut all = Sha256::new();
+    for entry in talk {
+        if let Entry::Outcome {
+            outcome: Outcome::Done { pictures, .. },
+            ..
+        } = entry
+        {
+            for picture in pictures {
+                all.update(Sha256::digest(&picture.bytes));
+            }
+        }
+    }
+    all.finalize().into()
+}
+
 /// The models to ask, of those the list still names, the best first: when there
 /// are pictures, those that see them before those that do not.
 pub fn fit(talk: &[Entry], listed: &[String]) -> Vec<&'static str> {
@@ -293,7 +311,7 @@ fn without_pictures(talk: &[Entry]) -> Vec<Entry> {
 pub enum Sight {
     /// It takes one only after the outcome, as the person's.
     Apart,
-    /// It refuses the request with one.
+    /// It refused the request with these pictures in it.
     Refused,
 }
 

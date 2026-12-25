@@ -618,6 +618,39 @@ fn what_a_model_did_with_a_picture_is_remembered() {
     assert_eq!(body["input"][3]["content"][1]["type"], "input_image");
 }
 
+// Fault: one request is refused for what was in its pictures, such as too many
+// or too large ones. Another picture is not held back for it.
+#[test]
+fn a_refusal_is_remembered_for_the_pictures_it_was_about() {
+    let openrouter = Pretend::new();
+    let brain = openrouter.signed_in();
+    // "AQID" is the picture of `looked`.
+    openrouter.answer(|body| {
+        if body["model"] == PARTICLE && body.to_string().contains("AQID") {
+            refusal(400, "", json!({"error_type":"invalid_request"}))
+        } else {
+            hi()
+        }
+    });
+    next(&brain, &looked()).unwrap();
+    let mut other = looked();
+    let Entry::Outcome {
+        outcome: Outcome::Done { pictures, .. },
+        ..
+    } = &mut other[2]
+    else {
+        panic!("an outcome");
+    };
+    pictures[0].bytes = vec![4, 5, 6];
+    let before = openrouter.requests().len();
+    next(&brain, &other).unwrap();
+    assert_eq!(openrouter.models_asked()[before..], [PARTICLE]);
+    // The refused one is still not sent again.
+    let before = openrouter.requests().len();
+    next(&brain, &looked()).unwrap();
+    assert_eq!(openrouter.models_asked()[before..], [GLM]);
+}
+
 // Fault: free models come and go.
 #[test]
 fn only_listed_models_are_asked_and_none_left_is_said() {

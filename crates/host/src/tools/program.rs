@@ -1,7 +1,7 @@
 //! The tool `run_program`: a script of the brain, confined to the job folder.
 use super::confine::{End, Run, mark, run};
 use super::{Job, drafts};
-use sandy_core::agent::Outcome;
+use sandy_core::agent::{Outcome, RAN_WELL};
 use sandy_core::ports::Cancellation;
 use std::ffi::OsStr;
 use std::fs;
@@ -84,6 +84,7 @@ pub(super) fn run_program(
         .take(NAMED)
         .collect();
     let end = match ran.end {
+        End::Code(0) => RAN_WELL.trim_end().into(),
         End::Code(code) => format!("exit: {code}"),
         End::Signal(signal) => format!("ended by signal {signal} (a limit was reached)"),
         End::TimedOut => "stopped after 120 s".into(),

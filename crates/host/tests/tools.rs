@@ -1213,7 +1213,6 @@ $.CGPDFContextClose(ctx);
         assert_eq!(pictures.len(), 1);
     }
 
-    // Use: a program ends with an error, and the model has to see why.
     // Use: models write files with here-documents, which the /bin/sh of macOS
     // cannot do inside the confinement: it puts them in /tmp.
     #[test]
@@ -1251,6 +1250,7 @@ for f in out/*.none; do echo "$f"; done
         );
     }
 
+    // Use: a program ends with an error, and the model has to see why.
     #[test]
     fn what_a_program_says_comes_back_also_when_it_fails() {
         let job = Job::new();
@@ -1602,5 +1602,33 @@ for f in out/*.none; do echo "$f"; done
         running.join().unwrap();
         assert!(asked.elapsed() < Duration::from_secs(2));
         assert!(!alive(&pid));
+    }
+
+    // Use: a model asked for page 0 and then page 1 of a two page file, was given
+    // page 1 both times and never saw page 2.
+    #[test]
+    fn pages_count_from_one_and_the_model_is_told() {
+        let job = Job::new().with("attached/a.txt", "x");
+        let why = job.refused(
+            "read_file",
+            json!({"paths": ["attached/a.txt"], "look": true, "page": 0}),
+        );
+        assert!(why.contains(r#"{"page":1}"#), "{why}");
+        let specs = Toolbox::new().specs();
+        let read = specs.iter().find(|s| s.name == "read_file").unwrap();
+        assert_eq!(read.parameters["properties"]["page"]["minimum"], 1);
+        assert!(read.description.contains("from 1"), "{}", read.description);
+    }
+
+    // Use: a model saved a picture and read in the errors that
+    // "sysctlbyname for kern.hv_vmm_present failed".
+    #[test]
+    fn a_system_program_prints_no_error_of_the_confinement() {
+        let job = Job::new().with("attached/a.ppm", "P3 2 2 255 0 0 0 0 0 0 0 0 0 0 0 0");
+        let text = job.sh(
+            "sips -s format png -z 600 800 attached/a.ppm --out work/a.png >/dev/null
+             sips -s format heic work/a.png --out work/a.heic",
+        );
+        assert!(!text.contains("sysctlbyname"), "{text}");
     }
 }

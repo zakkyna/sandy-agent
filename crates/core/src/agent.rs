@@ -149,6 +149,9 @@ pub trait Tools: Send + Sync {
     }
 }
 
+/// How the outcome of a program begins that ran to its end without an error.
+pub const RAN_WELL: &str = "exit: 0\n";
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Outcome {
     /// It ran, also when a program ended with an error.

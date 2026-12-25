@@ -21,7 +21,7 @@
 (deny file-write-flags file-write-acl)
 (allow file-read* file-write-data (subpath "/dev/fd"))
 (allow file-write-data (literal "/dev/null"))
-(allow sysctl-read (sysctl-name-prefix "hw.") (sysctl-name-prefix "machdep.cpu.") (sysctl-name "kern.osproductversion") (sysctl-name "kern.osrelease") (sysctl-name "kern.osversion") (sysctl-name "kern.ostype") (sysctl-name "kern.version") (sysctl-name "kern.argmax") (sysctl-name "kern.maxfilesperproc") (sysctl-name "kern.ngroups") (sysctl-name "kern.usrstack64") (sysctl-name "vm.loadavg"))
+(allow sysctl-read (sysctl-name-prefix "hw.") (sysctl-name-prefix "machdep.cpu.") (sysctl-name "kern.osproductversion") (sysctl-name "kern.osrelease") (sysctl-name "kern.osversion") (sysctl-name "kern.ostype") (sysctl-name "kern.version") (sysctl-name "kern.argmax") (sysctl-name "kern.maxfilesperproc") (sysctl-name "kern.ngroups") (sysctl-name "kern.usrstack64") (sysctl-name "vm.loadavg") (sysctl-name "kern.hv_vmm_present"))
 (allow signal (target same-sandbox))
 (allow process-info* (target same-sandbox))
 (allow file-read-data (literal (param "MARK")))

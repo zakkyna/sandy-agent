@@ -351,11 +351,15 @@ fn dispatch(folder: &Path, call: &Call, stop: &dyn Cancellation) -> Result<Outco
                 .as_array()
                 .and_then(|a| a.iter().map(Value::as_str).collect())
                 .ok_or("paths is a list of file paths.")?;
+            let page = arguments["page"].as_u64().unwrap_or(1);
+            if page == 0 {
+                return Err(r#"Pages count from 1: send the first as {"page":1}."#.into());
+            }
             read::read_file(
                 &job,
                 &paths,
                 arguments["look"].as_bool().unwrap_or(false),
-                arguments["page"].as_u64().unwrap_or(1),
+                page,
                 usize::try_from(arguments["offset"].as_u64().unwrap_or(0)).unwrap_or(usize::MAX),
                 stop,
             )
@@ -384,11 +388,11 @@ impl Tools for Toolbox {
             spec(
                 "read_file",
                 Kind::Read,
-                "Read up to 20 files of the job at once: text, PDF, Word, spreadsheet, presentation, web page, picture. A picture comes back as a picture you can see, with the text found in it. look=true shows a page of a PDF or Word file as it looks (page chooses which). Long text is cut; continue with offset.",
+                "Read up to 20 files of the job at once: text, PDF, Word, spreadsheet, presentation, web page, picture. A picture comes back as a picture you can see, with the text found in it. look=true shows a page of a PDF or Word file as it looks (page chooses which, counted from 1). Long text is cut; continue with offset.",
                 json!({
                     "paths": {"type": "array", "items": string, "minItems": 1, "maxItems": 20},
                     "look": {"type": "boolean"},
-                    "page": number,
+                    "page": {"type": "integer", "minimum": 1},
                     "offset": number,
                 }),
                 &["paths"],

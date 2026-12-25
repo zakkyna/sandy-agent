@@ -410,8 +410,13 @@ fn after_sixty_calls_it_says_how_far_it_got() {
 fn a_call_that_comes_back_the_same_three_times_ends_the_tools() {
     let mut desk = Desk::new();
     desk.ask("A list", &[]);
-    let again = |id| write(id, "list.txt", "rice");
-    let brain = Prepared::new([again("a"), again("b"), Err(Trouble::Offline)]);
+    let again = |id| call(id, "read_file", json!({"path":"work/missing.txt"}));
+    let brain = Prepared::new([
+        write("w", "list.txt", "rice"),
+        again("a"),
+        again("b"),
+        Err(Trouble::Offline),
+    ]);
     let tools = Bench::default();
     work(&desk, 0, &brain, &tools);
     desk.reopen();
@@ -420,9 +425,49 @@ fn a_call_that_comes_back_the_same_three_times_ends_the_tools() {
     let turn = work(&desk, 0, &brain, &tools);
     assert_eq!(state(&turn).0, "finished");
     assert_eq!(desk.file_bytes(&turn["reply"]["files"][0]), b"rice");
-    assert_eq!(tools.ran().len(), 3);
+    assert_eq!(tools.ran().len(), 4);
     let words = sandy_words(&brain.shown.lock().unwrap()[1]);
     assert!(words.contains("Use no more tools"), "{words}");
+}
+
+// Use: a model ran a script that failed in the same way again and again.
+#[test]
+fn a_program_that_fails_the_same_way_three_times_ends_the_tools() {
+    let desk = Desk::new();
+    desk.ask("A page", &[]);
+    let tools = Bench::running(|_, _, _| Some(done("exit: 1\nstderr:\nnot permitted", &[])));
+    let brain = Prepared::new([run("a"), run("b"), run("c"), say("It did not work.")]);
+    assert_eq!(state(&work(&desk, 0, &brain, &tools)).0, "finished");
+    let words = sandy_words(&brain.shown.lock().unwrap()[3]);
+    assert!(words.contains("Use no more tools"), "{words}");
+}
+
+// Use: long work is split into a script that remembers its place. It is called
+// again and again and prints the same words while a file grows.
+#[test]
+fn a_program_that_ran_well_is_not_taken_for_a_circle() {
+    let desk = Desk::new();
+    desk.ask("A long book", &[]);
+    let parts = std::sync::atomic::AtomicUsize::new(0);
+    let tools = Bench::running(move |folder, _, _| {
+        let part = parts.fetch_add(1, Ordering::SeqCst);
+        let book = folder.join("out/book.txt");
+        let had = std::fs::read_to_string(&book).unwrap_or_default();
+        std::fs::write(book, format!("{had}{part}")).unwrap();
+        Some(done("exit: 0\nstdout:\nsaved", &["book.txt"]))
+    });
+    let brain = Prepared::new([
+        run("a"),
+        run("b"),
+        run("c"),
+        run("d"),
+        run("e"),
+        say("Done."),
+    ]);
+    let turn = work(&desk, 0, &brain, &tools);
+    assert_eq!(state(&turn).0, "finished");
+    assert_eq!(tools.ran().len(), 5);
+    assert_eq!(desk.file_bytes(&turn["reply"]["files"][0]), b"01234");
 }
 
 // Use: a person lets a script be run again and again while it gets further.
@@ -1345,5 +1390,79 @@ fn at_the_ceiling_what_opens_is_handed_over_and_the_rest_is_named() {
             .any(|entry| matches!(entry, Entry::Said { files, .. }
             if files == &["results/good.txt"])),
         "the answer lost its file"
+    );
+}
+
+// Use: a person asks for files sorted into a folder for each month, and two
+// months have a file of the same name.
+#[test]
+fn a_file_in_a_folder_keeps_the_folder_in_its_name() {
+    let desk = Desk::new();
+    desk.ask("Sort them by month", &[]);
+    let tools = Bench::running(|folder, _, _| {
+        for (path, words) in [
+            ("2026-03/a.txt", "march"),
+            ("2026-03/x/b.txt", "deeper"),
+            ("2026-04/a.txt", "april"),
+        ] {
+            let path = folder.join("out").join(path);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, words).unwrap();
+        }
+        None
+    });
+    let brain = Prepared::new([run("a"), say("Sorted.")]);
+    let turn = work(&desk, 0, &brain, &tools);
+    let files: Vec<_> = turn["reply"]["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|file| (file["name"].as_str().unwrap(), desk.file_bytes(file)))
+        .collect();
+    assert_eq!(
+        files,
+        [
+            ("2026-03 - a.txt", b"march".to_vec()),
+            ("2026-03 - x - b.txt", b"deeper".to_vec()),
+            ("2026-04 - a.txt", b"april".to_vec()),
+        ]
+    );
+}
+
+// Use: a model told the person about "out/summary.pdf", a place the person has
+// never heard of.
+#[test]
+fn the_answer_names_files_as_the_person_sees_them() {
+    let desk = Desk::new();
+    desk.ask("Sum it up", &[("bill.txt", b"10")]);
+    let tools = Bench::running(|folder, _, _| {
+        std::fs::create_dir(folder.join("out/march")).unwrap();
+        std::fs::write(folder.join("out/march/list.txt"), "x").unwrap();
+        std::fs::write(folder.join("out/summary.txt"), "10").unwrap();
+        None
+    });
+    let brain = Prepared::new([
+        run("a"),
+        say(
+            "From attached/bill.txt I made out/summary.txt and `out/march/list.txt`.\n\
+             ```\nout/summary.txt\n```\n\
+             Not mine: out/other.txt, workout/summary.txt, /tmp/out/summary.txt, \
+             out/summary.txt.bak and the folder out/. Saved: out/summary.txt.",
+        ),
+    ]);
+    let turn = work(&desk, 0, &brain, &tools);
+    assert_eq!(
+        turn["reply"]["text"],
+        "From bill.txt I made summary.txt and `march - list.txt`.\n\
+         ```\nsummary.txt\n```\n\
+         Not mine: out/other.txt, workout/summary.txt, /tmp/out/summary.txt, \
+         out/summary.txt.bak and the folder out/. Saved: summary.txt."
+    );
+    // An earlier result, by its folder of the next request.
+    desk.ask("Where is it?", &[]);
+    let brain = Prepared::new([say("It is results/summary.txt.")]);
+    assert_eq!(
+        work(&desk, 1, &brain, &tools)["reply"]["text"],
+        "It is summary.txt."
     );
 }

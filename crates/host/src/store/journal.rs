@@ -324,8 +324,17 @@ impl Store {
         job: &Job,
         files: &[NewFile],
         left_out: &[String],
+        answer: Option<(i64, String)>,
     ) -> Result<Option<()>, RefusalCode> {
         let finished = self.change(job, |tx| {
+            // The answer's step, with its words as the person is to read them.
+            if let Some((seq, say)) = &answer {
+                write(
+                    tx,
+                    "UPDATE steps SET say=?3 WHERE work_id=?1 AND seq=?2",
+                    params![job.id, seq, say],
+                )?;
+            }
             if !left_out.is_empty() {
                 write(
                     tx,

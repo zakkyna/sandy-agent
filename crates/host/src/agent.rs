@@ -3,8 +3,8 @@
 use crate::names::one_name;
 use crate::store::journal::{Asked, Attached, CallRow, Handed, Job, LEFT_OUT, NewFile, StepRow};
 use crate::workspace::Workspace;
-use sandy_core::agent::{Brain, Entry, Outcome, Step, ToolSpec, Tools, Trouble};
-use sandy_core::policy::gate::{allows, repeats};
+use sandy_core::agent::{Brain, Entry, Outcome, RAN_WELL, Step, ToolSpec, Tools, Trouble};
+use sandy_core::policy::gate::{Kind, allows, repeats};
 use sandy_core::ports::{Artifact, Artifacts, Cancellation, UnixMillis};
 use sandy_core::protocol::{MessagePart, ReferenceTarget, RefusalCode};
 use serde::{Deserialize, Serialize};
@@ -389,6 +389,56 @@ fn made_name(name: &str) -> String {
     }
 }
 
+/// The name of a draft as one file: the person gets single files, so the folders
+/// it is in under out/ stand in front of its name.
+fn flat_name(out: &Path, file: &Path) -> String {
+    let parts: Vec<_> = file
+        .strip_prefix(out)
+        .unwrap_or(file)
+        .iter()
+        .map(|part| part.to_string_lossy())
+        .collect();
+    parts.join(" - ")
+}
+
+/// `say` with every path of a file of this job replaced by the name the person
+/// sees that file under. The brain is told paths and repeats them.
+fn as_seen(say: &str, mut files: Vec<(String, String)>) -> String {
+    // The longest first, as one path may be the start of another.
+    files.sort_by_key(|(path, _)| std::cmp::Reverse(path.len()));
+    let mut told = String::with_capacity(say.len());
+    let mut at = 0;
+    while let Some(next) = say[at..].chars().next() {
+        let file = files.iter().find(|(path, _)| {
+            say[at..].starts_with(path.as_str()) && alone(&say[..at], &say[at + path.len()..])
+        });
+        match file {
+            Some((path, name)) => {
+                told.push_str(name);
+                at += path.len();
+            }
+            None => {
+                told.push(next);
+                at += next.len_utf8();
+            }
+        }
+    }
+    told
+}
+
+/// Whether a path found between these is not part of a longer one.
+fn alone(before: &str, after: &str) -> bool {
+    let joins = |c: char| c.is_alphanumeric() || "_-./\\".contains(c);
+    let mut after = after.chars();
+    !before.chars().next_back().is_some_and(joins)
+        && match after.next() {
+            // A full stop ends a sentence unless a name goes on after it.
+            Some('.') => !after.next().is_some_and(char::is_alphanumeric),
+            Some(c) => !(c.is_alphanumeric() || c == '_' || c == '/'),
+            None => true,
+        }
+}
+
 /// A name that cannot leave its folder or disguise itself.
 fn clean_name(name: &str) -> String {
     let name: String = name
@@ -517,8 +567,20 @@ fn person(asked: &Asked, paths: &Paths, talk: &mut Vec<Entry>) {
     }
 }
 
-/// Whether the brain goes in a circle: its last steps asked for the same and were
-/// told the same. Read from the journal, so that a restart changes nothing.
+/// Whether a call cannot have got the job further: it only read, it did not run,
+/// or its program ended with an error.
+fn got_nowhere(row: &CallRow) -> bool {
+    match (&row.outcome, row.kind) {
+        (Some(Outcome::Refused(_)), _) | (_, Some(Kind::Read)) => true,
+        (Some(Outcome::Done { text, .. }), Some(Kind::Run)) => !text.starts_with(RAN_WELL),
+        _ => false,
+    }
+}
+
+/// Whether the brain goes in a circle: its last steps got it nowhere, asked for
+/// the same and were told the same. A call that ran well may have changed a
+/// file, so it does not count. Read from the journal, so that a restart changes
+/// nothing.
 fn circling(steps: &[StepRow]) -> bool {
     fn done(step: &StepRow) -> impl Iterator<Item = (&str, &Value, &Option<Outcome>)> {
         step.calls
@@ -529,8 +591,11 @@ fn circling(steps: &[StepRow]) -> bool {
         return false;
     };
     let last = &steps[from..];
-    last.iter()
-        .all(|step| !step.calls.is_empty() && done(step).eq(done(&last[0])))
+    last.iter().all(|step| {
+        !step.calls.is_empty()
+            && step.calls.iter().all(got_nowhere)
+            && done(step).eq(done(&last[0]))
+    })
 }
 
 /// A job as it went, step by step.
@@ -636,7 +701,7 @@ impl Turn<'_> {
                 && !step.sandy
             {
                 if step.calls.is_empty() {
-                    if self.hand_over(&steps)? {
+                    if self.hand_over(&steps, &paths, &handed)? {
                         return Ok(());
                     }
                     continue;
@@ -948,7 +1013,12 @@ impl Turn<'_> {
 
     /// Checks the made files and gives them to the person. False when the brain
     /// has to do more first.
-    fn hand_over(&self, steps: &[StepRow]) -> Result<bool, RefusalCode> {
+    fn hand_over(
+        &self,
+        steps: &[StepRow],
+        paths: &Paths,
+        handed_before: &[Handed],
+    ) -> Result<bool, RefusalCode> {
         let store = &self.workspace.store;
         // Nothing is checked or handed over while a program could still write.
         if !self.tools.end(&self.folder) {
@@ -986,12 +1056,27 @@ impl Turn<'_> {
                     .lock()
                     .map_err(|_| RefusalCode::StorageUnavailable)?;
                 let mut files = Vec::new();
+                // Every path of a file of this job, with the name the person sees.
+                let mut seen: Vec<(String, String)> = paths
+                    .attached
+                    .iter()
+                    .map(|((name, _), path)| (path.clone(), clean_name(name)))
+                    .collect();
+                seen.extend(handed_before.iter().filter_map(|file| {
+                    Some((paths.results.get(&file.id)?.clone(), file.name.clone()))
+                }));
                 for (path, file) in drafts {
                     self.store_file(&path, &file.digest)
                         .map_err(|_| RefusalCode::StorageUnavailable)?;
+                    if let Ok(path) = path.strip_prefix(&self.folder) {
+                        seen.push((path.to_string_lossy().into_owned(), file.name.clone()));
+                    }
                     files.push(file);
                 }
-                store.finish(&self.job, &files, &left_out)?;
+                let answer = steps
+                    .last()
+                    .map(|step| (step.seq, as_seen(&step.say, seen)));
+                store.finish(&self.job, &files, &left_out, answer)?;
                 Ok(true)
             }
             Err(_) if ceiling => {
@@ -1031,9 +1116,7 @@ impl Turn<'_> {
         }
         if let Some(left_out) = &mut left_out {
             for path in found.split_off(found.len().min(MAX_HANDED_FILES)) {
-                left_out.push(made_name(
-                    &path.file_name().unwrap_or_default().to_string_lossy(),
-                ));
+                left_out.push(made_name(&flat_name(&out, &path)));
             }
         }
         if found.len() > MAX_HANDED_FILES {
@@ -1052,11 +1135,7 @@ impl Turn<'_> {
         let mut used = HashSet::new();
         let mut files = Vec::new();
         for (number, path) in found.into_iter().enumerate() {
-            let own = path
-                .file_name()
-                .unwrap_or_default()
-                .to_string_lossy()
-                .into_owned();
+            let own = path.strip_prefix(&out).unwrap_or(&path).display();
             let cannot = |why: &str| {
                 format!(
                     "The file {own} in out/ cannot be handed over: {why} Make it again or remove it."
@@ -1064,7 +1143,7 @@ impl Turn<'_> {
             };
             // The final name before any check: the ending decides what is
             // looked at.
-            let name = free_name(&made_name(&own), &mut used);
+            let name = free_name(&made_name(&flat_name(&out, &path)), &mut used);
             // Under the spelling the chat already has, so it is its next version.
             let same = one_name(&name);
             let name = earlier
