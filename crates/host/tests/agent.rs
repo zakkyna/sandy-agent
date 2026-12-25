@@ -1761,3 +1761,96 @@ fn a_step_that_comes_through_starts_the_waits_anew() {
     assert_eq!(state(&turn).0, "finished");
     assert_eq!(desk.file_bytes(&turn["reply"]["files"][0]), b"rice");
 }
+
+/// A reply that broke off, with what had arrived of it.
+fn cut(say: &str, calls: Result<Step, Trouble>) -> Result<Step, Trouble> {
+    let mut step = calls?;
+    step.say = say.into();
+    step.cut = true;
+    Ok(step)
+}
+
+// Fault: a weak model's reply breaks off in the middle of a call. What arrived
+// of the call may be silently incomplete, so it does not run; the job goes on.
+#[test]
+fn a_cut_off_reply_runs_nothing_and_the_job_goes_on() {
+    let desk = Desk::new();
+    let tools = Bench::default();
+    desk.ask("A list", &[]);
+    let brain = Prepared::new([
+        cut("", write("a", "list.txt", "ri")),
+        write("b", "list.txt", "rice"),
+        say("Here."),
+    ]);
+    let turn = work(&desk, 0, &brain, &tools);
+    assert_eq!(state(&turn).0, "finished");
+    assert_eq!(tools.ran(), ["write_file b"]);
+    assert_eq!(desk.file_bytes(&turn["reply"]["files"][0]), b"rice");
+    let shown = brain.shown.lock().unwrap();
+    let Outcome::Refused(words) = last_outcome(&shown[1]) else {
+        panic!("{:?}", shown[1]);
+    };
+    assert!(
+        words.starts_with("Not done: your reply was cut off."),
+        "{words}"
+    );
+    assert!(sandy_words(&shown[1]).starts_with("Your last reply was cut off."));
+}
+
+// Fault: a long answer breaks off and comes in pieces. The person gets all of
+// it, not only the last piece.
+#[test]
+fn an_answer_that_came_in_pieces_is_whole() {
+    let desk = Desk::new();
+    desk.ask("A long letter", &[]);
+    let brain = Prepared::new([
+        cut("Dear Sir,", say("")),
+        cut("the tap leaks.", say("")),
+        say("Yours, Ana"),
+    ]);
+    let turn = work(&desk, 0, &brain, &Bench::default());
+    assert_eq!(
+        turn["reply"]["text"],
+        "Dear Sir,\n\nthe tap leaks.\n\nYours, Ana"
+    );
+}
+
+// Fault: a reply comes with nothing in it.
+#[test]
+fn an_empty_reply_is_asked_about_again() {
+    let desk = Desk::new();
+    desk.ask("Hello", &[]);
+    let brain = Prepared::new([say(""), say("Hi.")]);
+    let turn = work(&desk, 0, &brain, &Bench::default());
+    assert_eq!(turn["reply"]["text"], "Hi.");
+    let words = sandy_words(&brain.shown.lock().unwrap()[1]);
+    assert!(
+        words.starts_with("Your last reply had nothing in it."),
+        "{words}"
+    );
+}
+
+// Fault: every reply breaks. The third in a row ends the job, also when the
+// program was closed in between, and a step that comes through starts anew.
+#[test]
+fn the_third_broken_reply_in_a_row_ends_the_job() {
+    let mut desk = Desk::new();
+    let tools = Bench::default();
+    desk.ask("A list", &[]);
+    let brain = Prepared::new([
+        cut("", write("a", "list.txt", "r")),
+        say(""),
+        write("b", "list.txt", "rice"),
+        cut("", write("c", "list.txt", "r")),
+        say(""),
+        Err(Trouble::Offline),
+    ]);
+    assert_eq!(state(&work(&desk, 0, &brain, &tools)).1, "offline");
+    desk.reopen();
+    desk.clock.0.fetch_add(MINUTE, Ordering::SeqCst);
+    // A fourth question would panic: one step is prepared.
+    let brain = Prepared::new([cut("", write("d", "list.txt", "r"))]);
+    let turn = work(&desk, 0, &brain, &tools);
+    assert_eq!(state(&turn), ("needs_review", "broken"));
+    assert_eq!(tools.ran(), ["write_file b"]);
+}

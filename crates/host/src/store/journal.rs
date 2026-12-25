@@ -1,7 +1,7 @@
 //! A job as the loop works on it. Every write says which job it was taken as,
 //! so a worker that comes late changes nothing.
 use super::*;
-use sandy_core::agent::{Call, Outcome, Picture, Trouble, Usage};
+use sandy_core::agent::{Call, Outcome, Picture, Step, Trouble};
 use sandy_core::policy::gate::Kind;
 use serde_json::Value;
 use std::collections::HashMap;
@@ -93,6 +93,15 @@ fn code(trouble: Trouble) -> &'static str {
         Trouble::TooLong => "too_long",
         Trouble::Broken => "broken",
     }
+}
+
+/// Why Sandy wrote the step after a reply that broke off or said nothing.
+pub(crate) const CUT: &str = "cut";
+
+/// What such a reply's calls come to, and what the brain is told about it.
+pub(crate) struct BrokeOff {
+    pub outcome: &'static str,
+    pub words: &'static str,
 }
 
 /// Why Sandy wrote the step that names the files it did not hand over, one to a
@@ -191,23 +200,36 @@ impl Store {
     pub(crate) fn add_brain_step(
         &self,
         job: &Job,
-        say: &str,
-        keep: Option<&str>,
-        used: Usage,
+        step: &Step,
         calls: &[(Call, Option<Kind>)],
+        broke_off: Option<&BrokeOff>,
         now: UnixMillis,
     ) -> Result<Option<()>, RefusalCode> {
         let added = self.change(job, |tx| {
             write(
                 tx,
                 "INSERT INTO steps(work_id,seq,speaker,say,keep,used_input,used_output,created) SELECT ?1,COALESCE(MAX(seq),0)+1,'brain',?2,?3,?4,?5,?6 FROM steps WHERE work_id=?1",
-                params![job.id, say, keep, used.input as i64, used.output as i64, now.0 as i64],
+                params![job.id, step.say, step.keep, step.used.input as i64, step.used.output as i64, now.0 as i64],
             )?;
             for (ordinal, (call, kind)) in calls.iter().enumerate() {
                 write(
                     tx,
                     "INSERT INTO calls(work_id,step,ordinal,call_id,tool,arguments,kind) SELECT ?1,MAX(seq),?2,?3,?4,?5,?6 FROM steps WHERE work_id=?1",
                     params![job.id, ordinal as i64, call.id, call.tool, call.arguments.to_string(), kind.map(Kind::as_str)],
+                )?;
+            }
+            // In the same write, so that no call of it ever waits to be run.
+            if let Some(broke_off) = broke_off {
+                if !calls.is_empty() {
+                    err(tx.execute(
+                        "UPDATE calls SET ended=?2,outcome=?3,refused=1 WHERE work_id=?1 AND ended IS NULL",
+                        params![job.id, now.0 as i64, broke_off.outcome],
+                    ))?;
+                }
+                write(
+                    tx,
+                    "INSERT INTO steps(work_id,seq,speaker,say,keep,created) SELECT ?1,COALESCE(MAX(seq),0)+1,'sandy',?2,?3,?4 FROM steps WHERE work_id=?1",
+                    params![job.id, broke_off.words, CUT, now.0 as i64],
                 )?;
             }
             Ok(())

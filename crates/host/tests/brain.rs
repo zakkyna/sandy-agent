@@ -246,17 +246,8 @@ fn every_failure_is_one_trouble() {
             Trouble::Limit { until: None },
         ),
         (
-            Box::new(|| Reply::Events(vec![json!({"type":"response.incomplete","response":{}})])),
-            Trouble::Failed,
-        ),
-        (
             Box::new(|| Reply::Events(vec![json!({"type":"error","code":"server_error"})])),
             Trouble::Failed,
-        ),
-        // Completed, but with neither words nor a call.
-        (
-            Box::new(|| Reply::Events(events(&[], 1, 0))),
-            Trouble::Broken,
         ),
     ];
     for (at, (reply, expected)) in cases.into_iter().enumerate() {
@@ -273,6 +264,38 @@ fn every_failure_is_one_trouble() {
     assert!(until.0 > now + 50_000 && until.0 <= now + 60_000);
     let (_folder, brain) = open("http://127.0.0.1:1");
     assert_eq!(ask(&brain, &[person("Hi")]), Err(Trouble::Offline));
+}
+
+// Fault: the reply stops before its end, or says nothing. What arrived is kept
+// and marked, so that no call of it runs. One cut off by a content filter is a
+// refusal.
+#[test]
+fn a_cut_off_or_empty_reply_is_a_step() {
+    let call = json!({"type":"function_call","call_id":"c1","name":"read_file",
+        "status":"incomplete","arguments":"{\"paths\":[\"att"});
+    let ended = |reason: &str| {
+        json!({"type":"response.incomplete","response":{"status":"incomplete",
+            "incomplete_details":{"reason":reason},"output":[answer("I will"), call]}})
+    };
+    let event = ended("max_output_tokens");
+    let maker = Maker::serve(move |_| Reply::Events(vec![event.clone()]));
+    let (_folder, brain) = open(&maker.url);
+    let step = ask(&brain, &[person("Hi")]).unwrap();
+    assert_eq!(
+        (step.cut, step.say.as_str(), step.keep),
+        (true, "I will", None)
+    );
+    assert_eq!(step.calls[0].arguments, json!({}));
+
+    let event = ended("content_filter");
+    let maker = Maker::serve(move |_| Reply::Events(vec![event.clone()]));
+    let (_folder, brain) = open(&maker.url);
+    assert_eq!(ask(&brain, &[person("Hi")]), Err(Trouble::Blocked));
+
+    let maker = Maker::serve(|_| Reply::Events(events(&[], 1, 0)));
+    let (_folder, brain) = open(&maker.url);
+    let step = ask(&brain, &[person("Hi")]).unwrap();
+    assert!(step.say.is_empty() && step.calls.is_empty());
 }
 
 // Use: the person presses Stop while the model is still writing.

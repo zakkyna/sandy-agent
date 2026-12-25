@@ -8,8 +8,8 @@ use std::path::Path;
 /// The model that decides the next step. It keeps nothing between two steps.
 pub trait Brain: Send + Sync {
     /// `rules` is the general prompt, the same for every request. Every call in
-    /// `talk` is followed by its outcome. A step without words and calls is
-    /// [`Trouble::Broken`]. Once `stop` is set the result does not matter, but it
+    /// `talk` is followed by its outcome. A reply that broke off or has nothing
+    /// in it is a step too, which the loop goes on from. Once `stop` is set the result does not matter, but it
     /// has to come within a second.
     fn next(
         &self,
@@ -57,6 +57,8 @@ pub struct Step {
     /// sealed reasoning. Only the adapter that wrote it reads it.
     pub keep: Option<String>,
     pub used: Usage,
+    /// The reply broke off before its end, so no call of it runs.
+    pub cut: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]

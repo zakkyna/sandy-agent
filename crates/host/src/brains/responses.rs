@@ -302,7 +302,15 @@ pub fn answer(response: http::Response, ends: &[&str]) -> End {
                 return End::Done(items, response);
             }
             "response.failed" => return End::Failed(event["response"].take()),
-            "response.incomplete" => return End::Lost(Trouble::Failed),
+            "response.incomplete" => {
+                let mut response = event["response"].take();
+                // Also what broke off, which no event of its own has closed.
+                if let Some(all) = response["output"].as_array().filter(|a| !a.is_empty()) {
+                    items = all.clone();
+                }
+                response["status"] = "incomplete".into();
+                return End::Done(items, response);
+            }
             "error" => return End::Failed(event),
             _ => {}
         }
@@ -313,7 +321,7 @@ pub fn answer(response: http::Response, ends: &[&str]) -> End {
 pub fn step(response: http::Response) -> Result<Step, Failure> {
     let (status, retry) = (response.status, response.retry_after);
     match answer(response, &["response.completed"]) {
-        End::Done(items, response) => read(items, usage(&response)),
+        End::Done(items, response) => whole(items, &response),
         End::Refused(body) => Err(failure(Some(status), &body["error"], retry)),
         End::Failed(event) => {
             let error = if event["error"].is_object() {
@@ -327,6 +335,16 @@ pub fn step(response: http::Response) -> Result<Step, Failure> {
     }
 }
 
+/// The step of an answer that came to its end, whole or not. One that a content
+/// filter cut off is a refusal.
+pub fn whole(items: Vec<Value>, response: &Value) -> Result<Step, Failure> {
+    let cut = response["status"] == "incomplete";
+    if cut && response["incomplete_details"]["reason"] == "content_filter" {
+        return Err(Trouble::Blocked.into());
+    }
+    read(items, usage(response), cut)
+}
+
 pub fn usage(response: &Value) -> Usage {
     Usage {
         input: response["usage"]["input_tokens"].as_u64().unwrap_or(0),
@@ -334,7 +352,9 @@ pub fn usage(response: &Value) -> Usage {
     }
 }
 
-pub fn read(items: Vec<Value>, used: Usage) -> Result<Step, Failure> {
+/// The step that the items of an answer stand for. Of a `cut` one the words
+/// count, and its calls only as far as they can be told apart: none runs.
+fn read(items: Vec<Value>, used: Usage, cut: bool) -> Result<Step, Failure> {
     let mut said = Vec::new();
     let mut calls = Vec::new();
     for item in &items {
@@ -353,13 +373,17 @@ pub fn read(items: Vec<Value>, used: Usage) -> Result<Step, Failure> {
             Some("function_call") => {
                 let (Some(id), Some(name)) = (item["call_id"].as_str(), item["name"].as_str())
                 else {
+                    if cut {
+                        continue;
+                    }
                     return Err(Trouble::Broken.into());
                 };
                 let text = item["arguments"].as_str().unwrap_or_default();
                 let arguments = serde_json::from_str::<Value>(text)
                     .ok()
                     .filter(Value::is_object)
-                    .unwrap_or_else(|| text.into());
+                    // What broke off is not sent back: it could be refused.
+                    .unwrap_or_else(|| if cut { json!({}) } else { text.into() });
                 calls.push(Call {
                     id: id.to_owned(),
                     tool: name.to_owned(),
@@ -370,16 +394,14 @@ pub fn read(items: Vec<Value>, used: Usage) -> Result<Step, Failure> {
         }
     }
     let say = said.join("\n\n");
-    if say.is_empty() && calls.is_empty() {
-        return Err(Trouble::Broken.into());
-    }
     // With store:false the maker remembers nothing, so the reasoning that led to
     // a call has to go back with it, in the order it came.
-    let keep = (!calls.is_empty()).then(|| Value::from(items).to_string());
+    let keep = (!cut && !calls.is_empty()).then(|| Value::from(items).to_string());
     Ok(Step {
         say,
         calls,
         keep,
         used,
+        cut,
     })
 }

@@ -554,6 +554,8 @@ impl Inner {
         // Models that refused the request with a picture in it.
         let mut refused = Vec::new();
         let (mut failed, mut malformed) = (false, 0);
+        // What arrived of a reply that broke off or said nothing.
+        let mut broke = None;
         let shown = openrouter::digest(talk);
         for free in models {
             let model = free.model;
@@ -572,12 +574,19 @@ impl Inner {
                         state.sight.insert(model, sight);
                     }
                     // Another model took the same talk, so it was the pictures.
-                    for model in refused {
+                    for model in refused.drain(..) {
                         state.refused.insert((model, shown));
+                    }
+                    let broken = step.cut || (step.say.is_empty() && step.calls.is_empty());
+                    if broken {
+                        state.note_failure(model);
                     }
                     drop(state);
                     Self::count_in_background(inner);
-                    return Ok(step);
+                    if !broken {
+                        return Ok(step);
+                    }
+                    broke = Some(step);
                 }
                 // Stopped: nothing more is sent, and nothing is held against
                 // the model.
@@ -616,6 +625,10 @@ impl Inner {
                     return Err(Trouble::Charged);
                 }
             }
+        }
+        // The loop goes on from what did arrive.
+        if let Some(step) = broke {
+            return Ok(step);
         }
         if failed {
             return Err(Trouble::Failed);

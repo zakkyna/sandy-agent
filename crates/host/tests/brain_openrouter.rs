@@ -734,9 +734,15 @@ fn a_bad_step_is_asked_of_the_next_model() {
         let before = openrouter.requests().len();
         assert_eq!(ask(&brain).map(|step| step.say), Ok("hi".into()), "{what}");
         assert_eq!(openrouter.models_asked()[before..], [GLM, FLINT], "{what}");
-        // When the other fails too, the trouble is said.
+        // When the other fails too, the loop is given what arrived of an empty
+        // or cut-off answer, and else the trouble.
         openrouter.answer(move |_| no());
-        assert_eq!(ask(&brain), Err(Trouble::Failed), "{what}");
+        if what.starts_with("an empty") || what.starts_with("a cut") {
+            let step = ask(&brain).unwrap();
+            assert!(step.say.is_empty() && step.calls.is_empty(), "{what}");
+        } else {
+            assert_eq!(ask(&brain), Err(Trouble::Failed), "{what}");
+        }
     }
 }
 

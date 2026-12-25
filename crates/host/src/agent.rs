@@ -1,7 +1,9 @@
 //! The loop: ask the brain, run what it asks for, write both down, repeat.
 //! What it needs to go on after a crash is in the journal.
 use crate::names::one_name;
-use crate::store::journal::{Asked, Attached, CallRow, Handed, Job, LEFT_OUT, NewFile, StepRow};
+use crate::store::journal::{
+    Asked, Attached, BrokeOff, CUT, CallRow, Handed, Job, LEFT_OUT, NewFile, StepRow,
+};
 use crate::workspace::Workspace;
 use sandy_core::agent::{
     Brain, Entry, Outcome, RAN_WELL, Step, TIMED_OUT, ToolSpec, Tools, Trouble,
@@ -31,6 +33,13 @@ const MAX_HANDED_FILES: usize = 50;
 const MAX_BAD_FILES: usize = 2;
 /// The steps in a row with the same calls and outcomes that end the tools.
 const MAX_SAME_STEPS: usize = 3;
+/// The replies in a row that broke off or said nothing that end a job.
+const MAX_BROKEN_REPLIES: usize = 3;
+const CUT_CALL: &str =
+    "Not done: your reply was cut off. Send the call again, complete, in smaller parts.";
+const CUT_REPLY: &str =
+    "Your last reply was cut off. Do not repeat yourself. Go on in smaller pieces.";
+const EMPTY_REPLY: &str = "Your last reply had nothing in it. Go on and give an answer.";
 /// The levels of folders a handed file may lie in, and the bytes of each name.
 const MAX_DEPTH: usize = 5;
 const MAX_FOLDER_BYTES: usize = 80;
@@ -686,6 +695,40 @@ fn circling(steps: &[StepRow]) -> bool {
     })
 }
 
+/// The steps before the replies at the end that broke off or said nothing, and
+/// how many those are. Each is followed by what Sandy said of it.
+fn before_broken(mut steps: &[StepRow]) -> (&[StepRow], usize) {
+    let mut broken = 0;
+    while let [before @ .., _, last] = steps
+        && last.sandy
+        && last.keep.as_deref() == Some(CUT)
+    {
+        steps = before;
+        broken += 1;
+    }
+    (steps, broken)
+}
+
+/// The answer that ends `steps`, with the pieces of it that came before in
+/// replies that broke off.
+fn whole_answer(steps: &[StepRow]) -> String {
+    let Some((last, mut before)) = steps.split_last() else {
+        return String::new();
+    };
+    let mut pieces = vec![last.say.as_str()];
+    while let [rest @ .., piece, told] = before
+        && told.sandy
+        && told.keep.as_deref() == Some(CUT)
+        && piece.calls.is_empty()
+    {
+        pieces.push(&piece.say);
+        before = rest;
+    }
+    pieces.retain(|piece| !piece.is_empty());
+    pieces.reverse();
+    pieces.join("\n\n")
+}
+
 /// A job as it went, step by step.
 fn in_full(steps: &[StepRow], answer_files: &[String], talk: &mut Vec<Entry>) {
     for (at, step) in steps.iter().enumerate() {
@@ -803,7 +846,9 @@ impl Turn<'_> {
             let again = steps
                 .last()
                 .is_some_and(|step| step.sandy && step.keep.as_deref() == Some(INNER_NAMES));
-            let last_is_ceiling = steps
+            // A reply that broke off leaves a job where it was.
+            let (before, broken) = before_broken(&steps);
+            let last_is_ceiling = before
                 .last()
                 .is_some_and(|step| step.sandy && step.keep.as_deref() == Some(CEILING));
             let ceiling = !again && (last_is_ceiling || self.at_ceiling(calls) || circling(&steps));
@@ -830,6 +875,11 @@ impl Turn<'_> {
             let asked = match asked {
                 Ok(_) | Err(Trouble::Broken | Trouble::TooLong) if again => {
                     let mut step = asked.unwrap_or_default();
+                    // No piece of an answer is asked for again.
+                    if step.cut {
+                        step.cut = false;
+                        step.say.clear();
+                    }
                     if !step.calls.is_empty() {
                         // What it keeps may tell of calls that will not run.
                         step.calls.clear();
@@ -838,9 +888,8 @@ impl Turn<'_> {
                     if step.say.trim().is_empty() {
                         step.say = steps
                             .iter()
-                            .rev()
-                            .find(|step| !step.sandy)
-                            .map(|step| step.say.clone())
+                            .rposition(|step| !step.sandy)
+                            .map(|at| whole_answer(&steps[..=at]))
                             .unwrap_or_default();
                     }
                     Ok(step)
@@ -848,17 +897,22 @@ impl Turn<'_> {
                 asked => asked,
             };
             match asked {
-                Ok(step) if step.calls.is_empty() && step.say.trim().is_empty() => {
-                    return self.trouble(if ceiling {
-                        Trouble::TooLong
-                    } else {
-                        Trouble::Broken
-                    });
-                }
-                Ok(step) if ceiling && !step.calls.is_empty() => {
-                    return self.trouble(Trouble::TooLong);
-                }
                 Ok(step) => {
+                    let empty = step.calls.is_empty() && step.say.trim().is_empty();
+                    let broke_off = (step.cut || empty).then_some(BrokeOff {
+                        outcome: CUT_CALL,
+                        words: if empty { EMPTY_REPLY } else { CUT_REPLY },
+                    });
+                    if broke_off.is_some() && broken + 1 >= MAX_BROKEN_REPLIES {
+                        return self.trouble(if ceiling {
+                            Trouble::TooLong
+                        } else {
+                            Trouble::Broken
+                        });
+                    }
+                    if broke_off.is_none() && ceiling && !step.calls.is_empty() {
+                        return self.trouble(Trouble::TooLong);
+                    }
                     let known: Vec<_> = step
                         .calls
                         .iter()
@@ -869,10 +923,9 @@ impl Turn<'_> {
                         .collect();
                     self.kept(store.add_brain_step(
                         &self.job,
-                        &step.say,
-                        step.keep.as_deref(),
-                        step.used,
+                        &step,
                         &known,
+                        broke_off.as_ref(),
                         self.workspace.clock.now(),
                     ))?;
                 }
@@ -1190,7 +1243,7 @@ impl Turn<'_> {
                 }
                 let answer = steps
                     .last()
-                    .map(|step| (step.seq, as_seen(&step.say, seen)));
+                    .map(|step| (step.seq, as_seen(&whole_answer(steps), seen)));
                 let asked_again = steps
                     .iter()
                     .any(|step| step.sandy && step.keep.as_deref() == Some(INNER_NAMES));

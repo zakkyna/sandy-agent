@@ -496,14 +496,25 @@ impl Asked<'_> {
                 }
                 match response["status"].as_str() {
                     Some("failed") => Err(refusal(None, &response, None, None, used_up)),
-                    Some("incomplete") => Err(No::Failed),
                     _ => {
-                        let used = responses::usage(&response);
-                        let mut step = responses::read(items, used).map_err(|_| No::Failed)?;
-                        step.keep = step.keep.map(|items| {
-                            let items: Value = serde_json::from_str(&items).unwrap_or_default();
-                            json!({"model":model,"items":items}).to_string()
-                        });
+                        let mut step =
+                            responses::whole(items, &response).map_err(
+                                |failure| match failure {
+                                    responses::Failure::Trouble(Trouble::Blocked) => {
+                                        No::Trouble(Trouble::Blocked)
+                                    }
+                                    _ => No::Failed,
+                                },
+                            )?;
+                        let cut = step.cut;
+                        step.keep = match step.keep {
+                            Some(items) => {
+                                let items: Value = serde_json::from_str(&items).unwrap_or_default();
+                                Some(json!({"model":model,"items":items}).to_string())
+                            }
+                            // Which model it was, so that it goes on.
+                            None => cut.then(|| json!({"model":model}).to_string()),
+                        };
                         Ok(step)
                     }
                 }
