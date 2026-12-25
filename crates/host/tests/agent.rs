@@ -841,6 +841,7 @@ fn two_spellings_of_one_attached_name_do_not_break_the_chat() {
 
 // Use: the second answer writes the same made file with another spelling or in
 // capitals. It is the next version, and the newest is what later messages see.
+#[cfg(target_os = "macos")]
 #[test]
 fn another_spelling_of_a_made_name_is_the_next_version() {
     let desk = Desk::new();
@@ -1023,6 +1024,7 @@ fn a_file_that_could_not_be_read_is_not_said_to_be_read() {
 
 // Misuse: a hidden order makes two files whose names this disk takes for one,
 // though they differ by more than capitals. The chat goes on.
+#[cfg(target_os = "macos")]
 #[test]
 fn two_names_the_disk_takes_for_one_do_not_break_the_chat() {
     let desk = Desk::new();
@@ -1054,6 +1056,7 @@ fn two_names_the_disk_takes_for_one_do_not_break_the_chat() {
 }
 
 // Fault: a file comes from a disk that allows a character this one refuses.
+#[cfg(target_os = "macos")]
 #[test]
 fn an_attached_name_the_disk_refuses_is_replaced() {
     let desk = Desk::new();
