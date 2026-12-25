@@ -14,6 +14,7 @@ use sandy_core::protocol_chat::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use std::collections::HashMap;
 use std::io::{self, Write};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
@@ -72,6 +73,9 @@ struct State {
     counted: Option<FreeSteps>,
     /// The public list of models, read once after the program starts.
     listed: Option<Vec<String>>,
+    /// What each free model did with a picture, so that it is not found out
+    /// again at every step.
+    sight: HashMap<&'static str, openrouter::Sight>,
     account: Account,
     /// Moves when the person signs in or out, so that an older request does not
     /// write over that.
@@ -461,9 +465,21 @@ impl Inner {
             tools,
         };
         let mut last = Trouble::NoModel { until: None };
+        // Models that refused the request with a picture in it.
+        let mut refused = Vec::new();
         for model in models {
-            match asked.step(model, cut) {
-                Ok(step) => {
+            let seen = inner.lock().sight.get(model).copied();
+            match asked.step(model, seen, cut) {
+                Ok((step, sight)) => {
+                    let mut state = inner.lock();
+                    if let Some(sight) = sight {
+                        state.sight.insert(model, sight);
+                    }
+                    // Another model took the same talk, so it was the pictures.
+                    for model in refused {
+                        state.sight.insert(model, openrouter::Sight::Refused);
+                    }
+                    drop(state);
                     Self::count_in_background(inner);
                     return Ok(step);
                 }
@@ -471,7 +487,10 @@ impl Inner {
                 Err(openrouter::No::Trouble(trouble)) => return Err(trouble),
                 // The model that sees pictures is asked first. When it refuses
                 // the request, the text model is still to be asked.
-                Err(openrouter::No::Shape) if openrouter::pictures(talk) => last = Trouble::Broken,
+                Err(openrouter::No::Shape) if openrouter::pictures(talk) => {
+                    refused.push(model);
+                    last = Trouble::Broken;
+                }
                 Err(openrouter::No::Shape) => return Err(Trouble::Broken),
                 Err(openrouter::No::Key) => {
                     inner.end_free(epoch, true, None);

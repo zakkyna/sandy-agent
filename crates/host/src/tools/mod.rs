@@ -50,6 +50,85 @@ impl Toolbox {
     pub fn new() -> Self {
         Self::default()
     }
+
+    /// The call with each argument in the type its spec names, as cheap models
+    /// often wrap them in a text. What runs and what the person is told are both
+    /// taken from this.
+    fn fitted(&self, call: &Call) -> Result<Call, String> {
+        let mut call = call.clone();
+        let specs = self.specs();
+        let Some(spec) = specs.iter().find(|spec| spec.name == call.tool) else {
+            return Ok(call);
+        };
+        let Some(arguments) = call.arguments.as_object_mut() else {
+            return Ok(call);
+        };
+        let required = spec.parameters["required"].as_array();
+        for (name, want) in spec.parameters["properties"]
+            .as_object()
+            .into_iter()
+            .flatten()
+        {
+            let needed = required.is_some_and(|all| all.iter().any(|one| one == name.as_str()));
+            match arguments.get(name) {
+                // Nothing said for what may be left out.
+                None | Some(Value::Null) if !needed => {
+                    arguments.remove(name);
+                }
+                None => return Err(format!("{name} is missing. {}", form(name, want))),
+                Some(value) => {
+                    let value = fit(value, want)
+                        .ok_or_else(|| format!("{name} does not fit. {}", form(name, want)))?;
+                    arguments.insert(name.clone(), value);
+                }
+            }
+        }
+        Ok(call)
+    }
+}
+
+/// `value` as `want` types it, also out of a text that holds it. None when it
+/// cannot be read as that.
+fn fit(value: &Value, want: &Value) -> Option<Value> {
+    let held = || serde_json::from_str::<Value>(value.as_str()?).ok();
+    match want["type"].as_str() {
+        Some("string") => value.is_string().then(|| value.clone()),
+        Some("boolean") => value
+            .as_bool()
+            .or_else(|| held()?.as_bool())
+            .map(Value::from),
+        Some("integer") => {
+            let number = if value.is_number() {
+                value.clone()
+            } else {
+                held()?
+            };
+            number.as_u64().map(Value::from)
+        }
+        Some("array") => {
+            let items = &want["items"];
+            let list = match (value.as_array(), held()) {
+                (Some(list), _) => list.clone(),
+                (_, Some(Value::Array(list))) => list,
+                // One text where a list of texts is due.
+                _ if value.is_string() && items["type"] == "string" => vec![value.clone()],
+                _ => return None,
+            };
+            list.iter().map(|item| fit(item, items)).collect()
+        }
+        _ => Some(value.clone()),
+    }
+}
+
+/// How an argument is to be sent, for the brain.
+fn form(name: &str, want: &Value) -> String {
+    let (what, example) = match want["type"].as_str() {
+        Some("boolean") => ("true or false", "true"),
+        Some("integer") => ("a whole number", "1"),
+        Some("array") => ("a list of texts", r#"["first","second"]"#),
+        _ => ("a text", r#""text""#),
+    };
+    format!("It is {what}: send it as {{\"{name}\":{example}}}.")
 }
 
 /// One job folder, by its real path.
@@ -326,7 +405,7 @@ impl Tools for Toolbox {
             specs.push(spec(
                 "run_program",
                 Kind::Run,
-                "Write and run a script on this Mac. \"javascript\" is JavaScript for Automation (osascript -l JavaScript) with the ObjC bridge, so macOS frameworks such as AppKit and PDFKit can be used; in it a method without arguments is read as a property (no parentheses), and text handed to ObjC is written $('...'). \"shell\" is /bin/sh with the programs that come with macOS (sips, textutil, zip, unzip, awk, sed, plutil, xmllint). Nothing else is installed and there is no network. The current folder is the job folder: read from attached/ and results/, use work/ for scratch, and save finished files under out/. Only work/ and out/ can be written. Limit 120 seconds.",
+                "Write and run a script on this Mac. \"javascript\" is JavaScript for Automation (osascript -l JavaScript) with the ObjC bridge, so macOS frameworks such as AppKit and PDFKit can be used; in it a method without arguments is read as a property (no parentheses), and text handed to ObjC is written $('...'). \"shell\" is zsh run as sh, with the programs that come with macOS (sips, textutil, zip, unzip, awk, sed, plutil, xmllint); here-documents, [[ ]], arrays (from 0) and for ((;;)) work, read takes -A and not -a, and in another sh or bash started from it a here-document fails. Nothing else is installed and there is no network. The current folder is the job folder: read from attached/ and results/, use work/ for scratch, and save finished files under out/. Only work/ and out/ can be written. Limit 120 seconds.",
                 json!({"language": {"type": "string", "enum": ["javascript", "shell"]}, "code": string}),
                 &["language", "code"],
             ));
@@ -336,6 +415,8 @@ impl Tools for Toolbox {
 
     fn about(&self, folder: &Path, call: &Call) -> Vec<String> {
         let file_name = |path: &Path| Some(path.file_name()?.to_string_lossy().into_owned());
+        // A call that does not fit does not run; its names are read as they came.
+        let call = self.fitted(call).unwrap_or_else(|_| call.clone());
         match call.tool.as_str() {
             "read_file" => {
                 let Ok(job) = Job::new(folder) else {
@@ -361,7 +442,9 @@ impl Tools for Toolbox {
     }
 
     fn run(&self, folder: &Path, call: &Call, stop: &dyn Cancellation) -> Outcome {
-        dispatch(folder, call, stop).unwrap_or_else(Outcome::Refused)
+        self.fitted(call)
+            .and_then(|call| dispatch(folder, &call, stop))
+            .unwrap_or_else(Outcome::Refused)
     }
 
     fn open(&self, file: &Path, stop: &dyn Cancellation) -> Result<Opened, String> {

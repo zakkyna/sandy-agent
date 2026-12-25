@@ -225,6 +225,45 @@ fn many_files_are_read_at_once_and_long_text_goes_on() {
     job.refused("read_file", json!({"paths": many}));
 }
 
+// Use: a cheap model behind the running app sent the list of files as a text,
+// was told to send a list 31 times and got nowhere.
+#[test]
+fn arguments_in_the_wrong_wrapping_are_put_right() {
+    let job = Job::new()
+        .with("attached/a.txt", "apples")
+        .with("attached/b.csv", "item\nbananas\n");
+    for paths in [
+        json!(r#"["attached/a.txt","attached/b.csv"]"#),
+        json!("attached/b.csv"),
+    ] {
+        let arguments = json!({"paths": paths, "look": "false", "page": "1", "offset": null});
+        let asked = call("read_file", arguments.clone());
+        assert!(job.done("read_file", arguments).0.contains("bananas"));
+        let about = Toolbox::new().about(job.0.path(), &asked);
+        assert!(about.contains(&"b.csv".to_string()), "{about:?}");
+    }
+    // What a text may hold stays the text it is.
+    job.done("write_file", json!({"name": "n.json", "text": "[1]"}));
+    assert_eq!(fs::read_to_string(job.path("out/n.json")).unwrap(), "[1]");
+    // What still does not fit is refused with the form that does.
+    for (arguments, form) in [
+        (json!({"paths": 3}), r#"{"paths":["first","second"]}"#),
+        (json!({"paths": "[1,2]"}), r#"{"paths":["first","second"]}"#),
+        (json!({"paths": null}), r#"{"paths":["first","second"]}"#),
+        (
+            json!({"paths": "attached/a.txt", "page": "two"}),
+            r#"{"page":1}"#,
+        ),
+        (
+            json!({"paths": "attached/a.txt", "look": "yes"}),
+            r#"{"look":true}"#,
+        ),
+    ] {
+        let why = job.refused("read_file", arguments);
+        assert!(why.contains(form), "{why}");
+    }
+}
+
 // Use: a person asks for a list to keep.
 #[test]
 fn a_text_is_saved_as_a_draft_and_listed() {
@@ -1175,6 +1214,43 @@ $.CGPDFContextClose(ctx);
     }
 
     // Use: a program ends with an error, and the model has to see why.
+    // Use: models write files with here-documents, which the /bin/sh of macOS
+    // cannot do inside the confinement: it puts them in /tmp.
+    #[test]
+    fn a_shell_script_writes_files_with_here_documents() {
+        let job = Job::new();
+        let said = job.sh(r#"
+set -e
+name=Ana
+cat > out/a.txt <<'END'
+$name stays
+END
+cat > out/b.txt <<END
+Hello $name, $((2 * 21))
+END
+read -r word <<< "seen"
+list=(one "two three")
+if [[ $word == se* && "a12" =~ ([0-9]+) ]]; then
+  for ((i = 0; i < ${#list[@]}; i++)); do echo "<${list[i]}>"; done
+  echo "${BASH_REMATCH[1]} {x,y}" {x,y} out/*.txt
+fi
+for f in out/*.none; do echo "$f"; done
+"#);
+        assert!(said.starts_with("exit: 0\n"), "{said}");
+        assert!(
+            said.contains("<one>\n<two three>\n12 {x,y} x y out/a.txt out/b.txt\nout/*.none\n"),
+            "{said}"
+        );
+        assert_eq!(
+            fs::read_to_string(job.path("out/a.txt")).unwrap(),
+            "$name stays\n"
+        );
+        assert_eq!(
+            fs::read_to_string(job.path("out/b.txt")).unwrap(),
+            "Hello Ana, 42\n"
+        );
+    }
+
     #[test]
     fn what_a_program_says_comes_back_also_when_it_fails() {
         let job = Job::new();
@@ -1388,10 +1464,12 @@ $.CGPDFContextClose(ctx);
     #[test]
     fn a_chain_of_copies_does_not_outlive_its_call() {
         let job = Job::new();
-        job.sh("set -m
+        // bash, because the shell of a script has no job control to leave the
+        // process group with.
+        job.sh("exec /bin/bash -c 'set -m
              chain() { if [ $SECONDS -lt 25 ]; then echo x >> out/seen; chain & fi; }
              for i in 1 2 3 4 5 6 7 8 9 10; do chain >/dev/null 2>&1 & done
-             sleep 1");
+             sleep 1'");
         let size = || fs::metadata(job.path("out/seen")).map_or(0, |m| m.len());
         let before = size();
         assert!(before > 0, "the chain never ran");

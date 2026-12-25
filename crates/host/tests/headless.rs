@@ -330,6 +330,7 @@ fn stops_in_time_while_work_is_waiting_or_running() {
     assert!(!std::path::Path::new(&path).exists());
 }
 
+// Use: a person opens Sandy a second time while it runs.
 #[test]
 fn already_running_names_the_endpoint() {
     let workspace = tempfile::tempdir().unwrap();
@@ -359,6 +360,7 @@ fn another_build(directory: &std::path::Path, mark: &str) -> String {
     path.into_os_string().into_string().unwrap()
 }
 
+// Use: a person opens a newer Sandy while the older one still runs.
 #[test]
 fn a_newer_program_takes_over_the_workspace() {
     let programs = tempfile::tempdir().unwrap();
@@ -452,6 +454,7 @@ fn a_workspace_others_can_write_is_refused_before_anything_is_stopped() {
     }
 }
 
+// Fault: whatever read the program's output is gone, and it goes on working.
 #[test]
 fn the_host_survives_a_closed_reader() {
     let workspace = tempfile::tempdir().unwrap();

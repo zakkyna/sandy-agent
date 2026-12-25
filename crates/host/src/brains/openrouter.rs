@@ -288,6 +288,15 @@ fn without_pictures(talk: &[Entry]) -> Vec<Entry> {
     talk
 }
 
+/// What a model was found to do with a picture.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Sight {
+    /// It takes one only after the outcome, as the person's.
+    Apart,
+    /// It refuses the request with one.
+    Refused,
+}
+
 /// Why a free model gave no step.
 pub enum No {
     /// Another model may do.
@@ -387,18 +396,36 @@ pub struct Asked<'a> {
 
 impl Asked<'_> {
     /// One step from `model`. Only free models are named, and no price is allowed.
-    pub fn step(&self, model: &str, cut: &Cut) -> Result<Step, No> {
+    /// `seen` is what the model did with a picture before; what is returned with
+    /// the step is what it did now.
+    pub fn step(
+        &self,
+        model: &str,
+        seen: Option<Sight>,
+        cut: &Cut,
+    ) -> Result<(Step, Option<Sight>), No> {
         let Some(free) = MODELS.iter().find(|m| m.model == model) else {
             return Err(No::Shape);
         };
-        if !free.pictures && pictures(self.talk) {
-            return self.post(free, &without_pictures(self.talk), false, cut);
+        let plain = |step| (step, None);
+        if !pictures(self.talk) {
+            return self.post(free, self.talk, false, cut).map(plain);
         }
-        match self.post(free, self.talk, false, cut) {
-            // Some companies take no picture inside the outcome of a tool.
-            Err(No::Shape) if pictures(self.talk) => self.post(free, self.talk, true, cut),
-            other => other,
+        if !free.pictures {
+            let talk = without_pictures(self.talk);
+            return self.post(free, &talk, false, cut).map(plain);
         }
+        match seen {
+            Some(Sight::Refused) => return Err(No::Shape),
+            Some(Sight::Apart) => {}
+            None => match self.post(free, self.talk, false, cut) {
+                // Some companies take no picture inside the outcome of a tool.
+                Err(No::Shape) => {}
+                other => return other.map(plain),
+            },
+        }
+        self.post(free, self.talk, true, cut)
+            .map(|step| (step, Some(Sight::Apart)))
     }
 
     fn post(&self, free: &Free, talk: &[Entry], apart: bool, cut: &Cut) -> Result<Step, No> {

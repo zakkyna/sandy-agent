@@ -541,6 +541,8 @@ fn without_a_model_for_pictures_the_text_model_goes_on() {
         (400, "unsupported_image_format"),
         (422, "unprocessable"),
     ] {
+        // Opened anew, so that no earlier refusal is remembered.
+        let brain = openrouter.open();
         openrouter.answer(move |body| match body["model"].as_str() {
             Some(PARTICLE) => refusal(no, "", json!({"error_type":kind})),
             _ => hi(),
@@ -563,8 +565,9 @@ fn without_a_model_for_pictures_the_text_model_goes_on() {
 #[test]
 fn a_refused_picture_goes_after_the_outcome_as_the_persons() {
     let openrouter = Pretend::new();
-    let brain = openrouter.signed_in();
+    openrouter.signed_in();
     for kind in ["invalid_request", "unmapped"] {
+        let brain = openrouter.open();
         openrouter.answer(move |body| {
             if body["input"][2]["output"].is_array() {
                 refusal(400, "", json!({"error_type":kind}))
@@ -579,6 +582,40 @@ fn a_refused_picture_goes_after_the_outcome_as_the_persons() {
         assert_eq!(body["input"][3]["role"], "user");
         assert_eq!(body["input"][3]["content"][1]["type"], "input_image");
     }
+}
+
+// Fault: the picture stays in the talk for every later step. A company that
+// refused it once was asked twice more before each of them, out of 50 free
+// requests a day.
+#[test]
+fn what_a_model_did_with_a_picture_is_remembered() {
+    let openrouter = Pretend::new();
+    openrouter.signed_in();
+    // It refuses the request with the picture in either place.
+    let brain = openrouter.open();
+    openrouter.answer(|body| match body["model"].as_str() {
+        Some(PARTICLE) => refusal(400, "", json!({"error_type":"invalid_request"})),
+        _ => hi(),
+    });
+    next(&brain, &looked()).unwrap();
+    let before = openrouter.requests().len();
+    next(&brain, &looked()).unwrap();
+    assert_eq!(openrouter.models_asked()[before..], [GLM]);
+    // It takes the picture only after the outcome.
+    let brain = openrouter.open();
+    openrouter.answer(|body| {
+        if body["input"][2]["output"].is_array() {
+            refusal(400, "", json!({"error_type":"invalid_request"}))
+        } else {
+            hi()
+        }
+    });
+    next(&brain, &looked()).unwrap();
+    let before = openrouter.requests().len();
+    next(&brain, &looked()).unwrap();
+    assert_eq!(openrouter.models_asked()[before..], [PARTICLE]);
+    let body = openrouter.requests().pop().unwrap();
+    assert_eq!(body["input"][3]["content"][1]["type"], "input_image");
 }
 
 // Fault: free models come and go.

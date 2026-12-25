@@ -11,6 +11,24 @@ const PROFILE: &str = include_str!("program.sb");
 /// The most drafts one answer names.
 const NAMED: usize = 50;
 const LIMIT: Duration = Duration::from_secs(120);
+/// The shell for scripts. /bin/sh and bash write a here-document to /tmp, which
+/// a script cannot; zsh writes it where TMPPREFIX says, and run as sh it
+/// behaves closest to what models write.
+const SHELL: &[&str] = &[
+    "/bin/zsh",
+    "--emulate",
+    "sh",
+    // [[ x =~ (y) ]] and {a,b} as in bash.
+    "+o",
+    "shglob",
+    "+o",
+    "ignorebraces",
+    "-o",
+    "bashrematch",
+    // No start-up file, also none the script wrote in an earlier call.
+    "-o",
+    "norcs",
+];
 /// 200 MB in the 1024 byte blocks of `ulimit -f`.
 const LIMITS: &str = "ulimit -f 195312 && ulimit -t 120 && exec \"$@\"";
 
@@ -22,7 +40,7 @@ pub(super) fn run_program(
 ) -> Result<Outcome, String> {
     let (interpreter, extension): (&[&str], _) = match language {
         "javascript" => (&["/usr/bin/osascript", "-l", "JavaScript"], "js"),
-        "shell" => (&["/bin/sh"], "sh"),
+        "shell" => (SHELL, "sh"),
         _ => return Err("language is \"javascript\" or \"shell\".".into()),
     };
     let work = job.folder_in("work")?;
@@ -31,6 +49,7 @@ pub(super) fn run_program(
     let script = work.join(format!("script.{extension}"));
     let _ = fs::remove_file(&script);
     fs::write(&script, code).map_err(|e| format!("The script could not be saved: {e}"))?;
+    let temporary = work.join("zsh");
     let before = drafts(&out);
     let mut command: Vec<&OsStr> = ["/bin/sh", "-c", LIMITS, "sh"].map(OsStr::new).to_vec();
     command.extend(interpreter.iter().map(OsStr::new));
@@ -46,7 +65,11 @@ pub(super) fn run_program(
             ],
             command: &command,
             folder: &job.root,
-            env: &[("HOME", &work), ("TMPDIR", &work)],
+            env: &[
+                ("HOME", &work),
+                ("TMPDIR", &work),
+                ("TMPPREFIX", &temporary),
+            ],
             limit: LIMIT,
             keep: 4000,
         },

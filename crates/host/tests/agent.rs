@@ -374,7 +374,9 @@ fn a_late_answer_after_a_pause_changes_nothing() {
 fn after_sixty_calls_it_says_how_far_it_got() {
     let desk = Desk::new();
     desk.ask("Go on for ever", &[]);
-    let mut steps: Vec<_> = (0..60).map(|n| run(&format!("c{n}"))).collect();
+    let mut steps: Vec<_> = (0..60)
+        .map(|n| call(&format!("c{n}"), "run_program", json!({"n":n})))
+        .collect();
     steps.push(say("I got this far."));
     let tools = Bench::default();
     let asked = std::sync::Mutex::new(Vec::new());
@@ -399,6 +401,42 @@ fn after_sixty_calls_it_says_how_far_it_got() {
     assert_eq!(tools.ran().len(), 60);
     assert_eq!(turn["reply"]["text"], "I got this far.");
     assert_eq!(asked.lock().unwrap().last(), Some(&0));
+}
+
+// Use: a cheap model made the same call 31 times and was told the same each
+// time, while a free day has 50 requests. Closing the program in between does not
+// start the count again.
+#[test]
+fn a_call_that_comes_back_the_same_three_times_ends_the_tools() {
+    let mut desk = Desk::new();
+    desk.ask("A list", &[]);
+    let again = |id| write(id, "list.txt", "rice");
+    let brain = Prepared::new([again("a"), again("b"), Err(Trouble::Offline)]);
+    let tools = Bench::default();
+    work(&desk, 0, &brain, &tools);
+    desk.reopen();
+    desk.clock.0.fetch_add(60_000, Ordering::SeqCst);
+    let brain = Prepared::new([again("c"), say("Here is the list.")]);
+    let turn = work(&desk, 0, &brain, &tools);
+    assert_eq!(state(&turn).0, "finished");
+    assert_eq!(desk.file_bytes(&turn["reply"]["files"][0]), b"rice");
+    assert_eq!(tools.ran().len(), 3);
+    let words = sandy_words(&brain.shown.lock().unwrap()[1]);
+    assert!(words.contains("Use no more tools"), "{words}");
+}
+
+// Use: a person lets a script be run again and again while it gets further.
+#[test]
+fn a_call_that_comes_back_different_goes_on() {
+    let desk = Desk::new();
+    desk.ask("Count", &[]);
+    let count = std::sync::atomic::AtomicUsize::new(0);
+    let tools = Bench::running(move |_, _, _| {
+        Some(done(&count.fetch_add(1, Ordering::SeqCst).to_string(), &[]))
+    });
+    let brain = Prepared::new([run("a"), run("b"), run("c"), run("d"), say("Four.")]);
+    assert_eq!(state(&work(&desk, 0, &brain, &tools)).0, "finished");
+    assert_eq!(tools.ran().len(), 4);
 }
 
 // Fault: one job runs for a quarter of an hour.
@@ -827,7 +865,7 @@ fn at_the_ceiling_no_internet_is_still_said_as_that() {
     let desk = Desk::new();
     desk.ask("A lot", &[]);
     let mut steps: Vec<_> = (0..60)
-        .map(|n| call(&format!("c{n}"), "run_program", json!({})))
+        .map(|n| call(&format!("c{n}"), "run_program", json!({"n":n})))
         .collect();
     steps.push(Err(Trouble::Offline));
     let turn = work(&desk, 0, &Prepared::new(steps), &Bench::default());
@@ -1274,7 +1312,10 @@ fn at_the_ceiling_what_opens_is_handed_over_and_the_rest_is_named() {
     let desk = Desk::new();
     desk.ask("Make many", &[]);
     let mut steps: Vec<_> = (0..59)
-        .map(|n| write(&format!("c{n}"), "good.txt", "fine"))
+        .map(|n| {
+            let arguments = json!({"name":"good.txt","text":"fine","n":n});
+            call(&format!("c{n}"), "write_file", arguments)
+        })
         .collect();
     steps.push(write("last", "bad.txt", "damaged"));
     steps.push(say("I got this far."));

@@ -8,6 +8,7 @@ use sandy_core::policy::gate::{allows, repeats};
 use sandy_core::ports::{Artifact, Artifacts, Cancellation, UnixMillis};
 use sandy_core::protocol::{MessagePart, ReferenceTarget, RefusalCode};
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
@@ -26,6 +27,8 @@ const MAX_FOLDER_FILES: usize = 50;
 const MAX_HANDED_FILES: usize = 50;
 /// The times a made file that does not open goes back to the brain.
 const MAX_BAD_FILES: usize = 2;
+/// The steps in a row with the same calls and outcomes that end the tools.
+const MAX_SAME_STEPS: usize = 3;
 
 /// Why Sandy wrote a step.
 const BAD_FILES: &str = "files";
@@ -514,6 +517,22 @@ fn person(asked: &Asked, paths: &Paths, talk: &mut Vec<Entry>) {
     }
 }
 
+/// Whether the brain goes in a circle: its last steps asked for the same and were
+/// told the same. Read from the journal, so that a restart changes nothing.
+fn circling(steps: &[StepRow]) -> bool {
+    fn done(step: &StepRow) -> impl Iterator<Item = (&str, &Value, &Option<Outcome>)> {
+        step.calls
+            .iter()
+            .map(|row| (row.call.tool.as_str(), &row.call.arguments, &row.outcome))
+    }
+    let Some(from) = steps.len().checked_sub(MAX_SAME_STEPS) else {
+        return false;
+    };
+    let last = &steps[from..];
+    last.iter()
+        .all(|step| !step.calls.is_empty() && done(step).eq(done(&last[0])))
+}
+
 /// A job as it went, step by step.
 fn in_full(steps: &[StepRow], answer_files: &[String], talk: &mut Vec<Entry>) {
     for (at, step) in steps.iter().enumerate() {
@@ -630,7 +649,7 @@ impl Turn<'_> {
             let last_is_ceiling = steps
                 .last()
                 .is_some_and(|step| step.sandy && step.keep.as_deref() == Some(CEILING));
-            let ceiling = last_is_ceiling || self.at_ceiling(calls);
+            let ceiling = last_is_ceiling || self.at_ceiling(calls) || circling(&steps);
             if ceiling && !last_is_ceiling {
                 store.add_sandy_step(
                     &self.job,
