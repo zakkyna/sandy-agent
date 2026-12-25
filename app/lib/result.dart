@@ -1,4 +1,4 @@
-/// A file Sandy made, as the person gets it: the picture of its first page and,
+/// A file Sandy made, as the person gets it: its whole first page and,
 /// torn off below, a slip with its name and what to do with it.
 library;
 
@@ -16,11 +16,15 @@ class FileCard extends StatelessWidget {
     required this.file,
     required this.onOpen,
     required this.onReveal,
+    this.hasPicture = false,
     this.picture,
   });
   final MadeFile file;
 
-  /// The first page, or the picture itself. Null when there is none to show.
+  /// Room is kept for the picture, so nothing moves when it arrives.
+  final bool hasPicture;
+
+  /// The first page, or the picture itself. Null until it is there.
   final ImageProvider? picture;
   final VoidCallback onOpen;
   final VoidCallback onReveal;
@@ -55,7 +59,7 @@ class FileCard extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          if (picture != null)
+          if (hasPicture)
             CustomPaint(
               size: const Size.fromHeight(1),
               painter: _TearLine(c.muted),
@@ -141,12 +145,10 @@ class FileCard extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                if (picture != null)
+                if (hasPicture)
                   _Page(
-                    picture: picture!,
+                    picture: picture,
                     label: t.pagePicture(file.name),
-                    // A page is paper; a photo is shown whole.
-                    whole: file.pages == null,
                     onOpen: openable ? onOpen : null,
                   ),
                 slip,
@@ -159,17 +161,15 @@ class FileCard extends StatelessWidget {
   }
 }
 
-/// The top of the first page, or the whole of a picture.
+/// The whole first page, or the whole of a picture, scaled to lie on a mat.
 class _Page extends StatelessWidget {
   const _Page({
     required this.picture,
     required this.label,
-    required this.whole,
     required this.onOpen,
   });
-  final ImageProvider picture;
+  final ImageProvider? picture;
   final String label;
-  final bool whole;
   final VoidCallback? onOpen;
 
   @override
@@ -184,26 +184,31 @@ class _Page extends StatelessWidget {
       child: GestureDetector(
         onTap: onOpen,
         child: Container(
-          height: 240,
-          // Paper stays white in the dark theme too.
-          color: const Color(0xFFFFFFFF),
-          child: Image(
-            image: picture,
-            fit: whole ? BoxFit.contain : BoxFit.fitWidth,
-            alignment: whole ? Alignment.center : Alignment.topCenter,
-            filterQuality: FilterQuality.medium,
-            errorBuilder: (context, _, _) => Center(
-              child: Padding(
-                padding: const EdgeInsets.all(20),
-                child: Text(
-                  AppLocalizations.of(context).pageUnavailable,
-                  textAlign: TextAlign.center,
-                  style: Theme.of(context).textTheme.bodySmall!
-                      .copyWith(color: const Color(0xFF5C6B64)),
+          height: 360,
+          padding: const EdgeInsets.all(16),
+          color: SandyColors.of(context).muted.withValues(alpha: .14),
+          child: picture == null
+              ? null
+              : Center(
+                  // Paper stays white in the dark theme too.
+                  child: ColoredBox(
+                    color: const Color(0xFFFFFFFF),
+                    child: Image(
+                      image: picture!,
+                      fit: BoxFit.contain,
+                      filterQuality: FilterQuality.medium,
+                      errorBuilder: (context, _, _) => Padding(
+                        padding: const EdgeInsets.all(20),
+                        child: Text(
+                          AppLocalizations.of(context).pageUnavailable,
+                          textAlign: TextAlign.center,
+                          style: Theme.of(context).textTheme.bodySmall!
+                              .copyWith(color: const Color(0xFF5C6B64)),
+                        ),
+                      ),
+                    ),
+                  ),
                 ),
-              ),
-            ),
-          ),
         ),
       ),
     ),

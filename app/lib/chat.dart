@@ -1,6 +1,8 @@
 /// The chat of General: each message and, under it, what Sandy did about it.
 library;
 
+import 'dart:typed_data';
+
 import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -38,15 +40,17 @@ class Chat extends ChangeNotifier {
     brain = next.brain;
     for (final turn in turns) {
       for (final file in turn.reply?.files ?? const <MadeFile>[]) {
-        if (file.pages != null) {
-          _fetch(file.fileId, 1);
-        } else if (_shownTypes.contains(file.mediaType)) {
-          _fetch(file.fileId, null);
+        if (hasPicture(file)) {
+          _fetch(file.fileId, file.pages == null ? null : 1);
         }
       }
     }
     notifyListeners();
   }
+
+  /// Whether the card of this file shows a picture.
+  static bool hasPicture(MadeFile file) =>
+      file.pages != null || _shownTypes.contains(file.mediaType);
 
   void takeBrain(Brain next) {
     brain = next;
@@ -58,8 +62,8 @@ class Chat extends ChangeNotifier {
     if (host == null || !_asked.add(fileId)) return;
     try {
       final bytes = await readWhole(host!, fileId, page: page);
-      if (_disposed || bytes == null) return;
-      pictures[fileId] = MemoryImage(bytes);
+      if (_disposed) return;
+      pictures[fileId] = MemoryImage(bytes ?? Uint8List(0));
       notifyListeners();
     } on Exception {
       _asked.remove(fileId);
@@ -119,12 +123,16 @@ class ChatTurn extends StatelessWidget {
     required this.onReveal,
     required this.onControl,
     required this.onUsage,
+    this.answerKey,
   });
   final ChatEntry turn;
   final Chat chat;
   final ValueChanged<MadeFile> onOpen;
   final ValueChanged<MadeFile> onReveal;
   final void Function(WorkItem work, WorkControl control) onControl;
+
+  /// Put on the start of the answer, to open the chat there.
+  final Key? answerKey;
 
   /// Null where no page can be opened.
   final VoidCallback? onUsage;
@@ -146,12 +154,14 @@ class ChatTurn extends StatelessWidget {
         children: [
           RequestBubble(_said(turn)),
           if (reply != null) ...[
+            SizedBox(key: answerKey),
             if (reply.text.trim().isNotEmpty) below(AnswerText(reply.text), 16),
             for (final file in reply.files)
               below(
                 FileCard(
                   key: ValueKey(file.fileId),
                   file: file,
+                  hasPicture: Chat.hasPicture(file),
                   picture: chat.pictures[file.fileId],
                   onOpen: () => onOpen(file),
                   onReveal: () => onReveal(file),

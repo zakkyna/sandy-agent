@@ -75,6 +75,9 @@ class GeneralScreenState extends State<GeneralScreen>
   final _focus = FocusNode(debugLabel: 'composer');
   final _scroll = ScrollController();
   final _chatScroll = ScrollController();
+
+  /// Stands where the newest answer starts.
+  final _newestAnswer = GlobalKey();
   final _composerKey = GlobalKey();
   final _menu = MenuController();
   final _plus = MenuController();
@@ -448,6 +451,14 @@ class GeneralScreenState extends State<GeneralScreen>
     WidgetsBinding.instance.scheduleFrame();
   }
 
+  /// A long answer is read from its start, not from where it ends.
+  void _showAnswer() {
+    final answer = _newestAnswer.currentContext;
+    if (mounted && answer != null) {
+      Scrollable.ensureVisible(answer, alignment: 1);
+    }
+  }
+
   /// Takes a host update. It never touches what is being written.
   void receive(HostReply reply) {
     if (reply is UnreachableReply || reply is ChatReply) {
@@ -455,7 +466,11 @@ class GeneralScreenState extends State<GeneralScreen>
       if (down != _helperDown && mounted) setState(() => _helperDown = down);
     }
     if (reply is ChatReply && mounted) {
+      final opening = _chat.turns.isEmpty;
       _chat.take(reply);
+      if (opening) {
+        WidgetsBinding.instance.addPostFrameCallback((_) => _showAnswer());
+      }
       outbox
         ..shown(reply.turns.map((turn) => turn.messageId))
         ..reached();
@@ -2438,6 +2453,9 @@ class GeneralScreenState extends State<GeneralScreen>
     onOpen: (file) => _openFile(file),
     onReveal: (file) => _openFile(file, reveal: true),
     onControl: _control,
+    answerKey: turn.messageId == _chat.turns.last.messageId
+        ? _newestAnswer
+        : null,
     onUsage: widget.ports.browse == null
         ? null
         : () => widget.ports.browse!(usagePage),

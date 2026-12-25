@@ -609,4 +609,28 @@ void main() {
     );
     expect(File('${folder.path}/Ana.pdf').readAsStringSync(), 'one');
   });
+  // Use: the app is opened again after a long answer was given.
+  testWidgets('a long chat opens at the start of the newest answer', (
+    tester,
+  ) async {
+    await start(
+      tester,
+      size: const Size(1000, 800),
+      turns: [
+        turn('m1', 'Hello', work: work('finished'), reply: answer('Hi.')),
+        turn(
+          'm2',
+          'Plan the week',
+          work: work('finished'),
+          reply: answer(
+            ['Start here', for (var i = 1; i < 40; i++) 'Day $i'].join('\n\n'),
+            files: [file('plan.pdf', 'application/pdf', pages: 1)],
+          ),
+        ),
+      ],
+    );
+    await tester.pump();
+    final top = tester.getTopLeft(find.text('Start here', findRichText: true));
+    expect(top.dy, inInclusiveRange(40, 200));
+  });
 }
