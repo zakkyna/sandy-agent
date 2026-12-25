@@ -45,7 +45,11 @@ fn is_svg(mut text: &str) -> bool {
         {
             return false;
         } else if text.starts_with("<!") {
-            ">"
+            // A doctype may hold names of its own between [ and ].
+            match text.find(['[', '>']) {
+                Some(at) if text[at..].starts_with('[') => "]>",
+                _ => ">",
+            }
         } else {
             return text.starts_with("<svg");
         };
@@ -172,14 +176,30 @@ fn forget_old(folder: &Path) {
     }
 }
 
-/// What the helper found wrong with what it made, for the brain to mend.
+/// What the helper found wrong with what it made, and what to change, for the
+/// brain to mend.
 fn wrong(info: &Value) -> String {
     let mut text = String::new();
-    if info["cut"] == true {
-        text.push_str("\nCut: the content is wider or taller than the picture (at most 8000 pixels tall and 16 million in all), so part of it is missing.");
+    if let Some(wide) = info["wider"].as_u64() {
+        text.push_str(&format!("\nCut at the right: something is {wide} pixels wide, more than the picture. Give it max-width:100% or a smaller width, or ask for a larger width."));
+    }
+    if let Some(most) = info["tall"].as_u64() {
+        text.push_str(&format!("\nCut at the bottom: a picture this wide is at most {most} pixels tall. Make the content shorter, or make a .pdf instead."));
+    }
+    if info["grown"] == true {
+        text.push_str("\nCut at the bottom: parts sized in % or vh of the height grew with the picture. Give them a height in px, or none.");
+    }
+    if let Some(percent) = info["shrunk"].as_u64() {
+        text.push_str(&format!(
+            "\nEverything was made smaller, to {percent}% of its normal size, because something is {} pixels wide and a page holds {}. Give it max-width:100% or a smaller width, or use landscape.",
+            info["wide"], info["holds"]
+        ));
     }
     if info["blank"] == true {
-        text.push_str("\nBlank: nothing shows on it.");
+        text.push_str("\nBlank: nothing shows on it. Check that the page has text or pictures that are not hidden.");
+    }
+    if info["scripts"] == true {
+        text.push_str("\nScripts did not run, so anything they would draw is missing. Write the content without scripts: a chart is shapes in an SVG drawing.");
     }
     let refused: Vec<&str> = info["refused"]
         .as_array()
@@ -188,10 +208,7 @@ fn wrong(info: &Value) -> String {
         .filter_map(Value::as_str)
         .collect();
     if !refused.is_empty() {
-        text.push_str(&format!(
-            "\nNot loaded: {}\nOnly files of this job, by their path in the job folder, and data: addresses load.",
-            refused.join(", ")
-        ));
+        text.push_str(&format!("\nNot loaded:\n{}", refused.join("\n")));
     }
     text
 }
@@ -244,13 +261,20 @@ pub(super) fn make_document(
         }
     }
     let path = job.root.join("out").join(name);
-    // An earlier draft of this name would pass for what could not be made.
-    let _ = fs::remove_file(&path);
     let page = Page {
         file: &file,
         job: Some(&job.root),
     };
-    let (info, bytes) = render(page, &kind, paper, landscape, width, stop)?;
+    let (info, bytes) = render(page, &kind, paper, landscape, width, stop).map_err(|why| {
+        // An earlier draft of this name must not pass for what was not made.
+        if fs::symlink_metadata(&path).is_ok_and(|found| found.is_file()) {
+            format!("{why} out/{name} is still the earlier draft, without this change.")
+        } else {
+            why
+        }
+    })?;
+    // Whatever is there, also a link, goes; the new file is not reached through it.
+    let _ = fs::remove_file(&path);
     fs::File::create_new(&path)
         .and_then(|mut file| file.write_all(&bytes))
         .map_err(|e| format!("{name} could not be saved: {e}"))?;
@@ -310,6 +334,7 @@ mod tests {
         for drawing in [
             "<svg/>",
             "\u{feff}<?xml version='1.0'?>\n<!-- made -->\n<!DOCTYPE svg PUBLIC 'x'>\n<svg>",
+            "<!DOCTYPE svg PUBLIC 'x' [\n <!ENTITY ns 'http://www.w3.org/2000/svg'>\n]>\n<svg xmlns='&ns;'/>",
         ] {
             assert!(is_svg(drawing), "{drawing}");
         }

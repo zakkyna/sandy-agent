@@ -73,10 +73,11 @@ impl Toolbox {
         {
             let needed = required.is_some_and(|all| all.iter().any(|one| one == name.as_str()));
             match arguments.get(name) {
-                // Nothing said for what may be left out.
-                None | Some(Value::Null) if !needed => {
+                // Nothing said for what may be left out, also as an empty text.
+                Some(value) if !needed && (value.is_null() || value == "") => {
                     arguments.remove(name);
                 }
+                None if !needed => {}
                 None => return Err(format!("{name} is missing. {}", form(name, want))),
                 Some(value) => {
                     let value = fit(value, want)
@@ -309,8 +310,15 @@ fn write_file(job: &Job, name: &str, content: &str) -> Result<Outcome, String> {
     let name = draft_name(name)?;
     let kind = extension(Path::new(name));
     if NOT_TEXT.contains(&kind.as_str()) || PICTURES.contains(&kind.as_str()) {
+        let how = if !cfg!(target_os = "macos") {
+            "Use"
+        } else if matches!(kind.as_str(), "pdf" | "png") {
+            "Make it with make_document from HTML, or use"
+        } else {
+            "Make it with run_program, or use"
+        };
         return Err(format!(
-            "A .{kind} file is not text, so it would not open. Make it with run_program, or use a name such as .md, .txt, .csv or .html."
+            "A .{kind} file is not text, so it would not open. {how} a name such as .md, .txt, .csv or .html."
         ));
     }
     let mut within = String::from("out");
@@ -404,6 +412,14 @@ impl Tools for Toolbox {
     fn specs(&self) -> Vec<ToolSpec> {
         let string = json!({"type": "string"});
         let number = json!({"type": "integer", "minimum": 0});
+        let other_files = if cfg!(target_os = "macos") {
+            "; make a PDF or PNG picture with make_document and the others with run_program"
+        } else {
+            ""
+        };
+        let writes = format!(
+            "Save text (plain text, Markdown, CSV, HTML, SVG ...) as a new file in out/; name may begin with folders, such as 2026-03/list.csv. It cannot make a PDF, Word, sheet or picture file{other_files}."
+        );
         let mut specs = vec![
             spec(
                 "list_files",
@@ -427,7 +443,7 @@ impl Tools for Toolbox {
             spec(
                 "write_file",
                 Kind::Write,
-                "Save text (plain text, Markdown, CSV, HTML, SVG ...) as a new file in out/; name may begin with folders, such as 2026-03/list.csv. It cannot make a PDF, Word, sheet or picture file; use run_program for those.",
+                &writes,
                 json!({"name": string, "text": string}),
                 &["name", "text"],
             ),
@@ -436,7 +452,7 @@ impl Tools for Toolbox {
             specs.push(spec(
                 "make_document",
                 Kind::Write,
-                "Make a PDF or a PNG picture in out/ from HTML and CSS: the way to a letter, an invoice, a table, a chart (as inline SVG) or a sheet of pictures. The ending of name, .pdf or .png, chooses which. Give html, or source (an .html or .svg file of the job). File names inside are paths of the job folder, such as attached/photo.jpg. Nothing from the internet loads and scripts do not run. width is of a PNG, in pixels.",
+                "Make a PDF or a PNG picture in out/ from HTML and CSS: the way to a letter, an invoice, a table, a chart (as inline SVG) or a sheet of pictures. The ending of name, .pdf or .png, chooses which. Give html, or source (an .html or .svg file of the job). File names inside are paths of the job folder, such as attached/photo.jpg; an .svg file cannot load other files. Nothing from the internet loads and scripts do not run. width is of a PNG, in pixels.",
                 json!({
                     "name": string,
                     "html": string,
@@ -537,10 +553,12 @@ pub(crate) fn page_picture(
     page: u64,
     stop: &dyn Cancellation,
 ) -> Result<Vec<u8>, String> {
-    let mut head = [0; 1];
-    let read = fs::File::open(file).and_then(|mut f| f.read(&mut head));
-    // A web page or a drawing starts with a tag, a PDF never does.
-    if read.map_err(|e| e.to_string())? == 1 && matches!(head[0], b'<' | 0xef) {
+    let mut head = Vec::new();
+    fs::File::open(file)
+        .and_then(|f| f.take(1024).read_to_end(&mut head))
+        .map_err(|e| e.to_string())?;
+    // A PDF says so near its start; anything else is a web page or a drawing.
+    if !head.windows(5).any(|at| at == b"%PDF-") {
         return maker::picture(file, None, stop).map(|(png, _)| png);
     }
     let seen = reader::ask("page", file, Some(page), stop)?;

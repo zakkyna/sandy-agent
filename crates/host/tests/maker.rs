@@ -129,12 +129,142 @@ mod mac {
                 .collect()
         }
 
+        /// The picture of a made PNG.
+        fn png(&self, html: &str) -> Pixels {
+            let out = self.make(json!({"name": "seen.png", "html": html}));
+            Pixels::of(&fs::read(self.path("out/seen.png")).unwrap(), &out)
+        }
+
+        /// The picture of each page of a made PDF, as Sandy shows it.
+        fn pages(&self, name: &str) -> Vec<Pixels> {
+            let count = Toolbox::new()
+                .open(&self.path(name), &never())
+                .unwrap()
+                .pages
+                .unwrap();
+            (1..=count)
+                .map(|page| {
+                    let (out, pictures, _) = self.done(
+                        "read_file",
+                        json!({"paths": [name], "look": true, "page": page}),
+                    );
+                    Pixels::of(&pictures[0].bytes, &out)
+                })
+                .collect()
+        }
+
+        /// A red photo of this size, as a PNG of the job.
+        fn shot(self, name: &str, width: u32, height: u32) -> Self {
+            let raw = self.path("work/shot.bmp");
+            fs::write(&raw, photo(width, height)).unwrap();
+            let status = Command::new("/usr/bin/sips")
+                .args(["-s", "format", "png"])
+                .arg(&raw)
+                .arg("--out")
+                .arg(self.path(name))
+                .output()
+                .unwrap();
+            assert!(status.status.success());
+            self
+        }
+
         /// A red square, as a picture of the job.
         fn red(&self, name: &str) {
             self.make(json!({"name": "red.png", "width": 100,
                 "html": "<body style='margin:0;background:#c00;height:100px'></body>"}));
             fs::rename(self.path("out/red.png"), self.path(name)).unwrap();
         }
+    }
+
+    /// The colours of a picture, row by row.
+    struct Pixels {
+        width: usize,
+        height: usize,
+        rgb: Vec<[u8; 3]>,
+        /// What was said when it was made or read.
+        said: String,
+    }
+
+    impl Pixels {
+        fn of(picture: &[u8], said: &str) -> Self {
+            let folder = tempfile::tempdir().unwrap();
+            let (from, to) = (folder.path().join("a"), folder.path().join("a.bmp"));
+            fs::write(&from, picture).unwrap();
+            let ran = Command::new("/usr/bin/sips")
+                .args(["-s", "format", "bmp"])
+                .arg(&from)
+                .arg("--out")
+                .arg(&to)
+                .output()
+                .unwrap();
+            assert!(ran.status.success(), "{said}");
+            let bytes = fs::read(to).unwrap();
+            let number = |at: usize| i32::from_le_bytes(bytes[at..at + 4].try_into().unwrap());
+            let (start, width, up) = (number(10) as usize, number(18) as usize, number(22));
+            let height = up.unsigned_abs() as usize;
+            let size = usize::from(bytes[28] / 8);
+            let row = (width * size).div_ceil(4) * 4;
+            let rgb = (0..height)
+                .flat_map(|y| {
+                    // Rows are stored from the bottom unless the height is negative.
+                    let y = if up > 0 { height - 1 - y } else { y };
+                    let line = &bytes[start + y * row..];
+                    (0..width)
+                        .map(move |x| [line[x * size + 2], line[x * size + 1], line[x * size]])
+                })
+                .collect();
+            Self {
+                width,
+                height,
+                rgb,
+                said: said.to_string(),
+            }
+        }
+
+        fn count(&self, colour: fn([u8; 3]) -> bool) -> usize {
+            self.rgb.iter().filter(|&&c| colour(c)).count()
+        }
+
+        /// The heights of the unbroken runs of a colour in one column.
+        fn runs(&self, x: usize, colour: fn([u8; 3]) -> bool) -> Vec<usize> {
+            let mut runs = vec![0];
+            for y in 0..self.height {
+                if colour(self.rgb[y * self.width + x]) {
+                    *runs.last_mut().unwrap() += 1;
+                } else if runs.last() != Some(&0) {
+                    runs.push(0);
+                }
+            }
+            runs.retain(|&run| run > 0);
+            runs
+        }
+    }
+
+    fn red([r, g, b]: [u8; 3]) -> bool {
+        r > 150 && g < 90 && b < 90
+    }
+    fn blue([r, g, b]: [u8; 3]) -> bool {
+        b > 120 && r < 90 && g < 130
+    }
+    fn green([r, g, b]: [u8; 3]) -> bool {
+        g > 120 && r < 90 && b < 90
+    }
+
+    /// A photo of one colour, as a camera of this size would give it.
+    fn photo(width: u32, height: u32) -> Vec<u8> {
+        let row = (width as usize * 3).div_ceil(4) * 4;
+        let mut bytes = b"BM".to_vec();
+        for number in [54 + row as u32 * height, 0, 54, 40, width, height] {
+            bytes.extend(number.to_le_bytes());
+        }
+        bytes.extend([1, 0, 24, 0]);
+        bytes.resize(54, 0);
+        for _ in 0..height {
+            let mut line = [0, 0, 204].repeat(width as usize);
+            line.resize(row, 0);
+            bytes.extend(line);
+        }
+        bytes
     }
 
     /// The helper by itself, without the confinement around it: the protections
@@ -346,6 +476,7 @@ mod mac {
         assert!(shown != nothing);
 
         symlink(&secret, job.path("attached/link.png")).unwrap();
+        fs::hard_link(&secret, job.path("attached/hard.png")).unwrap();
         symlink(outside.path(), job.path("attached/folder")).unwrap();
         let up = format!("../../../../../../../../../..{}", secret.display());
         let secret = secret.display().to_string();
@@ -357,6 +488,7 @@ mod mac {
             &secret,
             &format!("file://{secret}"),
             "attached/link.png",
+            "attached/hard.png",
             "attached/folder/secret.png",
             "sandy-doc://other/attached/red.png",
         ] {
@@ -374,6 +506,7 @@ mod mac {
         for address in [
             up.as_str(),
             "attached/link.png",
+            "attached/hard.png",
             "attached/folder/secret.png",
         ] {
             let (said, got) = unconfined(&job, &format!("<img src='{address}'>"));
@@ -509,7 +642,15 @@ mod mac {
         use crate::desk::Desk;
         use crate::prepared::{Prepared, call, say};
         helpers();
-        for (name, content) in [("chart.svg", CHART), ("menu.html", "<h1>Menu</h1>")] {
+        // Pages and drawings as brains write them, also after an empty line.
+        let drawing = format!("\n{CHART}");
+        for (name, content) in [
+            ("chart.svg", CHART),
+            ("menu.html", "<h1>Menu</h1>"),
+            ("chart.svg", drawing.as_str()),
+            ("menu.html", "\n<!doctype html><h1>Menu</h1>"),
+            ("menu.html", "Menu of today"),
+        ] {
             let desk = Desk::new();
             desk.ask("Draw it", &[]);
             let brain = Prepared::new([
@@ -548,7 +689,11 @@ mod mac {
         fs::write(job.path("attached/bomb.svg"), bomb).unwrap();
         let why = job.refused(json!({"name": "big.pdf", "source": "attached/bomb.svg"}));
         assert!(why.contains("memory") || why.contains("too long"), "{why}");
-        assert!(job.drafts().is_empty(), "{:?}", job.drafts());
+        assert_eq!(job.drafts(), ["big.pdf"]);
+        assert_eq!(
+            fs::read_to_string(job.path("out/big.pdf")).unwrap(),
+            "an earlier draft"
+        );
     }
 
     /// Boxes in boxes, which WebKit never finishes laying out, though it takes
@@ -605,6 +750,539 @@ mod mac {
         ] {
             assert!(out.contains(address), "{address}: {out}");
         }
+    }
+
+    // Use: an invoice with a coloured head, a bar chart of coloured boxes and a
+    // dark invitation, printed as a PDF.
+    #[test]
+    fn a_pdf_keeps_its_colours() {
+        let job = Job::new();
+        let html = "<table style='width:100%'><tr><th style='background:#00c;color:#fff;height:100px'>Item</th></tr></table><div style='background:#c00;height:100px;width:80%'></div><div style='background:#0a0;height:100px'><p style='color:#fff'>Come to our party</p></div>";
+        job.make(json!({"name": "a.pdf", "html": html}));
+        let page = &job.pages("out/a.pdf")[0];
+        for (what, colour) in [("head", blue as fn(_) -> _), ("bar", red), ("card", green)] {
+            let seen = page.count(colour);
+            assert!(seen > page.width * 40, "{what}: {seen} {}", page.said);
+        }
+    }
+
+    // Use: a page copied from the web loads its pictures only when they are
+    // scrolled to.
+    #[test]
+    fn pictures_that_wait_to_be_scrolled_to_are_all_there() {
+        let job = Job::new().shot("attached/a.png", 100, 100);
+        let html =
+            "<img loading=lazy src=attached/a.png style='display:block;margin-bottom:600px'>"
+                .repeat(12);
+        let seen = job.png(&format!("<body style='margin:0'>{html}"));
+        assert_eq!(seen.runs(10, red), [100; 12], "{}", seen.said);
+        job.make(json!({"name": "a.pdf", "html": html}));
+        let runs: usize = job
+            .pages("out/a.pdf")
+            .iter()
+            .map(|page| page.runs(page.width / 10, red).len())
+            .sum();
+        assert_eq!(runs, 12);
+    }
+
+    // Use: a promo page or an invitation whose first part fills the screen.
+    #[test]
+    fn a_part_as_tall_as_the_screen_does_not_push_the_rest_out() {
+        let job = Job::new();
+        let hero = "<!doctype html><body style='margin:0'><div style='min-height:100vh;background:#c00;display:flex;align-items:center;justify-content:center'>Sale</div>";
+        let seen = job.png(&format!(
+            "{hero}<div style='height:600px;background:#00c'></div>"
+        ));
+        assert_eq!((seen.width, seen.height), (1200, 1400), "{}", seen.said);
+        assert_eq!(
+            (seen.runs(10, red), seen.runs(10, blue)),
+            (vec![800], vec![600])
+        );
+        assert!(!seen.said.contains("Cut"), "{}", seen.said);
+        // An invitation that is one such part.
+        assert_eq!(job.png(hero).height, 800);
+        // On paper it fills one page, from margin to margin.
+        job.make(json!({"name": "a.pdf", "html": hero}));
+        let pages = job.pages("out/a.pdf");
+        let filled: usize = pages[0].runs(pages[0].width / 10, red).iter().sum();
+        assert!(
+            pages.len() == 1 && filled * 100 > pages[0].height * 88,
+            "{filled} of {}",
+            pages[0].height
+        );
+        // A short page without a doctype stays short.
+        let seen = job.png("<p>Note</p>");
+        assert!(seen.height < 100, "{}", seen.said);
+        // What grows with the picture cannot be shown whole, and it is said.
+        let seen = job.png("<!doctype html><style>html,body{height:100%;margin:0}</style><div style='height:100%'>a</div><div style='height:100%'>b</div><p>c</p>");
+        assert!(seen.said.contains("Cut"), "{}", seen.said);
+    }
+
+    // Fault: a brain leaves the namespace out of a drawing, or a bare & in it.
+    #[test]
+    fn a_drawing_that_is_not_svg_is_refused_with_what_to_change() {
+        let job = Job::new()
+            .with("out/bare.svg", "<svg width='300' height='100'><text y='50'>Coffee</text></svg>")
+            .with(
+                "out/and.svg",
+                "<svg xmlns='http://www.w3.org/2000/svg' width='300' height='100'><text y='50'>Coffee & tea</text></svg>",
+            )
+            // A drawing with no size of its own is a drawing.
+            .with(
+                "out/sizeless.svg",
+                "<svg xmlns='http://www.w3.org/2000/svg'><rect width='50' height='50'/></svg>",
+            );
+        for (source, mend) in [
+            ("out/bare.svg", "xmlns=\"http://www.w3.org/2000/svg\""),
+            ("out/and.svg", "&amp;"),
+        ] {
+            for name in ["a.png", "a.pdf"] {
+                let why = job.refused(json!({"name": name, "source": source}));
+                assert!(why.contains("not valid SVG") && why.contains(mend), "{why}");
+            }
+            let (text, pictures, _) =
+                job.done("read_file", json!({"paths": [source], "look": true}));
+            assert!(pictures.is_empty() && text.contains(mend), "{text}");
+        }
+        job.make(json!({"name": "a.png", "source": "out/sizeless.svg"}));
+    }
+
+    // Fault: a photo of the person is damaged.
+    #[test]
+    fn a_damaged_picture_of_the_job_is_named() {
+        let job = Job::new()
+            .with("attached/torn.jpg", "not a picture")
+            .with("attached/back.png", "not a picture")
+            .with("attached/drawing.svg", "<svg width='9' height='9'/>");
+        let out = job.make(json!({"name": "a.pdf", "html": "<h1>x</h1><img src=attached/torn.jpg><div style='background:url(attached/back.png);height:9px'></div><img src=attached/drawing.svg><img src='data:image/png;base64,AAAA'>"}));
+        for (address, why) in [
+            ("attached/torn.jpg: ", "damaged"),
+            ("attached/back.png: ", "damaged"),
+            ("attached/drawing.svg: ", "xmlns"),
+            ("data:image/png;base64,AAAA: ", "not a picture"),
+        ] {
+            let line = out.lines().find(|line| line.starts_with(address));
+            assert!(
+                line.is_some_and(|line| line.contains(why)),
+                "{address}: {out}"
+            );
+        }
+    }
+
+    // Fault: a page made by a program that begins with many notes to itself.
+    #[test]
+    fn a_page_that_begins_with_many_comments_is_drawn() {
+        let job = Job::new();
+        let html = format!("{}<p>Menu</p>", "<!-- note -->\n".repeat(60));
+        let out = job.make(json!({"name": "a.pdf", "html": html}));
+        assert!(out.contains("1 page"), "{out}");
+    }
+
+    // Use: a brain draws a chart with a script library.
+    #[test]
+    fn a_script_that_cannot_run_is_said() {
+        let job = Job::new();
+        for name in ["a.pdf", "a.png"] {
+            let out = job.make(json!({"name": name, "html": "<h1>Sales</h1><canvas id=c></canvas><script src='https://cdn.example/chart.js'></script><script>new Chart()</script>"}));
+            assert!(
+                out.contains("Scripts did not run") && out.contains("SVG"),
+                "{out}"
+            );
+        }
+        // Data a script would read, and a script that is only written about.
+        let out = job.make(json!({"name": "a.pdf", "html": "<h1>Sales</h1><script type='application/ld+json'>{}</script><!-- <script> -->"}));
+        assert!(!out.contains("Scripts"), "{out}");
+    }
+
+    // Use: a drawing with a photo of the job and a web font, and a style sheet
+    // that brings one from the internet.
+    #[test]
+    fn what_a_drawing_or_style_sheet_cannot_load_is_named() {
+        let job = Job::new()
+            .shot("attached/a.png", 100, 100)
+            .with(
+                "attached/style.css",
+                "@import url(\"https://fonts.example/css?family=Inter\"); h1{background:url(https://pictures.example/bg.png)}",
+            )
+            .with(
+                "out/poster.svg",
+                "<svg xmlns='http://www.w3.org/2000/svg' xmlns:xlink='http://www.w3.org/1999/xlink' width='600' height='300'><style>@import url('https://fonts.example/b.css');</style><defs><linearGradient id='g'/></defs><image href='https://pictures.example/a.png' width='10' height='10'/><image xlink:href=\"attached/a.png\" width='100' height='100'/><a href='https://link.example/'><rect width='9' height='9' fill='url(#g)'/></a></svg>",
+            );
+        let out = job.make(json!({"name": "a.pdf", "source": "out/poster.svg"}));
+        for (address, why) in [
+            ("https://fonts.example/b.css: ", "internet"),
+            ("https://pictures.example/a.png: ", "internet"),
+            ("attached/a.png: ", "inside your html"),
+        ] {
+            let line = out.lines().find(|line| line.starts_with(address));
+            assert!(
+                line.is_some_and(|line| line.contains(why)),
+                "{address}: {out}"
+            );
+        }
+        assert!(
+            !out.contains("link.example") && !out.contains("#g"),
+            "{out}"
+        );
+        // What it is told to do then works.
+        let seen = job.png("<svg width='600' height='300'><image href='attached/a.png' width='100' height='100'/></svg>");
+        assert!(
+            seen.count(red) > 5_000 && !seen.said.contains("Not loaded"),
+            "{}",
+            seen.said
+        );
+        let out = job.make(json!({"name": "b.pdf", "html": "<link rel=stylesheet href=attached/style.css><h1>x</h1>"}));
+        for address in [
+            "https://fonts.example/css?family=Inter: ",
+            "https://pictures.example/bg.png: ",
+        ] {
+            assert!(
+                out.lines().any(|line| line.starts_with(address)),
+                "{address}: {out}"
+            );
+        }
+        let out = job.make(json!({"name": "c.pdf", "html": "<style>@import url(https://fonts.example/c.css);</style><h1>x</h1>"}));
+        assert!(out.contains("https://fonts.example/c.css"), "{out}");
+    }
+
+    // Use: a sheet of photos in columns, more than one page long.
+    #[test]
+    fn a_photo_sheet_in_columns_cuts_no_photo() {
+        let job = Job::new().shot("attached/a.png", 300, 200);
+        let photos = "<figure style='margin:0'><img src=attached/a.png style='width:100%;height:200px;display:block'><figcaption>One</figcaption></figure>".repeat(18);
+        for style in [
+            "display:grid;grid-template-columns:1fr 1fr;gap:12px",
+            "display:flex;flex-wrap:wrap;gap:12px",
+            "display:grid;grid-template-columns:1fr 1fr;grid-auto-rows:230px;gap:12px",
+        ] {
+            let width = if style.contains("flex") {
+                "figure{width:47%}"
+            } else {
+                ""
+            };
+            job.make(json!({"name": "a.pdf", "html": format!("<style>{width}</style><h1>Photos</h1><div style='{style}'>{photos}</div>")}));
+            let runs: Vec<usize> = job
+                .pages("out/a.pdf")
+                .iter()
+                .flat_map(|page| page.runs(page.width / 4, red))
+                .collect();
+            // Nine rows, each as tall as the first.
+            assert_eq!(runs.len(), 9, "{style}: {runs:?}");
+            assert!(
+                runs.iter().all(|run| run.abs_diff(runs[0]) <= 2),
+                "{style}: {runs:?}"
+            );
+        }
+    }
+
+    // Use: a CV or a report whose whole page is one column of boxes, with a
+    // table in it.
+    #[test]
+    fn boxes_in_one_column_cut_no_box_and_no_table_head() {
+        let job = Job::new();
+        let boxes = "<div style='background:#c00;height:170px;flex:none'></div>".repeat(9);
+        let rows: String = (1..=80)
+            .map(|n| format!("<tr><td>Purchase {n}</td></tr>"))
+            .collect();
+        let html = format!(
+            "<body style='display:flex;flex-direction:column;gap:20px'><h1>Report</h1>{boxes}<table style='width:100%;border-collapse:collapse'><thead><tr><th style='background:#00c;color:#fff;height:40px'>Item bought</th></tr></thead><tbody>{rows}</tbody></table>"
+        );
+        job.make(json!({"name": "a.pdf", "html": html}));
+        let pages = job.pages("out/a.pdf");
+        let runs: Vec<usize> = pages
+            .iter()
+            .flat_map(|page| page.runs(page.width / 2, red))
+            .collect();
+        assert_eq!(runs.len(), 9, "{runs:?}");
+        assert!(
+            runs.iter().all(|run| run.abs_diff(runs[0]) <= 2),
+            "{runs:?}"
+        );
+        let heads: Vec<usize> = pages
+            .iter()
+            .flat_map(|page| page.runs(page.width / 10, blue))
+            .collect();
+        assert!(
+            heads.len() >= 2 && heads.iter().all(|run| run.abs_diff(heads[0]) <= 2),
+            "{heads:?}"
+        );
+        let read = job.read("out/a.pdf");
+        for page in read.split("[page ").skip(1) {
+            assert_eq!(
+                page.contains("Purchase "),
+                page.contains("Item bought"),
+                "{page}"
+            );
+        }
+    }
+
+    // Use: a report of several pages of text that ends in a long list.
+    #[test]
+    fn a_long_table_after_pages_of_text_is_cut_at_the_page_ends() {
+        let job = Job::new();
+        let text = format!(
+            "<p>{}</p>",
+            "This sentence fills the page, so that lines move down at its end. ".repeat(9)
+        )
+        .repeat(33);
+        let rows: String = (1..=80)
+            .map(|n| format!("<tr><td>Purchase {n}</td><td>{n}000</td></tr>"))
+            .collect();
+        let html = format!(
+            "<style>body{{font:14px Arial}}table{{width:100%;border-collapse:collapse}}td,th{{border:1px solid #999;padding:6px}}</style><h1>Report</h1>{text}<h2>Details</h2><table><thead><tr><th>Item bought</th><th>Price</th></tr></thead><tbody>{rows}</tbody></table>"
+        );
+        job.make(json!({"name": "a.pdf", "html": html}));
+        let read = job.read("out/a.pdf");
+        let pages: Vec<&str> = read.split("[page ").skip(1).collect();
+        let listed: Vec<usize> = pages
+            .iter()
+            .map(|page| page.matches("Purchase ").count())
+            .filter(|&rows| rows > 0)
+            .collect();
+        assert!(
+            listed.len() >= 2 && listed[0] > 20 && listed[1] > 20,
+            "{listed:?}"
+        );
+        for page in &pages {
+            assert_eq!(
+                page.contains("Purchase "),
+                page.contains("Item bought"),
+                "{page}"
+            );
+        }
+    }
+
+    // Use: a report where a large picture moves to the next page, and a short
+    // list follows it.
+    #[test]
+    fn a_short_table_after_a_moved_picture_keeps_its_head() {
+        let job = Job::new().shot("attached/a.png", 300, 300);
+        let above = "<div style='height:600px'>Text</div><img src=attached/a.png style='display:block;width:600px;height:600px'>";
+        let rows: String = (1..=18)
+            .map(|n| format!("<tr><td>Purchase {n}</td></tr>"))
+            .collect();
+        let table = format!(
+            "<table><thead><tr><th>Item bought</th></tr></thead><tbody>{rows}</tbody></table>"
+        );
+        job.make(json!({"name": "a.pdf", "html": format!("{above}{table}")}));
+        let read = job.read("out/a.pdf");
+        for page in read.split("[page ").skip(1) {
+            assert_eq!(
+                page.contains("Purchase "),
+                page.contains("Item bought"),
+                "{page}"
+            );
+        }
+    }
+
+    // Use: a report with a cover page of its own, then photos or a long list.
+    #[test]
+    fn what_follows_a_page_break_of_the_authors_own_is_not_cut() {
+        let job = Job::new();
+        let cover = "<div style='page-break-after:always'>Cover</div>";
+        let boxes = "<div style='background:#c00;height:200px;width:100%'></div>".repeat(10);
+        job.make(json!({"name": "a.pdf", "html": format!("{cover}<div style='display:flex;flex-wrap:wrap;gap:20px'>{boxes}</div>")}));
+        let runs: Vec<usize> = job
+            .pages("out/a.pdf")
+            .iter()
+            .flat_map(|page| page.runs(page.width / 4, red))
+            .collect();
+        assert_eq!(runs.len(), 10, "{runs:?}");
+        assert!(
+            runs.iter().all(|run| run.abs_diff(runs[0]) <= 2),
+            "{runs:?}"
+        );
+        let rows: String = (1..=80)
+            .map(|n| format!("<tr><td>Purchase {n}</td></tr>"))
+            .collect();
+        job.make(json!({"name": "a.pdf", "html": format!("{cover}<h2 style='break-before:page'>Details</h2><table><thead><tr><th>Item bought</th></tr></thead><tbody>{rows}</tbody></table>")}));
+        let read = job.read("out/a.pdf");
+        for page in read.split("[page ").skip(1) {
+            assert_eq!(
+                page.contains("Purchase "),
+                page.contains("Item bought"),
+                "{page}"
+            );
+        }
+        // A list that starts at the foot of a page, in a column of boxes.
+        let above = "<div style='height:900px;flex:none'>Text</div>";
+        job.make(json!({"name": "a.pdf", "html": format!("<body style='display:flex;flex-direction:column;margin:0'>{above}<table><thead><tr><th>Item bought</th></tr></thead><tbody>{rows}</tbody></table>")}));
+        let read = job.read("out/a.pdf");
+        for page in read.split("[page ").skip(1) {
+            assert_eq!(
+                page.contains("Purchase "),
+                page.contains("Item bought"),
+                "{page}"
+            );
+        }
+    }
+
+    // Use: a list whose look is set by the table's id and its groups.
+    #[test]
+    fn a_long_table_keeps_its_style_on_every_page() {
+        let job = Job::new();
+        let rows = |from: usize| -> String {
+            (from..from + 60)
+                .map(|n| format!("<tr><td>Purchase {n}</td></tr>"))
+                .collect()
+        };
+        let html = format!(
+            "<style>#items td{{color:#c00}} tbody.late td{{background:#00c}}</style><table id=items style='width:100%'><thead><tr><th>Item</th></tr></thead><tbody>{}</tbody><tbody class=late>{}</tbody></table>",
+            rows(1),
+            rows(61)
+        );
+        job.make(json!({"name": "a.pdf", "html": html}));
+        let pages = job.pages("out/a.pdf");
+        assert!(pages.len() >= 3, "{}", pages.len());
+        for page in &pages {
+            assert!(page.count(red) > 500, "{}", page.said);
+        }
+        assert!(pages[0].count(blue) == 0 && pages[2].count(blue) > 10_000);
+    }
+
+    // Use: a letter with a photo straight from a phone, and a page wider than
+    // the paper.
+    #[test]
+    fn what_is_wider_than_the_page_is_fitted_or_said() {
+        let job = Job::new().shot("attached/phone.png", 4032, 300);
+        for name in ["a.pdf", "a.png"] {
+            let out = job.make(json!({"name": name, "html": "<p>Dear Sir,</p><img src=attached/phone.png><p>Regards</p>"}));
+            assert!(!out.contains("Cut") && !out.contains("smaller"), "{out}");
+        }
+        let page = &job.pages("out/a.pdf")[0];
+        assert!(page.count(red) > page.width * 20, "{}", page.said);
+        let out = job
+            .make(json!({"name": "a.pdf", "html": "<div style='width:1200px'>A wide line</div>"}));
+        assert!(
+            out.contains("smaller") && out.contains("max-width:100%"),
+            "{out}"
+        );
+        let why =
+            job.refused(json!({"name": "a.pdf", "html": "<div style='width:4000px'>x</div>"}));
+        assert!(
+            why.contains("too wide") && why.contains("max-width:100%"),
+            "{why}"
+        );
+    }
+
+    // Fault: a page names files that cannot be shown, each for its own reason.
+    #[test]
+    fn each_file_that_is_not_loaded_is_given_its_own_reason() {
+        let job = Job::new()
+            .with("attached/a#1.bmp", photo(100, 100))
+            .with("attached/b?c.bmp", photo(100, 100))
+            .with("attached/notes.txt", "x")
+            .with("attached/huge.png", vec![0; 30_000_001]);
+        let picture = fs::read(job.path("attached/a#1.bmp")).unwrap();
+        fs::write(job.path("attached/scan.bmp"), &picture).unwrap();
+        let status = Command::new("/usr/bin/sips")
+            .args(["-s", "format", "tiff"])
+            .arg(job.path("attached/scan.bmp"))
+            .arg("--out")
+            .arg(job.path("attached/scan.tif"))
+            .output()
+            .unwrap();
+        assert!(status.status.success());
+        let seen = job.png("<body style='margin:0'><img src='attached/a#1.bmp'><img src='attached/b?c.bmp'><img src=attached/scan.bmp><img src=attached/scan.tif>");
+        assert!(!seen.said.contains("Not loaded"), "{}", seen.said);
+        assert_eq!(seen.count(red), 40_000, "{}", seen.said);
+        let out = job.make(json!({"name": "a.pdf", "html": "<h1>x</h1><img src=attached/notes.txt><img src=attached/huge.png><img src=attached/gone.png><img src='https://pictures.example/c.png'><img src='//pictures.example/d.png'>"}));
+        for (address, why) in [
+            ("attached/notes.txt: ", "kind"),
+            ("attached/huge.png: ", "30 MB"),
+            ("attached/gone.png: ", "no such file"),
+            ("https://pictures.example/c.png: ", "internet"),
+            ("//pictures.example/d.png: ", "data:"),
+        ] {
+            let lines: Vec<_> = out
+                .lines()
+                .filter(|line| line.starts_with(address))
+                .collect();
+            assert!(
+                lines.len() == 1 && lines[0].contains(why),
+                "{address}: {out}"
+            );
+        }
+    }
+
+    // Fault: a brain sends an empty text for what it leaves out.
+    #[test]
+    fn an_empty_text_is_as_good_as_nothing() {
+        let job = Job::new();
+        let out =
+            job.make(json!({"name": "a.pdf", "html": "<h1>x</h1>", "source": "", "paper": ""}));
+        assert!(out.contains("A4"), "{out}");
+    }
+
+    // Fault: a second try at a document fails, or is stopped.
+    #[test]
+    fn a_try_that_fails_keeps_the_earlier_draft_and_says_so() {
+        let job = Job::new();
+        job.make(json!({"name": "a.pdf", "html": "<p>The first letter</p>"}));
+        let too_long = json!({"name": "a.pdf", "html": "<div style='height:400000px'>x</div>"});
+        let why = job.refused(too_long.clone());
+        assert!(
+            why.contains("out/a.pdf is still the earlier draft"),
+            "{why}"
+        );
+        let Outcome::Refused(why) = job.call("make_document", too_long, &Stop(Instant::now()))
+        else {
+            panic!("it was made");
+        };
+        assert!(
+            why.contains("Stopped") && why.contains("earlier draft"),
+            "{why}"
+        );
+        assert!(job.read("out/a.pdf").contains("The first letter"));
+    }
+
+    // Fault: a weak brain writes a PDF as if it were text.
+    #[test]
+    fn writing_a_pdf_as_text_sends_the_brain_to_make_document() {
+        let job = Job::new();
+        for name in ["a.pdf", "a.png"] {
+            let Outcome::Refused(why) =
+                job.call("write_file", json!({"name": name, "text": "x"}), &never())
+            else {
+                panic!("{name} was written");
+            };
+            assert!(
+                why.contains("make_document") && !why.contains("run_program"),
+                "{why}"
+            );
+        }
+        let tools = Toolbox::new().specs();
+        let write = tools.iter().find(|tool| tool.name == "write_file").unwrap();
+        assert!(
+            write.description.contains("make_document"),
+            "{}",
+            write.description
+        );
+    }
+
+    // Use: a person asks for the letter to go into the folder of the month.
+    #[test]
+    fn a_document_made_into_a_folder_is_handed_over_in_it() {
+        use crate::desk::Desk;
+        use crate::prepared::{Prepared, call, say};
+        helpers();
+        let desk = Desk::new();
+        desk.ask("Put the letter in the folder of March", &[]);
+        let brain = Prepared::new([
+            call(
+                "c",
+                "make_document",
+                json!({"name": "2026-03/letter.pdf", "html": "<p>Dear Sir</p>"}),
+            ),
+            say("Here."),
+        ]);
+        run_until_idle(desk.workspace(), &brain, &Toolbox::new());
+        let file = desk.turn(0)["reply"]["files"][0].clone();
+        assert_eq!(
+            (&file["name"], &file["folder"]),
+            (&json!("letter.pdf"), &json!("2026-03")),
+            "{file}"
+        );
     }
 
     // Fault: the brain asks for something that cannot be made.
