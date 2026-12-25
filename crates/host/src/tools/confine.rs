@@ -243,9 +243,8 @@ mod tests {
         let folder = tempfile::tempdir().unwrap();
         let mark = mark(folder.path()).unwrap();
         let marks = mark.parent().unwrap();
-        let profile = format!(
-            "(version 1)(allow default)(deny file-read-data (subpath {marks:?}))"
-        );
+        let profile =
+            format!("(version 1)(allow default)(deny file-read-data (subpath {marks:?}))");
         let done = AtomicBool::new(false);
         let killed = thread::scope(|scope| {
             scope.spawn(|| {
