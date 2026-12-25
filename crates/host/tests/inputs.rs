@@ -13,7 +13,7 @@ use sandy_host::workspace::{Workspace, open_workspace_with_hook};
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
-use upload::{attachment, base64, hex, message, put};
+use upload::{base64, hex, message, put};
 
 const BAKERY: &[u8] = b"product,price (Rp)\nbanana bread,45000\nbrownies,30000\n";
 const EXPENSES: &[u8] = b"item,price (Rp)\nelectricity,350000\ninternet,275000\n";
@@ -154,8 +154,7 @@ fn an_item_never_changes_its_content() {
 }
 
 // Fault: the message arrives before its file, or the file before the message.
-// A message that waits behind other work is not worked on although its file is
-// here, and may still change which file it names.
+// A paused job holds no later one back.
 #[test]
 fn a_request_waits_for_its_file_in_either_order() {
     let temp = tempfile::tempdir().unwrap();
@@ -188,30 +187,11 @@ fn a_request_waits_for_its_file_in_either_order() {
         &workspace,
         &json!({"protocol":{"major":1,"minor":0},"operation":"ControlWork","commandId":"pause","authorityGeneration":"1","workId":target["workId"],"expectedRevision":target["revision"],"control":"pause"}),
     );
-    let target = chat(&workspace)["chat"]["turns"][2]["work"].clone();
-    let mut queued = message("fourth", "later", None);
-    queued["timing"] = json!({"kind":"queue_next","targetWorkId":target["workId"],"targetRevision":target["revision"]});
-    let entry = send(&workspace, &queued)["receipt"]["queue"][0].clone();
-    let edit = |command: &str, revision: &Value, change: Value| json!({"protocol":{"major":1,"minor":0},"operation":"EditQueued","commandId":command,"authorityGeneration":"1","queueEntryId":entry["queueEntryId"],"expectedRevision":revision,"change":change});
     let cakes = b"product,price (Rp)\ncheesecake,60000\n";
-    let replaced = send(
+    send(
         &workspace,
-        &edit(
-            "replace",
-            &entry["revision"],
-            json!({"kind":"replace_parts","parts":[{"kind":"text","text":"This one","marks":[]},attachment("third", cakes)]}),
-        ),
+        &message("fourth", "This one", Some(("third", cakes))),
     );
-    assert_eq!(replaced["status"], "ok", "{replaced}");
-    let sent = send(
-        &workspace,
-        &edit(
-            "now",
-            &replaced["receipt"]["queue"][0]["revision"],
-            json!({"kind":"send_now"}),
-        ),
-    );
-    assert_eq!(sent["status"], "ok", "{sent}");
     assert_eq!(states(temp.path())[3], "pending_inputs");
     upload_whole(&workspace, "third", cakes);
     run(&workspace, 1);

@@ -384,7 +384,6 @@
   "doingWriteFile": "Making a file",
   "doingRun": "Working with a small program",
   "workSending": "Sending to Sandy",
-  "workQueued": "Sandy takes this after the one above",
   "troubleNeedsBrain": "Sandy starts on this once you connect. Your request is kept",
   "troubleSignedOut": "Sandy goes on once you sign in again",
   "troubleLimit": "Your ChatGPT plan has reached its limit",

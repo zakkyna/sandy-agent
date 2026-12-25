@@ -177,7 +177,7 @@ class ChatTurn extends StatelessWidget {
     final t = AppLocalizations.of(context);
     final work = turn.work;
     if (work == null) {
-      return WorkLine(turn.queued ? t.workQueued : t.workPending);
+      return WorkLine(t.workPending);
     }
     final stop = ('stop', t.stopWork, () => onControl(work, WorkControl.stop));
     WorkStep retry() =>

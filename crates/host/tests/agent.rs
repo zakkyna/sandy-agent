@@ -523,22 +523,13 @@ fn a_conversation_too_long_is_sent_once_more_with_less() {
     assert!(!shown[1].iter().any(|entry| matches!(entry, Entry::Call(_))));
 }
 
-/// Queues `text` behind the job of the first message.
-fn follow(desk: &Desk, number: u64, text: &str) -> Value {
-    let work = desk.turn(0)["work"].clone();
-    let mut request = desk::message(number, text, &[]);
-    request["timing"] = json!({"kind":"queue_next","targetWorkId":work["workId"],"targetRevision":work["revision"]});
-    desk.request(&request)
-}
-
 // Use: more is written while Sandy still works; it runs after, in order.
 #[test]
-fn follow_ups_run_after_the_job_they_follow_in_order() {
+fn what_is_written_meanwhile_runs_after_in_order() {
     let desk = Desk::new();
     desk.ask("One", &[]);
-    assert_eq!(follow(&desk, 2, "Two")["status"], "ok");
-    assert_eq!(follow(&desk, 3, "Three")["status"], "ok");
-    assert_eq!(desk.turn(1)["queued"]["held"], false);
+    desk.ask("Two", &[]);
+    desk.ask("Three", &[]);
     let brain = Prepared::new([say("1"), say("2"), say("3")]);
     run_until_idle(desk.workspace(), &brain, &Bench::default());
     let answers: Vec<_> = desk
@@ -547,18 +538,6 @@ fn follow_ups_run_after_the_job_they_follow_in_order() {
         .map(|turn| turn["reply"]["text"].clone())
         .collect();
     assert_eq!(answers, ["1", "2", "3"]);
-}
-
-// Use: the person stops a job; what waited behind it stays for them to decide.
-#[test]
-fn a_follow_up_of_a_stopped_job_is_held() {
-    let desk = Desk::new();
-    desk.ask("One", &[]);
-    assert_eq!(follow(&desk, 2, "Two")["status"], "ok");
-    assert_eq!(desk.control(0, "stop")["status"], "ok");
-    run_until_idle(desk.workspace(), &Prepared::new([]), &Bench::default());
-    assert_eq!(desk.turn(1)["queued"]["held"], true);
-    assert_eq!(desk.turn(1)["work"], Value::Null);
 }
 
 // Fault: the program is killed while a tool works. The call runs again on the

@@ -385,14 +385,6 @@ impl Workspace {
                     Err(code) => Reply::refused(code),
                 }
             }
-            Ok(Request::EditQueued(request)) => {
-                let ids = self
-                    .ids
-                    .id("chg_")
-                    .and_then(|change| self.ids.id("wrk_").map(|work| (change, work)));
-                self.store
-                    .edit_queued(session, &request, ids, self.clock.now())
-            }
             Ok(Request::ControlWork(request)) => match self.store.control_work(
                 session,
                 &request,

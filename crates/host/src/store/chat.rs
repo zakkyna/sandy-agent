@@ -3,7 +3,7 @@ use super::*;
 use sandy_core::agent::Trouble;
 use sandy_core::policy::gate::Kind;
 use sandy_core::ports::Artifact;
-use sandy_core::protocol_chat::{ChatReply, Did, Doing, HandedFile, QueuedView, Turn, WorkView};
+use sandy_core::protocol_chat::{ChatReply, Did, Doing, HandedFile, Turn, WorkView};
 use sandy_core::work::state::WorkState;
 
 fn trouble(code: &str, go_on_at: Option<i64>) -> Option<Trouble> {
@@ -84,12 +84,8 @@ impl Store {
             Option<i64>,
             Option<String>,
             Option<i64>,
-            Option<String>,
-            Option<String>,
-            Option<String>,
-            Option<String>,
         );
-        let mut statement = err(db.prepare("SELECT m.id,m.parts,w.id,w.state,w.revision,w.trouble,w.go_on_at,q.id,q.revision,q.state,t.state FROM messages m LEFT JOIN work w ON w.message_id=m.id LEFT JOIN queued_messages q ON q.message_id=m.id LEFT JOIN work t ON t.id=q.work_id WHERE m.channel_id=?1 AND q.state IS NOT 'removed' ORDER BY m.seq"))?;
+        let mut statement = err(db.prepare("SELECT m.id,m.parts,w.id,w.state,w.revision,w.trouble,w.go_on_at FROM messages m LEFT JOIN work w ON w.message_id=m.id WHERE m.channel_id=?1 ORDER BY m.seq"))?;
         let rows: Vec<Row> = err(err(statement.query_map([channel], |r| {
             Ok((
                 r.get(0)?,
@@ -99,45 +95,17 @@ impl Store {
                 r.get(4)?,
                 r.get(5)?,
                 r.get(6)?,
-                r.get(7)?,
-                r.get(8)?,
-                r.get(9)?,
-                r.get(10)?,
             ))
         }))?
         .collect())?;
         let mut turns = Vec::new();
-        for (
-            message_id,
-            parts,
-            work_id,
-            state,
-            revision,
-            code,
-            go_on_at,
-            queue,
-            at,
-            waiting,
-            target,
-        ) in rows
-        {
+        for (message_id, parts, work_id, state, revision, code, go_on_at) in rows {
             let mut turn = Turn {
                 message_id,
                 parts: serde_json::from_str(&parts).map_err(|_| RefusalCode::StorageUnavailable)?,
                 work: None,
-                queued: None,
                 reply: None,
             };
-            if let (Some(queue_entry_id), Some(revision), Some(waiting)) = (queue, at, waiting)
-                && waiting != "claimed"
-            {
-                turn.queued = Some(QueuedView {
-                    queue_entry_id,
-                    revision,
-                    held: waiting == "held"
-                        || matches!(target.as_deref(), Some("stopped" | "needs_permission")),
-                });
-            }
             if let (Some(work_id), Some(state), Some(revision)) = (work_id, state, revision) {
                 let state = WorkState::parse(&state).ok_or(RefusalCode::StorageUnavailable)?;
                 let doing = if state == WorkState::Running {

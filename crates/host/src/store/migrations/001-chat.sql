@@ -11,7 +11,6 @@ CREATE TABLE messages (
     actor TEXT NOT NULL,
     client_message_id TEXT NOT NULL,
     fingerprint TEXT NOT NULL,
-    -- As they stand now. A message that waits can still be edited.
     parts TEXT NOT NULL CHECK (json_valid(parts)),
     output_language TEXT,
     reply_to TEXT REFERENCES messages(id) ON DELETE SET NULL,
@@ -52,18 +51,6 @@ CREATE TABLE work (
     CHECK (trouble IS NULL OR state = 'needs_review'),
     CHECK (go_on_at IS NULL OR trouble IS NOT NULL)
 ) STRICT;
-CREATE TABLE queued_messages (
-    id TEXT PRIMARY KEY,
-    message_id TEXT NOT NULL UNIQUE REFERENCES messages(id) ON DELETE CASCADE,
-    -- The work it follows. NULL once that was forgotten.
-    work_id TEXT REFERENCES work(id) ON DELETE SET NULL,
-    revision TEXT NOT NULL,
-    state TEXT NOT NULL CHECK (state IN ('waiting','held','claimed','removed')),
-    position INTEGER NOT NULL
-) STRICT;
-CREATE TRIGGER hold_queued_on_stop AFTER UPDATE OF state ON work WHEN NEW.state = 'stopped' BEGIN
-    UPDATE queued_messages SET state = 'held' WHERE work_id = NEW.id AND state = 'waiting';
-END;
 -- The journal of a job is its steps and their calls. Together with the message
 -- it is the whole conversation, so a job can go on from here after a crash.
 CREATE TABLE steps (

@@ -42,7 +42,7 @@
         {"fileId":"file_2","name":"costs.csv","version":1,"mediaType":"text/csv","size":412}
       ],"did":[{"kind":"read","times":1,"files":["notes.txt"]},{"kind":"write","times":1,"files":["costs.csv"]},{"kind":"run","times":2,"files":["Ana.pdf"]}]}},
       {"messageId":"msg_2","parts":[{"kind":"text","text":"Larger letters, please","marks":[]}],"work":{"workId":"wrk_2","state":"running","revision":"1"}},
-      {"messageId":"msg_3","parts":[{"kind":"text","text":"Then write what I should tell her","marks":[]}],"queued":{"queueEntryId":"queue_msg_3","revision":"chg_7","held":false}}
+      {"messageId":"msg_3","parts":[{"kind":"text","text":"Then write what I should tell her","marks":[]}],"work":{"workId":"wrk_3","state":"pending","revision":"1"}}
     ]}}
   },
   {

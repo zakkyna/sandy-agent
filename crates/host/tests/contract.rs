@@ -37,7 +37,6 @@ fn job(db: &Connection) {
          INSERT INTO messages(id,workspace_id,channel_id,actor,client_message_id,fingerprint,parts,reply_to,created) VALUES('next','ws','general','owner','d','f','[]','m',0);
          INSERT INTO receipts VALUES('1','owner','cmd','f','{\"message\":{\"messageId\":\"m\"}}',0);
          INSERT INTO work(id,message_id,state) VALUES('w','m','finished');
-         INSERT INTO queued_messages VALUES('q','next','w','1','waiting',1);
          INSERT INTO steps(work_id,seq,speaker,say,keep,created) VALUES('w',1,'brain','WORD','WORD',0);
          INSERT INTO calls(work_id,step,ordinal,call_id,tool,arguments,kind) VALUES('w',1,0,'call','read_file','{\"path\":\"WORD\"}','read');",
     )
@@ -87,15 +86,15 @@ fn deleting_a_message_deletes_every_word_that_came_of_it() {
     assert!(!holding_words(&db).is_empty());
     db.execute("DELETE FROM messages WHERE id='m'", []).unwrap();
     assert_eq!(holding_words(&db), Vec::<String>::new());
-    // The message that waited behind it is still there and free to run.
-    let waiting: (String, Option<String>) = db
-        .query_row("SELECT message_id,work_id FROM queued_messages", [], |r| {
+    // The later message that answered it is still there.
+    let later: (String, Option<String>) = db
+        .query_row("SELECT id,reply_to FROM messages", [], |r| {
             Ok((r.get(0)?, r.get(1)?))
         })
         .unwrap();
-    assert_eq!(waiting, ("next".into(), None));
+    assert_eq!(later, ("next".into(), None));
     let receipt =
-        "INSERT INTO receipts VALUES('1','owner','two','f','{\"queue\":[{\"parts\":[]}]}',0)";
+        "INSERT INTO receipts VALUES('1','owner','two','f','{\"work\":[{\"parts\":[]}]}',0)";
     assert!(db.execute(receipt, []).is_err());
 }
 

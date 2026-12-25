@@ -247,15 +247,12 @@ class ChatEntry {
     this.messageId,
     this.parts, {
     this.work,
-    this.queued = false,
     this.reply,
   });
   final String messageId;
   final List<Object?> parts;
   final WorkItem? work;
 
-  /// It waits behind other work.
-  final bool queued;
   final Answer? reply;
 }
 
@@ -421,7 +418,6 @@ ChatEntry _entry(Object? json) {
     _as<String>(turn['messageId']),
     _as<List<Object?>>(turn['parts']),
     work: work == null ? null : _workItem(work),
-    queued: turn['queued'] != null,
     reply: reply == null ? null : _answer(reply),
   );
 }

@@ -25,8 +25,6 @@ pub struct Turn {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub work: Option<WorkView>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub queued: Option<QueuedView>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reply: Option<ChatReply>,
 }
 
@@ -50,14 +48,6 @@ pub struct Doing {
     pub kind: Kind,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub file: Option<String>,
-}
-
-#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
-pub struct QueuedView {
-    pub queue_entry_id: String,
-    pub revision: String,
-    pub held: bool,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]

@@ -178,7 +178,6 @@
   "doingWriteFile": "Membuat file",
   "doingRun": "Bekerja dengan program kecil",
   "workSending": "Mengirim ke Sandy",
-  "workQueued": "Sandy mengerjakan ini setelah yang di atas",
   "troubleNeedsBrain": "Sandy mulai mengerjakan setelah Anda terhubung. Permintaan Anda disimpan",
   "troubleSignedOut": "Sandy melanjutkan setelah Anda masuk lagi",
   "troubleLimit": "Paket ChatGPT Anda sudah mencapai batas",

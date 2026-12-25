@@ -53,7 +53,6 @@ fn once(workspace: &Workspace, brain: &dyn Brain, tools: &dyn Tools) -> Result<b
     }
     let store = &workspace.store;
     store.wake(workspace.clock.now(), brain.ready())?;
-    while store.start_follow_up(&new_id(workspace, "wrk_")?)? {}
     sweep(&workspace.jobs, &store.unfinished()?);
     let Some(job) = store.take()? else {
         return Ok(false);
@@ -69,13 +68,6 @@ fn once(workspace: &Workspace, brain: &dyn Brain, tools: &dyn Tools) -> Result<b
     }
     .work()?;
     Ok(true)
-}
-
-fn new_id(workspace: &Workspace, prefix: &str) -> Result<String, RefusalCode> {
-    workspace
-        .ids
-        .id(prefix)
-        .map_err(|_| RefusalCode::StorageUnavailable)
 }
 
 /// Removes the folders of jobs that are over.

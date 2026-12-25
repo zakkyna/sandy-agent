@@ -67,7 +67,6 @@ impl Store {
             applied: Some(vec![request.work_id.clone()]),
             held: Some(vec![]),
             draft: None,
-            queue: vec![],
         };
         keep_receipt(&tx, &authority, &session.actor, &fingerprint, &receipt, now)?;
         err(tx.commit())?;

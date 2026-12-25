@@ -3,13 +3,10 @@ mod control;
 mod inputs;
 pub(crate) mod journal;
 mod migrate;
-mod queue;
 
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use sandy_core::ports::{Fingerprint, Session, StoreTx, UnixMillis};
-use sandy_core::protocol::{
-    MessagePart, MessageRef, Receipt, RefusalCode, SubmissionTiming, SubmitMessage,
-};
+use sandy_core::protocol::{MessagePart, MessageRef, Receipt, RefusalCode, SubmitMessage};
 use sandy_core::use_cases::{
     get_receipt,
     submit_message::{self, Decision},
@@ -281,13 +278,8 @@ impl Store {
             Decision::Replay(receipt) => return Ok(*receipt),
             Decision::Accept(existing) => existing,
         };
-        if existing.is_some() && matches!(request.timing, Some(SubmissionTiming::QueueNext { .. }))
-        {
-            return Err(RefusalCode::Conflict);
-        }
         let (message_id, change_id, work_id) = ids.map_err(|_| RefusalCode::StorageUnavailable)?;
         let mut work = Vec::new();
-        let mut queue = Vec::new();
         let message = if let Some(message) = existing {
             work.extend(work_of(&tx, &message.message_id)?);
             message
@@ -310,24 +302,8 @@ impl Store {
                     now.0 as i64
                 ],
             )?;
-            if let Some(SubmissionTiming::QueueNext {
-                target_work_id,
-                target_revision,
-            }) = &request.timing
-            {
-                let entry = queue::add(
-                    &tx,
-                    &message_id,
-                    &request.channel_id,
-                    target_work_id,
-                    target_revision,
-                    &change_id,
-                )?;
-                queue.push(serde_json::json!({"queueEntryId":entry,"revision":change_id}));
-            } else {
-                add_work(&tx, &work_id, &message_id)?;
-                work.extend(work_of(&tx, &message_id)?);
-            }
+            add_work(&tx, &work_id, &message_id)?;
+            work.extend(work_of(&tx, &message_id)?);
             MessageRef {
                 message_id,
                 channel_id: request.channel_id.clone(),
@@ -343,7 +319,6 @@ impl Store {
             applied: None,
             held: None,
             draft: Some(request.draft.clone()),
-            queue,
         };
         keep_receipt(
             &tx,
