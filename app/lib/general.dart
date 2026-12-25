@@ -924,7 +924,7 @@ class GeneralScreenState extends State<GeneralScreen>
       request,
       () => outbox.replaceFile(request.key, id, next),
     );
-    if (done && !typing) _moveFocus('saved ${next.id}');
+    if (done && !typing) _moveFocus(savedRow(request, next.id));
   }
 
   void _moveFile(String id, int to) {
@@ -1035,7 +1035,10 @@ class GeneralScreenState extends State<GeneralScreen>
     _moveFocus(
       left.isEmpty
           ? 'edit ${request.key}'
-          : 'saved ${left[math.min(math.max(index, 0), left.length - 1)].id}',
+          : savedRow(
+              request,
+              left[math.min(math.max(index, 0), left.length - 1)].id,
+            ),
     );
   }
 

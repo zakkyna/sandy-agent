@@ -206,10 +206,16 @@ void main() {
     await tester.tap(find.byKey(const Key('send')));
     await wait(tester);
     picker.next = [batch[0]];
-    await tabTo(tester, 'act ${saved(state).single.id}');
+    await tabTo(
+      tester,
+      'act ${state.outbox.requests.single.key} ${saved(state).single.id}',
+    );
     await press(tester, LogicalKeyboardKey.enter);
     await wait(tester);
-    expect(focused(), 'saved ${saved(state).single.id}');
+    expect(
+      focused(),
+      'saved ${state.outbox.requests.single.key} ${saved(state).single.id}',
+    );
     await press(tester, LogicalKeyboardKey.enter);
     expect(sent, isEmpty);
   }, variant: macOS);
@@ -381,19 +387,60 @@ void main() {
     final [first, second, third] = saved(state);
     final key = state.outbox.requests.single.key;
     Future<void> remove(Ref file) async {
-      await tabTo(tester, 'act ${file.id}');
+      await tabTo(tester, 'act $key ${file.id}');
       await press(tester, LogicalKeyboardKey.enter);
     }
 
     await remove(second);
-    expect(focused(), 'saved ${third.id}');
+    expect(focused(), 'saved $key ${third.id}');
     await remove(third);
-    expect(focused(), 'saved ${first.id}');
+    expect(focused(), 'saved $key ${first.id}');
     await remove(first);
     // Nothing is missing any more, so the words go.
     await wait(tester);
     expect(focused(), 'edit $key');
     expect(sent, hasLength(1));
+  }, variant: macOS);
+
+  testWidgets('the same item in two requests has a row of its own in each', (
+    tester,
+  ) async {
+    const menu = Ref.reference('skill', 'menu', '1', 'Menu layout');
+    final state = await open(tester);
+    for (final id in ['a', 'b']) {
+      state.outbox.add(
+        {'clientMessageId': id},
+        Content('Words $id $placeholder', const [], const [menu]),
+        send: false,
+      );
+    }
+    state.revoke('menu', '1');
+    await tester.pumpAndSettle();
+    int tinted() => tester
+        .widgetList<Material>(
+          find.descendant(
+            of: find.byKey(const Key('saved-menu')),
+            matching: find.byType(Material),
+          ),
+        )
+        .where((m) => m.shape is Border && m.color != Colors.transparent)
+        .length;
+    // One round with Tab passes both rows, one at a time.
+    final rows = <String>[];
+    for (var i = 0; i < 40; i++) {
+      await press(tester, LogicalKeyboardKey.tab);
+      if (tinted() > 0) {
+        expect(tinted(), 1);
+        if (rows.contains(focused())) break;
+        rows.add(focused());
+      }
+    }
+    expect(rows, hasLength(2));
+    for (final request in [...state.outbox.requests]) {
+      await tabTo(tester, 'act ${request.key} menu');
+      await press(tester, LogicalKeyboardKey.enter);
+      expect(request.content!.refs, isEmpty);
+    }
   }, variant: macOS);
 
   testWidgets('a copy that ends leaves focus on its own row', (tester) async {
@@ -405,17 +452,17 @@ void main() {
     final key = state.outbox.requests.single.key;
     await tester.enterText(field, 'half written');
 
-    await tabTo(tester, 'act ${file.id}');
+    await tabTo(tester, 'act $key ${file.id}');
     await press(tester, LogicalKeyboardKey.enter);
-    expect(focused(), 'saved ${file.id}', reason: 'after Stop');
+    expect(focused(), 'saved $key ${file.id}', reason: 'after Stop');
     await press(tester, LogicalKeyboardKey.enter);
     expect(transfer.attempts, hasLength(1));
 
     await tabTo(tester, 'continue $key');
     await press(tester, LogicalKeyboardKey.enter);
-    expect(focused(), 'saved ${file.id}', reason: 'after Continue');
+    expect(focused(), 'saved $key ${file.id}', reason: 'after Continue');
 
-    await tabTo(tester, 'act ${file.id}');
+    await tabTo(tester, 'act $key ${file.id}');
     transfer.late(
       TransferUpdate(
         transfer.attempts.last,
@@ -425,7 +472,7 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    expect(focused(), 'saved ${file.id}', reason: 'the copy ended');
+    expect(focused(), 'saved $key ${file.id}', reason: 'the copy ended');
     await press(tester, LogicalKeyboardKey.enter);
     expect(sent, hasLength(1));
     expect(state.composer.text, 'half written');
@@ -580,7 +627,10 @@ void main() {
     await send(tester, state, 'A words', [batch[2]]);
     await send(tester, state, 'B words');
     await edit(tester, 1, 'B half cha');
-    await tabTo(tester, 'act ${state.outbox.requests.first.files.single.id}');
+    await tabTo(
+      tester,
+      'act ${state.outbox.requests.first.key} ${state.outbox.requests.first.files.single.id}',
+    );
     await press(tester, LogicalKeyboardKey.enter);
     expect(focused(), 'composer');
     await press(tester, LogicalKeyboardKey.enter);
@@ -618,7 +668,10 @@ void main() {
     );
     await send(tester, state, 'Check', [batch[2]]);
     await tester.enterText(field, 'half written');
-    await tabTo(tester, 'act ${saved(state).single.id}');
+    await tabTo(
+      tester,
+      'act ${state.outbox.requests.single.key} ${saved(state).single.id}',
+    );
     await press(tester, LogicalKeyboardKey.enter);
     await press(tester, LogicalKeyboardKey.enter);
     expect(sent, hasLength(1));

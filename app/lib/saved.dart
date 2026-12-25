@@ -20,6 +20,10 @@ Content requestContent(SavedRequest request) =>
       ].join(),
     );
 
+/// The focus of one row. The same item can be in several requests.
+String savedRow(SavedRequest request, String item) =>
+    'saved ${request.key} $item';
+
 class SavedRequestView extends StatelessWidget {
   const SavedRequestView({
     super.key,
@@ -201,7 +205,10 @@ class SavedRequestView extends StatelessWidget {
         outbox.onSend != null &&
         outbox.editing == null;
     // Any of these may go on news, so each hands the keyboard to the request.
-    final row = node('saved ${request.files.firstOrNull?.id ?? request.key}');
+    final first = request.files.firstOrNull;
+    final row = node(
+      first == null ? 'saved ${request.key}' : savedRow(request, first.id),
+    );
     Widget step(String name, String word, VoidCallback run, [String? slot]) {
       final focus = node('${slot ?? name} ${request.key}');
       return _Step(
@@ -286,7 +293,7 @@ class SavedRequestView extends StatelessWidget {
         ? const <Widget>[]
         : _actions(context, ref, copy, name);
 
-    final row = node('saved ${ref.id}');
+    final row = node(savedRow(request, ref.id));
     return Focus(
       key: Key('saved-${ref.id}'),
       focusNode: row,
@@ -350,11 +357,11 @@ class SavedRequestView extends StatelessWidget {
     final t = AppLocalizations.of(context);
     Widget button(String key, Widget label, VoidCallback run) => _Step(
       step: key,
-      focus: node('act ${ref.id}'),
-      row: node('saved ${ref.id}'),
+      focus: node('act ${request.key} ${ref.id}'),
+      row: node(savedRow(request, ref.id)),
       child: TextButton(
         key: Key('$key-${ref.id}'),
-        focusNode: node('act ${ref.id}'),
+        focusNode: node('act ${request.key} ${ref.id}'),
         onPressed: run,
         child: label,
       ),
