@@ -252,7 +252,7 @@ pub fn listed(base: &str, cut: &Cut) -> Result<Vec<String>, Trouble> {
         .collect())
 }
 
-fn pictures(talk: &[Entry]) -> bool {
+pub fn pictures(talk: &[Entry]) -> bool {
     talk.iter().any(|entry| {
         matches!(entry, Entry::Outcome { outcome: Outcome::Done { pictures, .. }, .. } if !pictures.is_empty())
     })
@@ -366,10 +366,12 @@ fn refusal(
         // Under Sandy's rules no company takes it: that does not pass by itself.
         ("not_found", _) | (_, Some(404)) => No::Next(Trouble::NoModel { until: None }),
         (_, Some(503)) => No::Next(Trouble::NoModel { until: soon(retry) }),
-        ("server" | "server_error" | "timeout" | "unmapped", _) | (_, Some(408 | 500..)) => {
-            No::Trouble(Trouble::Offline)
-        }
-        (_, Some(400)) => No::Shape,
+        // "unmapped" says nothing by itself: with a status that refuses the
+        // request, the status counts.
+        ("server" | "server_error" | "timeout", _)
+        | ("unmapped", None)
+        | (_, Some(408 | 500..)) => No::Trouble(Trouble::Offline),
+        (_, Some(400 | 422)) => No::Shape,
         _ => No::Trouble(Trouble::Broken),
     }
 }

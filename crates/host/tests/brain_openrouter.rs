@@ -534,6 +534,24 @@ fn without_a_model_for_pictures_the_text_model_goes_on() {
         assert!(outcome.starts_with("One picture.\n"), "{outcome}");
         assert!(outcome.contains("could not be shown"), "{outcome}");
     }
+    // It refuses the request itself, with the picture in either place.
+    for (no, kind) in [
+        (400, "invalid_request"),
+        (400, "invalid_image"),
+        (400, "unsupported_image_format"),
+        (422, "unprocessable"),
+    ] {
+        openrouter.answer(move |body| match body["model"].as_str() {
+            Some(PARTICLE) => refusal(no, "", json!({"error_type":kind})),
+            _ => hi(),
+        });
+        assert_eq!(next(&brain, &looked()).unwrap().say, "hi", "{no} {kind}");
+        assert_eq!(openrouter.models_asked().pop().unwrap(), GLM);
+        // The text model refuses too: there is nothing left to ask.
+        openrouter.answer(move |_| refusal(no, "", json!({"error_type":kind})));
+        assert_eq!(next(&brain, &looked()), Err(Trouble::Broken), "{no} {kind}");
+        assert_eq!(openrouter.models_asked().pop().unwrap(), GLM);
+    }
     // It is gone from the list altogether.
     openrouter.world.lock().unwrap().listed = vec![GLM];
     let brain = openrouter.open();
@@ -546,18 +564,21 @@ fn without_a_model_for_pictures_the_text_model_goes_on() {
 fn a_refused_picture_goes_after_the_outcome_as_the_persons() {
     let openrouter = Pretend::new();
     let brain = openrouter.signed_in();
-    openrouter.answer(|body| {
-        if body["input"][2]["output"].is_array() {
-            refusal(400, "", json!({"error_type":"invalid_request"}))
-        } else {
-            hi()
-        }
-    });
-    assert_eq!(next(&brain, &looked()).unwrap().say, "hi");
-    let body = openrouter.requests().remove(1);
-    assert_eq!(body["input"][2]["output"], "One picture.");
-    assert_eq!(body["input"][3]["role"], "user");
-    assert_eq!(body["input"][3]["content"][1]["type"], "input_image");
+    for kind in ["invalid_request", "unmapped"] {
+        openrouter.answer(move |body| {
+            if body["input"][2]["output"].is_array() {
+                refusal(400, "", json!({"error_type":kind}))
+            } else {
+                hi()
+            }
+        });
+        assert_eq!(next(&brain, &looked()).unwrap().say, "hi", "{kind}");
+        let body = openrouter.requests().pop().unwrap();
+        assert_eq!(body["model"], PARTICLE);
+        assert_eq!(body["input"][2]["output"], "One picture.");
+        assert_eq!(body["input"][3]["role"], "user");
+        assert_eq!(body["input"][3]["content"][1]["type"], "input_image");
+    }
 }
 
 // Fault: free models come and go.
@@ -673,7 +694,8 @@ fn every_refusal_has_its_own_word() {
     // The other documented types, by their type alone.
     for (kind, trouble) in [
         ("timeout", Trouble::Offline),
-        ("unmapped", Trouble::Offline),
+        // With this status the request itself is refused.
+        ("unmapped", Trouble::Broken),
         ("content_policy_violation", Trouble::Blocked),
         ("refusal", Trouble::Blocked),
         ("max_tokens_exceeded", Trouble::TooLong),
@@ -714,6 +736,12 @@ fn both_ends_and_errors_inside_the_stream_are_read() {
     openrouter.answer(|_| {
         Reply::Events(vec![json!({"type":"response.failed","response":{
             "error":{"code":"server_error","message":"no"}}})])
+    });
+    assert_eq!(ask(&brain), Err(Trouble::Offline));
+    openrouter.answer(|_| {
+        Reply::Events(vec![
+            json!({"type":"error","error_type":"unmapped","message":"no"}),
+        ])
     });
     assert_eq!(ask(&brain), Err(Trouble::Offline));
 }

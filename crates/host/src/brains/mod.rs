@@ -469,6 +469,9 @@ impl Inner {
                 }
                 Err(openrouter::No::Next(trouble)) => last = trouble,
                 Err(openrouter::No::Trouble(trouble)) => return Err(trouble),
+                // The model that sees pictures is asked first. When it refuses
+                // the request, the text model is still to be asked.
+                Err(openrouter::No::Shape) if openrouter::pictures(talk) => last = Trouble::Broken,
                 Err(openrouter::No::Shape) => return Err(Trouble::Broken),
                 Err(openrouter::No::Key) => {
                     inner.end_free(epoch, true, None);
