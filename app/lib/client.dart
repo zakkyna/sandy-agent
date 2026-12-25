@@ -165,6 +165,8 @@ class WayFacts {
     this.notKept = false,
     this.notLearned = false,
     this.jobsADay,
+    this.keptDays,
+    this.seesNoPictures = false,
   });
 
   /// The companies that read what is sent.
@@ -173,6 +175,12 @@ class WayFacts {
 
   /// About how many small jobs fit in a day.
   final int? jobsADay;
+
+  /// The most days what is sent is kept, when that is known.
+  final int? keptDays;
+
+  /// None of them sees pictures themselves.
+  final bool seesNoPictures;
 }
 
 class Brain {
@@ -301,13 +309,22 @@ class Did {
 }
 
 class Answer {
-  const Answer(this.text, this.files, this.did, {this.leftOut = const []});
+  const Answer(
+    this.text,
+    this.files,
+    this.did, {
+    this.leftOut = const [],
+    this.wordsMissing = false,
+  });
   final String text;
   final List<MadeFile> files;
   final List<Did> did;
 
   /// The made files that could not be handed over.
   final List<String> leftOut;
+
+  /// The files are here and the closing words never came.
+  final bool wordsMissing;
 }
 
 /// One message and what came of it.
@@ -499,6 +516,9 @@ WayFacts _way(Map<Object?, Object?> way) => WayFacts(
   notKept: way['kept'] == 'no',
   notLearned: way['learned'] == 'no',
   jobsADay: _as<int?>(way['jobsADay']),
+  keptDays: _as<int?>(way['keptDays']),
+  // Said only where the program says it.
+  seesNoPictures: way['seesPictures'] == false,
 );
 
 ToolKind _kind(Object? name) =>
@@ -550,6 +570,7 @@ Answer _answer(Map<Object?, Object?> reply) => Answer(
     for (final name in _as<List<Object?>?>(reply['leftOut']) ?? const [])
       _as<String>(name),
   ],
+  wordsMissing: _as<bool?>(reply['wordsMissing']) ?? false,
 );
 
 MadeFile _file(Map<Object?, Object?> file) => MadeFile(

@@ -2,13 +2,17 @@
 //! ChatGPT account, or for development and tests a program on this computer. One
 //! way is connected at a time.
 mod http;
+mod mend;
 mod openrouter;
 mod responses;
 mod sign_in;
 
+#[doc(hidden)]
+pub use openrouter::Free as FreeModel;
+
 use responses::{Failure, Way};
 use sandy_core::agent::{Brain, Entry, Step, ToolSpec, Trouble};
-use sandy_core::ports::Cancellation;
+use sandy_core::ports::{Cancellation, UnixMillis};
 use sandy_core::protocol_chat::{
     BrainControl, BrainMaker, BrainState, BrainView, FreeSteps, Promise, SignInProblem, WayFacts,
 };
@@ -58,6 +62,21 @@ struct Account {
     to_revoke: Vec<(String, String)>,
 }
 
+/// A free model at rest.
+#[derive(Clone, Copy)]
+struct Rest {
+    /// Milliseconds since 1970.
+    until: u64,
+    /// It was not to be had, and not only busy or failing.
+    gone: bool,
+}
+
+/// A model that failed this often within the window rests.
+const FAILURES: usize = 3;
+const WINDOW: u64 = 15 * 60_000;
+const FAILING_REST: u64 = 10 * 60_000;
+const GONE_REST: u64 = 60 * 60_000;
+
 /// What is kept of the free way, in a file of its own.
 #[derive(Clone, Default, Deserialize, Serialize)]
 struct Free {
@@ -69,6 +88,8 @@ struct Free {
 #[derive(Default)]
 struct State {
     free: Free,
+    /// The free models that may be asked.
+    models: &'static [openrouter::Free],
     /// The free requests of today, as last read.
     counted: Option<FreeSteps>,
     /// The public list of models, read once after the program starts.
@@ -79,6 +100,10 @@ struct State {
     /// Each model with the digest of pictures it refused.
     refused: HashSet<(&'static str, [u8; 32])>,
     account: Account,
+    /// The free models that are not asked for a while, and why.
+    resting: HashMap<&'static str, Rest>,
+    /// When each free model failed lately, in milliseconds since 1970.
+    failed: HashMap<&'static str, Vec<u64>>,
     /// Moves when the person signs in or out, so that an older request does not
     /// write over that.
     epoch: u64,
@@ -164,6 +189,7 @@ impl Connection {
                 state: Mutex::new(State {
                     account,
                     free,
+                    models: openrouter::MODELS,
                     ..State::default()
                 }),
                 refreshing: Mutex::new(()),
@@ -176,6 +202,12 @@ impl Connection {
             Inner::count_in_background(&connection.inner);
         }
         Ok(connection)
+    }
+
+    /// A test stands its own list of free models in the place of Sandy's.
+    #[doc(hidden)]
+    pub fn use_models(&self, models: &'static [FreeModel]) {
+        self.inner.lock().models = models;
     }
 
     pub fn state(&self) -> BrainState {
@@ -224,7 +256,10 @@ impl Connection {
     /// The state with what is true of each way to connect, as a device is told.
     pub fn view(&self) -> BrainView {
         let ways = [
-            (BrainMaker::Openrouter, openrouter::facts()),
+            (
+                BrainMaker::Openrouter,
+                openrouter::facts(self.inner.lock().models),
+            ),
             // OpenAI's pages do not say clearly what a plan keeps or learns.
             (
                 BrainMaker::Chatgpt,
@@ -233,6 +268,8 @@ impl Connection {
                     kept: Promise::Unstated,
                     learned: Promise::Unstated,
                     jobs_a_day: None,
+                    kept_days: None,
+                    sees_pictures: None,
                 },
             ),
         ];
@@ -310,6 +347,44 @@ impl Brain for Connection {
     fn ready(&self) -> bool {
         matches!(self.state(), BrainState::Ready { .. })
     }
+
+    fn connection(&self) -> u64 {
+        self.inner.lock().epoch
+    }
+}
+
+impl State {
+    fn rest(&mut self, model: &'static str, wait: u64, gone: bool) {
+        let until = responses::now_ms().saturating_add(wait);
+        self.resting.insert(model, Rest { until, gone });
+    }
+
+    fn note_failure(&mut self, model: &'static str) {
+        let now = responses::now_ms();
+        let failed = self.failed.entry(model).or_default();
+        failed.retain(|at| now.saturating_sub(*at) < WINDOW);
+        failed.push(now);
+        if failed.len() >= FAILURES {
+            failed.clear();
+            self.rest(model, FAILING_REST, false);
+        }
+    }
+}
+
+/// The free model that made the last step of the job now worked on. A new
+/// message starts at the top of the list again.
+fn last_model(talk: &[Entry]) -> Option<String> {
+    talk.iter()
+        .rev()
+        .take_while(|entry| !matches!(entry, Entry::Person { .. }))
+        .find_map(|entry| match entry {
+            Entry::Said {
+                keep: Some(keep), ..
+            } => serde_json::from_str::<Value>(keep).ok()?["model"]
+                .as_str()
+                .map(str::to_owned),
+            _ => None,
+        })
 }
 
 impl Inner {
@@ -445,32 +520,56 @@ impl Inner {
         tools: &[ToolSpec],
         cut: &http::Cut,
     ) -> Result<Step, Trouble> {
-        let (key, epoch, listed) = {
+        let (key, epoch, listed, models) = {
             let state = inner.lock();
             let Some(key) = state.free.key.clone() else {
                 return Err(Trouble::SignedOut);
             };
-            (key, state.epoch, state.listed.clone())
+            (key, state.epoch, state.listed.clone(), state.models)
         };
         let listed = match listed {
             Some(listed) => listed,
             None => openrouter::listed(&inner.openrouter, cut)?,
         };
-        let models = openrouter::fit(talk, &listed);
-        // A list that names none of ours is read again the next time.
-        inner.lock().listed = (!models.is_empty()).then_some(listed);
+        let named = openrouter::fit(models, talk, &listed);
+        let none = named.is_empty();
+        let mut models = named.clone();
+        {
+            let mut state = inner.lock();
+            // A list that names none of ours is read again the next time.
+            state.listed = (!none).then_some(listed);
+            let now = responses::now_ms();
+            state.resting.retain(|_, rest| rest.until > now);
+            models.retain(|free| !state.resting.contains_key(free.model));
+        }
+        // The model that made the job's last step goes on, among those that can
+        // see what there is to see.
+        let last = last_model(talk);
+        let pictures = openrouter::pictures(talk);
+        models.sort_by_key(|free| {
+            let other = last.as_deref() != Some(free.model);
+            (pictures && !free.pictures, other)
+        });
+        let connected = || inner.lock().epoch == epoch;
         let asked = openrouter::Asked {
+            connected: &connected,
             base: &inner.openrouter,
             key: &key,
             rules,
             talk,
             tools,
+            requests: Default::default(),
         };
-        let mut last = Trouble::NoModel { until: None };
         // Models that refused the request with a picture in it.
         let mut refused = Vec::new();
+        let (mut failed, mut malformed) = (false, 0);
+        // Models that the talk is too long for.
+        let mut long = Vec::new();
+        // What arrived of a reply that broke off or said nothing.
+        let mut broke = None;
         let shown = openrouter::digest(talk);
-        for model in models {
+        for free in models {
+            let model = free.model;
             let seen = {
                 let state = inner.lock();
                 if state.refused.contains(&(model, shown)) {
@@ -479,40 +578,108 @@ impl Inner {
                     state.sight.get(model).copied()
                 }
             };
-            match asked.step(model, seen, cut) {
+            match asked.step(free, seen, cut) {
                 Ok((step, sight)) => {
                     let mut state = inner.lock();
                     if let Some(sight) = sight {
                         state.sight.insert(model, sight);
                     }
                     // Another model took the same talk, so it was the pictures.
-                    for model in refused {
+                    for model in refused.drain(..) {
                         state.refused.insert((model, shown));
+                    }
+                    let broken = step.cut || (step.say.trim().is_empty() && step.calls.is_empty());
+                    if broken {
+                        state.note_failure(model);
                     }
                     drop(state);
                     Self::count_in_background(inner);
-                    return Ok(step);
+                    if !broken {
+                        return Ok(step);
+                    }
+                    broke = Some(step);
                 }
-                Err(openrouter::No::Next(trouble)) => last = trouble,
-                Err(openrouter::No::Trouble(trouble)) => return Err(trouble),
-                // The model that sees pictures is asked first. When it refuses
-                // the request, the text model is still to be asked.
-                Err(openrouter::No::Shape) if openrouter::pictures(talk) => {
-                    refused.push(model);
-                    last = Trouble::Broken;
-                }
-                Err(openrouter::No::Shape) => return Err(Trouble::Broken),
-                Err(openrouter::No::Key) => {
-                    inner.end_free(epoch, true, None);
-                    return Err(Trouble::SignedOut);
-                }
+                // Money is told of, whichever connection it was.
                 Err(openrouter::No::Charged) => {
                     inner.end_free(epoch, false, Some(SignInProblem::Charged));
                     return Err(Trouble::Charged);
                 }
+                // Stopped: nothing more is sent, and nothing is held against
+                // the model.
+                Err(_) if cut.is_cut() => return Err(Trouble::Failed),
+                // What a connection that is gone was told says nothing about
+                // the present one.
+                Err(_) if !connected() => return Err(Trouble::NeedsBrain),
+                Err(openrouter::No::Key) => {
+                    inner.end_free(epoch, true, None);
+                    return Err(Trouble::SignedOut);
+                }
+                Err(openrouter::No::Busy(seconds)) => {
+                    let wait = seconds.unwrap_or(60).saturating_mul(1000);
+                    inner.lock().rest(model, wait, false);
+                }
+                Err(openrouter::No::Failed) => {
+                    inner.lock().note_failure(model);
+                    failed = true;
+                }
+                Err(openrouter::No::Gone) => {
+                    let mut state = inner.lock();
+                    state.rest(model, GONE_REST, true);
+                    state.listed = None;
+                }
+                // Another model may have more room.
+                Err(openrouter::No::Trouble(Trouble::TooLong)) => long.push(model),
+                Err(openrouter::No::Trouble(trouble)) => return Err(trouble),
+                // The model that sees pictures is asked first. When it refuses
+                // the request, the text model is still to be asked.
+                Err(openrouter::No::Shape) if pictures => refused.push(model),
+                // One other model may take it. Not more.
+                Err(openrouter::No::Shape) => {
+                    malformed += 1;
+                    if malformed == 2 {
+                        return Err(Trouble::Broken);
+                    }
+                }
+                Err(openrouter::No::Spent) => break,
             }
         }
-        Err(last)
+        // The loop goes on from what did arrive.
+        if let Some(step) = broke {
+            return Ok(step);
+        }
+        if failed {
+            return Err(if long.is_empty() {
+                Trouble::Failed
+            } else {
+                Trouble::Crowded { until: None }
+            });
+        }
+        // Nobody is left: the wait is until the first of them has rested. When
+        // the talk was too long for one, only a model that rests and is still
+        // to be had may take it.
+        let first = {
+            let state = inner.lock();
+            let resting = named
+                .iter()
+                .filter(|free| !long.contains(&free.model))
+                .filter_map(|free| state.resting.get(free.model))
+                .filter(|rest| long.is_empty() || !rest.gone);
+            resting.copied().min_by_key(|rest| rest.until)
+        };
+        Err(match first {
+            Some(Rest { until, gone: true }) => Trouble::NoModel {
+                until: Some(UnixMillis(until)),
+            },
+            Some(Rest { until, .. }) if !long.is_empty() => Trouble::Crowded {
+                until: Some(UnixMillis(until)),
+            },
+            Some(Rest { until, .. }) => Trouble::Busy {
+                until: Some(UnixMillis(until)),
+            },
+            None if none => Trouble::NoModel { until: None },
+            None if !long.is_empty() => Trouble::TooLong,
+            None => Trouble::Broken,
+        })
     }
 
     fn sign_in(inner: &Arc<Self>) {
@@ -763,12 +930,12 @@ impl Inner {
             "store": false,
             "stream": true,
         });
-        if let Some(tools) = responses::tools(tools, grouped) {
-            body["tools"] = tools;
+        if let Some(sent) = responses::tools(tools, grouped) {
+            body["tools"] = sent;
         }
         if let Some(base) = &self.test {
             return self
-                .post(base, &body, None, cut)
+                .post(base, &body, None, tools, cut)
                 .map_err(|failure| match failure {
                     Failure::Trouble(trouble) => trouble,
                     Failure::Unauthorized => Trouble::SignedOut,
@@ -788,10 +955,13 @@ impl Inner {
         loop {
             let result = self.model(&token, epoch, cut).and_then(|model| {
                 body["model"] = model.into();
-                self.post(&self.openai.api, &body, Some(&token), cut)
+                self.post(&self.openai.api, &body, Some(&token), tools, cut)
             });
             return match result {
                 Ok(step) => Ok(step),
+                // What an account that was left is told says nothing about the
+                // present one.
+                Err(_) if !cut.is_cut() && self.lock().epoch != epoch => Err(Trouble::NeedsBrain),
                 Err(Failure::Trouble(trouble)) => Err(trouble),
                 Err(Failure::Unauthorized) if again => {
                     again = false;
@@ -804,8 +974,6 @@ impl Inner {
                 }
                 Err(Failure::NotEligible) => {
                     let mut state = self.lock();
-                    // A late word about an account that was left says nothing
-                    // about the present one.
                     if state.epoch == epoch {
                         state.not_eligible = true;
                         state.problem = None;
@@ -830,6 +998,7 @@ impl Inner {
         base: &str,
         body: &Value,
         token: Option<&str>,
+        tools: &[ToolSpec],
         cut: &http::Cut,
     ) -> Result<Step, Failure> {
         let url = http::Url::parse(&format!("{base}/v1/responses")).ok_or(Trouble::Broken)?;
@@ -843,8 +1012,14 @@ impl Inner {
             },
             cut,
         )
-        .map_err(|_| Trouble::Offline)?;
-        responses::step(response)
+        .map_err(|error| {
+            if http::reached(&error) {
+                Trouble::Failed
+            } else {
+                Trouble::Offline
+            }
+        })?;
+        responses::step(response, tools)
     }
 
     /// The chosen model. The list is read once after the program starts; the

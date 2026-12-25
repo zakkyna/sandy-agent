@@ -1741,6 +1741,456 @@ fn the_answer_names_files_as_the_person_sees_them() {
     );
 }
 
+const MINUTE: u64 = 60_000;
+
+/// Moves the clock to just before the wait ends, where nothing is asked, and
+/// then to its end.
+fn after_minutes(desk: &Desk, minutes: u64, brain: &Prepared, tools: &Bench) -> Value {
+    desk.clock
+        .0
+        .fetch_add(minutes * MINUTE - 1, Ordering::SeqCst);
+    let asked = brain.shown.lock().unwrap().len();
+    work(desk, 0, brain, tools);
+    assert_eq!(brain.shown.lock().unwrap().len(), asked, "too early");
+    desk.clock.0.fetch_add(1, Ordering::SeqCst);
+    work(desk, 0, brain, tools)
+}
+
+// Fault: the server is reached and fails, for an hour. Each wait is longer than
+// the one before, the job stops by itself, and closing the program in between
+// changes nothing. A free day has 50 requests.
+#[test]
+fn a_failing_server_is_waited_for_longer_and_then_given_up() {
+    let mut desk = Desk::new();
+    let tools = Bench::default();
+    desk.ask("Hello", &[("notes.txt", b"mine")]);
+    let brain = Prepared::new(std::iter::repeat_n(Err(Trouble::Failed), 6));
+    let turn = work(&desk, 0, &brain, &tools);
+    assert_eq!(state(&turn), ("needs_review", "offline"));
+    for minutes in [1, 2, 4, 8] {
+        desk.reopen();
+        let turn = after_minutes(&desk, minutes, &brain, &tools);
+        assert_eq!(state(&turn), ("needs_review", "offline"), "{minutes}");
+    }
+    desk.reopen();
+    let turn = after_minutes(&desk, 15, &brain, &tools);
+    assert_eq!(state(&turn), ("needs_review", "broken"));
+    desk.clock.0.fetch_add(86_400_000, Ordering::SeqCst);
+    // Asking again would panic: nothing is left prepared.
+    work(&desk, 0, &brain, &tools);
+    assert_eq!(brain.shown.lock().unwrap().len(), 6);
+    // The person tries again, and the waits begin anew.
+    assert_eq!(desk.control(0, "resume")["status"], "ok");
+    let brain = Prepared::new([Err(Trouble::Failed), say("Back.")]);
+    work(&desk, 0, &brain, &tools);
+    let turn = after_minutes(&desk, 1, &brain, &tools);
+    assert_eq!(turn["reply"]["text"], "Back.");
+}
+
+// Fault: there is no internet for hours. Nothing of a free day is used up, so
+// the job asks every minute for as long as it lasts, and goes on within a minute
+// of the connection coming back.
+#[test]
+fn without_internet_it_asks_every_minute_for_as_long_as_it_lasts() {
+    let mut desk = Desk::new();
+    let tools = Bench::default();
+    desk.ask("Hello", &[]);
+    let mut steps: Vec<_> = std::iter::repeat_n(Err(Trouble::Offline), 9).collect();
+    steps.push(say("Back."));
+    let brain = Prepared::new(steps);
+    work(&desk, 0, &brain, &tools);
+    for tried in 1..9 {
+        desk.reopen();
+        let turn = after_minutes(&desk, 1, &brain, &tools);
+        assert_eq!(state(&turn), ("needs_review", "offline"), "{tried}");
+    }
+    let turn = after_minutes(&desk, 1, &brain, &tools);
+    assert_eq!(turn["reply"]["text"], "Back.");
+}
+
+// Fault: a company stays busy, or its model stays away, and each time names a
+// short wait. The job does not ask for the rest of the day.
+#[test]
+fn a_busy_or_missing_model_is_given_up_too() {
+    for (code, gone) in [("busy", false), ("no_model", true)] {
+        let desk = Desk::new();
+        let tools = Bench::default();
+        desk.ask("Hello", &[]);
+        let start = desk.clock.0.load(Ordering::SeqCst);
+        // The first names an hour, which is waited for.
+        let named = |at: u64| {
+            let until = Some(UnixMillis(at));
+            Err(if gone {
+                Trouble::NoModel { until }
+            } else {
+                Trouble::Busy { until }
+            })
+        };
+        let mut steps = vec![named(start + 60 * MINUTE)];
+        steps.extend((0..5).map(|_| named(start)));
+        let brain = Prepared::new(steps);
+        work(&desk, 0, &brain, &tools);
+        for minutes in [60, 2, 4, 8, 15] {
+            after_minutes(&desk, minutes, &brain, &tools);
+        }
+        let turn = desk.turn(0);
+        assert_eq!(state(&turn), ("needs_review", code));
+        assert_eq!(turn["work"]["trouble"], json!({"code":code}), "no time");
+    }
+}
+
+// Use: a long job meets a failing server now and then. Each step that comes
+// through starts the count again.
+#[test]
+fn a_step_that_comes_through_starts_the_waits_anew() {
+    let desk = Desk::new();
+    let tools = Bench::default();
+    desk.ask("A list", &[]);
+    let brain = Prepared::new([
+        Err(Trouble::Failed),
+        Err(Trouble::Failed),
+        write("a", "list.txt", "rice"),
+        Err(Trouble::Failed),
+        say("Here."),
+    ]);
+    work(&desk, 0, &brain, &tools);
+    after_minutes(&desk, 1, &brain, &tools);
+    after_minutes(&desk, 2, &brain, &tools);
+    let turn = after_minutes(&desk, 1, &brain, &tools);
+    assert_eq!(state(&turn).0, "finished");
+    assert_eq!(desk.file_bytes(&turn["reply"]["files"][0]), b"rice");
+}
+
+/// A reply that broke off, with what had arrived of it.
+fn cut(say: &str, calls: Result<Step, Trouble>) -> Result<Step, Trouble> {
+    let mut step = calls?;
+    step.say = say.into();
+    step.cut = true;
+    Ok(step)
+}
+
+// Fault: a weak model's reply breaks off in the middle of a call. What arrived
+// of the call may be silently incomplete, so it does not run; the job goes on.
+#[test]
+fn a_cut_off_reply_runs_nothing_and_the_job_goes_on() {
+    let desk = Desk::new();
+    let tools = Bench::default();
+    desk.ask("A list", &[]);
+    let brain = Prepared::new([
+        cut("", write("a", "list.txt", "ri")),
+        write("b", "list.txt", "rice"),
+        say("Here."),
+    ]);
+    let turn = work(&desk, 0, &brain, &tools);
+    assert_eq!(state(&turn).0, "finished");
+    assert_eq!(tools.ran(), ["write_file b"]);
+    assert_eq!(desk.file_bytes(&turn["reply"]["files"][0]), b"rice");
+    let shown = brain.shown.lock().unwrap();
+    let Outcome::Refused(words) = last_outcome(&shown[1]) else {
+        panic!("{:?}", shown[1]);
+    };
+    assert!(
+        words.starts_with("Not done: your reply was cut off."),
+        "{words}"
+    );
+    assert!(sandy_words(&shown[1]).starts_with("Your last reply was cut off."));
+}
+
+// Fault: a long answer breaks off and comes in pieces. The person gets all of
+// it, not only the last piece.
+#[test]
+fn an_answer_that_came_in_pieces_is_whole() {
+    let desk = Desk::new();
+    desk.ask("A long letter", &[]);
+    let brain = Prepared::new([
+        cut("Dear Sir,", say("")),
+        cut("the tap leaks.", say("")),
+        say("Yours, Ana"),
+    ]);
+    let turn = work(&desk, 0, &brain, &Bench::default());
+    assert_eq!(
+        turn["reply"]["text"],
+        "Dear Sir,\n\nthe tap leaks.\n\nYours, Ana"
+    );
+}
+
+// Fault: a reply comes with nothing in it.
+#[test]
+fn an_empty_reply_is_asked_about_again() {
+    let desk = Desk::new();
+    desk.ask("Hello", &[]);
+    let brain = Prepared::new([say(""), say("Hi.")]);
+    let turn = work(&desk, 0, &brain, &Bench::default());
+    assert_eq!(turn["reply"]["text"], "Hi.");
+    let words = sandy_words(&brain.shown.lock().unwrap()[1]);
+    assert!(
+        words.starts_with("Your last reply had nothing in it."),
+        "{words}"
+    );
+}
+
+// Fault: every reply breaks. The third in a row ends the job, also when the
+// program was closed in between, and a step that comes through starts anew.
+// What was already made is handed over.
+#[test]
+fn the_third_broken_reply_in_a_row_ends_the_job() {
+    let mut desk = Desk::new();
+    let tools = Bench::default();
+    desk.ask("A list", &[]);
+    let brain = Prepared::new([
+        cut("", write("a", "list.txt", "r")),
+        say(""),
+        write("b", "list.txt", "rice"),
+        cut("", write("c", "list.txt", "r")),
+        say(""),
+        Err(Trouble::Offline),
+    ]);
+    assert_eq!(state(&work(&desk, 0, &brain, &tools)).1, "offline");
+    desk.reopen();
+    desk.clock.0.fetch_add(MINUTE, Ordering::SeqCst);
+    // A fourth question would panic: one step is prepared.
+    let brain = Prepared::new([cut("", write("d", "list.txt", "r"))]);
+    let turn = work(&desk, 0, &brain, &tools);
+    assert_eq!(state(&turn), ("finished", ""));
+    assert_eq!(turn["reply"]["wordsMissing"], true);
+    assert_eq!(desk.file_bytes(&turn["reply"]["files"][0]), b"rice");
+    assert_eq!(tools.ran(), ["write_file b"]);
+}
+
+// Fault: a model names a tool that is not there, or sends arguments that cannot
+// be read. Nothing runs, and it is told what is there and what arrived.
+#[test]
+fn a_call_that_cannot_run_says_why() {
+    let desk = Desk::new();
+    let tools = Bench::default();
+    desk.ask("A list", &[]);
+    let unread = format!("{{start {} the end", "x".repeat(200));
+    let brain = Prepared::new([
+        call("c1", "wipe_disk", json!({})),
+        call("c2", "write_file", Value::String(unread.clone())),
+        say("I could not."),
+    ]);
+    work(&desk, 0, &brain, &tools);
+    assert!(tools.ran().is_empty());
+    let shown = brain.shown.lock().unwrap();
+    let words = |at: usize| match last_outcome(&shown[at]) {
+        Outcome::Refused(words) => words.clone(),
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(
+        words(1),
+        "There is no such tool. The tools are: read_file, write_file, run_program, send_mail."
+    );
+    let tail = &unread[unread.len() - 80..];
+    assert_eq!(
+        words(2),
+        format!("The arguments are not a JSON object. The last characters received: {tail}")
+    );
+}
+
+/// A read of a file that is not there, which comes to the same every time.
+fn read_missing(id: &str, name: &str) -> Result<Step, Trouble> {
+    call(id, "read_file", json!({"path":format!("work/{name}.txt")}))
+}
+
+// Fault: a weak model goes round between two, three or four calls and is told
+// the same each time. Seen only one call at a time, such a job runs to 60 calls,
+// more than a free day has.
+#[test]
+fn a_group_of_calls_that_comes_back_three_times_ends_the_tools() {
+    for group in [2, 3, 4] {
+        let mut desk = Desk::new();
+        desk.ask("A list", &[]);
+        let tools = Bench::default();
+        let mut steps: Vec<_> = (0..group * 3 - 1)
+            .map(|at| read_missing(&format!("c{at}"), &(at % group).to_string()))
+            .collect();
+        steps.push(Err(Trouble::Offline));
+        work(&desk, 0, &Prepared::new(steps), &tools);
+        // The count does not start again after a restart.
+        desk.reopen();
+        desk.clock.0.fetch_add(MINUTE, Ordering::SeqCst);
+        let brain = Prepared::new([
+            read_missing("last", &(group - 1).to_string()),
+            say("I could not."),
+        ]);
+        assert_eq!(state(&work(&desk, 0, &brain, &tools)).0, "finished");
+        assert_eq!(tools.ran().len(), group * 3, "{group}");
+        let words = sandy_words(&brain.shown.lock().unwrap()[1]);
+        assert!(words.contains("Use no more tools"), "{words}");
+    }
+}
+
+// Fault: a model repeats a call. From the second time on it is told that the
+// result will not change, before the job's tools are ended.
+#[test]
+fn a_repeated_call_is_warned_about() {
+    let desk = Desk::new();
+    desk.ask("A list", &[]);
+    let brain = Prepared::new([
+        read_missing("a", "x"),
+        read_missing("b", "y"),
+        read_missing("c", "x"),
+        say("I could not."),
+    ]);
+    work(&desk, 0, &brain, &Bench::default());
+    let shown = brain.shown.lock().unwrap();
+    let words = |at: usize| match last_outcome(&shown[at]) {
+        Outcome::Refused(words) => words.clone(),
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(words(1), "There is no such file.");
+    assert_eq!(words(2), "There is no such file.");
+    assert_eq!(
+        words(3),
+        "There is no such file.\nSame call, same result as above. Repeating it will not change it. Do it another way or answer with what you have."
+    );
+}
+
+// Use: a script is run, then its output is looked at, again and again, while a
+// file grows. A program that ran well does not count as going round.
+#[test]
+fn a_group_with_a_program_that_ran_well_is_not_a_circle() {
+    let desk = Desk::new();
+    desk.ask("A long book", &[]);
+    let tools = Bench::running(|_, _, _| Some(done("exit: 0\nstdout:\nsaved", &[])));
+    let mut steps = Vec::new();
+    for at in 0..3 {
+        steps.push(run(&format!("r{at}")));
+        steps.push(read_missing(&format!("c{at}"), "log"));
+    }
+    steps.push(run("last"));
+    steps.push(say("Done."));
+    let brain = Prepared::new(steps);
+    assert_eq!(state(&work(&desk, 0, &brain, &tools)).0, "finished");
+    assert_eq!(tools.ran().len(), 7);
+    let shown = brain.shown.lock().unwrap();
+    let Outcome::Done { text, .. } = last_outcome(&shown[7]) else {
+        panic!("{:?}", shown[7]);
+    };
+    assert_eq!(text, "exit: 0\nstdout:\nsaved", "no warning");
+}
+
+// Fault: a long answer breaks off, comes in pieces and names out/. All of it is
+// asked about once more. Where that brings nothing, or only a piece, all of the
+// first answer stays, with the files named as the person sees them, and the
+// piece is not kept to be sent back.
+#[test]
+fn an_answer_in_pieces_that_names_an_inner_folder_stays_whole() {
+    let mut piece = cut("Only a pie", say("")).unwrap();
+    piece.keep = Some("[\"the piece\"]".into());
+    for (second, told) in [
+        (
+            Err(Trouble::Offline),
+            "First part.\n\nIt is a.txt, in out/.",
+        ),
+        (Ok(piece), "First part.\n\nIt is a.txt, in out/."),
+        (say("It is made."), "It is made."),
+    ] {
+        let desk = Desk::new();
+        desk.ask("Make it", &[]);
+        let tools = sorts(&[("a.txt", "a")]);
+        let brain = Prepared::new([
+            run("a"),
+            cut("First part.", say("")),
+            say("It is out/a.txt, in out/."),
+            second,
+        ]);
+        let turn = work(&desk, 0, &brain, &tools);
+        assert_eq!(state(&turn), ("finished", ""), "{turn}");
+        assert_eq!(turn["reply"]["text"], told);
+        assert_eq!(brain.shown.lock().unwrap().len(), 4);
+        desk.ask("Thanks", &[]);
+        let brain = Prepared::new([say("Yes.")]);
+        work(&desk, 1, &brain, &Bench::default());
+        let shown = brain.shown.lock().unwrap();
+        assert!(
+            !shown[0]
+                .iter()
+                .any(|entry| matches!(entry, Entry::Said { keep: Some(_), .. })),
+            "{:?}",
+            shown[0]
+        );
+    }
+}
+
+// Fault: the file is made, and then only the closing words fail to come, three
+// times. The person gets the file and is told that words are missing.
+#[test]
+fn a_made_file_is_handed_over_when_the_closing_words_never_come() {
+    let desk = Desk::new();
+    desk.ask("A list", &[]);
+    let brain = Prepared::new([write("w", "list.txt", "rice"), say(""), say(" \n"), say("")]);
+    let turn = work(&desk, 0, &brain, &Bench::default());
+    assert_eq!(state(&turn), ("finished", ""), "{turn}");
+    assert_eq!(desk.file_bytes(&turn["reply"]["files"][0]), b"rice");
+    assert_eq!(turn["reply"]["wordsMissing"], true);
+    assert_eq!(turn["reply"]["text"].as_str().map(str::trim), Some(""));
+    assert_eq!(desk.folders(), 0);
+    // The next request knows what happened, and an ordinary answer says nothing
+    // of missing words.
+    desk.ask("Thanks", &[]);
+    let next = Prepared::new([say("Gladly.")]);
+    let turn = work(&desk, 1, &next, &Bench::default());
+    assert!(turn["reply"].get("wordsMissing").is_none(), "{turn}");
+    let shown = next.shown.lock().unwrap();
+    assert!(
+        shown[0]
+            .iter()
+            .any(|entry| matches!(entry, Entry::Said { files, .. }
+            if files == &["results/list.txt"])),
+        "{:?}",
+        shown[0]
+    );
+}
+
+// Fault: the replies are cut off and no file opens. The job ends as before, and
+// Try again asks the brain again.
+#[test]
+fn without_a_file_that_opens_broken_replies_still_end_the_job() {
+    let desk = Desk::new();
+    desk.ask("A list", &[]);
+    let brain = Prepared::new([write("w", "list.txt", "damaged"), say(""), say(""), say("")]);
+    let turn = work(&desk, 0, &brain, &Bench::default());
+    assert_eq!(state(&turn), ("needs_review", "broken"));
+    desk.control(0, "resume");
+    let brain = Prepared::new([say("")]);
+    assert_eq!(
+        state(&work(&desk, 0, &brain, &Bench::default())),
+        ("needs_review", "broken")
+    );
+    assert_eq!(brain.shown.lock().unwrap().len(), 1);
+}
+
+// Use: a person has something fixed step by step: change, check, change, check.
+// The second check says the same, and was rightly made again.
+#[test]
+fn a_check_made_again_after_a_change_is_not_called_the_same() {
+    let desk = Desk::new();
+    desk.ask("Fix it", &[]);
+    let tools = Bench::running(|_, call, _| {
+        Some(match call.arguments["check"].as_bool() {
+            Some(true) => done("exit: 1\nstderr:\nwrong", &[]),
+            _ => done("exit: 0\n", &[]),
+        })
+    });
+    let edit = |id, n| call(id, "run_program", json!({"edit":n}));
+    let check = |id| call(id, "run_program", json!({"check":true}));
+    let brain = Prepared::new([
+        edit("a", 0),
+        check("b"),
+        edit("c", 1),
+        check("d"),
+        say("Still wrong."),
+    ]);
+    work(&desk, 0, &brain, &tools);
+    let shown = brain.shown.lock().unwrap();
+    assert_eq!(
+        last_outcome(&shown[4]),
+        &done("exit: 1\nstderr:\nwrong", &[])
+    );
+}
+
 // Use: a person asks only to rename one month folder. The files in the others
 // are not new versions, and a changed one still is.
 #[test]

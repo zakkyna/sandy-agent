@@ -699,25 +699,32 @@ fn a_sign_in_cancelled_on_the_way_leaves_no_session() {
     until(|| openai.world.lock().unwrap().revoked == ["r0"]);
 }
 
-// Use: a person signs out of an account that may not be used and signs in with
-// another while the old question is still on its way.
+// Use: a person signs out of an account that may not be used, or whose limit is
+// used up, and signs in with another while the old question is still on its way.
+// The job then goes on with the new account.
 #[test]
 fn a_late_refusal_of_the_old_account_does_not_touch_the_new_one() {
-    let openai = Pretend::new();
-    let brain = openai.open();
-    openai.sign_in(&brain);
-    {
-        let mut world = openai.world.lock().unwrap();
-        world.answer = Some((403, "subscription_sharing_user_not_eligible"));
-        world.slow = 3000;
+    for answer in [
+        (403, "subscription_sharing_user_not_eligible"),
+        (429, "subscription_sharing_usage_limit_exceeded"),
+    ] {
+        let openai = Pretend::new();
+        let brain = openai.open();
+        openai.sign_in(&brain);
+        {
+            let mut world = openai.world.lock().unwrap();
+            world.answer = Some(answer);
+            world.slow = 3000;
+        }
+        std::thread::scope(|scope| {
+            let old = scope.spawn(|| ask(&brain));
+            until(|| !openai.asked("/v1/responses").is_empty());
+            brain.control(BrainControl::SignOut, None);
+            openai.world.lock().unwrap().answer = None;
+            assert_eq!(openai.sign_in(&brain), READY);
+            let old = old.join().unwrap();
+            assert_eq!(old, Err(Trouble::NeedsBrain), "{answer:?}");
+        });
+        assert_eq!(brain.state(), READY);
     }
-    std::thread::scope(|scope| {
-        let old = scope.spawn(|| ask(&brain));
-        until(|| !openai.asked("/v1/responses").is_empty());
-        brain.control(BrainControl::SignOut, None);
-        openai.world.lock().unwrap().answer = None;
-        assert_eq!(openai.sign_in(&brain), READY);
-        let _ = old.join();
-    });
-    assert_eq!(brain.state(), READY);
 }

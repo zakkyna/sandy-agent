@@ -8,8 +8,8 @@ use std::path::Path;
 /// The model that decides the next step. It keeps nothing between two steps.
 pub trait Brain: Send + Sync {
     /// `rules` is the general prompt, the same for every request. Every call in
-    /// `talk` is followed by its outcome. A step without words and calls is
-    /// [`Trouble::Broken`]. Once `stop` is set the result does not matter, but it
+    /// `talk` is followed by its outcome. A reply that broke off or has nothing
+    /// in it is a step too, which the loop goes on from. Once `stop` is set the result does not matter, but it
     /// has to come within a second.
     fn next(
         &self,
@@ -22,6 +22,12 @@ pub trait Brain: Send + Sync {
     /// Whether work that waits for a brain may go on. False after `next` said
     /// [`Trouble::SignedOut`] or [`Trouble::NeedsBrain`], until the person acts.
     fn ready(&self) -> bool;
+
+    /// Moves when the person signs in or out, so that what an earlier
+    /// connection was refused does not hold up work.
+    fn connection(&self) -> u64 {
+        0
+    }
 }
 
 /// One line of the conversation, as a brain is shown it.
@@ -57,6 +63,8 @@ pub struct Step {
     /// sealed reasoning. Only the adapter that wrote it reads it.
     pub keep: Option<String>,
     pub used: Usage,
+    /// The reply broke off before its end, so no call of it runs.
+    pub cut: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -110,8 +118,18 @@ pub enum Trouble {
     /// A price was reported where none may be.
     Charged,
     Offline,
+    /// The maker was reached and no step came of it. The person is told what
+    /// [`Trouble::Offline`] says.
+    Failed,
     /// More than the brain or one job can hold.
     TooLong,
+    /// Too long for one model, while the others are busy until this time, or
+    /// failed when there is none. A shorter talk may still be taken, and is
+    /// tried before this is waited out.
+    Crowded {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        until: Option<UnixMillis>,
+    },
     Broken,
 }
 

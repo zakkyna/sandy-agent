@@ -1,10 +1,12 @@
 //! The loop: ask the brain, run what it asks for, write both down, repeat.
 //! What it needs to go on after a crash is in the journal.
 use crate::names::one_name;
-use crate::store::journal::{Asked, Attached, CallRow, Handed, Job, LEFT_OUT, NewFile, StepRow};
+use crate::store::journal::{
+    Asked, Attached, BrokeOff, CUT, CallRow, Handed, Job, LEFT_OUT, NO_CLOSING, NewFile, StepRow,
+};
 use crate::workspace::Workspace;
 use sandy_core::agent::{
-    Brain, Entry, Outcome, RAN_WELL, Step, TIMED_OUT, ToolSpec, Tools, Trouble,
+    Brain, Call, Entry, Outcome, Picture, RAN_WELL, Step, TIMED_OUT, ToolSpec, Tools, Trouble,
 };
 use sandy_core::policy::gate::{Kind, allows, repeats};
 use sandy_core::ports::{Artifact, Artifacts, Cancellation, UnixMillis};
@@ -26,11 +28,24 @@ const MAX_TIME_MS: u64 = 15 * 60 * 1000;
 /// Older jobs the brain is shown, the one before the current one included.
 const MAX_OLDER: usize = 20;
 const MAX_FOLDER_FILES: usize = 50;
+/// How much of arguments that cannot be read the brain is shown.
+const SHOWN_ARGUMENTS: usize = 80;
 const MAX_HANDED_FILES: usize = 50;
 /// The times a made file that does not open goes back to the brain.
 const MAX_BAD_FILES: usize = 2;
 /// The steps in a row with the same calls and outcomes that end the tools.
 const MAX_SAME_STEPS: usize = 3;
+/// The most calls of a group whose coming back is noticed.
+const MAX_GROUP: usize = 4;
+/// Added to a call that only repeats an earlier one.
+const SAME_AGAIN: &str = "Same call, same result as above. Repeating it will not change it. Do it another way or answer with what you have.";
+/// The replies in a row that broke off or said nothing that end a job.
+const MAX_BROKEN_REPLIES: usize = 3;
+const CUT_CALL: &str =
+    "Not done: your reply was cut off. Send the call again, complete, in smaller parts.";
+const CUT_REPLY: &str =
+    "Your last reply was cut off. Do not repeat yourself. Go on in smaller pieces.";
+const EMPTY_REPLY: &str = "Your last reply had nothing in it. Go on and give an answer.";
 /// The levels of folders a handed file may lie in, and the bytes of each name.
 const MAX_DEPTH: usize = 5;
 const MAX_FOLDER_BYTES: usize = 80;
@@ -54,10 +69,10 @@ pub fn run(workspace: &Workspace, brain: &dyn Brain, tools: &dyn Tools) {
             tools.end(&entry.path());
         }
     }
-    let (mut was_ready, mut aside) = (None, HashMap::new());
+    let (mut was, mut aside) = (None, HashMap::new());
     while !workspace.closed() {
         let seen = workspace.signals();
-        match once(workspace, brain, tools, &mut was_ready, &mut aside) {
+        match once(workspace, brain, tools, &mut was, &mut aside) {
             Ok(true) => {}
             // A second is short enough for work that waits for a time or a brain.
             Ok(false) => workspace.wait(Some(seen), Duration::from_secs(1)),
@@ -68,8 +83,8 @@ pub fn run(workspace: &Workspace, brain: &dyn Brain, tools: &dyn Tools) {
 
 /// Works until no job can go on.
 pub fn run_until_idle(workspace: &Workspace, brain: &dyn Brain, tools: &dyn Tools) {
-    let (mut was_ready, mut aside) = (None, HashMap::new());
-    while once(workspace, brain, tools, &mut was_ready, &mut aside) == Ok(true) {}
+    let (mut was, mut aside) = (None, HashMap::new());
+    while once(workspace, brain, tools, &mut was, &mut aside) == Ok(true) {}
 }
 
 /// Jobs, each at its revision, whose progress could not be written down. Asking
@@ -81,24 +96,28 @@ fn once(
     workspace: &Workspace,
     brain: &dyn Brain,
     tools: &dyn Tools,
-    was_ready: &mut Option<bool>,
+    // The connection that was ready when last looked, when one was.
+    was: &mut Option<Option<u64>>,
     aside: &mut Aside,
 ) -> Result<bool, RefusalCode> {
     if workspace.closed() {
         return Ok(false);
     }
     let store = &workspace.store;
-    // Only when it turns ready: a brain that is ready and still refuses would
-    // otherwise be asked without end. A limit ends early only when the brain was
-    // seen away first, as when another account is signed in.
-    let ready = brain.ready();
-    let turned = ready && *was_ready != Some(true);
+    // Only when it turns ready or is another connection than before, as when
+    // the person signed out and in while a request was running: a brain that is
+    // ready and still refuses would otherwise be asked without end. A limit ends
+    // early only when the brain was seen away first, as when another account is
+    // signed in.
+    let connection = brain.connection();
+    let now = brain.ready().then_some(connection);
+    let turned = now.is_some() && *was != Some(now);
     store.wake(
         workspace.clock.now(),
         turned,
-        ready && *was_ready == Some(false),
+        now.is_some() && *was == Some(None),
     )?;
-    *was_ready = Some(ready);
+    *was = Some(now);
     // What could not be written down may fit now. A job that is no longer held
     // is left alone by the write.
     aside.retain(|_, job| {
@@ -658,35 +677,106 @@ fn person(asked: &Asked, paths: &Paths, talk: &mut Vec<Entry>) {
 /// Whether a call cannot have got the job further: it only read, it did not run,
 /// or its program ended with an error. One that the time limit ended may have got
 /// further.
-fn got_nowhere(row: &CallRow) -> bool {
-    match (&row.outcome, row.kind) {
-        (Some(Outcome::Refused(_)), _) | (_, Some(Kind::Read)) => true,
-        (Some(Outcome::Done { text, .. }), Some(Kind::Run)) => {
+fn got_nowhere(outcome: &Outcome, kind: Option<Kind>) -> bool {
+    match (outcome, kind) {
+        (Outcome::Refused(_), _) | (_, Some(Kind::Read)) => true,
+        (Outcome::Done { text, .. }, Some(Kind::Run)) => {
             !text.starts_with(RAN_WELL) && !text.starts_with(TIMED_OUT)
         }
         _ => false,
     }
 }
 
-/// Whether the brain goes in a circle: its last steps got it nowhere, asked for
-/// the same and were told the same. A call that ran well may have changed a
-/// file, so it does not count. Read from the journal, so that a restart changes
-/// nothing.
-fn circling(steps: &[StepRow]) -> bool {
-    fn done(step: &StepRow) -> impl Iterator<Item = (&str, &Value, &Option<Outcome>)> {
-        step.calls
-            .iter()
-            .map(|row| (row.call.tool.as_str(), &row.call.arguments, &row.outcome))
-    }
-    let Some(from) = steps.len().checked_sub(MAX_SAME_STEPS) else {
-        return false;
+/// What a call came to, without what Sandy added to it.
+fn came_to(outcome: &Outcome) -> (bool, &str, &[Picture]) {
+    let (refused, words, pictures): (_, _, &[Picture]) = match outcome {
+        Outcome::Refused(words) => (true, words, &[]),
+        Outcome::Done { text, pictures, .. } => (false, text, pictures),
     };
-    let last = &steps[from..];
-    last.iter().all(|step| {
-        !step.calls.is_empty()
-            && step.calls.iter().all(got_nowhere)
-            && done(step).eq(done(&last[0]))
-    })
+    let words = words
+        .strip_suffix(SAME_AGAIN)
+        .and_then(|words| words.strip_suffix('\n'))
+        .unwrap_or(words);
+    (refused, words, pictures)
+}
+
+/// Whether two calls asked for the same and were told the same.
+fn same((call, outcome): (&Call, &Outcome), (other, told): (&Call, &Outcome)) -> bool {
+    call.tool == other.tool
+        && call.arguments == other.arguments
+        && came_to(outcome) == came_to(told)
+}
+
+/// The calls of these steps that have an outcome, in order.
+fn ended(steps: &[StepRow]) -> impl Iterator<Item = (&CallRow, &Outcome)> {
+    steps
+        .iter()
+        .flat_map(|step| &step.calls)
+        .filter_map(|row| Some((row, row.outcome.as_ref()?)))
+}
+
+/// Whether the brain goes in a circle: its last steps, or its last calls in
+/// groups of two to four, got it nowhere, asked for the same and were told the
+/// same. A call that ran well may have changed a file, so it does not count.
+/// Read from the journal, so that a restart changes nothing.
+fn circling(steps: &[StepRow]) -> bool {
+    // Whether the last `MAX_SAME_STEPS` groups of `size` calls are one group.
+    let repeated = |calls: &[(&CallRow, &Outcome)], size: usize| {
+        let Some(from) = calls.len().checked_sub(size * MAX_SAME_STEPS) else {
+            return false;
+        };
+        let last = &calls[from..];
+        last.iter().all(|(row, told)| got_nowhere(told, row.kind))
+            && last
+                .iter()
+                .zip(&last[size..])
+                .all(|(a, b)| same((&a.0.call, a.1), (&b.0.call, b.1)))
+    };
+    // Steps of more calls than a group holds are compared whole.
+    let whole = steps.len().checked_sub(MAX_SAME_STEPS).is_some_and(|from| {
+        let last = &steps[from..];
+        let size = last[0].calls.len();
+        size > 0
+            && last.iter().all(|step| step.calls.len() == size)
+            && repeated(&ended(last).collect::<Vec<_>>(), size)
+    });
+    let since = steps.iter().rposition(|step| step.sandy);
+    let calls: Vec<_> = ended(&steps[since.map_or(0, |at| at + 1)..]).collect();
+    whole || (2..=MAX_GROUP).any(|size| repeated(&calls, size))
+}
+
+/// The steps before the replies at the end that broke off or said nothing, and
+/// how many those are. Each is followed by what Sandy said of it.
+fn before_broken(mut steps: &[StepRow]) -> (&[StepRow], usize) {
+    let mut broken = 0;
+    while let [before @ .., _, last] = steps
+        && last.sandy
+        && last.keep.as_deref() == Some(CUT)
+    {
+        steps = before;
+        broken += 1;
+    }
+    (steps, broken)
+}
+
+/// The answer that ends `steps`, with the pieces of it that came before in
+/// replies that broke off.
+fn whole_answer(steps: &[StepRow]) -> String {
+    let Some((last, mut before)) = steps.split_last() else {
+        return String::new();
+    };
+    let mut pieces = vec![last.say.as_str()];
+    while let [rest @ .., piece, told] = before
+        && told.sandy
+        && told.keep.as_deref() == Some(CUT)
+        && piece.calls.is_empty()
+    {
+        pieces.push(&piece.say);
+        before = rest;
+    }
+    pieces.retain(|piece| !piece.is_empty());
+    pieces.reverse();
+    pieces.join("\n\n")
 }
 
 /// A job as it went, step by step.
@@ -789,7 +879,7 @@ impl Turn<'_> {
             let steps = store.steps(&self.job.id)?;
             let calls: usize = steps.iter().map(|step| step.calls.len()).sum();
             if let Some(step) = steps.last()
-                && !step.sandy
+                && (!step.sandy || step.keep.as_deref() == Some(NO_CLOSING))
             {
                 if step.calls.is_empty() {
                     if self.hand_over(&steps, &paths, &handed)? {
@@ -798,7 +888,7 @@ impl Turn<'_> {
                     continue;
                 }
                 if step.calls.iter().any(|call| call.outcome.is_none()) {
-                    self.run_calls(step, calls - step.calls.len())?;
+                    self.run_calls(&steps, step, calls - step.calls.len())?;
                     continue;
                 }
             }
@@ -806,7 +896,9 @@ impl Turn<'_> {
             let again = steps
                 .last()
                 .is_some_and(|step| step.sandy && step.keep.as_deref() == Some(INNER_NAMES));
-            let last_is_ceiling = steps
+            // A reply that broke off leaves a job where it was.
+            let (before, broken) = before_broken(&steps);
+            let last_is_ceiling = before
                 .last()
                 .is_some_and(|step| step.sandy && step.keep.as_deref() == Some(CEILING));
             let ceiling = !again && (last_is_ceiling || self.at_ceiling(calls) || circling(&steps));
@@ -832,6 +924,12 @@ impl Turn<'_> {
             // there was stays: finished work does not wait to be said better.
             let asked = if again {
                 let mut step = asked.unwrap_or_default();
+                // No piece of an answer is asked for again.
+                if step.cut {
+                    step.cut = false;
+                    step.say.clear();
+                    step.keep = None;
+                }
                 if !step.calls.is_empty() {
                     // What it keeps may tell of calls that will not run.
                     step.calls.clear();
@@ -840,9 +938,8 @@ impl Turn<'_> {
                 if step.say.trim().is_empty() {
                     step.say = steps
                         .iter()
-                        .rev()
-                        .find(|step| !step.sandy)
-                        .map(|step| step.say.clone())
+                        .rposition(|step| !step.sandy)
+                        .map(|at| whole_answer(&steps[..=at]))
                         .unwrap_or_default();
                 }
                 Ok(step)
@@ -850,17 +947,36 @@ impl Turn<'_> {
                 asked
             };
             match asked {
-                Ok(step) if step.calls.is_empty() && step.say.trim().is_empty() => {
-                    return self.trouble(if ceiling {
-                        Trouble::TooLong
-                    } else {
-                        Trouble::Broken
-                    });
-                }
-                Ok(step) if ceiling && !step.calls.is_empty() => {
-                    return self.trouble(Trouble::TooLong);
-                }
                 Ok(step) => {
+                    let empty = step.calls.is_empty() && step.say.trim().is_empty();
+                    let broke_off = (step.cut || empty).then_some(BrokeOff {
+                        outcome: CUT_CALL,
+                        words: if empty { EMPTY_REPLY } else { CUT_REPLY },
+                    });
+                    if broke_off.is_some() && broken + 1 >= MAX_BROKEN_REPLIES {
+                        // Finished files are not lost for want of words.
+                        let made = self.made_what_opens();
+                        if self.cancelled() {
+                            break;
+                        }
+                        if made {
+                            store.add_sandy_step(
+                                &self.job,
+                                "Your closing words did not arrive. The person was handed the made files without them.",
+                                NO_CLOSING,
+                                self.workspace.clock.now(),
+                            )?;
+                            continue;
+                        }
+                        return self.trouble(if ceiling {
+                            Trouble::TooLong
+                        } else {
+                            Trouble::Broken
+                        });
+                    }
+                    if broke_off.is_none() && ceiling && !step.calls.is_empty() {
+                        return self.trouble(Trouble::TooLong);
+                    }
                     let known: Vec<_> = step
                         .calls
                         .iter()
@@ -871,10 +987,9 @@ impl Turn<'_> {
                         .collect();
                     self.kept(store.add_brain_step(
                         &self.job,
-                        &step.say,
-                        step.keep.as_deref(),
-                        step.used,
+                        &step,
                         &known,
+                        broke_off.as_ref(),
                         self.workspace.clock.now(),
                     ))?;
                 }
@@ -983,7 +1098,7 @@ impl Turn<'_> {
     ) -> Result<Step, Trouble> {
         let today = date(local(self.workspace.clock.now()));
         let rules = format!("{RULES}\nToday is {today}.\n");
-        let ask = |short: bool| {
+        let talk = |short: bool| {
             let mut talk = self
                 .talk(paths, handed, steps, short)
                 .map_err(|_| Trouble::Broken)?;
@@ -1001,10 +1116,23 @@ impl Turn<'_> {
                     )),
                 );
             }
-            self.brain.next(&rules, &talk, specs, self)
+            Ok(talk)
         };
-        match ask(false) {
-            Err(Trouble::TooLong) => ask(true),
+        let ask = |talk: &[Entry]| self.brain.next(&rules, talk, specs, self);
+        let whole = talk(false)?;
+        let mut step = ask(&whole);
+        // The shorter talk first, and only then the wait. The same talk again
+        // would only be refused again.
+        if matches!(step, Err(Trouble::TooLong | Trouble::Crowded { .. })) {
+            let shorter = talk(true)?;
+            if shorter != whole {
+                step = ask(&shorter);
+            }
+        }
+        match step {
+            Err(Trouble::Crowded { until }) => {
+                Err(until.map_or(Trouble::Failed, |at| Trouble::Busy { until: Some(at) }))
+            }
             step => step,
         }
     }
@@ -1063,17 +1191,24 @@ impl Turn<'_> {
         Ok(talk)
     }
 
-    /// Runs what is left of the calls of a step. `before` counts the calls of
-    /// the steps before it.
-    fn run_calls(&self, step: &StepRow, before: usize) -> Result<(), RefusalCode> {
+    /// Runs what is left of the calls of a step of the job's `steps`. `before`
+    /// counts the calls of the steps before it.
+    fn run_calls(
+        &self,
+        steps: &[StepRow],
+        step: &StepRow,
+        before: usize,
+    ) -> Result<(), RefusalCode> {
         let store = &self.workspace.store;
+        // What this run of the step came to, which `steps` does not have yet.
+        let mut new: Vec<(&Call, Option<Kind>, Outcome)> = Vec::new();
         for (at, row) in step.calls.iter().enumerate() {
             if row.outcome.is_some() {
                 continue;
             }
             let refusal = self.refusal(row, before + at);
             let (outcome, files) = match refusal {
-                Some(words) => (Outcome::Refused(words.into()), row.files.clone()),
+                Some(words) => (Outcome::Refused(words), row.files.clone()),
                 None => {
                     let mut files = self.tools.about(&self.folder, &row.call);
                     let asked = shown_names(&files);
@@ -1101,30 +1236,72 @@ impl Turn<'_> {
             if self.cancelled() {
                 return Ok(());
             }
+            // Only since the last call that did get somewhere: after a change,
+            // the same check is rightly made again.
+            let repeats = got_nowhere(&outcome, row.kind)
+                && ended(steps)
+                    .map(|(row, told)| (&row.call, row.kind, told))
+                    .chain(new.iter().map(|(call, kind, told)| (*call, *kind, told)))
+                    .fold(false, |seen, (call, kind, told)| {
+                        got_nowhere(told, kind)
+                            && (seen || same((call, told), (&row.call, &outcome)))
+                    });
+            let mut outcome = outcome;
+            if repeats {
+                let (Outcome::Refused(words) | Outcome::Done { text: words, .. }) = &mut outcome;
+                words.push('\n');
+                words.push_str(SAME_AGAIN);
+            }
             let now = self.workspace.clock.now();
             self.kept(store.end(&self.job, step.seq, row.ordinal, &outcome, &files, now))?;
+            new.push((&row.call, row.kind, outcome));
         }
         Ok(())
     }
 
     /// Why a call does not run, when it does not.
-    fn refusal(&self, row: &CallRow, number: usize) -> Option<&'static str> {
+    fn refusal(&self, row: &CallRow, number: usize) -> Option<String> {
         if row.begun {
             // It was cut off when the program ended.
-            return (!row.kind.is_some_and(repeats)).then_some(
-                "Not certain: this may have happened before the program stopped. It is not done again.",
-            );
+            return (!row.kind.is_some_and(repeats)).then(|| {
+                "Not certain: this may have happened before the program stopped. It is not done again."
+                    .into()
+            });
         }
         if row.kind.is_none() {
-            return Some("There is no such tool.");
+            let names: Vec<String> = self.tools.specs().into_iter().map(|t| t.name).collect();
+            return Some(format!(
+                "There is no such tool. The tools are: {}.",
+                names.join(", ")
+            ));
         }
         if !allows(row.kind) {
             return Some(
-                "Not allowed: this needs a yes of the person, and there is no way to ask yet.",
+                "Not allowed: this needs a yes of the person, and there is no way to ask yet."
+                    .into(),
             );
         }
+        if let Value::String(unread) = &row.call.arguments {
+            let from = unread.chars().count().saturating_sub(SHOWN_ARGUMENTS);
+            let end: String = unread.chars().skip(from).collect();
+            return Some(format!(
+                "The arguments are not a JSON object. The last characters received: {end}"
+            ));
+        }
         self.at_ceiling(number)
-            .then_some("Not done: the limit of work for one request is reached.")
+            .then(|| "Not done: the limit of work for one request is reached.".into())
+    }
+
+    /// Whether a file in out/ can be handed over.
+    fn made_what_opens(&self) -> bool {
+        if !self.tools.end(&self.folder) {
+            return false;
+        }
+        let checked = self.folder.with_extension("check");
+        remove_folder_if_there(&checked);
+        let drafts = self.open_drafts(&checked, Some(&mut Vec::new()));
+        remove_folder_if_there(&checked);
+        drafts.is_ok_and(|drafts| !drafts.is_empty())
     }
 
     /// Checks the made files and gives them to the person. False when the brain
@@ -1150,14 +1327,19 @@ impl Turn<'_> {
         let ceiling = steps
             .iter()
             .any(|step| step.sandy && step.keep.as_deref() == Some(CEILING));
+        let no_closing = steps
+            .iter()
+            .any(|step| step.sandy && step.keep.as_deref() == Some(NO_CLOSING));
+        // Nothing more is asked of the brain.
+        let last_chance = ceiling || no_closing;
         // Beside the job folder, where no script writes: what is checked here is
         // what is handed over.
         let checked = self.folder.with_extension("check");
         remove_folder_if_there(&checked);
-        // At the limit nothing is left to mend a file with: what opens is handed
-        // over, and what does not is named.
+        // At the limit, or with a brain that says no more, nothing is left to
+        // mend a file with: what opens is handed over, and what does not is named.
         let mut left_out = Vec::new();
-        let drafts = self.open_drafts(&checked, ceiling.then_some(&mut left_out));
+        let drafts = self.open_drafts(&checked, last_chance.then_some(&mut left_out));
         // A check cut off by Stop or by closing says nothing about the file.
         if (drafts.is_err() || !left_out.is_empty()) && self.cancelled() {
             remove_folder_if_there(&checked);
@@ -1191,8 +1373,9 @@ impl Turn<'_> {
                     files.push(file);
                 }
                 let answer = steps
-                    .last()
-                    .map(|step| (step.seq, as_seen(&step.say, seen)));
+                    .iter()
+                    .rposition(|step| !step.sandy)
+                    .map(|at| (steps[at].seq, as_seen(&whole_answer(&steps[..=at]), seen)));
                 let asked_again = steps
                     .iter()
                     .any(|step| step.sandy && step.keep.as_deref() == Some(INNER_NAMES));
@@ -1209,6 +1392,7 @@ impl Turn<'_> {
                     })
                     .collect();
                 if !asked_again
+                    && !no_closing
                     && answer
                         .as_ref()
                         .is_some_and(|(_, say)| names_any(say, &inner))
@@ -1225,8 +1409,12 @@ impl Turn<'_> {
                     Ok(true)
                 }
             }
-            Err(_) if ceiling => {
-                self.trouble(Trouble::TooLong)?;
+            Err(_) if last_chance => {
+                self.trouble(if ceiling {
+                    Trouble::TooLong
+                } else {
+                    Trouble::Broken
+                })?;
                 Ok(true)
             }
             Err(why) => {

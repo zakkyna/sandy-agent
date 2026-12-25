@@ -90,6 +90,10 @@ impl Cut {
         }
     }
 
+    pub fn is_cut(&self) -> bool {
+        self.cut.load(Ordering::SeqCst)
+    }
+
     fn hold(&self, stream: &TcpStream) -> io::Result<()> {
         let mut socket = self.socket.lock().unwrap();
         if self.cut.load(Ordering::SeqCst) {
@@ -164,6 +168,26 @@ fn connect(url: &Url) -> io::Result<TcpStream> {
     Err(failed)
 }
 
+/// An exchange that failed after the request had gone out.
+#[derive(Debug)]
+struct Unanswered;
+
+impl std::fmt::Display for Unanswered {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("no answer came")
+    }
+}
+
+impl std::error::Error for Unanswered {}
+
+/// Whether the other side was reached before the exchange failed, so that the
+/// request may have been counted there.
+pub fn reached(error: &io::Error) -> bool {
+    error
+        .get_ref()
+        .is_some_and(|inner| inner.is::<Unanswered>())
+}
+
 pub fn send(request: Request, cut: &Cut) -> io::Result<Response> {
     let url = request.url;
     let socket = connect(url)?;
@@ -207,8 +231,11 @@ pub fn send(request: Request, cut: &Cut) -> io::Result<Response> {
         stream.write_all(body)?;
     }
     stream.flush()?;
+    response(BufReader::new(stream)).map_err(|_| io::Error::other(Unanswered))
+}
 
-    let mut reader = BufReader::new(stream);
+/// Reads the head of the answer and gives its body to read.
+fn response(mut reader: BufReader<Box<dyn Duplex>>) -> io::Result<Response> {
     let status = line(&mut reader, HEAD_LINE)?
         .split(' ')
         .nth(1)
@@ -300,5 +327,36 @@ impl<R: BufRead> Read for Chunked<R> {
             return Err(io::ErrorKind::InvalidData.into());
         }
         Ok(read)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::net::TcpListener;
+
+    // Fault: the network is gone, or the server takes the request and answers
+    // nothing. Only the second can have used up one of the day's requests.
+    #[test]
+    fn a_request_that_went_out_is_told_from_one_that_did_not() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let there = format!("http://{}", listener.local_addr().unwrap());
+        std::thread::spawn(move || {
+            let (stream, _) = listener.accept().unwrap();
+            let mut reader = BufReader::new(stream);
+            while !line(&mut reader, HEAD_LINE).unwrap().is_empty() {}
+        });
+        let failed = |url: &str| {
+            let url = Url::parse(url).unwrap();
+            let request = Request {
+                url: &url,
+                body: None,
+                bearer: None,
+                patience: Duration::from_secs(5),
+            };
+            reached(&send(request, &Cut::default()).err().expect("no answer"))
+        };
+        assert!(failed(&there));
+        assert!(!failed("http://127.0.0.1:1"));
     }
 }

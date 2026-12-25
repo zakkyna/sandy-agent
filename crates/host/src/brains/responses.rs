@@ -1,12 +1,12 @@
 //! The OpenAI "Responses" format: the talk as a request, the event stream as a
 //! step.
-use super::http;
+use super::{http, mend};
 use crate::workspace::base64;
 use sandy_core::agent::{Call, Entry, Outcome, Step, ToolSpec, Trouble, Usage};
 use sandy_core::ports::UnixMillis;
 use serde_json::{Value, json};
 use std::collections::HashSet;
-use std::io::{BufRead, Read};
+use std::io::Read;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 /// ChatGPT sign-in takes function tools only inside a group. llama-server takes
@@ -109,8 +109,10 @@ pub fn input(talk: &[Entry], way: Way) -> Vec<Value> {
                 if sent.contains(&call.id) {
                     continue;
                 }
+                // Arguments that could not be read are kept as their text,
+                // which a server could refuse.
                 let arguments = match &call.arguments {
-                    Value::String(unread) => unread.clone(),
+                    Value::String(_) => "{}".to_owned(),
                     other => other.to_string(),
                 };
                 let mut item = json!({"type":"function_call","call_id":call.id,
@@ -243,13 +245,13 @@ pub fn failure(status: Option<u16>, error: &Value, retry_after: Option<u64>) -> 
         }
         (_, Some(401)) => Failure::Unauthorized,
         (_, Some(429)) => limit,
-        (_, Some(500..)) => Trouble::Offline.into(),
+        (_, Some(500..)) => Trouble::Failed.into(),
         (
             "server_error"
             | "subscription_sharing_usage_unavailable"
             | "subscription_sharing_user_unavailable",
             _,
-        ) => Trouble::Offline.into(),
+        ) => Trouble::Failed.into(),
         _ => Trouble::Broken.into(),
     }
 }
@@ -281,10 +283,7 @@ pub fn answer(response: http::Response, ends: &[&str]) -> End {
             Ok(line) => line,
             Err(_) if reader.limit() == 0 => return End::Lost(Trouble::TooLong),
             // Cut off on the way.
-            Err(_) if reader.fill_buf().is_ok_and(|rest| !rest.is_empty()) => {
-                return End::Lost(Trouble::Broken);
-            }
-            Err(_) => return End::Lost(Trouble::Offline),
+            Err(_) => return End::Lost(Trouble::Failed),
         };
         if let Some(rest) = line.strip_prefix("data:") {
             data.push_str(rest.strip_prefix(' ').unwrap_or(rest));
@@ -305,7 +304,15 @@ pub fn answer(response: http::Response, ends: &[&str]) -> End {
                 return End::Done(items, response);
             }
             "response.failed" => return End::Failed(event["response"].take()),
-            "response.incomplete" => return End::Lost(Trouble::Broken),
+            "response.incomplete" => {
+                let mut response = event["response"].take();
+                // Also what broke off, which no event of its own has closed.
+                if let Some(all) = response["output"].as_array().filter(|a| !a.is_empty()) {
+                    items = all.clone();
+                }
+                response["status"] = "incomplete".into();
+                return End::Done(items, response);
+            }
             "error" => return End::Failed(event),
             _ => {}
         }
@@ -313,10 +320,10 @@ pub fn answer(response: http::Response, ends: &[&str]) -> End {
 }
 
 /// The answer of ChatGPT, or of a program on this computer.
-pub fn step(response: http::Response) -> Result<Step, Failure> {
+pub fn step(response: http::Response, tools: &[ToolSpec]) -> Result<Step, Failure> {
     let (status, retry) = (response.status, response.retry_after);
     match answer(response, &["response.completed"]) {
-        End::Done(items, response) => read(items, usage(&response)),
+        End::Done(items, response) => whole(items, &response, tools),
         End::Refused(body) => Err(failure(Some(status), &body["error"], retry)),
         End::Failed(event) => {
             let error = if event["error"].is_object() {
@@ -330,6 +337,16 @@ pub fn step(response: http::Response) -> Result<Step, Failure> {
     }
 }
 
+/// The step of an answer that came to its end, whole or not. One that a content
+/// filter cut off is a refusal.
+pub fn whole(items: Vec<Value>, response: &Value, tools: &[ToolSpec]) -> Result<Step, Failure> {
+    let cut = response["status"] == "incomplete";
+    if cut && response["incomplete_details"]["reason"] == "content_filter" {
+        return Err(Trouble::Blocked.into());
+    }
+    read(items, usage(response), cut, tools)
+}
+
 pub fn usage(response: &Value) -> Usage {
     Usage {
         input: response["usage"]["input_tokens"].as_u64().unwrap_or(0),
@@ -337,10 +354,25 @@ pub fn usage(response: &Value) -> Usage {
     }
 }
 
-pub fn read(items: Vec<Value>, used: Usage) -> Result<Step, Failure> {
+/// The step that the items of an answer stand for. Of a `cut` one the words
+/// count, and its calls only as far as they can be told apart: none runs. A
+/// call with a small mistake is mended in the items too, so that the mended one
+/// goes back.
+fn read(
+    mut items: Vec<Value>,
+    used: Usage,
+    mut cut: bool,
+    tools: &[ToolSpec],
+) -> Result<Step, Failure> {
+    let names: Vec<&str> = tools.iter().map(|tool| tool.name.as_str()).collect();
+    // Arguments that stop short mean that the reply did, whatever it says.
+    cut |= items.iter().any(|item| {
+        let text = item["arguments"].as_str().unwrap_or_default();
+        item["type"] == "function_call" && mend::arguments(text).is_none() && mend::looks_cut(text)
+    });
     let mut said = Vec::new();
     let mut calls = Vec::new();
-    for item in &items {
+    for item in &mut items {
         match item["type"].as_str() {
             Some("message") => {
                 let text: String = item["content"]
@@ -356,16 +388,35 @@ pub fn read(items: Vec<Value>, used: Usage) -> Result<Step, Failure> {
             Some("function_call") => {
                 let (Some(id), Some(name)) = (item["call_id"].as_str(), item["name"].as_str())
                 else {
+                    if cut {
+                        continue;
+                    }
                     return Err(Trouble::Broken.into());
                 };
+                let (id, mut name) = (id.to_owned(), name.to_owned());
+                if let Some(meant) = mend::name(&name, &names).filter(|meant| *meant != name) {
+                    name = meant.to_owned();
+                    item["name"] = meant.into();
+                }
                 let text = item["arguments"].as_str().unwrap_or_default();
-                let arguments = serde_json::from_str::<Value>(text)
-                    .ok()
-                    .filter(Value::is_object)
-                    .unwrap_or_else(|| text.into());
+                let arguments = match mend::arguments(text) {
+                    Some(meant) => {
+                        if serde_json::from_str::<Value>(text).ok().as_ref() != Some(&meant) {
+                            item["arguments"] = meant.to_string().into();
+                        }
+                        meant
+                    }
+                    None => {
+                        let unread = if cut { json!({}) } else { text.into() };
+                        // What cannot be read is not sent back: it could be
+                        // refused, and with it the whole talk.
+                        item["arguments"] = "{}".into();
+                        unread
+                    }
+                };
                 calls.push(Call {
-                    id: id.to_owned(),
-                    tool: name.to_owned(),
+                    id,
+                    tool: name,
                     arguments,
                 });
             }
@@ -373,16 +424,14 @@ pub fn read(items: Vec<Value>, used: Usage) -> Result<Step, Failure> {
         }
     }
     let say = said.join("\n\n");
-    if say.is_empty() && calls.is_empty() {
-        return Err(Trouble::Broken.into());
-    }
     // With store:false the maker remembers nothing, so the reasoning that led to
     // a call has to go back with it, in the order it came.
-    let keep = (!calls.is_empty()).then(|| Value::from(items).to_string());
+    let keep = (!cut && !calls.is_empty()).then(|| Value::from(items).to_string());
     Ok(Step {
         say,
         calls,
         keep,
         used,
+        cut,
     })
 }

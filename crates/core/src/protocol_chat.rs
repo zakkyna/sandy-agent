@@ -62,6 +62,10 @@ pub struct ChatReply {
     /// Made files that could not be handed over. The app writes the sentence.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub left_out: Vec<String>,
+    /// The files are handed over, and the brain's closing words never came.
+    /// The app writes the sentence.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub words_missing: bool,
 }
 
 /// A file Sandy made. Every version has its own id.
@@ -110,6 +114,12 @@ pub struct WayFacts {
     pub kept: Promise,
     /// Whether they learn from it.
     pub learned: Promise,
+    /// The most days any of them keeps it, when that is known and not none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kept_days: Option<u16>,
+    /// Whether any of them sees pictures themselves, when a list says so.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sees_pictures: Option<bool>,
     /// About how many small jobs fit in a day, where the number is limited.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub jobs_a_day: Option<u32>,
