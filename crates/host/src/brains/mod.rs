@@ -9,7 +9,9 @@ mod sign_in;
 use responses::{Failure, Way};
 use sandy_core::agent::{Brain, Entry, Step, ToolSpec, Trouble};
 use sandy_core::ports::Cancellation;
-use sandy_core::protocol_chat::{BrainControl, BrainMaker, BrainState, FreeSteps, SignInProblem};
+use sandy_core::protocol_chat::{
+    BrainControl, BrainMaker, BrainState, BrainView, FreeSteps, Promise, SignInProblem, WayFacts,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::io::{self, Write};
@@ -194,8 +196,9 @@ impl Connection {
                 problem,
             }
         } else if state.not_eligible {
+            // Why the free way tried since then did not connect comes first.
             BrainState::Missing {
-                problem: Some(SignInProblem::NotAllowed),
+                problem: problem.or(Some(SignInProblem::NotAllowed)),
             }
         } else if state.account.signed_out {
             BrainState::SignedOut {
@@ -209,6 +212,31 @@ impl Connection {
             }
         } else {
             BrainState::Missing { problem }
+        }
+    }
+
+    /// The state with what is true of each way to connect, as a device is told.
+    pub fn view(&self) -> BrainView {
+        let ways = [
+            (BrainMaker::Openrouter, openrouter::facts()),
+            // OpenAI's pages do not say clearly what a plan keeps or learns.
+            (
+                BrainMaker::Chatgpt,
+                WayFacts {
+                    readers: vec!["OpenAI".into()],
+                    kept: Promise::Unstated,
+                    learned: Promise::Unstated,
+                    jobs_a_day: None,
+                },
+            ),
+        ];
+        BrainView {
+            state: self.state(),
+            ways: if self.inner.test.is_some() {
+                Default::default()
+            } else {
+                ways.into()
+            },
         }
     }
 
@@ -748,6 +776,7 @@ impl Inner {
                     // about the present one.
                     if state.epoch == epoch {
                         state.not_eligible = true;
+                        state.problem = None;
                         drop(state);
                         (self.changed)();
                     }

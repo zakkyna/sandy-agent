@@ -174,6 +174,11 @@ impl Pretend {
                     assert_eq!(seen.bearer.as_deref(), Some(KEY));
                     (world.answer)(&seen.json())
                 }
+                // A ChatGPT account that may not be used by other apps.
+                ("GET", "/v1/models") => Reply::Json(
+                    403,
+                    json!({"error":{"code":"subscription_sharing_user_not_eligible"}}),
+                ),
                 // The end of a ChatGPT session.
                 ("GET", "/.well-known/openid-configuration") => Reply::Json(404, json!({})),
                 other => panic!("unexpected {other:?}"),
@@ -435,10 +440,14 @@ fn every_request_names_a_free_model_and_allows_no_price() {
     next(&brain, &looked()).unwrap();
     for body in openrouter.requests() {
         assert!(body["model"].as_str().unwrap().ends_with(":free"), "{body}");
-        assert_eq!(
-            body["provider"],
-            json!({"max_price":{"prompt":0,"completion":0},"data_collection":"deny"})
-        );
+        let mut provider = json!({"max_price":{"prompt":0,"completion":0},
+            "data_collection":"deny","only":["decart"],"zdr":true});
+        if body["model"] == PARTICLE {
+            // No company lists its free model as keeping nothing.
+            provider["only"] = json!(["particle-ai"]);
+            provider.as_object_mut().unwrap().remove("zdr");
+        }
+        assert_eq!(body["provider"], provider);
         for absent in ["models", "plugins", "route"] {
             assert!(body.get(absent).is_none(), "{absent}");
         }
@@ -447,6 +456,29 @@ fn every_request_names_a_free_model_and_allows_no_price() {
         }
         assert!(!body.to_string().contains("input_file"));
     }
+}
+
+// Owner: the names the person is told and what is promised are those the
+// requests enforce.
+#[test]
+fn the_facts_told_are_the_ones_each_request_enforces() {
+    let openrouter = Pretend::new();
+    let brain = openrouter.open();
+    let told = serde_json::to_value(brain.view()).unwrap();
+    assert_eq!(told["state"], "missing");
+    assert_eq!(
+        told["ways"],
+        json!({
+            "openrouter":{"readers":["Decart","Particle AI"],"kept":"unstated",
+                "learned":"no","jobsADay":7},
+            "chatgpt":{"readers":["OpenAI"],"kept":"unstated","learned":"unstated"},
+        })
+    );
+    // The facts stay while it is connected.
+    let brain = openrouter.signed_in();
+    let told = serde_json::to_value(brain.view()).unwrap();
+    assert_eq!(told["state"], "ready");
+    assert_eq!(told["ways"]["openrouter"]["readers"][0], "Decart");
 }
 
 // Fault: a reply says that it cost money after all.
@@ -477,6 +509,36 @@ fn pictures_go_only_to_a_model_that_takes_them() {
         outcome["output"][1],
         json!({"type":"input_image","detail":"auto","image_url":"data:image/png;base64,AQID"})
     );
+}
+
+// Fault: Sandy looks at what it made, and the one model that takes pictures is
+// busy or gone. The job is not lost: the text model goes on without seeing it.
+#[test]
+fn without_a_model_for_pictures_the_text_model_goes_on() {
+    let openrouter = Pretend::new();
+    let brain = openrouter.signed_in();
+    for no in [404, 429] {
+        openrouter.answer(move |body| match body["model"].as_str() {
+            Some(PARTICLE) => refusal(
+                no,
+                "",
+                json!({"limit_source":if no == 429 {"upstream_provider_shared_pool"} else {""}}),
+            ),
+            _ => hi(),
+        });
+        assert_eq!(next(&brain, &looked()).unwrap().say, "hi");
+        let body = openrouter.requests().pop().unwrap();
+        assert_eq!(body["model"], GLM);
+        assert!(!body.to_string().contains("input_image"), "{body}");
+        let outcome = body["input"][2]["output"].as_str().unwrap();
+        assert!(outcome.starts_with("One picture.\n"), "{outcome}");
+        assert!(outcome.contains("could not be shown"), "{outcome}");
+    }
+    // It is gone from the list altogether.
+    openrouter.world.lock().unwrap().listed = vec![GLM];
+    let brain = openrouter.open();
+    openrouter.answer(|_| hi());
+    assert_eq!(next(&brain, &looked()).unwrap().say, "hi");
 }
 
 // Fault: the company behind the model takes no picture inside an outcome.
@@ -608,6 +670,19 @@ fn every_refusal_has_its_own_word() {
     assert_eq!(ask(&brain), Err(Trouble::TooLong));
     openrouter.answer(|_| refusal(500, "", json!({"error_type":"server"})));
     assert_eq!(ask(&brain), Err(Trouble::Offline));
+    // The other documented types, by their type alone.
+    for (kind, trouble) in [
+        ("timeout", Trouble::Offline),
+        ("unmapped", Trouble::Offline),
+        ("content_policy_violation", Trouble::Blocked),
+        ("refusal", Trouble::Blocked),
+        ("max_tokens_exceeded", Trouble::TooLong),
+        ("token_limit_exceeded", Trouble::TooLong),
+        ("string_too_long", Trouble::TooLong),
+    ] {
+        openrouter.answer(move |_| refusal(400, "", json!({"error_type":kind})));
+        assert_eq!(ask(&brain), Err(trouble), "{kind}");
+    }
 }
 
 // Fault: an error after the answer began arrives inside a stream that said 200.
@@ -629,6 +704,18 @@ fn both_ends_and_errors_inside_the_stream_are_read() {
             "error_type":"provider_overloaded","message":"no"})])
     });
     assert!(matches!(ask(&brain), Err(Trouble::Busy { .. })));
+    // A plain error says no more than its code, and so may a failed answer.
+    openrouter.answer(|_| {
+        Reply::Events(vec![
+            json!({"type":"error","code":"rate_limit_exceeded","message":"no"}),
+        ])
+    });
+    assert!(matches!(ask(&brain), Err(Trouble::MinuteLimit { .. })));
+    openrouter.answer(|_| {
+        Reply::Events(vec![json!({"type":"response.failed","response":{
+            "error":{"code":"server_error","message":"no"}}})])
+    });
+    assert_eq!(ask(&brain), Err(Trouble::Offline));
 }
 
 // Fault: the person deleted the key on OpenRouter.
@@ -755,6 +842,33 @@ fn starting_free_leaves_chatgpt() {
     );
 }
 
+// Fault: OpenAI refuses the person's ChatGPT, they start free instead, and then
+// say no in the browser. The card says why the free way did not connect.
+#[test]
+fn a_refused_chatgpt_is_forgotten_when_free_is_tried() {
+    let openrouter = Pretend::new();
+    std::fs::create_dir_all(openrouter.private()).unwrap();
+    std::fs::write(
+        openrouter.private().join("account.json"),
+        json!({"host_id":"urn:uuid:x","client_id":"c","subject":"s","access_token":"a",
+            "refresh_token":"r","expires_at":u64::MAX,"signed_out":false,"ask_consent":false,
+            "model":null})
+        .to_string(),
+    )
+    .unwrap();
+    let brain = openrouter.open();
+    assert_eq!(ask(&brain), Err(Trouble::NeedsBrain));
+    assert_eq!(brain.state(), missing(SignInProblem::NotAllowed));
+    openrouter.begin(&brain);
+    assert_eq!(
+        brain.control(BrainControl::Cancel, None),
+        missing(SignInProblem::NotAllowed)
+    );
+    let asked = openrouter.begin(&brain);
+    visit("127.0.0.1", port(&asked), "error=access_denied");
+    until(|| brain.state() == missing(SignInProblem::Declined));
+}
+
 /// The program as the app starts it, told where the pretend OpenRouter is.
 struct Host {
     child: std::process::Child,
@@ -829,7 +943,8 @@ fn the_program_signs_in_and_answers_without_showing_the_key() {
     });
     assert_eq!(
         replies.last().unwrap()["chat"]["brain"],
-        json!({"state":"ready","with":"openrouter","free":{"used":3,"left":47}})
+        json!({"state":"ready","with":"openrouter","free":{"used":3,"left":47},
+            "ways":openrouter.open().view().ways})
     );
     replies.push(signing.clone());
     drop(host);

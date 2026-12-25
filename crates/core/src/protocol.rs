@@ -1,5 +1,5 @@
 use crate::protocol_chat::{
-    BrainControl, BrainMaker, BrainState, ChatView, ControlBrain, GetChat, ReadFile,
+    BrainControl, BrainMaker, BrainView, ChatView, ControlBrain, GetChat, ReadFile,
 };
 pub use crate::protocol_input::{InputState, PutInput, TransferState};
 use serde::de::{self, MapAccess, SeqAccess, Visitor};
@@ -226,7 +226,7 @@ pub enum Reply {
     #[serde(rename = "ok")]
     Brain {
         protocol: ProtocolVersion,
-        brain: BrainState,
+        brain: BrainView,
     },
     Refused {
         protocol: ProtocolVersion,
@@ -245,7 +245,7 @@ impl<'de> Deserialize<'de> for Reply {
                 data: Option<String>,
                 input: Option<InputState>,
                 chat: Option<Box<ChatView>>,
-                brain: Option<BrainState>,
+                brain: Option<BrainView>,
             },
             Refused {
                 protocol: ProtocolVersion,

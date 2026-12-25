@@ -6,7 +6,7 @@ use super::responses::{self, End, Way, now_ms};
 use super::sign_in;
 use sandy_core::agent::{Entry, Outcome, Step, ToolSpec, Trouble};
 use sandy_core::ports::UnixMillis;
-use sandy_core::protocol_chat::{FreeSteps, SignInProblem};
+use sandy_core::protocol_chat::{FreeSteps, Promise, SignInProblem, WayFacts};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::io;
@@ -17,11 +17,57 @@ use std::time::{Duration, Instant};
 pub const BASE: &str = "https://openrouter.ai";
 const PATH: &str = "/callback";
 
-/// The free models Sandy asks, in this order, and whether they take pictures.
-const MODELS: [(&str, bool); 2] = [
-    ("z-ai/glm-5.3:free", false),
-    ("particle-ai/particle-1:free", true),
+/// A free model and the one company that may run it: what the person is told
+/// and what every request asks for both come from here.
+struct Free {
+    model: &'static str,
+    /// The company's name as the person is told it.
+    company: &'static str,
+    /// Its name in a request.
+    slug: &'static str,
+    pictures: bool,
+    /// OpenRouter lists it as keeping nothing (read on 25 December 2026), and
+    /// the request asks for that.
+    keeps_nothing: bool,
+}
+
+/// The free models Sandy asks, in this order.
+const MODELS: [Free; 2] = [
+    Free {
+        model: "z-ai/glm-5.3:free",
+        company: "Decart",
+        slug: "decart",
+        pictures: false,
+        keeps_nothing: true,
+    },
+    Free {
+        model: "particle-ai/particle-1:free",
+        company: "Particle AI",
+        slug: "particle-ai",
+        pictures: true,
+        keeps_nothing: false,
+    },
 ];
+
+/// About how many small jobs OpenRouter's free requests of a day are enough for.
+const JOBS_A_DAY: u32 = 7;
+
+/// What a model that cannot see is told in the place of the pictures.
+const NOT_SHOWN: &str = "(The picture could not be shown to you: no model that sees pictures answered. Go on with the text above, and tell the person what you could not check.)";
+
+pub fn facts() -> WayFacts {
+    WayFacts {
+        readers: MODELS.iter().map(|m| m.company.to_owned()).collect(),
+        kept: if MODELS.iter().all(|m| m.keeps_nothing) {
+            Promise::No
+        } else {
+            Promise::Unstated
+        },
+        // Every request refuses companies that collect what is sent.
+        learned: Promise::No,
+        jobs_a_day: Some(JOBS_A_DAY),
+    }
+}
 
 /// What one sign-in attempt holds until the browser comes back.
 pub struct Attempt {
@@ -212,14 +258,34 @@ fn pictures(talk: &[Entry]) -> bool {
     })
 }
 
-/// The models that can take this talk, of those the list still names.
+/// The models to ask, of those the list still names, the best first: when there
+/// are pictures, those that see them before those that do not.
 pub fn fit(talk: &[Entry], listed: &[String]) -> Vec<&'static str> {
     let needed = pictures(talk);
-    MODELS
+    let mut models: Vec<&Free> = MODELS
         .iter()
-        .filter(|(id, takes)| (*takes || !needed) && listed.iter().any(|l| l == id))
-        .map(|(id, _)| *id)
-        .collect()
+        .filter(|m| listed.iter().any(|l| l == m.model))
+        .collect();
+    models.sort_by_key(|m| needed && !m.pictures);
+    models.into_iter().map(|m| m.model).collect()
+}
+
+/// The talk with a note in the place of every picture.
+fn without_pictures(talk: &[Entry]) -> Vec<Entry> {
+    let mut talk = talk.to_vec();
+    for entry in &mut talk {
+        if let Entry::Outcome {
+            outcome: Outcome::Done { text, pictures, .. },
+            ..
+        } = entry
+            && !pictures.is_empty()
+        {
+            pictures.clear();
+            text.push('\n');
+            text.push_str(NOT_SHOWN);
+        }
+    }
+    talk
 }
 
 /// Why a free model gave no step.
@@ -255,9 +321,12 @@ fn refusal(
     used_up: impl FnOnce() -> bool,
 ) -> No {
     let metadata = &error["metadata"];
+    // A plain error event, or a failed answer, may say no more than a code.
     let kind = metadata["error_type"]
         .as_str()
         .or(error["error_type"].as_str())
+        .or(error["code"].as_str())
+        .or(error["error"]["code"].as_str())
         .unwrap_or_default();
     let logged: String = kind
         .chars()
@@ -270,10 +339,19 @@ fn refusal(
     match (kind, status) {
         _ if metadata["limit_source"] == "upstream_provider_shared_pool" => busy(),
         ("provider_overloaded" | "provider_unavailable", _) => busy(),
-        ("context_length_exceeded", _) | (_, Some(413)) => No::Trouble(Trouble::TooLong),
+        (
+            "context_length_exceeded"
+            | "max_tokens_exceeded"
+            | "token_limit_exceeded"
+            | "string_too_long",
+            _,
+        )
+        | (_, Some(413)) => No::Trouble(Trouble::TooLong),
         ("authentication", _) | (_, Some(401)) => No::Key,
         ("payment_required", _) | (_, Some(402)) => No::Trouble(Trouble::NoCredit),
-        ("permission_denied", _) | (_, Some(403)) => No::Trouble(Trouble::Blocked),
+        ("permission_denied" | "content_policy_violation" | "refusal", _) | (_, Some(403)) => {
+            No::Trouble(Trouble::Blocked)
+        }
         ("rate_limit_exceeded", _) | (_, Some(429)) => No::Trouble(match reset {
             // A cap of a minute ends soon; the day's cap does not.
             Some(at) if at > now_ms().saturating_add(120_000) => Trouble::Limit {
@@ -288,7 +366,9 @@ fn refusal(
         // Under Sandy's rules no company takes it: that does not pass by itself.
         ("not_found", _) | (_, Some(404)) => No::Next(Trouble::NoModel { until: None }),
         (_, Some(503)) => No::Next(Trouble::NoModel { until: soon(retry) }),
-        ("server", _) | (_, Some(408 | 500..)) => No::Trouble(Trouble::Offline),
+        ("server" | "server_error" | "timeout" | "unmapped", _) | (_, Some(408 | 500..)) => {
+            No::Trouble(Trouble::Offline)
+        }
         (_, Some(400)) => No::Shape,
         _ => No::Trouble(Trouble::Broken),
     }
@@ -306,22 +386,34 @@ pub struct Asked<'a> {
 impl Asked<'_> {
     /// One step from `model`. Only free models are named, and no price is allowed.
     pub fn step(&self, model: &str, cut: &Cut) -> Result<Step, No> {
-        match self.post(model, false, cut) {
+        let Some(free) = MODELS.iter().find(|m| m.model == model) else {
+            return Err(No::Shape);
+        };
+        if !free.pictures && pictures(self.talk) {
+            return self.post(free, &without_pictures(self.talk), false, cut);
+        }
+        match self.post(free, self.talk, false, cut) {
             // Some companies take no picture inside the outcome of a tool.
-            Err(No::Shape) if pictures(self.talk) => self.post(model, true, cut),
+            Err(No::Shape) if pictures(self.talk) => self.post(free, self.talk, true, cut),
             other => other,
         }
     }
 
-    fn post(&self, model: &str, apart: bool, cut: &Cut) -> Result<Step, No> {
+    fn post(&self, free: &Free, talk: &[Entry], apart: bool, cut: &Cut) -> Result<Step, No> {
+        let model = free.model;
+        let mut provider = json!({"max_price":{"prompt":0,"completion":0},
+            "data_collection":"deny","only":[free.slug]});
+        if free.keeps_nothing {
+            provider["zdr"] = true.into();
+        }
         let way = Way::Openrouter { model, apart };
         let mut body = json!({
             "model": model,
             "instructions": self.rules,
-            "input": responses::input(self.talk, way),
+            "input": responses::input(talk, way),
             "store": false,
             "stream": true,
-            "provider": {"max_price":{"prompt":0,"completion":0},"data_collection":"deny"},
+            "provider": provider,
         });
         if let Some(tools) = responses::tools(self.tools, false) {
             body["tools"] = tools;

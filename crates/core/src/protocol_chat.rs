@@ -3,6 +3,7 @@ use crate::policy::gate::Kind;
 use crate::protocol::{MessagePart, ProtocolVersion};
 use crate::work::state::WorkState;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 
 /// A chat as the person sees it, oldest message first.
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -11,7 +12,7 @@ pub struct ChatView {
     pub channel_id: String,
     /// Moves when anything shown here moves.
     pub revision: String,
-    pub brain: BrainState,
+    pub brain: BrainView,
     pub turns: Vec<Turn>,
 }
 
@@ -85,6 +86,41 @@ pub struct Did {
     pub files: Vec<String>,
 }
 
+/// The state of the connection, with what is true of each way to connect.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+pub struct BrainView {
+    #[serde(flatten)]
+    pub state: BrainState,
+    /// None for a program on this computer that stands in.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub ways: BTreeMap<BrainMaker, WayFacts>,
+}
+
+/// What the person may be told of one way before anything is sent. It says what
+/// the requests ask for, no more.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct WayFacts {
+    /// The companies that read what is sent, by the names they go by.
+    pub readers: Vec<String>,
+    /// Whether they keep it.
+    pub kept: Promise,
+    /// Whether they learn from it.
+    pub learned: Promise,
+    /// About how many small jobs fit in a day, where the number is limited.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub jobs_a_day: Option<u32>,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum Promise {
+    /// Every request asks for companies that are listed as not doing it.
+    No,
+    /// Nothing can be promised.
+    Unstated,
+}
+
 /// The connection to the brain. It never carries a token.
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(tag = "state", rename_all = "snake_case")]
@@ -109,7 +145,7 @@ pub enum BrainState {
     },
 }
 
-#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(rename_all = "snake_case")]
 pub enum BrainMaker {
     Chatgpt,

@@ -302,9 +302,10 @@ impl Workspace {
     }
     fn chat(&self, session: &Session, channel_id: String) -> Result<ChatView, RefusalCode> {
         let turns = self.store.turns(session, &channel_id)?;
-        let brain = self.connection.state();
+        let brain = self.connection.view();
         // A device compares revisions to see whether its view changed.
-        let revision = if turns.is_empty() && brain == (BrainState::Missing { problem: None }) {
+        let revision = if turns.is_empty() && brain.state == (BrainState::Missing { problem: None })
+        {
             "0".into()
         } else {
             serde_json::to_vec(&(&turns, &brain))
@@ -385,10 +386,13 @@ impl Workspace {
             Ok(Request::Query(query)) => self.query(session, query),
             Ok(Request::ControlBrain(request)) => {
                 match self.store.authorize(session, &request.authority_generation) {
-                    Ok(()) => Reply::Brain {
-                        protocol: PROTOCOL,
-                        brain: self.connection.control(request.control, request.with),
-                    },
+                    Ok(()) => {
+                        self.connection.control(request.control, request.with);
+                        Reply::Brain {
+                            protocol: PROTOCOL,
+                            brain: self.connection.view(),
+                        }
+                    }
                     Err(code) => Reply::refused(code),
                 }
             }
