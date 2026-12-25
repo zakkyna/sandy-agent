@@ -2552,9 +2552,9 @@ class GeneralScreenState extends State<GeneralScreen>
     onUnfold: (what) {
       // What comes in goes below what was pressed, which stays put. A long
       // list has its button below it, so folding one already leaves it there.
-      final closesList =
-          what is! (String, String, String) && _chat.unfolded.contains(what);
-      if (!closesList) {
+      final buttonBelow =
+          what is String || (what is (String, String) && what.$1 == 'said');
+      if (!(buttonBelow && _chat.unfolded.contains(what))) {
         _keepPlace({turn.messageId: ?_heightOf(turn.messageId)});
       }
       _chat.toggle(what);

@@ -18,8 +18,14 @@ class FileCard extends StatelessWidget {
     required this.onReveal,
     this.hasPicture = false,
     this.picture,
+    this.changesOpen = false,
+    this.onChanges,
   });
   final MadeFile file;
+
+  /// Whether the changed lines are shown, and how that is asked for.
+  final bool changesOpen;
+  final VoidCallback? onChanges;
 
   /// Room is kept for the picture, so nothing moves when it arrives.
   final bool hasPicture;
@@ -99,6 +105,16 @@ class FileCard extends StatelessWidget {
                     ),
                   ],
                 ),
+                if (file.changed case final changed?)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 8),
+                    child: _Changes(
+                      changed,
+                      fileId: file.fileId,
+                      open: changesOpen,
+                      onToggle: onChanges,
+                    ),
+                  ),
                 const SizedBox(height: 12),
                 Wrap(
                   spacing: 8,
@@ -175,9 +191,13 @@ class FolderSet extends StatelessWidget {
     required this.onOpen,
     required this.onReveal,
     required this.onAll,
+    required this.changesOpen,
+    required this.onChanges,
   });
   final List<MadeFile> files;
   final bool Function(String folder) isOpen;
+  final bool Function(MadeFile file) changesOpen;
+  final ValueChanged<MadeFile> onChanges;
   final ValueChanged<String> onFolder;
   final ValueChanged<MadeFile> onOpen;
   final ValueChanged<MadeFile> onReveal;
@@ -306,7 +326,7 @@ class FolderSet extends StatelessWidget {
     final c = SandyColors.of(context);
     final text = Theme.of(context).textTheme;
     final openable = mayOpen(file);
-    return Padding(
+    final row = Padding(
       padding: EdgeInsetsDirectional.fromSTEB(20 + indent, 4, 8, 4),
       child: Row(
         children: [
@@ -350,6 +370,138 @@ class FolderSet extends StatelessWidget {
             ),
         ],
       ),
+    );
+    final changed = file.changed;
+    if (changed == null) return row;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        row,
+        Padding(
+          // Under the name of its file.
+          padding: EdgeInsetsDirectional.fromSTEB(44 + indent, 0, 20, 8),
+          child: _Changes(
+            changed,
+            fileId: file.fileId,
+            open: changesOpen(file),
+            onToggle: () => onChanges(file),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// What the program found changed in a file: one line that opens to the lines,
+/// before and now. It is Sandy's finding, not the AI's.
+class _Changes extends StatelessWidget {
+  const _Changes(
+    this.changed, {
+    required this.fileId,
+    required this.open,
+    required this.onToggle,
+  });
+  final Changed changed;
+  final String fileId;
+  final bool open;
+  final VoidCallback? onToggle;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = AppLocalizations.of(context);
+    final c = SandyColors.of(context);
+    final text = Theme.of(context).textTheme;
+    final Changed(:against, changed: other, :gone, :added, :lines) = changed;
+    // The first count says that lines are meant, the others need not.
+    final counts = [
+      if (other > 0) t.linesChanged(other),
+      if (gone > 0) other > 0 ? t.alsoGone(gone) : t.linesGone(gone),
+      if (added > 0) other + gone > 0 ? t.alsoNew(added) : t.linesNew(added),
+    ].join(', ');
+
+    List<Widget> line(String word, String words, Color color) => [
+      Text(
+        word,
+        style: text.bodySmall!.copyWith(
+          color: c.muted,
+          fontWeight: FontWeight.w600,
+        ),
+      ),
+      // A tab of a table row is not drawn by every font.
+      Text(
+        words.replaceAll('\t', '   '),
+        style: text.bodyMedium!.copyWith(color: color),
+      ),
+    ];
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Align(
+          alignment: AlignmentDirectional.centerStart,
+          child: MergeSemantics(
+            child: Semantics(
+              expanded: open,
+              child: TextButton(
+                key: Key('changes-$fileId'),
+                onPressed: onToggle,
+                style: TextButton.styleFrom(
+                  foregroundColor: c.ink,
+                  textStyle: text.bodyMedium,
+                  alignment: AlignmentDirectional.centerStart,
+                  padding: const EdgeInsets.symmetric(horizontal: 4),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Flexible(child: Text(t.changesFound(against, counts))),
+                    const SizedBox(width: 4),
+                    Icon(
+                      open ? Icons.expand_less : Icons.expand_more,
+                      size: 20,
+                      color: c.ink2,
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+        if (open) ...[
+          for (final (before, after) in lines)
+            MergeSemantics(
+              child: Container(
+                padding: const EdgeInsets.symmetric(vertical: 8),
+                decoration: BoxDecoration(
+                  border: Border(top: BorderSide(color: c.line)),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    if (before != null)
+                      ...line(
+                        after == null ? t.lineRemoved : t.lineBefore,
+                        before,
+                        c.ink2,
+                      ),
+                    if (after != null)
+                      ...line(
+                        before == null ? t.lineAdded : t.lineNow,
+                        after,
+                        c.ink,
+                      ),
+                  ],
+                ),
+              ),
+            ),
+          // A changed line is one of both counts, so this is at least them all.
+          if (lines.length < other + gone + added)
+            Text(
+              t.linesFirst(lines.length),
+              style: text.bodySmall!.copyWith(color: c.muted),
+            ),
+        ],
+      ],
     );
   }
 }

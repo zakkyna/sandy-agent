@@ -252,5 +252,16 @@
   "exampleSheetGives": "Dari tabel atau dokumen: jawaban beserta angkanya",
   "examplePhotos": "Kecilkan foto-foto ini supaya mudah dikirim",
   "examplePhotosGives": "Dari banyak foto sekaligus: foto yang lebih kecil",
-  "didRunOnce": "menjalankan program kecil"
+  "didRunOnce": "menjalankan program kecil",
+  "changesFound": "Sandy membandingkannya dengan {name}: {counts}",
+  "linesChanged": "{count, plural, one{{count} baris diubah} other{{count} baris diubah}}",
+  "linesGone": "{count, plural, one{{count} baris hilang} other{{count} baris hilang}}",
+  "linesNew": "{count, plural, one{{count} baris baru} other{{count} baris baru}}",
+  "alsoGone": "{count} hilang",
+  "alsoNew": "{count} baru",
+  "lineBefore": "Sebelumnya",
+  "lineNow": "Sekarang",
+  "lineRemoved": "Dibuang",
+  "lineAdded": "Ditambahkan",
+  "linesFirst": "Hanya {count} yang pertama ditampilkan"
 }

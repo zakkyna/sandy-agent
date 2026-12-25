@@ -204,6 +204,9 @@ class ChatTurn extends StatelessWidget {
                         onOpen: onOpen,
                         onReveal: onReveal,
                         onAll: onAll,
+                        changesOpen: (file) =>
+                            chat.unfolded.contains(('changes', file.fileId)),
+                        onChanges: (file) => onUnfold(('changes', file.fileId)),
                       )
                     else ...[
                       if (files.length > 1)
@@ -222,6 +225,11 @@ class ChatTurn extends StatelessWidget {
                           picture: chat.pictures[file.fileId],
                           onOpen: () => onOpen(file),
                           onReveal: () => onReveal(file),
+                          changesOpen: chat.unfolded.contains((
+                            'changes',
+                            file.fileId,
+                          )),
+                          onChanges: () => onUnfold(('changes', file.fileId)),
                         ),
                       if (files.length > _filesShown)
                         Align(
