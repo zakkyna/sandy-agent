@@ -1172,6 +1172,63 @@ impl Store {
         err(tx.commit())?;
         Ok(())
     }
+    /// Finishes a change whose file would read the same as the one the person
+    /// has: no version is made and the message is answered. Returns false when
+    /// there is no such file, so one has to be made.
+    pub(crate) fn unchanged(
+        &self,
+        session: &Session,
+        lease: &Leased,
+        now: UnixMillis,
+        (rows, answer): (&[Row], &serde_json::Value),
+        change: &str,
+    ) -> Result<bool, RefusalCode> {
+        let mut db = self
+            .db
+            .lock()
+            .map_err(|_| RefusalCode::StorageUnavailable)?;
+        let tx = err(db.transaction_with_behavior(TransactionBehavior::Immediate))?;
+        authorize(&tx, self, session)?;
+        let (work, channel, message, _) =
+            guard(&tx, session, &lease.attempt_id, lease.generation, now)?;
+        let has: Option<String> = err(tx
+            .query_row(
+                "SELECT json_extract(r.facts,'$.rows') FROM current_results c JOIN results r ON r.id=c.result_id AND r.version=c.result_version WHERE c.work_id=?1 AND c.standing='valid'",
+                [&work],
+                |r| r.get(0),
+            )
+            .optional())?;
+        if has.and_then(|has| serde_json::from_str::<Vec<Row>>(&has).ok()) != Some(rows.to_vec()) {
+            return Ok(false);
+        }
+        write(
+            &tx,
+            "UPDATE attempts SET state='superseded' WHERE id=?1",
+            [&lease.attempt_id],
+        )?;
+        err(tx.execute("DELETE FROM pending_work WHERE work_id=?1", [&work]))?;
+        write(
+            &tx,
+            "UPDATE work SET state='finished',reason=NULL WHERE id=?1",
+            [&work],
+        )?;
+        // Under the last thing the person wrote about this list.
+        let written: Option<String> = err(tx
+            .query_row(
+                "SELECT json_extract(body,'$.messageId') FROM directions WHERE work_id=?1 AND json_extract(body,'$.messageId') IS NOT NULL ORDER BY rowid DESC LIMIT 1",
+                [&work],
+                |r| r.get(0),
+            )
+            .optional())?;
+        write(
+            &tx,
+            "INSERT OR REPLACE INTO replies(message_id,body,created) VALUES(?1,?2,?3)",
+            params![written.unwrap_or(message), answer.to_string(), now.0 as i64],
+        )?;
+        changes(&tx, &channel, change)?;
+        err(tx.commit())?;
+        Ok(true)
+    }
     pub(crate) fn fail(
         &self,
         session: &Session,

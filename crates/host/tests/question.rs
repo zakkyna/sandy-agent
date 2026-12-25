@@ -326,3 +326,37 @@ fn question_fixture_matches_the_host() {
     assert_eq!(stable(&request), cases[1]["request"]);
     assert_eq!(desk.send(&request)["status"], "ok");
 }
+
+// Use: two items share a name, and the answer is the one that already costs
+// that.
+#[test]
+fn choosing_the_item_that_already_has_the_price_makes_no_new_version() {
+    let desk = Desk::new(
+        b"produk,harga (Rp)\nkerupuk,2000\nkerupuk,3000\n",
+        "buatkan pdf daftar harga",
+    );
+    desk.say("second", "kerupuk jadi 2rb");
+    desk.run();
+    desk.tap("third", 0);
+    let desk = desk.reopen();
+    desk.run();
+    let view = desk.view();
+    assert_eq!(desk.results(), 1, "{view}");
+    assert_eq!(view["questions"], json!([]), "{view}");
+    assert_eq!(view["work"][0]["state"], "finished", "{view}");
+    let asked = view["messages"].as_array().unwrap().last().unwrap();
+    let answer = &view["replies"][0];
+    assert_eq!(
+        (&answer["code"], &answer["name"], &answer["amount"]),
+        (&json!("already"), &json!("kerupuk"), &json!("Rp2.000")),
+        "{view}"
+    );
+    assert_eq!(answer["messageId"], asked["messageId"], "{view}");
+
+    // The list goes on from where it stood.
+    desk.say("fourth", "kerupuk jadi 4rb");
+    desk.run();
+    desk.tap("fifth", 1);
+    assert_eq!(desk.results(), 2);
+    assert_eq!(desk.amounts(), ["Rp2.000", "Rp4.000"]);
+}

@@ -3,7 +3,7 @@ use crate::store::attempts::{Acceptance, Leased, Next, Seen};
 use crate::store::{Check, CheckOutcome};
 use crate::workspace::Workspace;
 use sandy_core::ports::{
-    Artifacts, Assignment, Cancellation, Documents, Operation, Session, Worker, WorkerReply,
+    Artifacts, Assignment, Cancellation, Documents, Operation, Said, Session, Worker, WorkerReply,
 };
 use sandy_core::protocol::RefusalCode;
 use sandy_core::work::card::Row;
@@ -58,6 +58,15 @@ fn id(workspace: &Workspace, prefix: &str) -> Result<String, RefusalCode> {
         .ids
         .id(prefix)
         .map_err(|_| RefusalCode::StorageUnavailable)
+}
+/// The rows as the page words them.
+fn printed(rows: &[menu::PriceRow]) -> Vec<Row> {
+    rows.iter()
+        .map(|row| Row {
+            name: row.name.clone(),
+            amount: menu::format_rupiah(row.amount),
+        })
+        .collect()
 }
 /// What a question is about. Only one about the current request is answered by
 /// replacing that request.
@@ -265,6 +274,23 @@ fn run_leased(
         Ok(v) => v,
         Err(q) => return ask(workspace, session, &lease, q, About::Other),
     };
+    let now = context.approved.as_ref().unwrap_or(&context.original);
+    let same = menu::already_so(&current.instruction, &context).and_then(|at| now.rows.get(at));
+    if let Some(same) = same {
+        let answer = Said::Unchanged {
+            name: same.name.clone(),
+            amount: menu::format_rupiah(same.amount),
+        };
+        if workspace.store.unchanged(
+            &session(),
+            &lease,
+            workspace.clock.now(),
+            (&printed(&now.rows), &answer.body(worker.scripted())),
+            &id(workspace, "chg_")?,
+        )? {
+            return Ok(Step::Finished(lease.work_id));
+        }
+    }
     let (proposal, artifact) = if let Some(saved) = &lease.saved {
         saved.clone()
     } else {
@@ -369,15 +395,7 @@ fn run_leased(
     let seen = document.map(|document| Seen {
         document,
         total: with_total,
-        file_rows: context
-            .original
-            .rows
-            .iter()
-            .map(|row| Row {
-                name: row.name.clone(),
-                amount: menu::format_rupiah(row.amount),
-            })
-            .collect(),
+        file_rows: printed(&context.original.rows),
         scripted: worker.scripted(),
     });
     if workspace.closed.load(Ordering::SeqCst) {
