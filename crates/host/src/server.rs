@@ -101,32 +101,54 @@ impl Drop for Endpoint {
     }
 }
 
-/// Which program this is. A rebuilt or updated one differs.
-fn build() -> io::Result<String> {
-    let program = fs::read(std::env::current_exe()?)?;
-    Ok(Sha256::digest(program)
+/// Which program this is, and when it was built. A rebuilt or updated one
+/// differs and is later.
+fn build() -> io::Result<(String, u64)> {
+    let path = std::env::current_exe()?;
+    let digest = Sha256::digest(fs::read(&path)?)
         .iter()
         .map(|byte| format!("{byte:02x}"))
-        .collect())
+        .collect();
+    let built = fs::metadata(&path)?
+        .modified()?
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as u64;
+    Ok((digest, built))
 }
 
-/// Stops the holder of the workspace when it is another program. host.lock
-/// names it, and the held lock shows that it still runs.
-fn stop_other_build(workspace: &Path, build: &str) -> bool {
-    let holder: Value = fs::read(workspace.join("host.lock"))
+/// What the holder of the workspace wrote about itself in host.lock.
+fn holder(workspace: &Path) -> Value {
+    fs::read(workspace.join("host.lock"))
         .ok()
         .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-        .unwrap_or_default();
+        .unwrap_or_default()
+}
+
+/// Stops the holder of the workspace when it is an older program. The held lock
+/// shows that it still runs. An older one never stops a newer one, or two open
+/// apps would stop each other's program for ever.
+fn stop_older_build(holder: &Value, (digest, built): &(String, u64)) -> bool {
     let pid = holder["pid"]
         .as_i64()
         .and_then(|pid| i32::try_from(pid).ok());
     match (pid, holder["build"].as_str()) {
         // Never 0 or below, which would signal whole groups of processes.
-        (Some(pid), Some(other)) if pid > 1 && other != build => {
+        (Some(pid), Some(other))
+            if pid > 1 && other != digest && holder["built"].as_u64().unwrap_or(0) < *built =>
+        {
             kill(Pid::from_raw(pid), Signal::SIGTERM).is_ok()
         }
         _ => false,
     }
+}
+
+fn listen(path: &Path) -> io::Result<UnixListener> {
+    let listener = UnixListener::bind(path)
+        .map_err(|e| io::Error::new(e.kind(), format!("cannot bind private socket: {e}")))?;
+    fs::set_permissions(path, fs::Permissions::from_mode(0o600))?;
+    listener.set_nonblocking(true)?;
+    Ok(listener)
 }
 
 /// Closes the workspace and waits for the loop, however serving ends.
@@ -155,7 +177,7 @@ pub fn serve(
     let open = || open_workspace(workspace_path, SystemClock);
     let held = |error: &io::Error| error.kind() == io::ErrorKind::WouldBlock;
     let mut opened = open();
-    if opened.as_ref().is_err_and(held) && stop_other_build(workspace_path, &build) {
+    if opened.as_ref().is_err_and(held) && stop_older_build(&holder(workspace_path), &build) {
         let until = Instant::now() + Duration::from_secs(10);
         while opened.as_ref().is_err_and(held) && Instant::now() < until {
             thread::sleep(Duration::from_millis(50));
@@ -165,19 +187,21 @@ pub fn serve(
     let workspace = match opened {
         Ok(workspace) => Arc::new(workspace),
         Err(error) if held(&error) => {
-            let path = socket_path(workspace_path, &runtime)?;
+            // The holder knows where it listens. It may not have said yet.
+            let path = match holder(workspace_path)["endpoint"].as_str() {
+                Some(path) => path.into(),
+                None => socket_path(workspace_path, &runtime)?,
+            };
             return Ok(Outcome::AlreadyRunning(path));
         }
         Err(error) => return Err(error),
     };
-    let holder = json!({"pid": std::process::id(), "build": build});
-    fs::write(workspace_path.join("host.lock"), holder.to_string())?;
     let path = endpoint(workspace_path, &runtime)?;
-    let listener = UnixListener::bind(&path)
-        .map_err(|e| io::Error::new(e.kind(), format!("cannot bind private socket: {e}")))?;
+    let mut listener = listen(&path)?;
     let _endpoint = Endpoint(path.clone());
-    fs::set_permissions(&path, fs::Permissions::from_mode(0o600))?;
-    listener.set_nonblocking(true)?;
+    let holder =
+        json!({"pid": std::process::id(), "build": build.0, "built": build.1, "endpoint": path});
+    fs::write(workspace_path.join("host.lock"), holder.to_string())?;
     let stop = Arc::new(AtomicBool::new(false));
     signal_hook::flag::register(signal_hook::consts::SIGTERM, Arc::clone(&stop))?;
     signal_hook::flag::register(signal_hook::consts::SIGINT, Arc::clone(&stop))?;
@@ -223,6 +247,14 @@ pub fn serve(
                 }
             }
             Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
+                // Nobody can reach a socket whose file is gone.
+                if !path.exists() {
+                    let again =
+                        socket_path(workspace_path, &runtime).and_then(|path| listen(&path));
+                    if let Ok(again) = again {
+                        listener = again;
+                    }
+                }
                 thread::sleep(Duration::from_millis(10))
             }
             Err(e) if e.kind() == io::ErrorKind::Interrupted => {}

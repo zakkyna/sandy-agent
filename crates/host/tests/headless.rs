@@ -470,6 +470,84 @@ fn a_newer_program_takes_over_the_workspace() {
     );
 }
 
+// Fault: two windows of different builds are open on one workspace.
+#[test]
+fn an_older_program_does_not_take_over() {
+    let programs = tempfile::tempdir().unwrap();
+    let old = another_build(programs.path(), "old");
+    std::fs::File::options()
+        .write(true)
+        .open(&old)
+        .unwrap()
+        .set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(86_400))
+        .unwrap();
+    let new = another_build(programs.path(), "new");
+    let workspace = tempfile::tempdir().unwrap();
+    let runtime = private_runtime();
+    let (mut host, path) = start_program(&new, workspace.path(), runtime.path());
+    let output = serve(&old, workspace.path(), runtime.path())
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(3));
+    assert!(host.0.try_wait().unwrap().is_none(), "the newer host stays");
+    assert_eq!(query(&path)["view"]["viewRef"], "general");
+}
+
+// Fault: the app is opened again from a shell with another temporary directory.
+#[test]
+fn already_running_names_the_socket_the_holder_listens_on() {
+    let workspace = tempfile::tempdir().unwrap();
+    let (first, second) = (private_runtime(), private_runtime());
+    let (_host, path) = start(workspace.path(), first.path());
+    let output = serve(PROGRAM, workspace.path(), second.path())
+        .output()
+        .unwrap();
+    let line: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(line["endpoint"], path.as_str());
+}
+
+// Fault: the socket file is removed while the program goes on.
+#[test]
+fn a_removed_socket_comes_back() {
+    let workspace = tempfile::tempdir().unwrap();
+    let runtime = private_runtime();
+    let (_host, path) = start(workspace.path(), runtime.path());
+    std::fs::remove_file(&path).unwrap();
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while UnixStream::connect(&path).is_err() {
+        assert!(std::time::Instant::now() < until, "nobody listens");
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    assert_eq!(query(&path)["view"]["viewRef"], "general");
+}
+
+// Misuse: another user of a shared folder names a process of this person in
+// host.lock and holds the lock, so that Sandy would stop it.
+#[test]
+fn a_workspace_others_can_write_is_refused_before_anything_is_stopped() {
+    use std::os::unix::fs::PermissionsExt;
+    let workspace = tempfile::tempdir().unwrap();
+    let runtime = private_runtime();
+    let mut bystander = Host(Command::new("sleep").arg("60").spawn().unwrap());
+    let lock = workspace.path().join("host.lock");
+    let named = serde_json::json!({"pid": bystander.0.id(), "build": "x"});
+    std::fs::write(&lock, named.to_string()).unwrap();
+    let held = std::fs::File::options().write(true).open(&lock).unwrap();
+    held.try_lock().unwrap();
+    let open_to_all = |path: &std::path::Path, mode| {
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap()
+    };
+    for (folder, file) in [(0o777, 0o600), (0o700, 0o666)] {
+        open_to_all(workspace.path(), folder);
+        open_to_all(&lock, file);
+        let output = serve(PROGRAM, workspace.path(), runtime.path())
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(1), "{folder:o} {file:o}");
+        assert!(bystander.0.try_wait().unwrap().is_none(), "left alone");
+    }
+}
+
 #[test]
 fn the_host_survives_a_closed_reader() {
     let workspace = tempfile::tempdir().unwrap();

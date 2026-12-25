@@ -2,6 +2,7 @@ use crate::files::artifacts::Files;
 use crate::files::inspect_pdf::page_png;
 use crate::store::Store;
 use crate::work_loop::Inputs;
+use nix::unistd::Uid;
 use sandy_core::ports::{Artifacts, Documents};
 use sandy_core::ports::{Clock, IdSource, Session, UnixMillis};
 use sandy_core::protocol::{
@@ -11,7 +12,7 @@ use sandy_core::protocol::{
 use sha2::{Digest, Sha256};
 use std::fs::{self, DirBuilder, File, OpenOptions};
 use std::io;
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Condvar, Mutex, PoisonError};
@@ -61,6 +62,17 @@ impl Drop for WorkspaceLock {
     }
 }
 
+/// host.lock names a process that a newer program stops, so nobody else may
+/// put one there.
+fn only_this_user_writes(meta: &fs::Metadata) -> io::Result<()> {
+    if meta.uid() != Uid::current().as_raw() || meta.mode() & 0o022 != 0 {
+        return Err(io::Error::other(
+            "workspace must be owned by this user and closed to other writers",
+        ));
+    }
+    Ok(())
+}
+
 pub fn open_workspace(
     directory: &Path,
     clock: impl Clock + Send + Sync + 'static,
@@ -84,12 +96,14 @@ pub fn open_workspace_with_hook(
 ) -> Result<Workspace, OpenError> {
     let mut builder = DirBuilder::new();
     builder.recursive(true).mode(0o700).create(directory)?;
-    if !fs::metadata(directory)?.is_dir() {
+    let meta = fs::metadata(directory)?;
+    if !meta.is_dir() {
         return Err(io::Error::new(
             io::ErrorKind::NotADirectory,
             "workspace is not a directory",
         ));
     }
+    only_this_user_writes(&meta)?;
     let lock = OpenOptions::new()
         .write(true)
         .create(true)
@@ -97,6 +111,7 @@ pub fn open_workspace_with_hook(
         .mode(0o600)
         .custom_flags(nix::libc::O_NOFOLLOW)
         .open(directory.join("host.lock"))?;
+    only_this_user_writes(&lock.metadata()?)?;
     match lock.try_lock() {
         // What an earlier holder wrote about itself is not true of this one.
         Ok(()) => lock.set_len(0)?,
