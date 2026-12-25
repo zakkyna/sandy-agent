@@ -7,7 +7,7 @@ use crate::store::journal::{
     AS_IT_IS, Asked, Attached, BrokeOff, COMPARE, CUT, CallRow, FOUND, Handed, Job, LEFT_OUT,
     LOOKED, NO_CLOSING, NewFile, StepRow,
 };
-use crate::tools::cut_note;
+use crate::tools::{cut_note, one_thing};
 use crate::workspace::Workspace;
 use sandy_core::agent::{
     Brain, Call, Entry, Outcome, Picture, RAN_WELL, Step, TIMED_OUT, ToolSpec, Tools, Trouble,
@@ -545,12 +545,25 @@ fn as_seen(say: &str, mut files: Vec<(String, String)>) -> String {
     told
 }
 
-/// Whether `say` names one of these folders as a word of its own.
+/// Whether `say` names one of these folders, or a file or folder below one.
 fn names_any(say: &str, folders: &[&str]) -> bool {
     folders.iter().any(|folder| {
-        say.match_indices(folder)
-            .any(|(at, _)| alone(&say[..at], &say[at + folder.len()..]))
+        say.match_indices(folder).any(|(at, _)| {
+            let (before, after) = (&say[..at], &say[at + folder.len()..]);
+            alone(before, after) || (alone(before, "") && is_path(after))
+        })
     })
+}
+
+/// Whether what stands right after a folder reads as a path in it: a name with
+/// an ending, or a folder. "work/life" is two words.
+fn is_path(after: &str) -> bool {
+    let name = after.split_whitespace().next().unwrap_or_default();
+    let name = name.trim_end_matches(|c: char| !c.is_alphanumeric() && c != '/');
+    name.contains('/')
+        || name.rsplit_once('.').is_some_and(|(stem, ending)| {
+            !stem.is_empty() && ending.chars().all(char::is_alphanumeric)
+        })
 }
 
 /// Whether a path found between these is not part of a longer one.
@@ -1688,8 +1701,11 @@ impl Turn<'_> {
                 .iter()
                 .find(|(folder, name)| *folder == into && one_name(name) == same)
                 .map_or(name, |(_, name)| name.clone());
-            let bytes = read_plain(&path)
-                .map_err(|_| cannot("It cannot be read, or is a link and not a file."));
+            let bytes = match one_thing(&into) {
+                Some(why) => Err(cannot(&why)),
+                None => read_plain(&path)
+                    .map_err(|_| cannot("It cannot be read, or is a link and not a file.")),
+            };
             let bytes = match (bytes, &mut left_out) {
                 (Ok(bytes), _) => bytes,
                 (Err(_), Some(left_out)) => {

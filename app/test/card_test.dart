@@ -5,8 +5,11 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:sandy/chat.dart';
+import 'package:sandy/client.dart';
 import 'package:sandy/computer.dart';
 import 'package:sandy/draft.dart';
+import 'package:sandy/l10n/app_localizations.dart';
 import 'package:sandy/ports.dart';
 import 'package:sandy/work.dart';
 
@@ -48,7 +51,7 @@ class _Keeper implements Keeper {
   Completer<void>? slow;
 
   /// What the next save comes to: a place, nothing, or a failure.
-  Object? next = (folder: 'Documents', name: null, show: '/d/a.pdf');
+  Object? next = (folder: 'Documents', renamed: <String>[], show: '/d/a.pdf');
 
   @override
   Future<SavedPlace?> save(
@@ -151,7 +154,7 @@ void main() {
       tester,
       answered('Done.', [file('Report.pdf', 'application/pdf')]),
     );
-    keeper.next = (folder: 'Desktop', name: 'Report 2.pdf', show: '/d');
+    keeper.next = (folder: 'Desktop', renamed: ['Report 2.pdf'], show: '/d');
     await tester.tap(find.text('Save…'));
     await tester.pumpAndSettle();
     expect(find.text('Saved in Desktop as Report 2.pdf'), findsOneWidget);
@@ -175,6 +178,118 @@ void main() {
       ['2026-10/a.jpg', '2026-11/b.jpg', 'totals.csv'],
     ]);
     expect(find.text('3 files saved in Documents'), findsOneWidget);
+  });
+
+  // Use: receipts are saved again into the folder that holds last month's, and
+  // the person must not hand on the old one.
+  test('each file that got another name is told', () async {
+    final chosen = tempDir();
+    Directory('${chosen.path}/2026-10').createSync();
+    File('${chosen.path}/2026-10/a.txt').writeAsStringSync('old');
+    File('${chosen.path}/c.txt').writeAsStringSync('old');
+    final keeper = LocalKeeper(askFolder: () async => chosen.path);
+    final place = await _save(keeper, [
+      _copy('2026-10', 'a.txt', 'one'),
+      _copy('', 'b.txt', 'two'),
+      _copy('', 'c.txt', 'three'),
+    ]);
+    expect(place!.renamed, ['2026-10/a 2.txt', 'c 2.txt']);
+  });
+
+  testWidgets('the card names what was saved under another name', (
+    tester,
+  ) async {
+    for (final (language, one, many) in const [
+      (
+        'en-US',
+        '1 file got another name, as its own was taken: a 2.pdf',
+        '4 files got other names, as their own were taken: a 2.pdf, b 2.pdf, '
+            'c 2.pdf, …',
+      ),
+      (
+        'id-ID',
+        '1 file diberi nama lain karena namanya sudah dipakai: a 2.pdf',
+        '4 file diberi nama lain karena namanya sudah dipakai: a 2.pdf, '
+            'b 2.pdf, c 2.pdf, …',
+      ),
+    ]) {
+      final keeper = await _keeping(
+        tester,
+        answered('Sorted.', [
+          file('a.pdf', 'application/pdf'),
+          file('b.pdf', 'application/pdf'),
+        ]),
+        language: language,
+      );
+      for (final (renamed, said) in [
+        (['a 2.pdf'], one),
+        (['a 2.pdf', 'b 2.pdf', 'c 2.pdf', 'd 2.pdf'], many),
+      ]) {
+        keeper.next = (folder: 'Desktop', renamed: renamed, show: '/d');
+        await tester.tap(byKey('save-all'));
+        await tester.pumpAndSettle();
+        expect(find.textContaining(said), findsOneWidget);
+      }
+    }
+  });
+
+  // Use: a person saved a set of files, then wants to open the saved ones. Two
+  // buttons that both say Finder led to copies that are thrown away.
+  testWidgets('after a set is saved one button leads to the Finder', (
+    tester,
+  ) async {
+    for (final (language, look, note, after, save, show) in const [
+      (
+        'en-US',
+        'Look without saving',
+        'Looking does not keep them. To keep the files, press Save…',
+        'What you see without saving is not the saved file. Changes made '
+            'there do not reach the saved files',
+        'Save…',
+        'Show in Finder',
+      ),
+      (
+        'id-ID',
+        'Lihat tanpa menyimpan',
+        'Melihat saja belum menyimpan. Untuk menyimpan semua file, tekan '
+            'Simpan…',
+        'Yang dilihat tanpa menyimpan bukan file yang tersimpan. Perubahan di '
+            'situ tidak masuk ke file-file yang disimpan',
+        'Simpan…',
+        'Tampilkan di Finder',
+      ),
+    ]) {
+      await _keeping(
+        tester,
+        answered('Sorted.', [
+          for (var i = 0; i < 4; i++)
+            file('$i.pdf', 'application/pdf', folder: 'kuitansi'),
+        ]),
+        language: language,
+      );
+      // The folder is closed: no Open button for a note to name.
+      expect(find.text(look), findsOneWidget);
+      expect(find.text(note), findsOneWidget);
+      await tester.tap(find.text(save));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Finder'), findsOneWidget);
+      expect(find.text(show), findsOneWidget);
+      expect(find.text(after), findsOneWidget);
+    }
+  });
+
+  // Use: Sandy looked at its own drafts for a request without a file, and the
+  // card said it had looked at "your files".
+  test('looking without a file of the person claims none of theirs', () {
+    for (final (language, said) in const [
+      ('en', 'looked at files'),
+      ('id', 'melihat file'),
+    ]) {
+      final t = lookupAppLocalizations(Locale(language));
+      final words = didWords(t, const [Did(ToolKind.read, 1, [])]);
+      expect(words, contains('$said.'));
+      expect(t.doingLook, isNot(matches(RegExp(r'your|Anda'))));
+    }
   });
 
   // Fault: the disk is full, or the folder may not be written to.
@@ -210,8 +325,8 @@ void main() {
     );
     final first = await _save(keeper, [_copy('', 'Report.pdf', 'one')]);
     final second = await _save(keeper, [_copy('', 'Report.pdf', 'two')]);
-    expect(first!.name, 'Report 2.pdf');
-    expect(second!.name, 'Report 3.pdf');
+    expect(first!.renamed, ['Report 2.pdf']);
+    expect(second!.renamed, ['Report 3.pdf']);
     expect(first.folder, documents.path.split('/').last);
     expect(second.show, '${documents.path}/Report 3.pdf');
     // Nothing else is left beside them.
@@ -502,7 +617,7 @@ void main() {
       (
         [file('a.csv', 'text/csv'), file('b.csv', 'text/csv')],
         'en-US',
-        'Open is only for a look. Changes made there do not reach the saved files',
+        'What you see without saving is not the saved file. Changes made there do not reach the saved files',
       ),
     ]) {
       await _keeping(tester, answered('Done.', files), language: language);
@@ -567,8 +682,8 @@ void main() {
     tester,
   ) async {
     for (final (language, said) in const [
-      ('en-US', 'Look at them in Finder'),
-      ('id-ID', 'Lihat di Finder'),
+      ('en-US', 'Look without saving'),
+      ('id-ID', 'Lihat tanpa menyimpan'),
     ]) {
       await _keeping(
         tester,

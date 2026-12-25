@@ -145,7 +145,7 @@ String didWords(AppLocalizations t, List<Did> did) {
   final parts = [
     for (final entry in did)
       [
-        // Nothing opened is not "looked at your files" beside what would not.
+        // Nothing opened is not "looked at files" beside what would not.
         if (entry.files.isNotEmpty || entry.unread.isEmpty) done(entry),
         if (entry.unread.isNotEmpty) t.didNotOpen(entry.unread.length),
       ].join(', '),
