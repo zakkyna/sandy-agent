@@ -1602,6 +1602,31 @@ void main() {
     ]);
   });
 
+  // Use: a person finds a mistake in a file they added, corrects it and adds it
+  // again. It stands where it stood, as it is now, in the list and in a sentence.
+  testWidgets('a file added again after a change is the changed one', (
+    tester,
+  ) async {
+    final state = await pumpApp(tester, DraftStore(tempDir()));
+    final composer = state.composer;
+    const other = IncomingFile('b.csv', 5, '/b.csv');
+    state.ingest([const IncomingFile('a.csv', 3, '/a.csv'), other]);
+    state.ingest([const IncomingFile('a.csv', 14, '/a.csv')]);
+    expect(composer.files.map((f) => (f.label, f.size)), [
+      ('a.csv', 14),
+      ('b.csv', 5),
+    ]);
+    composer.undo();
+    expect(composer.files.first.size, 3);
+    final file = composer.files.first;
+    composer.removeFile(file.id);
+    composer.insertReference(file);
+    state.ingest([const IncomingFile('a.csv', 20, '/a.csv')]);
+    expect(composer.refs.map((f) => f.size), [20]);
+    expect(composer.files.map((f) => f.label), ['b.csv']);
+    await tester.pumpAndSettle();
+  });
+
   // Use: the card of made files on a laptop window is as wide as the answer.
   testWidgets('the made files are as wide as the answer above them', (
     tester,
