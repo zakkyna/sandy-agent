@@ -77,7 +77,21 @@ pub trait Cancellation {
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Operation {
-    MenuPdf,
+    ListPdf,
+    ListTotalPdf,
+}
+impl Operation {
+    pub const ALL: [Self; 2] = [Self::ListPdf, Self::ListTotalPdf];
+    /// The stored word. The first one predates the second.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::ListPdf => "menu_pdf",
+            Self::ListTotalPdf => "list_total_pdf",
+        }
+    }
+    pub fn parse(word: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|kind| kind.as_str() == word)
+    }
 }
 pub struct Assignment {
     pub work_id: String,
@@ -92,6 +106,8 @@ pub struct Assignment {
     pub changes: Vec<crate::work::menu::ProposedChange>,
     pub title: String,
     pub language: String,
+    /// The sum Sandy added, when the list is to carry one.
+    pub total: Option<crate::work::menu::Rupiah>,
     pub deadline: UnixMillis,
     pub max_output_bytes: usize,
 }
@@ -129,6 +145,7 @@ pub enum Reading {
     MakeList {
         source_id: String,
         language: String,
+        with_total: bool,
     },
     /// A change to a list that already exists.
     Change,
@@ -138,6 +155,10 @@ pub enum Reading {
 /// this carries no prose.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Said {
+    /// A file came without a word about what to do with it.
+    WhatToDo {
+        name: String,
+    },
     NeedsFile,
     CannotDoYet,
     OneFileOnly,
@@ -168,13 +189,20 @@ impl Said {
     pub fn body(&self, scripted: bool) -> serde_json::Value {
         use serde_json::json;
         let mut body = match self {
+            Self::WhatToDo { name } => json!({"code":"what_to_do","name":name}),
             Self::NeedsFile => json!({"code":"needs_file"}),
             Self::CannotDoYet => {
                 json!({"code":"cannot_do_yet","can":["list_from_file","change_amount"]})
             }
             Self::OneFileOnly => json!({"code":"one_file_only"}),
             Self::FileUnclear { name, reason } => {
-                json!({"code":"file_unclear","name":name,"reason":reason["code"]})
+                let mut body = json!({"code":"file_unclear","name":name,"reason":reason["code"]});
+                for amount in ["stated", "sum"] {
+                    if let Some(value) = reason.get(amount) {
+                        body[amount] = value.clone();
+                    }
+                }
+                body
             }
             Self::ListStopped => json!({"code":"list_stopped"}),
             Self::ListTooLong { name, fits } => {

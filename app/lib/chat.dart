@@ -236,7 +236,7 @@ String replyWords(AppLocalizations t, SandyReply reply) => switch (reply.code) {
     reply.name ?? '',
     reply.fits ?? 0,
   ),
-  SandyReplyCode.other => t.replyOther,
+  SandyReplyCode.whatToDo || SandyReplyCode.other => t.replyOther,
 };
 
 String questionWords(AppLocalizations t, SandyQuestion question) =>

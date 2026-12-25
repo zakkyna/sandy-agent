@@ -7,12 +7,12 @@ use crate::store::attempts::{Lane, MenuJob};
 use crate::store::interpret::Unread;
 use crate::workspace::Workspace;
 use sandy_core::ports::{
-    Artifact, Artifacts, Documents, Heard, HeardFile, Interpreter, ListChoice, Reading, Said,
-    Session, Worker,
+    Artifact, Artifacts, Documents, Heard, HeardFile, Interpreter, ListChoice, Operation, Reading,
+    Said, Session, Worker,
 };
 use sandy_core::protocol::RefusalCode;
 use sandy_core::use_cases::choose_target::{Listed, Pointers, Target, choose_target};
-use sandy_core::work::menu::{Question, changes_list};
+use sandy_core::work::menu::{PriceList, Question, changes_list};
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
@@ -62,6 +62,10 @@ fn heard(workspace: &Workspace, message: &Unread) -> Heard {
                         &file.digest[..16],
                         DeclaredFormat::default(),
                     )
+                })
+                .map(|list| PriceList {
+                    name: file.name.clone(),
+                    ..list
                 });
             HeardFile {
                 source_id,
@@ -95,7 +99,12 @@ fn sentence(
         .map(|list| {
             documents.read(&list.source_id).and_then(|bytes| {
                 // Only names and amounts are read, so no version is needed.
-                read_price_list(&bytes, &list.source_id, "", DeclaredFormat::default()).ok()
+                let rows =
+                    read_price_list(&bytes, &list.source_id, "", DeclaredFormat::default()).ok()?;
+                Some(PriceList {
+                    name: list.name.clone(),
+                    ..rows
+                })
             })
         })
         .collect();
@@ -198,6 +207,7 @@ pub fn read_next(
             Reading::MakeList {
                 source_id,
                 language,
+                with_total,
             } => {
                 let file = heard.files.iter().find(|file| file.source_id == source_id);
                 let name = file.map_or("", |file| file.name.as_str());
@@ -214,9 +224,14 @@ pub fn read_next(
                         uses: Vec::new(),
                     };
                     let ids = (id("wrk_")?, id("qst_")?, id("chg_")?);
+                    let operation = if with_total {
+                        Operation::ListTotalPdf
+                    } else {
+                        Operation::ListPdf
+                    };
                     workspace
                         .store
-                        .begin_list(&session, &message.message, &job, ids)
+                        .begin_list(&session, &message.message, (&job, operation), ids)
                 }
             }
         };

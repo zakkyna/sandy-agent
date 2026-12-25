@@ -1,0 +1,28 @@
+{
+  "december.csv": {
+    "rows": [
+      ["electricity", "Rp450.000"],
+      ["internet", "Rp375.000"],
+      ["bus fares", "Rp120.000"],
+      ["groceries", "Rp1.250.000"],
+      ["medicine", "Rp85.000"],
+      ["water", "Rp95.000"],
+      ["phone credit", "Rp100.000"],
+      ["school books", "Rp210.000"]
+    ],
+    "total": "Rp2.685.000"
+  },
+  "desember.txt": {
+    "rows": [
+      ["listrik", "Rp430.000"],
+      ["internet", "Rp375.000"],
+      ["ongkos bus", "Rp140.000"],
+      ["belanja dapur", "Rp1.150.000"],
+      ["obat", "Rp65.000"],
+      ["air", "Rp90.000"],
+      ["pulsa", "Rp50.000"],
+      ["buku sekolah", "Rp185.000"]
+    ],
+    "total": "Rp2.485.000"
+  }
+}

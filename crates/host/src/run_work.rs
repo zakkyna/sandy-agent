@@ -219,6 +219,19 @@ fn run_leased(
         Ok(v) => v,
         Err(q) => return ask(workspace, session, &lease, q, About::Other),
     };
+    let list = menu::PriceList {
+        name: lease.name.clone(),
+        ..list
+    };
+    let with_total = lease.operation == Operation::ListTotalPdf;
+    let list = match if with_total {
+        menu::for_total(list)
+    } else {
+        Ok(list)
+    } {
+        Ok(v) => v,
+        Err(q) => return ask(workspace, session, &lease, q, About::Other),
+    };
     if lease.unfollowed {
         let question = menu::Question::UnclearOperation {
             text: String::new(),
@@ -244,6 +257,14 @@ fn run_leased(
         Ok(v) => v.with_title(&lease.title),
         Err(q) => return ask(workspace, session, &lease, q, About::Request(&context)),
     };
+    let expected = match if with_total {
+        expected.with_total()
+    } else {
+        Ok(expected)
+    } {
+        Ok(v) => v,
+        Err(q) => return ask(workspace, session, &lease, q, About::Other),
+    };
     let (proposal, artifact) = if let Some(saved) = &lease.saved {
         saved.clone()
     } else {
@@ -253,7 +274,7 @@ fn run_leased(
             generation: lease.generation,
             direction_revision: lease.revision.clone(),
             instruction: current.instruction.clone(),
-            operation: Operation::MenuPdf,
+            operation: lease.operation,
             base: context
                 .approved
                 .clone()
@@ -261,6 +282,7 @@ fn run_leased(
             changes: expected.changes().to_vec(),
             title: lease.title.clone(),
             language: lease.language.clone(),
+            total: expected.total(),
             deadline: lease.deadline,
             max_output_bytes: MAX_OUTPUT_BYTES,
         };
@@ -346,6 +368,7 @@ fn run_leased(
     };
     let seen = document.map(|document| Seen {
         document,
+        total: with_total,
         file_rows: context
             .original
             .rows

@@ -1,5 +1,6 @@
 use super::*;
 use crate::store::attempts::{MenuJob, changes_in, reads_dependencies, recheck};
+use sandy_core::ports::Operation;
 use sandy_core::protocol::ReferenceTarget;
 use sandy_core::work::decisions::DecisionValue;
 use serde_json::Value;
@@ -306,7 +307,7 @@ impl Store {
         &self,
         session: &Session,
         message: &str,
-        job: &MenuJob,
+        (job, operation): (&MenuJob, Operation),
         ids: (String, String, String),
     ) -> Result<(), RefusalCode> {
         let (work, question, change) = ids;
@@ -325,7 +326,7 @@ impl Store {
             &[(work, question)],
         )?;
         for work in works {
-            self.add_menu_job_in(&tx, session, &work, job)?;
+            self.add_job_in(&tx, session, &work, job, operation)?;
         }
         self.hook("before_reading_commit");
         tx.commit().map_err(|_| RefusalCode::StorageUnavailable)

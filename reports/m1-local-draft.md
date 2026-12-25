@@ -1,6 +1,6 @@
 # M1 local draft
 
-This report is not complete. It holds the T05b part and the first T06 path only. The M1 exit walkthrough in the [plan](../docs/superpowers/plans/2026-12-23-sandy-agent-m1.md#m1-exit-and-recovery) has not been run.
+This report is not complete. It holds the T05b part and the first part of T06 only. The M1 exit walkthrough in the [plan](../docs/superpowers/plans/2026-12-23-sandy-agent-m1.md#m1-exit-and-recovery) has not been run.
 
 ## T05b: stale work and controls, 24 December 2026
 
@@ -39,10 +39,10 @@ Flutter analyze reported no issues. Schema version is 3 (`003-attempts.sql`). No
 
 ### Gaps
 
-- The menu is the only kind of job. The tests for work that depends on other work use menu files as stand-ins. That case was retired on 25 December 2026 ([real cases](../docs/real-cases.md)). Nothing in the running host declares such a dependency, and the code for it is removed in a later pull request.
-- The worker is scripted, so this says nothing about AI quality. The loop is not wired into the running host.
-- Tests read real files from a temporary folder. The owner's file grants come later.
-- The source is read again inside the publish transaction. A file edited after that read and before the commit is not seen. T06 must check when the file is opened.
+- There are two kinds of job: a list, and a list with a total. The tests for work that depends on other work use menu files as stand-ins. That case was retired on 25 December 2026 ([real cases](../docs/real-cases.md)). Nothing in the running host declares such a dependency, and the code for it is removed in a later pull request.
+- The worker is scripted, so this says nothing about AI quality. No real model has run.
+- A file reaches the host by upload from the client. The owner's file grants come later. No app sends one yet.
+- The source is read again inside the publish transaction. A file edited after that read and before the commit is not seen. The card says when the checked file changed outside.
 - An instruction Sandy asked about is replaced by the next one. This includes a question the worker raised about the instruction.
 - A person cannot yet see why a result waits for a look, beyond the state and a fixed reason. T06 draws it.
 - A device that may not read an input of a job sees no result of it, in the overview or by its number, even one it opened before, and cannot control the job. A question Sandy asks about that job still shows.
@@ -52,6 +52,74 @@ Flutter analyze reported no issues. Schema version is 3 (`003-attempts.sql`). No
 - Results outside General are still not listed in the General overview. Open questions from every granted channel now are.
 - The crash tests kill the process. They do not prove durability against a power cut.
 - The forty-seed race test does not record how often each order happened. Separate tests force each order.
+
+## T06 host work, 25 December 2026
+
+Use cases U24 and U44. This part was made and reviewed on its own, before it was joined to the app.
+
+### What works in tests
+
+- The running host takes an uploaded file and one sentence, saves a PDF and checks it with an independent reader. It survives a killed host.
+- A correction makes the next version. The older one still opens.
+- An unclear or missing item gets one question with ready answers.
+- "Tidy up this month's expenses from my file" and "Rapikan pengeluaran bulan ini dari file saya" give a list with the person's own title and a total. Sandy adds the rows, prints the sum, reads it back from the PDF and compares it in the check `total`. A wrong, missing or hidden total is never marked checked.
+- Last line: a name that starts with total, subtotal, jumlah, grand total or sub total is left out when it equals the sum above. Otherwise both amounts are asked about, also for a shop called Total Buah Segar.
+- Count column: a heading such as qty, pcs, unit, banyaknya, jumlah, berat or weight counts, whatever the cells hold. A heading with Rp or IDR, or such as ukuran, isi, tahun, date, no, kode or catatan, never does. Any other heading counts when every filled cell is a quantity. Under hari, day, bulan and month a date such as 1 Des is not one.
+- With a count, the line totals are added, never the prices of one: a total column, or a jumlah or amount column that is not a count itself. A jumlah or amount column without Rp is taken when another count column times the price gives it on every line. A price list shows the prices of one.
+- Without a count, a total or jumlah (Rp) column that repeats the price or keeps a running total is left out, and the prices are added.
+- A clause that begins with a product's name and a new amount changes that product, also when the name starts like a verb, such as Ganti oli.
+- Numbers in dates are read day first. "This month" also needs one month when numbers that could be either way are read month first.
+- Nothing is made, and the reason is given, when such a table has no line totals (`no_line_totals`), when the sentence says this month and the file's dates fall in more than one month (`several_months`), when the list does not fit one page (`too_many_rows`), or when a name does not fit two lines (`name_too_long`).
+
+The page picture of the December list was looked at: the title "December", eight rows, then a bold "Total" with Rp2.685.000. That is the sum in the fixture's key, worked out by hand.
+
+### Sentences that work
+
+Fixed rules read the sentences until a real model does (T08). A list starts only when every word is known. The attached file's own name may hold any word.
+
+| What the person wants | English | Indonesian |
+|---|---|---|
+| A list from the file | make a PDF of this price list; please turn this into a PDF | tolong buatkan PDF daftar harga ini dong; ubah ini jadi pdf |
+| A list with a total | tidy up my expenses; add it up | rapikan pengeluaran bulan ini; jumlahkan pengeluaran ini |
+| A new amount | change iced tea to 5,000; iced tea is now 5,000; raise iced tea by 25% | es teh jadi 5rb; ganti harga mie ayam ke 13rb; naikkan es teh 25% |
+| Two changes | change iced tea to 5,000 and fried rice to 16,000 | nasi goreng jadi 16rb dan es teh jadi 5rb |
+
+A sentence with any other word starts no list, for example "make a pdf without prices" or "buat pdf hanya untuk es teh". A file sent without a word is answered with `what_to_do` and its name, so that the app can offer the sentence "Buat PDF dari {name}". A file that cannot be read as a list is named as such at once. The app does not draw that button in this change.
+
+### Command output
+
+`./scripts/check` on macOS, rustc 1.100.1, Flutter 3.50.3, 25 December 2026. Exit 0, "All checks passed".
+
+| Target | Passed |
+| --- | --- |
+| sandy-core | 20 |
+| sandy-host unit tests | 2 |
+| boot | 7 |
+| card | 9 |
+| change | 13 |
+| headless | 12 |
+| inputs | 17 |
+| menu | 20 |
+| question | 10 |
+| restart | 40 |
+| revision | 101 |
+| shared_decision | 23 |
+| total | 26 |
+| Flutter | 68 |
+
+`headless` runs the real host process over its private socket. Flutter analyze reported no issues. Schema version is 4 (`004-inputs.sql`). No new direct dependency. Not run on Linux here.
+
+### Gaps
+
+- No real model, no phone and no second computer.
+- A total or subtotal line in the middle of a file is read as an item and added. So is a last line whose name only ends in such a word, such as "Belanja total".
+- A column of numbers under an unlisted heading, such as a phone number, is taken as a count, and the total is refused (`no_line_totals`). So is a unit column that holds "pcs" or "kg".
+- A column headed hari or bulan that holds day or month numbers, or one headed berat that holds the size of a pack, is taken as a count, and the total is refused.
+- In a table with a count, a total line that leaves the price cell empty is refused as an unclear amount.
+- "This month" is not compared with today's date: a file whose dates all fall in an older month is added up. It refuses a file with dates such as 1/12 and 2/12, which "bulan ini" reads as December.
+- The app has no words yet for `no_line_totals`, `several_months`, `too_many_rows` and `name_too_long`. The last one does not say which line. The app side of T06 shows its general line about something unclear in the file.
+- A total cannot be added to a list that was made without one. Sentences such as "add it up" without a file ask for the file.
+- The fixed rules do not read "48k", or a new list and a price change in one sentence. Both are answered with "not yet".
 
 ## T06: the first path on a Mac, 25 December 2026
 

@@ -58,6 +58,7 @@ pub fn honest(assignment: &Assignment) -> WorkerReply {
         title: assignment.title.clone(),
         language: assignment.language.clone(),
         list,
+        total: assignment.total,
     })
     .unwrap();
     let digest = Sha256::digest(&output)

@@ -2,7 +2,7 @@
 mod menu_fixture;
 
 use sandy_core::work::menu::{
-    MenuContext, PriceList, Question, Rupiah, apply_direction, ground_instruction,
+    MenuContext, PriceList, Question, Rupiah, apply_direction, format_rupiah, ground_instruction,
 };
 use sandy_host::files::price_list::{DeclaredFormat, Locale, read_price_list};
 use serde_json::Value;
@@ -63,6 +63,7 @@ fn rejects_the_wrong_pdf_even_when_the_preview_is_right() {
         title: "Menu".into(),
         language: "en".into(),
         list: ctx.original.clone(),
+        total: None,
     })
     .unwrap();
     let digest = Sha256::digest(&bytes)
@@ -473,6 +474,30 @@ fn reads_csv_and_plain_lists_the_same_way() {
 }
 
 #[test]
+fn the_expense_lists_are_read() {
+    let keys: Value =
+        serde_json::from_str(include_str!("../../../tests/fixtures/expenses/keys.json")).unwrap();
+    for (name, bytes) in [
+        (
+            "december.csv",
+            &include_bytes!("../../../tests/fixtures/expenses/december.csv")[..],
+        ),
+        (
+            "desember.txt",
+            include_bytes!("../../../tests/fixtures/expenses/desember.txt"),
+        ),
+    ] {
+        let list = read(bytes, "1").unwrap();
+        let rows: Vec<_> = list
+            .rows
+            .iter()
+            .map(|row| serde_json::json!([row.name, format_rupiah(row.amount)]))
+            .collect();
+        assert_eq!(Value::from(rows), keys[name]["rows"], "{name}");
+    }
+}
+
+#[test]
 fn refuses_unclear_files() {
     assert!(matches!(
         read(b"a $1000", "1"),
@@ -581,6 +606,7 @@ fn opens_two_real_versions() {
             title: "Bakery Menu".into(),
             language: "en".into(),
             list,
+            total: None,
         })
         .unwrap();
         let path = temp.path().join(format!("{label}.pdf"));
@@ -870,6 +896,7 @@ fn wraps_long_names_and_refuses_what_it_cannot_draw() {
         title: "Menu".into(),
         language: "en".into(),
         list,
+        total: None,
     };
     let pdf = write_menu_pdf(&document).unwrap();
     let read = inspect_pdf(&pdf).unwrap();
@@ -881,6 +908,7 @@ fn wraps_long_names_and_refuses_what_it_cannot_draw() {
         title: "Menu".into(),
         language: "en".into(),
         list: single_word.clone(),
+        total: None,
     })
     .unwrap();
     assert_eq!(
@@ -957,6 +985,7 @@ fn independent_faults_do_not_move_the_key() {
                 title: "Menu".into(),
                 language: "en".into(),
                 list,
+                total: None,
             })
             .unwrap();
             let digest = Sha256::digest(&bytes)
@@ -1015,6 +1044,7 @@ fn independent_faults_do_not_move_the_key() {
             title: "Menu".into(),
             language: "en".into(),
             list,
+            total: None,
         })
         .unwrap();
         let digest = Sha256::digest(&bytes)
@@ -1060,6 +1090,7 @@ fn independent_faults_do_not_move_the_key() {
             title: "Menu".into(),
             language: "en".into(),
             list,
+            total: None,
         })
         .unwrap();
         let digest = Sha256::digest(&bytes)
@@ -1114,6 +1145,7 @@ fn keeps_the_last_checked_copy_when_an_edit_is_rejected() {
             title: "Menu".into(),
             language: "en".into(),
             list: list.clone(),
+            total: None,
         })
         .unwrap()
     };
@@ -1142,6 +1174,7 @@ fn keeps_the_last_checked_copy_when_an_edit_is_rejected() {
             title: "Menu".into(),
             language: "en".into(),
             list,
+            total: None,
         }),
         None,
     );
@@ -1160,6 +1193,7 @@ fn keeps_the_last_checked_copy_when_an_edit_is_rejected() {
             title: "Menu".into(),
             language: "en".into(),
             list: ctx.original.clone(),
+            total: None,
         }),
         Some(last.clone()),
     );
@@ -1190,6 +1224,7 @@ fn keeps_the_last_checked_copy_when_an_edit_is_rejected() {
             title: "Menu".into(),
             language: "en".into(),
             list: ctx.original.clone(),
+            total: None,
         }),
         Some(last.clone()),
     );

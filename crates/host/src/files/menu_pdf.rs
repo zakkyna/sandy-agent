@@ -5,7 +5,7 @@ use krilla::metadata::Metadata;
 use krilla::page::PageSettings;
 use krilla::paint::{Fill, Stroke};
 use krilla::text::{Font, TextDirection};
-use sandy_core::work::menu::{PriceList, PriceRow, format_rupiah};
+use sandy_core::work::menu::{PriceList, Rupiah, format_rupiah};
 
 const REGULAR: &[u8] = include_bytes!("../../assets/fonts/AtkinsonHyperlegibleNext-Regular.ttf");
 const BOLD: &[u8] = include_bytes!("../../assets/fonts/AtkinsonHyperlegibleNext-SemiBold.ttf");
@@ -20,11 +20,15 @@ pub struct MenuDocument {
     pub title: String,
     pub language: String,
     pub list: PriceList,
+    /// Printed as the last line, under the rows.
+    pub total: Option<Rupiah>,
 }
 
 #[derive(Debug)]
 pub enum MenuPdfError {
     TooManyRows,
+    /// A name does not fit two lines, even in the smallest print.
+    NameTooLong,
     UnsupportedCharacter(char),
     Font,
     Render,
@@ -126,9 +130,14 @@ pub fn title_for(name: &str, language: &str) -> String {
 }
 
 /// The lines the name takes beside its price, or none when two are not enough.
-fn name_lines(face: &rustybuzz::Face<'_>, row: &PriceRow, size: f32) -> Option<Vec<String>> {
-    let price = width(face, &format_rupiah(row.amount), size);
-    wrap(face, &row.name, size, WIDTH - MARGIN * 2.0 - price - 24.0)
+fn name_lines(
+    face: &rustybuzz::Face<'_>,
+    name: &str,
+    amount: Rupiah,
+    size: f32,
+) -> Option<Vec<String>> {
+    let price = width(face, &format_rupiah(amount), size);
+    wrap(face, name, size, WIDTH - MARGIN * 2.0 - price - 24.0)
 }
 
 fn row_height(lines: &[String], size: f32) -> f32 {
@@ -141,7 +150,7 @@ pub fn rows_that_fit(list: &PriceList) -> Option<usize> {
     let size = f32::from(SMALLEST_SIZE);
     let mut height = 0.0;
     for (fits, row) in list.rows.iter().enumerate() {
-        height += row_height(&name_lines(&face, row, size)?, size);
+        height += row_height(&name_lines(&face, &row.name, row.amount, size)?, size);
         if height > ROOM {
             return Some(fits);
         }
@@ -164,24 +173,39 @@ pub fn write_menu_pdf(menu: &MenuDocument) -> Result<Vec<u8>, MenuPdfError> {
     if !title_fits(&bold_face, &menu.title) {
         return Err(MenuPdfError::TooManyRows);
     }
+    // The rows, then the total, which is bold.
+    let printed: Vec<(&str, Rupiah, bool)> = menu
+        .list
+        .rows
+        .iter()
+        .map(|row| (row.name.as_str(), row.amount, false))
+        .chain(menu.total.map(|total| ("Total", total, true)))
+        .collect();
+    let faced = |strong: bool| if strong { &bold_face } else { &face };
     let mut chosen = None;
+    let mut unwrapped = false;
     for size in (SMALLEST_SIZE..=17).rev() {
         let size = f32::from(size);
         let mut lines = Vec::new();
-        for row in &menu.list.rows {
-            let Some(wrapped) = name_lines(&face, row, size) else {
-                lines.clear();
+        unwrapped = false;
+        for &(name, amount, strong) in &printed {
+            let Some(wrapped) = name_lines(faced(strong), name, amount, size) else {
+                unwrapped = true;
                 break;
             };
             lines.push(wrapped);
         }
         let height: f32 = lines.iter().map(|l| row_height(l, size)).sum();
-        if lines.len() == menu.list.rows.len() && height <= ROOM {
+        if !unwrapped && height <= ROOM {
             chosen = Some((size, lines));
             break;
         }
     }
-    let (size, lines) = chosen.ok_or(MenuPdfError::TooManyRows)?;
+    let (size, lines) = chosen.ok_or(if unwrapped {
+        MenuPdfError::NameTooLong
+    } else {
+        MenuPdfError::TooManyRows
+    })?;
     let regular = Font::new(REGULAR.to_vec().into(), 0).ok_or(MenuPdfError::Font)?;
     let bold = Font::new(BOLD.to_vec().into(), 0).ok_or(MenuPdfError::Font)?;
     let mut doc = Document::new();
@@ -199,7 +223,7 @@ pub fn write_menu_pdf(menu: &MenuDocument) -> Result<Vec<u8>, MenuPdfError> {
     }));
     surface.draw_text(
         Point::from_xy(MARGIN, 90.0),
-        bold,
+        bold.clone(),
         TITLE_SIZE,
         &menu.title,
         false,
@@ -207,12 +231,13 @@ pub fn write_menu_pdf(menu: &MenuDocument) -> Result<Vec<u8>, MenuPdfError> {
     );
     let mut y = 130.0;
     let gap = row_gap(size);
-    for (index, (row, lines)) in menu.list.rows.iter().zip(lines).enumerate() {
-        let price = format_rupiah(row.amount);
+    for (index, (&(_, amount, strong), lines)) in printed.iter().zip(lines).enumerate() {
+        let price = format_rupiah(amount);
+        let font = if strong { &bold } else { &regular };
         for (i, line) in lines.iter().enumerate() {
             surface.draw_text(
                 Point::from_xy(MARGIN, y + i as f32 * size),
-                regular.clone(),
+                font.clone(),
                 size,
                 line,
                 false,
@@ -220,8 +245,8 @@ pub fn write_menu_pdf(menu: &MenuDocument) -> Result<Vec<u8>, MenuPdfError> {
             );
         }
         surface.draw_text(
-            Point::from_xy(WIDTH - MARGIN - width(&face, &price, size), y),
-            regular.clone(),
+            Point::from_xy(WIDTH - MARGIN - width(faced(strong), &price, size), y),
+            font.clone(),
             size,
             &price,
             false,
@@ -232,7 +257,7 @@ pub fn write_menu_pdf(menu: &MenuDocument) -> Result<Vec<u8>, MenuPdfError> {
         let mut path = PathBuilder::new();
         path.move_to(MARGIN, separator_y);
         path.line_to(WIDTH - MARGIN, separator_y);
-        if let Some(path) = path.finish().filter(|_| index + 1 < menu.list.rows.len()) {
+        if let Some(path) = path.finish().filter(|_| index + 1 < printed.len()) {
             surface.set_fill(None);
             surface.set_stroke(Some(Stroke {
                 paint: rgb::Color::new(184, 194, 188).into(),

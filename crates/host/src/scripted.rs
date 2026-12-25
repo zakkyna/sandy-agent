@@ -1,36 +1,72 @@
 //! A scripted stand-in for the model that T08b brings. It understands only the
 //! phrasings Core can ground and writes the list itself. server.rs names it in
 //! exactly one place, which is where the model replaces it.
-use crate::files::menu_pdf::{MenuDocument, write_menu_pdf};
+use crate::files::menu_pdf::{MenuDocument, MenuPdfError, title_for, write_menu_pdf};
 use sandy_core::ports::{
     Assignment, Cancellation, Heard, Interpreter, Reading, Said, Worker, WorkerProposal,
     WorkerReply,
 };
-use sandy_core::work::menu::{Asked, Proposal, asked, reads_as_request};
+use sandy_core::work::menu::{
+    Asked, PriceList, Proposal, Rupiah, asked, for_total, reads_as_request, wants_total,
+};
+use serde_json::json;
 use sha2::{Digest, Sha256};
 
 pub struct Scripted;
 
 impl Interpreter for Scripted {
     fn interpret(&self, heard: &Heard) -> Reading {
-        let wanted = asked(&heard.text);
+        let name = match heard.files.as_slice() {
+            [file] => file.name.as_str(),
+            _ => "",
+        };
+        let wanted = asked(&heard.text, name);
         let asked = wanted.is_some();
         let said = match heard.files.as_slice() {
             [] if wanted == Some(Asked::Change) => return Reading::Change,
             [] if asked => Said::NeedsFile,
-            [file] => match &file.list {
-                Ok(list) if reads_as_request(&heard.text, list) => {
-                    return Reading::MakeList {
-                        source_id: file.source_id.clone(),
-                        language: language(heard).into(),
-                    };
-                }
-                Err(question) if asked => Said::FileUnclear {
+            [file] => {
+                let unclear = |reason| Said::FileUnclear {
                     name: file.name.clone(),
-                    reason: question.detail(),
-                },
-                _ => Said::CannotDoYet,
-            },
+                    reason,
+                };
+                match &file.list {
+                    // Offering to make a list of an unreadable file would only fail.
+                    Err(question) if heard.text.trim().is_empty() => unclear(question.detail()),
+                    Ok(_) if heard.text.trim().is_empty() => Said::WhatToDo {
+                        name: file.name.clone(),
+                    },
+                    Ok(list) if reads_as_request(&heard.text, list) => {
+                        let with_total = wants_total(&heard.text, name);
+                        let language = language(heard);
+                        let spoken = heard.text.to_lowercase();
+                        // "bulan ini" comes with Indonesian dates, day first.
+                        let other_months = spoken.contains("bulan ini") && list.several_months
+                            || spoken.contains("this month") && list.several_months_either_way;
+                        let printed = if with_total {
+                            for_total(list.clone())
+                        } else {
+                            Ok(list.clone())
+                        };
+                        match printed {
+                            Err(question) => unclear(question.detail()),
+                            Ok(_) if other_months => unclear(json!({"code":"several_months"})),
+                            Ok(printed) => match unfit(&printed, with_total, name, language) {
+                                Some(code) => unclear(json!({"code":code})),
+                                None => {
+                                    return Reading::MakeList {
+                                        source_id: file.source_id.clone(),
+                                        language: language.into(),
+                                        with_total,
+                                    };
+                                }
+                            },
+                        }
+                    }
+                    Err(question) if asked => unclear(question.detail()),
+                    _ => Said::CannotDoYet,
+                }
+            }
             [_, _, ..] if asked => Said::OneFileOnly,
             _ => Said::CannotDoYet,
         };
@@ -41,9 +77,47 @@ impl Interpreter for Scripted {
     }
 }
 
+/// Why the list does not fit the one page the writer makes, if it does not.
+fn unfit(list: &PriceList, with_total: bool, name: &str, language: &str) -> Option<&'static str> {
+    let sum = list
+        .rows
+        .iter()
+        .fold(0, |sum: u64, row| sum.saturating_add(row.amount.0));
+    match write_menu_pdf(&MenuDocument {
+        title: title_for(name, language),
+        language: language.into(),
+        total: with_total.then_some(Rupiah(sum)),
+        list: list.clone(),
+    }) {
+        Err(MenuPdfError::NameTooLong) => Some("name_too_long"),
+        _ => None,
+    }
+}
+
 fn language(heard: &Heard) -> &'static str {
-    const INDONESIAN: [&str; 8] = [
-        "ubah", "naikkan", "turunkan", "samakan", "buat", "buatkan", "hanya", "jangan",
+    const INDONESIAN: [&str; 22] = [
+        "ubah",
+        "ganti",
+        "harga",
+        "naikkan",
+        "turunkan",
+        "samakan",
+        "buat",
+        "buatkan",
+        "buatin",
+        "bikin",
+        "bikinkan",
+        "bikinin",
+        "jadikan",
+        "rapikan",
+        "susun",
+        "cetak",
+        "jumlahkan",
+        "tolong",
+        "coba",
+        "bisa",
+        "hanya",
+        "jangan",
     ];
     match heard.output_language.as_deref() {
         Some("en") => "en",
@@ -82,6 +156,7 @@ impl Worker for Scripted {
             title: assignment.title.clone(),
             language: assignment.language.clone(),
             list,
+            total: assignment.total,
         }) else {
             return WorkerReply::Failed;
         };
