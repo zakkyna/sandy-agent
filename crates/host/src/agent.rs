@@ -229,8 +229,7 @@ impl Paths {
                 path.clone_from(found);
                 true
             }
-            Some(None) => false,
-            None => true,
+            _ => false,
         };
         self.attached.retain(|_, path| there(path));
         self.results.retain(|_, path| there(path));
@@ -586,6 +585,19 @@ impl Turn<'_> {
             })
             .collect();
         let paths = paths(&attached, &handed, self.job.seq, &referenced);
+        // A folder made for other files than the talk now tells of, because an
+        // earlier job went on in the meantime, is made again, and the steps
+        // that rest on it are done again.
+        let steps = store.steps(&self.job.id)?;
+        if self.folder.is_dir() && (steps.is_empty() || !self.made_for(&paths.copies)) {
+            if !self.tools.end(&self.folder) {
+                return self.trouble(Trouble::Broken);
+            }
+            if store.forget_steps(&self.job)?.is_none() {
+                return Ok(());
+            }
+            remove_folder(&self.folder);
+        }
         // A folder that cannot be made must not hold back the other jobs.
         let Ok(placed) = self.make_folder(&paths.copies) else {
             return self.trouble(Trouble::Broken);
@@ -727,6 +739,18 @@ impl Turn<'_> {
     fn manifest(&self) -> Option<Vec<Placed>> {
         let bytes = fs::read(self.folder.with_extension("json")).ok()?;
         serde_json::from_slice(&bytes).ok()
+    }
+
+    /// Whether the job folder was made for these files, as they are now.
+    fn made_for(&self, copies: &[Copy]) -> bool {
+        self.manifest().is_some_and(|files| {
+            files
+                .iter()
+                .map(|file| (&file.planned, &file.digest))
+                .eq(copies
+                    .iter()
+                    .map(|copy| (&copy.path, &copy.artifact.digest)))
+        })
     }
 
     fn originals_unchanged(&self) -> bool {

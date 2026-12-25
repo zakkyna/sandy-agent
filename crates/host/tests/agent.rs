@@ -1190,3 +1190,79 @@ fn a_job_set_aside_is_marked_once_there_is_room() {
     });
     assert_eq!(brain.shown.lock().unwrap().len(), 1);
 }
+
+/// Signs in again: both waiting messages go on, the older one first, and the
+/// younger one reads the list. Returns what it read.
+fn both_go_on(desk: &Desk, tools: &Bench, first: &str) -> Outcome {
+    let brain = Prepared::new([
+        write("b", "list.txt", first),
+        say("Done."),
+        call("r", "read_file", json!({"path":"results/list.txt"})),
+        say("Added eggs."),
+    ]);
+    run_until_idle(desk.workspace(), &brain, tools);
+    let shown = brain.shown.lock().unwrap();
+    last_outcome(shown.last().unwrap()).clone()
+}
+
+// Use: the sign-in has ended, and the person writes "Add bread" and then "Add
+// eggs too" about a list before signing in again.
+#[test]
+fn a_waiting_message_works_on_what_the_one_before_handed_over() {
+    let desk = Desk::new();
+    let tools = Bench::default();
+    desk.ask("Make a list", &[]);
+    let first = Prepared::new([write("a", "list.txt", "milk"), say("Here.")]);
+    work(&desk, 0, &first, &tools);
+    desk.ask("Add bread", &[]);
+    desk.ask("Add eggs too", &[]);
+    let out = Prepared::new([Err(Trouble::SignedOut), Err(Trouble::SignedOut)]);
+    work(&desk, 2, &out, &tools);
+    assert_eq!(
+        both_go_on(&desk, &tools, "milk, bread"),
+        done("milk, bread", &[])
+    );
+}
+
+// Use: a new person writes two messages before connecting anything.
+#[test]
+fn a_file_made_while_a_message_waited_is_there_for_it() {
+    let desk = Desk::new();
+    let tools = Bench::default();
+    desk.ask("Make a list", &[]);
+    desk.ask("Add eggs too", &[]);
+    let none = Prepared::new([Err(Trouble::NeedsBrain), Err(Trouble::NeedsBrain)]);
+    work(&desk, 1, &none, &tools);
+    assert_eq!(both_go_on(&desk, &tools, "milk"), done("milk", &[]));
+}
+
+// Use: a job that had begun broke off, and it is tried again after an earlier
+// one, tried again first, changed the file it works on.
+#[test]
+fn a_job_begun_on_an_older_file_begins_again() {
+    let desk = Desk::new();
+    let tools = Bench::default();
+    desk.ask("Make a list", &[]);
+    let first = Prepared::new([write("a", "list.txt", "milk"), say("Here.")]);
+    work(&desk, 0, &first, &tools);
+    desk.ask("Add bread", &[]);
+    desk.ask("Add eggs too", &[]);
+    let broken = Prepared::new([
+        Err(Trouble::Broken),
+        call("o", "read_file", json!({"path":"results/list.txt"})),
+        Err(Trouble::Broken),
+    ]);
+    work(&desk, 2, &broken, &tools);
+    desk.control(1, "resume");
+    let bread = Prepared::new([write("b", "list.txt", "milk, bread"), say("Added bread.")]);
+    work(&desk, 1, &bread, &tools);
+    let brain = Prepared::new([say("Added eggs.")]);
+    desk.control(2, "resume");
+    work(&desk, 2, &brain, &tools);
+    let shown = brain.shown.lock().unwrap();
+    // The old read says "milk", which is no longer the list.
+    let old = shown[0]
+        .iter()
+        .any(|entry| matches!(entry, Entry::Call(call) if call.id == "o"));
+    assert!(!old, "{:?}", shown[0]);
+}

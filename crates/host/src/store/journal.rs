@@ -284,6 +284,15 @@ impl Store {
             )
         })
     }
+    /// Throws away the steps of a job that goes on, because the files they were
+    /// made with have changed. Nothing a step does reaches outside the job
+    /// folder; once something can be sent, what was sent has to stay.
+    pub(crate) fn forget_steps(&self, job: &Job) -> Result<Option<()>, RefusalCode> {
+        self.change(job, |tx| {
+            err(tx.execute("DELETE FROM steps WHERE work_id=?1", [&job.id]))?;
+            Ok(())
+        })
+    }
     /// Throws the journal away, so that Try again starts from the beginning.
     pub(crate) fn start_over(&self, job: &Job) -> Result<Option<()>, RefusalCode> {
         self.change(job, |tx| {
