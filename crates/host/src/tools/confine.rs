@@ -109,6 +109,9 @@ pub(super) fn sweep(mark: &Path) -> bool {
     // Looked at once: what runs under no mark of ours is not asked about again,
     // so that a round is quick enough to catch a copy that just started.
     let (mut others, mut stopped) = (HashSet::new(), HashSet::new());
+    // Full looks in a row that found nothing. One proves nothing: a copy can end
+    // after it was listed while the one it started is not listed yet.
+    let mut empty = 0;
     loop {
         let (mut new, everyone) = (false, others.is_empty());
         for pid in running() {
@@ -139,7 +142,12 @@ pub(super) fn sweep(mark: &Path) -> bool {
         if late {
             return false;
         }
-        if everyone && stopped.is_empty() {
+        empty = if everyone && stopped.is_empty() {
+            empty + 1
+        } else {
+            0
+        };
+        if empty == 3 {
             return true;
         }
         // The last word is said after a look at every process.
