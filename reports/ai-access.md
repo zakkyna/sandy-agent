@@ -1,6 +1,6 @@
 # Starting free and using an existing AI account
 
-**Note, 25 December 2026.** Later trials showed that the small free models on a computer do 0 or 1 of 14 requests in the general loop, so a model in the installer is not enough for real work. Free models still come first; which one is being measured. See the [specification](../SANDY-AGENT.md#1-what-should-feel-simple).
+**Note, 25 December 2026.** Later trials showed that the small free models on a computer do 0 or 1 of 14 requests in a [throwaway loop](general-loop-trial.md), so a model in the installer is not enough for real work. Free models still come first; which one is being measured. See the [specification](../SANDY-AGENT.md#1-what-should-feel-simple).
 
 **Design research · 23 December 2026 · No Sandy integration has been built**
 

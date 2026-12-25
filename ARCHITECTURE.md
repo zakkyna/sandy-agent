@@ -48,7 +48,7 @@ Only Core can accept an answer, make a result current, authorize an effect or ch
 | Choice | Why start here | What would change the choice |
 |---|---|---|
 | Independent MIT Core, existing workers | One component can own task state, permission, cost limits, file verification and recovery across devices. | Reconsider if a supported integration delivers the same outcomes with less effort. See the [decision matrix](reports/foundation-evaluation.md). |
-| Modular monolith in one repository | A single step can atomically update the journal, work and files. One release keeps compatible versions together. | Split a process for trust, a measured resource problem or an independently shipped platform. Enable a host change only after verified handover. |
+| Modular monolith in one repository | A single step can atomically update the journal, work and files. One release keeps compatible versions together. | Split a process for trust, a measured resource problem or an independently shipped platform. |
 | One [Cargo workspace](https://doc.rust-lang.org/cargo/reference/workspaces.html) and two Rust crates | `sandy-core` owns rules. `sandy-host` owns OS access and wires them to real storage and workers. Run the same binary without a display. | Add another crate when it removes a demonstrated dependency, build or isolation problem. A separate crate alone cannot confine untrusted code. |
 | One [Flutter app](https://docs.flutter.dev/platform-integration/desktop) with adaptive desktop and phone views | Share the editor, draft format, translations, command mapping and accessibility tests. Use native pickers, sharing, secure storage and notifications at the edges. | Compare another editor only for a measured gap. Test the real keyboards and screen readers before claiming parity. |
 | A private local connection and a separate paired connection | Both carry the same commands. The UI can reconnect without embedding the agent or opening an HTTP port. | Test a local [Unix socket](https://doc.rust-lang.org/std/os/unix/net/struct.UnixListener.html) with [Dart](https://api.dart.dev/dart-io/InternetAddressType/unix-constant.html) on macOS first. Add a platform-specific adapter only for a supported target that needs one. |
@@ -129,7 +129,7 @@ Treat IDs, revisions and cursors as opaque strings. Carry ordered text and refer
 | Interaction | Request | Reply or durable effect |
 |---|---|---|
 | `GetChat` | Channel | The chat's messages, job states, answers, files, what was done and the brain's state. Reading never starts a send. |
-| `SubmitMessage` | Stable command and message IDs, channel, draft ID and revision, ordered text, formatting marks and reference parts | Revalidate the frozen snapshot. Store one message and its job. Return their references. |
+| `SubmitMessage` | Stable command and message IDs, channel, draft ID and revision, ordered text, formatting marks and reference parts, optional reply target and output language | Revalidate the frozen snapshot. Store one message and its job. Return their references. |
 | `PutInput` | Item ID, version, name, size, digest, offset and data | Bounded, resumable pieces of one file, verified before the job starts. |
 | `ReadFile` | File ID, optional page, offset and length | A piece of a made file or of the picture of a page. |
 | `ControlBrain` | Sign in, cancel or sign out | The brain's state. |
@@ -142,7 +142,7 @@ Treat IDs, revisions and cursors as opaque strings. Carry ordered text and refer
 | `GetReceipt` | Original command ID | The stored receipt or an explicit need to refresh. |
 | `GetChanges` (later) | Device-bound opaque cursor and negotiated protocol version | Authorized changes and a new cursor, or a fresh scoped snapshot when stale. |
 
-Every write also includes the protocol major, command ID generated before submission, target version when applicable and current authority generation. The host establishes the actor and device from the authenticated session. Reject attempts to assert a role in a payload. A preview is issued by Core and names the real scope and version. A restricted view cannot approve a broader hidden change.
+Every write includes the protocol major. `SubmitMessage` and `ControlWork` carry a command ID generated before submission, and `ControlWork` the expected revision. `PutInput` and `ControlBrain` need no command ID, because repeating them is harmless. Later writes that act outside the workspace also carry the current authority generation. The host establishes the actor and device from the authenticated session. Reject attempts to assert a role in a payload. A preview is issued by Core and names the real scope and version. A restricted view cannot approve a broader hidden change.
 
 **Processing order**
 

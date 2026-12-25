@@ -215,7 +215,7 @@ Nothing above proves an answer is right. Looking at made pages and tracing figur
 
 - Which free brain is the default, and does it pass the exam?
 - Does the ChatGPT sign-in work for this app, and on which plans? It has not been tried.
-- Will OpenAI agree to its sign-in in the server mode or in a paid offer? Its documents cover open-source and locally hosted apps.
+- Will OpenAI agree to its sign-in in a paid offer or in a service we host for others? Its documents cover open-source apps on a person's own computer or own server.
 - Does the internet question mean anything to an ordinary person?
 - Which phone route meets the privacy, reliability and cost needs?
 - How is the text and picture reader confined? Not tried.

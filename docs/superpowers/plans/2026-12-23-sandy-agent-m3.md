@@ -12,7 +12,7 @@ There is no second task to prove: requests are not sorted into tasks. What remai
 
 ### T12a Transfer the workflow to a different job
 
-Retired: two offers is one request a person may make. The strong brain did one like it without code, and the [exam](../../../SANDY-AGENT.md#9-the-exam) covers breadth. The unmerged branch `feat/t12a-supplier-quotes` is not needed.
+Retired: two offers is one request a person may make. A paid Claude model did one like it in a [throwaway trial](../../../reports/general-loop-trial.md) without code for it, and the [exam](../../../SANDY-AGENT.md#9-the-exam) covers breadth. The unmerged branch `feat/t12a-supplier-quotes` is not needed.
 
 ### T12b Select a route and reserve its cost
 
