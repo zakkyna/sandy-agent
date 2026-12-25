@@ -959,6 +959,9 @@ impl Inner {
             });
             return match result {
                 Ok(step) => Ok(step),
+                // What an account that was left is told says nothing about the
+                // present one.
+                Err(_) if !cut.is_cut() && self.lock().epoch != epoch => Err(Trouble::NeedsBrain),
                 Err(Failure::Trouble(trouble)) => Err(trouble),
                 Err(Failure::Unauthorized) if again => {
                     again = false;
@@ -971,8 +974,6 @@ impl Inner {
                 }
                 Err(Failure::NotEligible) => {
                     let mut state = self.lock();
-                    // A late word about an account that was left says nothing
-                    // about the present one.
                     if state.epoch == epoch {
                         state.not_eligible = true;
                         state.problem = None;
