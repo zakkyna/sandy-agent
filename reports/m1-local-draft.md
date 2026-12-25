@@ -39,7 +39,7 @@ Flutter analyze reported no issues. Schema version is 3 (`003-attempts.sql`). No
 
 ### Gaps
 
-- The menu is the only kind of job, so menu files stand in for the cover, the schedule and the chapter of U02 and U18. Nothing in the running host declares a dependency yet. T06 does that.
+- The menu is the only kind of job. The tests for work that depends on other work use menu files as stand-ins. That case was retired on 25 December 2026 ([real cases](../docs/real-cases.md)). Nothing in the running host declares such a dependency, and the code for it is removed in a later pull request.
 - The worker is scripted, so this says nothing about AI quality. The loop is not wired into the running host.
 - Tests read real files from a temporary folder. The owner's file grants come later.
 - The source is read again inside the publish transaction. A file edited after that read and before the commit is not seen. T06 must check when the file is opened.
@@ -48,7 +48,7 @@ Flutter analyze reported no issues. Schema version is 3 (`003-attempts.sql`). No
 - A device that may not read an input of a job sees no result of it, in the overview or by its number, even one it opened before, and cannot control the job. A question Sandy asks about that job still shows.
 - A revised direction settles a clarification. There is no separate answer command.
 - Sandy cannot tell what a person had on screen when they answered. A second change that arrives while a wording question is open is asked about again, even if they had seen it.
-- The restore part of U18 belongs to T09.
+- A new computer and an old backup (U18) belong to T09.
 - Results outside General are still not listed in the General overview. Open questions from every granted channel now are.
 - The crash tests kill the process. They do not prove durability against a power cut.
 - The forty-seed race test does not record how often each order happened. Separate tests force each order.

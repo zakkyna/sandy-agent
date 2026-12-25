@@ -175,9 +175,9 @@ Revised 25 December 2026: dependencies between projects and partly hidden work a
 - [ ] U04, U34. The app closes or the power fails mid-task. On restart only checked work resumes and an old attempt cannot commit. A waiting task does not block the next request.
 - [ ] U34. A person presses Stop, or pauses and resumes, also while the result finishes. Implement `ControlWork(workId, expectedRevision, operation)`. Stop stops further steps. A finished result stays and Sandy says so. Pause survives restart.
 
-**Verify** with `cargo test --locked -p sandy-host --test revision`. Expect U01, U02 and U34. Re-run the T03 crash cases with real T05 evidence in place of the injected verdict.
+**Verify** with `cargo test --locked -p sandy-host --test revision`. Expect U02, U04, U24 and U34. Re-run the T03 crash cases with real T05 evidence in place of the injected verdict.
 
-Partial 2026-12-25: `revision.rs` has 100 passing tests. `a_killed_host_finishes_the_same_menu_once` repeats the T03 crash points with real checks. The four open items above pass in the host with a scripted worker: `a_late_old_price_never_becomes_current`, `an_outside_edit_keeps_the_file_and_the_candidate`, `an_expired_worker_cannot_finish`, `waiting_work_frees_its_place`, `a_stop_before_the_end_keeps_the_result_out`, `a_result_before_the_stop_is_kept_and_named` and `a_pause_survives_restart`. They stay open until a person can see them in the app at T06. Details are in [the M1 report](../../../reports/m1-local-draft.md).
+Partial 2026-12-25: `revision.rs` has 100 passing tests. `a_killed_host_finishes_the_same_menu_once` repeats the T03 crash points with real checks. The four open items above pass in the host with a scripted worker: `a_late_old_price_never_becomes_current`, `an_outside_edit_keeps_the_file_and_the_candidate`, `an_expired_worker_cannot_finish`, `waiting_work_frees_its_place`, `a_stop_before_the_end_keeps_the_result_out`, `a_result_before_the_stop_is_kept_and_named` and `a_pause_survives_restart`. They stay open until a person can see them in the app at T06. U01, finding and changing something made weeks ago, is open at T06, and its restore at T09. Details are in [the M1 report](../../../reports/m1-local-draft.md).
 
 ## T06 Present the result and the next decision
 
