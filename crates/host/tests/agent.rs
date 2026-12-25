@@ -1885,3 +1885,86 @@ fn a_call_that_cannot_run_says_why() {
         format!("The arguments are not a JSON object. The last characters received: {tail}")
     );
 }
+
+/// A read of a file that is not there, which comes to the same every time.
+fn read_missing(id: &str, name: &str) -> Result<Step, Trouble> {
+    call(id, "read_file", json!({"path":format!("work/{name}.txt")}))
+}
+
+// Fault: a weak model goes round between two, three or four calls and is told
+// the same each time. Seen only one call at a time, such a job runs to 60 calls,
+// more than a free day has.
+#[test]
+fn a_group_of_calls_that_comes_back_three_times_ends_the_tools() {
+    for group in [2, 3, 4] {
+        let mut desk = Desk::new();
+        desk.ask("A list", &[]);
+        let tools = Bench::default();
+        let mut steps: Vec<_> = (0..group * 3 - 1)
+            .map(|at| read_missing(&format!("c{at}"), &(at % group).to_string()))
+            .collect();
+        steps.push(Err(Trouble::Offline));
+        work(&desk, 0, &Prepared::new(steps), &tools);
+        // The count does not start again after a restart.
+        desk.reopen();
+        desk.clock.0.fetch_add(MINUTE, Ordering::SeqCst);
+        let brain = Prepared::new([
+            read_missing("last", &(group - 1).to_string()),
+            say("I could not."),
+        ]);
+        assert_eq!(state(&work(&desk, 0, &brain, &tools)).0, "finished");
+        assert_eq!(tools.ran().len(), group * 3, "{group}");
+        let words = sandy_words(&brain.shown.lock().unwrap()[1]);
+        assert!(words.contains("Use no more tools"), "{words}");
+    }
+}
+
+// Fault: a model repeats a call. From the second time on it is told that the
+// result will not change, before the job's tools are ended.
+#[test]
+fn a_repeated_call_is_warned_about() {
+    let desk = Desk::new();
+    desk.ask("A list", &[]);
+    let brain = Prepared::new([
+        read_missing("a", "x"),
+        read_missing("b", "y"),
+        read_missing("c", "x"),
+        say("I could not."),
+    ]);
+    work(&desk, 0, &brain, &Bench::default());
+    let shown = brain.shown.lock().unwrap();
+    let words = |at: usize| match last_outcome(&shown[at]) {
+        Outcome::Refused(words) => words.clone(),
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(words(1), "There is no such file.");
+    assert_eq!(words(2), "There is no such file.");
+    assert_eq!(
+        words(3),
+        "There is no such file.\nSame call, same result as above. Repeating it will not change it. Do it another way or answer with what you have."
+    );
+}
+
+// Use: a script is run, then its output is looked at, again and again, while a
+// file grows. A program that ran well does not count as going round.
+#[test]
+fn a_group_with_a_program_that_ran_well_is_not_a_circle() {
+    let desk = Desk::new();
+    desk.ask("A long book", &[]);
+    let tools = Bench::running(|_, _, _| Some(done("exit: 0\nstdout:\nsaved", &[])));
+    let mut steps = Vec::new();
+    for at in 0..3 {
+        steps.push(run(&format!("r{at}")));
+        steps.push(read_missing(&format!("c{at}"), "log"));
+    }
+    steps.push(run("last"));
+    steps.push(say("Done."));
+    let brain = Prepared::new(steps);
+    assert_eq!(state(&work(&desk, 0, &brain, &tools)).0, "finished");
+    assert_eq!(tools.ran().len(), 7);
+    let shown = brain.shown.lock().unwrap();
+    let Outcome::Done { text, .. } = last_outcome(&shown[7]) else {
+        panic!("{:?}", shown[7]);
+    };
+    assert_eq!(text, "exit: 0\nstdout:\nsaved", "no warning");
+}

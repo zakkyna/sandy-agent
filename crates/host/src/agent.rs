@@ -6,7 +6,7 @@ use crate::store::journal::{
 };
 use crate::workspace::Workspace;
 use sandy_core::agent::{
-    Brain, Entry, Outcome, RAN_WELL, Step, TIMED_OUT, ToolSpec, Tools, Trouble,
+    Brain, Call, Entry, Outcome, Picture, RAN_WELL, Step, TIMED_OUT, ToolSpec, Tools, Trouble,
 };
 use sandy_core::policy::gate::{Kind, allows, repeats};
 use sandy_core::ports::{Artifact, Artifacts, Cancellation, UnixMillis};
@@ -35,6 +35,10 @@ const MAX_HANDED_FILES: usize = 50;
 const MAX_BAD_FILES: usize = 2;
 /// The steps in a row with the same calls and outcomes that end the tools.
 const MAX_SAME_STEPS: usize = 3;
+/// The most calls of a group whose coming back is noticed.
+const MAX_GROUP: usize = 4;
+/// Added to a call that only repeats an earlier one.
+const SAME_AGAIN: &str = "Same call, same result as above. Repeating it will not change it. Do it another way or answer with what you have.";
 /// The replies in a row that broke off or said nothing that end a job.
 const MAX_BROKEN_REPLIES: usize = 3;
 const CUT_CALL: &str =
@@ -666,35 +670,72 @@ fn person(asked: &Asked, paths: &Paths, talk: &mut Vec<Entry>) {
 /// Whether a call cannot have got the job further: it only read, it did not run,
 /// or its program ended with an error. One that the time limit ended may have got
 /// further.
-fn got_nowhere(row: &CallRow) -> bool {
-    match (&row.outcome, row.kind) {
-        (Some(Outcome::Refused(_)), _) | (_, Some(Kind::Read)) => true,
-        (Some(Outcome::Done { text, .. }), Some(Kind::Run)) => {
+fn got_nowhere(outcome: &Outcome, kind: Option<Kind>) -> bool {
+    match (outcome, kind) {
+        (Outcome::Refused(_), _) | (_, Some(Kind::Read)) => true,
+        (Outcome::Done { text, .. }, Some(Kind::Run)) => {
             !text.starts_with(RAN_WELL) && !text.starts_with(TIMED_OUT)
         }
         _ => false,
     }
 }
 
-/// Whether the brain goes in a circle: its last steps got it nowhere, asked for
-/// the same and were told the same. A call that ran well may have changed a
-/// file, so it does not count. Read from the journal, so that a restart changes
-/// nothing.
-fn circling(steps: &[StepRow]) -> bool {
-    fn done(step: &StepRow) -> impl Iterator<Item = (&str, &Value, &Option<Outcome>)> {
-        step.calls
-            .iter()
-            .map(|row| (row.call.tool.as_str(), &row.call.arguments, &row.outcome))
-    }
-    let Some(from) = steps.len().checked_sub(MAX_SAME_STEPS) else {
-        return false;
+/// What a call came to, without what Sandy added to it.
+fn came_to(outcome: &Outcome) -> (bool, &str, &[Picture]) {
+    let (refused, words, pictures): (_, _, &[Picture]) = match outcome {
+        Outcome::Refused(words) => (true, words, &[]),
+        Outcome::Done { text, pictures, .. } => (false, text, pictures),
     };
-    let last = &steps[from..];
-    last.iter().all(|step| {
-        !step.calls.is_empty()
-            && step.calls.iter().all(got_nowhere)
-            && done(step).eq(done(&last[0]))
-    })
+    let words = words
+        .strip_suffix(SAME_AGAIN)
+        .and_then(|words| words.strip_suffix('\n'))
+        .unwrap_or(words);
+    (refused, words, pictures)
+}
+
+/// Whether two calls asked for the same and were told the same.
+fn same((call, outcome): (&Call, &Outcome), (other, told): (&Call, &Outcome)) -> bool {
+    call.tool == other.tool
+        && call.arguments == other.arguments
+        && came_to(outcome) == came_to(told)
+}
+
+/// The calls of these steps that have an outcome, in order.
+fn ended(steps: &[StepRow]) -> impl Iterator<Item = (&CallRow, &Outcome)> {
+    steps
+        .iter()
+        .flat_map(|step| &step.calls)
+        .filter_map(|row| Some((row, row.outcome.as_ref()?)))
+}
+
+/// Whether the brain goes in a circle: its last steps, or its last calls in
+/// groups of two to four, got it nowhere, asked for the same and were told the
+/// same. A call that ran well may have changed a file, so it does not count.
+/// Read from the journal, so that a restart changes nothing.
+fn circling(steps: &[StepRow]) -> bool {
+    // Whether the last `MAX_SAME_STEPS` groups of `size` calls are one group.
+    let repeated = |calls: &[(&CallRow, &Outcome)], size: usize| {
+        let Some(from) = calls.len().checked_sub(size * MAX_SAME_STEPS) else {
+            return false;
+        };
+        let last = &calls[from..];
+        last.iter().all(|(row, told)| got_nowhere(told, row.kind))
+            && last
+                .iter()
+                .zip(&last[size..])
+                .all(|(a, b)| same((&a.0.call, a.1), (&b.0.call, b.1)))
+    };
+    // Steps of more calls than a group holds are compared whole.
+    let whole = steps.len().checked_sub(MAX_SAME_STEPS).is_some_and(|from| {
+        let last = &steps[from..];
+        let size = last[0].calls.len();
+        size > 0
+            && last.iter().all(|step| step.calls.len() == size)
+            && repeated(&ended(last).collect::<Vec<_>>(), size)
+    });
+    let since = steps.iter().rposition(|step| step.sandy);
+    let calls: Vec<_> = ended(&steps[since.map_or(0, |at| at + 1)..]).collect();
+    whole || (2..=MAX_GROUP).any(|size| repeated(&calls, size))
 }
 
 /// The steps before the replies at the end that broke off or said nothing, and
@@ -840,7 +881,7 @@ impl Turn<'_> {
                     continue;
                 }
                 if step.calls.iter().any(|call| call.outcome.is_none()) {
-                    self.run_calls(step, calls - step.calls.len())?;
+                    self.run_calls(&steps, step, calls - step.calls.len())?;
                     continue;
                 }
             }
@@ -1116,10 +1157,17 @@ impl Turn<'_> {
         Ok(talk)
     }
 
-    /// Runs what is left of the calls of a step. `before` counts the calls of
-    /// the steps before it.
-    fn run_calls(&self, step: &StepRow, before: usize) -> Result<(), RefusalCode> {
+    /// Runs what is left of the calls of a step of the job's `steps`. `before`
+    /// counts the calls of the steps before it.
+    fn run_calls(
+        &self,
+        steps: &[StepRow],
+        step: &StepRow,
+        before: usize,
+    ) -> Result<(), RefusalCode> {
         let store = &self.workspace.store;
+        // What this run of the step came to, which `steps` does not have yet.
+        let mut new: Vec<(&Call, Outcome)> = Vec::new();
         for (at, row) in step.calls.iter().enumerate() {
             if row.outcome.is_some() {
                 continue;
@@ -1154,8 +1202,20 @@ impl Turn<'_> {
             if self.cancelled() {
                 return Ok(());
             }
+            let repeats = got_nowhere(&outcome, row.kind)
+                && ended(steps)
+                    .map(|(row, told)| (&row.call, told))
+                    .chain(new.iter().map(|(call, told)| (*call, told)))
+                    .any(|earlier| same(earlier, (&row.call, &outcome)));
+            let mut outcome = outcome;
+            if repeats {
+                let (Outcome::Refused(words) | Outcome::Done { text: words, .. }) = &mut outcome;
+                words.push('\n');
+                words.push_str(SAME_AGAIN);
+            }
             let now = self.workspace.clock.now();
             self.kept(store.end(&self.job, step.seq, row.ordinal, &outcome, &files, now))?;
+            new.push((&row.call, outcome));
         }
         Ok(())
     }
