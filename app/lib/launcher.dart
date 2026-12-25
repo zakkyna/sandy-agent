@@ -22,7 +22,8 @@ Future<String> launchHost(Directory workspace, Directory runtime) async {
   final line = await process.stdout
       .transform(utf8.decoder)
       .transform(const LineSplitter())
-      .first
+      // A program that stops before its first line leaves no line to read.
+      .firstWhere((_) => true, orElse: () => '')
       .timeout(const Duration(seconds: 30));
   if (jsonDecode(line) case {'endpoint': final String endpoint}) {
     return endpoint;

@@ -130,6 +130,7 @@
   "coverageTextOnly": "Text only, charts skipped",
   "coverageNoReader": "Kept, no reader available",
   "failInterrupted": "Copy stopped",
+  "failEmpty": "This file is empty",
   "failTooLarge": "Too large to copy",
   "failDamaged": "Damaged file",
   "failLocked": "Password protected",

@@ -271,6 +271,26 @@ void main() {
     },
   );
 
+  // Fault: a name that an archive made on Windows left behind.
+  testWidgets('a list with a backslash in its file name becomes a page', (
+    tester,
+  ) async {
+    final odd = File(bakery).copySync('${tempDir().path}/2026\\bakery.csv');
+    final host = Program().host();
+    await pumpApp(
+      tester,
+      DraftStore(tempDir()),
+      languages: ['id-ID'],
+      host: host,
+      ports: Ports(files: Picks([odd.path]), transfer: HostTransfer(host)),
+    );
+    await tester.tap(byKey('example-0'));
+    await tester.pump();
+    await tester.tap(byKey('send'));
+    await until(tester, () => pageOf(tester) != null);
+    await tester.pumpWidget(const SizedBox());
+  });
+
   testWidgets('a request stays on the screen exactly once from Send to the '
       'answer', (tester) async {
     final host = FakeHost();

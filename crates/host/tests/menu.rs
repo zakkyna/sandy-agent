@@ -25,6 +25,25 @@ fn amounts(list: &PriceList) -> Vec<u64> {
     list.rows.iter().map(|r| r.amount.0).collect()
 }
 
+// Fault: a CSV as Excel saves it with Indonesian settings.
+#[test]
+fn a_list_separated_by_semicolons_is_read() {
+    let list = read(
+        "\u{feff}Nama;Harga (Rp)\r\nKopi susu;18.000\r\nTeh, panas;8.000\r\n".as_bytes(),
+        "1",
+    )
+    .unwrap();
+    let rows: Vec<_> = list
+        .rows
+        .iter()
+        .map(|row| (row.name.as_str(), row.amount))
+        .collect();
+    assert_eq!(
+        rows,
+        [("Kopi susu", Rupiah(18_000)), ("Teh, panas", Rupiah(8_000))]
+    );
+}
+
 #[test]
 fn rejects_the_wrong_pdf_even_when_the_preview_is_right() {
     use sandy_core::work::menu::{

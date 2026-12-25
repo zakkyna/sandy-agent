@@ -16,6 +16,13 @@ pub enum Locale {
 }
 
 fn csv_records(input: &str) -> Option<Vec<Vec<String>>> {
+    // Excel separates with ';' where ',' is the decimal mark, as in Indonesia.
+    let first = input.lines().next().unwrap_or_default();
+    let separator = if first.contains(';') && !first.contains(',') {
+        ';'
+    } else {
+        ','
+    };
     let mut rows = Vec::new();
     let mut row = Vec::new();
     let mut cell = String::new();
@@ -38,7 +45,7 @@ fn csv_records(input: &str) -> Option<Vec<Vec<String>>> {
         } else {
             match ch {
                 '"' if cell.is_empty() && !closed => quoted = true,
-                ',' => {
+                _ if ch == separator => {
                     row.push(std::mem::take(&mut cell));
                     closed = false;
                 }

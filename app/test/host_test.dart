@@ -5,9 +5,11 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:sandy/client.dart';
+import 'package:sandy/computer.dart';
 import 'package:sandy/draft.dart';
 import 'package:sandy/host.dart';
 import 'package:sandy/launcher.dart';
+import 'package:sandy/ports.dart';
 
 import 'support.dart';
 
@@ -99,6 +101,59 @@ void main() {
       SocketHost(() async => path).exchange(getGeneral),
       throwsA(isA<SocketException>()),
     );
+  });
+
+  /// The last news of a copy of [bytes] under [name], or null when it never
+  /// ends.
+  Future<TransferUpdate?> copy(
+    HostClient host,
+    String name,
+    String bytes, {
+    void Function()? meanwhile,
+  }) async {
+    final file = File('${dir.path}/picked')..writeAsStringSync(bytes);
+    final transfer = HostTransfer(host);
+    final ended = transfer.updates
+        .firstWhere((u) => u.state != 'transferring')
+        .then<TransferUpdate?>((u) => u)
+        .timeout(const Duration(seconds: 10), onTimeout: () => null);
+    transfer.start(
+      'a1',
+      IncomingFile(name, bytes.length, file.path, id: 'i1', version: '1'),
+    );
+    meanwhile?.call();
+    return ended;
+  }
+
+  // Fault: the program stops before it says where it listens, as with a full
+  // disk, and works again later.
+  test('a copy goes on when the program can start again', () async {
+    final state = Directory('${dir.path}/workspace/state')
+      ..createSync(recursive: true);
+    Process.runSync('chmod', ['700', '${dir.path}/workspace']);
+    Process.runSync('chmod', ['755', state.path]);
+    final end = await copy(
+      app(),
+      'harga.csv',
+      'kopi Rp1000\n',
+      meanwhile: () => Timer(
+        const Duration(seconds: 2),
+        () => Process.runSync('chmod', ['700', state.path]),
+      ),
+    );
+    expect(end?.state, 'available');
+  });
+
+  // Fault: the wrong file, saved before anything was written in it.
+  test('an empty file is called empty', () async {
+    final end = await copy(app(), 'harga.csv', '');
+    expect((end?.state, end?.detail), ('failed', 'empty'));
+  });
+
+  // Fault: a name that an archive made on Windows left behind.
+  test('a file with a backslash in its name is copied', () async {
+    final end = await copy(app(), '2026\\harga.csv', 'kopi Rp1000\n');
+    expect(end?.state, 'available');
   });
 
   test('a program that cannot start is told to the screen', () async {

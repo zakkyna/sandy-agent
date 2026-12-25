@@ -87,7 +87,10 @@ class HostTransfer implements Transfer {
       return tell('failed', detail: 'missing');
     }
     if (bytes.length != file.size) return tell('failed', detail: 'changed');
+    if (bytes.isEmpty) return tell('failed', detail: 'empty');
     final digest = 'sha256:${sha256.convert(bytes)}';
+    // The program only shows the name, and refuses these characters in it.
+    final name = file.name.replaceAll(RegExp(r'[\x00-\x1f\x7f-\x9f/\\]'), '_');
     var offset = 0;
     while (_wanted.contains(attempt)) {
       final HostReply reply;
@@ -97,7 +100,7 @@ class HostTransfer implements Transfer {
             authorityGeneration: localAuthority,
             itemId: file.id,
             version: file.version,
-            name: file.name,
+            name: name,
             size: bytes.length,
             digest: digest,
             offset: offset,

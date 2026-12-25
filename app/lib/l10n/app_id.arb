@@ -55,6 +55,7 @@
   "coverageTextOnly": "Teksnya saja, grafik dilewati",
   "coverageNoReader": "Disimpan, belum ada pembacanya",
   "failInterrupted": "Penyalinan terhenti",
+  "failEmpty": "File ini kosong",
   "failTooLarge": "Terlalu besar untuk disalin",
   "failDamaged": "File rusak",
   "failLocked": "Dilindungi kata sandi",

@@ -28,6 +28,7 @@ String failureReason(AppLocalizations t, String? detail) => switch (detail) {
   'changed' => t.failChanged,
   'locked' => t.failLocked,
   'missing' => t.failMissing,
+  'empty' => t.failEmpty,
   _ => t.failInterrupted,
 };
 
