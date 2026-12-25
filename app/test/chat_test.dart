@@ -237,6 +237,7 @@ void main() {
     host.show(brain: ready);
     await tester.pumpAndSettle();
     expect(find.text('Connected to ChatGPT'), findsOneWidget);
+    expect(find.textContaining('until you connect'), findsNothing);
     expect(find.text('Using your ChatGPT plan'), findsOneWidget);
     await tester.tap(byKey('plan'));
     expect(opened.pages.last, Uri.parse('https://chatgpt.com/settings/usage'));
@@ -300,15 +301,15 @@ void main() {
         'en-US',
         'Open',
         'Version 2',
-        'What Sandy did: read notes.txt and ran a small program 2 times and '
-            'made Ana.pdf. Sandy sent and posted nothing for you',
+        'What Sandy did: read notes.txt and ran a small program 2 times, '
+            'making Ana.pdf. Sandy sent and posted nothing for you',
       ),
       (
         'id-ID',
         'Buka',
         'Versi 2',
         'Yang Sandy lakukan: membaca notes.txt dan menjalankan program kecil 2 '
-            'kali dan membuat Ana.pdf. Sandy tidak mengirim atau memposting apa '
+            'kali untuk membuat Ana.pdf. Sandy tidak mengirim atau memposting apa '
             'pun atas nama Anda',
       ),
     ]) {

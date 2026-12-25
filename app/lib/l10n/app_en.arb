@@ -399,7 +399,7 @@
   "didWrite": "wrote {names}",
   "didWriteFile": "wrote a file",
   "didRun": "ran a small program {count} times",
-  "didRunMade": "{ran} and made {names}",
+  "didRunMade": "{ran}, making {names}",
   "didSentNothing": "Sandy sent and posted nothing for you",
   "pageCount": "{count, plural, one{{count} page} other{{count} pages}}",
   "exampleWrite": "Write a polite message asking my landlord to fix a leaking tap",

@@ -193,7 +193,7 @@
   "didWrite": "menulis {names}",
   "didWriteFile": "menulis file",
   "didRun": "menjalankan program kecil {count} kali",
-  "didRunMade": "{ran} dan membuat {names}",
+  "didRunMade": "{ran} untuk membuat {names}",
   "didSentNothing": "Sandy tidak mengirim atau memposting apa pun atas nama Anda",
   "pageCount": "{count, plural, one{{count} halaman} other{{count} halaman}}",
   "exampleWrite": "Tulis pesan sopan meminta pemilik kos memperbaiki keran yang bocor",

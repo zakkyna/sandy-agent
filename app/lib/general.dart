@@ -1755,13 +1755,15 @@ class GeneralScreenState extends State<GeneralScreen>
                   if (!cramped) SizedBox(height: wide ? 28 : 20),
                   if (_connectCard() case final card?) ...[
                     card,
-                    Padding(
-                      padding: const EdgeInsets.only(top: 12, bottom: 8),
-                      child: Text(
-                        t.connectKept,
-                        style: text.bodySmall!.copyWith(color: c.ink2),
+                    const SizedBox(height: 12),
+                    if (_chat.brain?.status != BrainStatus.ready)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 8),
+                        child: Text(
+                          t.connectKept,
+                          style: text.bodySmall!.copyWith(color: c.ink2),
+                        ),
                       ),
-                    ),
                   ],
                   _composerBox(
                     context,
@@ -2441,7 +2443,7 @@ class GeneralScreenState extends State<GeneralScreen>
         : () => widget.ports.browse!(usagePage),
   );
 
-  /// The word that the sign-in worked is said once, until the next request.
+  /// The word that the sign-in worked is said once, until it is closed.
   bool _signingIn = false, _connected = false;
 
   void _tellConnected() {
