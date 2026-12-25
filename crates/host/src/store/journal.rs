@@ -16,7 +16,8 @@ pub(crate) struct Job {
     pub seq: i64,
 }
 
-/// One step of the journal.
+/// One step of the journal. The marks of tries that brought no step are not
+/// among them.
 pub(crate) struct StepRow {
     pub seq: i64,
     pub sandy: bool,
@@ -98,7 +99,16 @@ fn code(trouble: Trouble) -> &'static str {
 /// line.
 pub(crate) const LEFT_OUT: &str = "left_out";
 
-const RETRY_WAIT: u64 = 60_000;
+const MINUTE: u64 = 60_000;
+/// The minutes a job waits after the first, second and later request in a row
+/// that may have been counted and brought no step. After the last it stops.
+const WAITS: [u64; 5] = [1, 2, 4, 8, 15];
+/// With no connection nothing is used up, so the job goes on asking: after 1, 2,
+/// 4 minutes and so on, at most this long apart.
+const LONGEST_WAIT: u64 = 60;
+/// The marks in the journal of a try that brought no step.
+const UNREACHED: &str = "unreached";
+const UNANSWERED: &str = "unanswered";
 
 impl Store {
     /// Lets work in trouble go on when its time has come, or a brain is there.
@@ -273,30 +283,76 @@ impl Store {
         self.hook("after_outcome");
         Ok(ended)
     }
+    /// Puts the job aside, with the time at which it goes on by itself. How
+    /// often it has waited since its last step is read from the journal, so that
+    /// a restart changes nothing.
     pub(crate) fn trouble(
         &self,
         job: &Job,
         trouble: Trouble,
         now: UnixMillis,
     ) -> Result<Option<()>, RefusalCode> {
-        let later = now.0 + RETRY_WAIT;
-        let go_on_at = match trouble {
-            // A time already past would ask again at once, over and over.
-            Trouble::Limit { until }
-            | Trouble::MinuteLimit { until }
-            | Trouble::Busy { until }
-            | Trouble::NoModel { until } => {
-                until.map(|until| if until.0 > now.0 { until.0 } else { later })
-            }
-            Trouble::Offline | Trouble::Failed => Some(later),
-            _ => None,
-        }
-        .map(|at| at as i64);
+        let after = |minutes: u64| now.0 + minutes * MINUTE;
+        // A time already past would ask again at once, over and over.
+        let named = |until: Option<UnixMillis>| until.map(|at| at.0).filter(|at| *at > now.0);
         self.change(job, |tx| {
+            // The tries with this mark since the last step of the brain.
+            let tries = |mark: &str| -> Result<u32, RefusalCode> {
+                err(tx.query_row(
+                    "SELECT COUNT(*) FROM steps WHERE work_id=?1 AND speaker='sandy' AND keep=?2 AND seq>(SELECT COALESCE(MAX(seq),0) FROM steps WHERE work_id=?1 AND speaker='brain')",
+                    params![job.id, mark],
+                    |r| r.get(0),
+                ))
+            };
+            let note = |mark: &str| {
+                write(
+                    tx,
+                    "INSERT INTO steps(work_id,seq,speaker,say,keep,created) SELECT ?1,COALESCE(MAX(seq),0)+1,'sandy','',?2,?3 FROM steps WHERE work_id=?1",
+                    params![job.id, mark, now.0 as i64],
+                )
+            };
+            let mut code = code(trouble);
+            let go_on_at = match trouble {
+                Trouble::Offline => {
+                    let doubled = 1 << tries(UNREACHED)?.min(6);
+                    note(UNREACHED)?;
+                    Some(after(LONGEST_WAIT.min(doubled)))
+                }
+                Trouble::Failed
+                | Trouble::Limit { until: Some(_) }
+                | Trouble::MinuteLimit { .. }
+                | Trouble::Busy { .. }
+                | Trouble::NoModel { until: Some(_) } => {
+                    if let Some(&minutes) = WAITS.get(tries(UNANSWERED)? as usize) {
+                        note(UNANSWERED)?;
+                        let wait = after(minutes);
+                        Some(match trouble {
+                            // The maker's word for when its limit ends.
+                            Trouble::Limit { until } => named(until).unwrap_or(wait),
+                            Trouble::MinuteLimit { until }
+                            | Trouble::Busy { until }
+                            | Trouble::NoModel { until } => wait.max(named(until).unwrap_or(0)),
+                            _ => wait,
+                        })
+                    } else {
+                        // Stopped. Try again counts from the start.
+                        err(tx.execute(
+                            "DELETE FROM steps WHERE work_id=?1 AND speaker='sandy' AND keep=?2",
+                            params![job.id, UNANSWERED],
+                        ))?;
+                        // What is said of no connection promises another try.
+                        if trouble == Trouble::Failed {
+                            code = self::code(Trouble::Broken);
+                        }
+                        None
+                    }
+                }
+                _ => None,
+            };
             write(
                 tx,
                 "UPDATE work SET state='needs_review',trouble=?2,go_on_at=?3 WHERE id=?1",
-                params![job.id, code(trouble), go_on_at],
+                params![job.id, code, go_on_at.map(|at| at as i64)],
             )
         })
     }
@@ -305,7 +361,11 @@ impl Store {
     /// folder; once something can be sent, what was sent has to stay.
     pub(crate) fn forget_steps(&self, job: &Job) -> Result<Option<()>, RefusalCode> {
         self.change(job, |tx| {
-            err(tx.execute("DELETE FROM steps WHERE work_id=?1", [&job.id]))?;
+            // What was waited for stays counted.
+            err(tx.execute(
+                "DELETE FROM steps WHERE work_id=?1 AND NOT (speaker='sandy' AND keep IN (?2,?3))",
+                params![job.id, UNREACHED, UNANSWERED],
+            ))?;
             Ok(())
         })
     }
@@ -363,9 +423,10 @@ impl Store {
     pub(crate) fn steps(&self, work_id: &str) -> Result<Vec<StepRow>, RefusalCode> {
         let db = self.db()?;
         let mut statement = err(db.prepare(
-            "SELECT seq,speaker='sandy',say,keep FROM steps WHERE work_id=?1 ORDER BY seq",
+            "SELECT seq,speaker='sandy',say,keep FROM steps WHERE work_id=?1 AND NOT (speaker='sandy' AND keep IN (?2,?3)) ORDER BY seq",
         ))?;
-        let mut steps: Vec<StepRow> = err(err(statement.query_map([work_id], |r| {
+        let marks = params![work_id, UNREACHED, UNANSWERED];
+        let mut steps: Vec<StepRow> = err(err(statement.query_map(marks, |r| {
             Ok(StepRow {
                 seq: r.get(0)?,
                 sandy: r.get(1)?,

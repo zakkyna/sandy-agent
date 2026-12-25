@@ -1643,3 +1643,121 @@ fn the_answer_names_files_as_the_person_sees_them() {
         "It is summary.txt."
     );
 }
+
+const MINUTE: u64 = 60_000;
+
+/// Moves the clock to just before the wait ends, where nothing is asked, and
+/// then to its end.
+fn after_minutes(desk: &Desk, minutes: u64, brain: &Prepared, tools: &Bench) -> Value {
+    desk.clock
+        .0
+        .fetch_add(minutes * MINUTE - 1, Ordering::SeqCst);
+    let asked = brain.shown.lock().unwrap().len();
+    work(desk, 0, brain, tools);
+    assert_eq!(brain.shown.lock().unwrap().len(), asked, "too early");
+    desk.clock.0.fetch_add(1, Ordering::SeqCst);
+    work(desk, 0, brain, tools)
+}
+
+// Fault: the server is reached and fails, for an hour. Each wait is longer than
+// the one before, the job stops by itself, and closing the program in between
+// changes nothing. A free day has 50 requests.
+#[test]
+fn a_failing_server_is_waited_for_longer_and_then_given_up() {
+    let mut desk = Desk::new();
+    let tools = Bench::default();
+    desk.ask("Hello", &[("notes.txt", b"mine")]);
+    let brain = Prepared::new(std::iter::repeat_n(Err(Trouble::Failed), 6));
+    let turn = work(&desk, 0, &brain, &tools);
+    assert_eq!(state(&turn), ("needs_review", "offline"));
+    for minutes in [1, 2, 4, 8] {
+        desk.reopen();
+        let turn = after_minutes(&desk, minutes, &brain, &tools);
+        assert_eq!(state(&turn), ("needs_review", "offline"), "{minutes}");
+    }
+    desk.reopen();
+    let turn = after_minutes(&desk, 15, &brain, &tools);
+    assert_eq!(state(&turn), ("needs_review", "broken"));
+    desk.clock.0.fetch_add(86_400_000, Ordering::SeqCst);
+    // Asking again would panic: nothing is left prepared.
+    work(&desk, 0, &brain, &tools);
+    assert_eq!(brain.shown.lock().unwrap().len(), 6);
+    // The person tries again, and the waits begin anew.
+    assert_eq!(desk.control(0, "resume")["status"], "ok");
+    let brain = Prepared::new([Err(Trouble::Failed), say("Back.")]);
+    work(&desk, 0, &brain, &tools);
+    let turn = after_minutes(&desk, 1, &brain, &tools);
+    assert_eq!(turn["reply"]["text"], "Back.");
+}
+
+// Fault: there is no internet for hours. Nothing is used up, so the job goes on
+// asking, at most once an hour.
+#[test]
+fn without_internet_the_waits_grow_to_an_hour_and_never_stop() {
+    let desk = Desk::new();
+    let tools = Bench::default();
+    desk.ask("Hello", &[]);
+    let mut steps: Vec<_> = std::iter::repeat_n(Err(Trouble::Offline), 9).collect();
+    steps.push(say("Back."));
+    let brain = Prepared::new(steps);
+    work(&desk, 0, &brain, &tools);
+    for minutes in [1, 2, 4, 8, 16, 32, 60, 60] {
+        let turn = after_minutes(&desk, minutes, &brain, &tools);
+        assert_eq!(state(&turn), ("needs_review", "offline"), "{minutes}");
+    }
+    let turn = after_minutes(&desk, 60, &brain, &tools);
+    assert_eq!(turn["reply"]["text"], "Back.");
+}
+
+// Fault: a company stays busy, or its model stays away, and each time names a
+// short wait. The job does not ask for the rest of the day.
+#[test]
+fn a_busy_or_missing_model_is_given_up_too() {
+    for (code, gone) in [("busy", false), ("no_model", true)] {
+        let desk = Desk::new();
+        let tools = Bench::default();
+        desk.ask("Hello", &[]);
+        let start = desk.clock.0.load(Ordering::SeqCst);
+        // The first names an hour, which is waited for.
+        let named = |at: u64| {
+            let until = Some(UnixMillis(at));
+            Err(if gone {
+                Trouble::NoModel { until }
+            } else {
+                Trouble::Busy { until }
+            })
+        };
+        let mut steps = vec![named(start + 60 * MINUTE)];
+        steps.extend((0..5).map(|_| named(start)));
+        let brain = Prepared::new(steps);
+        work(&desk, 0, &brain, &tools);
+        for minutes in [60, 2, 4, 8, 15] {
+            after_minutes(&desk, minutes, &brain, &tools);
+        }
+        let turn = desk.turn(0);
+        assert_eq!(state(&turn), ("needs_review", code));
+        assert_eq!(turn["work"]["trouble"], json!({"code":code}), "no time");
+    }
+}
+
+// Use: a long job meets a failing server now and then. Each step that comes
+// through starts the count again.
+#[test]
+fn a_step_that_comes_through_starts_the_waits_anew() {
+    let desk = Desk::new();
+    let tools = Bench::default();
+    desk.ask("A list", &[]);
+    let brain = Prepared::new([
+        Err(Trouble::Failed),
+        Err(Trouble::Failed),
+        write("a", "list.txt", "rice"),
+        Err(Trouble::Failed),
+        say("Here."),
+    ]);
+    work(&desk, 0, &brain, &tools);
+    after_minutes(&desk, 1, &brain, &tools);
+    after_minutes(&desk, 2, &brain, &tools);
+    let turn = after_minutes(&desk, 1, &brain, &tools);
+    assert_eq!(state(&turn).0, "finished");
+    assert_eq!(desk.file_bytes(&turn["reply"]["files"][0]), b"rice");
+}
