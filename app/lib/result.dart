@@ -54,6 +54,7 @@ class ResultView {
     required this.state,
     this.source = '',
     this.items = 0,
+    this.total,
     this.changes = const [],
     this.checks = const [],
     this.answer,
@@ -67,6 +68,9 @@ class ResultView {
   /// The file it was made from.
   final String source;
   final int items;
+
+  /// The sum under the lines of a list, when it has one.
+  final String? total;
   final List<Change> changes;
   final List<Check> checks;
 
@@ -127,6 +131,9 @@ String resultSentence(AppLocalizations t, ResultView result) {
   if (result.changes.isNotEmpty) return t.resultMany(result.changes.length);
   if (result.answer case (:final label, :final value)) {
     return t.resultAnswer(label, value);
+  }
+  if (result.total case final total?) {
+    return t.resultTotal(result.items, total);
   }
   return t.resultItems(result.items);
 }

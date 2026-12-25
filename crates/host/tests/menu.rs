@@ -44,6 +44,19 @@ fn a_list_separated_by_semicolons_is_read() {
     );
 }
 
+// Use: the headings a warung and a laundry give their price lists.
+#[test]
+fn a_list_headed_menu_or_service_is_read() {
+    for heading in ["menu", "Layanan"] {
+        let list = read(
+            format!("{heading},harga (Rp)\nnasi goreng,15000\n").as_bytes(),
+            "1",
+        )
+        .unwrap_or_else(|question| panic!("{heading}: {question:?}"));
+        assert_eq!(list.rows[0].amount, Rupiah(15_000));
+    }
+}
+
 #[test]
 fn rejects_the_wrong_pdf_even_when_the_preview_is_right() {
     use sandy_core::work::menu::{

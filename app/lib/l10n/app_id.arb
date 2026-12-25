@@ -227,5 +227,12 @@
   "openFailed": "File itu belum bisa dibuka. Coba lagi.",
   "changeHint": "Apa yang perlu diubah?",
   "newVersionComing": "Versi baru sedang dibuat",
-  "previousVersion": "Versi sebelumnya"
+  "previousVersion": "Versi sebelumnya",
+  "replyWhatToDo": "Mau diapakan {name}?",
+  "sentenceFromFile": "Buat PDF dari {name}",
+  "replyAlready": "{name} sudah {amount}. Tidak ada yang diubah.",
+  "replyTotalDiffers": "Total di file Anda {stated}, tetapi baris-barisnya berjumlah {sum}. Betulkan filenya, lalu kirim lagi.",
+  "replyNoLineTotals": "File ini mencatat banyaknya barang, tetapi tidak ada total per baris. Tambahkan kolom total per baris, lalu kirim lagi.",
+  "replySeveralMonths": "Tanggal di file ini mungkin lebih dari satu bulan. Kirim file yang berisi bulan ini saja, atau tulis tanggalnya seperti 2 Des 2026.",
+  "resultTotal": "Sudah jadi. {count, plural, one{{count} baris} other{{count} baris}}, totalnya {total}"
 }

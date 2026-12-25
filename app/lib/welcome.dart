@@ -34,7 +34,7 @@ class Counter extends StatelessWidget {
     // a tool of one trade.
     final examples = [
       (_Sketch.menu, t.exampleMenu, true),
-      (_Sketch.list, t.exampleExpenses, false),
+      (_Sketch.list, t.exampleExpenses, true),
       (_Sketch.pair, t.exampleCompare, false),
       (_Sketch.note, t.exampleInvite, false),
     ];

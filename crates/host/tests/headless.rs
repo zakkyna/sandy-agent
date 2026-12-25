@@ -464,6 +464,67 @@ fn the_way_a_person_writes_it_makes_the_list_and_changes_a_price() {
     assert_eq!(ready("2")["changes"][0]["after"], "Rp48.000");
 }
 
+// Use: the same price is sent again, then put back to what the file says.
+#[test]
+fn a_price_that_is_already_so_changes_nothing() {
+    let workspace = tempfile::tempdir().unwrap();
+    let runtime = private_runtime();
+    let (_host, path) = start(workspace.path(), runtime.path());
+    put(&path, "bakery", BAKERY, 0, BAKERY.len());
+    let until = |done: &dyn Fn(&Value) -> bool| {
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        loop {
+            let view = overview(&path);
+            if done(&view) {
+                break view;
+            }
+            assert!(std::time::Instant::now() < until, "not reached: {view}");
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+    };
+    let ready = |version: &str| {
+        until(&|view| {
+            let card = &view["results"][0];
+            card["version"] == version && card["state"] == "checked"
+        })["results"][0]
+            .clone()
+    };
+    let say = |id: &str, text: &str, file: bool| {
+        let file = file.then_some(("bakery", BAKERY));
+        exchange(&path, &upload::message(id, text, file));
+    };
+    say("make", "Make the menu PDF", true);
+    ready("1");
+    say("first", "banana bread jadi 48rb", false);
+    ready("2");
+    say("again", "banana bread jadi 48rb", false);
+    let view = until(&|view| {
+        view["replies"]
+            .as_array()
+            .is_some_and(|all| !all.is_empty())
+    });
+    assert_eq!(view["replies"][0]["code"], "already", "{view}");
+    assert_eq!(view["replies"][0]["name"], "banana bread", "{view}");
+    assert_eq!(view["replies"][0]["amount"], "Rp48.000", "{view}");
+    assert_eq!(view["results"].as_array().unwrap().len(), 1, "{view}");
+    assert_eq!(view["results"][0]["version"], "2", "{view}");
+    assert_eq!(view["results"][0]["state"], "checked", "{view}");
+
+    // One of two is already so. The other one is changed and checked.
+    say(
+        "two",
+        "banana bread jadi 48rb dan brownies jadi 32rb",
+        false,
+    );
+    let changed = ready("3");
+    assert_eq!(changed["changes"].as_array().unwrap().len(), 1, "{changed}");
+    assert_eq!(changed["changes"][0]["after"], "Rp32.000", "{changed}");
+
+    // The file still says 45,000. The list the person has does not.
+    say("back", "banana bread jadi 45rb", false);
+    assert_eq!(ready("4")["changes"][0]["after"], "Rp45.000");
+}
+
 #[test]
 fn stops_in_time_while_work_is_waiting_or_running() {
     let workspace = tempfile::tempdir().unwrap();

@@ -189,6 +189,7 @@ ResultView resultView(ResultCard card) {
     },
     source: card.sourceName,
     items: card.items,
+    total: card.total,
     pageRatio: width == null || height == null ? 842 / 595 : height / width,
     changes: [
       for (final change in card.changes)
@@ -228,6 +229,9 @@ String replyWords(AppLocalizations t, SandyReply reply) => switch (reply.code) {
   SandyReplyCode.fileUnclear => switch (reply.reason) {
     'unsupported_format' => t.replyFileUnreadable(reply.name ?? ''),
     'uncertain_currency' => t.replyFileCurrency(reply.name ?? ''),
+    'total_in_file' => t.replyTotalDiffers(reply.stated ?? '', reply.sum ?? ''),
+    'no_line_totals' => t.replyNoLineTotals,
+    'several_months' => t.replySeveralMonths,
     _ => t.replyFileUnclear(reply.name ?? ''),
   },
   SandyReplyCode.whichFile => t.replyWhichFile,
@@ -236,7 +240,12 @@ String replyWords(AppLocalizations t, SandyReply reply) => switch (reply.code) {
     reply.name ?? '',
     reply.fits ?? 0,
   ),
-  SandyReplyCode.whatToDo || SandyReplyCode.other => t.replyOther,
+  SandyReplyCode.whatToDo => t.replyWhatToDo(reply.name ?? ''),
+  SandyReplyCode.already => t.replyAlready(
+    reply.name ?? '',
+    reply.amount ?? '',
+  ),
+  SandyReplyCode.other => t.replyOther,
 };
 
 String questionWords(AppLocalizations t, SandyQuestion question) =>
@@ -259,6 +268,7 @@ class ChatTurn extends StatelessWidget {
     required this.chat,
     required this.onSentence,
     required this.onChoose,
+    required this.onOffer,
     required this.onOpen,
     required this.onRevise,
     required this.onVersions,
@@ -276,6 +286,10 @@ class ChatTurn extends StatelessWidget {
   /// Sends the message again, now about one file. Null once something newer
   /// was sent, so that one change is never made twice.
   final ValueChanged<FileChoice>? onChoose;
+
+  /// Sends the file of this message again, with the sentence Sandy offers for
+  /// it. Null like [onChoose].
+  final ValueChanged<String>? onOffer;
   final ValueChanged<ResultCard> onOpen;
   final ValueChanged<ResultCard> onRevise;
 
@@ -420,6 +434,12 @@ class ChatTurn extends StatelessWidget {
               style: text.bodyLarge,
             ),
           ),
+          if (onOffer case final offer?
+              when reply.code == SandyReplyCode.whatToDo)
+            press(
+              t.sentenceFromFile(reply.name ?? ''),
+              () => offer(t.sentenceFromFile(reply.name ?? '')),
+            ),
           if (reply.can.contains('list_from_file'))
             press(t.exampleMenu, () => onSentence(t.exampleMenu)),
           if (reply.can.contains('change_amount'))

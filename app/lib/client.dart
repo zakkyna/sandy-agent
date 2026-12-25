@@ -115,6 +115,9 @@ enum SandyReplyCode {
   /// A file came without a word; the app offers the sentence for it.
   whatToDo,
 
+  /// Every price the request asks for is already so.
+  already,
+
   /// A newer answer: Sandy did answer, but this app cannot word it.
   other,
 }
@@ -130,6 +133,7 @@ class SandyReply {
     this.fits,
     this.stated,
     this.sum,
+    this.amount,
     this.can = const [],
     this.choices = const [],
   });
@@ -145,6 +149,9 @@ class SandyReply {
 
   /// The file's own total and the sum of its rows, when they differ.
   final String? stated, sum;
+
+  /// The price that is already so.
+  final String? amount;
   final List<String> can;
 
   /// The files the person may have meant, the newest first.
@@ -497,6 +504,7 @@ const _replyCodes = {
   'list_stopped': SandyReplyCode.listStopped,
   'list_too_long': SandyReplyCode.listTooLong,
   'what_to_do': SandyReplyCode.whatToDo,
+  'already': SandyReplyCode.already,
 };
 
 /// The host leaves the list out when it is empty. Null when one is unreadable.
@@ -512,6 +520,7 @@ List<SandyReply>? _replies(Object? json) {
     }) {
       final name = item['name'], reason = item['reason'], fits = item['fits'];
       final stated = item['stated'], sum = item['sum'];
+      final amount = item['amount'];
       final can = item['can'], choices = _fileChoices(item['choices']);
       if (choices == null) return null;
       replies.add(
@@ -524,6 +533,7 @@ List<SandyReply>? _replies(Object? json) {
           fits: fits is int ? fits : null,
           stated: stated is String ? stated : null,
           sum: sum is String ? sum : null,
+          amount: amount is String ? amount : null,
           can: can is List ? can.whereType<String>().toList() : const [],
           choices: choices,
         ),

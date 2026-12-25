@@ -2381,10 +2381,11 @@ class GeneralScreenState extends State<GeneralScreen>
       composer.insertText(sentence);
       _focus.requestFocus();
     },
-    onChoose:
-        outbox.requests.isEmpty &&
-            turn.message.messageId == _chat.view?.messages.lastOrNull?.messageId
+    onChoose: _latest(turn)
         ? (choice) => _sendAbout(turn.message, choice)
+        : null,
+    onOffer: _latest(turn)
+        ? (sentence) => _sendOffered(turn.message, sentence)
         : null,
     onOpen: _openFile,
     onRevise: _askChange,
@@ -2394,6 +2395,12 @@ class GeneralScreenState extends State<GeneralScreen>
     onStop: (work) => _control(work, WorkControl.pause),
     onResume: (work) => _control(work, WorkControl.resume),
   );
+
+  /// Nothing was sent after this message, so a press on its answer is taken
+  /// once.
+  bool _latest(Turn turn) =>
+      outbox.requests.isEmpty &&
+      turn.message.messageId == _chat.view?.messages.lastOrNull?.messageId;
 
   /// The next message is about this file.
   void _askChange(ResultCard card) {
@@ -2480,10 +2487,24 @@ class GeneralScreenState extends State<GeneralScreen>
   /// The same words again, now about the file the person pointed at.
   void _sendAbout(SentMessage message, FileChoice choice) {
     final words = Content.fromParts(message.parts);
-    final content = Content(words.text, words.marks, words.refs, [
-      ...words.files,
-      Ref.reference('result', choice.resultId, choice.version, choice.title),
-    ]);
+    _sendNow(
+      Content(words.text, words.marks, words.refs, [
+        ...words.files,
+        Ref.reference('result', choice.resultId, choice.version, choice.title),
+      ]),
+    );
+  }
+
+  /// The files of [message] again, with [sentence].
+  void _sendOffered(SentMessage message, String sentence) {
+    final words = Content.fromParts(message.parts);
+    _sendNow(
+      Content(sentence, const [], const [], [...words.refs, ...words.files]),
+    );
+  }
+
+  /// A request the person made with one press. What is being written stays.
+  void _sendNow(Content content) {
     final kept = outbox.add(
       (_newDraft()..content = content).freeze(
         commandId: newId(),

@@ -828,6 +828,17 @@ pub fn changes_list(text: &str, list: &PriceList) -> bool {
     narrows || reads_as_request(text, list)
 }
 
+/// The place of the first price the sentence asks for, when every price it asks
+/// for is already so.
+pub fn already_so(instruction: &str, context: &MenuContext) -> Option<usize> {
+    let changes = ground_instruction(instruction, context).ok()?.changes;
+    let first = changes.first()?.row.position as usize;
+    changes
+        .iter()
+        .all(|change| change.amount == change.before)
+        .then_some(first)
+}
+
 pub fn ground_instruction(instruction: &str, context: &MenuContext) -> Result<Direction, Question> {
     let text = instruction.to_string();
     let mut s = folded(instruction);
@@ -1319,6 +1330,8 @@ mod tests {
             ("bisa cetak daftar ini?", &laundry, "list"),
             ("Buat PDF dari warung bu sari.csv", &warung, "list"),
             ("susun catatan pengeluaran saya", &bulanan, "total"),
+            // The example on the first screen.
+            ("Rapikan catatan pengeluaran saya", &bulanan, "total"),
             ("rapikan pengeluaran bulan ini", &bulanan, "total"),
             ("buat daftar dengan total", &warung, "total"),
             ("jumlahkan pengeluaran ini", &bulanan, "total"),
@@ -1441,6 +1454,8 @@ mod tests {
             ("prepare a price list", &laundry, "list"),
             ("Make a PDF from school_canteen.csv", &canteen, "list"),
             ("tidy up my expenses", &spending, "total"),
+            // The example on the first screen.
+            ("Tidy up my expense notes", &spending, "total"),
             ("make a list of my expenses this month", &spending, "total"),
             ("make a list with a total", &canteen, "total"),
             ("add it up", &spending, "total"),

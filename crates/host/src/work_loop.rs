@@ -12,7 +12,8 @@ use sandy_core::ports::{
 };
 use sandy_core::protocol::RefusalCode;
 use sandy_core::use_cases::choose_target::{Listed, Pointers, Target, choose_target};
-use sandy_core::work::menu::{PriceList, Question, changes_list};
+use sandy_core::work::card::Row;
+use sandy_core::work::menu::{MenuContext, PriceList, Question, Rupiah, already_so, changes_list};
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
@@ -151,8 +152,14 @@ fn sentence(
         Target::List(work) => {
             let target = lists.iter().zip(&read).find(|(list, _)| list.work == work);
             let (list, rows) = target.ok_or(RefusalCode::Unavailable)?;
+            let same = rows
+                .as_ref()
+                .zip(list.finished.as_deref())
+                .and_then(|(rows, now)| already(&message.text, rows, now));
             // A file that cannot be read is left to the run, which says so.
-            if rows
+            if let Some(same) = same {
+                Sentence::Say(same)
+            } else if rows
                 .as_ref()
                 .is_some_and(|rows| !changes_list(&message.text, rows))
             {
@@ -164,6 +171,27 @@ fn sentence(
                 }
             }
         }
+    })
+}
+
+/// The answer when every price the sentence asks for is already so, which names
+/// the first one. `now` holds the rows of the finished file, in its order.
+fn already(text: &str, list: &PriceList, now: &[Row]) -> Option<Said> {
+    let mut list = list.clone();
+    list.rows.truncate(now.len());
+    for (row, now) in list.rows.iter_mut().zip(now) {
+        let digits: String = now.amount.chars().filter(char::is_ascii_digit).collect();
+        row.amount = Rupiah(digits.parse().ok()?);
+    }
+    let context = MenuContext {
+        original: list,
+        approved: None,
+        confirmed: Vec::new(),
+    };
+    let row = now.get(already_so(text, &context)?)?;
+    Some(Said::Unchanged {
+        name: row.name.clone(),
+        amount: row.amount.clone(),
     })
 }
 

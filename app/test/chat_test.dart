@@ -17,6 +17,7 @@ import 'package:sandy/result.dart';
 import 'support.dart';
 
 const bakery = '../tests/fixtures/menu/bakery.csv';
+const expenses = '../tests/fixtures/expenses/december.csv';
 
 /// A person who picks [paths] in the file window.
 class Picks implements FileSource {
@@ -271,6 +272,53 @@ void main() {
     },
   );
 
+  // Use: the month's spending, to add up.
+  testWidgets('the spending example gives the list with its total', (
+    tester,
+  ) async {
+    final host = Program().host();
+    await pumpApp(
+      tester,
+      DraftStore(tempDir()),
+      languages: ['id-ID'],
+      host: host,
+      ports: Ports(files: Picks([expenses]), transfer: HostTransfer(host)),
+    );
+    await tester.tap(byKey('example-1'));
+    await tester.pump();
+    await tester.tap(byKey('send'));
+    await until(tester, () => pageOf(tester) != null);
+    expect(find.text('Rapikan catatan pengeluaran saya'), findsOneWidget);
+    expect(
+      find.text('Sudah jadi. 8 baris, totalnya Rp2.685.000'),
+      findsOneWidget,
+    );
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  // Use: a list shared without a word about it.
+  testWidgets('a file without words is offered one sentence, which makes the '
+      'page', (tester) async {
+    final host = Program().host();
+    await pumpApp(
+      tester,
+      DraftStore(tempDir()),
+      languages: ['id-ID'],
+      host: host,
+      ports: Ports(files: Picks([bakery]), transfer: HostTransfer(host)),
+    );
+    await tester.tap(byKey('example-0'));
+    await tester.pump();
+    await tester.enterText(byKey('composer'), '');
+    await tester.tap(byKey('send'));
+    await until(tester, () => shows(byKey('reply')));
+    expect(find.text('Mau diapakan bakery.csv?'), findsOneWidget);
+    await tester.tap(find.text('Buat PDF dari bakery.csv'));
+    await until(tester, () => pageOf(tester) != null);
+    expect(find.textContaining('Sudah jadi.'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  });
+
   // Fault: a name that an archive made on Windows left behind.
   testWidgets('a list with a backslash in its file name becomes a page', (
     tester,
@@ -337,16 +385,89 @@ void main() {
 
   testWidgets('each reply code has a sentence in both languages and no code '
       'word on the screen', (tester) async {
-    const codes = [
-      'needs_file',
-      'cannot_do_yet',
-      'one_file_only',
-      'file_unclear',
-      'list_stopped',
-      'list_too_long',
-      'something_new',
+    // What the program answers, and the words a person reads in each language.
+    const answers = <(Map<String, Object?>, String, String)>[
+      ({'code': 'needs_file'}, 'price list file', 'file daftar harga'),
+      (
+        {
+          'code': 'cannot_do_yet',
+          'can': ['list_from_file', 'change_amount'],
+        },
+        'cannot do that yet',
+        'belum bisa Sandy kerjakan',
+      ),
+      ({'code': 'one_file_only'}, 'one file at a time', 'satu file saja'),
+      (
+        {
+          'code': 'file_unclear',
+          'name': 'notes.txt',
+          'reason': 'unsupported_format',
+        },
+        'could not read notes.txt',
+        'notes.txt belum bisa dibaca',
+      ),
+      (
+        {
+          'code': 'file_unclear',
+          'name': 'spending.csv',
+          'reason': 'total_in_file',
+          'stated': 'Rp90.000',
+          'sum': 'Rp75.000',
+        },
+        'The total in your file is Rp90.000, but its lines add up to Rp75.000',
+        'Total di file Anda Rp90.000, tetapi baris-barisnya berjumlah Rp75.000',
+      ),
+      (
+        {
+          'code': 'file_unclear',
+          'name': 'spending.csv',
+          'reason': 'no_line_totals',
+        },
+        'has no total for each line',
+        'tidak ada total per baris',
+      ),
+      (
+        {
+          'code': 'file_unclear',
+          'name': 'spending.csv',
+          'reason': 'several_months',
+        },
+        'may cover more than one month',
+        'mungkin lebih dari satu bulan',
+      ),
+      ({'code': 'list_stopped'}, 'You stopped that list', 'Anda hentikan'),
+      (
+        {'code': 'list_too_long', 'name': 'menu.csv', 'fits': 41},
+        'first 41 items',
+        '41 barang pertama',
+      ),
+      (
+        {'code': 'what_to_do', 'name': 'shop.csv'},
+        'What should I do with shop.csv?',
+        'Mau diapakan shop.csv?',
+      ),
+      (
+        {'code': 'already', 'name': 'es teh', 'amount': 'Rp8.000'},
+        'es teh is already Rp8.000. Nothing was changed.',
+        'es teh sudah Rp8.000. Tidak ada yang diubah.',
+      ),
+      ({'code': 'something_new'}, 'Update Sandy', 'Perbarui Sandy'),
       // Last, because only the newest message offers its files.
-      'which_file',
+      (
+        {
+          'code': 'which_file',
+          'choices': [
+            {
+              'resultId': 'res_1',
+              'version': '1',
+              'title': 'Cakes',
+              'name': 'cakes.csv',
+            },
+          ],
+        },
+        'Which file do you mean?',
+        'File yang mana maksud Anda?',
+      ),
     ];
     for (final language in ['en-US', 'id-ID']) {
       final host = FakeHost();
@@ -355,32 +476,15 @@ void main() {
         DraftStore(tempDir()),
         languages: [language],
         host: host,
-        size: const Size(1000, 3000),
+        size: const Size(1000, 4000),
       );
       host.show(
-        messages: [for (final code in codes) message('m-$code', 'Please')],
+        messages: [
+          for (var i = 0; i < answers.length; i++) message('m$i', 'Please'),
+        ],
         replies: [
-          for (final code in codes)
-            {
-              'messageId': 'm-$code',
-              'code': code,
-              'scripted': true,
-              if (code == 'cannot_do_yet')
-                'can': ['list_from_file', 'change_amount'],
-              if (code == 'file_unclear') 'name': 'notes.txt',
-              if (code == 'file_unclear') 'reason': 'unsupported_format',
-              if (code == 'list_too_long') 'name': 'menu.csv',
-              if (code == 'list_too_long') 'fits': 41,
-              if (code == 'which_file')
-                'choices': [
-                  {
-                    'resultId': 'res_1',
-                    'version': '1',
-                    'title': 'Cakes',
-                    'name': 'cakes.csv',
-                  },
-                ],
-            },
+          for (final (i, (reply, _, _)) in answers.indexed)
+            {...reply, 'messageId': 'm$i', 'scripted': true},
         ],
       );
       await tester.pumpAndSettle();
@@ -388,16 +492,20 @@ void main() {
           .widgetList<Text>(find.byKey(const Key('reply')))
           .map((text) => text.data!)
           .toList();
-      expect(sentences, hasLength(codes.length), reason: language);
-      expect(sentences.toSet(), hasLength(codes.length), reason: language);
+      expect(sentences, hasLength(answers.length), reason: language);
+      for (final (_, english, indonesian) in answers) {
+        final words = language == 'en-US' ? english : indonesian;
+        expect(
+          sentences.where((sentence) => sentence.contains(words)),
+          hasLength(1),
+          reason: '$language: $words in $sentences',
+        );
+      }
       final shown = tester
           .widgetList<Text>(find.byType(Text))
           .map((text) => text.data ?? '')
           .join('\n');
       expect(shown, isNot(matches(RegExp('[a-z]_[a-z]'))), reason: language);
-      expect(find.textContaining('notes.txt'), findsOneWidget);
-      expect(find.textContaining('menu.csv'), findsOneWidget);
-      expect(find.textContaining('41'), findsOneWidget);
       expect(find.textContaining('Cakes'), findsOneWidget);
     }
   });

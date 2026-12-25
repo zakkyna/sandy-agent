@@ -167,6 +167,11 @@ pub enum Said {
         reason: serde_json::Value,
     },
     ListStopped,
+    /// Every price the sentence asks for is already so.
+    Unchanged {
+        name: String,
+        amount: String,
+    },
     /// The list has more items than one file takes, which is `fits`.
     ListTooLong {
         name: String,
@@ -205,6 +210,9 @@ impl Said {
                 body
             }
             Self::ListStopped => json!({"code":"list_stopped"}),
+            Self::Unchanged { name, amount } => {
+                json!({"code":"already","name":name,"amount":amount})
+            }
             Self::ListTooLong { name, fits } => {
                 json!({"code":"list_too_long","name":name,"fits":fits})
             }

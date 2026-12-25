@@ -593,5 +593,56 @@
   "newVersionComing": "A new version is being made",
   "@newVersionComing": {"description": "Above a file while a newer version of it is being made"},
   "previousVersion": "Previous version",
-  "@previousVersion": {"description": "Opens the version a newer one replaced"}
+  "@previousVersion": {"description": "Opens the version a newer one replaced"},
+  "replyWhatToDo": "What should I do with {name}?",
+  "@replyWhatToDo": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "sentenceFromFile": "Make a PDF from {name}",
+  "@sentenceFromFile": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "replyAlready": "{name} is already {amount}. Nothing was changed.",
+  "@replyAlready": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      },
+      "amount": {
+        "type": "String"
+      }
+    }
+  },
+  "replyTotalDiffers": "The total in your file is {stated}, but its lines add up to {sum}. Correct the file, then send it again.",
+  "@replyTotalDiffers": {
+    "placeholders": {
+      "stated": {
+        "type": "String"
+      },
+      "sum": {
+        "type": "String"
+      }
+    }
+  },
+  "replyNoLineTotals": "This file says how many of each, but has no total for each line. Add a column with the total of each line, then send it again.",
+  "replySeveralMonths": "The dates in this file may cover more than one month. Send a file with this month only, or write dates like 2 Dec 2026.",
+  "resultTotal": "Done. {count, plural, one{{count} line} other{{count} lines}}, {total} in total",
+  "@resultTotal": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      },
+      "total": {
+        "type": "String"
+      }
+    }
+  }
 }

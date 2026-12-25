@@ -139,14 +139,10 @@ impl Worker for Scripted {
     }
     fn run(&self, assignment: &Assignment, cancellation: &dyn Cancellation) -> WorkerReply {
         let mut list = assignment.base.clone();
-        let mut changes = Vec::new();
         for change in &assignment.changes {
             let Some(row) = list.rows.get_mut(change.position as usize) else {
                 return WorkerReply::Failed;
             };
-            if row.amount != change.amount {
-                changes.push(change.clone());
-            }
             row.amount = change.amount;
         }
         if cancellation.cancelled() {
@@ -167,7 +163,8 @@ impl Worker for Scripted {
         WorkerReply::Proposal(WorkerProposal {
             proposal: Proposal {
                 source: assignment.base.source.clone(),
-                changes,
+                // Also one that changes nothing: the check expects what was asked.
+                changes: assignment.changes.clone(),
                 operation: assignment.instruction.clone(),
                 output_digest,
             },

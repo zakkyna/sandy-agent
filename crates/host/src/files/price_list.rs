@@ -265,6 +265,8 @@ pub fn read_price_list(
         "description",
         "pengeluaran",
         "keterangan",
+        "menu",
+        "layanan",
     ]);
     let priced = column(&[
         "price",
