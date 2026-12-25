@@ -65,6 +65,7 @@ pub(super) fn run_program(
     command.push(script.as_os_str());
     let ran = run(
         Run {
+            nice: 0,
             profile: PROFILE,
             params: &[
                 ("JOB", &job.root),

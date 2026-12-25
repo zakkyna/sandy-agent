@@ -37,11 +37,22 @@ impl Host {
         )
     }
     fn run(program: &Path, workspace: &Path, runtime: &Path, brain: &str) -> Self {
+        Self::run_with(program, workspace, runtime, brain, &std::env::temp_dir())
+    }
+    /// `temp` is where the program keeps what it can make again.
+    fn run_with(
+        program: &Path,
+        workspace: &Path,
+        runtime: &Path,
+        brain: &str,
+        temp: &Path,
+    ) -> Self {
         let mut child = Command::new(program)
             .args(["serve", "--workspace"])
             .arg(workspace)
             .arg("--runtime-dir")
             .arg(runtime)
+            .env("TMPDIR", temp)
             .env("SANDY_BRAIN_URL", brain)
             .stdout(Stdio::piped())
             .spawn()
@@ -349,4 +360,112 @@ fn the_card_of_a_made_pdf_gets_a_picture_of_its_page() {
     // The start of a PNG, as base64.
     let data = page["data"].as_str().unwrap_or_default();
     assert!(data.starts_with("iVBORw0KGgo"), "{page}");
+}
+
+/// Whether a reader is at work on the picture the program reads for itself.
+fn warming(temp: &Path) -> bool {
+    Command::new("/usr/bin/pgrep")
+        .arg("-f")
+        .arg(temp.join("sandy-reader/warm.png"))
+        .stdout(Stdio::null())
+        .status()
+        .unwrap()
+        .success()
+}
+
+/// A program with a temporary folder of its own, as after an installation:
+/// macOS has not built its model of text recognition for it.
+fn installed(temp: &Path, runtime: &Path, brain: &str) -> Host {
+    Host::run_with(
+        env!("CARGO_BIN_EXE_sandy-host").as_ref(),
+        &temp.join("workspace"),
+        runtime,
+        brain,
+        temp,
+    )
+}
+
+// Use: the first photo of a person after an installation waited for macOS to
+// build its model of text recognition, 6 to 130 s on this Mac, and the reader is
+// stopped at 120 s. The program reads a small picture of its own soon after it
+// starts, once for each version.
+#[test]
+fn a_new_installation_reads_a_picture_of_its_own_once() {
+    let (temp, _, runtime) = folders();
+    let temp = temp.path().canonicalize().unwrap();
+    let maker = Maker::start([]);
+    let host = installed(&temp, runtime.path(), &maker.url);
+    let done = temp.join("sandy-reader/warmed");
+    until("it has read its own picture", || {
+        done.is_file().then_some(())
+    });
+    let written = || std::fs::metadata(&done).unwrap().modified().unwrap();
+    let first = written();
+    drop(host);
+    let _host = installed(&temp, runtime.path(), &maker.url);
+    // Longer than the program waits before it reads.
+    std::thread::sleep(Duration::from_secs(6));
+    assert_eq!(written(), first);
+    assert!(maker.requests().is_empty());
+}
+
+// Fault: a person adds a photo while the program still reads its own picture.
+// Two first readings at once can both fail, so the program's own gives way. It
+// is done later.
+#[test]
+fn a_photo_does_not_wait_for_the_programs_own_picture() {
+    let (temp, _, runtime) = folders();
+    let temp = temp.path().canonicalize().unwrap();
+    let pdf = temp.join("bill.pdf");
+    let png = temp.join("photo.png");
+    std::fs::write(&pdf, invoice()).unwrap();
+    ran(Command::new("/usr/bin/sips")
+        .args(["-s", "format", "png"])
+        .arg(&pdf)
+        .arg("--out")
+        .arg(&png));
+    let bytes = std::fs::read(&png).unwrap();
+    let maker = Maker::start([say("Read.")]);
+    let host = installed(&temp, runtime.path(), &maker.url);
+    until("it reads its own picture", || warming(&temp).then_some(()));
+    for offset in (0..bytes.len()).step_by(32768) {
+        let end = bytes.len().min(offset + 32768);
+        let mut put = upload::put("photo", &bytes, offset, end);
+        put["name"] = "photo.png".into();
+        assert_eq!(host.send(&put)["status"], "ok");
+    }
+    let mut request = upload::message("cmd1", "Read it", None);
+    let mut part = upload::attachment("photo", &bytes);
+    part["name"] = "photo.png".into();
+    request["parts"].as_array_mut().unwrap().push(part);
+    let sent = Instant::now();
+    assert_eq!(host.send(&request)["status"], "ok");
+    until("it gives way", || (!warming(&temp)).then_some(()));
+    assert!(sent.elapsed() < Duration::from_secs(3));
+    until("the answer", || {
+        (host.turns()[0]["work"]["state"] == "finished").then_some(())
+    });
+    let asked = maker.requests()[0].json()["input"].to_string();
+    assert!(asked.contains("Invoice total 4815 euro"), "{asked}");
+    let done = temp.join("sandy-reader/warmed");
+    until("it has read its own picture", || {
+        done.is_file().then_some(())
+    });
+}
+
+// Fault: the program is stopped while it reads its own picture. It goes at once
+// and leaves no reader behind.
+#[test]
+fn reading_its_own_picture_does_not_hold_up_a_stop() {
+    let (temp, _, runtime) = folders();
+    let temp = temp.path().canonicalize().unwrap();
+    let maker = Maker::start([]);
+    let mut host = installed(&temp, runtime.path(), &maker.url);
+    until("it reads its own picture", || warming(&temp).then_some(()));
+    let stopped = Instant::now();
+    ran(Command::new("/bin/kill").arg(host.child.id().to_string()));
+    let status = until("it goes", || host.child.try_wait().unwrap());
+    assert!(status.success() && stopped.elapsed() < Duration::from_secs(3));
+    assert!(!warming(&temp));
+    assert!(!temp.join("sandy-reader/warmed").exists());
 }

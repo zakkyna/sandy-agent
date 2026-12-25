@@ -10,6 +10,8 @@ mod reader;
 
 pub(crate) use compare::{Block, NAME as COMPARE_FILES, blocks, card};
 pub(crate) use read::cut_note;
+#[cfg(target_os = "macos")]
+pub(crate) use reader::warm_up;
 
 use sandy_core::agent::{Call, Opened, Outcome, ToolSpec, Tools};
 use sandy_core::policy::gate::Kind;

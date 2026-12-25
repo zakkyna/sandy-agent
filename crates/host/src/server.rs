@@ -155,11 +155,18 @@ fn listen(path: &Path) -> io::Result<UnixListener> {
 struct WorkLoop {
     workspace: Arc<Workspace>,
     thread: Option<thread::JoinHandle<()>>,
+    /// The program's own first reading of a picture.
+    #[cfg(target_os = "macos")]
+    first_reading: Option<thread::JoinHandle<()>>,
 }
 impl Drop for WorkLoop {
     fn drop(&mut self) {
         self.workspace.close();
         if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+        #[cfg(target_os = "macos")]
+        if let Some(thread) = self.first_reading.take() {
             let _ = thread.join();
         }
     }
@@ -213,7 +220,13 @@ pub fn serve(
     );
     io::stdout().flush()?;
     let background = Arc::clone(&workspace);
+    #[cfg(target_os = "macos")]
+    let reading = Arc::clone(&workspace);
     let work = WorkLoop {
+        #[cfg(target_os = "macos")]
+        first_reading: Some(thread::spawn(move || {
+            crate::tools::warm_up(&crate::workspace::Closing(&reading));
+        })),
         workspace: Arc::clone(&workspace),
         thread: Some(thread::spawn(move || {
             agent::run(&background, background.brain(), &Toolbox::new());

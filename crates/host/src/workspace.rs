@@ -58,9 +58,9 @@ pub struct Workspace {
 
 type Signal = (Mutex<u64>, Condvar);
 
-/// Ends a page picture when the program closes.
+/// Ends a page picture, or the program's own first reading, when it closes.
 #[cfg(target_os = "macos")]
-struct Closing<'a>(&'a Workspace);
+pub(crate) struct Closing<'a>(pub(crate) &'a Workspace);
 #[cfg(target_os = "macos")]
 impl Cancellation for Closing<'_> {
     fn cancelled(&self) -> bool {

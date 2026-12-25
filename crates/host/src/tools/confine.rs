@@ -34,6 +34,8 @@ pub(super) struct Run<'a> {
     pub keep: usize,
     /// How much of each output is kept from its start on as well, for a file.
     pub whole: usize,
+    /// How much lower than the program its priority is; 0 for the same.
+    pub nice: i32,
 }
 
 pub(super) enum End {
@@ -229,6 +231,10 @@ pub(super) fn run(job: Run, stop: &dyn Cancellation) -> io::Result<Ran> {
         .process_group(0);
     let mut child = command.spawn()?;
     let group = Pid::from_raw(child.id() as i32);
+    if job.nice != 0 {
+        // SAFETY: changes the priority of the child just started, nothing else.
+        unsafe { libc::setpriority(libc::PRIO_PROCESS, child.id(), job.nice) };
+    }
     let output = child.stdout.take().map(|o| capture(o, job.keep, job.whole));
     let errors = child.stderr.take().map(|o| capture(o, job.keep, job.whole));
     let started = Instant::now();
