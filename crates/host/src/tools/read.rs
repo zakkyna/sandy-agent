@@ -8,7 +8,9 @@ use std::io::Read;
 use std::path::Path;
 
 /// Characters of text in one answer.
-const AT_ONCE: usize = 30_000;
+const AT_ONCE: usize = 100_000;
+/// The most files of one call.
+const MOST_FILES: usize = 20;
 /// The most bytes of text and pictures one call holds in memory.
 const HELD: usize = 100_000_000;
 /// The most bytes of one plain file that are read.
@@ -22,7 +24,7 @@ pub(super) fn read_file(
     offset: usize,
     stop: &dyn Cancellation,
 ) -> Result<Outcome, String> {
-    if paths.is_empty() || paths.len() > 20 {
+    if paths.is_empty() || paths.len() > MOST_FILES {
         return Err("paths takes 1 to 20 files.".into());
     }
     let files = paths
@@ -32,6 +34,8 @@ pub(super) fn read_file(
     let (mut text, mut pictures) = (String::new(), Vec::new());
     let mut unread = Vec::new();
     let (mut held, mut left_out) = (0, Vec::new());
+    // Each file with the length of its part of the text.
+    let mut lengths = Vec::new();
     for (path, file) in files {
         if stop.cancelled() {
             return Err("Stopped.".into());
@@ -53,12 +57,15 @@ pub(super) fn read_file(
             text.truncate(before.0);
             pictures.truncate(before.1);
             left_out.push(path);
+            lengths.push(format!("{path} (not read)"));
             unread.extend(
                 file.file_name()
                     .map(|name| name.to_string_lossy().into_owned()),
             );
         } else {
             held += text.len() - before.0 + more;
+            let length = text[before.0..].chars().count();
+            lengths.push(format!("{path} ({length} characters)"));
         }
     }
     // Said first, so that a cut answer still holds it.
@@ -69,6 +76,10 @@ pub(super) fn read_file(
             &format!("Not read, because one call holds at most 100 MB: {names}. Read them in another call.\n"),
         );
     }
+    // Before everything, so that a long first file hides none of the others.
+    if !look {
+        text.insert_str(0, &format!("Files: {}.\n", lengths.join(", ")));
+    }
     // Pictures come once, with the first part of the text.
     if offset > 0 {
         pictures.clear();
@@ -77,9 +88,7 @@ pub(super) fn read_file(
     let mut part: String = text.chars().skip(offset).take(AT_ONCE).collect();
     let end = offset.saturating_add(AT_ONCE);
     if end < total {
-        part.push_str(&format!(
-            "\n[cut at {end} of {total} characters; call read_file again with the same paths and offset={end}]"
-        ));
+        part.push_str(&cut_note(end, total));
     }
     Ok(Outcome::Done {
         text: part,
@@ -87,6 +96,39 @@ pub(super) fn read_file(
         made: Vec::new(),
         unread,
     })
+}
+
+/// What stands at the end of a text that was cut at `end`.
+pub(crate) fn cut_note(end: usize, total: usize) -> String {
+    format!(
+        "\n[cut at {end} of {total} characters; call read_file again with the same paths and offset={end}]"
+    )
+}
+
+/// Of the files a message brings, those read before the first question: what
+/// read_file can read, and a picture only when it is all there is.
+pub(super) fn first(job: &Job, files: &[String]) -> Vec<String> {
+    let alone = files.len() == 1;
+    files
+        .iter()
+        .filter(|path| job.file(path).is_ok_and(|file| readable(&file, alone)))
+        .take(MOST_FILES)
+        .cloned()
+        .collect()
+}
+
+fn readable(file: &Path, alone: bool) -> bool {
+    // What only the reader of macOS reads.
+    let reader = cfg!(target_os = "macos");
+    let extension = extension(file);
+    let extension = extension.as_str();
+    if PICTURES.contains(&extension) {
+        return reader && alone;
+    }
+    match extension {
+        "pdf" | "doc" | "rtf" | "odt" => reader,
+        _ => ZIPPED.contains(&extension) || matches!(plain(file), Ok(Some(_))),
+    }
 }
 
 fn picture(answer: &Value) -> Result<Picture, String> {

@@ -7,6 +7,8 @@ mod program;
 mod read;
 mod reader;
 
+pub(crate) use read::cut_note;
+
 use sandy_core::agent::{Call, Opened, Outcome, ToolSpec, Tools};
 use sandy_core::policy::gate::Kind;
 use sandy_core::ports::Cancellation;
@@ -465,6 +467,10 @@ impl Tools for Toolbox {
                 .collect(),
             _ => Vec::new(),
         }
+    }
+
+    fn to_read_first(&self, folder: &Path, files: &[String]) -> Vec<String> {
+        Job::new(folder).map_or_else(|_| Vec::new(), |job| read::first(&job, files))
     }
 
     fn run(&self, folder: &Path, call: &Call, stop: &dyn Cancellation) -> Outcome {

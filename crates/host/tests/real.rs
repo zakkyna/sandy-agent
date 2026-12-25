@@ -302,10 +302,10 @@ fn the_pair_inside_an_app_reads_a_pdf_and_a_picture() {
         .as_array()
         .unwrap()
         .iter()
-        .find(|item| item["type"] == "function_call_output")
+        .find(|item| item["type"] == "function_call_output" && item["call_id"] == "c1")
         .unwrap()["output"]
         .to_string();
-    let (of_pdf, of_picture) = read.split_once("attached/photo.png").unwrap();
+    let (of_pdf, of_picture) = read.split_once("== attached/photo.png").unwrap();
     assert!(of_pdf.contains("Invoice total 4815 euro"), "{read}");
     assert!(of_picture.contains("Invoice total 4815 euro"), "{read}");
 }

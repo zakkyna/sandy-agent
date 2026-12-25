@@ -1014,9 +1014,10 @@ fn a_file_that_could_not_be_read_is_not_said_to_be_read() {
         say("ok"),
     ]);
     run_until_idle(desk.workspace(), &brain, &sandy_host::tools::Toolbox::new());
+    // Sandy read them before the first question, and the model asked again.
     assert_eq!(
         desk.turn(0)["reply"]["did"],
-        json!([{"kind":"read","times":1,"files":["good.txt"]}])
+        json!([{"kind":"read","times":2,"files":["good.txt"]}])
     );
 }
 
@@ -2265,9 +2266,10 @@ fn a_file_that_could_not_be_opened_was_looked_at() {
             say("I could not open it."),
         ]);
         run_until_idle(desk.workspace(), &brain, &sandy_host::tools::Toolbox::new());
+        // Once by Sandy before the first question, once by the model.
         assert_eq!(
             desk.turn(0)["reply"]["did"],
-            json!([{"kind":"read","times":1,"files":[]}]),
+            json!([{"kind":"read","times":2,"files":[]}]),
             "{path}"
         );
     }

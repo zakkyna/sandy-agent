@@ -153,6 +153,12 @@ pub trait Tools: Send + Sync {
     /// a brain gets there.
     fn about(&self, folder: &Path, call: &Call) -> Vec<String>;
 
+    /// Of the files a message brings, as paths in the job folder, those the
+    /// loop reads with `read_file` before the brain is first asked.
+    fn to_read_first(&self, _folder: &Path, _files: &[String]) -> Vec<String> {
+        Vec::new()
+    }
+
     /// Runs one call. When `stop` is set it ends everything it started and
     /// returns. The outcome is then not used.
     fn run(&self, folder: &Path, call: &Call, stop: &dyn Cancellation) -> Outcome;

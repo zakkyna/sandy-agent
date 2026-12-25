@@ -211,18 +211,61 @@ fn office_files_are_read_as_text() {
 #[test]
 fn many_files_are_read_at_once_and_long_text_goes_on() {
     let job = Job::new()
-        .with("attached/a.txt", "a".repeat(29_990))
+        .with("attached/a.txt", "a".repeat(99_990))
         .with("attached/b.txt", "the end of the second file");
     let paths = json!(["attached/a.txt", "attached/b.txt"]);
     let first = job.done("read_file", json!({"paths": paths})).0;
-    assert!(first.contains("offset=30000"), "no way to go on");
+    // Every file is named at the start, so that a long first file hides none.
+    assert!(
+        first.starts_with(
+            "Files: attached/a.txt (100009 characters), attached/b.txt (45 characters).\n"
+        ),
+        "{}",
+        &first[..200]
+    );
+    assert!(first.contains("offset=100000"), "no way to go on");
     assert!(!first.contains("the end of the second file"));
     let rest = job
-        .done("read_file", json!({"paths": paths, "offset": 30_000}))
+        .done("read_file", json!({"paths": paths, "offset": 100_000}))
         .0;
     assert!(rest.ends_with("the end of the second file\n"), "{rest}");
     let many = vec!["attached/b.txt"; 21];
     job.refused("read_file", json!({"paths": many}));
+}
+
+// Use: a person asks about the files they add. What can be read is read before
+// the model is asked; a photo only when it is the one thing added, and never a
+// file that is no text.
+#[test]
+fn what_is_read_before_the_first_question() {
+    let job = Job::new()
+        .with("attached/a.txt", "apples")
+        .with("attached/photo.png", b"\x89PNG\r\n\x1a\n")
+        .with("attached/clip.mp4", b"\0\0\0\x18ftyp")
+        .with("results/b.csv", "item\n");
+    let first = |files: &[&str]| {
+        let files: Vec<String> = files.iter().map(|file| file.to_string()).collect();
+        Toolbox::new().to_read_first(job.0.path(), &files)
+    };
+    assert_eq!(
+        first(&[
+            "attached/a.txt",
+            "attached/photo.png",
+            "attached/clip.mp4",
+            "results/b.csv",
+            "attached/gone.txt"
+        ]),
+        ["attached/a.txt", "results/b.csv"]
+    );
+    // Only macOS reads pictures.
+    let alone: &[&str] = if cfg!(target_os = "macos") {
+        &["attached/photo.png"]
+    } else {
+        &[]
+    };
+    assert_eq!(first(&["attached/photo.png"]), alone);
+    let many = vec!["attached/a.txt"; 21];
+    assert_eq!(first(&many).len(), 20);
 }
 
 // Use: a cheap model behind the running app sent the list of files as a text,

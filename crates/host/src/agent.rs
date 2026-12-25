@@ -4,6 +4,7 @@ use crate::names::one_name;
 use crate::store::journal::{
     Asked, Attached, BrokeOff, CUT, CallRow, Handed, Job, LEFT_OUT, NO_CLOSING, NewFile, StepRow,
 };
+use crate::tools::cut_note;
 use crate::workspace::Workspace;
 use sandy_core::agent::{
     Brain, Call, Entry, Outcome, Picture, RAN_WELL, Step, TIMED_OUT, ToolSpec, Tools, Trouble,
@@ -25,6 +26,8 @@ use std::time::Duration;
 const RULES: &str = include_str!("prompt.txt");
 const MAX_CALLS: usize = 60;
 const MAX_TIME_MS: u64 = 15 * 60 * 1000;
+/// The most characters of an outcome of this job in the shorter talk.
+const SHORTER: usize = 30_000;
 /// Older jobs the brain is shown, the one before the current one included.
 const MAX_OLDER: usize = 20;
 const MAX_FOLDER_FILES: usize = 50;
@@ -132,6 +135,7 @@ fn once(
     let folder = workspace.jobs.join(&job.id);
     let turn = Turn {
         lost: Cell::new(false),
+        short: Cell::new(false),
         workspace,
         brain,
         tools,
@@ -223,6 +227,9 @@ struct Turn<'a> {
     taken: UnixMillis,
     /// What the brain or a tool said could not be written down.
     lost: Cell<bool>,
+    /// The whole talk was refused and the shorter one taken, which the job stays
+    /// with while it is worked on.
+    short: Cell<bool>,
 }
 
 impl Cancellation for Turn<'_> {
@@ -779,8 +786,39 @@ fn whole_answer(steps: &[StepRow]) -> String {
     pieces.join("\n\n")
 }
 
-/// A job as it went, step by step.
-fn in_full(steps: &[StepRow], answer_files: &[String], talk: &mut Vec<Entry>) {
+/// An outcome as the shorter talk has it: a long one cut, with how to read on.
+fn shortened(call: &Call, mut outcome: Outcome) -> Outcome {
+    let Outcome::Done { text, .. } = &mut outcome else {
+        return outcome;
+    };
+    let Some((end, _)) = text.char_indices().nth(SHORTER) else {
+        return outcome;
+    };
+    let mut total = text.chars().count();
+    let note = if call.tool == "read_file" {
+        let offset = &call.arguments["offset"];
+        let offset = offset
+            .as_u64()
+            .or_else(|| offset.as_str()?.parse().ok())
+            .and_then(|offset| usize::try_from(offset).ok())
+            .unwrap_or(0);
+        // What the call itself left out is told in its last line.
+        let longer = text
+            .rsplit_once("\n[cut at ")
+            .and_then(|(_, note)| note.split_once(" of ")?.1.split_once(" characters;"))
+            .and_then(|(total, _)| total.parse().ok());
+        total = longer.unwrap_or(offset.saturating_add(total));
+        cut_note(offset.saturating_add(SHORTER), total)
+    } else {
+        format!("\n[cut at {SHORTER} of {total} characters]")
+    };
+    text.truncate(end);
+    text.push_str(&note);
+    outcome
+}
+
+/// A job as it went, step by step. `cut` cuts its long outcomes.
+fn in_full(steps: &[StepRow], answer_files: &[String], cut: bool, talk: &mut Vec<Entry>) {
     for (at, step) in steps.iter().enumerate() {
         if step.sandy {
             talk.push(Entry::Sandy(match step.keep.as_deref() {
@@ -801,12 +839,17 @@ fn in_full(steps: &[StepRow], answer_files: &[String], talk: &mut Vec<Entry>) {
         });
         for row in &step.calls {
             talk.push(Entry::Call(row.call.clone()));
+            let outcome = row
+                .outcome
+                .clone()
+                .unwrap_or_else(|| Outcome::Refused("Not done.".into()));
             talk.push(Entry::Outcome {
                 call: row.call.id.clone(),
-                outcome: row
-                    .outcome
-                    .clone()
-                    .unwrap_or_else(|| Outcome::Refused("Not done.".into())),
+                outcome: if cut {
+                    shortened(&row.call, outcome)
+                } else {
+                    outcome
+                },
             });
         }
     }
@@ -877,6 +920,9 @@ impl Turn<'_> {
         let (paths, unread) = paths.on_disk(&placed);
         while !self.cancelled() {
             let steps = store.steps(&self.job.id)?;
+            if steps.is_empty() && self.read_first(&paths)? {
+                continue;
+            }
             let calls: usize = steps.iter().map(|step| step.calls.len()).sum();
             if let Some(step) = steps.last()
                 && (!step.sandy || step.keep.as_deref() == Some(NO_CLOSING))
@@ -1001,6 +1047,57 @@ impl Turn<'_> {
         Ok(())
     }
 
+    /// Before the brain is first asked, notes a call that reads the files the
+    /// message brings, so that no request is spent on asking for them. It is a
+    /// call of the journal like any other, and never Sandy's word to the brain:
+    /// what a file says is not an order. False when there is nothing to read.
+    fn read_first(&self, paths: &Paths) -> Result<bool, RefusalCode> {
+        let store = &self.workspace.store;
+        let Some(asked) = store.asked(&self.job, 1)?.pop() else {
+            return Ok(false);
+        };
+        let mut files = words(&asked, paths).1;
+        let mut seen = HashSet::new();
+        files.retain(|file| seen.insert(file.clone()));
+        let files = self.tools.to_read_first(&self.folder, &files);
+        if files.is_empty() {
+            return Ok(false);
+        }
+        self.note(&[("read_file", serde_json::json!({"paths": files}))], None)
+    }
+
+    /// Writes down calls of the loop's own, as a step of the brain without
+    /// words. `why` marks a step the loop has to know again. False when there is
+    /// no tool for one of them.
+    fn note(&self, calls: &[(&str, Value)], why: Option<&str>) -> Result<bool, RefusalCode> {
+        let specs = self.tools.specs();
+        let mut known = Vec::new();
+        for (tool, arguments) in calls {
+            let Some(spec) = specs.iter().find(|spec| spec.name == *tool) else {
+                return Ok(false);
+            };
+            let id = self.workspace.ids.id("call_");
+            let call = Call {
+                id: id.map_err(|_| RefusalCode::StorageUnavailable)?,
+                tool: spec.name.clone(),
+                arguments: arguments.clone(),
+            };
+            known.push((call, Some(spec.kind)));
+        }
+        let step = Step {
+            calls: known.iter().map(|(call, _)| call.clone()).collect(),
+            keep: why.map(String::from),
+            ..Step::default()
+        };
+        let now = self.workspace.clock.now();
+        let added = self
+            .workspace
+            .store
+            .add_brain_step(&self.job, &step, &known, None, now);
+        self.kept(added)?;
+        Ok(true)
+    }
+
     fn trouble(&self, trouble: Trouble) -> Result<(), RefusalCode> {
         let now = self.workspace.clock.now();
         self.kept(self.workspace.store.trouble(&self.job, trouble, now))?;
@@ -1119,14 +1216,16 @@ impl Turn<'_> {
             Ok(talk)
         };
         let ask = |talk: &[Entry]| self.brain.next(&rules, talk, specs, self);
-        let whole = talk(false)?;
-        let mut step = ask(&whole);
+        let short = self.short.get();
+        let first = talk(short)?;
+        let mut step = ask(&first);
         // The shorter talk first, and only then the wait. The same talk again
         // would only be refused again.
-        if matches!(step, Err(Trouble::TooLong | Trouble::Crowded { .. })) {
+        if !short && matches!(step, Err(Trouble::TooLong | Trouble::Crowded { .. })) {
             let shorter = talk(true)?;
-            if shorter != whole {
+            if shorter != first {
                 step = ask(&shorter);
+                self.short.set(step.is_ok());
             }
         }
         match step {
@@ -1138,7 +1237,8 @@ impl Turn<'_> {
     }
 
     /// The conversation: the job before this one in full, older ones as request,
-    /// answer and file names. `short` makes the one before short too.
+    /// answer and file names. `short` makes the one before short too, and cuts
+    /// the long outcomes of this one.
     fn talk(
         &self,
         paths: &Paths,
@@ -1152,7 +1252,7 @@ impl Turn<'_> {
         for (at, past) in asked.iter().enumerate() {
             person(past, paths, &mut talk);
             if past.work_id == self.job.id {
-                in_full(steps, &[], &mut talk);
+                in_full(steps, &[], short, &mut talk);
                 continue;
             }
             let files: Vec<String> = handed
@@ -1162,7 +1262,7 @@ impl Turn<'_> {
                 .collect();
             let before = at + 2 == asked.len() && !short;
             if before {
-                in_full(&store.steps(&past.work_id)?, &files, &mut talk);
+                in_full(&store.steps(&past.work_id)?, &files, false, &mut talk);
             }
             if past.finished && !before {
                 let text = store
