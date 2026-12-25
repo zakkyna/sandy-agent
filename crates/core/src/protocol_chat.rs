@@ -58,6 +58,9 @@ pub struct ChatReply {
     pub files: Vec<HandedFile>,
     /// What was done, from the journal and not from the brain.
     pub did: Vec<Did>,
+    /// Made files that could not be handed over. The app writes the sentence.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub left_out: Vec<String>,
 }
 
 /// A file Sandy made. Every version has its own id.

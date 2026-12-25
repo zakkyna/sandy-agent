@@ -242,10 +242,13 @@ class Did {
 }
 
 class Answer {
-  const Answer(this.text, this.files, this.did);
+  const Answer(this.text, this.files, this.did, {this.leftOut = const []});
   final String text;
   final List<MadeFile> files;
   final List<Did> did;
+
+  /// The made files that could not be handed over.
+  final List<String> leftOut;
 }
 
 /// One message and what came of it.
@@ -454,6 +457,10 @@ Answer _answer(Map<Object?, Object?> reply) => Answer(
   [
     for (final entry in _as<List<Object?>>(reply['did']))
       _did(_as<Map<Object?, Object?>>(entry)),
+  ],
+  leftOut: [
+    for (final name in _as<List<Object?>?>(reply['leftOut']) ?? const [])
+      _as<String>(name),
   ],
 );
 

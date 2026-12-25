@@ -1,7 +1,7 @@
 //! The loop: ask the brain, run what it asks for, write both down, repeat.
 //! What it needs to go on after a crash is in the journal.
 use crate::names::one_name;
-use crate::store::journal::{Asked, Attached, CallRow, Handed, Job, NewFile, StepRow};
+use crate::store::journal::{Asked, Attached, CallRow, Handed, Job, LEFT_OUT, NewFile, StepRow};
 use crate::workspace::Workspace;
 use sandy_core::agent::{Brain, Entry, Outcome, Step, ToolSpec, Tools, Trouble};
 use sandy_core::policy::gate::{allows, repeats};
@@ -518,10 +518,17 @@ fn person(asked: &Asked, paths: &Paths, talk: &mut Vec<Entry>) {
 fn in_full(steps: &[StepRow], answer_files: &[String], talk: &mut Vec<Entry>) {
     for (at, step) in steps.iter().enumerate() {
         if step.sandy {
-            talk.push(Entry::Sandy(step.say.clone()));
+            talk.push(Entry::Sandy(match step.keep.as_deref() {
+                Some(LEFT_OUT) => format!(
+                    "These made files could not be handed over and were not handed over to the person: {}",
+                    step.say.replace('\n', ", ")
+                ),
+                _ => step.say.clone(),
+            }));
             continue;
         }
-        let last = at + 1 == steps.len() && step.calls.is_empty();
+        // What Sandy noted after the answer does not come between it and its files.
+        let last = step.calls.is_empty() && steps[at + 1..].iter().all(|later| later.sandy);
         talk.push(Entry::Said {
             text: step.say.clone(),
             files: if last { answer_files.to_vec() } else { vec![] },
@@ -942,9 +949,12 @@ impl Turn<'_> {
         // what is handed over.
         let checked = self.folder.with_extension("check");
         remove_folder_if_there(&checked);
-        let drafts = self.open_drafts(&checked);
+        // At the limit nothing is left to mend a file with: what opens is handed
+        // over, and what does not is named.
+        let mut left_out = Vec::new();
+        let drafts = self.open_drafts(&checked, ceiling.then_some(&mut left_out));
         // A check cut off by Stop or by closing says nothing about the file.
-        if drafts.is_err() && self.cancelled() {
+        if (drafts.is_err() || !left_out.is_empty()) && self.cancelled() {
             remove_folder_if_there(&checked);
             return Ok(true);
         }
@@ -962,7 +972,7 @@ impl Turn<'_> {
                         .map_err(|_| RefusalCode::StorageUnavailable)?;
                     files.push(file);
                 }
-                store.finish(&self.job, &files)?;
+                store.finish(&self.job, &files, &left_out)?;
                 Ok(true)
             }
             Err(_) if ceiling => {
@@ -987,13 +997,25 @@ impl Turn<'_> {
         handed
     }
 
-    /// Opens the files in out/, or says what to tell the brain.
-    fn open_drafts(&self, checked: &Path) -> Result<Vec<(PathBuf, NewFile)>, String> {
+    /// Opens the files in out/, or says what to tell the brain. With `left_out`,
+    /// a file that cannot be handed over is named there and the others are.
+    fn open_drafts(
+        &self,
+        checked: &Path,
+        mut left_out: Option<&mut Vec<String>>,
+    ) -> Result<Vec<(PathBuf, NewFile)>, String> {
         let out = self.folder.join("out");
         let mut found = Vec::new();
         // A program may have removed out/ or put a link in its place.
         if fs::symlink_metadata(&out).is_ok_and(|meta| meta.is_dir()) {
             drafts(&out, &mut found).map_err(|_| "out/ cannot be read.".to_string())?;
+        }
+        if let Some(left_out) = &mut left_out {
+            for path in found.split_off(found.len().min(MAX_HANDED_FILES)) {
+                left_out.push(made_name(
+                    &path.file_name().unwrap_or_default().to_string_lossy(),
+                ));
+            }
         }
         if found.len() > MAX_HANDED_FILES {
             return Err(format!(
@@ -1021,8 +1043,6 @@ impl Turn<'_> {
                     "The file {own} in out/ cannot be handed over: {why} Make it again or remove it."
                 )
             };
-            let bytes = read_plain(&path)
-                .map_err(|_| cannot("It cannot be read, or is a link and not a file."))?;
             // The final name before any check: the ending decides what is
             // looked at.
             let name = free_name(&made_name(&own), &mut used);
@@ -1033,6 +1053,16 @@ impl Turn<'_> {
                 .find(|earlier| one_name(earlier) == same)
                 .cloned()
                 .unwrap_or(name);
+            let bytes = read_plain(&path)
+                .map_err(|_| cannot("It cannot be read, or is a link and not a file."));
+            let bytes = match (bytes, &mut left_out) {
+                (Ok(bytes), _) => bytes,
+                (Err(_), Some(left_out)) => {
+                    left_out.push(name);
+                    continue;
+                }
+                (Err(why), None) => return Err(why),
+            };
             let folder = checked.join(number.to_string());
             let copy = folder.join(&name);
             private
@@ -1046,7 +1076,14 @@ impl Turn<'_> {
                         .write_all(&bytes)
                 })
                 .map_err(|_| cannot("It cannot be stored."))?;
-            let opened = self.tools.open(&copy, self).map_err(|why| cannot(&why))?;
+            let opened = match (self.tools.open(&copy, self), &mut left_out) {
+                (Ok(opened), _) => opened,
+                (Err(_), Some(left_out)) => {
+                    left_out.push(name);
+                    continue;
+                }
+                (Err(why), None) => return Err(cannot(&why)),
+            };
             let file = NewFile {
                 id: self
                     .workspace

@@ -85,6 +85,10 @@ fn code(trouble: Trouble) -> &'static str {
     }
 }
 
+/// Why Sandy wrote the step that names the files it did not hand over, one to a
+/// line.
+pub(crate) const LEFT_OUT: &str = "left_out";
+
 const RETRY_WAIT: u64 = 60_000;
 
 impl Store {
@@ -305,8 +309,21 @@ impl Store {
         })
     }
     /// Hands the files over and ends the job. The bytes are already stored.
-    pub(crate) fn finish(&self, job: &Job, files: &[NewFile]) -> Result<Option<()>, RefusalCode> {
+    /// `left_out` names the made files that are not among them.
+    pub(crate) fn finish(
+        &self,
+        job: &Job,
+        files: &[NewFile],
+        left_out: &[String],
+    ) -> Result<Option<()>, RefusalCode> {
         let finished = self.change(job, |tx| {
+            if !left_out.is_empty() {
+                write(
+                    tx,
+                    "INSERT INTO steps(work_id,seq,speaker,say,keep,created) SELECT ?1,COALESCE(MAX(seq),0)+1,'sandy',?2,?3,0 FROM steps WHERE work_id=?1",
+                    params![job.id, left_out.join("\n"), LEFT_OUT],
+                )?;
+            }
             for (ordinal, file) in files.iter().enumerate() {
                 write(
                     tx,

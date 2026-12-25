@@ -168,6 +168,13 @@ class ChatTurn extends StatelessWidget {
                 ),
                 16,
               ),
+            if (reply.leftOut.isNotEmpty)
+              below(
+                Text(
+                  t.leftOut(reply.leftOut.join(', ')),
+                  style: text.bodyMedium,
+                ),
+              ),
             below(
               Text(
                 didWords(t, reply.did),

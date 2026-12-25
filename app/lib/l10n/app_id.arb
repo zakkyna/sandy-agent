@@ -194,6 +194,7 @@
   "didWriteFile": "menulis file",
   "didRun": "menjalankan program kecil {count} kali",
   "didRunMade": "{ran} untuk membuat {names}",
+  "leftOut": "Sandy tidak bisa memberikan file ini, jadi tidak disertakan: {names}",
   "didSentNothing": "Sandy tidak mengirim atau memposting apa pun atas nama Anda",
   "pageCount": "{count, plural, one{{count} halaman} other{{count} halaman}}",
   "exampleWrite": "Tulis pesan sopan meminta pemilik kos memperbaiki keran yang bocor",

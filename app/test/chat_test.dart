@@ -668,6 +668,10 @@ void main() {
       '|a|\n${'-' * 40000}|x',
       '[a](' * 10000,
       '[a]( ' * 10000,
+      // Every row is drawn as wide as the head, also where it is empty.
+      '${'|' * 600}\n|-\n${'|\n' * 600}',
+      // Many small tables are as much work as one large one.
+      ('${'|' * 20}\n|-\n${'|\n' * 90}\n') * 30,
       '- ${' ' * 40000}x\u2028y',
       '# ${' ' * 40000}x\u2028y',
     ]) {
@@ -680,6 +684,32 @@ void main() {
       );
       expect(watch.elapsed, lessThan(const Duration(seconds: 5)));
     }
+  });
+  // Use: a long job reaches its limit and one of its files is damaged.
+  testWidgets('a file that was left out is named under the answer', (
+    tester,
+  ) async {
+    await start(
+      tester,
+      turns: [
+        turn(
+          'm1',
+          'Make the lists',
+          work: work('finished'),
+          reply: {
+            ...answer('I got this far.'),
+            'leftOut': ['bad.xlsx', 'old.docx'],
+          },
+        ),
+      ],
+    );
+    expect(
+      find.text(
+        'Sandy could not give you these files, so they are left out: '
+        'bad.xlsx, old.docx',
+      ),
+      findsOneWidget,
+    );
   });
   // Use: the app is opened again after a long answer was given.
   testWidgets('a long chat opens at the start of the newest answer', (

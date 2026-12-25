@@ -1266,3 +1266,43 @@ fn a_job_begun_on_an_older_file_begins_again() {
         .any(|entry| matches!(entry, Entry::Call(call) if call.id == "o"));
     assert!(!old, "{:?}", shown[0]);
 }
+
+// Use: a long job makes several files, and the last one is damaged when the
+// limit of work for one request is reached.
+#[test]
+fn at_the_ceiling_what_opens_is_handed_over_and_the_rest_is_named() {
+    let desk = Desk::new();
+    desk.ask("Make many", &[]);
+    let mut steps: Vec<_> = (0..59)
+        .map(|n| write(&format!("c{n}"), "good.txt", "fine"))
+        .collect();
+    steps.push(write("last", "bad.txt", "damaged"));
+    steps.push(say("I got this far."));
+    let brain = Prepared::new(steps);
+    let turn = work(&desk, 0, &brain, &Bench::default());
+    assert_eq!(state(&turn), ("finished", ""), "{turn}");
+    assert_eq!(turn["reply"]["text"], "I got this far.");
+    assert_eq!(turn["reply"]["files"].as_array().unwrap().len(), 1);
+    assert_eq!(turn["reply"]["files"][0]["name"], "good.txt");
+    assert_eq!(turn["reply"]["leftOut"], json!(["bad.txt"]));
+    // The next request knows what the person did not get.
+    desk.ask("Go on", &[]);
+    let next = Prepared::new([say("Yes.")]);
+    work(&desk, 1, &next, &Bench::default());
+    let shown = next.shown.lock().unwrap();
+    assert!(
+        shown[0]
+            .iter()
+            .any(|entry| matches!(entry, Entry::Sandy(words)
+            if words.ends_with("were not handed over to the person: bad.txt"))),
+        "{:?}",
+        shown[0].last()
+    );
+    assert!(
+        shown[0]
+            .iter()
+            .any(|entry| matches!(entry, Entry::Said { files, .. }
+            if files == &["results/good.txt"])),
+        "the answer lost its file"
+    );
+}

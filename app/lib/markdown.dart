@@ -11,6 +11,10 @@ import 'theme.dart';
 // spaces can be split in one way only. The same holds for the link below.
 final _item = RegExp(r'^(\s*)([-*+•]|\d{1,9}[.)])\s+(\S.*)?$');
 final _heading = RegExp(r'^#{1,6}\s+(\S.*)?$');
+// A table draws a cell for every column of its head in every row, also where
+// the row is empty, so the cells of one answer are counted together. What is
+// beyond this is shown as plain lines.
+const _maxCells = 2000;
 // The line under a table's head holds a dash and only these.
 final _rule = RegExp(r'^[\s:|-]*$');
 final _inline = RegExp(
@@ -47,6 +51,7 @@ class AnswerText extends StatelessWidget {
     final blocks = <Widget>[];
     final lines = source.replaceAll('\r\n', '\n').split('\n');
     final paragraph = <String>[];
+    var room = _maxCells;
 
     Widget rich(String words, TextStyle base) =>
         Text.rich(TextSpan(children: _spans(words, mono)), style: base);
@@ -63,6 +68,15 @@ class AnswerText extends StatelessWidget {
       return [for (final cell in row.split('|')) cell.trim()];
     }
 
+    Widget plain(List<String> code) => Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: c.docket,
+        borderRadius: BorderRadius.circular(8),
+      ),
+      child: Text(code.join('\n'), style: mono),
+    );
+
     for (var i = 0; i < lines.length; i++) {
       final line = lines[i];
       if (line.trimLeft().startsWith('```')) {
@@ -72,16 +86,7 @@ class AnswerText extends StatelessWidget {
           if (lines[i].trimLeft().startsWith('```')) break;
           code.add(lines[i]);
         }
-        blocks.add(
-          Container(
-            padding: const EdgeInsets.all(12),
-            decoration: BoxDecoration(
-              color: c.docket,
-              borderRadius: BorderRadius.circular(8),
-            ),
-            child: Text(code.join('\n'), style: mono),
-          ),
-        );
+        blocks.add(plain(code));
       } else if (line.contains('|') &&
           i + 1 < lines.length &&
           lines[i + 1].contains('|') &&
@@ -90,10 +95,17 @@ class AnswerText extends StatelessWidget {
         flush();
         final head = cells(line);
         final rows = <List<String>>[head];
+        final start = i;
         for (i += 2; i < lines.length && lines[i].contains('|'); i++) {
           rows.add(cells(lines[i]));
         }
         i--;
+        final size = head.length * rows.length;
+        if (size > room) {
+          blocks.add(plain(lines.sublist(start, i + 1)));
+          continue;
+        }
+        room -= size;
         blocks.add(
           SingleChildScrollView(
             scrollDirection: Axis.horizontal,
