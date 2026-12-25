@@ -117,7 +117,7 @@ A sentence with any other word starts no list, for example "make a pdf without p
 - A column headed hari or bulan that holds day or month numbers, or one headed berat that holds the size of a pack, is taken as a count, and the total is refused.
 - In a table with a count, a total line that leaves the price cell empty is refused as an unclear amount.
 - "This month" is not compared with today's date: a file whose dates all fall in an older month is added up. It refuses a file with dates such as 1/12 and 2/12, which "bulan ini" reads as December.
-- A total cannot be added to a list that was made without one. Sentences such as "add it up" without a file ask for the file.
+- A total cannot be added to a list that was made without one. Asked for it without a file, Sandy says it cannot do that yet. A new file sent with the sentence gets its total.
 - The fixed rules do not read "48k", or a new list and a price change in one sentence. Both are answered with "not yet".
 
 ## T06: the first path, joined, 25 December 2026
@@ -136,7 +136,7 @@ Fixed rules read the sentences. No model is used and nothing leaves the Mac.
 
 The debug app was driven with the Flutter driver on macOS 27.3.1, arm64, in Indonesian, English, light and dark, at 1180 by 760 and 390 by 844 points. A test entry point replaced the system file window with a fixed file and recorded opened files. It was never committed. The window was made narrow by a temporary change to the Mac window code, also not committed.
 
-- A list of 12 warung items gave one page with all 12. "es teh jadi 6rb" made version 2 with Rp6.000 marked. "kerupuk jadi 4rb" asked which of two, and one press made version 3.
+- A list of 12 warung items gave one page with all 12, and the card pictured all of it then. "es teh jadi 6rb" made version 2 with Rp6.000 marked. "kerupuk jadi 4rb" asked which of two, and one press made version 3.
 - A file of six spendings gave "6 baris, totalnya Rp2.375.000". The sum was also worked out by hand.
 - Asking the price an item already has was answered that nothing was changed.
 - Stop, then Continue, on a program that did not answer sent the request once.
@@ -146,6 +146,21 @@ The debug app was driven with the Flutter driver on macOS 27.3.1, arm64, in Indo
 Faults found this way and fixed: a list headed "menu" or "layanan" was refused. The check details of a new list said that other prices stayed the same and left the total unnamed. A stopped request said "not sent" twice and showed a size in bytes.
 
 The pictures are local files in the ignored `.workflow/renders/join` folder. Separate page pictures of longer lists, made from real PDFs, are there too.
+
+### Review findings settled
+
+The review of the joined branch found faults in the path above. Each was repeated on the tree with a test that failed for the stated reason (the card's shadow only by looking), then fixed.
+
+- A change after a subtotal in the file went to the wrong line, or was refused.
+- A total line of the file was printed as an item unless the sentence asked for a total.
+- Empty rows at the end of a file refused it. A service or size column could be lost. A picture sign in a name ended without a reason.
+- A name with brackets over two lines, or one that says "Rp", failed the check.
+- Choosing the item that already had the price made an identical version.
+- After words Sandy does not know, its buttons led to a dead end and offered banana bread to everybody. Sandy now uses the file sent last and offers only what works on it.
+- The choices named line numbers. The first screen said "Early version".
+- The card cut its picture through the list without saying that more follows. Its shadow was cut on the left. Send while scrolled up left the answer out of sight.
+
+The running app was driven again with the Flutter driver, in Indonesian, light, at its default window only. Seen: a spending list with its subtotal gave the right total on the card, and "gas jadi 200.000" moved it. A warung list of 12 showed 8 lines and "dan 4 barang lagi". The offered button made the page from the file sent before. Two items called Kerupuk were named with their prices, and choosing the price one already had was answered without a new version. Long names with brackets and "Rp" were checked. A hot restart kept the chat. The driver read no runtime error. English, dark and the narrow window were not looked at again.
 
 ### Tests of this unit and where they come from
 
@@ -160,6 +175,10 @@ The pictures are local files in the ignored `.workflow/renders/join` folder. Sep
 | "only what works is offered", "one attached file is its name and a button to remove it", "while Sandy works, the request is a bubble and one line" | Use |
 | "the details of a new list name its total and nothing empty" | Use, seen in the running app |
 | "Stop, then Continue" (the words said once) | Fault, the program not answering |
+| `a_price_after_a_subtotal_is_changed`, `a_column_that_tells_two_items_apart_is_printed`, `a_name_the_page_cannot_print_is_named`, `a_name_with_brackets_or_rupiah_in_it_is_checked`, `the_card_is_cut_between_lines_and_says_how_many_follow` | Use |
+| `a_total_line_of_the_file_is_never_an_item`, `empty_rows_say_nothing` | Fault, an ordinary wrong or untidy file |
+| `choosing_the_item_that_already_has_the_price_makes_no_new_version`, `a_list_asked_for_without_a_file_uses_the_file_sent_last`, `with_no_file_ever_sent_nothing_is_offered`, `a_sum_that_cannot_be_added_to_a_list_is_not_reported_as_done` | Use |
+| "what Sandy offers after words it does not know works with one press", "with no file ever sent, the one thing offered adds a file", "two items that read the same are told apart by which comes first", "the card says how many items follow its picture", "Send while scrolled up shows what was just sent" | Use |
 
 ### Command output
 
@@ -171,16 +190,16 @@ The pictures are local files in the ignored `.workflow/renders/join` folder. Sep
 | sandy-host unit tests | 2 |
 | boot | 7 |
 | card | 9 |
-| change | 14 |
+| change | 17 |
 | headless | 20 |
 | inputs | 17 |
 | menu | 23 |
-| question | 10 |
+| question | 11 |
 | restart | 41 |
 | revision | 101 |
 | shared_decision | 23 |
-| total | 28 |
-| Flutter | 305 |
+| total | 35 |
+| Flutter | 310 |
 
 `flutter test integration_test/local_menu_test.dart -d macos` passed with the real program in a temporary workspace. Flutter analyze reported no issues. Schema version is 4. App dependencies `file_selector` 1.1.0 and `crypto` 3.0.8 are BSD-3-Clause. The PDF font is now Roboto (Apache-2.0). No new Rust dependency. Not run on Linux here.
 
@@ -194,8 +213,9 @@ The pictures are local files in the ignored `.workflow/renders/join` folder. Sep
 - Once something is typed, the lower half of the first screen is empty.
 - On a spending list the check lines still say "price" and "item".
 - On a phone a long Indonesian result sentence can leave one word on its second line.
-- In a PDF the lines of a very long name sit close together.
-- Answering the which-one question with the amount that item already has was not tried.
+- The card's line for what follows says "barang" also on a spending list.
+- A very long item name makes a very long button when Sandy offers a change of it.
+- Sandy cannot print a picture sign such as an emoji. It names the item and asks for the sign to be removed.
 - A file attached and then edited before Send goes with its current content when its size is unchanged.
 - The app assumes authority generation 1. A restore (T09) changes it.
 - The app no longer uses the macOS App Sandbox, so that it can start its work program. The security review of that and of the socket is still open.
