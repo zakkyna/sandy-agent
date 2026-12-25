@@ -80,11 +80,32 @@ Fixed rules read the sentences until a real model does (T08). A list starts only
 
 A sentence with any other word starts no list, for example "make a pdf without prices" or "buat pdf hanya untuk es teh". A file sent without a word is answered with `what_to_do` and its name, so that the app can offer the sentence "Buat PDF dari {name}". The app does not draw that button in this change.
 
-### Commands
+### Command output
 
-`cargo test -p sandy-core --locked` (18 passed, holds one table of sentences for each language), `cargo test -p sandy-host --test total --locked` (7 passed), `cargo test -p sandy-host --test headless --locked` (11 passed, real process and private socket) and `./scripts/check` (exit 0) on macOS, rustc 1.100.1, Flutter 3.50.3. Not run on Linux here.
+`./scripts/check` on macOS, rustc 1.100.1, Flutter 3.50.3, 25 December 2026. Exit 0, "All checks passed".
+
+| Target | Passed |
+| --- | --- |
+| sandy-core | 18 |
+| sandy-host unit tests | 2 |
+| boot | 7 |
+| card | 9 |
+| change | 13 |
+| headless | 12 |
+| inputs | 17 |
+| menu | 20 |
+| question | 10 |
+| restart | 40 |
+| revision | 101 |
+| shared_decision | 23 |
+| total | 7 |
+| Flutter | 68 |
+
+`headless` runs the real host process over its private socket. Flutter analyze reported no issues. Schema version is 4 (`004-inputs.sql`). No new direct dependency. Not run on Linux here.
 
 ### Gaps
 
 - No real model, no phone and no second computer.
 - Only a total line at the end of the file is recognised, named total, grand total, jumlah or total pengeluaran. A line with another name, such as "Total belanja", is read as an item and added. The person sees it above Sandy's total.
+- A total cannot be added to a list that was made without one. Sentences such as "add it up" without a file ask for the file.
+- The fixed rules do not read "48k", or a new list and a price change in one sentence. Both are answered with "not yet".
