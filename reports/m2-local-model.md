@@ -1,5 +1,7 @@
 # Local model screening (T08a)
 
+**Note, 25 December 2026.** This screening tested narrow jobs checked by code. In the later general loop the models on the computer did 0 or 1 of 14 requests and some invented a payment receipt. Do not read this report as support for real work with them.
+
 **24 December 2026**
 
 ## Question

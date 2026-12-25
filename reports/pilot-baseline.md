@@ -1,5 +1,7 @@
 # Sandy Agent M0 research
 
+**Note, 25 December 2026.** The fixed tasks below are a comparison study, not a list of things to build. Acceptance is now the [exam](../SANDY-AGENT.md#9-the-exam).
+
 **M0 · T00 · 23 December 2026 UTC · Comparison alongside implementation**
 
 [Current decision and xopc comparison](m0-reassessment.md) · [Offline checks and raw replies](../research_notes/m0/offline-checks.md) · [First-use recording sheet](../research_notes/m0/first-use-record.csv) · [Additional technical trial](../research_notes/m0/technical-trial.md)
