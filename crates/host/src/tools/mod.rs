@@ -425,7 +425,7 @@ impl Tools for Toolbox {
             specs.push(spec(
                 "run_program",
                 Kind::Run,
-                "Write and run a script on this Mac. \"javascript\" is JavaScript for Automation (osascript -l JavaScript) with the ObjC bridge, so macOS frameworks such as AppKit and PDFKit can be used; in it a method without arguments is read as a property (no parentheses), and text handed to ObjC is written $('...'). \"shell\" is zsh run as sh, with the programs that come with macOS (sips, textutil, zip, unzip, awk, sed, plutil, xmllint); here-documents, [[ ]], arrays (from 0) and for ((;;)) work, read takes -A and not -a, and in another sh or bash started from it a here-document fails. Nothing else is installed and there is no network. The current folder is the job folder: read from attached/ and results/, use work/ for scratch, and save finished files under out/. Only work/ and out/ can be written. Limit 120 seconds.",
+                "Write and run a script on this Mac. \"javascript\" is JavaScript for Automation (osascript -l JavaScript) with the ObjC bridge, so macOS frameworks such as AppKit and PDFKit can be used; in it a method without arguments is read as a property (no parentheses), and text handed to ObjC is written $('...'). \"shell\" is zsh run as sh, with the programs that come with macOS (sips, textutil, zip, unzip, awk, sed, plutil, xmllint; textutil turns plain text, RTF, .doc or .odt into a Word file; it cannot read HTML here); here-documents, [[ ]], arrays (from 0) and for ((;;)) work, read takes -A and not -a, and in another sh or bash started from it a here-document fails. Nothing else is installed and there is no network. The current folder is the job folder: read from attached/ and results/, use work/ for scratch, and save finished files under out/. Only work/ and out/ can be written. Limit 120 seconds.",
                 json!({"language": {"type": "string", "enum": ["javascript", "shell"]}, "code": string}),
                 &["language", "code"],
             ));
@@ -448,6 +448,12 @@ impl Tools for Toolbox {
                     .flatten()
                     .take(20)
                     .filter_map(|p| job.file(p.as_str()?).ok())
+                    // A draft read back is not a file the person knows.
+                    .filter(|p| {
+                        ["attached", "results"]
+                            .iter()
+                            .any(|own| p.starts_with(job.root.join(own)))
+                    })
                     .filter_map(|p| file_name(&p))
                     .collect()
             }

@@ -116,7 +116,7 @@ String didWords(AppLocalizations t, List<Did> did) {
         ToolKind.write when entry.files.isEmpty => t.didWriteFile,
         ToolKind.write => t.didWrite(names(entry.files)),
         ToolKind.run when entry.files.isEmpty => ran(entry.times),
-        ToolKind.run => t.didRunMade(t.didRun(entry.times), names(entry.files)),
+        ToolKind.run => t.didRunMade(ran(entry.times), names(entry.files)),
       },
   ];
   return '${t.didLine(parts.isEmpty ? t.didOnlyAnswer : _joined(t, parts))}. '
@@ -223,13 +223,17 @@ class ChatTurn extends StatelessWidget {
                           onOpen: () => onOpen(file),
                           onReveal: () => onReveal(file),
                         ),
-                      if (folded)
+                      if (files.length > _filesShown)
                         Align(
                           alignment: AlignmentDirectional.centerStart,
                           child: TextButton(
                             key: Key('all-files-$id'),
                             onPressed: () => onUnfold(id),
-                            child: Text(t.moreFiles(files.length - 1)),
+                            child: Text(
+                              folded
+                                  ? t.moreFiles(files.length - 1)
+                                  : t.fewerFiles,
+                            ),
                           ),
                         ),
                     ],
@@ -358,7 +362,14 @@ String folderFor(ChatEntry turn) {
       .text
       .replaceAll(RegExp(r'[^\p{L}\p{M}\p{N}-]+', unicode: true), ' ')
       .trim();
-  final name = String.fromCharCodes(words.runes.take(40)).trim();
+  var name = String.fromCharCodes(words.runes.take(40));
+  // Not in the middle of a word, unless the first one is longer than that.
+  final rest = words.substring(name.length);
+  if (rest.isNotEmpty && !rest.startsWith(' ')) {
+    final end = name.lastIndexOf(' ');
+    if (end > 0) name = name.substring(0, end);
+  }
+  name = name.trim();
   final own = '${sha256.convert(utf8.encode(turn.messageId))}'.substring(0, 8);
   return '$own/${name.isEmpty ? 'Sandy' : name}';
 }
@@ -413,11 +424,13 @@ class RequestBubble extends StatelessWidget {
           children: [
             for (final ref in folded ? files.take(1) : files)
               item(fileIcon(ref.label), ref.label),
-            if (folded)
+            if (files.length > _filesShown)
               TextButton(
                 onPressed: onAll,
                 child: Text(
-                  AppLocalizations.of(context).moreFiles(files.length - 1),
+                  folded
+                      ? AppLocalizations.of(context).moreFiles(files.length - 1)
+                      : AppLocalizations.of(context).fewerFiles,
                 ),
               ),
             if (words.text.trim().isNotEmpty)

@@ -155,6 +155,7 @@
   "noFolder": "Di luar folder",
   "openAll": "Buka {count} file di folder sementara",
   "filesInFolders": "{files, plural, one{{files} file} other{{files} file}}, {folders, plural, one{{folders} folder} other{{folders} folder}}",
+  "filesSomeOutside": "{files} file: {inside} di {folders, plural, one{{folders} folder} other{{folders} folder}}, {outside} di luar folder",
   "moreFiles": "Tampilkan {count} file lainnya",
   "freeLine": "Tanpa bayar. Anda membuat akun gratis",
   "planButton": "Pakai paket ChatGPT saya",

@@ -425,7 +425,7 @@ impl Store {
             for (ordinal, file) in files.iter().enumerate() {
                 write(
                     tx,
-                    "INSERT INTO files(id,work_id,channel_id,ordinal,name,version,media_type,pages,size,digest,folder) SELECT ?1,?2,?3,?4,?5,COALESCE(MAX(version),0)+1,?6,?7,?8,?9,?10 FROM files WHERE channel_id=?3 AND folder=?10 AND name=?5",
+                    "INSERT INTO files(id,work_id,channel_id,ordinal,name,version,media_type,pages,size,digest,folder) SELECT ?1,?2,?3,?4,?5,COALESCE((SELECT version+(digest<>?9) FROM files WHERE channel_id=?3 AND folder=?10 AND name=?5 ORDER BY version DESC LIMIT 1),1),?6,?7,?8,?9,?10",
                     params![file.id, job.id, job.channel, ordinal as i64, file.name, file.media_type, file.pages, file.size as i64, file.digest, file.folder],
                 )?;
             }
