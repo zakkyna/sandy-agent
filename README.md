@@ -11,8 +11,11 @@ Start for free or connect an AI subscription you already have. Either way, you c
 ## Try the early version on a Mac
 
 1. With Xcode, Rust and Flutter 3.50.3 installed, run `scripts/open-app` in this folder.
-2. Add one price list (CSV or text), write "Make the menu PDF" or "Buatkan PDF menu" and press Send.
-3. Press "Ask for a change" and write, for example, "Change banana bread to 48,000". That is all it can do so far.
+2. Make a file with one name and one amount on each line (CSV or text): a price list or your spending.
+3. On the first screen press "Try it" under "Make the menu PDF" or "Tidy up my expense notes", pick your file and press Send. In Indonesian the two are "Buatkan PDF menu" and "Rapikan catatan pengeluaran saya". Spending gets its total.
+4. Press "Ask for a change" and write, for example, "Change fried rice to 16,000". A long list takes as many pages as it needs.
+
+That is all it can do so far. Fixed rules read the sentences. No AI model runs and nothing leaves the Mac.
 
 ## What makes Sandy different?
 

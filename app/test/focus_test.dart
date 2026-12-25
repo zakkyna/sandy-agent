@@ -132,28 +132,24 @@ void main() {
 
   testWidgets('removing files moves focus to the next row, the one before it, '
       'then the editor', (tester) async {
-    for (final menu in [false, true]) {
+    for (final button in [false, true]) {
       final state = await attach(tester, batch.sublist(0, 3));
       final [first, second, third] = rows(state);
       Future<void> remove(String row) async {
         await tabTo(tester, row);
-        if (menu) {
-          await tabTo(tester, 'options-${row.substring(5)}');
-          await press(tester, LogicalKeyboardKey.enter);
-          await tabTo(tester, 'remove');
-        }
+        if (button) await tabTo(tester, 'remove-${row.substring(5)}');
         await press(
           tester,
-          menu ? LogicalKeyboardKey.enter : LogicalKeyboardKey.delete,
+          button ? LogicalKeyboardKey.enter : LogicalKeyboardKey.delete,
         );
       }
 
       await remove(second);
-      expect(focused(), third, reason: 'menu: $menu');
+      expect(focused(), third, reason: 'button: $button');
       await remove(third);
-      expect(focused(), first, reason: 'menu: $menu');
+      expect(focused(), first, reason: 'button: $button');
       await remove(first);
-      expect(focused(), 'composer', reason: 'menu: $menu');
+      expect(focused(), 'composer', reason: 'button: $button');
       expect(sent, isEmpty);
     }
   }, variant: macOS);
@@ -573,7 +569,7 @@ void main() {
       null,
     );
     await tester.pumpAndSettle();
-    for (final key in ['options-$id', 'remove', 'quote-0']) {
+    for (final key in ['remove-$id', 'quote-0']) {
       await tester.ensureVisible(find.byKey(Key(key)));
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(Key(key)));

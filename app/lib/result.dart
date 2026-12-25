@@ -87,12 +87,13 @@ class ResultView {
 }
 
 /// What the host's checks mean to the person, in the order they matter.
-enum Finding { request, others, complete, readable, original, more }
+enum Finding { request, total, others, complete, readable, original, more }
 
 const _findings = {
   'instruction_grounded': Finding.request,
   'proposal_matches_instruction': Finding.request,
   'amounts': Finding.request,
+  'total': Finding.total,
   'unchanged_rows': Finding.others,
   'names': Finding.complete,
   'row_count': Finding.complete,
@@ -763,7 +764,14 @@ class _DocketState extends State<_Docket> {
     final tone = sound ? c.accent : c.attention;
 
     // A line that is not fine is never folded away.
-    final lines = docketLines(result.checks);
+    // On a new list no price was changed, so none "stayed the same".
+    final lines = [
+      for (final line in docketLines(result.checks))
+        if (line.finding != Finding.others ||
+            line.state != CheckState.passed ||
+            result.changes.isNotEmpty)
+          line,
+    ];
     final shown = _open
         ? lines
         : [
@@ -921,6 +929,7 @@ class _LineView extends StatelessWidget {
     final label = switch (line.finding) {
       Finding.request =>
         result.changes.isEmpty ? t.checkSamePrices : t.checkRequest,
+      Finding.total => t.checkTotal,
       Finding.others => t.checkOthers,
       Finding.complete => t.checkComplete,
       Finding.readable => t.checkReadable,
@@ -930,7 +939,7 @@ class _LineView extends StatelessWidget {
     final scale = MediaQuery.textScalerOf(context);
     Check? named(String name) =>
         line.checks.where((c) => c.name == name).firstOrNull;
-    final count = named('unchanged_rows') ?? named('row_count');
+    final count = named('row_count');
     final (IconData icon, Color color, String? detail) = switch (line.state) {
       CheckState.passed => (
         Icons.check,

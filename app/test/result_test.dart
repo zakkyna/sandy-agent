@@ -11,7 +11,7 @@ const _checks = [
   Check('amounts', passed, expected: 'Rp48.000', found: 'Rp48.000'),
   Check('names', passed),
   Check('row_count', passed, expected: '3', found: '3'),
-  Check('unchanged_rows', passed, expected: '2', found: '2'),
+  Check('unchanged_rows', passed, expected: 'Rp30.000', found: 'Rp30.000'),
   Check('page_count', passed, expected: '1', found: '1'),
 ];
 
@@ -100,6 +100,36 @@ void main() {
     expect(lines.single.state, CheckState.failed);
   });
 
+  // Use: a person opens what was checked on a new list of spending.
+  testWidgets('the details of a new list name its total and nothing empty', (
+    tester,
+  ) async {
+    await show(
+      tester,
+      result(
+        changes: const [],
+        checks: const [
+          Check('amounts', passed, expected: 'Rp450.000', found: 'Rp450.000'),
+          Check(
+            'unchanged_rows',
+            passed,
+            expected: 'Rp450.000',
+            found: 'Rp450.000',
+          ),
+          Check('row_count', passed, expected: '6', found: '6'),
+          Check('total', passed, expected: 'Rp925.000', found: 'Rp925.000'),
+        ],
+      ),
+    );
+    await tester.tap(find.byKey(const Key('docket-details')));
+    await tester.pumpAndSettle();
+    expect(find.text('6 of 6'), findsOneWidget);
+    expect(find.text('The total adds up'), findsOneWidget);
+    expect(find.text('Other checks'), findsNothing);
+    expect(find.text('Other prices stayed the same'), findsNothing);
+    expect(find.textContaining('Rp450.000 of'), findsNothing);
+  });
+
   testWidgets('says the answer first and the details on request', (
     tester,
   ) async {
@@ -111,7 +141,6 @@ void main() {
     const details = [
       'Changed as you asked',
       'Other prices stayed the same',
-      '2 of 2',
       '3 of 3',
       'Version 2, made from prices.csv',
       'Save',

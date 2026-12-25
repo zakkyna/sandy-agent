@@ -51,32 +51,39 @@ void main() {
     await tester.tap(find.byKey(const Key('example-0')), warnIfMissed: false);
     await tester.pumpAndSettle();
     expect(state.composer.text, 'Buatkan PDF menu');
-
-    // One that cannot be done yet offers nothing to press.
-    state.composer.clear();
-    await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const Key('example-2')), warnIfMissed: false);
-    await tester.pumpAndSettle();
-    expect(state.composer.text, isEmpty);
   });
 
-  testWidgets('an example says whether it can be tried, until something is '
-      'written', (tester) async {
+  testWidgets('an example says what comes out, until something is written', (
+    tester,
+  ) async {
     final handle = tester.ensureSemantics();
     await pumpApp(tester, DraftStore(tempDir()));
     final works = find.semantics.byLabel(
-      RegExp(r'^Make the menu PDF\s+Try it$'),
-    );
-    final later = find.semantics.byLabel(
-      RegExp(r'^Compare two price quotes\s+Soon$'),
+      RegExp(
+        r'^Make the menu PDF\s+From a price list file, a page ready to print'
+        r'\s+Try it$',
+      ),
     );
     expect(works, findsOne);
-    expect(later, findsOne);
     await tester.enterText(find.byKey(const Key('composer')), 'Hello');
     await tester.pumpAndSettle();
     expect(works, findsNothing);
-    expect(later, findsNothing);
     handle.dispose();
+  });
+
+  // Use: a first look at Sandy.
+  testWidgets('only what works is offered on the first screen', (tester) async {
+    await pumpApp(tester, DraftStore(tempDir()), languages: ['id-ID']);
+    expect(
+      find.text('Dari file daftar harga jadi halaman siap cetak'),
+      findsOneWidget,
+    );
+    expect(
+      find.text('Dari file catatan jadi daftar dengan total'),
+      findsOneWidget,
+    );
+    expect(find.byKey(const Key('example-2')), findsNothing);
+    expect(find.textContaining('Segera'), findsNothing);
   });
 
   testWidgets('the screen says that it is an early version', (tester) async {
@@ -148,8 +155,8 @@ void main() {
       tester,
     ) async {
       for (final (language, example) in [
-        ('en-US', 'Write a family lunch invitation'),
-        ('id-ID', 'Buat undangan kumpul keluarga'),
+        ('en-US', 'From a file of notes, a list with its total'),
+        ('id-ID', 'Dari file catatan jadi daftar dengan total'),
       ]) {
         tester.platformDispatcher.textScaleFactorTestValue = 2;
         addTearDown(tester.platformDispatcher.clearAllTestValues);

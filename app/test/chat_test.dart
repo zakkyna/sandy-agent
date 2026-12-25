@@ -12,6 +12,7 @@ import 'package:sandy/host.dart';
 import 'package:sandy/launcher.dart';
 import 'package:sandy/ports.dart';
 import 'package:sandy/question.dart';
+import 'package:sandy/fixtures.dart';
 import 'package:sandy/result.dart';
 
 import 'support.dart';
@@ -394,6 +395,40 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
+  // Use: a person watches while Sandy works on the file they sent.
+  testWidgets('while Sandy works, the request is a bubble and one line', (
+    tester,
+  ) async {
+    final transfer = ManualTransfer();
+    await pumpApp(
+      tester,
+      DraftStore(tempDir()),
+      languages: ['id-ID'],
+      host: FakeHost(),
+      ports: Ports(
+        files: FixtureFiles([const IncomingFile('warung.csv', 300, '/w')]),
+        transfer: transfer,
+      ),
+    );
+    await tester.tap(byKey('add'));
+    await tester.pump();
+    await say(tester, 'Buatkan PDF menu');
+    expect(find.text('warung.csv'), findsOneWidget);
+    expect(find.text('Buatkan PDF menu'), findsOneWidget);
+    expect(find.text('Sandy sedang mengerjakan'), findsOneWidget);
+    expect(find.byKey(const Key('stop')), findsOneWidget);
+    expect(find.textContaining('%'), findsNothing);
+    expect(find.text('Ubah'), findsNothing);
+    // A copy that takes long says how far it is.
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.textContaining('0%'), findsOneWidget);
+    await tester.tap(byKey('stop'));
+    await tester.pump();
+    expect(transfer.cancelled, hasLength(1));
+    expect(find.text('Sandy sedang mengerjakan'), findsNothing);
+    await tester.pumpWidget(const SizedBox());
+  });
+
   testWidgets('a request stays on the screen exactly once from Send to the '
       'answer', (tester) async {
     final host = FakeHost();
@@ -603,7 +638,8 @@ void main() {
     await tester.enterText(byKey('menu-search'), 'sched');
     await tester.pumpAndSettle();
     expect(find.text('When your computer is connected'), findsNothing);
-    expect(find.bySemanticsLabel('Schedule, Soon'), findsOneWidget);
+    expect(find.textContaining('Schedule'), findsNothing);
+    expect(find.textContaining('Soon'), findsNothing);
   });
 
   testWidgets('a result that is not checked never shows the green line', (

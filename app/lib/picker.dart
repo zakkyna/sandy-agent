@@ -476,7 +476,7 @@ class _ChoiceMenuState extends State<ChoiceMenu> {
             language,
             perGroup: actions.length,
           );
-    final unavailable = inside != null
+    final unavailable = inside != null || !widget.connects
         ? const <CatalogItem>[]
         : rank(
             actions.where((a) => !widget.snapshot.actions.contains(a.id)),
@@ -518,7 +518,7 @@ class _ChoiceMenuState extends State<ChoiceMenu> {
     }
     if (unavailable.isNotEmpty) {
       // The reason is said once, not on every row.
-      children.add(GroupHeading(widget.connects ? t.whenConnected : t.soon));
+      children.add(GroupHeading(t.whenConnected));
       for (final item in unavailable) {
         children.add(
           ChoiceRow(
@@ -526,9 +526,7 @@ class _ChoiceMenuState extends State<ChoiceMenu> {
             icon: itemIcon(item),
             label: item.name(language),
             detail: itemDetail(t, item, unavailable, language),
-            semanticLabel:
-                '${item.name(language)}, '
-                '${widget.connects ? t.needsComputer : t.soon}',
+            semanticLabel: '${item.name(language)}, ${t.needsComputer}',
             onTap: null,
           ),
         );

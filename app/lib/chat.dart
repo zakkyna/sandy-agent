@@ -323,7 +323,7 @@ class ChatTurn extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          _Bubble(turn.message, chat),
+          RequestBubble(_said(turn.message), chat),
           if (turn.reply case final reply?) ..._reply(context, reply),
           if (turn.running)
             const Padding(
@@ -461,10 +461,19 @@ class ChatTurn extends StatelessWidget {
   }
 }
 
+/// What a sent message says. One that cannot be read says nothing.
+Content _said(SentMessage message) {
+  try {
+    return Content.fromParts(message.parts);
+  } catch (_) {
+    return const Content();
+  }
+}
+
 /// The request as it was written, with the names of its files.
-class _Bubble extends StatelessWidget {
-  const _Bubble(this.message, this.chat);
-  final SentMessage message;
+class RequestBubble extends StatelessWidget {
+  const RequestBubble(this.content, this.chat, {super.key});
+  final Content content;
   final Chat chat;
 
   @override
@@ -472,12 +481,6 @@ class _Bubble extends StatelessWidget {
     final t = AppLocalizations.of(context);
     final c = SandyColors.of(context);
     final text = Theme.of(context).textTheme;
-    Content content;
-    try {
-      content = Content.fromParts(message.parts);
-    } catch (_) {
-      content = const Content();
-    }
     final words = content.spelled((_) => '');
     Widget item(IconData icon, String name) => Padding(
       padding: const EdgeInsets.only(bottom: 4),
@@ -503,7 +506,7 @@ class _Bubble extends StatelessWidget {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            for (final ref in content.refs)
+            for (final ref in [...content.refs, ...content.files])
               if (ref.kind == 'attachment')
                 item(fileIcon(ref.label), ref.label)
               else if (ref.target == 'result')

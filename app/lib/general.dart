@@ -1349,14 +1349,11 @@ class GeneralScreenState extends State<GeneralScreen>
     ];
     // Newest first, as both lists below are built from the composer upwards.
     final waiting = [
-      for (var i = outbox.requests.length - 1; i >= 0; i--) ...[
+      for (var i = outbox.requests.length - 1; i >= 0; i--)
         if (_onItsWay(outbox.requests[i]))
-          const Padding(
-            padding: EdgeInsets.only(top: 12),
-            child: WorkLine(state: WorkState.running),
-          ),
-        _savedView(i),
-      ],
+          _workingView(outbox.requests[i])
+        else
+          _savedView(i),
     ];
     final chat = [for (final turn in _chat.turns.reversed) _turnView(turn)];
     if (constraints.maxHeight < scale.scale(320)) {
@@ -1473,7 +1470,7 @@ class GeneralScreenState extends State<GeneralScreen>
           ],
         ),
       if (_capture != null) _captureView(context),
-      if (files.isNotEmpty)
+      if (files.length > 1)
         Padding(
           padding: const EdgeInsetsDirectional.fromSTEB(_textInset, 8, 4, 4),
           child: Text(
@@ -2024,6 +2021,12 @@ class GeneralScreenState extends State<GeneralScreen>
       tooltip: t.attach,
       alwaysNamed: true,
     );
+    // With nothing but files to add, a menu would only hold that one choice.
+    if (widget.ports.files != null &&
+        widget.ports.catalog == null &&
+        widget.ports.capture == null) {
+      return button(browse);
+    }
     if (!desktop) return button(_openSheet);
     return RawMenuAnchor(
       controller: _plus,
@@ -2371,7 +2374,61 @@ class GeneralScreenState extends State<GeneralScreen>
       const {
         RequestStatus.copying,
         RequestStatus.sending,
+        // Held by the program, and about to stand in the chat.
+        RequestStatus.sent,
       }.contains(outbox.statusOf(request));
+
+  /// A request on its way, in the form it keeps once it is in the chat, so
+  /// nothing jumps when it gets there.
+  Widget _workingView(SavedRequest request) {
+    final t = AppLocalizations.of(context);
+    final c = SandyColors.of(context);
+    final copying = {
+      for (final ref in request.files)
+        if (outbox.copyOf(request, ref) case final copy
+            when copy.state == CopyState.copying)
+          ref.id: copy.progress,
+    };
+    return Padding(
+      key: ValueKey(request.key),
+      padding: const EdgeInsets.only(top: 16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          RequestBubble(requestContent(request), _chat),
+          if (copying.isNotEmpty)
+            _Late(
+              child: Padding(
+                padding: const EdgeInsets.only(top: 4),
+                child: Text(
+                  t.stateCopying(
+                    computerName(t, outbox.transfer?.computer ?? ''),
+                    '${(copying.values.reduce((a, b) => a + b) / copying.length * 100).round()}',
+                  ),
+                  textAlign: TextAlign.end,
+                  style: Theme.of(context).textTheme.bodySmall!
+                      .copyWith(color: c.ink2),
+                ),
+              ),
+            ),
+          Padding(
+            padding: const EdgeInsets.only(top: 12),
+            child: WorkLine(
+              state: WorkState.running,
+              // Only the copying can still be stopped here.
+              onStop: copying.isEmpty
+                  ? null
+                  : () {
+                      for (final id in copying.keys) {
+                        _change(request, () => outbox.stop(request.key, id));
+                      }
+                    },
+            ),
+          ),
+        ],
+      ),
+    );
+  }
 
   Widget _turnView(Turn turn) => ChatTurn(
     key: ValueKey(turn.message.messageId),
@@ -2596,6 +2653,38 @@ class GeneralScreenState extends State<GeneralScreen>
       onRemoveFile: (id) => _removeSavedFile(request, id),
     );
   }
+}
+
+/// Shows [child] only after a second, so what is quick says nothing.
+class _Late extends StatefulWidget {
+  const _Late({required this.child});
+  final Widget child;
+
+  @override
+  State<_Late> createState() => _LateState();
+}
+
+class _LateState extends State<_Late> {
+  late final Timer _timer;
+  bool _due = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _timer = Timer(const Duration(seconds: 1), () {
+      setState(() => _due = true);
+    });
+  }
+
+  @override
+  void dispose() {
+    _timer.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) =>
+      _due ? widget.child : const SizedBox.shrink();
 }
 
 /// Asks for the address of a link.

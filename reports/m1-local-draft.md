@@ -69,7 +69,7 @@ Use cases U24 and U44. This part was made and reviewed on its own, before it was
 - Without a count, a total or jumlah (Rp) column that repeats the price or keeps a running total is left out, and the prices are added.
 - A clause that begins with a product's name and a new amount changes that product, also when the name starts like a verb, such as Ganti oli.
 - Numbers in dates are read day first. "This month" also needs one month when numbers that could be either way are read month first.
-- Nothing is made, and the reason is given, when such a table has no line totals (`no_line_totals`), when the sentence says this month and the file's dates fall in more than one month (`several_months`), when the list does not fit one page (`too_many_rows`), or when a name does not fit two lines (`name_too_long`).
+- Nothing is made, and the reason is given, when such a table has no line totals (`no_line_totals`) or when the sentence says this month and the file's dates fall in more than one month (`several_months`).
 
 The page picture of the December list was looked at: the title "December", eight rows, then a bold "Total" with Rp2.685.000. That is the sum in the fixture's key, worked out by hand.
 
@@ -84,7 +84,7 @@ Fixed rules read the sentences until a real model does (T08). A list starts only
 | A new amount | change iced tea to 5,000; iced tea is now 5,000; raise iced tea by 25% | es teh jadi 5rb; ganti harga mie ayam ke 13rb; naikkan es teh 25% |
 | Two changes | change iced tea to 5,000 and fried rice to 16,000 | nasi goreng jadi 16rb dan es teh jadi 5rb |
 
-A sentence with any other word starts no list, for example "make a pdf without prices" or "buat pdf hanya untuk es teh". A file sent without a word is answered with `what_to_do` and its name, so that the app can offer the sentence "Buat PDF dari {name}". A file that cannot be read as a list is named as such at once. The app does not draw that button in this change.
+A sentence with any other word starts no list, for example "make a pdf without prices" or "buat pdf hanya untuk es teh". A file sent without a word is answered with `what_to_do` and its name, so that the app can offer the sentence "Buat PDF dari {name}". A file that cannot be read as a list is named as such at once. The joined app draws that button (below).
 
 ### Command output
 
@@ -117,62 +117,85 @@ A sentence with any other word starts no list, for example "make a pdf without p
 - A column headed hari or bulan that holds day or month numbers, or one headed berat that holds the size of a pack, is taken as a count, and the total is refused.
 - In a table with a count, a total line that leaves the price cell empty is refused as an unclear amount.
 - "This month" is not compared with today's date: a file whose dates all fall in an older month is added up. It refuses a file with dates such as 1/12 and 2/12, which "bulan ini" reads as December.
-- The app has no words yet for `no_line_totals`, `several_months`, `too_many_rows` and `name_too_long`. The last one does not say which line. The app side of T06 shows its general line about something unclear in the file.
 - A total cannot be added to a list that was made without one. Sentences such as "add it up" without a file ask for the file.
 - The fixed rules do not read "48k", or a new list and a price change in one sentence. Both are answered with "not yet".
 
-## T06: the first path on a Mac, 25 December 2026
+## T06: the first path, joined, 25 December 2026
+
+Branch `feat/t06-path`: the first path on a Mac, `main` (T02b and T05b) and the host work above. Use cases U24 and U44. Not on `main` yet.
 
 ### What a person can do
 
-Open Sandy, pick one price list, write "Make the menu PDF" or "Buatkan PDF menu" and press Send. The page appears in the chat with what was checked. "Open file" opens a verified copy. "Ask for a change" gives a second version with the new amount marked. An earlier version opens as itself. A name that appears twice asks which one, and one press finishes. After the app is closed and opened again the chat, the cards, the unfinished text and the file it is about are still there.
+Open Sandy, press "Try it" on a price list or on spending, pick one file and press Send. While Sandy works the request is a bubble with one line under it. The pages appear in the chat with what was checked. Spending gets its total. "Open file" opens a verified copy. "Ask for a change" gives the next version with the new amount marked. A name that appears twice asks which one. An earlier version opens as itself. After the app is closed and opened again, everything is still there. A list of any length takes as many pages as it needs, with a page number from two pages on.
 
-The request reader is scripted. It knows two kinds of sentence. No model is used and nothing leaves the Mac.
+The first screen offers only these two things. One attached file shows its name and a button to remove it. Numbers, order and the drag handle appear from two files on.
+
+Fixed rules read the sentences. No model is used and nothing leaves the Mac.
 
 ### What was seen in the running app
 
-The debug app was driven with the Flutter driver on macOS 27.3.1, arm64, at 1180 by 760 and 390 by 844 points. The test entry point replaced the system file window with a fixed file. It was never committed.
+The debug app was driven with the Flutter driver on macOS 27.3.1, arm64, in Indonesian, English, light and dark, at 1180 by 760 and 390 by 844 points. A test entry point replaced the system file window with a fixed file and recorded opened files. It was never committed. The window was made narrow by a temporary change to the Mac window code, also not committed.
 
-- Version 1 showed banana bread at Rp45.000, brownies at Rp30.000 and cinnamon roll at Rp18.000. After "Ubah banana bread jadi 48.000" version 2 showed Rp48.000 marked and the other two unchanged.
-- Both opened PDF files were rendered with `sips`. `Bakery.pdf` held Rp48.000 and `Bakery 1.pdf` held Rp45.000.
-- The app was closed and started again. The work program kept running in between.
-- A question about two items named bread was answered 6 minutes and 52 seconds after it appeared, longer than the program offers one answer for. The work finished.
+- A list of 12 warung items gave one page with all 12. "es teh jadi 6rb" made version 2 with Rp6.000 marked. "kerupuk jadi 4rb" asked which of two, and one press made version 3.
+- A file of six spendings gave "6 baris, totalnya Rp2.375.000". The sum was also worked out by hand.
+- Asking the price an item already has was answered that nothing was changed.
+- Stop, then Continue, on a program that did not answer sent the request once.
+- After closing and opening the app, the chat, the versions and the language were still there.
+- The driver read no runtime error.
 
-The pictures are local files in the ignored `.workflow/renders/path` folder.
+Faults found this way and fixed: a list headed "menu" or "layanan" was refused. The check details of a new list said that other prices stayed the same and left the total unnamed. A stopped request said "not sent" twice and showed a size in bytes.
 
-The release build was also built and started on a spare home folder. It started the work program from inside the app. Its screen was not pictured or pressed, because this Mac grants no screen capture or control to the builder.
+The pictures are local files in the ignored `.workflow/renders/join` folder. Separate page pictures of longer lists, made from real PDFs, are there too.
+
+### Tests of this unit and where they come from
+
+| Test | Origin |
+| --- | --- |
+| `a_price_that_is_already_so_changes_nothing` | Use |
+| `a_list_headed_menu_or_service_is_read` | Fault, seen in the running app |
+| "the spending example gives the list with its total", "a file without words is offered one sentence", the reply words | Use |
+| `a_month_of_60_expenses_has_its_total_on_the_last_page`, `a_list_of_120_items_is_checked_on_every_page`, `a_long_name_takes_more_lines` | Use |
+| `a_page_that_is_missing_or_twice_is_not_checked` | Fault, a wrong file |
+| "the card says which page it shows" | Use |
+| "only what works is offered", "one attached file is its name and a button to remove it", "while Sandy works, the request is a bubble and one line" | Use |
+| "the details of a new list name its total and nothing empty" | Use, seen in the running app |
+| "Stop, then Continue" (the words said once) | Fault, the program not answering |
 
 ### Command output
 
-`./scripts/check` on macOS, rustc 1.100.1, Flutter 3.50.3. Exit 0.
+`./scripts/check` on macOS, rustc 1.100.1, Flutter 3.50.3, 25 December 2026. Exit 0, "All checks passed".
 
 | Target | Passed |
 | --- | --- |
-| sandy-core | 15 |
+| sandy-core | 21 |
 | sandy-host unit tests | 2 |
 | boot | 7 |
 | card | 9 |
 | change | 14 |
-| headless | 17 |
+| headless | 20 |
 | inputs | 17 |
-| menu | 20 |
-| question | 9 |
+| menu | 23 |
+| question | 10 |
 | restart | 41 |
-| revision | 91 |
+| revision | 101 |
 | shared_decision | 23 |
-| Flutter | 274 |
+| total | 28 |
+| Flutter | 305 |
 
-`flutter test integration_test/local_menu_test.dart -d macos` passed with the real program in a temporary workspace.
-
-New direct app dependencies are `file_selector` 1.1.0 and `crypto` 3.0.8, both BSD-3-Clause. No new Rust dependency. Not run on Linux here.
+`flutter test integration_test/local_menu_test.dart -d macos` passed with the real program in a temporary workspace. Flutter analyze reported no issues. Schema version is 4. App dependencies `file_selector` 1.1.0 and `crypto` 3.0.8 are BSD-3-Clause. The PDF font is now Roboto (Apache-2.0). No new Rust dependency. Not run on Linux here.
 
 ### Gaps
 
+- No real model (T08) and no phone (T10b). The narrow pictures show layout only. Topics, moving messages, the shelf and the news feed are the second part of T06.
 - The system file window was not pressed by anyone. The release build's screen was not seen.
-- No real model (T08), no phone (T10b). Topics, moving messages, the shelf and the news feed are the second part of T06.
-- Stop and Resume on a running line were tested with a stand-in program only. The real program finishes this work in under a second.
-- The same amount asked a second time, or naming the price an item already has, ends in "needs a look" with unfinished drafts. This is a known fault in the scripted worker, not yet fixed.
-- A list takes one page. A longer one, about 41 items with short names, is answered with the number of items that fit. Sandy does not make a second page.
+- The working line, its Stop and the copy percent were seen only with the program paused. It normally finishes in under a second.
+- A request the program has accepted shows the working line until the chat lists it.
+- One attached file still has a "More" menu that holds only "Replace".
+- Once something is typed, the lower half of the first screen is empty.
+- On a spending list the check lines still say "price" and "item".
+- On a phone a long Indonesian result sentence can leave one word on its second line.
+- In a PDF the lines of a very long name sit close together.
+- Answering the which-one question with the amount that item already has was not tried.
 - A file attached and then edited before Send goes with its current content when its size is unchanged.
 - The app assumes authority generation 1. A restore (T09) changes it.
 - The app no longer uses the macOS App Sandbox, so that it can start its work program. The security review of that and of the socket is still open.

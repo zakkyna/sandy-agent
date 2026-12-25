@@ -281,6 +281,9 @@ class SavedRequestView extends StatelessWidget {
           '${(copy.progress * 100).round()}',
         ),
       ),
+      // With one file the line under the card says it already.
+      CopyState.stopped when request.files.length == 1 =>
+        (ref.size ?? 0) > 1024 * 1024 ? size! : '',
       CopyState.stopped => sized(t.stateStopped),
       // A failure needs the words more than the size.
       CopyState.failed => failureReason(t, copy.reason),
