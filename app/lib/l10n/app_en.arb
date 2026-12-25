@@ -751,5 +751,14 @@
         "type": "int"
       }
     }
-  }
+  },
+  "aiShort": "AI",
+  "showFiles": "Show the files",
+  "hideFiles": "Hide the files",
+  "kindTable": "table",
+  "kindPicture": "picture",
+  "kindText": "text",
+  "kindWebPage": "web page",
+  "kindVideo": "video",
+  "kindSound": "sound"
 }

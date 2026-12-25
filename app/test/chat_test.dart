@@ -1420,6 +1420,11 @@ void main() {
       );
       await tester.pump();
       expect(find.text(summary), findsOneWidget);
+      // A tall set starts with its list closed.
+      await tester.ensureVisible(byKey('file-list'));
+      await tester.tap(byKey('file-list'));
+      await tester.pump();
+      await tester.pump();
       for (final name in ['2026-10', '2026-11', 'Receipts/2026-12']) {
         expect(find.text(name), findsOneWidget);
       }

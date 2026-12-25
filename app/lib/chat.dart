@@ -240,6 +240,10 @@ class ChatTurn extends StatelessWidget {
                         onSave: save,
                         onShow: onShow,
                         kept: (file) => chat.kept[file?.fileId ?? id],
+                        // What the chat shows, above the box.
+                        room: room - 150,
+                        listOpen: chat.unfolded.contains(('list', id)),
+                        onList: () => onUnfold(('list', id)),
                       )
                     else ...[
                       if (files.length > 1)

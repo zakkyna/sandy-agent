@@ -2792,20 +2792,15 @@ class GeneralScreenState extends State<GeneralScreen>
       builder: (context, menu, _) {
         void toggle() => menu.isOpen ? menu.close() : menu.open();
         final icon = Icon(Icons.check_circle, size: 20, color: c.accent);
-        return wide
-            ? TextButton.icon(
-                key: const Key('brain'),
-                style: TextButton.styleFrom(foregroundColor: c.ink2),
-                icon: icon,
-                label: Text(name),
-                onPressed: toggle,
-              )
-            : IconButton(
-                key: const Key('brain'),
-                tooltip: name,
-                icon: icon,
-                onPressed: toggle,
-              );
+        final button = TextButton.icon(
+          key: const Key('brain'),
+          style: TextButton.styleFrom(foregroundColor: c.ink2),
+          icon: icon,
+          // A tick alone does not say what it is about.
+          label: Text(wide ? name : t.aiShort),
+          onPressed: toggle,
+        );
+        return wide ? button : Tooltip(message: name, child: button);
       },
     );
   }

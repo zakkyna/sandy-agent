@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:sandy/computer.dart';
 import 'package:sandy/draft.dart';
 import 'package:sandy/ports.dart';
+import 'package:sandy/work.dart';
 
 import 'chat_test.dart' hide main;
 import 'support.dart';
@@ -525,6 +526,147 @@ void main() {
         ],
       );
       expect(find.text(said), findsOneWidget);
+    }
+  });
+
+  // Use: a person presses Stop. No bar is left that looks stuck.
+  testWidgets('no line stays where work has stopped', (tester) async {
+    for (final state in const ['stopped', 'paused', 'running']) {
+      await start(tester, turns: [turn('m1', 'Sort these', work: work(state))]);
+      final line = find.descendant(
+        of: find.byType(WorkLine),
+        matching: find.byWidgetPredicate((w) => w is SizedBox && w.height == 2),
+      );
+      expect(line, state == 'running' ? findsOneWidget : findsNothing);
+    }
+  });
+
+  // Use: a narrow window. The button for the AI says what it is.
+  testWidgets('the AI button has a word on a narrow window', (tester) async {
+    for (final (language, width) in const [
+      ('en-US', 390.0),
+      ('id-ID', 390.0),
+      ('en-US', 1000.0),
+    ]) {
+      await start(tester, language: language, size: Size(width, 844));
+      expect(
+        find.descendant(
+          of: byKey('brain'),
+          matching: find.text(width < 520 ? 'AI' : 'ChatGPT'),
+        ),
+        findsOneWidget,
+      );
+      expect(tester.takeException(), isNull);
+    }
+  });
+
+  List<Object?> receipts(int folders) => [
+    turn(
+      'm1',
+      'Sort my receipts by month',
+      work: work('finished'),
+      reply: answer(
+        'Sorted by month.\n\nThe total is 1,543,500.',
+        files: [
+          for (var month = 1; month <= folders; month++)
+            for (var i = 1; i <= 6; i++)
+              file('receipt-$i.jpg', 'image/jpeg', folder: '2026-0$month'),
+          file('totals.csv', 'text/csv'),
+        ],
+      ),
+    ),
+  ];
+
+  // Use: eighteen sorted receipts in a small window. The total that was asked
+  // for stands below the card and is seen.
+  testWidgets('a tall set of files starts with its list closed', (
+    tester,
+  ) async {
+    for (final (language, show, hide, total) in const [
+      ('en-US', 'Show the files', 'Hide the files', 'The total is 1,543,500.'),
+      (
+        'id-ID',
+        'Lihat filenya',
+        'Sembunyikan filenya',
+        'The total is 1,543,500.',
+      ),
+    ]) {
+      await start(
+        tester,
+        language: language,
+        size: const Size(800, 600),
+        turns: receipts(3),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('2026-01'), findsNothing);
+      expect(find.text('totals.csv'), findsNothing);
+      final chat = tester.getRect(find.byType(ListView));
+      expect(
+        tester.getRect(find.text(total)).bottom,
+        lessThanOrEqualTo(chat.bottom),
+      );
+      final at = tester.getTopLeft(find.text(show)).dy;
+      await tester.tap(find.text(show));
+      await tester.pumpAndSettle();
+      expect(tester.getTopLeft(find.text(hide)).dy, closeTo(at, 1));
+      expect(find.text('2026-01'), findsOneWidget);
+      expect(find.text('totals.csv'), findsOneWidget);
+    }
+  });
+
+  // Use: two months of receipts, and a tall window with three.
+  testWidgets('a short list and a tall window keep the list open', (
+    tester,
+  ) async {
+    for (final (folders, size) in const [
+      (2, Size(800, 600)),
+      (3, Size(1000, 1400)),
+    ]) {
+      await start(tester, size: size, turns: receipts(folders));
+      await tester.pumpAndSettle();
+      expect(find.text('2026-01'), findsOneWidget);
+      expect(find.text('Show the files'), findsNothing);
+    }
+  });
+
+  // Use: a person who knows no file endings looks at the card.
+  testWidgets('a card names a kind only in a word a person knows', (
+    tester,
+  ) async {
+    for (final (language, facts) in const [
+      (
+        'en-US',
+        {
+          'a.pdf': 'PDF, 13.7 KB',
+          'a.docx': 'Word, 13.7 KB',
+          'a.xlsx': 'Excel, 13.7 KB',
+          'a.csv': 'table, 13.7 KB',
+          'a.png': 'picture, 13.7 KB',
+          'a.txt': 'text, 13.7 KB',
+          'a.html': 'web page, 13.7 KB',
+          'a.zip': 'zip, 13.7 KB',
+          'a.md': '13.7 KB',
+          'a.json': '13.7 KB',
+        },
+      ),
+      (
+        'id-ID',
+        {
+          'a.csv': 'tabel, 13,7 KB',
+          'a.png': 'gambar, 13,7 KB',
+          'a.html': 'halaman web, 13,7 KB',
+          'a.md': '13,7 KB',
+        },
+      ),
+    ]) {
+      for (final MapEntry(key: name, value: said) in facts.entries) {
+        await start(
+          tester,
+          language: language,
+          turns: answered('Done.', [file(name, 'application/octet-stream')]),
+        );
+        expect(find.text(said), findsOneWidget, reason: name);
+      }
     }
   });
 }

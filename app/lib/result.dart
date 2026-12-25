@@ -61,11 +61,8 @@ class FileCard extends StatelessWidget {
     final c = SandyColors.of(context);
     final text = Theme.of(context).textTheme;
     final openable = mayOpen(file);
-    final ending = file.name.contains('.')
-        ? file.name.split('.').last.toUpperCase()
-        : '';
     final facts = [
-      if (ending.isNotEmpty && ending.length <= 5) ending,
+      ?_kindWord(t, file.name),
       formatSize(file.size, Localizations.localeOf(context).languageCode),
       if ((file.pages ?? 1) > 1) t.pageCount(file.pages!),
     ];
@@ -169,6 +166,25 @@ class FileCard extends StatelessWidget {
   }
 }
 
+/// The kind of a file in a word a person knows, by the ending of its name. Null
+/// for a kind that has none, where the size says enough.
+String? _kindWord(AppLocalizations t, String name) =>
+    switch (name.substring(name.lastIndexOf('.') + 1).toLowerCase()) {
+      'pdf' => 'PDF',
+      'doc' || 'docx' => 'Word',
+      'xls' || 'xlsx' => 'Excel',
+      'ppt' || 'pptx' => 'PowerPoint',
+      'csv' => t.kindTable,
+      'png' || 'jpg' || 'jpeg' || 'gif' || 'webp' => t.kindPicture,
+      'heic' || 'tif' || 'tiff' || 'svg' => t.kindPicture,
+      'txt' => t.kindText,
+      'html' || 'htm' => t.kindWebPage,
+      'zip' => 'zip',
+      'mp4' || 'mov' => t.kindVideo,
+      'mp3' || 'm4a' || 'wav' => t.kindSound,
+      _ => null,
+    };
+
 /// A sheet that lies on the chat.
 class _Paper extends StatelessWidget {
   const _Paper(this.children);
@@ -218,7 +234,16 @@ class FolderSet extends StatelessWidget {
     this.onSave,
     required this.onShow,
     required this.kept,
+    required this.room,
+    required this.listOpen,
+    required this.onList,
   });
+
+  /// The height the chat shows. A set that would take more than half of it
+  /// starts with its list closed, so that what Sandy says below is seen.
+  final double room;
+  final bool listOpen;
+  final VoidCallback onList;
 
   /// Saves one file, or with null all of them. Null where nothing can be saved.
   final ValueChanged<MadeFile?>? onSave;
@@ -249,6 +274,10 @@ class FolderSet extends StatelessWidget {
     final shown = loose.length > 3 ? const <MadeFile>[] : loose;
     if (shown.isNotEmpty) folders.remove('');
     final count = folders.keys.where((name) => name.isNotEmpty).length;
+    // Up to three rows never close. The head is about 140 high, a row 64.
+    final rows = folders.length + shown.length;
+    final tall = files.length > 1 && rows > 3 && 140 + rows * 64 > room / 2;
+    final listed = !tall || listOpen;
 
     Widget folder(String name, List<MadeFile> inside) {
       final open = isOpen(name);
@@ -340,14 +369,42 @@ class FolderSet extends StatelessWidget {
                 painter: _TearLine(c.muted),
               ),
             ],
-            for (final (i, MapEntry(:key, :value))
-                in folders.entries.indexed) ...[
-              if (i > 0) const Divider(),
-              folder(key, value),
-            ],
-            if (shown.isNotEmpty) ...[
-              const Divider(),
-              for (final file in shown) _row(context, file, 0),
+            if (tall)
+              Semantics(
+                button: true,
+                expanded: listOpen,
+                child: InkWell(
+                  key: const Key('file-list'),
+                  onTap: onList,
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(20, 12, 16, 12),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            listOpen ? t.hideFiles : t.showFiles,
+                            style: text.labelLarge,
+                          ),
+                        ),
+                        Icon(
+                          listOpen ? Icons.expand_less : Icons.expand_more,
+                          color: c.ink2,
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            if (listed) ...[
+              for (final (i, MapEntry(:key, :value))
+                  in folders.entries.indexed) ...[
+                if (i > 0 || tall) const Divider(),
+                folder(key, value),
+              ],
+              if (shown.isNotEmpty) ...[
+                const Divider(),
+                for (final file in shown) _row(context, file, 0),
+              ],
             ],
           ],
         ),

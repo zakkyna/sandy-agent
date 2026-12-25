@@ -273,5 +273,14 @@
   "saveFailed": "Belum disimpan. Coba lagi",
   "openOnlyLooks": "Buka hanya untuk melihat. Untuk menyimpan file, tekan Simpan…",
   "openOnlyLooksAll": "Buka hanya untuk melihat. Untuk menyimpan semua file, tekan Simpan…",
-  "didNotOpen": "{count, plural, one{{count} file tidak bisa dibuka} other{{count} file tidak bisa dibuka}}"
+  "didNotOpen": "{count, plural, one{{count} file tidak bisa dibuka} other{{count} file tidak bisa dibuka}}",
+  "aiShort": "AI",
+  "showFiles": "Lihat filenya",
+  "hideFiles": "Sembunyikan filenya",
+  "kindTable": "tabel",
+  "kindPicture": "gambar",
+  "kindText": "teks",
+  "kindWebPage": "halaman web",
+  "kindVideo": "video",
+  "kindSound": "suara"
 }
