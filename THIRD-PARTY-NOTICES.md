@@ -5,17 +5,13 @@
 | getrandom | 0.4.4 | MIT OR Apache-2.0 | https://github.com/rust-random/getrandom |
 | hayro | 0.10.0 | MIT OR Apache-2.0 | https://github.com/LaurenzV/hayro |
 | hayro-interpret | 0.10.0 | MIT OR Apache-2.0 | https://github.com/LaurenzV/hayro |
-| krilla | 0.8.2 | MIT OR Apache-2.0 | https://github.com/LaurenzV/krilla |
 | nix | 0.32.0 | MIT | https://github.com/nix-rust/nix |
 | rusqlite | 0.44.0 | MIT | https://github.com/rusqlite/rusqlite |
-| rustybuzz | 0.20.1 | MIT | https://github.com/harfbuzz/rustybuzz |
 | serde | 1.0.230 | MIT OR Apache-2.0 | https://github.com/serde-rs/serde |
 | serde_json | 1.0.157 | MIT OR Apache-2.0 | https://github.com/serde-rs/json |
 | sha2 | 0.11.3 | MIT OR Apache-2.0 | https://github.com/RustCrypto/hashes |
 | signal-hook | 0.4.6 | MIT OR Apache-2.0 | https://github.com/vorner/signal-hook |
 | tempfile | 3.27.0 | MIT OR Apache-2.0 | https://github.com/Stebalien/tempfile |
-
-**PDF font.** Roboto Regular and Medium, Copyright Google, [Apache License 2.0](crates/host/assets/fonts/LICENSE-Roboto.txt), the files that Flutter 3.50.3 ships in its `material_fonts` cache. Generated PDFs embed the glyphs they use.
 
 **App.** Flutter 3.50.3 (BSD-3-Clause), `material_ui`, `path_provider`, `file_selector`, `crypto` and `intl` (BSD-3-Clause), all from the Flutter and Dart teams. `app/pubspec.lock` records the exact versions.
 

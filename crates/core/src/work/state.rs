@@ -7,12 +7,8 @@ pub enum WorkState {
     PendingInputs,
     /// Work is currently running.
     Running,
-    /// Work is waiting for a response.
-    Waiting,
     /// Work needs permission.
     NeedsPermission,
-    /// Work changed and needs attention.
-    Changed,
     /// Work is paused.
     Paused,
     /// Work was interrupted.
@@ -26,13 +22,11 @@ pub enum WorkState {
 }
 
 impl WorkState {
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 9] = [
         Self::Pending,
         Self::PendingInputs,
         Self::Running,
-        Self::Waiting,
         Self::NeedsPermission,
-        Self::Changed,
         Self::Paused,
         Self::Interrupted,
         Self::NeedsReview,
@@ -45,9 +39,7 @@ impl WorkState {
             Self::Pending => "pending",
             Self::PendingInputs => "pending_inputs",
             Self::Running => "running",
-            Self::Waiting => "waiting",
             Self::NeedsPermission => "needs_permission",
-            Self::Changed => "changed",
             Self::Paused => "paused",
             Self::Interrupted => "interrupted",
             Self::NeedsReview => "needs_review",

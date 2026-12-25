@@ -22,16 +22,14 @@ fn smoke() -> Result<(), Box<dyn std::error::Error>> {
     let workspace = open_workspace(directory.path(), SystemClock)?;
     let reply = workspace.submit(
         &Session::owner(),
-        br#"{"protocol":{"major":1,"minor":0},"operation":"GetOverview","viewRef":"general"}"#,
+        br#"{"protocol":{"major":1,"minor":0},"operation":"GetChat","channelId":"general"}"#,
     );
-    if let Reply::Ok { protocol, view } = reply {
+    if let Reply::Chat { protocol, chat } = reply {
         println!(
-            "{{\"status\":\"ok\",\"protocol\":{},\"view\":{},\"counts\":{{\"results\":{},\"questions\":{},\"work\":{}}}}}",
+            "{{\"status\":\"ok\",\"protocol\":{},\"channel\":{},\"counts\":{{\"turns\":{}}}}}",
             serde_json::to_string(&protocol)?,
-            serde_json::to_string(&view.view_ref)?,
-            view.results.len(),
-            view.questions.len(),
-            view.work.len()
+            serde_json::to_string(&chat.channel_id)?,
+            chat.turns.len()
         );
         workspace.close();
         Ok(())

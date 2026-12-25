@@ -1,7 +1,7 @@
+use crate::agent;
 use crate::frames::{Frame, Input};
-use crate::scripted::Scripted;
-use crate::work_loop;
-use crate::workspace::{Workspace, open_workspace};
+use crate::tools::Toolbox;
+use crate::workspace::{Workspace, open_workspace_with_brain};
 use nix::sys::signal::{Signal, kill};
 use nix::unistd::{Pid, Uid};
 use sandy_core::ports::{Clock, UnixMillis};
@@ -174,7 +174,8 @@ pub fn serve(
         .map(Path::to_path_buf)
         .unwrap_or_else(default_runtime);
     let build = build()?;
-    let open = || open_workspace(workspace_path, SystemClock);
+    let brain_url = std::env::var("SANDY_BRAIN_URL").ok();
+    let open = || open_workspace_with_brain(workspace_path, SystemClock, brain_url.as_deref());
     let held = |error: &io::Error| error.kind() == io::ErrorKind::WouldBlock;
     let mut opened = open();
     if opened.as_ref().is_err_and(held) && stop_older_build(&holder(workspace_path), &build) {
@@ -215,8 +216,7 @@ pub fn serve(
     let work = WorkLoop {
         workspace: Arc::clone(&workspace),
         thread: Some(thread::spawn(move || {
-            let model = Scripted;
-            work_loop::run(&background, &model, &model);
+            agent::run(&background, background.brain(), &Toolbox::new());
         })),
     };
     let active = Arc::new(AtomicUsize::new(0));

@@ -1,172 +1,65 @@
 use super::*;
 use sandy_core::protocol::{EditQueued, PROTOCOL, QueueChange, Reply};
-use serde_json::{Value, json};
+use serde_json::json;
 
-type Row = (
-    String,
-    String,
-    String,
-    String,
-    String,
-    String,
-    Option<String>,
-);
+/// Message, channel, client id, the work it follows, revision and state.
+type Row = (String, String, String, Option<String>, String, String);
 fn row(tx: &Connection, id: &str) -> Result<Option<Row>, RefusalCode> {
-    tx.query_row("SELECT q.message_id,m.channel_id,m.client_message_id,q.work_id,q.revision,q.state,q.claimed_work_id FROM queued_messages q JOIN messages m ON m.id=q.message_id WHERE q.id=?1", [id], |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?,r.get(5)?,r.get(6)?))).optional().map_err(|_| RefusalCode::StorageUnavailable)
+    err(tx.query_row("SELECT q.message_id,m.channel_id,m.client_message_id,q.work_id,q.revision,q.state FROM queued_messages q JOIN messages m ON m.id=q.message_id WHERE q.id=?1", [id], |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?,r.get(5)?))).optional())
 }
-pub(super) fn active(tx: &Connection, store: &Store) -> Result<(), RefusalCode> {
-    let ok: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM workspace WHERE id=?1 AND ownership_generation=?2 AND activation='active')", params![store.workspace_id,store.ownership_generation], |r| r.get(0)).map_err(|_| RefusalCode::StorageUnavailable)?;
-    if ok {
-        Ok(())
-    } else {
-        Err(RefusalCode::Unavailable)
-    }
-}
-pub(super) fn overview_queue(db: &Connection, channel: &str) -> Result<Vec<Value>, RefusalCode> {
-    let mut stmt = db.prepare("SELECT q.id,q.revision,q.state,q.message_id,q.work_id,q.target_revision,w.revision,w.state,s.parts,q.claimed_work_id FROM queued_messages q JOIN messages m ON m.id=q.message_id JOIN work w ON w.id=q.work_id JOIN queue_snapshots s ON s.queue_id=q.id AND s.revision=q.revision WHERE m.channel_id=?1 AND q.state!='removed' ORDER BY q.position,q.rowid").map_err(|_| RefusalCode::StorageUnavailable)?;
-    let rows = stmt
-        .query_map([channel], |r| {
-            Ok((
-                r.get::<_, String>(0)?,
-                r.get::<_, String>(1)?,
-                r.get::<_, String>(2)?,
-                r.get::<_, String>(3)?,
-                r.get::<_, String>(4)?,
-                r.get::<_, String>(5)?,
-                r.get::<_, String>(6)?,
-                r.get::<_, String>(7)?,
-                r.get::<_, String>(8)?,
-                r.get::<_, Option<String>>(9)?,
-            ))
-        })
-        .map_err(|_| RefusalCode::StorageUnavailable)?;
-    rows.map(|r| { let (id,revision,state,message,target,target_revision,current_revision,target_state,parts,claimed)=r.map_err(|_| RefusalCode::StorageUnavailable)?; let parts: Value=serde_json::from_str(&parts).map_err(|_| RefusalCode::StorageUnavailable)?; let state = if state=="waiting" && (target_revision!=current_revision || matches!(target_state.as_str(),"stopped"|"waiting"|"needs_permission")) { "held" } else { &state }; Ok(json!({"queueEntryId":id,"revision":revision,"state":state,"messageId":message,"targetWorkId":target,"parts":parts,"workId":claimed})) }).collect()
-}
-pub(super) fn input_states(
-    db: &Connection,
-    message: &str,
-    parts: &str,
-) -> Result<Vec<Value>, RefusalCode> {
-    let mut stmt = db.prepare("SELECT json_extract(p.value,'$.itemId'), EXISTS(SELECT 1 FROM verified_inputs vi WHERE vi.message_id=?1 AND vi.body=json(p.value)) FROM json_each(?2) p WHERE json_extract(p.value,'$.kind')='attachment' ORDER BY p.key").map_err(|_|RefusalCode::StorageUnavailable)?;
-    stmt.query_map(params![message,parts], |r| Ok(json!({"itemId":r.get::<_,String>(0)?,"state":if r.get::<_,bool>(1)? {"available"} else {"pending"}}))).map_err(|_|RefusalCode::StorageUnavailable)?.collect::<Result<Vec<_>,_>>().map_err(|_|RefusalCode::StorageUnavailable)
-}
-pub(super) fn missing(tx: &Connection, message: &str, parts: &str) -> Result<bool, RefusalCode> {
-    tx.query_row("SELECT EXISTS(SELECT 1 FROM json_each(?2) p WHERE json_extract(p.value,'$.kind')='attachment' AND NOT EXISTS(SELECT 1 FROM verified_inputs vi WHERE vi.message_id=?1 AND vi.body=json(p.value)))",params![message,parts],|r|r.get(0)).map_err(|_| RefusalCode::StorageUnavailable)
-}
-fn claim(
+/// Puts a message behind the work it follows.
+pub(super) fn add(
     tx: &Transaction<'_>,
-    store: &Store,
-    id: &str,
-    work_id: &str,
-    change: &str,
-) -> Result<(), RefusalCode> {
-    active(tx, store)?;
-    let (message, channel, _, _, revision, state, _) =
-        row(tx, id)?.ok_or(RefusalCode::Unavailable)?;
-    if state != "waiting" && state != "held" {
+    message: &str,
+    channel: &str,
+    target: &str,
+    target_revision: &str,
+    revision: &str,
+) -> Result<String, RefusalCode> {
+    let (current, state): (i64, String) = err(tx.query_row("SELECT w.revision,w.state FROM work w JOIN messages m ON m.id=w.message_id WHERE w.id=?1 AND m.channel_id=?2", [target, channel], |r| Ok((r.get(0)?, r.get(1)?))).optional())?.ok_or(RefusalCode::Unavailable)?;
+    if current.to_string() != target_revision {
         return Err(RefusalCode::Conflict);
     }
-    let parts: String = tx
-        .query_row(
-            "SELECT parts FROM queue_snapshots WHERE queue_id=?1 AND revision=?2",
-            params![id, revision],
-            |r| r.get(0),
-        )
-        .map_err(|_| RefusalCode::StorageUnavailable)?;
-    let state = if missing(tx, &message, &parts)? {
-        "pending_inputs"
+    let state = if matches!(state.as_str(), "stopped" | "needs_permission") {
+        "held"
     } else {
-        "pending"
+        "waiting"
     };
+    let id = format!("queue_{message}");
     write(
         tx,
-        "INSERT INTO work(id,message_id,channel_id,state,revision) VALUES(?1,?2,?3,?4,?5)",
-        params![work_id, message, channel, state, change],
+        "INSERT INTO queued_messages(id,message_id,work_id,revision,state,position) VALUES(?1,?2,?3,?4,?5,(SELECT COALESCE(MAX(position),0)+1 FROM queued_messages WHERE work_id=?3))",
+        params![id, message, target, revision, state],
     )?;
+    Ok(id)
+}
+/// Turns a waiting message into its job.
+fn claim(
+    tx: &Transaction<'_>,
+    entry: &str,
+    message: &str,
+    work_id: &str,
+) -> Result<(), RefusalCode> {
     write(
         tx,
-        "UPDATE queued_messages SET state='claimed',claimed_work_id=?2 WHERE id=?1 AND state IN ('waiting','held')",
-        params![id, work_id],
+        "UPDATE queued_messages SET state='claimed' WHERE id=?1 AND state IN ('waiting','held')",
+        [entry],
     )?;
-    Ok(())
+    add_work(tx, work_id, message)
 }
 impl Store {
-    /// Starts the first follow-up of one finished work that has none waiting to
-    /// be read. Looking and claiming are one step, so two readers cannot start
-    /// two. Returns whether it started one.
-    pub(crate) fn start_follow_up(
-        &self,
-        session: &Session,
-        ids: impl FnOnce() -> Result<(String, String), RefusalCode>,
-    ) -> Result<bool, RefusalCode> {
-        let mut db = self
-            .db
-            .lock()
-            .map_err(|_| RefusalCode::StorageUnavailable)?;
-        let tx = db
-            .transaction_with_behavior(TransactionBehavior::Immediate)
-            .map_err(|_| RefusalCode::StorageUnavailable)?;
-        let next: Option<(String, String)> = {
-            let mut stmt = tx.prepare("SELECT q.id,w.channel_id FROM queued_messages q JOIN work w ON w.id=q.work_id WHERE q.state='waiting' AND w.state='finished' AND q.target_revision=w.revision AND NOT EXISTS(SELECT 1 FROM queued_messages e WHERE e.work_id=q.work_id AND e.state IN ('waiting','held') AND (e.position,e.rowid)<(q.position,q.rowid)) AND NOT EXISTS(SELECT 1 FROM queued_messages c JOIN work own ON own.id=c.claimed_work_id JOIN messages m ON m.id=c.message_id WHERE c.work_id=q.work_id AND c.state='claimed' AND m.interpreted=0 AND own.state!='stopped') ORDER BY q.rowid").map_err(|_| RefusalCode::StorageUnavailable)?;
-            stmt.query_map([], |r| Ok((r.get(0)?, r.get::<_, String>(1)?)))
-                .map_err(|_| RefusalCode::StorageUnavailable)?
-                .collect::<rusqlite::Result<Vec<_>>>()
-                .map_err(|_| RefusalCode::StorageUnavailable)?
-                .into_iter()
-                .find(|(_, channel)| session.grants.contains(channel))
-        };
-        let Some((entry, channel)) = next else {
+    /// Starts the next follow-up of a finished job. Follow-ups of one job run
+    /// one after another. Returns whether it started one.
+    pub(crate) fn start_follow_up(&self, work_id: &str) -> Result<bool, RefusalCode> {
+        let mut db = self.db()?;
+        let tx = self.write_tx(&mut db)?;
+        let next: Option<(String, String)> = err(tx.query_row("SELECT q.id,q.message_id FROM queued_messages q LEFT JOIN work w ON w.id=q.work_id WHERE q.state='waiting' AND (q.work_id IS NULL OR w.state='finished') AND NOT EXISTS(SELECT 1 FROM queued_messages e WHERE e.work_id IS q.work_id AND e.state IN ('waiting','held') AND (e.position,e.rowid)<(q.position,q.rowid)) AND NOT EXISTS(SELECT 1 FROM queued_messages c JOIN work own ON own.message_id=c.message_id WHERE c.work_id IS q.work_id AND c.state='claimed' AND own.state NOT IN ('finished','stopped')) ORDER BY q.rowid LIMIT 1", [], |r| Ok((r.get(0)?, r.get(1)?))).optional())?;
+        let Some((entry, message)) = next else {
             return Ok(false);
         };
-        let (change, work) = ids()?;
-        claim(&tx, self, &entry, &work, &change)?;
-        write(
-            &tx,
-            "INSERT INTO changes(change_id,channel_id) VALUES(?1,?2)",
-            params![change, channel],
-        )?;
-        tx.commit().map_err(|_| RefusalCode::StorageUnavailable)?;
+        claim(&tx, &entry, &message, work_id)?;
+        err(tx.commit())?;
         Ok(true)
-    }
-    pub fn claim_next_queued(
-        &self,
-        target: &str,
-        ids: (String, String),
-    ) -> Result<Option<String>, RefusalCode> {
-        let mut db = self
-            .db
-            .lock()
-            .map_err(|_| RefusalCode::StorageUnavailable)?;
-        let tx = db
-            .transaction_with_behavior(TransactionBehavior::Immediate)
-            .map_err(|_| RefusalCode::StorageUnavailable)?;
-        active(&tx, self)?;
-        let work: Option<(String, String)> = tx
-            .query_row(
-                "SELECT state,channel_id FROM work WHERE id=?1",
-                [target],
-                |r| Ok((r.get(0)?, r.get(1)?)),
-            )
-            .optional()
-            .map_err(|_| RefusalCode::StorageUnavailable)?;
-        let (state, channel) = work.ok_or(RefusalCode::Unavailable)?;
-        if state != "finished" {
-            return Ok(None);
-        }
-        let next: Option<(String,String)>=tx.query_row("SELECT id,state FROM queued_messages WHERE work_id=?1 AND state IN ('waiting','held') ORDER BY position,rowid LIMIT 1",[target],|r|Ok((r.get(0)?,r.get(1)?))).optional().map_err(|_|RefusalCode::StorageUnavailable)?;
-        let id = next.and_then(|(id, state)| if state == "waiting" { Some(id) } else { None });
-        if let Some(id) = id {
-            claim(&tx, self, &id, &ids.1, &ids.0)?;
-            write(
-                &tx,
-                "INSERT INTO changes(change_id,channel_id) VALUES(?1,?2)",
-                params![ids.0, channel],
-            )?;
-            tx.commit().map_err(|_| RefusalCode::StorageUnavailable)?;
-            Ok(Some(id))
-        } else {
-            Ok(None)
-        }
     }
     pub fn edit_queued(
         &self,
@@ -190,13 +83,8 @@ impl Store {
         let fingerprint = Sha256Fingerprint.fingerprint(
             &serde_json::to_value(request).map_err(|_| RefusalCode::InvalidRequest)?,
         )?;
-        let mut db = self
-            .db
-            .lock()
-            .map_err(|_| RefusalCode::StorageUnavailable)?;
-        let tx = db
-            .transaction_with_behavior(TransactionBehavior::Immediate)
-            .map_err(|_| RefusalCode::StorageUnavailable)?;
+        let mut db = self.db()?;
+        let tx = self.write_tx(&mut db)?;
         let authority = ReadTx(&tx)
             .authority()
             .map_err(|_| RefusalCode::StorageUnavailable)?;
@@ -223,45 +111,31 @@ impl Store {
                 Err(RefusalCode::Conflict)
             };
         }
-        let (message, channel, client, target, revision, state, claimed) =
+        let (message, channel, client, target, revision, state) =
             row(&tx, &request.queue_entry_id)?.ok_or(RefusalCode::Unavailable)?;
         if !session.grants.contains(&channel) {
             return Err(RefusalCode::Unavailable);
         }
-        active(&tx, self)?;
         if state == "claimed" {
             return Ok(Reply::Started {
                 protocol: PROTOCOL,
                 code: RefusalCode::Conflict,
                 started: true,
-                work: json!({"workId":claimed}),
+                work: json!({"workId":work_of(&tx, &message)?.map(|work| work["workId"].clone())}),
             });
         }
         if revision != request.expected_revision || state == "removed" {
             return Err(RefusalCode::Conflict);
         }
-        let (change, work) = ids.map_err(|_| RefusalCode::StorageUnavailable)?;
-        let parts: String = tx
-            .query_row(
-                "SELECT parts FROM queue_snapshots WHERE queue_id=?1 AND revision=?2",
-                params![request.queue_entry_id, revision],
-                |r| r.get(0),
-            )
-            .map_err(|_| RefusalCode::StorageUnavailable)?;
-        let parts = match &request.change {
-            QueueChange::ReplaceParts { parts } => serde_json::to_value(parts)
-                .map_err(|_| RefusalCode::InvalidRequest)?
-                .to_string(),
-            _ => parts,
-        };
+        let (change, work_id) = ids.map_err(|_| RefusalCode::StorageUnavailable)?;
         match &request.change {
             QueueChange::MoveBefore { queue_entry_id } => {
                 if queue_entry_id == &request.queue_entry_id {
                     return Err(RefusalCode::Conflict);
                 }
-                let pos: Option<i64>=tx.query_row("SELECT position FROM queued_messages WHERE id=?1 AND work_id=?2 AND state IN ('waiting','held')",params![queue_entry_id,target],|r|r.get(0)).optional().map_err(|_|RefusalCode::StorageUnavailable)?;
+                let pos: Option<i64>=tx.query_row("SELECT position FROM queued_messages WHERE id=?1 AND work_id IS ?2 AND state IN ('waiting','held')",params![queue_entry_id,target],|r|r.get(0)).optional().map_err(|_|RefusalCode::StorageUnavailable)?;
                 let pos = pos.ok_or(RefusalCode::Conflict)?;
-                tx.execute("UPDATE queued_messages SET position=position+1 WHERE work_id=?1 AND position>=?2",params![target,pos]).map_err(|_|RefusalCode::StorageUnavailable)?;
+                tx.execute("UPDATE queued_messages SET position=position+1 WHERE work_id IS ?1 AND position>=?2",params![target,pos]).map_err(|_|RefusalCode::StorageUnavailable)?;
                 write(
                     &tx,
                     "UPDATE queued_messages SET position=?2 WHERE id=?1",
@@ -271,7 +145,7 @@ impl Store {
             QueueChange::MoveToEnd => {
                 write(
                     &tx,
-                    "UPDATE queued_messages SET position=(SELECT COALESCE(MAX(position),0)+1 FROM queued_messages WHERE work_id=?2) WHERE id=?1",
+                    "UPDATE queued_messages SET position=(SELECT COALESCE(MAX(position),0)+1 FROM queued_messages WHERE work_id IS ?2) WHERE id=?1",
                     params![request.queue_entry_id, target],
                 )?;
             }
@@ -283,29 +157,31 @@ impl Store {
                 )?;
             }
             QueueChange::SendNow => {
-                claim(&tx, self, &request.queue_entry_id, &work, &change)?;
+                claim(&tx, &request.queue_entry_id, &message, &work_id)?;
             }
-            QueueChange::ReplaceParts { .. } => {
-                inputs::link(&tx, &message, &parts)?;
+            QueueChange::ReplaceParts { parts } => {
+                let parts =
+                    serde_json::to_string(parts).map_err(|_| RefusalCode::InvalidRequest)?;
+                write(
+                    &tx,
+                    "UPDATE messages SET parts=?2 WHERE id=?1",
+                    params![message, parts],
+                )?;
             }
         }
-        write(
-            &tx,
-            "INSERT INTO queue_snapshots(queue_id,revision,parts) VALUES(?1,?2,?3)",
-            params![request.queue_entry_id, change, parts],
-        )?;
         write(
             &tx,
             "UPDATE queued_messages SET revision=?2 WHERE id=?1 AND revision=?3",
             params![request.queue_entry_id, change, revision],
         )?;
-        write(
-            &tx,
-            "INSERT INTO changes(change_id,channel_id) VALUES(?1,?2)",
-            params![change, channel],
-        )?;
-        let frozen_parts: Value =
-            serde_json::from_str(&parts).map_err(|_| RefusalCode::StorageUnavailable)?;
+        let work = if matches!(request.change, QueueChange::SendNow) {
+            work_of(&tx, &message)?
+                .map(|work| json!({"workId":work["workId"]}))
+                .into_iter()
+                .collect()
+        } else {
+            vec![]
+        };
         let receipt = Receipt {
             command_id: request.command_id.clone(),
             change: change.clone(),
@@ -314,33 +190,15 @@ impl Store {
                 channel_id: channel,
                 client_message_id: client,
             }),
-            work: if matches!(request.change, QueueChange::SendNow) {
-                vec![json!({"workId":work})]
-            } else {
-                vec![]
-            },
+            work,
             interpretation: "pending".into(),
             applied: None,
             held: None,
             draft: None,
-            queue: vec![
-                json!({"queueEntryId":request.queue_entry_id,"revision":change,"parts":frozen_parts}),
-            ],
+            queue: vec![json!({"queueEntryId":request.queue_entry_id,"revision":change})],
         };
-        let body = serde_json::to_string(&receipt).map_err(|_| RefusalCode::StorageUnavailable)?;
-        write(
-            &tx,
-            "INSERT INTO receipts(authority_generation,actor,command_id,fingerprint,body,created) VALUES(?1,?2,?3,?4,?5,?6)",
-            params![
-                authority,
-                session.actor,
-                request.command_id,
-                fingerprint,
-                body,
-                now.0 as i64
-            ],
-        )?;
-        tx.commit().map_err(|_| RefusalCode::StorageUnavailable)?;
+        keep_receipt(&tx, &authority, &session.actor, &fingerprint, &receipt, now)?;
+        err(tx.commit())?;
         Ok(Reply::Accepted {
             protocol: PROTOCOL,
             receipt,

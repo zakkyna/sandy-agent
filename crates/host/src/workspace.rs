@@ -1,21 +1,21 @@
-use crate::files::artifacts::Files;
+use crate::brains::Connection;
+use crate::files::artifacts::{Files, private_dir};
 use crate::files::inspect_pdf::page_png;
-use crate::store::{Store, shown_revision};
-use crate::work_loop::Inputs;
+use crate::store::Store;
 use nix::unistd::Uid;
-use sandy_core::ports::{Artifacts, Documents};
-use sandy_core::ports::{Clock, IdSource, Session, UnixMillis};
+use sandy_core::ports::{Artifacts, Clock, IdSource, Session, UnixMillis};
 use sandy_core::protocol::{
     InputState, MessagePart, PROTOCOL, PutInput, Query, RefusalCode, Reply, Request, TransferState,
     decode_request,
 };
+use sandy_core::protocol_chat::{BrainState, ChatView};
 use sha2::{Digest, Sha256};
 use std::fs::{self, DirBuilder, File, OpenOptions};
 use std::io;
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Condvar, Mutex, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::time::Duration;
 
 const MAX_CHUNK_BYTES: usize = 32768;
@@ -48,10 +48,18 @@ pub struct Workspace {
     /// The last page picture: its file's digest, the page and the PNG.
     picture: Mutex<Option<(String, u64, Vec<u8>)>>,
     /// Counts what the work loop should look at again.
-    signal: (Mutex<u64>, Condvar),
-    /// Leases to give up, kept until storage accepts the write.
-    pub(crate) orphaned: Mutex<Vec<(String, u64)>>,
+    signal: Arc<Signal>,
+    connection: Connection,
+    /// Where each job has its folder.
+    pub(crate) jobs: PathBuf,
     _lock: WorkspaceLock,
+}
+
+type Signal = (Mutex<u64>, Condvar);
+
+fn raise((count, changed): &Signal) {
+    *count.lock().unwrap_or_else(PoisonError::into_inner) += 1;
+    changed.notify_all();
 }
 
 struct WorkspaceLock(File);
@@ -93,6 +101,37 @@ pub fn open_workspace_with_hook(
     clock: impl Clock + Send + Sync + 'static,
     ids: impl IdSource + 'static,
     hook: impl Fn(&str) + Send + Sync + 'static,
+) -> Result<Workspace, OpenError> {
+    open(
+        directory,
+        Box::new(clock),
+        Box::new(ids),
+        Box::new(hook),
+        None,
+    )
+}
+
+/// As the program opens it. `brain_url` is the value of SANDY_BRAIN_URL.
+pub fn open_workspace_with_brain(
+    directory: &Path,
+    clock: impl Clock + Send + Sync + 'static,
+    brain_url: Option<&str>,
+) -> Result<Workspace, OpenError> {
+    open(
+        directory,
+        Box::new(clock),
+        Box::new(RandomIds),
+        Box::new(|_| {}),
+        brain_url,
+    )
+}
+
+fn open(
+    directory: &Path,
+    clock: Box<dyn Clock + Send + Sync>,
+    ids: Box<dyn IdSource>,
+    hook: Box<dyn Fn(&str) + Send + Sync>,
+    brain_url: Option<&str>,
 ) -> Result<Workspace, OpenError> {
     let mut builder = DirBuilder::new();
     builder.recursive(true).mode(0o700).create(directory)?;
@@ -148,21 +187,29 @@ pub fn open_workspace_with_hook(
     let new_ids = ids
         .id("ws_")
         .and_then(|workspace_id| ids.id("host_").map(|host_id| (workspace_id, host_id)));
-    let store = Store::open(&path, opened_at, new_ids, Box::new(hook))?;
+    let store = Store::open(&path, opened_at, new_ids, hook)?;
     let files = Files::new(directory)?;
     files.remove_stale_partials(opened_at, PARTIAL_AGE)?;
+    let jobs = directory.join("jobs");
+    private_dir(&jobs)?;
+    let brain = directory.join("brain");
+    private_dir(&brain)?;
+    let signal = Arc::new(Signal::default());
+    let changed = Arc::clone(&signal);
+    let connection = Connection::open(&brain, brain_url, Box::new(move || raise(&changed)))?;
     Ok(Workspace {
         opened_at,
-        clock: Box::new(clock),
-        ids: Box::new(ids),
+        clock,
+        ids,
         closed: AtomicBool::new(false),
         store,
         files,
         artifact_lock: Mutex::new(()),
         upload_lock: Mutex::new(()),
         picture: Mutex::new(None),
-        signal: Default::default(),
-        orphaned: Mutex::new(Vec::new()),
+        signal,
+        connection,
+        jobs,
         _lock: WorkspaceLock(lock),
     })
 }
@@ -180,9 +227,14 @@ impl Workspace {
         self.signal();
     }
     fn signal(&self) {
-        let (count, changed) = &self.signal;
-        *count.lock().unwrap_or_else(PoisonError::into_inner) += 1;
-        changed.notify_all();
+        raise(&self.signal);
+    }
+    pub(crate) fn closed(&self) -> bool {
+        self.closed.load(Ordering::SeqCst)
+    }
+    /// The way to the brain that this program uses.
+    pub fn brain(&self) -> &Connection {
+        &self.connection
     }
     pub(crate) fn signals(&self) -> u64 {
         *self.signal.0.lock().unwrap_or_else(PoisonError::into_inner)
@@ -190,7 +242,7 @@ impl Workspace {
     /// Waits until the workspace closes, the time passes or, when `seen` is
     /// given, something was signalled after it.
     pub(crate) fn wait(&self, seen: Option<u64>, timeout: Duration) {
-        let (count, changed) = &self.signal;
+        let (count, changed) = &*self.signal;
         let count = count.lock().unwrap_or_else(PoisonError::into_inner);
         let _ = changed.wait_timeout_while(count, timeout, |count| {
             !self.closed.load(Ordering::SeqCst) && seen.is_none_or(|seen| seen == *count)
@@ -208,61 +260,19 @@ impl Workspace {
             return Reply::refused(RefusalCode::Unavailable);
         }
         match query {
-            Query::OpenResult { result_id, version } => {
-                match self.card(session, &result_id, &version) {
-                    Ok((result, Some(_))) => Reply::Result {
-                        protocol: PROTOCOL,
-                        result,
-                    },
-                    _ => Reply::refused(RefusalCode::Unavailable),
-                }
-            }
-            Query::ReadArtifact {
-                result_id,
-                version,
-                offset,
-                length,
-            } => match self.card(session, &result_id, &version) {
-                Ok((_, Some(bytes))) => chunk(&bytes, offset, length),
-                _ => Reply::refused(RefusalCode::Unavailable),
+            Query::GetChat { channel_id } => match self.chat(session, channel_id) {
+                Ok(chat) => Reply::Chat {
+                    protocol: PROTOCOL,
+                    chat,
+                },
+                Err(code) => Reply::refused(code),
             },
-            Query::ReadPage {
-                result_id,
-                version,
+            Query::ReadFile {
+                file_id,
                 page,
                 offset,
                 length,
-            } => match self.card(session, &result_id, &version) {
-                Ok((card, Some(bytes))) => self.page(&card, &bytes, page, offset, length),
-                _ => Reply::refused(RefusalCode::Unavailable),
-            },
-            Query::GetOverview { view_ref } => {
-                let view = self
-                    .store
-                    .overview(session, view_ref, self.clock.now())
-                    .and_then(|mut view| {
-                        for result in &mut view.results {
-                            let id = result["resultId"].as_str().unwrap_or_default().to_owned();
-                            let version = result["version"].as_str().unwrap_or_default().to_owned();
-                            *result = match self.card(session, &id, &version) {
-                                Ok((card, _)) => card,
-                                Err(_) => {
-                                    serde_json::json!({"resultId":id,"version":version,"status":"unavailable","state":"changed_outside"})
-                                }
-                            };
-                        }
-                        // Last, so that a result going old or losing its file moves it.
-                        view.revision = shown_revision(&view)?;
-                        Ok(view)
-                    });
-                match view {
-                    Ok(view) => Reply::Ok {
-                        protocol: PROTOCOL,
-                        view,
-                    },
-                    Err(code) => Reply::refused(code),
-                }
-            }
+            } => self.read_file(session, &file_id, page, offset, length),
             Query::GetReceipt { command_id } => match self.store.receipt(session, &command_id) {
                 Ok(receipt) => Reply::Accepted {
                     protocol: PROTOCOL,
@@ -270,9 +280,60 @@ impl Workspace {
                 },
                 Err(code) => Reply::refused(code),
             },
-            Query::GetChat { .. } | Query::ReadFile { .. } => {
-                Reply::refused(RefusalCode::UnsupportedOperation)
+        }
+    }
+    fn chat(&self, session: &Session, channel_id: String) -> Result<ChatView, RefusalCode> {
+        let turns = self.store.turns(session, &channel_id)?;
+        let brain = self.connection.state();
+        // A device compares revisions to see whether its view changed.
+        let revision = if turns.is_empty() && brain == (BrainState::Missing { problem: None }) {
+            "0".into()
+        } else {
+            serde_json::to_vec(&(&turns, &brain))
+                .map(|shown| hex(&shown))
+                .map_err(|_| RefusalCode::StorageUnavailable)?
+        };
+        Ok(ChatView {
+            channel_id,
+            revision,
+            brain,
+            turns,
+        })
+    }
+    /// Part of a file Sandy handed over, or of the picture of one of its pages.
+    fn read_file(
+        &self,
+        session: &Session,
+        id: &str,
+        page: Option<u64>,
+        offset: u64,
+        length: u64,
+    ) -> Reply {
+        let refused = || Reply::refused(RefusalCode::Unavailable);
+        let Ok(artifact) = self.store.file(session, id) else {
+            return refused();
+        };
+        let Ok(bytes) = self.files.open(&artifact) else {
+            return refused();
+        };
+        let Some(page) = page else {
+            return chunk(&bytes, offset, length);
+        };
+        let Ok(mut last) = self.picture.lock() else {
+            return refused();
+        };
+        let digest = artifact.digest;
+        if !matches!(&*last, Some((of, number, _)) if *of == digest && *number == page) {
+            match page_png(&bytes, page) {
+                Ok(png) if png.len() <= MAX_PICTURE_BYTES => {
+                    *last = Some((digest, page, png));
+                }
+                _ => return refused(),
             }
+        }
+        match &*last {
+            Some((_, _, png)) => chunk(png, offset, length),
+            None => refused(),
         }
     }
     pub fn submit(&self, session: &Session, bytes: &[u8]) -> Reply {
@@ -282,7 +343,12 @@ impl Workspace {
         let request = decode_request(bytes);
         let changes = !matches!(request, Ok(Request::Query(_)) | Err(_));
         let reply = self.answer(session, request);
-        if changes && matches!(reply, Reply::Accepted { .. } | Reply::Input { .. }) {
+        if changes
+            && matches!(
+                reply,
+                Reply::Accepted { .. } | Reply::Input { .. } | Reply::Brain { .. }
+            )
+        {
             self.signal();
         }
         reply
@@ -290,7 +356,15 @@ impl Workspace {
     fn answer(&self, session: &Session, request: Result<Request, RefusalCode>) -> Reply {
         match request {
             Ok(Request::Query(query)) => self.query(session, query),
-            Ok(Request::ControlBrain(_)) => Reply::refused(RefusalCode::UnsupportedOperation),
+            Ok(Request::ControlBrain(request)) => {
+                match self.store.authorize(session, &request.authority_generation) {
+                    Ok(()) => Reply::Brain {
+                        protocol: PROTOCOL,
+                        brain: self.connection.control(request.control),
+                    },
+                    Err(code) => Reply::refused(code),
+                }
+            }
             Ok(Request::PutInput(request)) => match self.put_input(session, &request) {
                 Ok(input) => Reply::Input {
                     protocol: PROTOCOL,
@@ -302,7 +376,7 @@ impl Workspace {
                 let ids = self
                     .ids
                     .id("msg_")
-                    .and_then(|message| self.ids.id("chg_").map(|change| (message, change)));
+                    .and_then(|message| Ok((message, self.ids.id("chg_")?, self.ids.id("wrk_")?)));
                 match self.store.submit(session, &request, ids, self.clock.now()) {
                     Ok(receipt) => Reply::Accepted {
                         protocol: PROTOCOL,
@@ -319,52 +393,6 @@ impl Workspace {
                 self.store
                     .edit_queued(session, &request, ids, self.clock.now())
             }
-            Ok(Request::AnswerDecision(request)) => match self.store.answer_decision(
-                session,
-                &request,
-                self.ids.id("chg_"),
-                self.clock.now(),
-            ) {
-                Ok(receipt) => Reply::Accepted {
-                    protocol: PROTOCOL,
-                    receipt,
-                },
-                Err(RefusalCode::Conflict) => self
-                    .store
-                    .decision_difference(session, &request.decision_id, true)
-                    .map_or_else(
-                        || Reply::refused(RefusalCode::Conflict),
-                        |difference| Reply::Conflict {
-                            protocol: PROTOCOL,
-                            code: RefusalCode::Conflict,
-                            difference,
-                        },
-                    ),
-                Err(code) => Reply::refused(code),
-            },
-            Ok(Request::ReviseDirection(request)) => match self.store.revise_direction(
-                session,
-                &request,
-                self.ids.id("chg_"),
-                self.clock.now(),
-            ) {
-                Ok(receipt) => Reply::Accepted {
-                    protocol: PROTOCOL,
-                    receipt,
-                },
-                Err(RefusalCode::Conflict) => self
-                    .store
-                    .decision_difference(session, &request.direction_ref, false)
-                    .map_or_else(
-                        || Reply::refused(RefusalCode::Conflict),
-                        |difference| Reply::Conflict {
-                            protocol: PROTOCOL,
-                            code: RefusalCode::Conflict,
-                            difference,
-                        },
-                    ),
-                Err(code) => Reply::refused(code),
-            },
             Ok(Request::ControlWork(request)) => match self.store.control_work(
                 session,
                 &request,
@@ -375,17 +403,6 @@ impl Workspace {
                     protocol: PROTOCOL,
                     receipt,
                 },
-                Err(RefusalCode::Conflict) => self
-                    .store
-                    .decision_difference(session, &request.work_id, false)
-                    .map_or_else(
-                        || Reply::refused(RefusalCode::Conflict),
-                        |difference| Reply::Conflict {
-                            protocol: PROTOCOL,
-                            code: RefusalCode::Conflict,
-                            difference,
-                        },
-                    ),
                 Err(code) => Reply::refused(code),
             },
             Err(code) => Reply::refused(code),
@@ -452,25 +469,12 @@ impl Workspace {
             let staged = self.files.stage(&bytes).map_err(storage)?;
             self.files.promote(staged).map_err(storage)?;
             self.store.hook("after_input_promote");
-            let change = self.ids.id("chg_").map_err(storage)?;
             self.store
-                .record_input(&session.actor, request, digest, &change, self.clock.now())?;
+                .record_input(&session.actor, request, digest, self.clock.now())?;
         }
         // A copy left behind is removed when it is a day old.
         let _ = partial.remove();
         Ok(state(received, TransferState::Available))
-    }
-    #[doc(hidden)]
-    pub fn claim_next_queued(&self, target_work: &str) -> Result<Option<String>, RefusalCode> {
-        if self.closed.load(Ordering::SeqCst) {
-            return Err(RefusalCode::Unavailable);
-        }
-        let ids = self
-            .ids
-            .id("chg_")
-            .and_then(|change| self.ids.id("wrk_").map(|work| (change, work)))
-            .map_err(|_| RefusalCode::StorageUnavailable)?;
-        self.store.claim_next_queued(target_work, ids)
     }
     pub fn read_message(
         &self,
@@ -484,46 +488,6 @@ impl Workspace {
     }
 }
 
-pub use sandy_core::use_cases::attach_work::Interpretation;
-
-impl Workspace {
-    #[doc(hidden)]
-    pub fn verify_test_input(&self, message_id: &str, item_id: &str) -> Result<(), RefusalCode> {
-        if self.closed.load(Ordering::SeqCst) {
-            return Err(RefusalCode::Unavailable);
-        }
-        let change = self
-            .ids
-            .id("chg_")
-            .map_err(|_| RefusalCode::StorageUnavailable)?;
-        self.store.verify_test_input(message_id, item_id, change)
-    }
-    pub fn attach_work(
-        &self,
-        message_id: &str,
-        interpretation: Interpretation,
-    ) -> Result<(), RefusalCode> {
-        if self.closed.load(Ordering::SeqCst) {
-            return Err(RefusalCode::Unavailable);
-        }
-        let count = match &interpretation {
-            Interpretation::None => 0,
-            Interpretation::Outcomes(outcomes) => outcomes.len(),
-        };
-        let change = self
-            .ids
-            .id("chg_")
-            .map_err(|_| RefusalCode::StorageUnavailable)?;
-        let ids = (0..count)
-            .map(|_| Ok((self.ids.id("wrk_")?, self.ids.id("qst_")?)))
-            .collect::<io::Result<Vec<_>>>()
-            .map_err(|_| RefusalCode::StorageUnavailable)?;
-        self.store
-            .attach_work(message_id, interpretation, change, ids)
-    }
-}
-
-pub use crate::store::{Check, CheckOutcome, PublishResult, Verdict};
 fn hex(bytes: &[u8]) -> String {
     Sha256::digest(bytes)
         .iter()
@@ -598,103 +562,6 @@ impl Workspace {
     pub fn set_test_flush_failure(&self, fail: bool) {
         self.files.fail_flush(fail);
     }
-    #[doc(hidden)]
-    /// Injects a verdict for storage tests.
-    pub fn publish_result(
-        &self,
-        session: &Session,
-        result: PublishResult,
-    ) -> Result<(), RefusalCode> {
-        if self.closed.load(Ordering::SeqCst) {
-            return Err(RefusalCode::Unavailable);
-        }
-        let _guard = self
-            .artifact_lock
-            .lock()
-            .map_err(|_| RefusalCode::StorageUnavailable)?;
-        self.store.authorize_publish(session, &result)?;
-        let staged = self
-            .files
-            .stage(&result.bytes)
-            .map_err(|_| RefusalCode::StorageUnavailable)?;
-        self.store.hook("before_promote");
-        let artifact = self
-            .files
-            .promote(staged)
-            .map_err(|_| RefusalCode::StorageUnavailable)?;
-        self.store.hook("after_promote_before_commit");
-        self.store.publish(
-            session,
-            &result,
-            &artifact,
-            &self.files,
-            self.ids
-                .id("chg_")
-                .map_err(|_| RefusalCode::StorageUnavailable)?,
-        )?;
-        self.store.hook("after_commit_before_reply");
-        Ok(())
-    }
-    /// The card of a result as it stands now, and the bytes of its file when
-    /// they are still the checked ones. Nothing else is ever served.
-    fn card(
-        &self,
-        session: &Session,
-        id: &str,
-        version: &str,
-    ) -> Result<(serde_json::Value, Option<Vec<u8>>), RefusalCode> {
-        let _guard = self
-            .artifact_lock
-            .lock()
-            .map_err(|_| RefusalCode::Unavailable)?;
-        let (mut card, artifact) = self.store.result(session, id, version)?;
-        let Ok(bytes) = self.files.open(&artifact) else {
-            card["status"] = "unavailable".into();
-            card["state"] = "changed_outside".into();
-            card["current"] = false.into();
-            return Ok((card, None));
-        };
-        let source = card["source"]["sourceId"].as_str().unwrap_or_default();
-        if card["state"] == "checked"
-            && source.starts_with("inp_")
-            && Inputs(&self.files).read(source).is_none()
-        {
-            card["status"] = "incomplete".into();
-            card["state"] = "incomplete".into();
-            card["current"] = false.into();
-        }
-        Ok((card, Some(bytes)))
-    }
-    fn page(
-        &self,
-        card: &serde_json::Value,
-        bytes: &[u8],
-        page: u64,
-        offset: u64,
-        length: u64,
-    ) -> Reply {
-        let artifact = &card["artifact"];
-        let (Some("application/pdf"), Some(digest)) =
-            (artifact["mediaType"].as_str(), artifact["digest"].as_str())
-        else {
-            return Reply::refused(RefusalCode::Unavailable);
-        };
-        let Ok(mut last) = self.picture.lock() else {
-            return Reply::refused(RefusalCode::Unavailable);
-        };
-        if !matches!(&*last, Some((of, number, _)) if of == digest && *number == page) {
-            match page_png(bytes, page) {
-                Ok(png) if png.len() <= MAX_PICTURE_BYTES => {
-                    *last = Some((digest.into(), page, png));
-                }
-                _ => return Reply::refused(RefusalCode::Unavailable),
-            }
-        }
-        match &*last {
-            Some((_, _, png)) => chunk(png, offset, length),
-            None => Reply::refused(RefusalCode::Unavailable),
-        }
-    }
     pub fn collect_orphans(
         &self,
         now: UnixMillis,
@@ -706,20 +573,5 @@ impl Workspace {
             .map_err(|_| RefusalCode::StorageUnavailable)?;
         self.store
             .collect_orphans(&[&self.files.staging, &self.files.objects], now, grace)
-    }
-}
-
-pub use crate::store::attempts::{Lane, MenuJob, Use};
-impl Workspace {
-    pub fn add_menu_job(
-        &self,
-        session: &Session,
-        work_id: &str,
-        job: &MenuJob,
-    ) -> Result<(), RefusalCode> {
-        if self.closed.load(Ordering::SeqCst) {
-            return Err(RefusalCode::Unavailable);
-        }
-        self.store.add_menu_job(session, work_id, job)
     }
 }
