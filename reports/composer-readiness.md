@@ -74,7 +74,7 @@ No character was lost, the caret stayed where expected and focus stayed in the e
 
 ## Words and first screen
 
-- The plus button says **Add** at every width and text size. Send takes its own line when the tools leave it no room. Dictation and formatting stay as icons on a phone, with a name for screen readers and on long press.
+- The plus button says **Add files** at every width and text size. Send takes its own line when the tools leave it no room. Dictation and formatting stay as icons on a phone, with a name for screen readers and on long press.
 - Send is never greyed out. Pressed with nothing to send, it moves the cursor into the box, opens the keyboard and reads the line that explains again.
 - An empty box has one microphone, for dictation. Live voice is in the Add menu. On a phone, Format shows only for a selection or formatted words.
 - Actions in the menu say what they are for ("Create: a PDF, a document or an image") and no longer show the typed shortcut. The shortcut still works.
