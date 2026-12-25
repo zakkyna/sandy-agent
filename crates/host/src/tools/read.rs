@@ -222,7 +222,7 @@ fn not_read(page: &Value) -> bool {
 /// The text of a file line by line, for comparing: what read_file gives, without
 /// what it says about the file. An empty line stands where a sheet, a slide or a
 /// page begins, and nowhere else. None for a picture, for what is no text and for
-/// a PDF that was not read whole.
+/// what was not read whole.
 pub(super) fn lines(file: &Path, stop: &dyn Cancellation) -> Option<Vec<String>> {
     let extension = extension(file);
     let text = match extension.as_str() {
@@ -236,7 +236,12 @@ pub(super) fn lines(file: &Path, stop: &dyn Cancellation) -> Option<Vec<String>>
             let page = |page| format!("\u{c}\n{}\n", words(page));
             pages.iter().map(page).collect()
         }
-        other => text_of(file, other, false, stop).ok()??,
+        other => {
+            if !ZIPPED.contains(&other) && fs::metadata(file).ok()?.len() > PLAIN {
+                return None;
+            }
+            text_of(file, other, false, stop).ok()??
+        }
     };
     let mut lines = Vec::new();
     // Some programs put a mark in front that nobody sees.

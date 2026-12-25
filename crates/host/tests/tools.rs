@@ -371,11 +371,18 @@ fn files_that_cannot_be_compared_are_said_to_be_so() {
         assert!(said.contains("too long or too different"), "{said}");
     }
     assert!(started.elapsed() < std::time::Duration::from_secs(30));
-    let why = job.refused(
-        "compare_files",
-        json!({"original":"attached/a.zip","new":"out/long.txt"}),
-    );
-    assert!(why.contains("cannot be compared"), "{why}");
+    // Only the start of a very long text is read, so nothing is said of it.
+    let huge = format!("{}\n", "a word ".repeat(1_000)).repeat(2_900);
+    let job = job
+        .with("attached/huge.txt", format!("{huge}the end"))
+        .with("out/huge.txt", format!("{huge}another end"));
+    for (original, new) in [
+        ("attached/a.zip", "out/long.txt"),
+        ("attached/huge.txt", "out/huge.txt"),
+    ] {
+        let why = job.refused("compare_files", json!({"original":original,"new":new}));
+        assert!(why.contains("cannot be compared"), "{why}");
+    }
 }
 
 // Use: a cheap model behind the running app sent the list of files as a text,

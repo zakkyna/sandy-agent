@@ -196,6 +196,7 @@ void main() {
     expect(place!.renamed, ['2026-10/a 2.txt', 'c 2.txt']);
   });
 
+  // Use: the receipts are saved into a folder that has some of the names already.
   testWidgets('the card names what was saved under another name', (
     tester,
   ) async {

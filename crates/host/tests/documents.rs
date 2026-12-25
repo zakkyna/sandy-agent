@@ -1119,6 +1119,19 @@ fn a_card_says_nothing_only_when_it_cannot() {
     );
 }
 
+// Fault: a judge found that quotation marks inside a cell were dropped, so a
+// change of them was not said, and that one in a size held two cells together.
+#[test]
+fn quotation_marks_inside_a_cell_are_part_of_it() {
+    let given = "no,item,price\n1,\"a \"\"new\"\" lamp\",42\n2,pipe 3\",10\n3,rope,5\n";
+    let new = given.replace("\"a \"\"new\"\" lamp\"", "a new lamp");
+    let (card, _) = card_of(&[("list.csv", given.as_bytes())], "list.csv", new);
+    assert_eq!(counts(&card), [1, 0, 0], "{card}");
+    let new = given.replace("3\",10", "3,\"10\"");
+    let (card, _) = card_of(&[("list.csv", given.as_bytes())], "list.csv", new);
+    assert_eq!(counts(&card), [1, 0, 0], "{card}");
+}
+
 // Use: a January list and a February list that holds the January rows and more.
 // A change to January is compared with January, not with the longer file.
 #[test]

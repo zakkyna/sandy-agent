@@ -1,9 +1,7 @@
 //! `make_document` and the pictures of HTML and SVG, with the real helper in its
 //! real confinement, on files and listeners the tests made themselves.
-use sandy_core::agent::{Call, Outcome, Picture, Tools};
-use sandy_core::ports::Cancellation;
+use sandy_core::agent::Tools;
 use sandy_host::tools::Toolbox;
-use serde_json::{Value, json};
 #[cfg(target_os = "macos")]
 #[allow(dead_code)]
 #[path = "common/desk.rs"]
@@ -28,7 +26,10 @@ fn without_a_mac_no_document_is_made() {
 #[cfg(target_os = "macos")]
 mod mac {
     use super::*;
+    use sandy_core::agent::{Call, Outcome, Picture};
+    use sandy_core::ports::Cancellation;
     use sandy_host::agent::run_until_idle;
+    use serde_json::{Value, json};
     use std::fs;
     use std::io::{Read, Write};
     use std::net::{TcpListener, TcpStream};

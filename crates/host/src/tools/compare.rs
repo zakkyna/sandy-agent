@@ -50,15 +50,20 @@ struct Line {
     cells: Vec<String>,
 }
 
-/// The cells of a row. A quotation mark holds what stands between two together.
+/// The cells of a row. A cell that begins with a quotation mark goes on to the
+/// next single one; two in a row stand for one. Any other is part of the cell.
 fn cells(line: &str, between: char) -> Vec<String> {
     let mut cells = vec![String::new()];
     let mut quoted = false;
-    for c in line.chars() {
+    let mut rest = line.chars().peekable();
+    while let Some(c) = rest.next() {
+        let cell = cells.last_mut().expect("one is there");
         match c {
-            '"' => quoted = !quoted,
+            '"' if quoted && rest.next_if_eq(&'"').is_some() => cell.push('"'),
+            '"' if quoted => quoted = false,
+            '"' if cell.trim().is_empty() => quoted = true,
             c if c == between && !quoted => cells.push(String::new()),
-            c => cells.last_mut().expect("one is there").push(c),
+            c => cell.push(c),
         }
     }
     for cell in &mut cells {
