@@ -101,7 +101,7 @@ fn play(seen: &Seen, step: Result<Step, Trouble>) -> Reply {
         Err(Trouble::Limit { .. }) => {
             Reply::Later(60, json!({"error":{"code":"rate_limit_exceeded"}}))
         }
-        Err(Trouble::Offline) => refuse(503, "unavailable"),
+        Err(Trouble::Offline | Trouble::Failed) => refuse(503, "unavailable"),
         Err(Trouble::TooLong) => refuse(400, "context_length_exceeded"),
         Err(Trouble::Broken) => refuse(400, "invalid_request"),
         // What only the free models answer with; their tests play it themselves.

@@ -206,7 +206,7 @@ fn every_failure_is_one_trouble() {
         ),
         (
             Box::new(move || Reply::Json(503, json!({"detail":"later"}))),
-            Trouble::Offline,
+            Trouble::Failed,
         ),
         (
             Box::new(move || Reply::Json(429, error("x"))),
@@ -231,11 +231,11 @@ fn every_failure_is_one_trouble() {
         ),
         (
             Box::new(move || Reply::Events(half.clone())),
-            Trouble::Offline,
+            Trouble::Failed,
         ),
         (
             Box::new(|| Reply::Raw("HTTP/1.1 200 OK\r\nContent-Length: 999\r\n\r\ndata: {".into())),
-            Trouble::Offline,
+            Trouble::Failed,
         ),
         (
             Box::new(|| {
@@ -247,11 +247,11 @@ fn every_failure_is_one_trouble() {
         ),
         (
             Box::new(|| Reply::Events(vec![json!({"type":"response.incomplete","response":{}})])),
-            Trouble::Broken,
+            Trouble::Failed,
         ),
         (
             Box::new(|| Reply::Events(vec![json!({"type":"error","code":"server_error"})])),
-            Trouble::Offline,
+            Trouble::Failed,
         ),
         // Completed, but with neither words nor a call.
         (

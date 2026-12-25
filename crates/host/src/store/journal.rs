@@ -88,7 +88,7 @@ fn code(trouble: Trouble) -> &'static str {
         Trouble::NoCredit => "no_credit",
         Trouble::Blocked => "blocked",
         Trouble::Charged => "charged",
-        Trouble::Offline => "offline",
+        Trouble::Offline | Trouble::Failed => "offline",
         Trouble::TooLong => "too_long",
         Trouble::Broken => "broken",
     }
@@ -288,7 +288,7 @@ impl Store {
             | Trouble::NoModel { until } => {
                 until.map(|until| if until.0 > now.0 { until.0 } else { later })
             }
-            Trouble::Offline => Some(later),
+            Trouble::Offline | Trouble::Failed => Some(later),
             _ => None,
         }
         .map(|at| at as i64);

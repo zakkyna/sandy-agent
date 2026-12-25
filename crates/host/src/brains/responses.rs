@@ -6,7 +6,7 @@ use sandy_core::agent::{Call, Entry, Outcome, Step, ToolSpec, Trouble, Usage};
 use sandy_core::ports::UnixMillis;
 use serde_json::{Value, json};
 use std::collections::HashSet;
-use std::io::{BufRead, Read};
+use std::io::Read;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 /// ChatGPT sign-in takes function tools only inside a group. llama-server takes
@@ -243,13 +243,13 @@ pub fn failure(status: Option<u16>, error: &Value, retry_after: Option<u64>) -> 
         }
         (_, Some(401)) => Failure::Unauthorized,
         (_, Some(429)) => limit,
-        (_, Some(500..)) => Trouble::Offline.into(),
+        (_, Some(500..)) => Trouble::Failed.into(),
         (
             "server_error"
             | "subscription_sharing_usage_unavailable"
             | "subscription_sharing_user_unavailable",
             _,
-        ) => Trouble::Offline.into(),
+        ) => Trouble::Failed.into(),
         _ => Trouble::Broken.into(),
     }
 }
@@ -281,10 +281,7 @@ pub fn answer(response: http::Response, ends: &[&str]) -> End {
             Ok(line) => line,
             Err(_) if reader.limit() == 0 => return End::Lost(Trouble::TooLong),
             // Cut off on the way.
-            Err(_) if reader.fill_buf().is_ok_and(|rest| !rest.is_empty()) => {
-                return End::Lost(Trouble::Broken);
-            }
-            Err(_) => return End::Lost(Trouble::Offline),
+            Err(_) => return End::Lost(Trouble::Failed),
         };
         if let Some(rest) = line.strip_prefix("data:") {
             data.push_str(rest.strip_prefix(' ').unwrap_or(rest));
@@ -305,7 +302,7 @@ pub fn answer(response: http::Response, ends: &[&str]) -> End {
                 return End::Done(items, response);
             }
             "response.failed" => return End::Failed(event["response"].take()),
-            "response.incomplete" => return End::Lost(Trouble::Broken),
+            "response.incomplete" => return End::Lost(Trouble::Failed),
             "error" => return End::Failed(event),
             _ => {}
         }

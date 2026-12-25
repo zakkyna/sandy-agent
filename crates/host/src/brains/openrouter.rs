@@ -9,6 +9,7 @@ use sandy_core::ports::UnixMillis;
 use sandy_core::protocol_chat::{FreeSteps, Promise, SignInProblem, WayFacts};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
+use std::cell::Cell;
 use std::io;
 use std::net::{Ipv4Addr, Ipv6Addr, TcpListener};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -43,6 +44,9 @@ pub const MODELS: &[Free] = &[
 
 /// About how many small jobs OpenRouter's free requests of a day are enough for.
 const JOBS_A_DAY: u32 = 7;
+
+/// The most requests one step may cost.
+pub const AT_MOST: u32 = 3;
 
 /// What a model that cannot see is told in the place of the pictures.
 const NOT_SHOWN: &str = "(The picture could not be shown to you: no model that sees pictures answered. Go on with the text above, and tell the person what you could not check.)";
@@ -312,8 +316,13 @@ pub enum Sight {
 
 /// Why a free model gave no step.
 pub enum No {
-    /// Another model may do.
-    Next(Trouble),
+    /// Its company has no room for it, for this long when it says.
+    Busy(Option<u64>),
+    /// The model was reached and no whole step came of it.
+    Failed,
+    /// The model is not to be had.
+    Gone,
+    /// Another model does not help.
     Trouble(Trouble),
     /// The key is not taken any more.
     Key,
@@ -321,6 +330,8 @@ pub enum No {
     Charged,
     /// The request was not put right for this model.
     Shape,
+    /// This step has cost as many requests as it may.
+    Spent,
 }
 
 fn soon(seconds: Option<u64>) -> Option<UnixMillis> {
@@ -357,10 +368,9 @@ fn refusal(
         .collect();
     eprintln!("brain: request failed, status {status:?}, type {logged}");
     let retry = metadata["retry_after_seconds"].as_u64().or(retry);
-    let busy = || No::Next(Trouble::Busy { until: soon(retry) });
     match (kind, status) {
-        _ if metadata["limit_source"] == "upstream_provider_shared_pool" => busy(),
-        ("provider_overloaded" | "provider_unavailable", _) => busy(),
+        _ if metadata["limit_source"] == "upstream_provider_shared_pool" => No::Busy(retry),
+        ("provider_overloaded" | "provider_unavailable", _) => No::Busy(retry),
         (
             "context_length_exceeded"
             | "max_tokens_exceeded"
@@ -385,14 +395,13 @@ fn refusal(
             None if used_up() => Trouble::Limit { until: tomorrow() },
             None => Trouble::MinuteLimit { until: soon(retry) },
         }),
-        // Under Sandy's rules no company takes it: that does not pass by itself.
-        ("not_found", _) | (_, Some(404)) => No::Next(Trouble::NoModel { until: None }),
-        (_, Some(503)) => No::Next(Trouble::NoModel { until: soon(retry) }),
+        ("not_found", _) | (_, Some(404 | 410)) => No::Gone,
+        (_, Some(503)) => No::Busy(retry),
         // "unmapped" says nothing by itself: with a status that refuses the
         // request, the status counts.
         ("server" | "server_error" | "timeout", _)
         | ("unmapped", None)
-        | (_, Some(408 | 500..)) => No::Trouble(Trouble::Offline),
+        | (_, Some(408 | 500..)) => No::Failed,
         (_, Some(400 | 422)) => No::Shape,
         _ => No::Trouble(Trouble::Broken),
     }
@@ -405,6 +414,8 @@ pub struct Asked<'a> {
     pub rules: &'a str,
     pub talk: &'a [Entry],
     pub tools: &'a [ToolSpec],
+    /// The requests this step has cost so far.
+    pub requests: Cell<u32>,
 }
 
 impl Asked<'_> {
@@ -439,6 +450,10 @@ impl Asked<'_> {
     }
 
     fn post(&self, free: &Free, talk: &[Entry], apart: bool, cut: &Cut) -> Result<Step, No> {
+        if self.requests.get() == AT_MOST {
+            return Err(No::Spent);
+        }
+        self.requests.set(self.requests.get() + 1);
         let model = free.model;
         let mut provider = json!({"max_price":{"prompt":0,"completion":0},
             "data_collection":"deny","only":[free.slug]});
@@ -465,7 +480,13 @@ impl Asked<'_> {
             300,
             cut,
         )
-        .map_err(|_| No::Trouble(Trouble::Offline))?;
+        .map_err(|error| {
+            if http::reached(&error) {
+                No::Failed
+            } else {
+                No::Trouble(Trouble::Offline)
+            }
+        })?;
         let (status, retry, reset) = (response.status, response.retry_after, response.reset);
         let used_up = || matches!(count(self.base, self.key, cut), Ok(Some(c)) if c.left == 0);
         match responses::answer(response, &["response.completed", "response.done"]) {
@@ -475,11 +496,10 @@ impl Asked<'_> {
                 }
                 match response["status"].as_str() {
                     Some("failed") => Err(refusal(None, &response, None, None, used_up)),
-                    Some("incomplete") => Err(No::Trouble(Trouble::Broken)),
+                    Some("incomplete") => Err(No::Failed),
                     _ => {
                         let used = responses::usage(&response);
-                        let mut step = responses::read(items, used)
-                            .map_err(|_| No::Trouble(Trouble::Broken))?;
+                        let mut step = responses::read(items, used).map_err(|_| No::Failed)?;
                         step.keep = step.keep.map(|items| {
                             let items: Value = serde_json::from_str(&items).unwrap_or_default();
                             json!({"model":model,"items":items}).to_string()
@@ -490,6 +510,7 @@ impl Asked<'_> {
             }
             End::Refused(body) => Err(refusal(Some(status), &body["error"], retry, reset, used_up)),
             End::Failed(event) => Err(refusal(None, &event, None, None, used_up)),
+            End::Lost(Trouble::Failed) => Err(No::Failed),
             End::Lost(trouble) => Err(No::Trouble(trouble)),
         }
     }

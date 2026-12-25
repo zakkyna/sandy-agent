@@ -687,6 +687,201 @@ fn a_refusal_is_remembered_for_the_pictures_it_was_about() {
     assert_eq!(openrouter.models_asked()[before..], [GLM]);
 }
 
+const THIRD: &str = "pretend/third:free";
+const FOURTH: &str = "pretend/fourth:free";
+
+#[rustfmt::skip]
+static FOUR: [FreeModel; 4] = [
+    FreeModel { model: GLM, company: "Decart", slug: "decart", pictures: false, days_kept: 0, trains: false },
+    FreeModel { model: FLINT, company: "Recursive", slug: "recursive", pictures: false, days_kept: 30, trains: false },
+    FreeModel { model: THIRD, company: "Third", slug: "third", pictures: false, days_kept: 0, trains: false },
+    FreeModel { model: FOURTH, company: "Fourth", slug: "fourth", pictures: false, days_kept: 0, trains: false },
+];
+
+/// The first model answers with `no`, every other says hi.
+fn only_the_first_fails(openrouter: &Pretend, no: impl Fn() -> Reply + Send + 'static) {
+    openrouter.answer(move |body| match body["model"].as_str() {
+        Some(GLM) => no(),
+        _ => hi(),
+    });
+}
+
+type Faults = Vec<(&'static str, fn() -> Reply)>;
+
+fn server_faults() -> Faults {
+    vec![
+        ("a server error", || refusal(500, "", json!({}))),
+        ("a broken-off stream", || {
+            Reply::Events(vec![json!({"type":"response.created"})])
+        }),
+        ("no status at all", || Reply::Raw(String::new())),
+        ("an empty answer", || done("response.completed", &[], 0.0)),
+        ("a cut-off answer", || {
+            Reply::Events(vec![json!({"type":"response.incomplete","response":{}})])
+        }),
+    ]
+}
+
+// Fault: one company's server fails, or its answer does not arrive whole. The
+// step is asked of the next model and the job goes on.
+#[test]
+fn a_bad_step_is_asked_of_the_next_model() {
+    let openrouter = Pretend::new();
+    openrouter.signed_in();
+    for (what, no) in server_faults() {
+        let brain = openrouter.open();
+        only_the_first_fails(&openrouter, no);
+        let before = openrouter.requests().len();
+        assert_eq!(ask(&brain).map(|step| step.say), Ok("hi".into()), "{what}");
+        assert_eq!(openrouter.models_asked()[before..], [GLM, FLINT], "{what}");
+        // When the other fails too, the trouble is said.
+        openrouter.answer(move |_| no());
+        assert_eq!(ask(&brain), Err(Trouble::Failed), "{what}");
+    }
+}
+
+// Fault: a model fails again and again. After the third time in a quarter of an
+// hour it rests, so that it does not use up the day's requests.
+#[test]
+fn a_model_that_fails_three_times_rests() {
+    let openrouter = Pretend::new();
+    let brain = openrouter.signed_in();
+    only_the_first_fails(&openrouter, || refusal(500, "", json!({})));
+    for _ in 0..4 {
+        ask(&brain).unwrap();
+    }
+    let asked = openrouter.models_asked();
+    assert_eq!(asked, [GLM, FLINT, GLM, FLINT, GLM, FLINT, FLINT]);
+}
+
+// Fault: a busy company rests for the time it names. When all rest, nothing is
+// sent and the wait is until the first of them is free again.
+#[test]
+fn resting_models_are_not_asked() {
+    let openrouter = Pretend::new();
+    let brain = openrouter.signed_in();
+    openrouter.answer(|body| {
+        let seconds = if body["model"] == GLM { 300 } else { 100 };
+        refusal(503, "", json!({"retry_after_seconds":seconds}))
+    });
+    let soonest = now_ms() + 100_000;
+    for _ in 0..2 {
+        let Err(Trouble::Busy { until: Some(until) }) = ask(&brain) else {
+            panic!("busy");
+        };
+        assert!(until.0.abs_diff(soonest) < 10_000, "{until:?}");
+    }
+    assert_eq!(openrouter.requests().len(), 2);
+}
+
+// Fault: a model was taken away. It rests, and the public list is read again.
+#[test]
+fn a_model_that_is_gone_rests_and_the_list_is_read_again() {
+    let openrouter = Pretend::new();
+    let brain = openrouter.signed_in();
+    only_the_first_fails(&openrouter, || refusal(404, "", json!({})));
+    ask(&brain).unwrap();
+    ask(&brain).unwrap();
+    assert_eq!(openrouter.models_asked(), [GLM, FLINT, FLINT]);
+    assert_eq!(openrouter.asked("/api/v1/models").len(), 2);
+}
+
+// Fault: a request that is refused as malformed is tried with one other model
+// and no further, and one step never costs more than three requests.
+#[test]
+fn a_step_is_not_shopped_around() {
+    let openrouter = Pretend::new();
+    openrouter.world.lock().unwrap().listed = vec![GLM, FLINT, THIRD, FOURTH];
+    openrouter.signed_in();
+    let anew = || {
+        let brain = openrouter.open();
+        brain.use_models(&FOUR);
+        brain
+    };
+    openrouter.answer(|_| refusal(400, "", json!({"error_type":"invalid_request"})));
+    assert_eq!(ask(&anew()), Err(Trouble::Broken));
+    assert_eq!(openrouter.models_asked(), [GLM, FLINT]);
+    openrouter.answer(|_| refusal(500, "", json!({})));
+    assert_eq!(ask(&anew()), Err(Trouble::Failed));
+    assert_eq!(openrouter.models_asked()[2..], [GLM, FLINT, THIRD]);
+}
+
+// Misuse: a company refuses what is in the request. No other company is asked
+// to take it.
+#[test]
+fn refused_content_is_not_asked_of_another_company() {
+    let openrouter = Pretend::new();
+    let brain = openrouter.signed_in();
+    openrouter.answer(|_| refusal(403, "", json!({"error_type":"content_policy_violation"})));
+    assert_eq!(ask(&brain), Err(Trouble::Blocked));
+    assert_eq!(openrouter.models_asked(), [GLM]);
+}
+
+// Use: in the middle of a job the model that made the last step goes on. A new
+// message starts at the top of the list again.
+#[test]
+fn a_job_goes_on_with_the_model_of_its_last_step() {
+    let openrouter = Pretend::new();
+    let brain = openrouter.signed_in();
+    openrouter.answer(|body| match body["model"].as_str() {
+        Some(GLM) => refusal(500, "", json!({})),
+        _ => done(
+            "response.completed",
+            &[json!({"type":"function_call","call_id":"c1","name":"list_files","arguments":"{}"})],
+            0.0,
+        ),
+    });
+    let first = ask(&brain).unwrap();
+    openrouter.answer(|_| hi());
+    let mut talk = vec![
+        person(),
+        Entry::Said {
+            text: String::new(),
+            files: vec![],
+            keep: first.keep,
+        },
+        Entry::Call(first.calls[0].clone()),
+        Entry::Outcome {
+            call: "c1".into(),
+            outcome: Outcome::Refused("No.".into()),
+        },
+    ];
+    next(&brain, &talk).unwrap();
+    assert_eq!(openrouter.models_asked().pop().unwrap(), FLINT);
+    talk.push(person());
+    next(&brain, &talk).unwrap();
+    assert_eq!(openrouter.models_asked().pop().unwrap(), GLM);
+}
+
+// Use: the person presses Stop while a model is answering. No other model is
+// asked after that.
+#[test]
+fn after_stop_no_other_model_is_asked() {
+    struct Pressed(std::sync::atomic::AtomicBool);
+    impl Cancellation for Pressed {
+        fn cancelled(&self) -> bool {
+            self.0.load(Ordering::SeqCst)
+        }
+    }
+    let openrouter = Pretend::new();
+    let brain = openrouter.signed_in();
+    let stop = Arc::new(Pressed(Default::default()));
+    let press = stop.clone();
+    let (left, gone) = std::sync::mpsc::channel();
+    openrouter.answer(move |_| {
+        press.0.store(true, Ordering::SeqCst);
+        Reply::Hold(vec![json!({"type":"response.created"})], left.clone())
+    });
+    assert!(
+        brain
+            .next("Be Sandy.", &[person()], &[tool()], stop.as_ref())
+            .is_err()
+    );
+    gone.recv_timeout(Duration::from_secs(5)).unwrap();
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(openrouter.requests().len(), 1);
+}
+
 // Fault: free models come and go.
 #[test]
 fn only_listed_models_are_asked_and_none_left_is_said() {
@@ -779,27 +974,33 @@ fn a_used_up_day_is_known_from_the_count() {
 #[test]
 fn every_refusal_has_its_own_word() {
     let openrouter = Pretend::new();
-    let brain = openrouter.signed_in();
+    openrouter.signed_in();
+    // Each is asked of a brain that remembers no resting model.
+    let ask_anew = |_: ()| ask(&openrouter.open());
     openrouter.answer(|_| refusal(402, "", json!({"error_type":"payment_required"})));
-    assert_eq!(ask(&brain), Err(Trouble::NoCredit));
+    assert_eq!(ask_anew(()), Err(Trouble::NoCredit));
     openrouter.answer(|_| refusal(403, "", json!({"error_type":"permission_denied"})));
-    assert_eq!(ask(&brain), Err(Trouble::Blocked));
+    assert_eq!(ask_anew(()), Err(Trouble::Blocked));
     openrouter.answer(|_| refusal(503, "", json!({})));
     assert!(matches!(
-        ask(&brain),
-        Err(Trouble::NoModel { until: Some(_) })
+        ask_anew(()),
+        Err(Trouble::Busy { until: Some(_) })
     ));
     // No company takes the request under Sandy's rules: asking again by itself
     // every minute would never end.
     openrouter.answer(|_| refusal(404, "", json!({})));
-    assert_eq!(ask(&brain), Err(Trouble::NoModel { until: None }));
+    let in_an_hour = now_ms() + 3_600_000;
+    let Err(Trouble::NoModel { until: Some(until) }) = ask_anew(()) else {
+        panic!("gone");
+    };
+    assert!(until.0.abs_diff(in_an_hour) < 10_000);
     openrouter.answer(|_| refusal(400, "", json!({"error_type":"context_length_exceeded"})));
-    assert_eq!(ask(&brain), Err(Trouble::TooLong));
+    assert_eq!(ask_anew(()), Err(Trouble::TooLong));
     openrouter.answer(|_| refusal(500, "", json!({"error_type":"server"})));
-    assert_eq!(ask(&brain), Err(Trouble::Offline));
+    assert_eq!(ask_anew(()), Err(Trouble::Failed));
     // The other documented types, by their type alone.
     for (kind, trouble) in [
-        ("timeout", Trouble::Offline),
+        ("timeout", Trouble::Failed),
         // With this status the request itself is refused.
         ("unmapped", Trouble::Broken),
         ("content_policy_violation", Trouble::Blocked),
@@ -809,7 +1010,7 @@ fn every_refusal_has_its_own_word() {
         ("string_too_long", Trouble::TooLong),
     ] {
         openrouter.answer(move |_| refusal(400, "", json!({"error_type":kind})));
-        assert_eq!(ask(&brain), Err(trouble), "{kind}");
+        assert_eq!(ask_anew(()), Err(trouble), "{kind}");
     }
 }
 
@@ -818,38 +1019,39 @@ fn every_refusal_has_its_own_word() {
 #[test]
 fn both_ends_and_errors_inside_the_stream_are_read() {
     let openrouter = Pretend::new();
-    let brain = openrouter.signed_in();
+    openrouter.signed_in();
+    let ask_anew = || ask(&openrouter.open());
     openrouter.answer(|_| done("response.done", &[says("hi")], 0.0));
-    assert_eq!(ask(&brain).unwrap().say, "hi");
+    assert_eq!(ask_anew().unwrap().say, "hi");
     openrouter.answer(|_| {
         Reply::Events(vec![json!({"type":"response.failed","response":{
             "error_type":"payment_required",
             "error":{"code":"server_error","message":"no"}}})])
     });
-    assert_eq!(ask(&brain), Err(Trouble::NoCredit));
+    assert_eq!(ask_anew(), Err(Trouble::NoCredit));
     openrouter.answer(|_| {
         Reply::Events(vec![json!({"type":"error","code":"server_error",
             "error_type":"provider_overloaded","message":"no"})])
     });
-    assert!(matches!(ask(&brain), Err(Trouble::Busy { .. })));
+    assert!(matches!(ask_anew(), Err(Trouble::Busy { .. })));
     // A plain error says no more than its code, and so may a failed answer.
     openrouter.answer(|_| {
         Reply::Events(vec![
             json!({"type":"error","code":"rate_limit_exceeded","message":"no"}),
         ])
     });
-    assert!(matches!(ask(&brain), Err(Trouble::MinuteLimit { .. })));
+    assert!(matches!(ask_anew(), Err(Trouble::MinuteLimit { .. })));
     openrouter.answer(|_| {
         Reply::Events(vec![json!({"type":"response.failed","response":{
             "error":{"code":"server_error","message":"no"}}})])
     });
-    assert_eq!(ask(&brain), Err(Trouble::Offline));
+    assert_eq!(ask_anew(), Err(Trouble::Failed));
     openrouter.answer(|_| {
         Reply::Events(vec![
             json!({"type":"error","error_type":"unmapped","message":"no"}),
         ])
     });
-    assert_eq!(ask(&brain), Err(Trouble::Offline));
+    assert_eq!(ask_anew(), Err(Trouble::Failed));
 }
 
 // Fault: the person deleted the key on OpenRouter.

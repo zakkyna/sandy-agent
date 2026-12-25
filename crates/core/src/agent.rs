@@ -110,6 +110,9 @@ pub enum Trouble {
     /// A price was reported where none may be.
     Charged,
     Offline,
+    /// The maker was reached and no step came of it. The person is told what
+    /// [`Trouble::Offline`] says.
+    Failed,
     /// More than the brain or one job can hold.
     TooLong,
     Broken,
