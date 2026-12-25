@@ -4,11 +4,11 @@
 
 The [product specification](../SANDY-AGENT.md#where-sandy-runs) requires an optional 24/7 mode. This is a design for a future build. No server package, hosting service or uptime commitment exists today.
 
-A person asks for a checked price list PDF at 07:00 (U28). The list, PDF tool and AI are on their server. The laptop and phone can both be off overnight. They open the PDF from the phone in the morning.
+A person asks for an overview as a PDF at 07:00 (U28). The files, tools and access to a brain are on their server. The laptop and phone can both be off overnight. They open the PDF from the phone in the morning.
 
 ## Choosing a home for the workspace
 
-- **On this computer** remains the default. The desktop starts in General, runs the included model offline and requires no server, account or hosting decision. Scheduled work depends on that computer being awake.
+- **On this computer** remains the default. The desktop starts in General, requires no server or hosting decision. Without an account or a free brain online, a model on the computer can only help with words. Scheduled work depends on that computer being awake.
 - **On my own server** runs the same agent without a desktop session. Target a supported Linux VPS, home server or always-on mini PC. Evaluate a NAS only if its Linux environment, persistent storage, architecture and resources pass the same checks. The phone and desktop are clients. Both may disconnect after the server accepts work.
 - **Managed hosting** could follow a successful self-hosting trial. Keep this option out of setup until a service, operator, handling of private data, pricing and support obligations have been approved.
 
@@ -19,7 +19,7 @@ One workspace has one active host. A fresh server begins with an empty workspace
 1. **Prepare the host.** An operator chooses one supported package. Show required architecture, persistent disk space, memory, compute, network, upgrade and backup needs. Record acquisition and installation effort separately from pairing. An always-on home machine still needs power and connectivity. A VPS can incur rent, storage and traffic charges.
 2. **Check readiness.** Verify private storage, a single writer, current version, clock and time zone, space for a result, service restart and a supported private connection. Show what can run without a client. Test an allowed model and document tool with fictional inputs. Distinguish unavailable AI, insufficient resources and a missing grant.
 3. **Connect a client.** In the trusted setup session, issue a short-lived single-use invitation. The user opens **Settings → Run Sandy → On my own server** or scans a connection code on their phone. Support an accessible alternative to a QR scan. Compare device and server identities, then confirm the scope on the host side. Close bootstrap access after setup. Never place a reusable credential in an invitation.
-4. **Try it.** Show the workspace, active host, AI route, cost limits and last contact. The owner selects a sample list and approves that copy. Produce and open a checked PDF on mobile data with the laptop off. No configuration editing or network addressing belongs in the client flow.
+4. **Try it.** Show the workspace, active host, AI route, cost limits and last contact. The owner selects a sample file and approves that copy. Produce and open a checked PDF on mobile data with the laptop off. No configuration editing or network addressing belongs in the client flow.
 5. **Manage access.** A trusted owner session on the server can revoke a lost phone and recover access without another paired client. Recheck device permissions before new reads, transfers, pending commands and dispatch. Closing a window or unpairing one device leaves accepted server work running. Provide distinct controls to pause schedules, stop work and shut down the host.
 
 For the first setup study, observe at least three owners per proposed package. Time provisioning separately and record every command, support request and fee. On an already provisioned, ready host, aim for each owner to pair and open the first checked sample in five minutes without help. Failure identifies which stage needs redesign. This target is unmeasured.
@@ -49,7 +49,7 @@ Use the paired transport selected at T10. Keep administration private. An option
 
 A server needs its own eligible AI route. Check an on-host model against the actual hardware or use an explicitly authorized service through a supported sign-in. A laptop sign-in provides no server credential. Do not transfer cookies or provider sessions. “Only on this computer” excludes a VPS. Consent to transfer an attachment through the [composer](chat-composer.md#attach-any-file-type) grants no permission to forward it to either AI.
 
-Before enabling a routine, show the named time zone, next occurrence, missed-run policy, source locations, output, permitted actions and finite limits per run and time window. For example, prepare one menu per local day and allow one retry within the same reservation, with zero additional spending. Include reviews and retries in the same allowance. Persist usage across restart. If usage is uncertain, hold the reservation.
+Before enabling a routine, show the named time zone, next occurrence, missed-run policy, source locations, output, permitted actions and finite limits per run and time window. For example, prepare one overview per local day and allow one retry within the same reservation, with zero additional spending. Include reviews and retries in the same allowance. Persist usage across restart. If usage is uncertain, hold the reservation.
 
 Use a stable routine and scheduled-slot identity. A daily draft may catch up once with current data. Skip an expired reminder. Ask before producing a backlog of period-specific reports. Define behavior for skipped or repeated local times. No burst of work after downtime. A pause or revocation wins over a missed slot. An active client cannot take over automatically on connection loss.
 
@@ -59,6 +59,6 @@ Not offered. To use a new computer or an old backup, restore it (U18). A restore
 
 ## Evidence for a supported configuration
 
-Use [U26, U28 and U29](superpowers/plans/2026-12-23-sandy-agent.md#coverage-index). For each advertised package and host class, record installation, resource use, costs, a continuous 24-hour trial including unattended scheduled work, and a separate outage, upgrade, backup and restore exercise. Record actual timestamps, power loss, missed slots, duplicate counts, revocation and pending effects. Repeat mobile control on each claimed platform. Publish only observed limits. A day of operation cannot establish an uptime guarantee.
+Use [U26, U28 and U29](real-cases.md). For each advertised package and host class, record installation, resource use, costs, a continuous 24-hour trial including unattended scheduled work, and a separate outage, upgrade, backup and restore exercise. Record actual timestamps, power loss, missed slots, duplicate counts, revocation and pending effects. Repeat mobile control on each claimed platform. Publish only observed limits. A day of operation cannot establish an uptime guarantee.
 
-A failed self-hosting test withholds that configuration. A shared defect in permissions, data integrity or duplicate execution also blocks affected desktop paths. The original free desktop and phone pilot retains its own acceptance criteria.
+A failed self-hosting test withholds that configuration. A shared defect in permissions, data integrity or duplicate execution also blocks affected desktop paths. The desktop and phone pilot retains its own acceptance criteria.

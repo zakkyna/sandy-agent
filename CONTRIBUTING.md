@@ -4,7 +4,7 @@ Sandy is in early development. It is built as a Rust host and a shared Flutter a
 
 **Start with the outcome.** Sandy is a personal AI agent that should handle technical work for people who want to start free and direct it from a computer or phone. Identify a task the person can delegate, a setup step they can skip or a result they can check more easily. Show that access and cost still stay under their control.
 
-- Start with the [M0 reassessment](reports/m0-reassessment.md), [first task](SANDY-AGENT.md#a-first-task-worth-delegating) and [comparison protocol](reports/pilot-baseline.md#the-first-task-and-phone-comparison). M0 is open for comparison while development continues. The [task index](docs/superpowers/plans/2026-12-23-sandy-agent.md#task-index) names the owner and prerequisites for each proposed change. The [coverage index](docs/superpowers/plans/2026-12-23-sandy-agent.md#coverage-index) maps each user scenario to its tests and evidence.
+- Start with the [M0 reassessment](reports/m0-reassessment.md), [specification](SANDY-AGENT.md) and [comparison protocol](reports/pilot-baseline.md#the-first-task-and-phone-comparison). M0 is open for comparison while development continues. The [task index](docs/superpowers/plans/2026-12-23-sandy-agent.md#task-index) names the owner and prerequisites for each proposed change. The [exam](SANDY-AGENT.md#9-the-exam) is the acceptance test.
 - To pick up work in a fresh session, open the **Current handoff** in [CONTEXT.txt](CONTEXT.txt) and follow [Continuing a task](#continuing-a-task).
 - Use the [recorded mistakes](research_notes/m0/offline-checks.md) to reproduce known failures. Reserve unseen cases for evaluating new models. Compare the delivered file with the approved input and instruction. Keep participant observations separate from model replies and simulations.
 - For module boundaries, read the [architecture map](ARCHITECTURE.md#3-repository-map-and-dependency-rules). For a language contribution, start in the [localization guide](docs/localization.md).
@@ -19,14 +19,14 @@ Sandy is in early development. It is built as a Rust host and a shared Flutter a
 | Desktop or phone behavior | A shared Flutter view or the relevant platform adapter | Reproduce the journey and show accessible English and Indonesian renders. For remote claims use U25 on a real phone away from the computer’s network. |
 | [Chat input](docs/chat-composer.md) or a file reader | Shared client state, native input bridge or one isolated reader | U31 and U33–U36 as applicable. Exercise keyboard and touch, interruption, truthful coverage, denied transfers and a draft that survives streaming. |
 | [Server operation](docs/self-hosting.md) | The shared host, scoped transport or server packaging | U26, U28 and U29 as applicable. Show the desktop still works offline. Record what happens with the laptop off and after a restart or stale restore. |
-| New model or provider | One provider adapter, capability declaration and fixtures | A successful bounded request plus denial, cancellation, stale result, unknown usage, quota exhaustion and revocation. A fake service is enough for a normal review. |
-| New skill using existing tools | Reviewed guidance with fictional examples | The skill succeeds with existing permissions and cannot grant itself new ones. |
-| [Auto-Find the Right Tools](SANDY-AGENT.md#auto-find-the-right-tools) | Matching rule, catalog adapter, isolated installer or one verified output format | U37, U38 and U40. An ordinary request, missing and denied options, actual output, reuse and the permission boundary. Separate simulated and real setup. |
+| New brain | One adapter behind the brain interface, with fixtures | A successful bounded request plus denial, cancellation, stale result, unknown usage, quota exhaustion and revocation. A fake service is enough for a normal review. |
+| New tool | One tool with its kind at the gate | It works on copies, the gate refuses what it should, and nothing in it is written for one request. |
+| [Auto-Find the Right Tools](SANDY-AGENT.md#auto-find-the-right-tools) | Reviewed packages and isolated installation | U37, U38 and U40. An ordinary request, missing and denied options, actual output, reuse and the permission boundary. Separate simulated and real setup. |
 | External action or new permission | Delivery adapter and Core-controlled eligibility rules | Exact preview, risk and recovery behavior, a counted fake endpoint and independent safety review. |
-| Question or persistence rule | Work or policy rule, use case and storage adapter as needed | Failure before the change, a valid success, stale and conflicting input, atomic rollback and migration evidence. |
+| Gate or persistence rule | Gate, use case and storage adapter as needed | Failure before the change, a valid success, stale and conflicting input, atomic rollback and migration evidence. |
 | Research correction | The relevant report and source note | A direct source, version or date, what changed and what remains unknown. Distinguish tests read from tests executed. |
 
-**For an AI integration**, follow the [access study](reports/ai-access.md) and [U08, U13, U22 and U23](SANDY-AGENT.md#acceptance-scenarios-for-the-capabilities-being-released). Identify the actual service, supported tasks and languages, sign-in method, destination, limits and billing behavior. Include a plain-text example when the model has no tools. Use fictional data. A contributor needs no personal subscription. Maintainers separately verify real access and costs before making a support claim. For a bundled model, include the license, notices, device requirements and offline test results.
+**For an AI integration**, follow the [access study](reports/ai-access.md) and [U08, U13, U22 and U23](docs/real-cases.md). Identify the actual service, supported tasks and languages, sign-in method, destination, limits and billing behavior. Include a plain-text example when the model has no tools. Use fictional data. A contributor needs no personal subscription. Maintainers separately verify real access and costs before making a support claim. A brain is offered for real work only after it passes the [exam](SANDY-AGENT.md#9-the-exam). For a bundled model, include the license, notices, device requirements and offline test results.
 
 ### Make a useful report
 
@@ -40,7 +40,7 @@ For a sensitive problem, avoid public reproduction details, personal data and li
 
 One change should have a clear user-visible outcome or a single engineering invariant. A small change can start directly with the relevant example. For cross-cutting changes, agree on the contract, ownership and failure behavior before multiple contributors build against it.
 
-1. **Choose a boundary.** Name the plan task or acceptance case. Search existing issues and proposals when available. Coordinate overlapping work with the affected maintainers. Open the corresponding milestone, check the proposed files and follow the [verification steps](docs/superpowers/plans/2026-12-23-sandy-agent.md#how-to-run-a-task).
+1. **Choose a boundary.** Name the plan unit or piece. Search existing issues and proposals when available. Coordinate overlapping work with the affected maintainers. Open the corresponding milestone, check the proposed files and follow the [verification steps](docs/superpowers/plans/2026-12-23-sandy-agent.md#how-to-run-a-task).
 2. **Start with a failure.** For each behavior change or fix, run the smallest relevant test against a synthetic fixture. Observe the expected assertion fail. Include a permitted case so a service that rejects everything fails. A missing executable, compilation error, unrelated failure, skipped test or zero matching tests is not sufficient.
 3. **Make the test pass.** Rerun the same test, then refactor while green. Keep related behavior, migration, contract, locale updates and tests together. Avoid unrelated cleanup. For documentation, reproduce the discrepancy and check the corrected links, examples and consistency instead of inventing an application test.
 4. **Verify.** Record exact checks run, platform, result and missing evidence. Use an actual packaged build or device where the claim depends on one. Simulated providers cannot establish subscription eligibility or actual delivery.
@@ -103,7 +103,7 @@ Claude Code leads the owner’s implementation run. Use one integrator and as ma
 
 1. Read the **Current handoff** at the top of [CONTEXT.txt](CONTEXT.txt) and the latest owner request. Follow the link to [T00](docs/superpowers/plans/2026-12-23-sandy-agent.md#t00--compare-the-simplest-credible-alternatives) or the active item in the [task index](docs/superpowers/plans/2026-12-23-sandy-agent.md#task-index). Read its prerequisites, affected contract, acceptance case and verification section. Open additional material only when relevant.
 2. Confirm `git status --short --branch`, `git worktree list`, remote and branch identities, uncommitted changes and the PR list. Compare the actual head and base with the last verified build. Check CI, review events, unresolved threads, queued merges and running local jobs. Do not create an extra branch, duplicate review request or second process when resuming.
-3. Reconstruct each unit as in progress, locally verified, waiting for review, fixing, eligible to merge, merged or waiting on a specific dependency. Git and GitHub are authoritative for revision and integration status. The milestone checklists hold acceptance evidence. A session summary is a hint.
+3. Reconstruct each unit as in progress, locally verified, waiting for review, fixing, eligible to merge, merged or waiting on a specific dependency. Git and GitHub are authoritative for revision and integration status. The milestone files hold the evidence. A session summary is a hint.
 4. Take the smallest authorized unfinished step. Follow the [task procedure](docs/superpowers/plans/2026-12-23-sandy-agent.md#how-to-run-a-task). Reuse existing checks, components and setup. If a prerequisite needs a person, device or approval, continue independent in-scope work and identify the specific gap. Never turn a simulated run into participant evidence.
 
 ### Optional local collaboration
@@ -149,7 +149,7 @@ claude --name sandy-m5 --permission-mode auto
 The owner can paste this single line into Claude Code to start work immediately. It authorizes the scoped [PR lifecycle](#pull-request-lifecycle) for this run. Reading this file alone grants no authority.
 
 ```text
-/goal Implement Sandy M1 through M5 per CLAUDE.md with parallel TDD. I authorize commits, task-branch pushes, PRs, GitHub Codex reviews, fixes and verified clean merges in zakkyna/sandy-agent. Continue past each PR and milestone. Finish only when fresh output shows every engineering unit through T21b merged on main, ./scripts/check and all required checks passing on that revision, zero pending task PRs and both dated readiness decisions on main. Mark missing field evidence unverified. No direct main pushes, new charges, releases, deployments or live delivery.
+/goal Implement Sandy M1 through M5 per CLAUDE.md with parallel TDD. I authorize commits, task-branch pushes, PRs, GitHub Codex reviews, fixes and verified clean merges in zakkyna/sandy-agent. Continue past each PR and milestone. Finish only when fresh output shows every engineering unit through T21b merged on main or retired or merged by its plan line, ./scripts/check and all required checks passing on that revision, zero pending task PRs and both dated readiness decisions on main. Mark missing field evidence unverified. No direct main pushes, new charges, releases, deployments or live delivery.
 ```
 
 - **Check progress.** Run [`/goal`](https://code.claude.com/docs/en/goal) without arguments. A new condition replaces the active one. Keep [one goal through M5](CLAUDE.md#one-goal-through-m5) and let the integrator coordinate the workers.
@@ -172,7 +172,7 @@ The owner can paste this single line into Claude Code to start work immediately.
 
 ## Cases and tests
 
-Every example, scenario and test names its origin as [real cases](docs/real-cases.md) defines it: Use, Fault, Misuse or Owner. A case ID is enough. One without an origin is removed, also when an older plan asks for it.
+Every example and test names its origin as [real cases](docs/real-cases.md) defines it: Use, Fault, Misuse or Owner. A case ID is enough. One without an origin is removed, also when an older plan asks for it. A case is a way to test an ability, never a feature to build. No code recognizes a particular request, sentence or kind of document in order to handle it specially.
 
 ## Planned checks after T01
 

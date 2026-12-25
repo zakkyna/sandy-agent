@@ -6,33 +6,29 @@ Sandy is a **personal AI agent** that handles the technical work for you. Tell S
 
 Start for free or connect an AI subscription you already have. Either way, you can direct Sandy from your phone while you’re away from your computer. For work that continues with your laptop off, the plan also includes a personal server option.
 
-> **Project status** · Design and implementation plan. There is no downloadable Sandy app yet. The first build will use Rust for the agent on your computer or server and Flutter for the desktop and phone interface. The [handoff](CONTEXT.txt) tracks what has actually been tested.
+> **Project status** · Design and implementation plan. There is no downloadable Sandy app yet. Much of what follows is a plan. The first build will use Rust for the agent on your computer or server and Flutter for the desktop and phone interface. The [handoff](CONTEXT.txt) tracks what has actually been tested.
 
 ## What makes Sandy different?
 
-Imagine you run a bakery. Your price list is on the computer at the shop. Before heading out, you give Sandy access to that file and pair your phone.
+You add files and say what you want. Sandy reads them, runs small programs on copies, makes documents and, when you allow it, looks things up.
 
-> **You, from your phone** — Make a one-page PDF of today’s menu.
+> **You** — Here are five photos of receipts. Who owes whom?
 >
-> **Sandy** — Here’s your menu. I checked all three prices against your list.
+> **You** — Change the date and the name in this letter and keep the rest.
 >
-> **You** — Change the banana bread to Rp48,000 and leave everything else as it is.
->
-> **Sandy** — Here’s the revised PDF. Banana bread changed from Rp45,000 to Rp48,000. I checked the other prices and kept the original file. Nothing has been published.
+> **You, from your phone** — Make a printable page from the list on my computer.
 
-You open the PDF on your phone. You didn’t have to send yourself a spreadsheet, choose a model or set up a workflow. Next week, ask Sandy to use the same layout with the latest prices.
+There is no list of supported tasks. These are examples of what the same few tools can do.
 
 ## Start free or use your own AI
 
-Open Sandy on your computer and type a request. The plan is to include a local AI model for everyday tasks like rewriting a message, summarizing notes and preparing simple documents. You can keep using these features offline without an account, a payment card, an API key or a separate model download.
-
-Already use Claude Code or Codex? We’re exploring how you could connect either one through its official sign-in and use an eligible subscription. When a job is beyond the available tools, Sandy explains what it can still do. Extra charges are off by default.
+Free AI models come first. Signing in with ChatGPT is a second way. Which free model becomes the default is still being measured. In a [throwaway trial](reports/general-loop-trial.md), not Sandy itself, the small free models that run on a computer passed 0 or 1 of 14 requests and sometimes claimed things that had not happened, so without an account they can only help with words. A paid Claude model inside Claude Code passed 12 to 14 of the same requests, one run each on clean made-up files; neither way Sandy will connect to AI has been measured. Before your first words or files go to an online AI, Sandy tells you who will read them. Extra charges are off by default.
 
 ## Write, speak or show Sandy what you mean
 
 Drop in a spreadsheet, paste a screenshot or take a photo on your phone. Dictate a correction and edit it before sending. You can attach any file type within the stated limits. Sandy shows what it can read and which files need a different tool.
 
-Use **+** to explore, type **/** to find an action or **@** to mention a skill, file or earlier result. You can keep writing while Sandy works, queue a follow-up or change course right away. The [chat design](docs/chat-composer.md) sets out how we’ll compare the experience with ChatGPT and Claude.
+Use **+** to explore, type **/** to find an action or **@** to mention a skill, file or earlier result. You can keep writing while Sandy works, send the next message, which waits its turn, or press Stop. The [chat design](docs/chat-composer.md) sets out how we’ll compare the experience with ChatGPT and Claude.
 
 ## Take Sandy with you
 
@@ -42,16 +38,16 @@ By default, your computer runs the work and needs to stay awake and connected fo
 
 ## Keep Sandy running 24/7
 
-Want tomorrow’s menu ready before you open your laptop? The [optional server mode](docs/self-hosting.md) lets Sandy work on a Linux server you control. Give it the price list and access to a suitable AI, then check the result on your phone in the morning. Hosting, power and AI usage may have separate costs.
+Want something ready before you open your laptop? The [optional server mode](docs/self-hosting.md) lets Sandy work on a Linux server you control. Give it the files and access to a suitable AI, then check the result on your phone in the morning. Hosting, power and AI usage may have separate costs.
 
 ## What Sandy can help with
 
-- **Handle the technical steps.** Ask for a finished document or a comparison. Sandy chooses suitable tools, checks the result and explains any missing information.
+- **Handle the technical steps.** Ask for a finished document, a sum or a chart. Sandy chooses the tools, looks at what it made and says what it did.
 - **Remember what you tell it.** Correct it or ask Sandy to forget it.
 - **Keep working while you type.** Write the next request or press Stop at any time.
-- **Review results.** Open the Library to compare drafts, check sources, and see which tests passed.
-- **Set up routines.** Ask Sandy to draft a project update every Friday. Change or pause the routine in chat.
-- **Manage AI usage.** Sandy picks a model for each task and uses local tools when possible. Turn on Token Saver to reduce unnecessary AI calls.
+- **Find earlier work.** Open a file from weeks ago, also an older version.
+- **Run by the clock.** Ask for a draft every Friday. Change or pause it in chat.
+- **Manage AI usage.** Turn on Token Saver to reduce unnecessary AI calls.
 
 ## A second opinion when it matters
 
@@ -69,11 +65,11 @@ English and Indonesian come first and are complete before any other language. Sp
 
 All repository documentation is in English. The design is open for review.
 
-- [Product specification](SANDY-AGENT.md) walks through a day with Sandy and six everyday tasks.
-- [AI access study](reports/ai-access.md) compares local models, free online services and existing subscriptions, including what we could verify.
+- [Product specification](SANDY-AGENT.md) describes the loop, the tools, the permissions and the exam.
+- [AI access study](reports/ai-access.md) is the earlier comparison of local models, free online services and subscriptions.
 - [Sandy and xopc](reports/m0-reassessment.md) explains what existing tools already offer and what would justify building Sandy.
-- [First-use study](reports/pilot-baseline.md#the-first-task-and-phone-comparison) describes how we’ll compare the menu task and a second job with existing products.
-- The [implementation plan](docs/superpowers/plans/2026-12-23-sandy-agent.md) links all five milestones to [specific tasks](docs/superpowers/plans/2026-12-23-sandy-agent.md#task-index) and [the tests for each user scenario](docs/superpowers/plans/2026-12-23-sandy-agent.md#coverage-index).
+- [First-use study](reports/pilot-baseline.md#the-first-task-and-phone-comparison) is the earlier study of how to compare Sandy with existing products.
+- The [implementation plan](docs/superpowers/plans/2026-12-23-sandy-agent.md) links all five milestones to [specific tasks](docs/superpowers/plans/2026-12-23-sandy-agent.md#task-index).
 - [Architecture](ARCHITECTURE.md) and the [contributing guide](CONTRIBUTING.md) explain the Rust and Flutter boundaries, parallel work, test-driven changes and pull request reviews.
 - [Product review](PRODUCT-REVIEW.md), [open-source survey](reports/open-source-landscape.md) and [foundation evaluation](reports/foundation-evaluation.md) explain the alternatives and what still needs proof.
 
