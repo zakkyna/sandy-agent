@@ -46,6 +46,23 @@ mod mac {
         page: Option<u64>,
         stop: &dyn Cancellation,
     ) -> Result<Value, String> {
+        let answer = once(question, file, page, false, stop)?;
+        let unreadable = |of: &Value| of["unreadable"] == true;
+        let pages = answer["pages"].as_array();
+        if unreadable(&answer) || pages.is_some_and(|pages| pages.iter().any(unreadable)) {
+            return Ok(once(question, file, page, true, stop).unwrap_or(answer));
+        }
+        Ok(answer)
+    }
+
+    /// `any_card` lets text recognition use any graphics card, which is slow.
+    fn once(
+        question: &str,
+        file: &Path,
+        page: Option<u64>,
+        any_card: bool,
+        stop: &dyn Cancellation,
+    ) -> Result<Value, String> {
         let program = beside()
             .filter(|p| p.is_file())
             .ok_or("Sandy's reader is missing on this computer.")?;
@@ -57,15 +74,19 @@ mod mac {
         let page = page.map(|p| p.to_string());
         let mut command = vec![program.as_os_str(), OsStr::new(question), file.as_os_str()];
         command.extend(page.as_deref().map(OsStr::new));
+        let mut params = vec![
+            ("PROGRAM", program.as_path()),
+            ("BESIDE", folder),
+            ("INPUT", &file),
+            ("CACHE", &cache),
+        ];
+        if any_card {
+            params.push(("ANY_CARD", Path::new("yes")));
+        }
         let ran = run(
             Run {
                 profile: PROFILE,
-                params: &[
-                    ("PROGRAM", &program),
-                    ("BESIDE", folder),
-                    ("INPUT", &file),
-                    ("CACHE", &cache),
-                ],
+                params: &params,
                 command: &command,
                 folder: &cache,
                 env: &[

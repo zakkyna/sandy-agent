@@ -45,7 +45,6 @@ func recognised(_ image: CGImage) -> [String: Any] {
 
 func sample() -> CGImage {
     let context = sheet(CGSize(width: 240, height: 80), scale: 1)
-    // Not with AppKit, which asks macOS to take the reader in as an app.
     let font = CTFontCreateWithName("Helvetica" as CFString, 36, nil)
     let word = NSAttributedString(
         string: "Sandy",
