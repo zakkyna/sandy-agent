@@ -1,6 +1,6 @@
 use crate::files::artifacts::Files;
 use crate::files::inspect_pdf::page_png;
-use crate::store::Store;
+use crate::store::{Store, shown_revision};
 use crate::work_loop::Inputs;
 use sandy_core::ports::{Artifacts, Documents};
 use sandy_core::ports::{Clock, IdSource, Session, UnixMillis};
@@ -221,8 +221,10 @@ impl Workspace {
                 _ => Reply::refused(RefusalCode::Unavailable),
             },
             Query::GetOverview { view_ref } => {
-                match self.store.overview(session, view_ref, self.clock.now()) {
-                    Ok(mut view) => {
+                let view = self
+                    .store
+                    .overview(session, view_ref, self.clock.now())
+                    .and_then(|mut view| {
                         for result in &mut view.results {
                             let id = result["resultId"].as_str().unwrap_or_default().to_owned();
                             let version = result["version"].as_str().unwrap_or_default().to_owned();
@@ -233,11 +235,15 @@ impl Workspace {
                                 }
                             };
                         }
-                        Reply::Ok {
-                            protocol: PROTOCOL,
-                            view,
-                        }
-                    }
+                        // Last, so that a result going old or losing its file moves it.
+                        view.revision = shown_revision(&view)?;
+                        Ok(view)
+                    });
+                match view {
+                    Ok(view) => Reply::Ok {
+                        protocol: PROTOCOL,
+                        view,
+                    },
                     Err(code) => Reply::refused(code),
                 }
             }

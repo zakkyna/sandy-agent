@@ -2,7 +2,7 @@
 
 Sandy is a personal AI agent for people who want to delegate work without technical setup. A person describes the result they want. Sandy chooses the tools, does the work and checks the result within the permissions they gave it. They can start for free, use an eligible AI subscription they already have and direct work on their computer remotely from a phone.
 
-Check whether a first-time user can get a useful result and revise it away from home without technical help. Compare setup, manual work, cost and quality with the simplest existing alternative. People managing several projects should also be able to leave and return without retelling the history, managing sessions or watching every process.
+Check whether a first-time user can get a useful result and revise it away from home without technical help. Compare setup, manual work, cost and quality with the simplest existing alternative. A person should also be able to leave and return, find the finished file and see what is ready without retelling the history.
 
 ## Language
 
@@ -14,6 +14,7 @@ The **Current handoff** at the top of [CONTEXT.txt](CONTEXT.txt) names the activ
 
 ## Code Review Rules
 
+- Every example, scenario and test names its origin as [real cases](docs/real-cases.md) defines it: Use, Fault, Misuse or Owner. Flag one without an origin. It is removed.
 - Flag paths that can change a source, spend money, install a tool, reveal data or dispatch an action without current, scoped permission. A model reply, login or previous installation cannot authorize it.
 - Check that retries, a late worker, a host restart or a restored snapshot cannot duplicate work, revive access or turn a missing receipt into success. Require a regression test for the affected behavior.
 - Check host and Flutter agreement on supported and refused messages. Keep drafts, selected IDs, amount and scope intact across locale changes. Flag claims of a checked file, real device run or supported AI route that exceed the recorded evidence.

@@ -313,15 +313,7 @@ class GeneralScreenState extends State<GeneralScreen>
                       ),
                     ),
                   );
-            if (wide) {
-              return Row(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  _rail(context),
-                  Expanded(child: main),
-                ],
-              );
-            }
+            // One chat needs no list of places beside it.
             return Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
@@ -329,32 +321,36 @@ class GeneralScreenState extends State<GeneralScreen>
                 MediaQuery.withClampedTextScaling(
                   maxScaleFactor: 1.4,
                   child: Container(
-                    padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+                    padding: const EdgeInsets.fromLTRB(16, 8, 8, 8),
                     decoration: BoxDecoration(
+                      color: c.surface,
                       border: Border(bottom: BorderSide(color: c.line)),
                     ),
                     child: Row(
                       children: [
                         Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Semantics(
-                                header: true,
-                                child: Text(
-                                  t.general,
-                                  style: theme.textTheme.titleMedium,
-                                ),
-                              ),
-                              // Gives its room to the editor under a keyboard.
-                              if (constraints.maxHeight > 500)
-                                Text(
-                                  t.hostNotConnected,
-                                  style: theme.textTheme.bodySmall!.copyWith(
-                                    color: c.muted,
+                          // A saved request says itself that it waits.
+                          child: MergeSemantics(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Semantics(
+                                  header: true,
+                                  child: Text(
+                                    t.appName,
+                                    style: theme.textTheme.titleLarge!.copyWith(
+                                      height: 1.2,
+                                    ),
                                   ),
                                 ),
-                            ],
+                                Text(
+                                  t.tagline,
+                                  style: theme.textTheme.bodySmall!.copyWith(
+                                    color: c.ink2,
+                                  ),
+                                ),
+                              ],
+                            ),
                           ),
                         ),
                         _languageMenu(context),
@@ -367,59 +363,6 @@ class GeneralScreenState extends State<GeneralScreen>
             );
           },
         ),
-      ),
-    );
-  }
-
-  Widget _rail(BuildContext context) {
-    final t = AppLocalizations.of(context);
-    final c = SandyColors.of(context);
-    final text = Theme.of(context).textTheme;
-    return Container(
-      width: 240,
-      decoration: BoxDecoration(
-        color: c.surface,
-        border: BorderDirectional(end: BorderSide(color: c.line)),
-      ),
-      padding: const EdgeInsets.all(12),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(12, 8, 12, 16),
-            child: Text(t.appName, style: text.titleMedium),
-          ),
-          Semantics(
-            selected: true,
-            header: true,
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-              decoration: BoxDecoration(
-                color: c.docket,
-                borderRadius: BorderRadius.circular(10),
-              ),
-              child: Row(
-                children: [
-                  Icon(Icons.chat_bubble_outline, size: 20, color: c.ink2),
-                  const SizedBox(width: 10),
-                  Expanded(child: Text(t.general, style: text.labelLarge)),
-                ],
-              ),
-            ),
-          ),
-          const Spacer(),
-          Align(
-            alignment: AlignmentDirectional.centerStart,
-            child: _languageMenu(context, labelled: true),
-          ),
-          Padding(
-            padding: const EdgeInsets.all(12),
-            child: Text(
-              t.hostNotConnected,
-              style: text.bodySmall!.copyWith(color: c.muted),
-            ),
-          ),
-        ],
       ),
     );
   }
@@ -524,6 +467,7 @@ class GeneralScreenState extends State<GeneralScreen>
           hasScrollBody: false,
           child: Counter(
             inset: inset,
+            insetEnd: constraints.maxWidth - width - inset,
             overlap: overlap,
             writing: !composer.content.isEmpty,
             onExample: (example) {
@@ -615,27 +559,18 @@ class GeneralScreenState extends State<GeneralScreen>
               ),
             ),
       tools: [
-        // The word goes when large text needs its room for Send.
-        if (MediaQuery.textScalerOf(context).scale(1) <= 1.3)
-          TextButton.icon(
-            key: const Key('add'),
-            style: TextButton.styleFrom(foregroundColor: c.ink2),
-            icon: const Icon(Icons.add, size: 20),
-            label: Text(t.attach),
-            onPressed: attach,
-          )
-        else
-          IconButton(
-            key: const Key('add'),
-            tooltip: t.attach,
-            icon: const Icon(Icons.add),
-            onPressed: attach,
-          ),
+        TextButton.icon(
+          key: const Key('add'),
+          style: TextButton.styleFrom(foregroundColor: c.ink2),
+          icon: const Icon(Icons.add, size: 20),
+          label: Text(t.attach),
+          onPressed: attach,
+        ),
       ],
     );
   }
 
-  Widget _languageMenu(BuildContext context, {bool labelled = false}) {
+  Widget _languageMenu(BuildContext context) {
     final t = AppLocalizations.of(context);
     final platform = Theme.of(context).platform;
     final chosen = widget.settings.language;
@@ -704,22 +639,15 @@ class GeneralScreenState extends State<GeneralScreen>
       controller: _menu,
       overlayBuilder: (context, info) => _menuPanel(context, info, menu),
       child: TextFieldTapRegion(
-        child: labelled
-            ? TextButton.icon(
-                key: const Key('language'),
-                style: TextButton.styleFrom(
-                  foregroundColor: SandyColors.of(context).ink2,
-                ),
-                icon: const Icon(Icons.language, size: 20),
-                label: Text(t.language),
-                onPressed: toggle,
-              )
-            : IconButton(
-                key: const Key('language'),
-                tooltip: t.language,
-                icon: const Icon(Icons.language),
-                onPressed: toggle,
-              ),
+        child: TextButton.icon(
+          key: const Key('language'),
+          style: TextButton.styleFrom(
+            foregroundColor: SandyColors.of(context).ink2,
+          ),
+          icon: const Icon(Icons.language, size: 20),
+          label: Text(t.language),
+          onPressed: toggle,
+        ),
       ),
     );
   }

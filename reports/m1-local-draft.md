@@ -9,15 +9,15 @@ This report is not complete. It holds the T05b part only. The M1 exit walkthroug
 - A check keeps its name and what was expected and found. Older text evidence still reads.
 - A result becomes current only from the live attempt and Sandy's own checks.
 - Interrupted work resumes once after a restart. Two places and a fixed turn for background work.
-- Pause, resume and stop use one command in the Rust host and the Dart client. A control moves the revision a client sees, so a delayed one is refused.
+- Pause, resume and stop use one command in the Rust host and the Dart client. A control moves the revision a client sees, so a delayed one is refused. So does each new wording question, so a Resume tapped before it was on screen is refused. A Stop or Pause tapped at that moment still works. A Resume tapped while the price list is away answers no question. A device that may not read every input is not shown that count.
 - A published change stays when the file or the plan changes. A later instruction about the same product replaces one that never ran. After an outside edit Sandy asks once when a relative change lost its base.
 - A request that met an unreadable file runs when the file changes. A direction the menu cannot follow, such as a date, is asked about.
 - A storage error frees the lease and keeps a saved candidate.
-- A job records what it is made from and what it only mentions. When a file, a date or a decision changes, a result made from it is redone in the background, and a result that only mentions it waits for a look. A result with both kinds of change also waits, and the owner's Resume redoes it. A redo that failed, asked about a file or was cut off by a crash still waits for that Resume, and so does work that was paused when the mention changed. Everything else stays. Something Sandy may no longer see holds the result until access returns, without a new run.
-- A device that may not read one of those inputs is told the same thing before and after the hidden input changes. It cannot open a result of that job or pause, resume or stop it.
+- A job records what it is made from and what it only mentions. When a file, a date or a decision changes, a result made from it is redone in the background, and a result that only mentions it waits for a look. A result with both kinds of change also waits, and the owner's Resume redoes it. Resume covers what Sandy asked about. If that changed again before the answer arrived, Sandy asks once more. A redo that failed, asked about a file or was cut off by a crash still waits for that Resume, and so does work that was paused when the mention changed. Everything else stays. Something Sandy may no longer see holds the result until access returns, without a new run.
+- A device that may not read one of those inputs is told the same thing before and after the hidden input changes. It cannot open a result of that job, pause, resume or stop it, or read the receipt of such a control. A refused control reads the same for hidden and for unknown work.
 - A retry or redo that Sandy starts itself keeps the queued follow-up waiting, also one sent while it runs.
 - An older look at the files is read again instead of overruling a newer one.
-- The General revision is a fingerprint of what the view shows, without the scope references that the clock renews. It moves when something shown changes and cannot tell a device about hidden work. A view with nothing in it has revision 0.
+- The General revision is a fingerprint of what the view shows, without the scope references that the clock renews. It moves when something shown changes, such as a result going old or losing its file, and cannot tell a device about hidden work. A view with nothing in it has revision 0.
 
 ### Command output
 
@@ -31,15 +31,15 @@ This report is not complete. It holds the T05b part only. The M1 exit walkthroug
 | headless | 8 |
 | menu | 19 |
 | restart | 39 |
-| revision | 90 |
+| revision | 100 |
 | shared_decision | 23 |
-| Flutter | 57 |
+| Flutter | 61 |
 
 Flutter analyze reported no issues. Schema version is 3 (`003-attempts.sql`). No new direct dependency. Not run on Linux here.
 
 ### Gaps
 
-- The menu is the only kind of job, so menu files stand in for the cover, the schedule and the chapter of U02 and U18. Nothing in the running host declares a dependency yet. T06 does that.
+- The menu is the only kind of job. The tests for work that depends on other work use menu files as stand-ins. That case was retired on 25 December 2026 ([real cases](../docs/real-cases.md)). Nothing in the running host declares such a dependency, and the code for it is removed in a later pull request.
 - The worker is scripted, so this says nothing about AI quality. The loop is not wired into the running host.
 - Tests read real files from a temporary folder. The owner's file grants come later.
 - The source is read again inside the publish transaction. A file edited after that read and before the commit is not seen. T06 must check when the file is opened.
@@ -47,7 +47,8 @@ Flutter analyze reported no issues. Schema version is 3 (`003-attempts.sql`). No
 - A person cannot yet see why a result waits for a look, beyond the state and a fixed reason. T06 draws it.
 - A device that may not read an input of a job sees no result of it, in the overview or by its number, even one it opened before, and cannot control the job. A question Sandy asks about that job still shows.
 - A revised direction settles a clarification. There is no separate answer command.
-- The restore part of U18 belongs to T09.
+- Sandy cannot tell what a person had on screen when they answered. A second change that arrives while a wording question is open is asked about again, even if they had seen it.
+- A new computer and an old backup (U18) belong to T09.
 - Results outside General are still not listed in the General overview. Open questions from every granted channel now are.
 - The crash tests kill the process. They do not prove durability against a power cut.
 - The forty-seed race test does not record how often each order happened. Separate tests force each order.

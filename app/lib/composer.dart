@@ -722,24 +722,22 @@ class Composer extends StatelessWidget {
           Flexible(child: field),
           Padding(
             padding: const EdgeInsets.all(8),
-            child: Row(
+            // Send takes its own line when the tools leave it no room.
+            child: OverflowBar(
+              alignment: MainAxisAlignment.spaceBetween,
+              overflowAlignment: OverflowBarAlignment.end,
+              spacing: 8,
               children: [
                 ...tools,
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Align(
-                    alignment: AlignmentDirectional.centerEnd,
-                    child: FilledButton(
-                      key: const Key('send'),
-                      style: FilledButton.styleFrom(
-                        minimumSize: Size(64, target),
-                        disabledBackgroundColor: c.docket,
-                        disabledForegroundColor: c.muted,
-                      ),
-                      onPressed: onSend,
-                      child: Text(sendLabel),
-                    ),
+                FilledButton(
+                  key: const Key('send'),
+                  style: FilledButton.styleFrom(
+                    minimumSize: Size(64, target),
+                    disabledBackgroundColor: c.docket,
+                    disabledForegroundColor: c.muted,
                   ),
+                  onPressed: onSend,
+                  child: Text(sendLabel),
                 ),
               ],
             ),
