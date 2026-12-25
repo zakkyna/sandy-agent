@@ -30,9 +30,10 @@ const CEILING: &str = "ceiling";
 
 /// Works on jobs until the workspace closes.
 pub fn run(workspace: &Workspace, brain: &dyn Brain, tools: &dyn Tools) {
+    let mut was_ready = false;
     while !workspace.closed() {
         let seen = workspace.signals();
-        match once(workspace, brain, tools) {
+        match once(workspace, brain, tools, &mut was_ready) {
             Ok(true) => {}
             // A second is short enough for work that waits for a time or a brain.
             Ok(false) => workspace.wait(Some(seen), Duration::from_secs(1)),
@@ -43,16 +44,26 @@ pub fn run(workspace: &Workspace, brain: &dyn Brain, tools: &dyn Tools) {
 
 /// Works until no job can go on.
 pub fn run_until_idle(workspace: &Workspace, brain: &dyn Brain, tools: &dyn Tools) {
-    while once(workspace, brain, tools) == Ok(true) {}
+    let mut was_ready = false;
+    while once(workspace, brain, tools, &mut was_ready) == Ok(true) {}
 }
 
 /// Works on one job. False when there is none.
-fn once(workspace: &Workspace, brain: &dyn Brain, tools: &dyn Tools) -> Result<bool, RefusalCode> {
+fn once(
+    workspace: &Workspace,
+    brain: &dyn Brain,
+    tools: &dyn Tools,
+    was_ready: &mut bool,
+) -> Result<bool, RefusalCode> {
     if workspace.closed() {
         return Ok(false);
     }
     let store = &workspace.store;
-    store.wake(workspace.clock.now(), brain.ready())?;
+    // Only when it turns ready: a brain that is ready and still refuses would
+    // otherwise be asked without end.
+    let ready = brain.ready();
+    store.wake(workspace.clock.now(), ready && !*was_ready)?;
+    *was_ready = ready;
     sweep(&workspace.jobs, &store.unfinished()?);
     let Some(job) = store.take()? else {
         return Ok(false);

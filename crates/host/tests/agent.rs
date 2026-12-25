@@ -503,6 +503,20 @@ fn work_without_a_brain_goes_on_once_there_is_one() {
     );
 }
 
+// Fault: a brain that refuses the key while it still calls itself ready, as a
+// local server with a key does. It is not asked again and again.
+#[test]
+fn a_refused_key_is_not_tried_again_by_itself() {
+    let desk = Desk::new();
+    desk.ask("Hello", &[]);
+    let brain = Prepared::new([Err(Trouble::SignedOut), say("Hi.")]);
+    assert_eq!(
+        state(&work(&desk, 0, &brain, &Bench::default())),
+        ("needs_review", "signed_out")
+    );
+    assert_eq!(brain.shown.lock().unwrap().len(), 1);
+}
+
 // Fault: the conversation no longer fits.
 #[test]
 fn a_conversation_too_long_is_sent_once_more_with_less() {
