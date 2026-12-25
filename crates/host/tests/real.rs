@@ -29,7 +29,15 @@ struct Host {
 }
 impl Host {
     fn start(workspace: &Path, runtime: &Path, brain: &str) -> Self {
-        let mut child = Command::new(env!("CARGO_BIN_EXE_sandy-host"))
+        Self::run(
+            env!("CARGO_BIN_EXE_sandy-host").as_ref(),
+            workspace,
+            runtime,
+            brain,
+        )
+    }
+    fn run(program: &Path, workspace: &Path, runtime: &Path, brain: &str) -> Self {
+        let mut child = Command::new(program)
             .args(["serve", "--workspace"])
             .arg(workspace)
             .arg("--runtime-dir")
@@ -181,4 +189,101 @@ fn stop_ends_a_running_program() {
     until("the program ends", || (!alive(asleep)).then_some(()));
     assert_eq!(host.turns()[0]["work"]["state"], "stopped");
     assert_eq!(maker.requests().len(), 1);
+}
+
+/// A one page PDF that says "Invoice total 4815 euro".
+fn invoice() -> Vec<u8> {
+    let words = "BT /F1 36 Tf 60 700 Td (Invoice total 4815 euro) Tj ET";
+    let objects = [
+        "<</Type/Catalog/Pages 2 0 R>>".to_string(),
+        "<</Type/Pages/Kids[3 0 R]/Count 1>>".into(),
+        "<</Type/Page/Parent 2 0 R/MediaBox[0 0 595 842]/Contents 4 0 R/Resources<</Font<</F1 5 0 R>>>>>>".into(),
+        format!("<</Length {}>>stream\n{words}\nendstream", words.len()),
+        "<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>".into(),
+    ];
+    let mut pdf = String::from("%PDF-1.4\n");
+    let mut table = format!("xref\n0 {}\n0000000000 65535 f \n", objects.len() + 1);
+    for (at, object) in objects.iter().enumerate() {
+        table.push_str(&format!("{:010} 00000 n \n", pdf.len()));
+        pdf.push_str(&format!("{} 0 obj\n{object}\nendobj\n", at + 1));
+    }
+    let start = pdf.len();
+    pdf.push_str(&format!(
+        "{table}trailer\n<</Size {}/Root 1 0 R>>\nstartxref\n{start}\n%%EOF\n",
+        objects.len() + 1
+    ));
+    pdf.into_bytes()
+}
+
+fn ran(command: &mut Command) {
+    let output = command.output().unwrap();
+    let said = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{said}");
+}
+
+// Use: the installed app, whose program and reader lie inside it, reads a PDF
+// and a picture for a workspace below a folder with a space in its name.
+#[test]
+fn the_pair_inside_an_app_reads_a_pdf_and_a_picture() {
+    let (temp, _, runtime) = folders();
+    let inside = temp.path().join("Sandy.app/Contents/MacOS");
+    let helpers = temp.path().join("Sandy.app/Contents/Helpers");
+    std::fs::create_dir_all(&inside).unwrap();
+    std::fs::create_dir(&helpers).unwrap();
+    let program = inside.join("sandy-host");
+    std::fs::copy(env!("CARGO_BIN_EXE_sandy-host"), &program).unwrap();
+    ran(Command::new(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../native/build.sh"
+    ))
+    .arg(&helpers));
+    let pdf = temp.path().join("bill.pdf");
+    let png = temp.path().join("photo.png");
+    std::fs::write(&pdf, invoice()).unwrap();
+    ran(Command::new("/usr/bin/sips")
+        .args(["-s", "format", "png"])
+        .arg(&pdf)
+        .arg("--out")
+        .arg(&png));
+    let maker = Maker::start([
+        call(
+            "c1",
+            "read_file",
+            json!({"paths":["attached/bill.pdf","attached/photo.png"]}),
+        ),
+        say("Read."),
+    ]);
+    let workspace = temp.path().join("Application Support/workspace");
+    std::fs::create_dir(workspace.parent().unwrap()).unwrap();
+    let host = Host::run(&program, &workspace, runtime.path(), &maker.url);
+    let mut request = upload::message("cmd1", "Read both", None);
+    for (item, name, bytes) in [
+        ("i1", "bill.pdf", invoice()),
+        ("i2", "photo.png", std::fs::read(&png).unwrap()),
+    ] {
+        for offset in (0..bytes.len()).step_by(32768) {
+            let end = bytes.len().min(offset + 32768);
+            let mut put = upload::put(item, &bytes, offset, end);
+            put["name"] = name.into();
+            assert_eq!(host.send(&put)["status"], "ok");
+        }
+        let mut part = upload::attachment(item, &bytes);
+        part["name"] = name.into();
+        request["parts"].as_array_mut().unwrap().push(part);
+    }
+    assert_eq!(host.send(&request)["status"], "ok");
+    until("the answer", || {
+        (host.turns()[0]["work"]["state"] == "finished").then_some(())
+    });
+    let asked = maker.requests()[1].json();
+    let read = asked["input"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["type"] == "function_call_output")
+        .unwrap()["output"]
+        .to_string();
+    let (of_pdf, of_picture) = read.split_once("attached/photo.png").unwrap();
+    assert!(of_pdf.contains("Invoice total 4815 euro"), "{read}");
+    assert!(of_picture.contains("Invoice total 4815 euro"), "{read}");
 }

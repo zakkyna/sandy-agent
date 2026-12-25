@@ -28,7 +28,15 @@ mod mac {
 
     fn beside() -> Option<PathBuf> {
         let program = std::env::current_exe().ok()?.canonicalize().ok()?;
-        Some(program.parent()?.join("sandy-reader"))
+        let folder = program.parent()?;
+        // In an app it lies in Contents/Helpers. Beside the program in
+        // Contents/MacOS, macOS takes it for the app and text recognition fails.
+        let in_app = folder.parent()?.join("Helpers/sandy-reader");
+        Some(if in_app.is_file() {
+            in_app
+        } else {
+            folder.join("sandy-reader")
+        })
     }
 
     /// One question about one file.
