@@ -224,7 +224,9 @@ impl Turn<'_> {
                     named,
                     original.starts_with("results/"),
                 );
-                if (named || shared > 0 && shared >= apart) && best.is_none_or(|(most, _)| rank > most) {
+                if (named || shared > 0 && shared >= apart)
+                    && best.is_none_or(|(most, _)| rank > most)
+                {
                     best = Some((rank, original));
                 }
             }
