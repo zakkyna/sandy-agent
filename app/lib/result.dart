@@ -137,34 +137,28 @@ class _Paper extends StatelessWidget {
   final List<Widget> children;
 
   @override
-  Widget build(BuildContext context) => Align(
-    alignment: AlignmentDirectional.topStart,
-    child: ConstrainedBox(
-      constraints: const BoxConstraints(maxWidth: 420),
-      child: DecoratedBox(
-        decoration: BoxDecoration(
-          color: SandyColors.of(context).raised,
-          borderRadius: BorderRadius.circular(12),
-          boxShadow: const [
-            BoxShadow(
-              color: Color(0x26000000),
-              blurRadius: 18,
-              offset: Offset(0, 6),
-            ),
-            BoxShadow(
-              color: Color(0x1F000000),
-              blurRadius: 2,
-              offset: Offset(0, 1),
-            ),
-          ],
+  Widget build(BuildContext context) => DecoratedBox(
+    decoration: BoxDecoration(
+      color: SandyColors.of(context).raised,
+      borderRadius: BorderRadius.circular(12),
+      boxShadow: const [
+        BoxShadow(
+          color: Color(0x26000000),
+          blurRadius: 18,
+          offset: Offset(0, 6),
         ),
-        child: ClipRRect(
-          borderRadius: BorderRadius.circular(12),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: children,
-          ),
+        BoxShadow(
+          color: Color(0x1F000000),
+          blurRadius: 2,
+          offset: Offset(0, 1),
         ),
+      ],
+    ),
+    child: ClipRRect(
+      borderRadius: BorderRadius.circular(12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: children,
       ),
     ),
   );
@@ -268,7 +262,14 @@ class FolderSet extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      t.filesInFolders(files.length, count),
+                      loose.isEmpty
+                          ? t.filesInFolders(files.length, count)
+                          : t.filesSomeOutside(
+                              files.length,
+                              files.length - loose.length,
+                              count,
+                              loose.length,
+                            ),
                       style: text.titleMedium,
                     ),
                     const SizedBox(height: 12),

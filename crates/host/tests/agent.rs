@@ -1740,3 +1740,122 @@ fn the_answer_names_files_as_the_person_sees_them() {
         "It is summary.txt."
     );
 }
+
+// Use: a person asks only to rename one month folder. The files in the others
+// are not new versions, and a changed one still is.
+#[test]
+fn a_file_handed_over_again_as_it_was_keeps_its_version() {
+    let desk = Desk::new();
+    let answer = |number: usize, files: &'static [(&str, &str)]| {
+        desk.ask("Again", &[]);
+        let brain = Prepared::new([run("a"), say("ok")]);
+        handed(&desk, &work(&desk, number, &brain, &sorts(files)))
+    };
+    let first = answer(0, &[("Okt/a.txt", "a"), ("Nov/b.txt", "b")]);
+    assert_eq!(
+        answer(1, &[("2026-10/a.txt", "a"), ("Nov/b.txt", "b")]),
+        [row("2026-10", "a.txt", 1, "a"), row("Nov", "b.txt", 1, "b")]
+    );
+    assert_eq!(
+        answer(2, &[("Nov/b.txt", "B")]),
+        [row("Nov", "b.txt", 2, "B")]
+    );
+    assert_eq!(
+        answer(3, &[("Nov/b.txt", "B")]),
+        [row("Nov", "b.txt", 2, "B")]
+    );
+    // Back to what it was at first is a change too.
+    assert_eq!(
+        answer(4, &[("Nov/b.txt", "b")]),
+        [row("Nov", "b.txt", 3, "b")]
+    );
+    assert_eq!(handed(&desk, &desk.turn(0)), first);
+    assert_eq!(handed(&desk, &desk.turn(2)), [row("Nov", "b.txt", 2, "B")]);
+}
+
+// Use: Sandy reads back the letter it has just written. What was done names
+// what the person gave as read, and not that letter.
+#[test]
+fn a_draft_read_back_is_not_named_as_read() {
+    let desk = Desk::new();
+    desk.ask("Split the costs", &[("notes.txt", b"taxi 10")]);
+    let brain = Prepared::new([
+        call("c1", "read_file", json!({"path":"attached/notes.txt"})),
+        write("c2", "Ana.txt", "Ana owes 5"),
+        call("c3", "read_file", json!({"path":"out/Ana.txt"})),
+        say("Ana owes 5."),
+    ]);
+    let turn = work(&desk, 0, &brain, &Bench::default());
+    assert_eq!(
+        turn["reply"]["did"],
+        json!([{"kind":"read","times":1,"files":["notes.txt"]},{"kind":"write","times":1,"files":["Ana.txt"]}])
+    );
+    desk.ask("A letter", &[]);
+    let brain = Prepared::new([
+        write("d1", "letter.txt", "Dear Ana"),
+        call("d2", "read_file", json!({"path":"out/letter.txt"})),
+        say("Here."),
+    ]);
+    let turn = work(&desk, 1, &brain, &Bench::default());
+    assert_eq!(
+        turn["reply"]["did"],
+        json!([{"kind":"write","times":1,"files":["letter.txt"]}])
+    );
+}
+
+// Use: a person asks about a file that turns out to be damaged. Sandy did look
+// at it, which is not "only wrote this answer".
+#[test]
+fn a_file_that_could_not_be_opened_was_looked_at() {
+    for path in ["attached/locked.docx", "./attached/locked.docx"] {
+        let desk = Desk::new();
+        desk.ask("What is in it?", &[("locked.docx", b"not a zip")]);
+        let brain = Prepared::new([
+            call("c", "read_file", json!({"paths":[path]})),
+            say("I could not open it."),
+        ]);
+        run_until_idle(desk.workspace(), &brain, &sandy_host::tools::Toolbox::new());
+        assert_eq!(
+            desk.turn(0)["reply"]["did"],
+            json!([{"kind":"read","times":1,"files":[]}]),
+            "{path}"
+        );
+    }
+}
+
+// Use: a file is handed over again as it was, and fifty others lie between. It
+// counts as handed over then, so it is not the one that makes room.
+#[test]
+fn a_file_handed_over_again_is_as_new_as_that_answer() {
+    let desk = Desk::new();
+    let many = Bench::running(|folder, _, _| {
+        let names: Vec<String> = (10..60).map(|n| format!("{n}.txt")).collect();
+        for name in &names {
+            std::fs::write(folder.join("out").join(name), name).unwrap();
+        }
+        let made: Vec<_> = names.iter().map(String::as_str).collect();
+        Some(done("ran", &made))
+    });
+    let tools = Bench::default();
+    for (number, (tools, step)) in [
+        (&tools, write("a", "keep.txt", "keep")),
+        (&many, run("b")),
+        (&tools, write("c", "keep.txt", "keep")),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        desk.ask("Make", &[]);
+        work(&desk, number, &Prepared::new([step, say("ok")]), tools);
+    }
+    desk.ask("Read it", &[]);
+    let brain = Prepared::new([
+        call("r", "read_file", json!({"path":"results/keep.txt"})),
+        say("keep"),
+    ]);
+    work(&desk, 3, &brain, &tools);
+    assert_eq!(
+        last_outcome(&brain.shown.lock().unwrap()[1]),
+        &done("keep", &[])
+    );
+}

@@ -349,7 +349,11 @@ class GeneralScreenState extends State<GeneralScreen>
       _holdEnter = false;
       _draft.revision = '${int.parse(_draft.revision) + 1}';
       if (_offer?.version != composer.version) _offer = null;
-      if (_item(_removedFile?.file.id) != null) _removedFile = null;
+      // It is back, by undo or because the same file was added again.
+      final gone = _removedFile?.file;
+      bool back(Ref f) =>
+          f.id == gone?.id || (f.handle != null && f.handle == gone?.handle);
+      if ([...composer.files, ...composer.refs].any(back)) _removedFile = null;
       if (composer.text.isNotEmpty) _suggestionDismissed = true;
     }
     // A selection alone decides whether Format shows.
@@ -2540,8 +2544,13 @@ class GeneralScreenState extends State<GeneralScreen>
     onReveal: (file) => _openFiles(turn, file: file, reveal: true),
     onControl: _control,
     onUnfold: (what) {
-      // What comes in goes below what was pressed, which stays put.
-      _keepPlace({turn.messageId: ?_heightOf(turn.messageId)});
+      // What comes in goes below what was pressed, which stays put. A long
+      // list has its button below it, so folding one already leaves it there.
+      final closesList =
+          what is! (String, String, String) && _chat.unfolded.contains(what);
+      if (!closesList) {
+        _keepPlace({turn.messageId: ?_heightOf(turn.messageId)});
+      }
       _chat.toggle(what);
     },
     onAll: () => _openFiles(turn),

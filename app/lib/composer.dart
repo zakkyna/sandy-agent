@@ -357,17 +357,22 @@ class ComposerController extends TextEditingController {
     notifyListeners();
   }
 
-  /// The file a change is about stays behind the attached ones.
-  void addFiles(List<Ref> added) {
-    if (added.isEmpty) return;
+  /// The file a change is about stays behind the attached ones. A file that is
+  /// chosen again keeps its place, in the list or in the sentence, as it is now.
+  void addFiles(List<Ref> chosen) {
+    if (chosen.isEmpty) return;
+    final added = {for (final f in chosen) f.handle ?? f.id: f};
+    Ref now(Ref f) => added.remove(f.handle) ?? f;
     bool about(Ref f) => f.target == 'result';
-    _change(
-      () => _files = [
-        ..._files.where((f) => !about(f)),
-        ...added,
-        ..._files.where(about),
-      ],
-    );
+    _change(() {
+      _refs = [..._refs.map(now)];
+      final there = [..._files.map(now)];
+      _files = [
+        ...there.where((f) => !about(f)),
+        ...added.values,
+        ...there.where(about),
+      ];
+    });
   }
 
   /// Where the item [id] stands in the sentence, if it does.

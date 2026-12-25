@@ -296,7 +296,8 @@ fn paths(attached: &[Attached], handed: &[Handed], seq: i64, referenced: &[Strin
         let held = newest
             .entry(one_name(&within(&file.folder, &file.name)))
             .or_insert(file);
-        if file.version > held.version {
+        // The same number twice is the same file, so the later handing is it.
+        if file.version >= held.version {
             *held = file;
         }
     }
