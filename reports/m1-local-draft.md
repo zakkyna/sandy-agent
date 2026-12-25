@@ -33,7 +33,7 @@ This report is not complete. It holds the T05b part only. The M1 exit walkthroug
 | restart | 39 |
 | revision | 100 |
 | shared_decision | 23 |
-| Flutter | 57 |
+| Flutter | 61 |
 
 Flutter analyze reported no issues. Schema version is 3 (`003-attempts.sql`). No new direct dependency. Not run on Linux here.
 

@@ -1,3 +1,5 @@
+Older text. The cases in it are replaced by docs/real-cases.md.
+
 # When the owner changes their mind
 
 **Product and architecture review · 22 December 2026**
