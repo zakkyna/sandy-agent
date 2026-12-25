@@ -963,7 +963,33 @@ mod mac {
                 here.with_file_name("sandy-reader"),
             )
             .unwrap();
+            warm_up();
         });
+    }
+
+    /// macOS compiles its text recognition model at first use, and recognition
+    /// fails when several readers do that at once on an empty cache. So one
+    /// reader does it before the tests go on.
+    fn warm_up() {
+        let text = "BT /F1 32 Tf 20 40 Td (Warm up) Tj ET";
+        let drawn = pdf(&[
+            "<</Type/Catalog/Pages 2 0 R>>".into(),
+            "<</Type/Pages/Kids[3 0 R]/Count 1>>".into(),
+            "<</Type/Page/Parent 2 0 R/MediaBox[0 0 200 100]/Resources<</Font<</F1 4 0 R>>>>/Contents 5 0 R>>".into(),
+            "<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>".into(),
+            format!("<</Length {}>>\nstream\n{text}\nendstream", text.len()),
+        ]);
+        let job = Job::new().with("attached/warm.pdf", drawn);
+        let made = Command::new("/usr/bin/sips")
+            .args(["-s", "format", "png"])
+            .arg(job.path("attached/warm.pdf"))
+            .arg("--out")
+            .arg(job.path("attached/warm.png"))
+            .output()
+            .unwrap();
+        assert!(made.status.success());
+        let seen = job.read("attached/warm.png");
+        assert!(seen.contains("Warm up"), "{seen}");
     }
 
     impl Job {
