@@ -9,9 +9,11 @@ import 'theme.dart';
 
 final _item = RegExp(r'^(\s*)([-*+•]|\d{1,9}[.)])\s+(.*)$');
 final _heading = RegExp(r'^#{1,6}\s+(.*)$');
-final _rule = RegExp(r'^\s*\|?[\s:|-]*-[\s:|-]*$');
+// The line under a table's head holds a dash and only these.
+final _rule = RegExp(r'^[\s:|-]*$');
 final _inline = RegExp(
-  r'!?\[([^\]\n]*)\]\(([^)\s]*)[^)\n]*\)'
+  // Lengths are bounded, or a long run of brackets is searched again and again.
+  r'!?\[([^\]\n]{0,500})\]\(([^)\s]{0,2000})[^)\n]{0,500}\)'
   r'|\*\*(.+?)\*\*'
   r'|`([^`\n]+)`'
   r'|(?<![\w*])\*(?![\s*])([^*\n]+?)(?<![\s*])\*(?![\w*])',
@@ -81,6 +83,7 @@ class AnswerText extends StatelessWidget {
       } else if (line.contains('|') &&
           i + 1 < lines.length &&
           lines[i + 1].contains('|') &&
+          lines[i + 1].contains('-') &&
           _rule.hasMatch(lines[i + 1])) {
         flush();
         final head = cells(line);

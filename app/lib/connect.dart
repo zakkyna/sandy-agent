@@ -46,6 +46,7 @@ class ConnectCard extends StatelessWidget {
       SignInProblem.timedOut => t.problemTimedOut,
       SignInProblem.offline => t.problemOffline,
       SignInProblem.failed => t.problemFailed,
+      SignInProblem.signOutUnconfirmed => t.problemSignOut,
     };
     Widget fact(IconData icon, String words) => Padding(
       padding: const EdgeInsets.only(top: 8),

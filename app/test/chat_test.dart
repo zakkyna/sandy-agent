@@ -10,6 +10,8 @@ import 'package:sandy/client.dart';
 import 'package:sandy/computer.dart';
 import 'package:sandy/draft.dart';
 import 'package:sandy/fixtures.dart';
+import 'package:sandy/markdown.dart';
+import 'package:sandy/theme.dart';
 import 'package:sandy/ports.dart';
 
 import 'support.dart';
@@ -608,6 +610,51 @@ void main() {
       ['Ana.pdf', '-R Ana.pdf', 'Ana (2).pdf', 'Sandy .. .. x.txt'],
     );
     expect(File('${folder.path}/Ana.pdf').readAsStringSync(), 'one');
+  });
+  // Misuse: a made file that runs something is opened from the Finder. macOS
+  // warns only for a file marked as coming from elsewhere.
+  test('every copy is marked as not made on this computer', () async {
+    final folder = Directory('${tempDir().path}/opened');
+    final open = opensIn(folder, run: (args) async {});
+    await open('Invoice.txt', Uint8List.fromList([1]), reveal: true);
+    final mark = Process.runSync('/usr/bin/xattr', [
+      '-p',
+      'com.apple.quarantine',
+      '${folder.path}/Invoice.txt',
+    ]);
+    expect(mark.exitCode, 0, reason: '${mark.stderr}');
+    expect('${mark.stdout}', contains('Sandy'));
+  }, skip: !Platform.isMacOS);
+  // Use, U07: copies for opening do not pile up, and what the person changed in
+  // one of them is not lost.
+  test('copies nobody changed are gone at the next start', () async {
+    final folder = Directory('${tempDir().path}/opened');
+    final open = opensIn(folder, run: (args) async {});
+    await open('a.txt', Uint8List.fromList(utf8.encode('one')));
+    await open('b.txt', Uint8List.fromList(utf8.encode('two')));
+    File('${folder.path}/b.txt').writeAsStringSync('two, with my note');
+    opensIn(folder, run: (args) async {});
+    expect(File('${folder.path}/a.txt').existsSync(), isFalse);
+    expect(
+      File('${folder.path}/b.txt').readAsStringSync(),
+      'two, with my note',
+    );
+  });
+  // Misuse: an order hidden in a file makes the brain answer with brackets or
+  // dashes without end, which must not freeze the app each time it is opened.
+  testWidgets('an answer made to be slow to draw is drawn at once', (
+    tester,
+  ) async {
+    for (final answer in ['[' * 40000, '|a|\n${'-' * 40000}|x']) {
+      final watch = Stopwatch()..start();
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: sandyTheme(Brightness.light),
+          home: SingleChildScrollView(child: AnswerText(answer)),
+        ),
+      );
+      expect(watch.elapsed, lessThan(const Duration(seconds: 5)));
+    }
   });
   // Use: the app is opened again after a long answer was given.
   testWidgets('a long chat opens at the start of the newest answer', (

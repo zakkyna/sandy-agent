@@ -19,7 +19,7 @@ Future<void> main() async {
   final support = await getApplicationSupportDirectory();
   final host = SocketHost(
     () => launchHost(
-      Directory('${support.path}/workspace'),
+      Directory('${support.path}/chat-workspace'),
       // The temporary directory of this user, short enough for a socket path.
       Directory('${Directory.systemTemp.path}/dev.sandyagent.sandy'),
     ),

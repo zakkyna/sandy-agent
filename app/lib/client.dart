@@ -143,7 +143,14 @@ Map<String, Object?> readFile({
 enum BrainStatus { missing, signingIn, ready, signedOut }
 
 /// Why the last sign-in came to nothing.
-enum SignInProblem { declined, notAllowed, timedOut, offline, failed }
+enum SignInProblem {
+  declined,
+  notAllowed,
+  timedOut,
+  offline,
+  failed,
+  signOutUnconfirmed,
+}
 
 class Brain {
   const Brain(this.status, {this.address, this.test = false, this.problem});
@@ -378,6 +385,7 @@ const _problems = {
   'timed_out': SignInProblem.timedOut,
   'offline': SignInProblem.offline,
   'failed': SignInProblem.failed,
+  'sign_out_unconfirmed': SignInProblem.signOutUnconfirmed,
 };
 
 Brain _brain(Object? json) {

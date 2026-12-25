@@ -196,29 +196,75 @@ bool mayOpen(MadeFile file) =>
 
 /// Writes a copy of a made file into [folder], which only this user may enter,
 /// and opens it, or with [reveal] shows it in the Finder. It never writes over
-/// another file.
+/// another file. Copies an earlier run left, and nobody changed, are removed.
 Opener opensIn(
   Directory folder, {
   Future<void> Function(List<String> arguments)? run,
-}) => (name, bytes, {reveal = false}) async {
-  folder.createSync(recursive: true);
-  Process.runSync('/bin/chmod', ['700', folder.path]);
-  var safe = name.replaceAll(RegExp(r'[/:\\\x00-\x1f]'), ' ').trim();
-  if (safe.isEmpty || safe.startsWith('.')) safe = 'Sandy $safe';
-  final dot = safe.lastIndexOf('.');
-  final stem = dot > 0 ? safe.substring(0, dot) : safe;
-  final ending = dot > 0 ? safe.substring(dot) : '';
-  var file = File('${folder.path}/$safe');
-  for (
-    var n = 2;
-    file.existsSync() && !listEquals(file.readAsBytesSync(), bytes);
-    n++
-  ) {
-    file = File('${folder.path}/$stem ($n)$ending');
-  }
-  file.writeAsBytesSync(bytes, flush: true);
-  await (run ?? (args) => Process.run('/usr/bin/open', args))([
-    if (reveal) '-R',
+}) {
+  // What each copy held when it was written, by name. No copy starts with a dot.
+  final written = File('${folder.path}/.sandy.json');
+  final copies = <String, String>{};
+  _removeUnchanged(folder, written);
+  return (name, bytes, {reveal = false}) async {
+    folder.createSync(recursive: true);
+    Process.runSync('/bin/chmod', ['700', folder.path]);
+    var safe = name.replaceAll(RegExp(r'[/:\\\x00-\x1f]'), ' ').trim();
+    if (safe.isEmpty || safe.startsWith('.')) safe = 'Sandy $safe';
+    final dot = safe.lastIndexOf('.');
+    final stem = dot > 0 ? safe.substring(0, dot) : safe;
+    final ending = dot > 0 ? safe.substring(dot) : '';
+    var file = File('${folder.path}/$safe');
+    for (
+      var n = 2;
+      file.existsSync() && !listEquals(file.readAsBytesSync(), bytes);
+      n++
+    ) {
+      file = File('${folder.path}/$stem ($n)$ending');
+    }
+    file.writeAsBytesSync(bytes, flush: true);
+    await _markAsForeign(file);
+    copies[file.uri.pathSegments.last] = '${sha256.convert(bytes)}';
+    written.writeAsStringSync(jsonEncode(copies), flush: true);
+    await (run ?? (args) => Process.run('/usr/bin/open', args))([
+      if (reveal) '-R',
+      file.path,
+    ]);
+  };
+}
+
+/// Marks a file as one from elsewhere, so that macOS warns before it runs
+/// anything, as it does for a download. A copy without the mark is not kept.
+Future<void> _markAsForeign(File file) async {
+  if (!Platform.isMacOS) return;
+  final time = (DateTime.now().millisecondsSinceEpoch ~/ 1000).toRadixString(
+    16,
+  );
+  final marked = await Process.run('/usr/bin/xattr', [
+    '-w',
+    'com.apple.quarantine',
+    '0083;$time;Sandy;',
     file.path,
   ]);
-};
+  if (marked.exitCode != 0) {
+    file.deleteSync();
+    throw FileSystemException('The copy could not be marked', file.path);
+  }
+}
+
+void _removeUnchanged(Directory folder, File written) {
+  try {
+    if (!written.existsSync()) return;
+    final copies = jsonDecode(written.readAsStringSync()) as Map;
+    for (final MapEntry(key: name, value: digest) in copies.entries) {
+      if (name is! String || name.contains('/')) continue;
+      final copy = File('${folder.path}/$name');
+      if (copy.existsSync() &&
+          '${sha256.convert(copy.readAsBytesSync())}' == digest) {
+        copy.deleteSync();
+      }
+    }
+    written.deleteSync();
+  } on Exception {
+    // What cannot be read or removed now is left as it is.
+  }
+}
