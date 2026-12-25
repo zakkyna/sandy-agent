@@ -94,14 +94,16 @@ pub enum BrainState {
         problem: Option<SignInProblem>,
     },
     /// The person is signing in at this address.
-    SigningIn {
-        address: String,
-    },
+    SigningIn { address: String },
     Ready {
         with: BrainMaker,
+        /// The free requests of today, when the maker counts them.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        free: Option<FreeSteps>,
     },
     /// It was connected and has to be signed in again.
     SignedOut {
+        with: BrainMaker,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         problem: Option<SignInProblem>,
     },
@@ -111,11 +113,20 @@ pub enum BrainState {
 #[serde(rename_all = "snake_case")]
 pub enum BrainMaker {
     Chatgpt,
+    /// Free models, through OpenRouter.
+    Openrouter,
     /// A program on this computer that stands in for one.
     Test,
 }
 
-/// Why the last sign-in came to nothing.
+/// Requests to free models today, one for each step of a brain.
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+pub struct FreeSteps {
+    pub used: u64,
+    pub left: u64,
+}
+
+/// Why the last sign-in came to nothing, or what is left to say after it.
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum SignInProblem {
@@ -128,6 +139,10 @@ pub enum SignInProblem {
     Failed,
     /// Signed out here, but OpenAI has not confirmed it. Sandy tries again.
     SignOutUnconfirmed,
+    /// Sandy forgot the key. Only the person can delete it at the maker.
+    KeyRemains,
+    /// A price was reported, so Sandy ended the connection.
+    Charged,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -147,6 +162,9 @@ pub struct ControlBrain {
     pub operation: String,
     pub authority_generation: String,
     pub control: BrainControl,
+    /// Which way to sign in. Named with `sign_in` and with nothing else.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub with: Option<BrainMaker>,
 }
 
 #[derive(Deserialize)]

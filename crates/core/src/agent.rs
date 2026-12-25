@@ -83,10 +83,32 @@ pub enum Trouble {
     /// The account has to be signed in again.
     SignedOut,
     /// The maker's limit is reached, until this time when the maker says it.
+    /// For free models it is the day's limit.
     Limit {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         until: Option<UnixMillis>,
     },
+    /// Too many requests within one minute.
+    MinuteLimit {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        until: Option<UnixMillis>,
+    },
+    /// Whoever runs the model has no room for it now.
+    Busy {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        until: Option<UnixMillis>,
+    },
+    /// No model that Sandy may use can take the request.
+    NoModel {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        until: Option<UnixMillis>,
+    },
+    /// The maker wants money first.
+    NoCredit,
+    /// The maker would not answer this request.
+    Blocked,
+    /// A price was reported where none may be.
+    Charged,
     Offline,
     /// More than the brain or one job can hold.
     TooLong,

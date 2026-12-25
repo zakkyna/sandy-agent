@@ -79,6 +79,12 @@ fn code(trouble: Trouble) -> &'static str {
         Trouble::NeedsBrain => "needs_brain",
         Trouble::SignedOut => "signed_out",
         Trouble::Limit { .. } => "limit",
+        Trouble::MinuteLimit { .. } => "minute_limit",
+        Trouble::Busy { .. } => "busy",
+        Trouble::NoModel { .. } => "no_model",
+        Trouble::NoCredit => "no_credit",
+        Trouble::Blocked => "blocked",
+        Trouble::Charged => "charged",
         Trouble::Offline => "offline",
         Trouble::TooLong => "too_long",
         Trouble::Broken => "broken",
@@ -103,7 +109,7 @@ impl Store {
     ) -> Result<(), RefusalCode> {
         let mut db = self.db()?;
         let tx = self.write_tx(&mut db)?;
-        err(tx.execute("UPDATE work SET state='pending',trouble=NULL,go_on_at=NULL WHERE state='needs_review' AND (go_on_at<=?1 OR (?2 AND trouble IN ('needs_brain','signed_out')) OR (?3 AND trouble='limit'))", params![now.0 as i64, ready, again]))?;
+        err(tx.execute("UPDATE work SET state='pending',trouble=NULL,go_on_at=NULL WHERE state='needs_review' AND (go_on_at<=?1 OR (?2 AND trouble IN ('needs_brain','signed_out')) OR (?3 AND trouble IN ('limit','minute_limit','busy','no_model')))", params![now.0 as i64, ready, again]))?;
         err(tx.commit())
     }
     /// Takes the job of the oldest message that can go on. There is one worker,
@@ -273,7 +279,10 @@ impl Store {
         let later = now.0 + RETRY_WAIT;
         let go_on_at = match trouble {
             // A time already past would ask again at once, over and over.
-            Trouble::Limit { until } => {
+            Trouble::Limit { until }
+            | Trouble::MinuteLimit { until }
+            | Trouble::Busy { until }
+            | Trouble::NoModel { until } => {
                 until.map(|until| if until.0 > now.0 { until.0 } else { later })
             }
             Trouble::Offline => Some(later),

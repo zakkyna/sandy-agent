@@ -249,6 +249,7 @@ impl Pretend {
             &self.private(),
             None,
             openai,
+            &self.maker.url,
             Box::new(move || {
                 changes.fetch_add(1, Ordering::SeqCst);
             }),
@@ -263,7 +264,9 @@ impl Pretend {
 
     /// Starts to sign in and remembers what the address asks for.
     fn begin(&self, brain: &Connection) -> HashMap<String, String> {
-        let BrainState::SigningIn { address } = brain.control(BrainControl::SignIn) else {
+        let BrainState::SigningIn { address } =
+            brain.control(BrainControl::SignIn, Some(BrainMaker::Chatgpt))
+        else {
             panic!("signing in");
         };
         let (start, query) = address.split_once('?').unwrap();
@@ -352,6 +355,7 @@ fn ask(brain: &Connection) -> Result<Step, Trouble> {
 
 const READY: BrainState = BrainState::Ready {
     with: BrainMaker::Chatgpt,
+    free: None,
 };
 
 fn missing(problem: SignInProblem) -> BrainState {
@@ -397,7 +401,9 @@ fn signing_in_once_is_enough() {
     assert!(asked["redirect_uri"].ends_with("/auth/callback"));
     assert!(!asked.contains_key("id_token_hint") && !asked.contains_key("login_hint"));
     // A second press gives the attempt under way.
-    let BrainState::SigningIn { address } = brain.control(BrainControl::SignIn) else {
+    let BrainState::SigningIn { address } =
+        brain.control(BrainControl::SignIn, Some(BrainMaker::Chatgpt))
+    else {
         panic!("signing in");
     };
     assert!(address.contains(&asked["state"]));
@@ -465,9 +471,9 @@ fn only_the_answer_to_this_attempt_signs_in() {
     );
     assert!(matches!(brain.state(), BrainState::SigningIn { .. }));
     assert!(openai.asked("/api/accounts/oauth/token").is_empty());
-    brain.control(BrainControl::Cancel);
+    brain.control(BrainControl::Cancel, None);
     assert_ne!(asked["state"], openai.begin(&brain)["state"]);
-    brain.control(BrainControl::Cancel);
+    brain.control(BrainControl::Cancel, None);
 
     let now = std::time::UNIX_EPOCH.elapsed().unwrap().as_secs();
     let wrong = [
@@ -509,7 +515,7 @@ fn saying_no_leaves_no_brain() {
     let again = openai.begin(&brain);
     assert_eq!(again["client_id"], "oaiapp_1");
     assert_eq!(again["prompt"], "consent");
-    brain.control(BrainControl::Cancel);
+    brain.control(BrainControl::Cancel, None);
     assert_eq!(openai.sign_in(&brain), READY);
 }
 
@@ -552,7 +558,13 @@ fn a_dead_token_asks_to_sign_in_again() {
     assert_eq!(ask(&brain), Err(Trouble::SignedOut));
     assert!(!brain.ready());
     let brain = openai.open();
-    assert_eq!(brain.state(), BrainState::SignedOut { problem: None });
+    assert_eq!(
+        brain.state(),
+        BrainState::SignedOut {
+            with: BrainMaker::Chatgpt,
+            problem: None
+        }
+    );
     assert!(openai.account()["refresh_token"].is_null());
     assert_eq!(ask(&brain), Err(Trouble::SignedOut));
     {
@@ -566,7 +578,7 @@ fn a_dead_token_asks_to_sign_in_again() {
     assert_eq!(asked["client_id"], "oaiapp_1");
     assert_eq!(asked["ext_agent_host_id"], host);
     assert!(!asked.contains_key("agent_name_hint"));
-    brain.control(BrainControl::Cancel);
+    brain.control(BrainControl::Cancel, None);
     assert_eq!(openai.sign_in(&brain), READY);
 }
 
@@ -602,7 +614,7 @@ fn signing_out_ends_the_session_at_openai_and_here() {
     let brain = openai.open();
     openai.sign_in(&brain);
     assert_eq!(
-        brain.control(BrainControl::SignOut),
+        brain.control(BrainControl::SignOut, None),
         BrainState::Missing { problem: None }
     );
     let account = openai.account();
@@ -622,7 +634,7 @@ fn cancel_stops_listening() {
     openai.begin(&brain);
     let redirect = openai.world.lock().unwrap().redirect.clone();
     assert_eq!(
-        brain.control(BrainControl::Cancel),
+        brain.control(BrainControl::Cancel, None),
         BrainState::Missing { problem: None }
     );
     let address = redirect
@@ -643,7 +655,7 @@ fn a_sign_out_openai_did_not_confirm_is_said_and_tried_again() {
     let brain = openai.open();
     openai.sign_in(&brain);
     openai.world.lock().unwrap().no_revoke = true;
-    brain.control(BrainControl::SignOut);
+    brain.control(BrainControl::SignOut, None);
     let problem =
         |brain: &Connection| serde_json::to_value(brain.state()).unwrap()["problem"].clone();
     until(|| problem(&brain) == "sign_out_unconfirmed");
@@ -682,7 +694,7 @@ fn a_sign_in_cancelled_on_the_way_leaves_no_session() {
     std::thread::scope(|scope| {
         scope.spawn(|| openai.back(&format!("code=the-code&state={state}&client_id={client}")));
         until(|| !openai.asked("/api/accounts/oauth/token").is_empty());
-        brain.control(BrainControl::Cancel);
+        brain.control(BrainControl::Cancel, None);
     });
     until(|| openai.world.lock().unwrap().revoked == ["r0"]);
 }
@@ -702,7 +714,7 @@ fn a_late_refusal_of_the_old_account_does_not_touch_the_new_one() {
     std::thread::scope(|scope| {
         let old = scope.spawn(|| ask(&brain));
         until(|| !openai.asked("/v1/responses").is_empty());
-        brain.control(BrainControl::SignOut);
+        brain.control(BrainControl::SignOut, None);
         openai.world.lock().unwrap().answer = None;
         assert_eq!(openai.sign_in(&brain), READY);
         let _ = old.join();

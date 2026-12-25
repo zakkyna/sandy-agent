@@ -51,7 +51,7 @@ CREATE TABLE work (
     message_id TEXT NOT NULL UNIQUE REFERENCES messages(id) ON DELETE CASCADE,
     state TEXT NOT NULL,
     revision INTEGER NOT NULL DEFAULT 1 CHECK (revision > 0),
-    trouble TEXT CHECK (trouble IN ('needs_brain','signed_out','limit','offline','too_long','broken')),
+    trouble TEXT CHECK (trouble IN ('needs_brain','signed_out','limit','minute_limit','busy','no_model','no_credit','blocked','charged','offline','too_long','broken')),
     -- When work in trouble goes on by itself. For a limit, when it ends.
     go_on_at INTEGER,
     CHECK (trouble IS NULL OR state = 'needs_review'),

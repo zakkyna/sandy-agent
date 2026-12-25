@@ -123,6 +123,7 @@ class ChatTurn extends StatelessWidget {
     required this.onReveal,
     required this.onControl,
     required this.onUsage,
+    this.free = false,
     this.answerKey,
   });
   final ChatEntry turn;
@@ -136,6 +137,9 @@ class ChatTurn extends StatelessWidget {
 
   /// Null where no page can be opened.
   final VoidCallback? onUsage;
+
+  /// The free models are the way in use, so the words are theirs.
+  final bool free;
 
   @override
   Widget build(BuildContext context) {
@@ -236,14 +240,24 @@ class ChatTurn extends StatelessWidget {
 
   String _trouble(BuildContext context, WorkItem work) {
     final t = AppLocalizations.of(context);
+    final until = work.until;
+    String say(String now, String Function(String) later) =>
+        until == null ? now : later(_when(context, until));
     return switch (work.trouble) {
       Trouble.needsBrain => t.troubleNeedsBrain,
       Trouble.signedOut => t.troubleSignedOut,
-      Trouble.limit => switch (work.until) {
-        null => t.troubleLimit,
-        final until => t.troubleLimitUntil(_when(context, until)),
-      },
-      Trouble.offline => t.troubleOffline,
+      Trouble.limit when free => say(
+        t.troubleLimitFree,
+        t.troubleLimitFreeUntil,
+      ),
+      Trouble.limit => say(t.troubleLimit, t.troubleLimitUntil),
+      Trouble.minuteLimit => say(t.troubleMinute, t.troubleMinuteUntil),
+      Trouble.busy => say(t.troubleBusy, t.troubleBusyUntil),
+      Trouble.noModel => say(t.troubleNoModel, t.troubleNoModelUntil),
+      Trouble.noCredit => t.troubleNoCredit,
+      Trouble.blocked => t.troubleBlocked,
+      Trouble.charged => t.problemCharged,
+      Trouble.offline => free ? t.troubleOfflineFree : t.troubleOffline,
       Trouble.tooLong => t.troubleTooLong,
       Trouble.broken || null => t.troubleBroken,
     };

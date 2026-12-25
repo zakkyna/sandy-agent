@@ -6,7 +6,7 @@
   },
   {
     "name": "start the sign-in",
-    "request": {"protocol":{"major":1,"minor":0},"operation":"ControlBrain","authorityGeneration":"1","control":"sign_in"},
+    "request": {"protocol":{"major":1,"minor":0},"operation":"ControlBrain","authorityGeneration":"1","control":"sign_in","with":"chatgpt"},
     "reply": {"status":"ok","protocol":{"major":1,"minor":0},"brain":{"state":"signing_in","address":"https://auth.openai.com/api/accounts/authorize?client_id=dynamic_agent_client&response_type=code&redirect_uri=http%3A%2F%2F127.0.0.1%3A1455%2Fauth%2Fcallback&state=example"}}
   },
   {

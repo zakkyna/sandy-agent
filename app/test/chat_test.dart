@@ -219,6 +219,124 @@ void main() {
     }
   });
 
+  // Owner: free models come first, and the person reads who gets what they send
+  // and whether it may be kept, before anything goes out.
+  testWidgets('free comes first and both ways say who may keep what', (
+    tester,
+  ) async {
+    for (final (language, button, sent, kept, openAi, rules) in [
+      (
+        'en-US',
+        'Start free',
+        'sent to OpenRouter and to the company that runs the model',
+        'not keeping it or learning from it',
+        'do not say whether it is kept',
+        'Read OpenRouter',
+      ),
+      (
+        'id-ID',
+        'Mulai gratis',
+        'dikirim ke OpenRouter dan ke perusahaan yang menjalankan model',
+        'tidak menyimpan atau belajar darinya',
+        'tidak menyebutkan apakah itu disimpan',
+        'Baca aturan privasi OpenRouter',
+      ),
+    ]) {
+      final (_, opened) = await start(
+        tester,
+        language: language,
+        brain: missing,
+      );
+      expect(find.textContaining(sent), findsOneWidget);
+      expect(find.textContaining(kept), findsOneWidget);
+      expect(find.textContaining(openAi), findsOneWidget);
+      expect(
+        tester.getTopLeft(find.text(button)).dy,
+        lessThan(tester.getTopLeft(byKey('sign-in')).dy),
+      );
+      await tester.ensureVisible(find.textContaining(rules));
+      await tester.tap(find.textContaining(rules));
+      expect(opened.pages, [Uri.parse('https://openrouter.ai/privacy')]);
+    }
+  });
+
+  // Use: a person starts free, sees what is left of the day, and signs out.
+  testWidgets('starting free is followed until it is connected', (
+    tester,
+  ) async {
+    final (host, opened) = await start(tester, brain: missing);
+    // Misuse: an address of the other way, or of nobody, is not opened.
+    for (final address in [
+      'https://auth.openai.com/api/accounts/authorize',
+      'https://openrouter.ai.example.net/auth?x=1',
+    ]) {
+      host.signIn = {'state': 'signing_in', 'address': address};
+      await tester.ensureVisible(byKey('start-free'));
+      await tester.tap(byKey('start-free'));
+      await tester.pumpAndSettle();
+      await tester.tap(byKey('cancel-sign-in'));
+      await tester.pumpAndSettle();
+    }
+    expect(opened.pages, isEmpty);
+    host.signIn = {
+      'state': 'signing_in',
+      'address': 'https://openrouter.ai/auth?code_challenge=example',
+    };
+    await tester.ensureVisible(byKey('start-free'));
+    await tester.tap(byKey('start-free'));
+    await tester.pumpAndSettle();
+    expect(host.asked.last['with'], 'openrouter');
+    expect(opened.pages.single.host, 'openrouter.ai');
+    host.show(
+      brain: {
+        'state': 'ready',
+        'with': 'openrouter',
+        'free': {'used': 3, 'left': 47},
+      },
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Connected to a free AI'), findsOneWidget);
+    expect(find.text('Free AI, steps left today: 47'), findsOneWidget);
+    await tester.tap(byKey('plan'));
+    expect(opened.pages.last, Uri.parse('https://openrouter.ai/activity'));
+    await tester.tap(byKey('brain'));
+    await tester.pumpAndSettle();
+    await tester.tap(byKey('sign-out'));
+    await tester.pumpAndSettle();
+    expect(host.asked.last.containsKey('with'), isFalse);
+    host.show(brain: {'state': 'missing', 'problem': 'key_remains'});
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(byKey('keys'));
+    await tester.tap(byKey('keys'));
+    expect(opened.pages.last, Uri.parse('https://openrouter.ai/settings/keys'));
+  });
+
+  // Fault: each way the free models say no, in words that do not name ChatGPT.
+  testWidgets('trouble of the free models is said plainly', (tester) async {
+    final later = DateTime.now()
+        .add(const Duration(days: 2))
+        .millisecondsSinceEpoch;
+    for (final (trouble, words) in [
+      ({'code': 'limit', 'until': later}, 'used today'),
+      ({'code': 'minute_limit', 'until': later}, 'in one minute'),
+      ({'code': 'busy', 'until': later}, 'is busy'),
+      ({'code': 'no_model'}, 'No free AI can take this'),
+      ({'code': 'no_credit'}, 'wants money'),
+      ({'code': 'blocked'}, 'would not answer'),
+      ({'code': 'charged'}, 'reported a price'),
+      ({'code': 'offline'}, 'cannot reach the free AI'),
+    ]) {
+      await start(
+        tester,
+        brain: {'state': 'ready', 'with': 'openrouter'},
+        turns: [turn('m1', 'Hi', work: work('needs_review', trouble: trouble))],
+      );
+      expect(find.textContaining(words), findsOneWidget, reason: '$trouble');
+      expect(find.textContaining('ChatGPT'), findsNothing, reason: '$trouble');
+      expect(byKey('retry'), findsOneWidget, reason: '$trouble');
+    }
+  });
+
   // Use: signing in, changing one's mind, saying no, and then yes.
   testWidgets('the sign-in is followed until it is connected', (tester) async {
     final (host, opened) = await start(tester, brain: missing);

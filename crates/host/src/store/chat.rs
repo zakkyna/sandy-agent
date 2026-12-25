@@ -14,6 +14,18 @@ fn trouble(code: &str, go_on_at: Option<i64>) -> Option<Trouble> {
         "limit" => Trouble::Limit {
             until: go_on_at.map(|at| UnixMillis(at as u64)),
         },
+        "minute_limit" => Trouble::MinuteLimit {
+            until: go_on_at.map(|at| UnixMillis(at as u64)),
+        },
+        "busy" => Trouble::Busy {
+            until: go_on_at.map(|at| UnixMillis(at as u64)),
+        },
+        "no_model" => Trouble::NoModel {
+            until: go_on_at.map(|at| UnixMillis(at as u64)),
+        },
+        "no_credit" => Trouble::NoCredit,
+        "blocked" => Trouble::Blocked,
+        "charged" => Trouble::Charged,
         "offline" => Trouble::Offline,
         "too_long" => Trouble::TooLong,
         "broken" => Trouble::Broken,

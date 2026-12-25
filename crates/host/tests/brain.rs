@@ -57,7 +57,8 @@ fn a_request_goes_out_whole_and_an_answer_comes_back() {
     assert_eq!(
         brain.state(),
         BrainState::Ready {
-            with: BrainMaker::Test
+            with: BrainMaker::Test,
+            free: None
         }
     );
     let talk = [

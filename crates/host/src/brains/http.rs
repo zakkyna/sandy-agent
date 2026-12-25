@@ -113,6 +113,8 @@ pub struct Response {
     pub status: u16,
     /// Seconds, when the server names them.
     pub retry_after: Option<u64>,
+    /// When a cap ends, in milliseconds since 1970, when the server says.
+    pub reset: Option<u64>,
     pub body: Box<dyn BufRead + Send>,
 }
 
@@ -212,7 +214,8 @@ pub fn send(request: Request, cut: &Cut) -> io::Result<Response> {
         .nth(1)
         .and_then(|s| s.parse().ok())
         .ok_or(io::ErrorKind::InvalidData)?;
-    let (mut length, mut chunked, mut retry_after) = (None, false, None);
+    let (mut length, mut chunked) = (None, false);
+    let (mut retry_after, mut reset) = (None, None);
     for _ in 0..200 {
         let header = line(&mut reader, HEAD_LINE)?;
         if header.is_empty() {
@@ -230,6 +233,7 @@ pub fn send(request: Request, cut: &Cut) -> io::Result<Response> {
             return Ok(Response {
                 status,
                 retry_after,
+                reset,
                 body,
             });
         }
@@ -239,6 +243,7 @@ pub fn send(request: Request, cut: &Cut) -> io::Result<Response> {
                 "content-length" => length = value.parse::<u64>().ok(),
                 "transfer-encoding" => chunked = value.eq_ignore_ascii_case("chunked"),
                 "retry-after" => retry_after = value.parse().ok(),
+                "x-ratelimit-reset" => reset = value.parse().ok(),
                 _ => {}
             }
         }

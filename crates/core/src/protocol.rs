@@ -1,4 +1,6 @@
-use crate::protocol_chat::{BrainState, ChatView, ControlBrain, GetChat, ReadFile};
+use crate::protocol_chat::{
+    BrainControl, BrainMaker, BrainState, ChatView, ControlBrain, GetChat, ReadFile,
+};
 pub use crate::protocol_input::{InputState, PutInput, TransferState};
 use serde::de::{self, MapAccess, SeqAccess, Visitor};
 use serde::{Deserialize, Deserializer, Serialize};
@@ -479,7 +481,14 @@ pub fn decode_request(bytes: &[u8]) -> Result<Request, RefusalCode> {
         "ControlBrain" => {
             let request: ControlBrain =
                 serde_json::from_value(value).map_err(|_| RefusalCode::InvalidRequest)?;
-            if !valid_id(&request.authority_generation) {
+            let named = matches!(
+                request.with,
+                Some(BrainMaker::Chatgpt | BrainMaker::Openrouter)
+            );
+            if !valid_id(&request.authority_generation)
+                || named != (request.control == BrainControl::SignIn)
+                || (!named && request.with.is_some())
+            {
                 return Err(RefusalCode::InvalidRequest);
             }
             Ok(Request::ControlBrain(Box::new(request)))

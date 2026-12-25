@@ -17,7 +17,7 @@ const PLAN: &str = "chatgpt.tokens.use.direct";
 const SCOPE: &str = "openid profile email offline_access resource.invoke chatgpt.tokens.use.direct";
 const RESOURCE: &str = "https://api.openai.com/v1";
 const PATH: &str = "/auth/callback";
-const WAIT: Duration = Duration::from_secs(10 * 60);
+pub(super) const WAIT: Duration = Duration::from_secs(10 * 60);
 
 /// What one sign-in attempt holds until the browser comes back.
 pub struct Attempt {
@@ -67,7 +67,7 @@ pub fn now() -> u64 {
     super::responses::now_ms() / 1000
 }
 
-fn base64url(bytes: &[u8]) -> String {
+pub(super) fn base64url(bytes: &[u8]) -> String {
     base64(bytes)
         .trim_end_matches('=')
         .replace('+', "-")
@@ -85,7 +85,7 @@ fn decode_base64url(text: &str) -> Option<Vec<u8>> {
     decode_base64(&text)
 }
 
-fn random<const N: usize>() -> io::Result<[u8; N]> {
+pub(super) fn random<const N: usize>() -> io::Result<[u8; N]> {
     let mut bytes = [0; N];
     getrandom::fill(&mut bytes).map_err(io::Error::other)?;
     Ok(bytes)
@@ -107,7 +107,7 @@ pub fn host_id() -> io::Result<String> {
     ))
 }
 
-fn encode(text: &str) -> String {
+pub(super) fn encode(text: &str) -> String {
     text.bytes()
         .map(|b| match b {
             b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => {
@@ -137,7 +137,7 @@ fn decode(text: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
-fn form(pairs: &[(&str, &str)]) -> String {
+pub(super) fn form(pairs: &[(&str, &str)]) -> String {
     pairs
         .iter()
         .map(|(key, value)| format!("{key}={}", encode(value)))
@@ -224,26 +224,34 @@ pub fn finish(
         };
         // Anything but the answer to this attempt is turned away, and the wait
         // goes on.
-        let Some(query) = callback(&mut stream, &attempt.state) else {
+        let Some(query) = callback(&mut stream, PATH)
+            .filter(|query| value(query, "state") == Some(&attempt.state))
+        else {
             let _ = reply(&mut stream, "404 Not Found", "");
             continue;
         };
         let result = exchange(attempt, issuer, &query);
-        let _ = reply(
-            &mut stream,
-            "200 OK",
-            if result.is_ok() {
-                "Signed in. You can close this page and go back to Sandy.<br>Berhasil masuk. Tutup halaman ini dan kembali ke Sandy."
-            } else {
-                "Not signed in. Go back to Sandy.<br>Belum masuk. Kembali ke Sandy."
-            },
-        );
+        say_how_it_went(&mut stream, result.is_ok());
         return Some(result);
     }
     None
 }
 
-fn callback(stream: &mut TcpStream, state: &str) -> Option<Vec<(String, String)>> {
+/// The page the browser is left with.
+pub(super) fn say_how_it_went(stream: &mut TcpStream, signed_in: bool) {
+    let _ = reply(
+        stream,
+        "200 OK",
+        if signed_in {
+            "Signed in. You can close this page and go back to Sandy.<br>Berhasil masuk. Tutup halaman ini dan kembali ke Sandy."
+        } else {
+            "Not signed in. Go back to Sandy.<br>Belum masuk. Kembali ke Sandy."
+        },
+    );
+}
+
+/// The query of a request for `path`, when the browser sent one.
+pub(super) fn callback(stream: &mut TcpStream, path: &str) -> Option<Vec<(String, String)>> {
     stream.set_nonblocking(false).ok()?;
     stream.set_read_timeout(Some(Duration::from_secs(2))).ok()?;
     let mut reader = BufReader::new(stream);
@@ -255,20 +263,21 @@ fn callback(stream: &mut TcpStream, state: &str) -> Option<Vec<(String, String)>
         }
     }
     let target = first.strip_prefix("GET ")?.split(' ').next()?;
-    let query = target.strip_prefix(PATH)?.strip_prefix('?')?;
-    let query: Vec<(String, String)> = query
-        .split('&')
-        .filter_map(|pair| pair.split_once('='))
-        .map(|(key, value)| (decode(key), decode(value)))
-        .collect();
-    (value(&query, "state") == Some(state)).then_some(query)
+    let query = target.strip_prefix(path)?.strip_prefix('?')?;
+    Some(
+        query
+            .split('&')
+            .filter_map(|pair| pair.split_once('='))
+            .map(|(key, value)| (decode(key), decode(value)))
+            .collect(),
+    )
 }
 
-fn value<'a>(query: &'a [(String, String)], key: &str) -> Option<&'a str> {
+pub(super) fn value<'a>(query: &'a [(String, String)], key: &str) -> Option<&'a str> {
     query.iter().find(|p| p.0 == key).map(|p| p.1.as_str())
 }
 
-fn reply(stream: &mut TcpStream, status: &str, words: &str) -> io::Result<()> {
+pub(super) fn reply(stream: &mut TcpStream, status: &str, words: &str) -> io::Result<()> {
     let page = format!("<!doctype html><meta charset=utf-8><title>Sandy</title><p>{words}");
     write!(
         stream,

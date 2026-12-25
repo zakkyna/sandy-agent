@@ -387,7 +387,7 @@ impl Workspace {
                 match self.store.authorize(session, &request.authority_generation) {
                     Ok(()) => Reply::Brain {
                         protocol: PROTOCOL,
-                        brain: self.connection.control(request.control),
+                        brain: self.connection.control(request.control, request.with),
                     },
                     Err(code) => Reply::refused(code),
                 }

@@ -150,18 +150,35 @@ enum SignInProblem {
   offline,
   failed,
   signOutUnconfirmed,
+  keyRemains,
+  charged,
 }
 
+/// Whose brain it is. `test` is a program on this computer that stands in.
+enum BrainMaker { chatgpt, openrouter, test }
+
 class Brain {
-  const Brain(this.status, {this.address, this.test = false, this.problem});
+  const Brain(
+    this.status, {
+    this.address,
+    this.maker = BrainMaker.chatgpt,
+    this.freeLeft,
+    this.problem,
+  });
   final BrainStatus status;
 
   /// Where the person signs in, while they do.
   final String? address;
 
-  /// A program on this computer stands in for the brain.
-  final bool test;
+  /// Connected, or to be signed in again.
+  final BrainMaker maker;
+
+  /// The free requests left today, when the maker counts them.
+  final int? freeLeft;
   final SignInProblem? problem;
+
+  bool get test => maker == BrainMaker.test;
+  bool get free => maker == BrainMaker.openrouter;
 }
 
 enum BrainControl { signIn, cancel, signOut }
@@ -169,9 +186,13 @@ enum BrainControl { signIn, cancel, signOut }
 Map<String, Object?> controlBrain(
   BrainControl control, {
   required String authorityGeneration,
+
+  /// Which way to sign in. Named with [BrainControl.signIn] and nothing else.
+  BrainMaker with_ = BrainMaker.chatgpt,
 }) => {
   'protocol': {'major': 1, 'minor': 0},
   'operation': 'ControlBrain',
+  if (control == BrainControl.signIn) 'with': with_.name,
   'authorityGeneration': authorityGeneration,
   'control': switch (control) {
     BrainControl.signIn => 'sign_in',
@@ -197,7 +218,20 @@ class Doing {
 }
 
 /// Why a job stands still.
-enum Trouble { needsBrain, signedOut, limit, offline, tooLong, broken }
+enum Trouble {
+  needsBrain,
+  signedOut,
+  limit,
+  minuteLimit,
+  busy,
+  noModel,
+  noCredit,
+  blocked,
+  charged,
+  offline,
+  tooLong,
+  broken,
+}
 
 class WorkItem {
   const WorkItem(
@@ -377,6 +411,12 @@ const _trouble = {
   'needs_brain': Trouble.needsBrain,
   'signed_out': Trouble.signedOut,
   'limit': Trouble.limit,
+  'minute_limit': Trouble.minuteLimit,
+  'busy': Trouble.busy,
+  'no_model': Trouble.noModel,
+  'no_credit': Trouble.noCredit,
+  'blocked': Trouble.blocked,
+  'charged': Trouble.charged,
   'offline': Trouble.offline,
   'too_long': Trouble.tooLong,
   'broken': Trouble.broken,
@@ -389,6 +429,8 @@ const _problems = {
   'offline': SignInProblem.offline,
   'failed': SignInProblem.failed,
   'sign_out_unconfirmed': SignInProblem.signOutUnconfirmed,
+  'key_remains': SignInProblem.keyRemains,
+  'charged': SignInProblem.charged,
 };
 
 Brain _brain(Object? json) {
@@ -400,12 +442,15 @@ Brain _brain(Object? json) {
     'signed_out' => BrainStatus.signedOut,
     _ => throw const FormatException('unknown state'),
   };
+  final free = _as<Map<Object?, Object?>?>(brain['free']);
   return Brain(
     status,
     address: status == BrainStatus.signingIn
         ? _as<String>(brain['address'])
         : null,
-    test: brain['with'] == 'test',
+    // A maker this app does not know is worded as ChatGPT was before.
+    maker: BrainMaker.values.asNameMap()[brain['with']] ?? BrainMaker.chatgpt,
+    freeLeft: free == null ? null : _as<int>(free['left']),
     // A reason this app does not know is still a sign-in that failed.
     problem: brain['problem'] == null
         ? null

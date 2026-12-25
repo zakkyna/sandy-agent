@@ -104,6 +104,15 @@ fn play(seen: &Seen, step: Result<Step, Trouble>) -> Reply {
         Err(Trouble::Offline) => refuse(503, "unavailable"),
         Err(Trouble::TooLong) => refuse(400, "context_length_exceeded"),
         Err(Trouble::Broken) => refuse(400, "invalid_request"),
+        // What only the free models answer with; their tests play it themselves.
+        Err(
+            Trouble::MinuteLimit { .. }
+            | Trouble::Busy { .. }
+            | Trouble::NoModel { .. }
+            | Trouble::NoCredit
+            | Trouble::Blocked
+            | Trouble::Charged,
+        ) => unimplemented!("a trouble of the free models"),
     }
 }
 

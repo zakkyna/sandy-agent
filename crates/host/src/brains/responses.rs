@@ -31,12 +31,46 @@ pub fn tools(specs: &[ToolSpec], grouped: bool) -> Option<Value> {
     }
 }
 
+/// Who the talk is written for.
+#[derive(Clone, Copy)]
+pub enum Way<'a> {
+    Chatgpt,
+    /// A program on this computer. The templates of its models refuse a system
+    /// or developer message that is not the first one.
+    Local,
+    /// A free model. Everything said before needs an id and a state, and only
+    /// the model that reasoned can read its reasoning again. With `apart` the
+    /// pictures of an outcome go after it, as the person's.
+    Openrouter {
+        model: &'a str,
+        apart: bool,
+    },
+}
+
+/// What a step keeps to be sent back, when `way` made it.
+fn kept(keep: &str, way: Way) -> Option<Vec<Value>> {
+    let value: Value = serde_json::from_str(keep).ok()?;
+    match way {
+        Way::Openrouter { model, .. } => (value["model"] == model)
+            .then(|| value["items"].as_array().cloned())
+            .flatten(),
+        _ => value.as_array().cloned(),
+    }
+}
+
 /// The talk as input items.
-pub fn input(talk: &[Entry], grouped: bool) -> Vec<Value> {
+pub fn input(talk: &[Entry], way: Way) -> Vec<Value> {
+    let grouped = matches!(way, Way::Chatgpt);
+    let apart = matches!(way, Way::Openrouter { apart: true, .. });
     let mut items = Vec::new();
+    // Pictures that wait until every outcome of their step has been sent.
+    let mut held: Vec<Value> = Vec::new();
     // Calls of the current step that went in with what the maker kept.
     let mut sent: HashSet<String> = HashSet::new();
     for (at, entry) in talk.iter().enumerate() {
+        if !matches!(entry, Entry::Call(_) | Entry::Outcome { .. }) {
+            show(&mut items, &mut held);
+        }
         match entry {
             Entry::Person { text, files } => {
                 sent.clear();
@@ -45,9 +79,7 @@ pub fn input(talk: &[Entry], grouped: bool) -> Vec<Value> {
             }
             Entry::Said { text, files, keep } => {
                 sent.clear();
-                let kept: Option<Vec<Value>> =
-                    keep.as_deref().and_then(|k| serde_json::from_str(k).ok());
-                if let Some(kept) = kept {
+                if let Some(kept) = keep.as_deref().and_then(|keep| kept(keep, way)) {
                     // A call that the talk no longer has would wait for its
                     // outcome for ever, so it stays out.
                     let calls: HashSet<&str> = talk[at + 1..]
@@ -95,26 +127,56 @@ pub fn input(talk: &[Entry], grouped: bool) -> Vec<Value> {
                         text.clone().into()
                     }
                     Outcome::Done { text, pictures, .. } => {
-                        let mut parts = vec![json!({"type":"input_text","text":text})];
-                        parts.extend(pictures.iter().map(|picture| {
-                            json!({"type":"input_image","image_url":format!(
-                                "data:{};base64,{}", picture.media_type, base64(&picture.bytes))})
-                        }));
-                        Value::from(parts)
+                        let shown = pictures.iter().map(|picture| {
+                            let mut part = json!({"type":"input_image","image_url":format!(
+                                "data:{};base64,{}", picture.media_type, base64(&picture.bytes))});
+                            if matches!(way, Way::Openrouter { .. }) {
+                                part["detail"] = "auto".into();
+                            }
+                            part
+                        });
+                        if apart {
+                            held.extend(shown);
+                            text.clone().into()
+                        } else {
+                            let mut parts = vec![json!({"type":"input_text","text":text})];
+                            parts.extend(shown);
+                            Value::from(parts)
+                        }
                     }
                 };
                 items.push(json!({"type":"function_call_output","call_id":call,"output":output}));
             }
             Entry::Sandy(text) => {
                 sent.clear();
-                // The templates of local models refuse a system or developer
-                // message that is not the first one.
                 let role = if grouped { "developer" } else { "user" };
                 items.push(message(role, "input_text", text.clone()));
             }
         }
     }
+    show(&mut items, &mut held);
+    if matches!(way, Way::Openrouter { .. }) {
+        for (at, item) in items.iter_mut().enumerate() {
+            let said = item["role"] == "assistant" || item["type"] == "function_call";
+            if said {
+                if item["id"].is_null() {
+                    item["id"] = format!("sandy_{at}").into();
+                }
+                item["status"] = "completed".into();
+            }
+        }
+    }
     items
+}
+
+fn show(items: &mut Vec<Value>, held: &mut Vec<Value>) {
+    if held.is_empty() {
+        return;
+    }
+    let mut content =
+        vec![json!({"type":"input_text","text":"The pictures of the tool results above."})];
+    content.append(held);
+    items.push(json!({"type":"message","role":"user","content":content}));
 }
 
 fn message(role: &str, kind: &str, text: String) -> Value {
@@ -192,12 +254,22 @@ pub fn failure(status: Option<u16>, error: &Value, retry_after: Option<u64>) -> 
     }
 }
 
-/// Reads an answer. It is a step only once `response.completed` has arrived.
-pub fn step(response: http::Response) -> Result<Step, Failure> {
+/// How an answer ended.
+pub enum End {
+    /// The items and the closing `response` object.
+    Done(Vec<Value>, Value),
+    /// The status was not 200; this is its body.
+    Refused(Value),
+    /// The stream itself said that it failed.
+    Failed(Value),
+    Lost(Trouble),
+}
+
+/// Reads an answer. It is whole only once one of the events named in `ends` has
+/// arrived.
+pub fn answer(response: http::Response, ends: &[&str]) -> End {
     if response.status != 200 {
-        let (status, retry) = (response.status, response.retry_after);
-        let body = response.json().unwrap_or_default();
-        return Err(failure(Some(status), &body["error"], retry));
+        return End::Refused(response.json().unwrap_or_default());
     }
     const MOST: u64 = 32 << 20;
     let mut reader = response.body.take(MOST);
@@ -207,12 +279,12 @@ pub fn step(response: http::Response) -> Result<Step, Failure> {
         // One event is one line and holds a whole item, or the whole answer.
         let line = match http::line(&mut reader, MOST) {
             Ok(line) => line,
-            Err(_) if reader.limit() == 0 => return Err(Trouble::TooLong.into()),
+            Err(_) if reader.limit() == 0 => return End::Lost(Trouble::TooLong),
             // Cut off on the way.
             Err(_) if reader.fill_buf().is_ok_and(|rest| !rest.is_empty()) => {
-                return Err(Trouble::Broken.into());
+                return End::Lost(Trouble::Broken);
             }
-            Err(_) => return Err(Trouble::Offline.into()),
+            Err(_) => return End::Lost(Trouble::Offline),
         };
         if let Some(rest) = line.strip_prefix("data:") {
             data.push_str(rest.strip_prefix(' ').unwrap_or(rest));
@@ -225,35 +297,47 @@ pub fn step(response: http::Response) -> Result<Step, Failure> {
         data.clear();
         match event["type"].as_str().unwrap_or_default() {
             "response.output_item.done" => items.push(event["item"].take()),
-            "response.completed" => {
-                let response = &mut event["response"];
+            kind if ends.contains(&kind) => {
+                let response = event["response"].take();
                 if items.is_empty() {
                     items = response["output"].as_array().cloned().unwrap_or_default();
                 }
-                let used = Usage {
-                    input: response["usage"]["input_tokens"].as_u64().unwrap_or(0),
-                    output: response["usage"]["output_tokens"].as_u64().unwrap_or(0),
-                };
-                return read(items, used);
+                return End::Done(items, response);
             }
-            "response.failed" => {
-                return Err(failure(None, &event["response"]["error"], None));
-            }
-            "response.incomplete" => return Err(Trouble::Broken.into()),
-            "error" => {
-                let error = if event["error"].is_object() {
-                    &event["error"]
-                } else {
-                    &event
-                };
-                return Err(failure(None, error, None));
-            }
+            "response.failed" => return End::Failed(event["response"].take()),
+            "response.incomplete" => return End::Lost(Trouble::Broken),
+            "error" => return End::Failed(event),
             _ => {}
         }
     }
 }
 
-fn read(items: Vec<Value>, used: Usage) -> Result<Step, Failure> {
+/// The answer of ChatGPT, or of a program on this computer.
+pub fn step(response: http::Response) -> Result<Step, Failure> {
+    let (status, retry) = (response.status, response.retry_after);
+    match answer(response, &["response.completed"]) {
+        End::Done(items, response) => read(items, usage(&response)),
+        End::Refused(body) => Err(failure(Some(status), &body["error"], retry)),
+        End::Failed(event) => {
+            let error = if event["error"].is_object() {
+                &event["error"]
+            } else {
+                &event
+            };
+            Err(failure(None, error, None))
+        }
+        End::Lost(trouble) => Err(trouble.into()),
+    }
+}
+
+pub fn usage(response: &Value) -> Usage {
+    Usage {
+        input: response["usage"]["input_tokens"].as_u64().unwrap_or(0),
+        output: response["usage"]["output_tokens"].as_u64().unwrap_or(0),
+    }
+}
+
+pub fn read(items: Vec<Value>, used: Usage) -> Result<Step, Failure> {
     let mut said = Vec::new();
     let mut calls = Vec::new();
     for item in &items {

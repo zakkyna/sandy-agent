@@ -2456,9 +2456,12 @@ class GeneralScreenState extends State<GeneralScreen>
     answerKey: turn.messageId == _chat.turns.last.messageId
         ? _newestAnswer
         : null,
+    free: _chat.brain?.free ?? false,
     onUsage: widget.ports.browse == null
         ? null
-        : () => widget.ports.browse!(usagePage),
+        : () => widget.ports.browse!(
+            _chat.brain?.free ?? false ? freeUsagePage : usagePage,
+          ),
   );
 
   /// The word that the sign-in worked is said once, until it is closed.
@@ -2481,15 +2484,23 @@ class GeneralScreenState extends State<GeneralScreen>
     return ConnectCard(
       brain: brain,
       onControl: _controlBrain,
+      onPage: widget.ports.browse,
       onDismiss: () => setState(() => _connected = false),
     );
   }
 
-  Future<void> _controlBrain(BrainControl control) async {
+  Future<void> _controlBrain(
+    BrainControl control, [
+    BrainMaker maker = BrainMaker.chatgpt,
+  ]) async {
     final HostReply reply;
     try {
       reply = await widget.host!.exchange(
-        controlBrain(control, authorityGeneration: localAuthority),
+        controlBrain(
+          control,
+          authorityGeneration: localAuthority,
+          with_: maker,
+        ),
       );
     } on Exception {
       // The card stays and can be pressed again.
@@ -2498,11 +2509,11 @@ class GeneralScreenState extends State<GeneralScreen>
     if (!mounted || reply is! BrainReply) return;
     _chat.takeBrain(reply.brain);
     _tellConnected();
-    // Only the answer to a press opens anything, and only OpenAI's own page.
+    // Only the answer to a press opens anything, and only the maker's own page.
     final address = reply.brain.address;
     if (control == BrainControl.signIn &&
         address != null &&
-        address.startsWith(signInSite)) {
+        address.startsWith(signInSites[maker]!)) {
       await widget.ports.browse?.call(Uri.parse(address));
     }
   }
@@ -2554,23 +2565,31 @@ class GeneralScreenState extends State<GeneralScreen>
     final style = Theme.of(context).textTheme.bodySmall!
         .copyWith(color: c.muted);
     final browse = widget.ports.browse;
+    final left = brain.freeLeft;
+    final words = brain.test
+        ? t.usingTest
+        : !brain.free
+        ? t.usingPlan
+        : left == null
+        ? t.freeName
+        : t.usingFreeLeft(left);
     return Align(
       alignment: AlignmentDirectional.centerEnd,
       child: brain.test || browse == null
           ? Padding(
               padding: const EdgeInsets.symmetric(vertical: 4, horizontal: 8),
-              child: Text(brain.test ? t.usingTest : t.usingPlan, style: style),
+              child: Text(words, style: style),
             )
           : TextButton(
               key: const Key('plan'),
-              onPressed: () => browse(usagePage),
+              onPressed: () => browse(brain.free ? freeUsagePage : usagePage),
               style: TextButton.styleFrom(
                 foregroundColor: c.muted,
                 textStyle: style,
                 minimumSize: const Size(40, 32),
                 padding: const EdgeInsets.symmetric(horizontal: 8),
               ),
-              child: Text(t.usingPlan),
+              child: Text(words),
             ),
     );
   }
@@ -2580,21 +2599,30 @@ class GeneralScreenState extends State<GeneralScreen>
     final t = AppLocalizations.of(context);
     final c = SandyColors.of(context);
     final brain = _chat.brain!;
-    final name = brain.test ? t.testBrain : 'ChatGPT';
+    final name = brain.test
+        ? t.testBrain
+        : brain.free
+        ? t.freeName
+        : 'ChatGPT';
     final wide = MediaQuery.sizeOf(context).width >= 520;
     return MenuAnchor(
       menuChildren: [
         Padding(
           padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
           child: Text(
-            brain.test ? t.usingTest : t.connectedTitle,
+            brain.test
+                ? t.usingTest
+                : brain.free
+                ? t.connectedFreeTitle
+                : t.connectedTitle,
             style: Theme.of(context).textTheme.bodySmall,
           ),
         ),
         if (!brain.test && widget.ports.browse != null)
           MenuItemButton(
             key: const Key('usage'),
-            onPressed: () => widget.ports.browse!(usagePage),
+            onPressed: () =>
+                widget.ports.browse!(brain.free ? freeUsagePage : usagePage),
             child: Text(t.seeUsage),
           ),
         if (!brain.test)
