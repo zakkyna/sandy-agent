@@ -408,52 +408,22 @@
   "signedOutFreeTitle": "Sign in to OpenRouter again",
   "freeName": "Free AI",
   "usingFreeLeft": "Free AI, steps left today: {left}",
-  "@usingFreeLeft": {
-    "placeholders": {
-      "left": {
-        "type": "int"
-      }
-    }
-  },
+  "@usingFreeLeft": {"placeholders": {"left": {"type": "int"}}},
   "problemKeyRemains": "Sandy has forgotten its key. To end it at OpenRouter too, delete the key named Sandy there",
   "openKeys": "Open my OpenRouter keys",
   "problemCharged": "OpenRouter reported a price, so Sandy disconnected. Look at your OpenRouter account",
   "troubleLimitFree": "You have used today's free steps",
   "troubleLimitFreeUntil": "You have used today's free steps. Sandy goes on by itself at {time}",
-  "@troubleLimitFreeUntil": {
-    "placeholders": {
-      "time": {
-        "type": "String"
-      }
-    }
-  },
+  "@troubleLimitFreeUntil": {"placeholders": {"time": {"type": "String"}}},
   "troubleMinute": "Too many requests in one minute",
   "troubleMinuteUntil": "Too many requests in one minute. Sandy goes on by itself at {time}",
-  "@troubleMinuteUntil": {
-    "placeholders": {
-      "time": {
-        "type": "String"
-      }
-    }
-  },
+  "@troubleMinuteUntil": {"placeholders": {"time": {"type": "String"}}},
   "troubleBusy": "The free AI is busy now",
   "troubleBusyUntil": "The free AI is busy now. Sandy goes on by itself at {time}",
-  "@troubleBusyUntil": {
-    "placeholders": {
-      "time": {
-        "type": "String"
-      }
-    }
-  },
+  "@troubleBusyUntil": {"placeholders": {"time": {"type": "String"}}},
   "troubleNoModel": "No free AI can take this right now",
   "troubleNoModelUntil": "No free AI can take this right now. Sandy tries again by itself at {time}",
-  "@troubleNoModelUntil": {
-    "placeholders": {
-      "time": {
-        "type": "String"
-      }
-    }
-  },
+  "@troubleNoModelUntil": {"placeholders": {"time": {"type": "String"}}},
   "troubleNoCredit": "OpenRouter wants money before it goes on. Sandy never pays. Look at your OpenRouter account",
   "troubleBlocked": "The free AI would not answer this request",
   "troubleOfflineFree": "Sandy cannot reach the free AI right now and tries again by itself",
@@ -465,59 +435,20 @@
   "factNotKept": "OpenRouter says it is not kept. Whether it is used to train AI is not clearly said, so leave out anything very private",
   "factNoPictures": "Sandy reads the text in photos and in up to 20 scanned pages of a file, but the free AI cannot see the pictures",
   "factNotLearnedKeptDays": "OpenRouter says it is not used to train AI. Kept for at most {days, plural, one{{days} day} other{{days} days}}, so leave out anything very private",
-  "@factNotLearnedKeptDays": {
-    "placeholders": {
-      "days": {
-        "type": "int"
-      }
-    }
-  },
+  "@factNotLearnedKeptDays": {"placeholders": {"days": {"type": "int"}}},
   "factKeptDays": "Kept for at most {days, plural, one{{days} day} other{{days} days}}. Their pages do not clearly say whether it is used to train AI",
-  "@factKeptDays": {
-    "placeholders": {
-      "days": {
-        "type": "int"
-      }
-    }
-  },
+  "@factKeptDays": {"placeholders": {"days": {"type": "int"}}},
   "factKeptUnknown": "Their pages do not clearly say whether it is kept or learned from",
   "factFreeCost": "It costs nothing. No card is needed, so do not enter one",
   "factPlanCost": "Sandy costs nothing. It uses the ChatGPT plan you already pay for",
   "factFreeAccount": "You need a free account at OpenRouter, a site that passes requests on to free AI. For people 18 and older",
   "factJobsADay": "Enough for about {count} small requests a day",
-  "@factSent": {
-    "placeholders": {
-      "names": {
-        "type": "String"
-      }
-    }
-  },
-  "@factJobsADay": {
-    "placeholders": {
-      "count": {
-        "type": "int"
-      }
-    }
-  },
+  "@factSent": {"placeholders": {"names": {"type": "String"}}},
+  "@factJobsADay": {"placeholders": {"count": {"type": "int"}}},
   "factFreeSent": "What you write and the files you add are read by the free AI. They go through OpenRouter to the company that runs it, {names}",
   "listOr": "{first} or {last}",
-  "@factFreeSent": {
-    "placeholders": {
-      "names": {
-        "type": "String"
-      }
-    }
-  },
-  "@listOr": {
-    "placeholders": {
-      "first": {
-        "type": "String"
-      },
-      "last": {
-        "type": "String"
-      }
-    }
-  },
+  "@factFreeSent": {"placeholders": {"names": {"type": "String"}}},
+  "@listOr": {"placeholders": {"first": {"type": "String"}, "last": {"type": "String"}}},
   "factOriginals": "Your original files stay unchanged on this computer",
   "factPlan": "You need a ChatGPT Plus or Pro plan",
   "connectKept": "You can write your request first. Sandy starts on it once an AI is connected",
