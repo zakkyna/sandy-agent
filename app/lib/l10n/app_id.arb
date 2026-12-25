@@ -272,6 +272,6 @@
   "saveNoRoom": "Belum disimpan: tidak ada ruang lagi di sana",
   "saveNotAllowed": "Belum disimpan: Sandy tidak boleh menulis di sana. Pilih folder lain",
   "saveFailed": "Belum disimpan. Coba lagi",
-  "openIsCopy": "Buka menampilkan salinan. Simpan… menyimpan file di tempat yang Anda pilih",
-  "openAreCopies": "Buka menampilkan salinan. Simpan… menyimpan file di tempat yang Anda pilih"
+  "openOnlyLooks": "Buka hanya untuk melihat. Untuk menyimpan file, tekan Simpan…",
+  "openOnlyLooksAll": "Buka hanya untuk melihat. Untuk menyimpan semua file, tekan Simpan…"
 }

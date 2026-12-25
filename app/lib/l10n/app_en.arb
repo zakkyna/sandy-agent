@@ -750,6 +750,6 @@
   "saveNoRoom": "Not saved: there is no room left there",
   "saveNotAllowed": "Not saved: Sandy may not write there. Choose another folder",
   "saveFailed": "Not saved. Try again",
-  "openIsCopy": "Open shows a copy. Save… keeps the file where you choose",
-  "openAreCopies": "Open shows copies. Save… keeps the files where you choose"
+  "openOnlyLooks": "Open is only for a look. To keep the file, press Save…",
+  "openOnlyLooksAll": "Open is only for a look. To keep the files, press Save…"
 }

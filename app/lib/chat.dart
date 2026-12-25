@@ -266,7 +266,7 @@ class ChatTurn extends StatelessWidget {
                           onShow: onShow,
                           kept: chat.kept[file.fileId],
                           // Said once for a set, above its cards.
-                          saysCopies: files.length == 1,
+                          saysOpenOnlyLooks: files.length == 1,
                         ),
                       if (files.length > _filesShown)
                         Align(

@@ -27,7 +27,7 @@ class FileCard extends StatelessWidget {
     this.onSave,
     this.onShow,
     this.kept,
-    this.saysCopies = true,
+    this.saysOpenOnlyLooks = true,
   });
 
   /// Saves the file where the person says. Null where nothing can be saved, and
@@ -36,8 +36,8 @@ class FileCard extends StatelessWidget {
   final ValueChanged<String>? onShow;
   final Kept? kept;
 
-  /// Whether this card is the one to say that Open shows a copy.
-  final bool saysCopies;
+  /// Whether this card is the one to say that Open does not keep the file.
+  final bool saysOpenOnlyLooks;
   final MadeFile file;
 
   /// How high the picture and its mat are.
@@ -145,7 +145,9 @@ class FileCard extends StatelessWidget {
                     id: file.fileId,
                     kept: kept,
                     count: 1,
-                    note: saysCopies && openable ? t.openIsCopy : null,
+                    note: saysOpenOnlyLooks && openable
+                        ? t.openOnlyLooks
+                        : null,
                     onShow: onShow,
                   ),
               ],
@@ -501,7 +503,7 @@ class AllFiles extends StatelessWidget {
             id: 'all',
             kept: kept,
             count: count,
-            note: t.openAreCopies,
+            note: t.openOnlyLooksAll,
             onShow: onShow,
           ),
       ],
