@@ -42,7 +42,7 @@ class Change {
   final String before;
   final String after;
 
-  /// Where the new value stands on the first page, as shares of its size.
+  /// Where the new value stands on the pictured page, as shares of its size.
   final Rect? at;
 }
 
@@ -59,6 +59,8 @@ class ResultView {
     this.checks = const [],
     this.answer,
     this.pageRatio = 842 / 595,
+    this.pages = 1,
+    this.shownPage = 1,
   });
   final String id;
   final int version;
@@ -79,6 +81,9 @@ class ResultView {
 
   /// Height of the page for a width of one.
   final double pageRatio;
+
+  /// How many pages the file has, and which one is pictured.
+  final int pages, shownPage;
 }
 
 /// What the host's checks mean to the person, in the order they matter.
@@ -260,6 +265,15 @@ class _ResultSheetState extends State<ResultSheet>
                             sweep: _part(.4, 1),
                             onOpen: current ? widget.onOpen : null,
                           ),
+                          if (result.pages > 1)
+                            Padding(
+                              padding: const EdgeInsets.fromLTRB(20, 8, 20, 0),
+                              child: Text(
+                                t.pageNumber(result.shownPage, result.pages),
+                                textAlign: TextAlign.center,
+                                style: Theme.of(context).textTheme.bodySmall,
+                              ),
+                            ),
                           _Docket(
                             result: result,
                             pictured: widget.page != null,

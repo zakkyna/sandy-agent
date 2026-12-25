@@ -23,11 +23,16 @@ pub enum InspectError {
 
 pub struct ObservedDocument {
     pub page_count: usize,
+    /// Pages that carry no row.
+    pub bare_pages: usize,
+    /// The size of the first page.
     pub page_size: (f32, f32),
     pub title: Option<ObservedTitle>,
     pub rows: Vec<ObservedRow>,
     /// Where the amount of each row stands, when it has one.
     pub amount_bounds: Vec<Option<[f32; 4]>>,
+    /// The page each row stands on, counted from one.
+    pub row_pages: Vec<usize>,
     pub png: Vec<u8>,
 }
 
@@ -223,14 +228,9 @@ fn render(page: &Page<'_>) -> Pixmap {
     )
 }
 
-fn inspect(bytes: &[u8]) -> Result<ObservedDocument, InspectError> {
-    let pdf = Pdf::new(bytes.to_vec()).map_err(|_| InspectError::Invalid)?;
-    let pages = pdf.pages();
-    let count = pages.len();
-    if count == 0 {
-        return Err(InspectError::Invalid);
-    }
-    let page = &pages[0];
+/// The text of one page, top to bottom, with what cannot be seen marked so,
+/// and the picture it was seen in.
+fn read_page(pdf: &Pdf, page: &Page<'_>) -> Result<(Vec<Fragment>, Pixmap), InspectError> {
     let (width, height) = dimensions(page)?;
     let cache = InterpreterCache::new();
     let mut ctx = Context::new(
@@ -277,26 +277,81 @@ fn inspect(bytes: &[u8]) -> Result<ObservedDocument, InspectError> {
             .total_cmp(&b.bounds.y0)
             .then(a.bounds.x0.total_cmp(&b.bounds.x0))
     });
-    let mut title: Option<ObservedTitle> = None;
-    let mut prices = Vec::new();
-    let mut names = Vec::new();
-    for fragment in extractor.fragments {
-        if fragment.text.starts_with("Rp") {
-            prices.push(fragment);
-        } else if fragment.bounds.y0 > 105.0 {
-            names.push(fragment);
-        } else if let Some(title) = &mut title {
-            title.text.push_str(&fragment.text);
-            title.visible &= fragment.visible;
-        } else {
-            title = Some(ObservedTitle {
-                text: fragment.text,
-                visible: fragment.visible,
-            });
-        }
+    Ok((extractor.fragments, pixmap))
+}
+
+fn inspect(bytes: &[u8]) -> Result<ObservedDocument, InspectError> {
+    let pdf = Pdf::new(bytes.to_vec()).map_err(|_| InspectError::Invalid)?;
+    let pages = pdf.pages();
+    let count = pages.len();
+    if count == 0 {
+        return Err(InspectError::Invalid);
     }
+    let page_size = dimensions(&pages[0])?;
+    let mut title: Option<ObservedTitle> = None;
     let mut rows: Vec<ObservedRow> = Vec::new();
     let mut amount_bounds = Vec::new();
+    let mut row_pages = Vec::new();
+    let mut bare_pages = 0;
+    let mut first = None;
+    for (index, page) in pages.iter().enumerate() {
+        let (mut fragments, pixmap) = read_page(&pdf, page)?;
+        // A list of more than one page numbers each at its foot. A number that
+        // does not fit its place stays, and is read as a row.
+        if count > 1 {
+            let foot = format!("{} / {count}", index + 1);
+            let bottom = f64::from(page.render_dimensions().1 - 56.0);
+            fragments.retain(|f| !(f.visible && f.bounds.y0 > bottom && f.text == foot));
+        }
+        let mut prices = Vec::new();
+        let mut names = Vec::new();
+        for fragment in fragments {
+            if fragment.text.starts_with("Rp") {
+                prices.push(fragment);
+            } else if index > 0 || fragment.bounds.y0 > 105.0 {
+                names.push(fragment);
+            } else if let Some(title) = &mut title {
+                title.text.push_str(&fragment.text);
+                title.visible &= fragment.visible;
+            } else {
+                title = Some(ObservedTitle {
+                    text: fragment.text,
+                    visible: fragment.visible,
+                });
+            }
+        }
+        let above = rows.len();
+        read_rows(names, prices, &mut rows, &mut amount_bounds);
+        bare_pages += usize::from(rows.len() == above);
+        row_pages.resize(rows.len(), index + 1);
+        if index == 0 {
+            first = Some(pixmap);
+        }
+    }
+    let png = first
+        .ok_or(InspectError::Invalid)?
+        .into_png()
+        .map_err(|_| InspectError::Render)?;
+    Ok(ObservedDocument {
+        page_count: count,
+        bare_pages,
+        page_size,
+        title,
+        rows,
+        amount_bounds,
+        row_pages,
+        png,
+    })
+}
+
+/// Puts each name of a page beside its price.
+fn read_rows(
+    names: Vec<Fragment>,
+    mut prices: Vec<Fragment>,
+    rows: &mut Vec<ObservedRow>,
+    amount_bounds: &mut Vec<Option<[f32; 4]>>,
+) {
+    let above = rows.len();
     let mut previous_y = 0.0;
     for name in names {
         let match_index = prices
@@ -308,7 +363,7 @@ fn inspect(bytes: &[u8]) -> Result<ObservedDocument, InspectError> {
             })
             .min_by(|a, b| a.1.total_cmp(&b.1))
             .map(|(i, _)| i);
-        if match_index.is_none() && !rows.is_empty() && name.bounds.y0 - previous_y < 20.0 {
+        if match_index.is_none() && rows.len() > above && name.bounds.y0 - previous_y < 24.0 {
             if let Some(row) = rows.last_mut() {
                 row.name.push_str(&name.text);
                 row.bounds[2] = row.bounds[2].max(name.bounds.x1 as f32);
@@ -347,13 +402,4 @@ fn inspect(bytes: &[u8]) -> Result<ObservedDocument, InspectError> {
             visible: false,
         });
     }
-    let png = pixmap.into_png().map_err(|_| InspectError::Render)?;
-    Ok(ObservedDocument {
-        page_count: count,
-        page_size: (width, height),
-        title,
-        rows,
-        amount_bounds,
-        png,
-    })
 }

@@ -1,14 +1,12 @@
 //! A scripted stand-in for the model that T08b brings. It understands only the
 //! phrasings Core can ground and writes the list itself. server.rs names it in
 //! exactly one place, which is where the model replaces it.
-use crate::files::menu_pdf::{MenuDocument, MenuPdfError, title_for, write_menu_pdf};
+use crate::files::menu_pdf::{MenuDocument, write_menu_pdf};
 use sandy_core::ports::{
     Assignment, Cancellation, Heard, Interpreter, Reading, Said, Worker, WorkerProposal,
     WorkerReply,
 };
-use sandy_core::work::menu::{
-    Asked, PriceList, Proposal, Rupiah, asked, for_total, reads_as_request, wants_total,
-};
+use sandy_core::work::menu::{Asked, Proposal, asked, for_total, reads_as_request, wants_total};
 use serde_json::json;
 use sha2::{Digest, Sha256};
 
@@ -43,24 +41,21 @@ impl Interpreter for Scripted {
                         // "bulan ini" comes with Indonesian dates, day first.
                         let other_months = spoken.contains("bulan ini") && list.several_months
                             || spoken.contains("this month") && list.several_months_either_way;
-                        let printed = if with_total {
+                        let added_up = if with_total {
                             for_total(list.clone())
                         } else {
                             Ok(list.clone())
                         };
-                        match printed {
+                        match added_up {
                             Err(question) => unclear(question.detail()),
                             Ok(_) if other_months => unclear(json!({"code":"several_months"})),
-                            Ok(printed) => match unfit(&printed, with_total, name, language) {
-                                Some(code) => unclear(json!({"code":code})),
-                                None => {
-                                    return Reading::MakeList {
-                                        source_id: file.source_id.clone(),
-                                        language: language.into(),
-                                        with_total,
-                                    };
-                                }
-                            },
+                            Ok(_) => {
+                                return Reading::MakeList {
+                                    source_id: file.source_id.clone(),
+                                    language: language.into(),
+                                    with_total,
+                                };
+                            }
                         }
                     }
                     Err(question) if asked => unclear(question.detail()),
@@ -74,23 +69,6 @@ impl Interpreter for Scripted {
     }
     fn scripted(&self) -> bool {
         true
-    }
-}
-
-/// Why the list does not fit the one page the writer makes, if it does not.
-fn unfit(list: &PriceList, with_total: bool, name: &str, language: &str) -> Option<&'static str> {
-    let sum = list
-        .rows
-        .iter()
-        .fold(0, |sum: u64, row| sum.saturating_add(row.amount.0));
-    match write_menu_pdf(&MenuDocument {
-        title: title_for(name, language),
-        language: language.into(),
-        total: with_total.then_some(Rupiah(sum)),
-        list: list.clone(),
-    }) {
-        Err(MenuPdfError::NameTooLong) => Some("name_too_long"),
-        _ => None,
     }
 }
 

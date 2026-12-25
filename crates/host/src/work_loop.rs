@@ -1,6 +1,6 @@
 //! Turns stored messages into work and runs it, one step at a time.
 use crate::files::artifacts::Files;
-use crate::files::menu_pdf::{rows_that_fit, title_for};
+use crate::files::menu_pdf::title_for;
 use crate::files::price_list::{DeclaredFormat, read_price_list};
 use crate::run_work::{Step, run_next};
 use crate::store::attempts::{Lane, MenuJob};
@@ -239,28 +239,22 @@ pub fn read_next(
             } => {
                 let file = heard.files.iter().find(|file| file.source_id == source_id);
                 let name = file.map_or("", |file| file.name.as_str());
-                let too_long = file.and_then(|file| rows_that_fit(file.list.as_ref().ok()?));
-                if let Some(fits) = too_long {
-                    let name = name.to_owned();
-                    say(&message.message, Said::ListTooLong { name, fits })
+                let job = MenuJob {
+                    title: title_for(name, &language),
+                    source_id,
+                    language,
+                    lane: Lane::Interactive,
+                    uses: Vec::new(),
+                };
+                let ids = (id("wrk_")?, id("qst_")?, id("chg_")?);
+                let operation = if with_total {
+                    Operation::ListTotalPdf
                 } else {
-                    let job = MenuJob {
-                        title: title_for(name, &language),
-                        source_id,
-                        language,
-                        lane: Lane::Interactive,
-                        uses: Vec::new(),
-                    };
-                    let ids = (id("wrk_")?, id("qst_")?, id("chg_")?);
-                    let operation = if with_total {
-                        Operation::ListTotalPdf
-                    } else {
-                        Operation::ListPdf
-                    };
-                    workspace
-                        .store
-                        .begin_list(&session, &message.message, (&job, operation), ids)
-                }
+                    Operation::ListPdf
+                };
+                workspace
+                    .store
+                    .begin_list(&session, &message.message, (&job, operation), ids)
             }
         };
         match done {

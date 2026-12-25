@@ -319,6 +319,61 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
+  // Use: a price list longer than a page, and a price further down it.
+  testWidgets('the card says which page it shows', (tester) async {
+    const dishes = [
+      'nasi goreng', 'mie goreng', 'mie rebus', 'nasi uduk', 'ayam geprek', //
+      'es teh', 'es jeruk', 'kopi hitam', 'soto ayam', 'bubur ayam',
+      'gado-gado', 'pisang goreng',
+    ];
+    const kinds = [
+      'biasa', 'telur', 'keju', 'bakso', 'sosis', 'seafood', 'pedas', //
+      'jumbo', 'kornet', 'susu',
+    ];
+    final warung = File('${tempDir().path}/warung.csv')
+      ..writeAsStringSync(
+        [
+          'menu,harga (Rp)',
+          for (final dish in dishes)
+            for (final kind in kinds) '$dish $kind,12000',
+        ].join('\n'),
+      );
+    final host = Program().host();
+    await pumpApp(
+      tester,
+      DraftStore(tempDir()),
+      languages: ['id-ID'],
+      host: host,
+      ports: Ports(files: Picks([warung.path]), transfer: HostTransfer(host)),
+    );
+    // Three pages take the program and its check a while.
+    Future<void> shown(String page) async {
+      for (var i = 0; i < 600 && !shows(find.text(page)); i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 25)),
+        );
+        await tester.pump(const Duration(milliseconds: 200));
+      }
+      expect(find.text(page), findsOneWidget);
+    }
+
+    await tester.tap(byKey('example-0'));
+    await tester.pump();
+    await tester.tap(byKey('send'));
+    await shown('Halaman 1 dari 3');
+    await say(tester, 'es teh biasa jadi 6rb');
+    await shown('Halaman 2 dari 3');
+    // Until the pictures of both versions are here.
+    await until(tester, () => pageOf(tester) != null);
+    for (var i = 0; i < 40; i++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 25)),
+      );
+      await tester.pump(const Duration(milliseconds: 200));
+    }
+    await tester.pumpWidget(const SizedBox());
+  });
+
   // Fault: a name that an archive made on Windows left behind.
   testWidgets('a list with a backslash in its file name becomes a page', (
     tester,
@@ -436,11 +491,6 @@ void main() {
         'mungkin lebih dari satu bulan',
       ),
       ({'code': 'list_stopped'}, 'You stopped that list', 'Anda hentikan'),
-      (
-        {'code': 'list_too_long', 'name': 'menu.csv', 'fits': 41},
-        'first 41 items',
-        '41 barang pertama',
-      ),
       (
         {'code': 'what_to_do', 'name': 'shop.csv'},
         'What should I do with shop.csv?',

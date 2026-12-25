@@ -1113,8 +1113,10 @@ impl Store {
                 card[field] = facts[field].take();
             }
             card["source"]["othersMatch"] = facts["othersMatch"].take();
-            if let Some(total) = facts.get("total") {
-                card["total"] = total.clone();
+            for field in ["total", "pages"] {
+                if let Some(value) = facts.get(field) {
+                    card[field] = value.clone();
+                }
             }
         }
         Ok((card, artifact))

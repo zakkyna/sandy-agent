@@ -276,12 +276,19 @@
   "openChecked": "Open the checked version",
   "pageLoading": "Getting the page",
   "pageUnavailable": "The picture of this page is not available. The file still opens",
-  "pagePicture": "Picture of the first page of {title}",
+  "pagePicture": "Picture of a page of {title}",
   "@pagePicture": {
     "placeholders": {
       "title": {
         "type": "String"
       }
+    }
+  },
+  "pageNumber": "Page {page} of {pages}",
+  "@pageNumber": {
+    "placeholders": {
+      "page": {"type": "int"},
+      "pages": {"type": "int"}
     }
   },
   "versionNumber": "Version {version}",
@@ -510,17 +517,6 @@
     }
   },
   "replyWhichFile": "Which file do you mean?",
-  "replyListTooLong": "{name} is too long for this version. One page holds its first {fits} items. Send a list with {fits} items or fewer.",
-  "@replyListTooLong": {
-    "placeholders": {
-      "name": {
-        "type": "String"
-      },
-      "fits": {
-        "type": "int"
-      }
-    }
-  },
   "newestFile": "{file} (newest)",
   "olderFile": "{n, plural, =1{{file} (older)} other{{file} (older, {n})}}",
   "@newestFile": {

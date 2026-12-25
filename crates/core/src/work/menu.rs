@@ -1682,6 +1682,7 @@ mod tests {
         let observed = ObservedMenu {
             source: source.clone(),
             page_count: 1,
+            bare_pages: 0,
             page_size: (595.0, 842.0),
             title: Some(ObservedTitle {
                 text: "Menu".into(),
@@ -1797,6 +1798,7 @@ mod tests {
         let mut observed = ObservedMenu {
             source: source.clone(),
             page_count: 1,
+            bare_pages: 0,
             page_size: (595.0, 842.0),
             title: None,
             rows: list
@@ -2065,6 +2067,7 @@ mod tests {
         let observed = ObservedMenu {
             source: source.clone(),
             page_count: 1,
+            bare_pages: 0,
             page_size: (595.0, 842.0),
             title: None,
             rows: vec![ObservedRow {
@@ -2251,6 +2254,8 @@ pub struct ObservedRow {
 pub struct ObservedMenu {
     pub source: SourceVersion,
     pub page_count: usize,
+    /// Pages that carry no row, which would print as blank sheets.
+    pub bare_pages: usize,
     pub page_size: (f32, f32),
     pub title: Option<ObservedTitle>,
     pub rows: Vec<ObservedRow>,
@@ -2413,13 +2418,14 @@ pub fn verify_result(
         false,
         evidence(None, &proposal_expected, &proposal_found),
     );
+    // As many pages as the rows take, each with rows on it.
     add(
         "page_count",
-        observed.page_count == 1,
+        observed.bare_pages == 0,
         observed.page_count == 0,
         evidence(
             None,
-            "1",
+            &(observed.page_count - observed.bare_pages).to_string(),
             &if observed.page_count == 0 {
                 String::new()
             } else {

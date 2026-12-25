@@ -104,6 +104,9 @@ impl Seen {
             .iter()
             .map(|change| {
                 let mut shown = serde_json::json!({"name":rows[change.row].name,"before":change.before,"after":change.after});
+                if let Some(&page) = document.row_pages.get(change.row).filter(|page| **page > 1) {
+                    shown["page"] = page.into();
+                }
                 if let Some(Some([left, top, right, bottom])) = document.amount_bounds.get(change.row) {
                     shown["at"] = serde_json::json!([share(*left, width), share(*top, height), share(*right, width), share(*bottom, height)]);
                 }
@@ -115,6 +118,9 @@ impl Seen {
         let mut facts = serde_json::json!({"title":title.unwrap_or_default(),"items":rows.len(),"page":{"width":width,"height":height},"othersMatch":card::others_match(&self.file_rows, &rows, &changed),"changes":changes,"rows":rows,"scripted":self.scripted});
         if let Some(total) = total {
             facts["total"] = total.into();
+        }
+        if document.page_count > 1 {
+            facts["pages"] = document.page_count.into();
         }
         facts
     }

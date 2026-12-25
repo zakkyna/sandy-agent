@@ -87,6 +87,7 @@ fn rejects_the_wrong_pdf_even_when_the_preview_is_right() {
     let observed = ObservedMenu {
         source: ctx.original.source.clone(),
         page_count: parsed.page_count,
+        bare_pages: parsed.bare_pages,
         page_size: parsed.page_size,
         title: parsed.title,
         rows: parsed.rows,
@@ -771,6 +772,7 @@ fn every_planted_defect_fails_its_own_check() {
             let observed = ObservedMenu {
                 source: ctx.original.source.clone(),
                 page_count: document.page_count,
+                bare_pages: document.bare_pages,
                 page_size: document.page_size,
                 title: document.title,
                 rows: document.rows,
@@ -879,6 +881,7 @@ fn a_failing_check_shows_the_difference() {
         let observed = ObservedMenu {
             source: ctx.original.source.clone(),
             page_count: document.page_count,
+            bare_pages: document.bare_pages,
             page_size: document.page_size,
             title: document.title,
             rows: document.rows,
@@ -946,10 +949,9 @@ fn wraps_long_names_and_refuses_what_it_cannot_draw() {
         inspected.rows
     );
     document.list.rows.extend(document.list.rows.clone());
-    assert!(matches!(
-        write_menu_pdf(&document),
-        Err(MenuPdfError::TooManyRows)
-    ));
+    let read = inspect_pdf(&write_menu_pdf(&document).unwrap()).unwrap();
+    assert_eq!((read.page_count, read.rows.len()), (2, 80));
+    assert!(read.rows.iter().all(|row| row.visible));
     document.list.rows.truncate(1);
     document.list.rows[0].name = "Bread 🐉".into();
     assert!(matches!(
@@ -1018,6 +1020,7 @@ fn independent_faults_do_not_move_the_key() {
             let observed = ObservedMenu {
                 source: ctx.original.source.clone(),
                 page_count: pdf.page_count,
+                bare_pages: pdf.bare_pages,
                 page_size: pdf.page_size,
                 title: pdf.title,
                 rows: pdf.rows,
@@ -1077,6 +1080,7 @@ fn independent_faults_do_not_move_the_key() {
         let observed = ObservedMenu {
             source: ctx.original.source.clone(),
             page_count: pdf.page_count,
+            bare_pages: pdf.bare_pages,
             page_size: pdf.page_size,
             title: pdf.title,
             rows: pdf.rows,
@@ -1123,6 +1127,7 @@ fn independent_faults_do_not_move_the_key() {
         let observed = ObservedMenu {
             source: ctx.original.source.clone(),
             page_count: pdf.page_count,
+            bare_pages: pdf.bare_pages,
             page_size: pdf.page_size,
             title: pdf.title,
             rows: pdf.rows,
@@ -1273,5 +1278,55 @@ fn keeps_the_last_checked_copy_when_an_edit_is_rejected() {
             assert_eq!(v.status, VerificationStatus::Incomplete);
         }
         _ => panic!("missing candidate was accepted"),
+    }
+}
+
+// Fault: a wrong file from the worker, with a page lost, printed twice or out
+// of order.
+#[test]
+fn a_page_that_is_missing_or_twice_is_not_checked() {
+    use sandy_core::work::menu::{
+        ExpectedMenu, ObservedMenu, Proposal, VerificationStatus, verify_result,
+    };
+    use sandy_host::files::inspect_pdf::inspect_pdf;
+    let ctx = context();
+    let instruction = "Change banana bread to 48,000";
+    let expected = ExpectedMenu::from_instruction(instruction, &ctx)
+        .unwrap()
+        .with_title("Menu");
+    let first: &[(&str, &str)] = &[("banana bread", "Rp48.000"), ("brownies", "Rp30.000")];
+    let second: &[(&str, &str)] = &[("cinnamon roll", "Rp18.000")];
+    let proposal = Proposal {
+        source: ctx.original.source.clone(),
+        changes: vec![sandy_core::work::menu::ProposedChange {
+            position: 0,
+            amount: Rupiah(48_000),
+        }],
+        operation: instruction.into(),
+        output_digest: "output".into(),
+    };
+    for (label, printed, checked) in [
+        ("both pages", vec![first, second], true),
+        ("a page lost", vec![first], false),
+        ("a page twice", vec![first, second, second], false),
+        ("out of order", vec![second, first], false),
+    ] {
+        let document = inspect_pdf(&menu_fixture::pages(&printed)).unwrap();
+        let observed = ObservedMenu {
+            source: ctx.original.source.clone(),
+            page_count: document.page_count,
+            bare_pages: document.bare_pages,
+            page_size: document.page_size,
+            title: document.title,
+            rows: document.rows,
+            output_digest: "output".into(),
+        };
+        let result = verify_result(&expected, &observed, &proposal);
+        assert_eq!(
+            matches!(result.status, VerificationStatus::Checked { .. }),
+            checked,
+            "{label}: {:?}",
+            result.checks
+        );
     }
 }

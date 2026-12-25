@@ -15,7 +15,7 @@
 | signal-hook | 0.4.6 | MIT OR Apache-2.0 | https://github.com/vorner/signal-hook |
 | tempfile | 3.27.0 | MIT OR Apache-2.0 | https://github.com/Stebalien/tempfile |
 
-**PDF font.** Atkinson Hyperlegible Next, Copyright 2020-2024 The Atkinson Hyperlegible Next Project Authors, [SIL Open Font License 1.1](crates/host/assets/fonts/OFL-AtkinsonHyperlegibleNext.txt), from [the project repository](https://github.com/googlefonts/atkinson-hyperlegible-next) at commit 7925f50f. Generated PDFs embed the glyphs they use.
+**PDF font.** Roboto Regular and Medium, Copyright Google, [Apache License 2.0](crates/host/assets/fonts/LICENSE-Roboto.txt), the files that Flutter 3.50.3 ships in its `material_fonts` cache. Generated PDFs embed the glyphs they use.
 
 **App.** Flutter 3.50.3 (BSD-3-Clause), `material_ui`, `path_provider`, `file_selector`, `crypto` and `intl` (BSD-3-Clause), all from the Flutter and Dart teams. `app/pubspec.lock` records the exact versions.
 

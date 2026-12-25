@@ -60,10 +60,10 @@ class Chat extends ChangeNotifier {
     view = next;
     for (final card in next.results) {
       if (card.workId.isEmpty) continue;
-      _fetchPage((card.id, card.version));
+      _fetchPage(card);
       for (final version in card.olderVersions) {
-        _fetchPage((card.id, version));
         _fetchOlder((card.id, version));
+        if (_older[(card.id, version)] case final older?) _fetchPage(older);
       }
     }
     notifyListeners();
@@ -80,17 +80,22 @@ class Chat extends ChangeNotifier {
     }
   }
 
-  void _fetchPage(Version at) => _fetch((true, at), () async {
-    final bytes = await readWhole(host!, at.$1, at.$2, page: 1);
-    // No bytes at all reads as a picture that is not available.
-    pages[at] = MemoryImage(bytes ?? Uint8List(0));
-  });
+  void _fetchPage(ResultCard card) {
+    final at = (card.id, card.version);
+    _fetch((true, at), () async {
+      final bytes = await readWhole(host!, at.$1, at.$2, page: card.shownPage);
+      // No bytes at all reads as a picture that is not available.
+      pages[at] = MemoryImage(bytes ?? Uint8List(0));
+    });
+  }
 
   void _fetchOlder(Version at) => _fetch((false, at), () async {
     final reply = await host!.exchange(
       openResult(resultId: at.$1, version: at.$2),
     );
-    if (reply is ResultReply) _older[at] = reply.card;
+    if (reply is! ResultReply) return;
+    _older[at] = reply.card;
+    _fetchPage(reply.card);
   });
 
   /// Every version of the file that this one is a version of, newest first.
@@ -191,14 +196,19 @@ ResultView resultView(ResultCard card) {
     items: card.items,
     total: card.total,
     pageRatio: width == null || height == null ? 842 / 595 : height / width,
+    pages: card.pages,
+    shownPage: card.shownPage,
     changes: [
       for (final change in card.changes)
         Change(
           change.name,
           change.before,
           change.after,
+          // A change on another page has no place on this picture.
           at: switch (change.at) {
-            [final l, final t, final r, final b] => Rect.fromLTRB(l, t, r, b),
+            [final l, final t, final r, final b]
+                when change.page == card.shownPage =>
+              Rect.fromLTRB(l, t, r, b),
             _ => null,
           },
         ),
@@ -236,10 +246,6 @@ String replyWords(AppLocalizations t, SandyReply reply) => switch (reply.code) {
   },
   SandyReplyCode.whichFile => t.replyWhichFile,
   SandyReplyCode.listStopped => t.replyListStopped,
-  SandyReplyCode.listTooLong => t.replyListTooLong(
-    reply.name ?? '',
-    reply.fits ?? 0,
-  ),
   SandyReplyCode.whatToDo => t.replyWhatToDo(reply.name ?? ''),
   SandyReplyCode.already => t.replyAlready(
     reply.name ?? '',

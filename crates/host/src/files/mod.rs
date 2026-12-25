@@ -64,6 +64,7 @@ pub fn prepare_menu(
         let observed = ObservedMenu {
             source: authorized_source.clone(),
             page_count: 0,
+            bare_pages: 0,
             page_size: (0.0, 0.0),
             title: None,
             rows: Vec::new(),
@@ -111,6 +112,7 @@ pub(crate) fn verify_saved(
     let observed = ObservedMenu {
         source: source.clone(),
         page_count: parsed.page_count,
+        bare_pages: parsed.bare_pages,
         page_size: parsed.page_size,
         title: parsed.title.clone(),
         rows: parsed.rows.clone(),

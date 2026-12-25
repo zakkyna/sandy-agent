@@ -110,7 +110,6 @@ enum SandyReplyCode {
   fileUnclear,
   whichFile,
   listStopped,
-  listTooLong,
 
   /// A file came without a word; the app offers the sentence for it.
   whatToDo,
@@ -130,7 +129,6 @@ class SandyReply {
     this.scripted, {
     this.name,
     this.reason,
-    this.fits,
     this.stated,
     this.sum,
     this.amount,
@@ -143,9 +141,6 @@ class SandyReply {
   /// Whether fixed rules gave the answer, not a model.
   final bool scripted;
   final String? name, reason;
-
-  /// How many items one file takes, when the list has more.
-  final int? fits;
 
   /// The file's own total and the sum of its rows, when they differ.
   final String? stated, sum;
@@ -193,10 +188,19 @@ enum CheckOutcome { pass, fail, missing, stated }
 
 /// One value that differs from the version before.
 class ResultChange {
-  const ResultChange(this.name, this.before, this.after, this.at);
+  const ResultChange(
+    this.name,
+    this.before,
+    this.after,
+    this.at, [
+    this.page = 1,
+  ]);
   final String name, before, after;
 
-  /// Left, top, right and bottom of the new value, as shares of the page.
+  /// The page the new value stands on, counted from one.
+  final int page;
+
+  /// Left, top, right and bottom of the new value, as shares of that page.
   final List<double>? at;
 }
 
@@ -234,6 +238,7 @@ class ResultCard {
     this.olderVersions = const [],
     this.pageWidth,
     this.pageHeight,
+    this.pages = 1,
     this.size = 0,
     this.scripted = false,
   });
@@ -248,6 +253,10 @@ class ResultCard {
   final List<ResultCheck> checks;
   final List<String> olderVersions;
   final double? pageWidth, pageHeight;
+  final int pages;
+
+  /// The page whose picture the card shows: the first with a change.
+  int get shownPage => changes.firstOrNull?.page ?? 1;
 }
 
 class ResultReply extends HostReply {
@@ -502,7 +511,6 @@ const _replyCodes = {
   'file_unclear': SandyReplyCode.fileUnclear,
   'which_file': SandyReplyCode.whichFile,
   'list_stopped': SandyReplyCode.listStopped,
-  'list_too_long': SandyReplyCode.listTooLong,
   'what_to_do': SandyReplyCode.whatToDo,
   'already': SandyReplyCode.already,
 };
@@ -518,7 +526,7 @@ List<SandyReply>? _replies(Object? json) {
       'code': final String code,
       'scripted': final bool scripted,
     }) {
-      final name = item['name'], reason = item['reason'], fits = item['fits'];
+      final name = item['name'], reason = item['reason'];
       final stated = item['stated'], sum = item['sum'];
       final amount = item['amount'];
       final can = item['can'], choices = _fileChoices(item['choices']);
@@ -530,7 +538,6 @@ List<SandyReply>? _replies(Object? json) {
           scripted,
           name: name is String ? name : null,
           reason: reason is String ? reason : null,
-          fits: fits is int ? fits : null,
           stated: stated is String ? stated : null,
           sum: sum is String ? sum : null,
           amount: amount is String ? amount : null,
@@ -675,6 +682,7 @@ ResultCard _card(Object? json) {
     ],
     pageWidth: _as<num?>(page?['width'])?.toDouble(),
     pageHeight: _as<num?>(page?['height'])?.toDouble(),
+    pages: _as<int?>(card['pages']) ?? 1,
     size: _as<int>(_as<Map<Object?, Object?>>(card['artifact'])['size']),
     scripted: _as<bool?>(card['scripted']) ?? false,
   );
@@ -696,6 +704,7 @@ ResultChange _change(Object? json) {
     _as<String>(change['before']),
     _as<String>(change['after']),
     at,
+    _as<int?>(change['page']) ?? 1,
   );
 }
 

@@ -40,17 +40,14 @@ impl IdSource for Ids {
     }
 }
 struct Desk {
-    _temp: tempfile::TempDir,
+    temp: tempfile::TempDir,
     workspace: Workspace,
 }
 impl Desk {
     fn new(item: &str, file: &[u8], text: &str) -> Self {
         let temp = tempfile::tempdir().unwrap();
         let workspace = open_workspace_with_ids(temp.path(), At, Ids::default()).unwrap();
-        let desk = Self {
-            _temp: temp,
-            workspace,
-        };
+        let desk = Self { temp, workspace };
         let reply = desk.send(&put(item, file, 0, file.len()));
         assert_eq!(reply["input"]["state"], "available", "{reply}");
         let reply = desk.send(&message("first", text, Some((item, file))));
@@ -239,7 +236,7 @@ fn document(
 /// The right page, except that the total is printed in white.
 fn covered(assignment: &Assignment) -> Vec<u8> {
     let font = Font::new(
-        include_bytes!("../assets/fonts/AtkinsonHyperlegibleNext-Regular.ttf")
+        include_bytes!("../assets/fonts/Roboto-Regular.ttf")
             .to_vec()
             .into(),
         0,
@@ -563,19 +560,6 @@ fn an_unreadable_file_without_words_is_named_at_once() {
     assert_eq!(refused(b"PK\x03\x04\xff\xfe", ""), "unsupported_format");
 }
 
-// Use: a busy month has more lines than the one page holds.
-#[test]
-fn a_list_too_long_for_one_page_is_said() {
-    let mut file = String::from("keterangan,jumlah (Rp)\n");
-    for day in 1..=45 {
-        file.push_str(&format!("belanja {day},10000\n"));
-    }
-    assert_eq!(
-        refused(file.as_bytes(), "rapikan catatan pengeluaran saya"),
-        "list_too_long"
-    );
-}
-
 // Use: the headings shops give their count column.
 #[test]
 fn a_count_under_any_heading_is_not_ignored() {
@@ -760,17 +744,6 @@ fn a_column_that_names_something_else_is_no_count() {
     }
 }
 
-// Use: a bank app's long transfer description.
-#[test]
-fn a_name_too_long_for_its_line_is_said() {
-    let name = "transfer untuk keperluan rumah tangga ".repeat(5);
-    let file = format!("keterangan,jumlah (Rp)\n{name},10000\n");
-    assert_eq!(
-        refused(file.as_bytes(), "rapikan catatan pengeluaran saya"),
-        "name_too_long"
-    );
-}
-
 // Use: "Rp." with its dot, in a table and in plain lines.
 #[test]
 fn rupiah_with_a_dot_is_read_from_a_file() {
@@ -783,5 +756,126 @@ fn rupiah_with_a_dot_is_read_from_a_file() {
         let card = desk.card();
         assert_eq!(card["state"], "checked", "{card}");
         assert_eq!(card["total"], "Rp75.000", "{card}");
+    }
+}
+
+/// The finished file of the card.
+fn pdf_of(desk: &Desk, card: &Value) -> sandy_host::files::inspect_pdf::ObservedDocument {
+    let digest = card["artifact"]["digest"].as_str().unwrap();
+    let bytes = std::fs::read(desk.temp.path().join("files/objects").join(digest)).unwrap();
+    sandy_host::files::inspect_pdf::inspect_pdf(&bytes).unwrap()
+}
+
+// Use: a month of spending, which fills more than one page. Forty-one lines
+// leave no room for the total under them.
+#[test]
+fn a_month_of_60_expenses_has_its_total_on_the_last_page() {
+    for (lines, total) in [(41, "Rp1.025.000"), (60, "Rp1.500.000")] {
+        let mut file = String::from("keterangan,jumlah (Rp)\n");
+        for day in 1..=lines {
+            file.push_str(&format!("belanja dapur {day},25000\n"));
+        }
+        let desk = Desk::new(
+            "pengeluaran",
+            file.as_bytes(),
+            "rapikan catatan pengeluaran saya",
+        );
+        desk.run();
+        let card = desk.card();
+        assert_eq!(card["state"], "checked", "{card}");
+        assert_eq!(card["items"], lines);
+        assert_eq!(card["total"], total);
+        assert_eq!(card["pages"], 2, "{card}");
+        let pages = pdf_of(&desk, &card).row_pages;
+        assert_eq!(pages.len(), lines + 1);
+        // The total is last, on page 2, and not alone there.
+        assert_eq!(pages[pages.len() - 2..], [2, 2], "{lines}");
+    }
+}
+
+/// A warung's menu of 120 dishes, with the price of each.
+fn warung() -> (String, Vec<String>) {
+    let dishes = [
+        "nasi goreng",
+        "mie goreng",
+        "mie rebus",
+        "nasi uduk",
+        "ayam geprek",
+        "es teh",
+        "es jeruk",
+        "kopi hitam",
+        "soto ayam",
+        "bubur ayam",
+        "gado-gado",
+        "pisang goreng",
+    ];
+    let kinds = [
+        "biasa", "telur", "keju", "bakso", "sosis", "seafood", "pedas", "jumbo", "kornet", "susu",
+    ];
+    let names: Vec<String> = dishes
+        .iter()
+        .flat_map(|dish| kinds.iter().map(move |kind| format!("{dish} {kind}")))
+        .collect();
+    let file = names
+        .iter()
+        .fold(String::from("menu,harga (Rp)\n"), |file, name| {
+            file + name + ",12000\n"
+        });
+    (file, names)
+}
+
+// Use: an ordinary price list of 120 dishes, and a price change further down.
+#[test]
+fn a_list_of_120_items_is_checked_on_every_page() {
+    let (file, names) = warung();
+    let desk = Desk::new("warung", file.as_bytes(), "buatkan pdf daftar harga");
+    desk.run();
+    let card = desk.card();
+    assert_eq!(card["state"], "checked", "{card}");
+    assert_eq!(card["pages"], 3, "{card}");
+    let read = pdf_of(&desk, &card);
+    let printed: Vec<&str> = read.rows.iter().map(|row| row.name.as_str()).collect();
+    assert_eq!(printed, names);
+    assert!(read.rows.iter().all(|row| row.visible));
+
+    let reply = desk.send(&message("second", "es teh biasa jadi 6rb", None));
+    assert_eq!(reply["status"], "ok", "{reply}");
+    desk.run();
+    let card = desk.card();
+    assert_eq!(card["version"], "2", "{card}");
+    assert_eq!(card["state"], "checked", "{card}");
+    assert_eq!(card["pages"], 3);
+    let change = &card["changes"][0];
+    assert_eq!(change["name"], "es teh biasa", "{card}");
+    assert_eq!(change["after"], "Rp6.000");
+    assert_eq!(change["page"], 2, "{card}");
+    assert!(change["at"].is_array(), "{card}");
+}
+
+// Use: a bank app's long transfer description.
+#[test]
+fn a_long_name_takes_more_lines() {
+    let name = "transfer untuk keperluan rumah tangga ".repeat(5);
+    let name = name.trim_end();
+    for lines in [1, 30] {
+        let mut file = String::from("keterangan,jumlah (Rp)\n");
+        for _ in 0..lines {
+            file.push_str(&format!("{name},10000\n"));
+        }
+        let desk = Desk::new(
+            "pengeluaran",
+            file.as_bytes(),
+            "rapikan catatan pengeluaran saya",
+        );
+        desk.run();
+        let card = desk.card();
+        assert_eq!(card["state"], "checked", "{lines} {card}");
+        let read = pdf_of(&desk, &card);
+        assert_eq!(read.rows.len(), lines + 1);
+        assert!(
+            read.rows[..lines].iter().all(|row| row.name == name),
+            "{:?}",
+            read.rows[0].name
+        );
     }
 }

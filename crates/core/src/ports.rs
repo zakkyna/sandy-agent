@@ -172,11 +172,6 @@ pub enum Said {
         name: String,
         amount: String,
     },
-    /// The list has more items than one file takes, which is `fits`.
-    ListTooLong {
-        name: String,
-        fits: usize,
-    },
     WhichFile {
         choices: Vec<ListChoice>,
     },
@@ -212,9 +207,6 @@ impl Said {
             Self::ListStopped => json!({"code":"list_stopped"}),
             Self::Unchanged { name, amount } => {
                 json!({"code":"already","name":name,"amount":amount})
-            }
-            Self::ListTooLong { name, fits } => {
-                json!({"code":"list_too_long","name":name,"fits":fits})
             }
             Self::WhichFile { choices } => {
                 let choices: Vec<_> = choices
