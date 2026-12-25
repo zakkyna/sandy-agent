@@ -84,7 +84,7 @@ fn code(trouble: Trouble) -> &'static str {
         Trouble::SignedOut => "signed_out",
         Trouble::Limit { .. } => "limit",
         Trouble::MinuteLimit { .. } => "minute_limit",
-        Trouble::Busy { .. } => "busy",
+        Trouble::Busy { .. } | Trouble::Crowded { .. } => "busy",
         Trouble::NoModel { .. } => "no_model",
         Trouble::NoCredit => "no_credit",
         Trouble::Blocked => "blocked",

@@ -1,16 +1,21 @@
 //! The free models, through a pretend OpenRouter that behaves as its pages say.
 //! Nothing here reaches OpenRouter.
+#[allow(dead_code)]
+#[path = "common/desk.rs"]
+mod desk;
 #[path = "common/maker.rs"]
 mod maker;
 #[allow(dead_code)]
 #[path = "common/upload.rs"]
 mod upload;
 
+use desk::{Bench, Desk};
 use maker::{Maker, Reply, Seen};
 use sandy_core::agent::{Brain, Call, Entry, Outcome, Picture, Step, ToolSpec, Trouble};
 use sandy_core::policy::gate::Kind;
 use sandy_core::ports::{Cancellation, UnixMillis};
 use sandy_core::protocol_chat::{BrainControl, BrainMaker, BrainState, FreeSteps, SignInProblem};
+use sandy_host::agent::run_until_idle;
 use sandy_host::brains::{Connection, FreeModel, OpenAi};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -43,7 +48,8 @@ struct World {
     listed: Vec<&'static str>,
     used: u64,
     left: u64,
-    answer: Answer,
+    /// Apart, so that an answer can wait while the rest is served.
+    answer: Arc<Mutex<Answer>>,
 }
 
 struct Pretend {
@@ -147,11 +153,11 @@ impl Pretend {
             listed: vec!["someone/else:free", GLM, FLINT, SEES],
             used: 3,
             left: 47,
-            answer: Box::new(|_| hi()),
+            answer: Arc::new(Mutex::new(Box::new(|_: &Value| hi()) as Answer)),
         }));
         let shared = world.clone();
         let maker = Maker::serve(move |seen: &Seen| {
-            let mut world = shared.lock().unwrap();
+            let world = shared.lock().unwrap();
             match (seen.method.as_str(), seen.path.as_str()) {
                 ("POST", "/api/v1/auth/keys") => {
                     let body = seen.json();
@@ -181,7 +187,9 @@ impl Pretend {
                 }
                 ("POST", "/api/v1/responses") => {
                     assert_eq!(seen.bearer.as_deref(), Some(KEY));
-                    (world.answer)(&seen.json())
+                    let answer = world.answer.clone();
+                    drop(world);
+                    (answer.lock().unwrap())(&seen.json())
                 }
                 // A ChatGPT account that may not be used by other apps.
                 ("GET", "/v1/models") => Reply::Json(
@@ -245,18 +253,23 @@ impl Pretend {
     /// A whole sign-in.
     fn signed_in(&self) -> Connection {
         let brain = self.open();
-        let asked = self.begin(&brain);
+        self.connect(&brain);
+        brain
+    }
+
+    /// The yes in the browser.
+    fn connect(&self, brain: &Connection) {
+        let asked = self.begin(brain);
         visit(
             "127.0.0.1",
             port(&asked),
             &format!("code=the-code&state={}", asked["state"]),
         );
         until(|| brain.ready() && self.changes.load(Ordering::SeqCst) > 0);
-        brain
     }
 
     fn answer(&self, answer: impl FnMut(&Value) -> Reply + Send + 'static) {
-        self.world.lock().unwrap().answer = Box::new(answer);
+        self.world.lock().unwrap().answer = Arc::new(Mutex::new(Box::new(answer) as Answer));
     }
 
     fn asked(&self, path: &str) -> Vec<Seen> {
@@ -1423,7 +1436,8 @@ fn arguments_that_cannot_be_read_are_not_sent_back() {
 }
 
 // Fault: the model with the larger memory is busy for a moment, and the other
-// cannot take a long job. The job waits for the first one.
+// cannot take a long job. It is said as such, so that a shorter talk is tried
+// before the job waits for the first one.
 #[test]
 fn too_long_for_one_model_waits_for_the_one_that_rests() {
     let openrouter = Pretend::new();
@@ -1435,8 +1449,8 @@ fn too_long_for_one_model_waits_for_the_one_that_rests() {
     let soon = now_ms() + 20_000;
     // In the step in which it was busy, and in the next, while it rests.
     for _ in 0..2 {
-        let Err(Trouble::Busy { until: Some(until) }) = ask(&brain) else {
-            panic!("busy");
+        let Err(Trouble::Crowded { until: Some(until) }) = ask(&brain) else {
+            panic!("busy, and too long for the other");
         };
         assert!(until.0.abs_diff(soon) < 10_000, "{until:?}");
     }
@@ -1489,4 +1503,89 @@ fn after_sign_out_nothing_more_is_sent() {
     });
     assert_eq!(result, Err(Trouble::NeedsBrain));
     assert_eq!(openrouter.requests().len(), 1);
+}
+
+// Fault: the person disconnects and connects again while a request is under way,
+// and that request then fails. What it says is about a connection that is gone:
+// the job goes on with the present one.
+#[test]
+fn a_job_goes_on_with_a_connection_made_while_it_was_asking() {
+    for status in [500, 401] {
+        let openrouter = Pretend::new();
+        let brain = openrouter.signed_in();
+        let desk = Desk::new();
+        desk.ask("Hello", &[]);
+        let (arrived, seen) = std::sync::mpsc::channel();
+        let (connected, wait) = std::sync::mpsc::channel::<()>();
+        let mut first = true;
+        openrouter.answer(move |_| {
+            if !std::mem::take(&mut first) {
+                return hi();
+            }
+            arrived.send(()).unwrap();
+            wait.recv_timeout(Duration::from_secs(20)).unwrap();
+            refusal(status, "", json!({}))
+        });
+        std::thread::scope(|scope| {
+            scope.spawn(|| run_until_idle(desk.workspace(), &brain, &Bench::default()));
+            seen.recv_timeout(Duration::from_secs(10)).unwrap();
+            brain.control(BrainControl::SignOut, None);
+            openrouter.connect(&brain);
+            connected.send(()).unwrap();
+        });
+        assert_eq!(desk.turn(0)["reply"]["text"], "hi", "{status}");
+        assert_eq!(openrouter.requests().len(), 2, "{status}");
+    }
+}
+
+/// A file made in one job, so that the talk of the next one has a shorter form.
+fn after_a_long_job(openrouter: &Pretend, brain: &Connection) -> Desk {
+    let desk = Desk::new();
+    desk.ask("A list", &[]);
+    let mut first = true;
+    openrouter.answer(move |_| {
+        if !std::mem::take(&mut first) {
+            return hi();
+        }
+        done(
+            "response.completed",
+            &[json!({"type":"function_call","call_id":"c1","name":"write_file",
+                "arguments":r#"{"name":"list.txt","text":"rice"}"#})],
+            0.0,
+        )
+    });
+    run_until_idle(desk.workspace(), brain, &Bench::default());
+    assert_eq!(desk.turn(0)["work"]["state"], "finished");
+    desk.ask("And now?", &[]);
+    desk
+}
+
+// Fault: the first model is busy or failing and the talk is too long for the
+// second. The second is asked the shorter talk before anything is waited for,
+// and the job waits only when that is refused too.
+#[test]
+fn the_shorter_talk_is_tried_before_waiting() {
+    let full = |body: &Value| body.to_string().contains("function_call_output");
+    for (status, code) in [(503, "busy"), (500, "offline")] {
+        for takes_short in [true, false] {
+            let openrouter = Pretend::new();
+            let brain = openrouter.signed_in();
+            let desk = after_a_long_job(&openrouter, &brain);
+            openrouter.answer(move |body| match body["model"].as_str() {
+                Some(GLM) => refusal(status, "Retry-After: 20\r\n", json!({})),
+                _ if takes_short && !full(body) => hi(),
+                _ => refusal(400, "", json!({"error_type":"context_length_exceeded"})),
+            });
+            let before = openrouter.requests().len();
+            run_until_idle(desk.workspace(), &brain, &Bench::default());
+            let turn = desk.turn(1);
+            let asked = openrouter.requests().split_off(before);
+            assert!(full(&asked[0]) && !full(asked.last().unwrap()), "{code}");
+            if takes_short {
+                assert_eq!(turn["reply"]["text"], "hi", "{code}");
+            } else {
+                assert_eq!(turn["work"]["trouble"]["code"], code, "{turn}");
+            }
+        }
+    }
 }

@@ -69,10 +69,10 @@ pub fn run(workspace: &Workspace, brain: &dyn Brain, tools: &dyn Tools) {
             tools.end(&entry.path());
         }
     }
-    let (mut was_ready, mut aside) = (None, HashMap::new());
+    let (mut was, mut aside) = (None, HashMap::new());
     while !workspace.closed() {
         let seen = workspace.signals();
-        match once(workspace, brain, tools, &mut was_ready, &mut aside) {
+        match once(workspace, brain, tools, &mut was, &mut aside) {
             Ok(true) => {}
             // A second is short enough for work that waits for a time or a brain.
             Ok(false) => workspace.wait(Some(seen), Duration::from_secs(1)),
@@ -83,8 +83,8 @@ pub fn run(workspace: &Workspace, brain: &dyn Brain, tools: &dyn Tools) {
 
 /// Works until no job can go on.
 pub fn run_until_idle(workspace: &Workspace, brain: &dyn Brain, tools: &dyn Tools) {
-    let (mut was_ready, mut aside) = (None, HashMap::new());
-    while once(workspace, brain, tools, &mut was_ready, &mut aside) == Ok(true) {}
+    let (mut was, mut aside) = (None, HashMap::new());
+    while once(workspace, brain, tools, &mut was, &mut aside) == Ok(true) {}
 }
 
 /// Jobs, each at its revision, whose progress could not be written down. Asking
@@ -96,24 +96,28 @@ fn once(
     workspace: &Workspace,
     brain: &dyn Brain,
     tools: &dyn Tools,
-    was_ready: &mut Option<bool>,
+    // The connection that was ready when last looked, when one was.
+    was: &mut Option<Option<u64>>,
     aside: &mut Aside,
 ) -> Result<bool, RefusalCode> {
     if workspace.closed() {
         return Ok(false);
     }
     let store = &workspace.store;
-    // Only when it turns ready: a brain that is ready and still refuses would
-    // otherwise be asked without end. A limit ends early only when the brain was
-    // seen away first, as when another account is signed in.
-    let ready = brain.ready();
-    let turned = ready && *was_ready != Some(true);
+    // Only when it turns ready or is another connection than before, as when
+    // the person signed out and in while a request was running: a brain that is
+    // ready and still refuses would otherwise be asked without end. A limit ends
+    // early only when the brain was seen away first, as when another account is
+    // signed in.
+    let connection = brain.connection();
+    let now = brain.ready().then_some(connection);
+    let turned = now.is_some() && *was != Some(now);
     store.wake(
         workspace.clock.now(),
         turned,
-        ready && *was_ready == Some(false),
+        now.is_some() && *was == Some(None),
     )?;
-    *was_ready = Some(ready);
+    *was = Some(now);
     // What could not be written down may fit now. A job that is no longer held
     // is left alone by the write.
     aside.retain(|_, job| {
@@ -1116,6 +1120,13 @@ impl Turn<'_> {
         };
         match ask(false) {
             Err(Trouble::TooLong) => ask(true),
+            // The shorter talk first, and only then the wait.
+            Err(Trouble::Crowded { .. }) => match ask(true) {
+                Err(Trouble::Crowded { until }) => {
+                    Err(until.map_or(Trouble::Failed, |at| Trouble::Busy { until: Some(at) }))
+                }
+                step => step,
+            },
             step => step,
         }
     }

@@ -22,6 +22,12 @@ pub trait Brain: Send + Sync {
     /// Whether work that waits for a brain may go on. False after `next` said
     /// [`Trouble::SignedOut`] or [`Trouble::NeedsBrain`], until the person acts.
     fn ready(&self) -> bool;
+
+    /// Moves when the person signs in or out, so that what an earlier
+    /// connection was refused does not hold up work.
+    fn connection(&self) -> u64 {
+        0
+    }
 }
 
 /// One line of the conversation, as a brain is shown it.
@@ -117,6 +123,13 @@ pub enum Trouble {
     Failed,
     /// More than the brain or one job can hold.
     TooLong,
+    /// Too long for one model, while the others are busy until this time, or
+    /// failed when there is none. A shorter talk may still be taken, and is
+    /// tried before this is waited out.
+    Crowded {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        until: Option<UnixMillis>,
+    },
     Broken,
 }
 

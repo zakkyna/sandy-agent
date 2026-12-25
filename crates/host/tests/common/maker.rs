@@ -109,6 +109,7 @@ fn play(seen: &Seen, step: Result<Step, Trouble>) -> Reply {
             Trouble::MinuteLimit { .. }
             | Trouble::Busy { .. }
             | Trouble::NoModel { .. }
+            | Trouble::Crowded { .. }
             | Trouble::NoCredit
             | Trouble::Blocked
             | Trouble::Charged,

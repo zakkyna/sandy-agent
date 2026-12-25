@@ -347,6 +347,10 @@ impl Brain for Connection {
     fn ready(&self) -> bool {
         matches!(self.state(), BrainState::Ready { .. })
     }
+
+    fn connection(&self) -> u64 {
+        self.inner.lock().epoch
+    }
 }
 
 impl State {
@@ -640,7 +644,11 @@ impl Inner {
             return Ok(step);
         }
         if failed {
-            return Err(Trouble::Failed);
+            return Err(if long.is_empty() {
+                Trouble::Failed
+            } else {
+                Trouble::Crowded { until: None }
+            });
         }
         // Nobody is left: the wait is until the first of them has rested. When
         // the talk was too long for one, only a model that rests and is still
@@ -656,6 +664,9 @@ impl Inner {
         };
         Err(match first {
             Some(Rest { until, gone: true }) => Trouble::NoModel {
+                until: Some(UnixMillis(until)),
+            },
+            Some(Rest { until, .. }) if !long.is_empty() => Trouble::Crowded {
                 until: Some(UnixMillis(until)),
             },
             Some(Rest { until, .. }) => Trouble::Busy {
