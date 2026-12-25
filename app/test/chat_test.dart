@@ -342,10 +342,11 @@ void main() {
       'cannot_do_yet',
       'one_file_only',
       'file_unclear',
-      'which_file',
       'list_stopped',
       'list_too_long',
       'something_new',
+      // Last, because only the newest message offers its files.
+      'which_file',
     ];
     for (final language in ['en-US', 'id-ID']) {
       final host = FakeHost();
@@ -399,6 +400,52 @@ void main() {
       expect(find.textContaining('41'), findsOneWidget);
       expect(find.textContaining('Cakes'), findsOneWidget);
     }
+  });
+
+  // Fault: next week's list is sent under the same file name.
+  testWidgets('two lists under one name can be told apart, and one press is '
+      'taken once', (tester) async {
+    final host = FakeHost();
+    await pumpApp(tester, DraftStore(tempDir()), host: host);
+    host.show(
+      messages: [message('m1', 'Raise banana bread 5,000')],
+      replies: [
+        {
+          'messageId': 'm1',
+          'code': 'which_file',
+          'scripted': true,
+          'choices': [
+            for (final id in ['res_new', 'res_old'])
+              {
+                'resultId': id,
+                'version': '1',
+                'title': 'Bakery',
+                'name': 'bakery.csv',
+              },
+          ],
+        },
+      ],
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Bakery, bakery.csv (older)'), findsOneWidget);
+    await tester.tap(find.text('Bakery, bakery.csv (newest)'));
+    await tester.pump();
+    expect(find.textContaining('(older)'), findsNothing);
+    expect(find.textContaining('(newest)'), findsNothing);
+    expect(host.sent, hasLength(1));
+  });
+
+  // Use: a person looks what else Sandy could do.
+  testWidgets('what cannot be done yet does not wait for a connection', (
+    tester,
+  ) async {
+    await pumpApp(tester, DraftStore(tempDir()), host: FakeHost());
+    await tester.tap(byKey('add'));
+    await tester.pumpAndSettle();
+    await tester.enterText(byKey('menu-search'), 'sched');
+    await tester.pumpAndSettle();
+    expect(find.text('When your computer is connected'), findsNothing);
+    expect(find.bySemanticsLabel('Schedule, Soon'), findsOneWidget);
   });
 
   testWidgets('a result that is not checked never shows the green line', (

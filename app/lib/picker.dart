@@ -413,8 +413,12 @@ class ChoiceMenu extends StatefulWidget {
     required this.language,
     required this.commands,
     required this.onChoose,
+    required this.connects,
   });
   final CatalogSnapshot snapshot;
+
+  /// Whether connecting a computer would bring what is greyed out.
+  final bool connects;
   final List<Ref> files;
   final String language;
   final List<MenuAction> commands;
@@ -514,7 +518,7 @@ class _ChoiceMenuState extends State<ChoiceMenu> {
     }
     if (unavailable.isNotEmpty) {
       // The reason is said once, not on every row.
-      children.add(GroupHeading(t.whenConnected));
+      children.add(GroupHeading(widget.connects ? t.whenConnected : t.soon));
       for (final item in unavailable) {
         children.add(
           ChoiceRow(
@@ -522,7 +526,9 @@ class _ChoiceMenuState extends State<ChoiceMenu> {
             icon: itemIcon(item),
             label: item.name(language),
             detail: itemDetail(t, item, unavailable, language),
-            semanticLabel: '${item.name(language)}, ${t.needsComputer}',
+            semanticLabel:
+                '${item.name(language)}, '
+                '${widget.connects ? t.needsComputer : t.soon}',
             onTap: null,
           ),
         );

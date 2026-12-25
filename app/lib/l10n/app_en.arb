@@ -522,6 +522,25 @@
       }
     }
   },
+  "newestFile": "{file} (newest)",
+  "olderFile": "{n, plural, =1{{file} (older)} other{{file} (older, {n})}}",
+  "@newestFile": {
+    "placeholders": {
+      "file": {
+        "type": "String"
+      }
+    }
+  },
+  "@olderFile": {
+    "placeholders": {
+      "file": {
+        "type": "String"
+      },
+      "n": {
+        "type": "int"
+      }
+    }
+  },
   "replyListStopped": "You stopped that list. Add its file again to make a new one.",
   "replyOther": "Sandy answered, but this app cannot show the answer yet. Update Sandy.",
   "askMissing": "There is no {named} in that list. Which one do you mean?",

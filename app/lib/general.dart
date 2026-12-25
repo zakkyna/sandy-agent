@@ -861,6 +861,7 @@ class GeneralScreenState extends State<GeneralScreen>
     snapshot: _catalog ?? const CatalogSnapshot(),
     files: _attached,
     language: _language,
+    connects: widget.ports.catalog != null,
     commands: _menuCommands(close),
     onChoose: (item) {
       close();
@@ -2378,7 +2379,11 @@ class GeneralScreenState extends State<GeneralScreen>
       composer.insertText(sentence);
       _focus.requestFocus();
     },
-    onChoose: (choice) => _sendAbout(turn.message, choice),
+    onChoose:
+        outbox.requests.isEmpty &&
+            turn.message.messageId == _chat.view?.messages.lastOrNull?.messageId
+        ? (choice) => _sendAbout(turn.message, choice)
+        : null,
     onOpen: _openFile,
     onRevise: _askChange,
     onVersions: _openVersions,

@@ -273,8 +273,9 @@ class ChatTurn extends StatelessWidget {
   /// Puts a sentence that works today into the box.
   final ValueChanged<String> onSentence;
 
-  /// Sends the message again, now about one file.
-  final ValueChanged<FileChoice> onChoose;
+  /// Sends the message again, now about one file. Null once something newer
+  /// was sent, so that one change is never made twice.
+  final ValueChanged<FileChoice>? onChoose;
   final ValueChanged<ResultCard> onOpen;
   final ValueChanged<ResultCard> onRevise;
 
@@ -393,6 +394,16 @@ class ChatTurn extends StatelessWidget {
       t.rowNumber(choice.row!),
   ].join(', ');
 
+  /// Two files that read the same are told apart by their order, which is the
+  /// newest first.
+  String _fileLabel(AppLocalizations t, List<FileChoice> files, int i) {
+    String label(FileChoice file) => '${file.title}, ${file.name}';
+    final mine = label(files[i]);
+    if (files.where((file) => label(file) == mine).length == 1) return mine;
+    final newer = files.take(i).where((file) => label(file) == mine).length;
+    return newer == 0 ? t.newestFile(mine) : t.olderFile(mine, newer);
+  }
+
   List<Widget> _reply(BuildContext context, SandyReply reply) {
     final t = AppLocalizations.of(context);
     final text = Theme.of(context).textTheme;
@@ -413,8 +424,9 @@ class ChatTurn extends StatelessWidget {
             press(t.exampleMenu, () => onSentence(t.exampleMenu)),
           if (reply.can.contains('change_amount'))
             press(t.sentenceChange, () => onSentence(t.sentenceChange)),
-          for (final choice in reply.choices)
-            press('${choice.title}, ${choice.name}', () => onChoose(choice)),
+          if (onChoose case final choose?)
+            for (final (i, choice) in reply.choices.indexed)
+              press(_fileLabel(t, reply.choices, i), () => choose(choice)),
         ]
         .map(
           (w) => Align(alignment: AlignmentDirectional.centerStart, child: w),
