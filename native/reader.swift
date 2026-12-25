@@ -34,10 +34,25 @@ func words(in image: CGImage) -> String? {
     return nil
 }
 
-// What was recognised in a picture, or the mark that nothing could be.
+// What was recognised in a picture, or the mark that nothing could be. Where
+// macOS is refused a part it needs, it finds nothing and calls that a success. So
+// an empty answer counts only when a word drawn here is found the same way.
 func recognised(_ image: CGImage) -> [String: Any] {
-    guard let text = words(in: image) else { return ["text": "", "unreadable": true] }
+    guard let text = words(in: image), !text.isEmpty || !(words(in: sample()) ?? "").isEmpty
+    else { return ["text": "", "unreadable": true] }
     return ["text": text]
+}
+
+func sample() -> CGImage {
+    let context = sheet(CGSize(width: 240, height: 80), scale: 1)
+    // Not with AppKit, which asks macOS to take the reader in as an app.
+    let font = CTFontCreateWithName("Helvetica" as CFString, 36, nil)
+    let word = NSAttributedString(
+        string: "Sandy",
+        attributes: [NSAttributedString.Key(kCTFontAttributeName as String): font])
+    context.textPosition = CGPoint(x: 40, y: 24)
+    CTLineDraw(CTLineCreateWithAttributedString(word), context)
+    return context.makeImage()!
 }
 
 func jpeg(_ image: CGImage) -> String {

@@ -289,6 +289,48 @@ fn a_text_is_saved_as_a_draft_and_listed() {
     assert_eq!(about("write_file", json!({"name": "list.md"})), ["list.md"]);
 }
 
+// Use: a person corrects a file that was sorted into a folder.
+#[test]
+fn a_text_is_saved_into_a_folder_of_the_drafts() {
+    let job = Job::new();
+    let arguments = json!({"name": "out/2026-03/x/list.csv", "text": "a,b"});
+    job.done("write_file", arguments);
+    assert_eq!(
+        fs::read_to_string(job.path("out/2026-03/x/list.csv")).unwrap(),
+        "a,b"
+    );
+    for name in [
+        "2026-03/.hidden",
+        "2026-03/../a.txt",
+        "2026-03//a.txt",
+        "a/",
+    ] {
+        job.refused("write_file", json!({"name": name, "text": "y"}));
+    }
+    // A folder of drafts that is a link is not written through.
+    let elsewhere = tempfile::tempdir().unwrap();
+    std::os::unix::fs::symlink(elsewhere.path(), job.path("out/away")).unwrap();
+    job.refused("write_file", json!({"name": "away/o.txt", "text": "y"}));
+    assert!(!elsewhere.path().join("o.txt").exists());
+}
+
+// Use: a person has a folder of their own called work or out. With out/ in front
+// it is a folder of the drafts and not one of the job folder.
+#[test]
+fn a_folder_of_the_person_may_share_a_name_with_an_inner_one() {
+    let job = Job::new();
+    for name in ["work", "out", "results", "attached"] {
+        let path = format!("out/{name}/list.csv");
+        job.done("write_file", json!({"name": &path, "text": "a,b"}));
+        assert_eq!(fs::read_to_string(job.path(&path)).unwrap(), "a,b");
+    }
+    // Without it, the other three are not meant.
+    for name in ["work", "results", "attached"] {
+        let name = format!("{name}/list.csv");
+        job.refused("write_file", json!({"name": name, "text": "a,b"}));
+    }
+}
+
 // Fault: a model writes text and names it .pdf or .docx, which does not open.
 #[test]
 fn text_is_never_saved_under_the_name_of_another_format() {

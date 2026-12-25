@@ -70,6 +70,9 @@ pub struct ChatReply {
 pub struct HandedFile {
     pub file_id: String,
     pub name: String,
+    /// The folder the file was sorted into, with "/" between levels.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub folder: Option<String>,
     pub version: u32,
     pub media_type: String,
     pub size: u64,

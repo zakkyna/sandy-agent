@@ -119,43 +119,235 @@ class FileCard extends StatelessWidget {
         ],
       ),
     );
-    return Align(
-      alignment: AlignmentDirectional.topStart,
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 420),
-        child: DecoratedBox(
-          decoration: BoxDecoration(
-            color: c.raised,
-            borderRadius: BorderRadius.circular(12),
-            boxShadow: const [
-              BoxShadow(
-                color: Color(0x26000000),
-                blurRadius: 18,
-                offset: Offset(0, 6),
+    return _Paper([
+      if (hasPicture)
+        _Page(
+          picture: picture,
+          label: t.pagePicture(file.name),
+          onOpen: openable ? onOpen : null,
+        ),
+      slip,
+    ]);
+  }
+}
+
+/// A sheet that lies on the chat.
+class _Paper extends StatelessWidget {
+  const _Paper(this.children);
+  final List<Widget> children;
+
+  @override
+  Widget build(BuildContext context) => Align(
+    alignment: AlignmentDirectional.topStart,
+    child: ConstrainedBox(
+      constraints: const BoxConstraints(maxWidth: 420),
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          color: SandyColors.of(context).raised,
+          borderRadius: BorderRadius.circular(12),
+          boxShadow: const [
+            BoxShadow(
+              color: Color(0x26000000),
+              blurRadius: 18,
+              offset: Offset(0, 6),
+            ),
+            BoxShadow(
+              color: Color(0x1F000000),
+              blurRadius: 2,
+              offset: Offset(0, 1),
+            ),
+          ],
+        ),
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(12),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: children,
+          ),
+        ),
+      ),
+    ),
+  );
+}
+
+/// The files of one answer as they were sorted: each folder with its name and
+/// number of files, which opens up, and one button for all of them.
+class FolderSet extends StatelessWidget {
+  const FolderSet({
+    super.key,
+    required this.files,
+    required this.isOpen,
+    required this.onFolder,
+    required this.onOpen,
+    required this.onReveal,
+    required this.onAll,
+  });
+  final List<MadeFile> files;
+  final bool Function(String folder) isOpen;
+  final ValueChanged<String> onFolder;
+  final ValueChanged<MadeFile> onOpen;
+  final ValueChanged<MadeFile> onReveal;
+  final VoidCallback onAll;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = AppLocalizations.of(context);
+    final c = SandyColors.of(context);
+    final text = Theme.of(context).textTheme;
+    final folders = <String, List<MadeFile>>{};
+    for (final file in files) {
+      (folders[file.folder] ??= []).add(file);
+    }
+    // A few files in no folder are in sight. Many are folded like a folder.
+    final loose = folders[''] ?? const [];
+    final shown = loose.length > 3 ? const <MadeFile>[] : loose;
+    if (shown.isNotEmpty) folders.remove('');
+    final count = folders.keys.where((name) => name.isNotEmpty).length;
+
+    Widget folder(String name, List<MadeFile> inside) {
+      final open = isOpen(name);
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Semantics(
+            button: true,
+            expanded: open,
+            child: InkWell(
+              key: Key('folder-$name'),
+              onTap: () => onFolder(name),
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(20, 12, 16, 12),
+                child: Row(
+                  children: [
+                    Icon(
+                      open ? Icons.folder_open : Icons.folder_outlined,
+                      size: 24,
+                      color: c.accent,
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            name.isEmpty ? t.noFolder : name,
+                            style: text.titleMedium,
+                          ),
+                          Text(
+                            t.fileCount(inside.length),
+                            style: text.bodySmall!.copyWith(color: c.muted),
+                          ),
+                        ],
+                      ),
+                    ),
+                    Icon(
+                      open ? Icons.expand_less : Icons.expand_more,
+                      color: c.ink2,
+                    ),
+                  ],
+                ),
               ),
-              BoxShadow(
-                color: Color(0x1F000000),
-                blurRadius: 2,
-                offset: Offset(0, 1),
+            ),
+          ),
+          if (open)
+            for (final file in inside) _row(context, file, 36),
+        ],
+      );
+    }
+
+    return _Paper([
+      Material(
+        color: c.raised,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (files.length > 1) ...[
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 16, 20, 16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      t.filesInFolders(files.length, count),
+                      style: text.titleMedium,
+                    ),
+                    const SizedBox(height: 12),
+                    FilledButton(
+                      onPressed: onAll,
+                      child: Text(t.openAll(files.length)),
+                    ),
+                  ],
+                ),
+              ),
+              CustomPaint(
+                size: const Size.fromHeight(1),
+                painter: _TearLine(c.muted),
               ),
             ],
-          ),
-          child: ClipRRect(
-            borderRadius: BorderRadius.circular(12),
+            for (final (i, MapEntry(:key, :value))
+                in folders.entries.indexed) ...[
+              if (i > 0) const Divider(),
+              folder(key, value),
+            ],
+            if (shown.isNotEmpty) ...[
+              const Divider(),
+              for (final file in shown) _row(context, file, 0),
+            ],
+          ],
+        ),
+      ),
+    ]);
+  }
+
+  /// One file of the set, with the same two ways as its card.
+  Widget _row(BuildContext context, MadeFile file, double indent) {
+    final t = AppLocalizations.of(context);
+    final c = SandyColors.of(context);
+    final text = Theme.of(context).textTheme;
+    final openable = mayOpen(file);
+    return Padding(
+      padding: EdgeInsetsDirectional.fromSTEB(20 + indent, 4, 8, 4),
+      child: Row(
+        children: [
+          Icon(fileIcon(file.name), size: 20, color: c.ink2),
+          const SizedBox(width: 8),
+          Expanded(
             child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                if (hasPicture)
-                  _Page(
-                    picture: picture,
-                    label: t.pagePicture(file.name),
-                    onOpen: openable ? onOpen : null,
-                  ),
-                slip,
+                Text(file.name, style: text.bodyMedium),
+                Text(
+                  [
+                    if (file.version > 1) t.versionNumber(file.version),
+                    formatSize(
+                      file.size,
+                      Localizations.localeOf(context).languageCode,
+                    ),
+                  ].join(', '),
+                  style: text.bodySmall!.copyWith(color: c.muted),
+                ),
               ],
             ),
           ),
-        ),
+          if (openable) ...[
+            TextButton(
+              key: Key('open-${file.fileId}'),
+              onPressed: () => onOpen(file),
+              child: Text(t.openFile),
+            ),
+            IconButton(
+              key: Key('reveal-${file.fileId}'),
+              tooltip: t.showInFinder,
+              onPressed: () => onReveal(file),
+              icon: const Icon(Icons.folder_open),
+            ),
+          ] else
+            TextButton(
+              key: Key('reveal-${file.fileId}'),
+              onPressed: () => onReveal(file),
+              child: Text(t.showInFinder),
+            ),
+        ],
       ),
     );
   }

@@ -42,7 +42,7 @@ fn job(db: &Connection) {
     )
     .unwrap();
     db.execute(
-        "INSERT INTO files VALUES('file','w','general',0,'WORD.pdf',1,'application/pdf',1,1,?1)",
+        "INSERT INTO files VALUES('file','w','general',0,'WORD','WORD.pdf',1,'application/pdf',1,1,?1)",
         [digest],
     )
     .unwrap();
@@ -52,6 +52,8 @@ fn schema() -> Connection {
     let db = Connection::open_in_memory().unwrap();
     db.execute_batch("PRAGMA foreign_keys=ON").unwrap();
     db.execute_batch(include_str!("../src/store/migrations/001-chat.sql"))
+        .unwrap();
+    db.execute_batch(include_str!("../src/store/migrations/002-folders.sql"))
         .unwrap();
     job(&db);
     db

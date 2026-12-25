@@ -2,8 +2,14 @@ use rusqlite::{Connection, TransactionBehavior, params};
 use sha2::{Digest, Sha256};
 use std::io;
 
-const MIGRATIONS: &[(i64, &str, &str)] =
-    &[(1, "001-chat.sql", include_str!("migrations/001-chat.sql"))];
+const MIGRATIONS: &[(i64, &str, &str)] = &[
+    (1, "001-chat.sql", include_str!("migrations/001-chat.sql")),
+    (
+        2,
+        "002-folders.sql",
+        include_str!("migrations/002-folders.sql"),
+    ),
+];
 
 fn digest(text: &str) -> String {
     Sha256::digest(text.as_bytes())
@@ -60,6 +66,9 @@ pub fn migrate(
                 params![version, name, digest(sql), now as i64],
             )
             .map_err(io::Error::other)?;
+        }
+        // The first schema is the one a new workspace starts with.
+        if !exists && *version == 1 {
             let (workspace_id, host_id) = new_ids
                 .take()
                 .ok_or_else(|| io::Error::other("missing workspace ids"))??;

@@ -194,46 +194,73 @@ bool mayOpen(MadeFile file) =>
     ) ??
     false;
 
-/// Writes a copy of a made file into [folder], which only this user may enter,
-/// and opens it, or with [reveal] shows it in the Finder. It never writes over
-/// another file. Copies an earlier run left, and nobody changed, are removed.
+/// Writes copies of made files below [folder], which only this user may enter,
+/// in the folders they were sorted into, and opens one of them or shows it in
+/// the Finder. It never writes over another file. Copies an earlier run left,
+/// and nobody changed, are removed.
 Opener opensIn(
   Directory folder, {
   Future<void> Function(List<String> arguments)? run,
 }) {
-  // What each copy held when it was written, by name. No copy starts with a dot.
+  // What each copy held when it was written, by its place. No copy starts with
+  // a dot.
   final written = File('${folder.path}/.sandy.json');
   final copies = <String, String>{};
   _removeUnchanged(folder, written);
-  return (name, bytes, {reveal = false}) async {
+  return (set, files, {pick, reveal = false}) async {
+    // The program checked the files under these names, so none is changed. A
+    // name that leads elsewhere, or onto the list of copies, is not written,
+    // and nothing is written when one name is like that.
+    for (final part in [
+      ...set.split('/'),
+      for (final file in files) ...[
+        if (file.folder.isNotEmpty) ...file.folder.split('/'),
+        file.name,
+      ],
+    ]) {
+      if (!_plain(part)) {
+        throw FileSystemException('Not the name of a file', part);
+      }
+    }
     folder.createSync(recursive: true);
     Process.runSync('/bin/chmod', ['700', folder.path]);
-    // The program checked the file under this name, so it is not changed. A
-    // name that leads elsewhere, or onto the list of copies, is not written.
-    if (name.isEmpty || name.startsWith('.') || name.contains('/')) {
-      throw FileSystemException('Not the name of a file', name);
+    final places = <String>[];
+    for (final (folder: into, :name, :bytes) in files) {
+      final within = into.isEmpty ? set : '$set/$into';
+      Directory('${folder.path}/$within').createSync(recursive: true);
+      final dot = name.lastIndexOf('.');
+      final stem = dot > 0 ? name.substring(0, dot) : name;
+      final ending = dot > 0 ? name.substring(dot) : '';
+      var place = '$within/$name';
+      var file = File('${folder.path}/$place');
+      for (
+        var n = 2;
+        file.existsSync() && !listEquals(file.readAsBytesSync(), bytes);
+        n++
+      ) {
+        place = '$within/$stem ($n)$ending';
+        file = File('${folder.path}/$place');
+      }
+      file.writeAsBytesSync(bytes, flush: true);
+      await _markAsForeign(file);
+      copies[place] = '${sha256.convert(bytes)}';
+      places.add(file.path);
     }
-    final dot = name.lastIndexOf('.');
-    final stem = dot > 0 ? name.substring(0, dot) : name;
-    final ending = dot > 0 ? name.substring(dot) : '';
-    var file = File('${folder.path}/$name');
-    for (
-      var n = 2;
-      file.existsSync() && !listEquals(file.readAsBytesSync(), bytes);
-      n++
-    ) {
-      file = File('${folder.path}/$stem ($n)$ending');
-    }
-    file.writeAsBytesSync(bytes, flush: true);
-    await _markAsForeign(file);
-    copies[file.uri.pathSegments.last] = '${sha256.convert(bytes)}';
     written.writeAsStringSync(jsonEncode(copies), flush: true);
     await (run ?? (args) => Process.run('/usr/bin/open', args))([
-      if (reveal) '-R',
-      file.path,
+      if (pick == null)
+        '${folder.path}/$set'
+      else ...[
+        if (reveal) '-R',
+        places[pick],
+      ],
     ]);
   };
 }
+
+/// Whether this is the name of one thing that stays where it is put.
+bool _plain(String part) =>
+    part.isNotEmpty && !part.startsWith('.') && !part.contains('/');
 
 /// Marks a file as one from elsewhere, so that macOS warns before it runs
 /// anything, as it does for a download. A copy without the mark is not kept.
@@ -258,16 +285,28 @@ void _removeUnchanged(Directory folder, File written) {
   try {
     if (!written.existsSync()) return;
     final copies = jsonDecode(written.readAsStringSync()) as Map;
-    for (final MapEntry(key: name, value: digest) in copies.entries) {
-      if (name is! String || name.contains('/')) continue;
-      final copy = File('${folder.path}/$name');
+    for (final MapEntry(key: place, value: digest) in copies.entries) {
+      if (place is! String || !place.split('/').every(_plain)) continue;
+      final copy = File('${folder.path}/$place');
       if (copy.existsSync() &&
           '${sha256.convert(copy.readAsBytesSync())}' == digest) {
         copy.deleteSync();
+        _removeEmptied(copy.parent, folder);
       }
     }
     written.deleteSync();
   } on Exception {
     // What cannot be read or removed now is left as it is.
+  }
+}
+
+/// Removes the folders up to [root] that hold nothing any more, but for the note
+/// the Finder leaves in one it has shown.
+void _removeEmptied(Directory from, Directory root) {
+  var folder = from;
+  while (folder.path != root.path &&
+      folder.listSync().every((e) => e.path.endsWith('/.DS_Store'))) {
+    folder.deleteSync(recursive: true);
+    folder = folder.parent;
   }
 }

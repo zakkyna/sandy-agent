@@ -126,6 +126,9 @@ class GeneralScreenState extends State<GeneralScreen>
 
   bool _expanded = false;
 
+  /// A long list of added files is shown whole.
+  bool _allAdded = false;
+
   late DraftScope scope;
   late ComposerDraft _draft;
 
@@ -304,6 +307,7 @@ class GeneralScreenState extends State<GeneralScreen>
     _offer = null;
     _removedFile = null;
     _suggestionDismissed = false;
+    _allAdded = false;
     picker.close();
     _rename();
   }
@@ -1046,6 +1050,8 @@ class GeneralScreenState extends State<GeneralScreen>
   }
 
   void _moveFile(String id, int to) {
+    // A row moved by key stays in sight.
+    _allAdded = true;
     composer.moveFile(id, to);
     // Focus follows the row it was on.
     _moveFocus('file $id');
@@ -1556,9 +1562,8 @@ class GeneralScreenState extends State<GeneralScreen>
         ),
       if (_capture != null) _captureView(context),
       if (files.length > 1)
-        Padding(
-          padding: const EdgeInsetsDirectional.fromSTEB(_textInset, 8, 4, 4),
-          child: Text(
+        line(
+          Text(
             [
               t.fileCount(files.length),
               if (transfer != null)
@@ -1568,14 +1573,26 @@ class GeneralScreenState extends State<GeneralScreen>
             ].join('. '),
             style: muted,
           ),
+          [
+            if (files.length > 3 && !_unavailable)
+              action(
+                'fold-files',
+                _allAdded ? t.fewerFiles : t.moreFiles(files.length - 1),
+                () => setState(() => _allAdded = !_allAdded),
+              ),
+          ],
         ),
     ];
+    // A long list is folded, unless one of them has to be found and removed.
+    final rows = files.length > 3 && !_allAdded && !_unavailable
+        ? 1
+        : files.length;
 
     return [
       for (final widget in widgets) SliverToBoxAdapter(child: widget),
       if (files.isNotEmpty)
         SliverReorderableList(
-          itemCount: files.length,
+          itemCount: rows,
           onReorderItem: (from, to) => _moveFile(files[from].id, to),
           itemBuilder: (context, i) {
             final file = files[i];
@@ -1583,7 +1600,7 @@ class GeneralScreenState extends State<GeneralScreen>
               key: ValueKey(file.id),
               file: file,
               index: i,
-              count: files.length,
+              count: rows,
               computer: computer,
               focusNode: _node('file ${file.id}'),
               onMenu: _fileMenu,
@@ -2470,7 +2487,11 @@ class GeneralScreenState extends State<GeneralScreen>
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          RequestBubble(requestContent(request)),
+          RequestBubble(
+            requestContent(request),
+            all: _chat.unfolded.contains(('said', request.key)),
+            onAll: () => _chat.toggle(('said', request.key)),
+          ),
           if (copying.isNotEmpty)
             _Late(
               child: Padding(
@@ -2515,14 +2536,15 @@ class GeneralScreenState extends State<GeneralScreen>
     key: _turnKeys.putIfAbsent(turn.messageId, GlobalKey.new),
     turn: turn,
     chat: _chat,
-    onOpen: (file) => _openFile(file),
-    onReveal: (file) => _openFile(file, reveal: true),
+    onOpen: (file) => _openFiles(turn, file: file),
+    onReveal: (file) => _openFiles(turn, file: file, reveal: true),
     onControl: _control,
-    onAllFiles: () {
-      // The cards come in above the rest of the answer, which stays put.
+    onUnfold: (what) {
+      // What comes in goes below what was pressed, which stays put.
       _keepPlace({turn.messageId: ?_heightOf(turn.messageId)});
-      _chat.unfold(turn.messageId);
+      _chat.toggle(what);
     },
+    onAll: () => _openFiles(turn),
     answerKey: turn.messageId == _answered ? _newestAnswer : null,
     free: _chat.brain?.free ?? false,
     onUsage: widget.ports.browse == null
@@ -2620,16 +2642,35 @@ class GeneralScreenState extends State<GeneralScreen>
     }
   }
 
-  /// A copy of the bytes the program holds, opened or shown in its folder.
-  Future<void> _openFile(MadeFile file, {bool reveal = false}) async {
+  /// Copies of the bytes the program holds, in their folders: one file that is
+  /// opened, or all files of its answer, so that showing one in its folder shows
+  /// it among the others. Without [file] the folder with all of them is shown.
+  Future<void> _openFiles(
+    ChatEntry turn, {
+    MadeFile? file,
+    bool reveal = false,
+  }) async {
     final open = widget.ports.open;
     if (open == null) return;
     final t = AppLocalizations.of(context);
     final messenger = ScaffoldMessenger.of(context);
+    final show = file != null && (reveal || !mayOpen(file));
+    final wanted = file == null || show ? turn.reply!.files : [file];
     try {
-      final bytes = await readWhole(widget.host!, file.fileId);
-      if (bytes == null) throw const FormatException('not served');
-      await open(file.name, bytes, reveal: reveal || !mayOpen(file));
+      final copies = <MadeCopy>[];
+      for (final made in wanted) {
+        final bytes = await readWhole(widget.host!, made.fileId);
+        if (bytes == null) throw const FormatException('not served');
+        copies.add((folder: made.folder, name: made.name, bytes: bytes));
+      }
+      await open(
+        folderFor(turn),
+        copies,
+        pick: file == null
+            ? null
+            : wanted.indexWhere((made) => made.fileId == file.fileId),
+        reveal: show,
+      );
     } on Exception {
       messenger.showSnackBar(SnackBar(content: Text(t.openFailed)));
     }

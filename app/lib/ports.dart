@@ -61,11 +61,17 @@ class TransferUpdate {
 /// The computer the app runs on. The screen words it.
 const thisComputer = 'this-computer';
 
-/// Puts a copy of a made file on this computer and opens it, or with [reveal]
-/// shows it in its folder.
+/// A made file to put on this computer. [folder] is empty for a file that lies
+/// in no folder, and has "/" between levels.
+typedef MadeCopy = ({String folder, String name, Uint8List bytes});
+
+/// Puts copies of files of one answer on this computer, in their folders, below
+/// one folder called [set]. Then opens the file at [pick], or with [reveal]
+/// shows it in its folder. Without [pick] it shows the folder [set].
 typedef Opener = Future<void> Function(
-  String name,
-  Uint8List bytes, {
+  String set,
+  List<MadeCopy> files, {
+  int? pick,
   bool reveal,
 });
 

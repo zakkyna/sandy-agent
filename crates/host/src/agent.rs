@@ -31,9 +31,15 @@ const MAX_HANDED_FILES: usize = 50;
 const MAX_BAD_FILES: usize = 2;
 /// The steps in a row with the same calls and outcomes that end the tools.
 const MAX_SAME_STEPS: usize = 3;
+/// The levels of folders a handed file may lie in, and the bytes of each name.
+const MAX_DEPTH: usize = 5;
+const MAX_FOLDER_BYTES: usize = 80;
+/// The folders of a job folder, which the person does not know of.
+const INNER: [&str; 4] = ["attached/", "results/", "work/", "out/"];
 
 /// Why Sandy wrote a step.
 const BAD_FILES: &str = "files";
+const INNER_NAMES: &str = "names";
 const CEILING: &str = "ceiling";
 
 /// Works on jobs until the workspace closes.
@@ -163,11 +169,13 @@ fn remove_folder_if_there(folder: &Path) {
     }
 }
 
-/// Every plain name once, as the person may be shown it.
+/// Every file once, as the person may be shown it: its name, with the folder it
+/// was sorted into.
 fn shown_names(files: &[String]) -> Vec<String> {
     let mut names = Vec::new();
     for file in files {
-        let name = clean_name(file.rsplit('/').next().unwrap_or(file));
+        let (folder, name) = made_place(Path::new(""), Path::new(file));
+        let name = within(&folder, &name);
         if !names.contains(&name) {
             names.push(name);
         }
@@ -285,19 +293,24 @@ fn paths(attached: &[Attached], handed: &[Handed], seq: i64, referenced: &[Strin
     }
     let mut newest: HashMap<String, &Handed> = HashMap::new();
     for file in handed {
-        let held = newest.entry(one_name(&file.name)).or_insert(file);
+        let held = newest
+            .entry(one_name(&within(&file.folder, &file.name)))
+            .or_insert(file);
         if file.version > held.version {
             *held = file;
         }
     }
     let mut results = HashMap::new();
     for file in handed {
-        let latest = newest[&one_name(&file.name)];
-        results.insert(file.id.clone(), format!("results/{}", latest.name));
+        let latest = newest[&one_name(&within(&file.folder, &file.name))];
+        results.insert(
+            file.id.clone(),
+            format!("results/{}", within(&latest.folder, &latest.name)),
+        );
     }
     for file in newest.into_values() {
         copies.push(Copy {
-            path: format!("results/{}", file.name),
+            path: format!("results/{}", within(&file.folder, &file.name)),
             artifact: Artifact {
                 digest: file.digest.clone(),
                 size: file.size,
@@ -342,11 +355,17 @@ struct Placed {
 }
 
 /// Writes a new file under `planned`, or under the next name the disk has free.
-/// A name the disk refuses is replaced by a plain one.
+/// A name the disk refuses is replaced by a plain one, and folders it cannot
+/// make are left out.
 fn place(folder: &Path, planned: &str, bytes: &[u8]) -> io::Result<String> {
-    let (within, name) = planned.split_once('/').unwrap_or_default();
+    let (mut into, name) = planned.rsplit_once('/').unwrap_or_default();
+    let mut private = DirBuilder::new();
+    private.mode(0o700).recursive(true);
+    if private.create(folder.join(into)).is_err() {
+        into = into.split('/').next().unwrap_or(into);
+    }
     let (mut stem, mut ending) = split_name(name);
-    let mut path = planned.to_string();
+    let mut path = format!("{into}/{name}");
     let mut plain = false;
     let mut number = 1;
     loop {
@@ -371,12 +390,12 @@ fn place(folder: &Path, planned: &str, bytes: &[u8]) -> io::Result<String> {
                 if !ending.bytes().skip(1).all(|b| b.is_ascii_alphanumeric()) {
                     ending = "";
                 }
-                path = format!("{within}/{stem}{ending}");
+                path = format!("{into}/{stem}{ending}");
                 continue;
             }
             Err(error) => return Err(error),
         }
-        path = format!("{within}/{stem} ({number}){ending}");
+        path = format!("{into}/{stem} ({number}){ending}");
     }
 }
 
@@ -391,16 +410,54 @@ fn made_name(name: &str) -> String {
     }
 }
 
-/// The name of a draft as one file: the person gets single files, so the folders
-/// it is in under out/ stand in front of its name.
-fn flat_name(out: &Path, file: &Path) -> String {
+/// The folder and the name a draft is handed over under, from where it lies in
+/// out/. Folders deeper than are kept stand in front of the name.
+fn made_place(out: &Path, file: &Path) -> (String, String) {
     let parts: Vec<_> = file
         .strip_prefix(out)
         .unwrap_or(file)
         .iter()
         .map(|part| part.to_string_lossy())
         .collect();
-    parts.join(" - ")
+    let kept = parts.len().saturating_sub(1).min(MAX_DEPTH);
+    let folders: Vec<_> = parts[..kept]
+        .iter()
+        .map(|part| made_name(&shorten(part, MAX_FOLDER_BYTES)))
+        .collect();
+    (folders.join("/"), made_name(&parts[kept..].join(" - ")))
+}
+
+/// A file's name with its folder in front. An empty folder is none.
+fn within(folder: &str, name: &str) -> String {
+    match folder {
+        "" => name.into(),
+        folder => format!("{folder}/{name}"),
+    }
+}
+
+/// `folder` with every level spelled as `spellings` already has it, which
+/// learns the levels it has not.
+fn as_spelled(folder: &str, spellings: &mut HashMap<String, String>) -> String {
+    let mut spelled = String::new();
+    for part in folder.split('/').filter(|part| !part.is_empty()) {
+        let next = within(&spelled, part);
+        spelled = spellings.entry(one_name(&next)).or_insert(next).clone();
+    }
+    spelled
+}
+
+/// Adds the folders that the file at `path` in the job folder lies in, each with
+/// what the person sees it as; `folder` is where they see the file.
+fn folders_as_seen(seen: &mut Vec<(String, String)>, path: &str, folder: &str) {
+    let parts: Vec<_> = path.split('/').collect();
+    let shown: Vec<_> = folder.split('/').filter(|part| !part.is_empty()).collect();
+    // The first part is one of the job folder's own, the last the file.
+    for depth in 1..=shown.len().min(parts.len().saturating_sub(2)) {
+        let path = parts[..=depth].join("/");
+        let shown = shown[..depth].join("/");
+        seen.push((format!("{path}/"), shown.clone()));
+        seen.push((path, shown));
+    }
 }
 
 /// Every path of an attached file with its name. Files that share a name keep
@@ -446,6 +503,14 @@ fn as_seen(say: &str, mut files: Vec<(String, String)>) -> String {
         }
     }
     told
+}
+
+/// Whether `say` names one of these folders as a word of its own.
+fn names_any(say: &str, folders: &[&str]) -> bool {
+    folders.iter().any(|folder| {
+        say.match_indices(folder)
+            .any(|(at, _)| alone(&say[..at], &say[at + folder.len()..]))
+    })
 }
 
 /// Whether a path found between these is not part of a longer one.
@@ -736,10 +801,14 @@ impl Turn<'_> {
                     continue;
                 }
             }
+            // Only the same answer is still wanted, without the inner names.
+            let again = steps
+                .last()
+                .is_some_and(|step| step.sandy && step.keep.as_deref() == Some(INNER_NAMES));
             let last_is_ceiling = steps
                 .last()
                 .is_some_and(|step| step.sandy && step.keep.as_deref() == Some(CEILING));
-            let ceiling = last_is_ceiling || self.at_ceiling(calls) || circling(&steps);
+            let ceiling = !again && (last_is_ceiling || self.at_ceiling(calls) || circling(&steps));
             if ceiling && !last_is_ceiling {
                 store.add_sandy_step(
                     &self.job,
@@ -749,7 +818,7 @@ impl Turn<'_> {
                 )?;
                 continue;
             }
-            let specs = if ceiling {
+            let specs = if ceiling || again {
                 Vec::new()
             } else {
                 self.tools.specs()
@@ -758,6 +827,27 @@ impl Turn<'_> {
             if self.cancelled() {
                 break;
             }
+            // Whatever comes back is the answer. Where nothing does, the answer
+            // there was stays: finished work does not wait to be said better.
+            let asked = if again {
+                let mut step = asked.unwrap_or_default();
+                if !step.calls.is_empty() {
+                    // What it keeps may tell of calls that will not run.
+                    step.calls.clear();
+                    step.keep = None;
+                }
+                if step.say.trim().is_empty() {
+                    step.say = steps
+                        .iter()
+                        .rev()
+                        .find(|step| !step.sandy)
+                        .map(|step| step.say.clone())
+                        .unwrap_or_default();
+                }
+                Ok(step)
+            } else {
+                asked
+            };
             match asked {
                 Ok(step) if step.calls.is_empty() && step.say.trim().is_empty() => {
                     return self.trouble(if ceiling {
@@ -1056,9 +1146,9 @@ impl Turn<'_> {
             remove_folder(&self.folder);
             return Ok(true);
         }
-        let ceiling = steps.len() > 1
-            && steps[steps.len() - 2].sandy
-            && steps[steps.len() - 2].keep.as_deref() == Some(CEILING);
+        let ceiling = steps
+            .iter()
+            .any(|step| step.sandy && step.keep.as_deref() == Some(CEILING));
         // Beside the job folder, where no script writes: what is checked here is
         // what is handed over.
         let checked = self.folder.with_extension("check");
@@ -1083,22 +1173,56 @@ impl Turn<'_> {
                 let mut files = Vec::new();
                 // Every path of a file of this job, with the name the person sees.
                 let mut seen = attached_as_seen(&paths.attached);
-                seen.extend(handed_before.iter().filter_map(|file| {
-                    Some((paths.results.get(&file.id)?.clone(), file.name.clone()))
-                }));
+                for file in handed_before {
+                    if let Some(path) = paths.results.get(&file.id) {
+                        folders_as_seen(&mut seen, path, &file.folder);
+                        seen.push((path.clone(), within(&file.folder, &file.name)));
+                    }
+                }
                 for (path, file) in drafts {
                     self.store_file(&path, &file.digest)
                         .map_err(|_| RefusalCode::StorageUnavailable)?;
                     if let Ok(path) = path.strip_prefix(&self.folder) {
-                        seen.push((path.to_string_lossy().into_owned(), file.name.clone()));
+                        let path = path.to_string_lossy().into_owned();
+                        folders_as_seen(&mut seen, &path, &file.folder);
+                        seen.push((path, within(&file.folder, &file.name)));
                     }
                     files.push(file);
                 }
                 let answer = steps
                     .last()
                     .map(|step| (step.seq, as_seen(&step.say, seen)));
-                store.finish(&self.job, &files, &left_out, answer)?;
-                Ok(true)
+                let asked_again = steps
+                    .iter()
+                    .any(|step| step.sandy && step.keep.as_deref() == Some(INNER_NAMES));
+                // A folder the person was handed is theirs, whatever its name.
+                let inner: Vec<_> = INNER
+                    .into_iter()
+                    .filter(|inner| {
+                        !handed_before
+                            .iter()
+                            .map(|file| &file.folder)
+                            .chain(files.iter().map(|file| &file.folder))
+                            .flat_map(|folder| folder.split('/'))
+                            .any(|part| one_name(&format!("{part}/")) == one_name(inner))
+                    })
+                    .collect();
+                if !asked_again
+                    && answer
+                        .as_ref()
+                        .is_some_and(|(_, say)| names_any(say, &inner))
+                {
+                    let now = self.workspace.clock.now();
+                    let words = format!(
+                        "The person cannot see these folders: {}. Give the same answer again without these names.",
+                        inner.join(", ")
+                    );
+                    store.add_sandy_step(&self.job, &words, INNER_NAMES, now)?;
+                    Ok(false)
+                } else {
+                    store.finish(&self.job, &files, &left_out, answer)?;
+                    Ok(true)
+                }
             }
             Err(_) if ceiling => {
                 self.trouble(Trouble::TooLong)?;
@@ -1137,7 +1261,8 @@ impl Turn<'_> {
         }
         if let Some(left_out) = &mut left_out {
             for path in found.split_off(found.len().min(MAX_HANDED_FILES)) {
-                left_out.push(made_name(&flat_name(&out, &path)));
+                let (folder, name) = made_place(&out, &path);
+                left_out.push(within(&folder, &name));
             }
         }
         if found.len() > MAX_HANDED_FILES {
@@ -1153,7 +1278,12 @@ impl Turn<'_> {
             .store
             .names(&self.job.channel)
             .map_err(|_| "The files cannot be stored.".to_string())?;
-        let mut used = HashSet::new();
+        let mut spellings = HashMap::new();
+        for (folder, _) in &earlier {
+            as_spelled(folder, &mut spellings);
+        }
+        // The names taken in each folder.
+        let mut used: HashMap<String, HashSet<String>> = HashMap::new();
         let mut files = Vec::new();
         for (number, path) in found.into_iter().enumerate() {
             let own = path.strip_prefix(&out).unwrap_or(&path).display();
@@ -1164,20 +1294,21 @@ impl Turn<'_> {
             };
             // The final name before any check: the ending decides what is
             // looked at.
-            let name = free_name(&made_name(&flat_name(&out, &path)), &mut used);
+            let (into, name) = made_place(&out, &path);
+            let into = as_spelled(&into, &mut spellings);
+            let name = free_name(&name, used.entry(one_name(&into)).or_default());
             // Under the spelling the chat already has, so it is its next version.
             let same = one_name(&name);
             let name = earlier
                 .iter()
-                .find(|earlier| one_name(earlier) == same)
-                .cloned()
-                .unwrap_or(name);
+                .find(|(folder, name)| *folder == into && one_name(name) == same)
+                .map_or(name, |(_, name)| name.clone());
             let bytes = read_plain(&path)
                 .map_err(|_| cannot("It cannot be read, or is a link and not a file."));
             let bytes = match (bytes, &mut left_out) {
                 (Ok(bytes), _) => bytes,
                 (Err(_), Some(left_out)) => {
-                    left_out.push(name);
+                    left_out.push(within(&into, &name));
                     continue;
                 }
                 (Err(why), None) => return Err(why),
@@ -1198,7 +1329,7 @@ impl Turn<'_> {
             let opened = match (self.tools.open(&copy, self), &mut left_out) {
                 (Ok(opened), _) => opened,
                 (Err(_), Some(left_out)) => {
-                    left_out.push(name);
+                    left_out.push(within(&into, &name));
                     continue;
                 }
                 (Err(why), None) => return Err(cannot(&why)),
@@ -1209,6 +1340,7 @@ impl Turn<'_> {
                     .ids
                     .id("file_")
                     .map_err(|_| cannot("It cannot be stored."))?,
+                folder: into,
                 name,
                 media_type: opened.media_type,
                 pages: opened.pages.filter(|pages| *pages > 0),
