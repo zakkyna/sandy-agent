@@ -64,8 +64,8 @@ Use cases U24 and U44. The app side is not part of this, so no box of T06 is tic
 - An unclear or missing item gets one question with ready answers.
 - "Tidy up this month's expenses from my file" and "Rapikan pengeluaran bulan ini dari file saya" give a list with the person's own title and a total. Sandy adds the rows, prints the sum, reads it back from the PDF and compares it in the check `total`. A wrong, missing or hidden total is never marked checked.
 - Last line: a name that starts with total, subtotal, jumlah, grand total or sub total is left out when it equals the sum above. Otherwise both amounts are asked about, also for a shop called Total Buah Segar.
-- Count column: a heading such as qty, pcs, unit, banyaknya or jumlah counts, whatever the cells hold. A heading with Rp or IDR, or such as ukuran, berat, hari, bulan, tahun, date, no, kode or catatan, never does. Any other heading counts when every filled cell is a quantity.
-- With a count, the line totals are added, never the prices of one: a total column, or a jumlah or amount column that is not a count itself. A price list shows the prices of one.
+- Count column: a heading such as qty, pcs, unit, banyaknya, jumlah, berat or weight counts, whatever the cells hold. A heading with Rp or IDR, or such as ukuran, isi, tahun, date, no, kode or catatan, never does. Any other heading counts when every filled cell is a quantity. Under hari, day, bulan and month a date such as 1 Des is not one.
+- With a count, the line totals are added, never the prices of one: a total column, or a jumlah or amount column that is not a count itself. A jumlah or amount column without Rp is taken when another count column times the price gives it on every line. A price list shows the prices of one.
 - Without a count, a total or jumlah (Rp) column that repeats the price or keeps a running total is left out, and the prices are added.
 - A clause that begins with a product's name and a new amount changes that product, also when the name starts like a verb, such as Ganti oli.
 - Numbers in dates are read day first. "This month" also needs one month when numbers that could be either way are read month first.
@@ -104,7 +104,7 @@ A sentence with any other word starts no list, for example "make a pdf without p
 | restart | 40 |
 | revision | 101 |
 | shared_decision | 23 |
-| total | 24 |
+| total | 26 |
 | Flutter | 68 |
 
 `headless` runs the real host process over its private socket. Flutter analyze reported no issues. Schema version is 4 (`004-inputs.sql`). No new direct dependency. Not run on Linux here.
@@ -113,8 +113,8 @@ A sentence with any other word starts no list, for example "make a pdf without p
 
 - No real model, no phone and no second computer.
 - A total or subtotal line in the middle of a file is read as an item and added. So is a last line whose name only ends in such a word, such as "Belanja total".
-- A column of numbers under an unlisted heading, such as a phone number, is taken as a count, and the total is refused (`no_line_totals`). So is a unit column that holds "pcs" or "kg", and a table with qty, harga and a jumlah without Rp.
-- A column headed hari, bulan or berat is never a count. A price per day, month or kilogram beside it is added once, not multiplied.
+- A column of numbers under an unlisted heading, such as a phone number, is taken as a count, and the total is refused (`no_line_totals`). So is a unit column that holds "pcs" or "kg".
+- A column headed hari or bulan that holds day or month numbers, or one headed berat that holds the size of a pack, is taken as a count, and the total is refused.
 - In a table with a count, a total line that leaves the price cell empty is refused as an unclear amount.
 - "This month" is not compared with today's date: a file whose dates all fall in an older month is added up. It refuses a file with dates such as 1/12 and 2/12, which "bulan ini" reads as December.
 - The app has no words yet for `no_line_totals`, `several_months`, `too_many_rows` and `name_too_long`. The last one does not say which line. The app side of T06 shows its general line about something unclear in the file.

@@ -377,21 +377,64 @@ fn a_list_without_a_total_has_the_same_checks_as_before() {
 // Use: an expense table with a count beside the price of one, as shops keep it.
 #[test]
 fn a_counted_list_adds_the_line_totals_never_the_unit_prices() {
-    for (file, text) in [
-        (
-            &b"keterangan,qty,harga (Rp),jumlah (Rp)\nsabun,3,5000,15000\nberas,2,70000,140000\n"[..],
-            "rapikan catatan pengeluaran saya",
-        ),
-        (
-            b"item,qty,price (Rp),amount (Rp)\nsoap,3,5000,15000\nrice,2,70000,140000\n",
-            "tidy up my expenses",
-        ),
+    // The last column may be headed with or without the currency.
+    for file in [
+        "keterangan,qty,harga (Rp),jumlah (Rp)\nsabun,3,5000,15000\nberas,2,70000,140000\n",
+        "item,qty,price (Rp),amount (Rp)\nsoap,3,5000,15000\nrice,2,70000,140000\n",
+        "nama,qty,harga (Rp),jumlah\nsabun,3,5000,15000\nberas,2,70000,140000\n",
+        "nama,qty,harga,jumlah\nsabun,3,Rp5000,Rp15000\nberas,2,Rp70000,Rp140000\n",
+        "item,qty,price (Rp),amount\nsoap,3,5000,15000\nrice,2,70000,140000\n",
+        // A laundry bill, by the kilo.
+        "keterangan,berat,harga (Rp),jumlah\ncuci kering,\"2,5 kg\",7000,17500\ncuci setrika,3 kg,10000,30000\nselimut,1 pcs.,107500,107500\n",
+        // A rental, by the day.
+        "keterangan,hari,harga (Rp),jumlah (Rp)\nsewa tenda,1,150000,150000\nsewa kursi,5,1000,5000\n",
     ] {
-        let desk = Desk::new("december", file, text);
+        let desk = Desk::new(
+            "december",
+            file.as_bytes(),
+            "rapikan catatan pengeluaran saya",
+        );
         desk.run();
         let card = desk.card();
-        assert_eq!(card["state"], "checked", "{card}");
-        assert_eq!(card["total"], "Rp155.000", "{card}");
+        assert_eq!(card["state"], "checked", "{file} {card}");
+        assert_eq!(card["total"], "Rp155.000", "{file}");
+    }
+}
+
+// Use: a nota with a discount on one line, and a sheet that calls the count
+// "amount" beside the unit.
+#[test]
+fn a_column_that_is_not_the_count_times_the_price_is_no_line_total() {
+    for file in [
+        "nama,qty,harga (Rp),jumlah\nsabun,3,5000,15000\nberas,2,70000,130000\n",
+        "item,amount,unit,price (Rp)\nsoap,3,pcs,5000\nrice,2,kg,70000\n",
+    ] {
+        assert_eq!(
+            refused(file.as_bytes(), "rapikan catatan pengeluaran saya"),
+            "no_line_totals",
+            "{file}"
+        );
+    }
+}
+
+// Use: rentals by the day, fees by the month and laundry by the kilo, where
+// nothing says what each line comes to.
+#[test]
+fn a_price_per_day_month_or_kilo_is_not_added_once() {
+    for file in [
+        "keterangan,hari,harga (Rp)\nsewa tenda,3,150000\n",
+        "keterangan,hari,harga (Rp)\nsewa tenda,3 hari,150000\n",
+        "item,day,price (Rp)\ntent hire,3,150000\n",
+        "keterangan,bulan,harga (Rp)\niuran sampah,3,25000\n",
+        "item,month,price (Rp)\ngym,3,200000\n",
+        "keterangan,berat,harga (Rp)\ncuci kering,3 kg,7000\n",
+        "item,weight,price (Rp)\nwash and fold,3 kg,7000\n",
+    ] {
+        assert_eq!(
+            refused(file.as_bytes(), "rapikan catatan pengeluaran saya"),
+            "no_line_totals",
+            "{file}"
+        );
     }
 }
 
@@ -658,6 +701,7 @@ fn a_column_that_names_something_else_is_no_count() {
         "keterangan,ukuran,harga (Rp)\nsabun,250 ml,5000\nberas,5 kg,70000\n",
         "keterangan,tahun,harga (Rp)\nsabun,2026,5000\nberas,2026,70000\n",
         "hari,keterangan,harga (Rp)\n1 Des,sabun,5000\n2 Des,beras,70000\n",
+        "hari,keterangan,harga (Rp)\nSenin,sabun,5000\nSelasa,beras,70000\n",
     ] {
         let desk = Desk::new(
             "december",

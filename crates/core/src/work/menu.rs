@@ -698,7 +698,7 @@ const UNITS: [(&str, u64); 4] = [
 
 /// "48" of a thousand, or "1,5" of a million. A part after the separator has
 /// one or two digits, so it cannot be read as a group of thousands.
-fn in_units(number: &str, unit: u64) -> Option<u64> {
+pub fn in_units(number: &str, unit: u64) -> Option<u64> {
     if let Some((whole, _)) = grouped_amount(number) {
         return whole.checked_mul(unit);
     }

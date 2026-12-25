@@ -1,5 +1,5 @@
 use sandy_core::work::menu::{
-    PriceList, PriceRow, Question, RowRef, Rupiah, SourceVersion, grouped_amount,
+    PriceList, PriceRow, Question, RowRef, Rupiah, SourceVersion, grouped_amount, in_units,
 };
 use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
@@ -146,7 +146,7 @@ fn months(dates: &[Vec<String>], month_first: bool) -> BTreeSet<(String, String)
 }
 
 /// Headings of a column that says how many. "jumlah (Rp)" is money.
-const COUNTS: [&str; 14] = [
+const COUNTS: [&str; 16] = [
     "qty",
     "quantity",
     "count",
@@ -161,12 +161,16 @@ const COUNTS: [&str; 14] = [
     "jml",
     "porsi",
     "jumlah",
+    "berat",
+    "weight",
 ];
 /// Headings of a column that never counts pieces, whatever it holds.
-const NOT_COUNTS: [&str; 21] = [
-    "ukuran", "size", "berat", "weight", "isi", "tahun", "year", "hari", "day", "bulan", "month",
-    "date", "tanggal", "tgl", "no", "nomor", "#", "kode", "code", "catatan", "note",
+const NOT_COUNTS: [&str; 15] = [
+    "ukuran", "size", "isi", "tahun", "year", "date", "tanggal", "tgl", "no", "nomor", "#", "kode",
+    "code", "catatan", "note",
 ];
+/// Headings under which a cell is either how long, such as 3, or when, such as 1 Des.
+const TIMES: [&str; 4] = ["hari", "day", "bulan", "month"];
 
 /// Whether a column counts pieces. Its heading decides, and its cells only
 /// under a heading that says neither. A dash or an empty cell says nothing.
@@ -187,8 +191,15 @@ fn counts<'a>(heading: &str, cells: impl Iterator<Item = &'a str>) -> bool {
             .map(str::trim)
             .filter(|cell| !matches!(*cell, "" | "-"))
             .peekable();
-        cells.peek().is_some() && cells.all(quantity)
+        let timed = any(&TIMES);
+        cells.peek().is_some() && cells.all(|cell| quantity(cell) && !(timed && names_month(cell)))
     }
+}
+
+fn names_month(cell: &str) -> bool {
+    let cell = cell.to_lowercase();
+    cell.split(|c: char| !c.is_alphabetic())
+        .any(|word| MONTHS.iter().any(|month| word.starts_with(month)))
 }
 
 /// Whether a cell says how many, such as 3, 2,5 or "3 pcs". A date does not.
@@ -337,15 +348,33 @@ pub fn read_price_list(
             records.iter().skip(1).map(|row| row[at].as_str()),
         )
     };
-    // Beside the price of one, whether another column counts the pieces.
-    let counted = !plain
-        && (0..first.len())
-            .any(|at| ![product, price, summed, total].contains(&Some(at)) && count(at));
+    // Beside the price of one, the other columns that count the pieces.
+    let counting: Vec<usize> = (0..first.len())
+        .filter(|&at| !plain && ![product, price, summed, total].contains(&Some(at)) && count(at))
+        .collect();
+    let counted = !counting.is_empty();
+    // Whether one of them times the price gives the column on every line.
+    let multiplies = |sum: usize| {
+        counting.iter().any(|&at| {
+            records.iter().skip(1).zip(&amounts).all(|(row, &price)| {
+                // The number of "3 kg", in hundredths so that 2,5 is one too.
+                let number = row[at]
+                    .trim()
+                    .trim_end_matches(|c: char| c.is_alphabetic() || c == ' ' || c == '.');
+                in_units(number, 100)
+                    .zip(line_amount(&row[sum]))
+                    .is_some_and(|(pieces, line)| {
+                        u128::from(pieces) * u128::from(price) == u128::from(line.0) * 100
+                    })
+            })
+        })
+    };
     let line_totals = priced
         .filter(|_| !plain && (counted || summed.is_some() || total.is_some()))
         .and_then(|_| {
-            // A column that counts is never what the lines come to.
-            let money = total.or_else(|| summed.filter(|&at| !count(at)));
+            // "jumlah" or "amount" that may be a count is what the lines come to
+            // only when the arithmetic says so.
+            let money = total.or_else(|| summed.filter(|&at| !count(at) || multiplies(at)));
             let pieces = counted || summed.is_some_and(|at| Some(at) != money);
             let Some(stated) = money.and_then(|at| {
                 records
