@@ -195,6 +195,15 @@ fn wrong(info: &Value) -> String {
             info["wide"], info["holds"]
         ));
     }
+    if info["columns"] == true {
+        text.push_str("\nA block with CSS columns is taller than a page, so its first column goes down all the pages before the second begins. Use a block of columns for each page, or display:grid with grid-template-columns:1fr 1fr.");
+    }
+    if info["masks"] == true {
+        text.push_str("\nA PDF cannot show mask-image, so it was left out. Use border-radius, clip-path or a picture that is see-through itself.");
+    }
+    if info["gradients"] == true {
+        text.push_str("\nGradients with see-through colours or conic-gradient were left out: this computer cannot draw them in a PDF. Use a solid colour, a background of one rgba() colour, or a chart of SVG shapes.");
+    }
     if info["blank"] == true {
         text.push_str("\nBlank: nothing shows on it. Check that the page has text or pictures that are not hidden.");
     }
@@ -282,10 +291,11 @@ pub(super) fn make_document(
         format!("a picture of {} x {} pixels", info["width"], info["height"])
     } else {
         let pages = info["pages"].as_u64().unwrap_or(0);
+        // The page may have asked for a paper of its own.
         format!(
-            "{pages} page{}, {paper} {} ({} x {} points)",
+            "{pages} page{}, {} ({} x {} points)",
             if pages == 1 { "" } else { "s" },
-            if landscape { "landscape" } else { "portrait" },
+            info["paper"].as_str().unwrap_or("a size of its own"),
             info["width"],
             info["height"]
         )

@@ -153,6 +153,18 @@ mod mac {
                 .collect()
         }
 
+        /// Every page of out/a.pdf with rows of the list also has the list's head.
+        fn each_page_has_the_head(&self) {
+            let read = self.read("out/a.pdf");
+            for page in read.split("[page ").skip(1) {
+                assert_eq!(
+                    page.contains("Purchase "),
+                    page.contains("Item bought"),
+                    "{page}"
+                );
+            }
+        }
+
         /// A red photo of this size, as a PNG of the job.
         fn shot(self, name: &str, width: u32, height: u32) -> Self {
             let raw = self.path("work/shot.bmp");
@@ -1006,14 +1018,7 @@ mod mac {
             heads.len() >= 2 && heads.iter().all(|run| run.abs_diff(heads[0]) <= 2),
             "{heads:?}"
         );
-        let read = job.read("out/a.pdf");
-        for page in read.split("[page ").skip(1) {
-            assert_eq!(
-                page.contains("Purchase "),
-                page.contains("Item bought"),
-                "{page}"
-            );
-        }
+        job.each_page_has_the_head();
     }
 
     // Use: a report of several pages of text that ends in a long list.
@@ -1039,8 +1044,9 @@ mod mac {
             .map(|page| page.matches("Purchase ").count())
             .filter(|&rows| rows > 0)
             .collect();
+        // It begins below the text and fills the pages it goes on to.
         assert!(
-            listed.len() >= 2 && listed[0] > 20 && listed[1] > 20,
+            listed.len() == 4 && listed[1] > 20 && listed[2] > 20,
             "{listed:?}"
         );
         for page in &pages {
@@ -1065,14 +1071,7 @@ mod mac {
             "<table><thead><tr><th>Item bought</th></tr></thead><tbody>{rows}</tbody></table>"
         );
         job.make(json!({"name": "a.pdf", "html": format!("{above}{table}")}));
-        let read = job.read("out/a.pdf");
-        for page in read.split("[page ").skip(1) {
-            assert_eq!(
-                page.contains("Purchase "),
-                page.contains("Item bought"),
-                "{page}"
-            );
-        }
+        job.each_page_has_the_head();
     }
 
     // Use: a report with a cover page of its own, then photos or a long list.
@@ -1096,25 +1095,11 @@ mod mac {
             .map(|n| format!("<tr><td>Purchase {n}</td></tr>"))
             .collect();
         job.make(json!({"name": "a.pdf", "html": format!("{cover}<h2 style='break-before:page'>Details</h2><table><thead><tr><th>Item bought</th></tr></thead><tbody>{rows}</tbody></table>")}));
-        let read = job.read("out/a.pdf");
-        for page in read.split("[page ").skip(1) {
-            assert_eq!(
-                page.contains("Purchase "),
-                page.contains("Item bought"),
-                "{page}"
-            );
-        }
+        job.each_page_has_the_head();
         // A list that starts at the foot of a page, in a column of boxes.
         let above = "<div style='height:900px;flex:none'>Text</div>";
         job.make(json!({"name": "a.pdf", "html": format!("<body style='display:flex;flex-direction:column;margin:0'>{above}<table><thead><tr><th>Item bought</th></tr></thead><tbody>{rows}</tbody></table>")}));
-        let read = job.read("out/a.pdf");
-        for page in read.split("[page ").skip(1) {
-            assert_eq!(
-                page.contains("Purchase "),
-                page.contains("Item bought"),
-                "{page}"
-            );
-        }
+        job.each_page_has_the_head();
     }
 
     // Use: a list whose look is set by the table's id and its groups.
@@ -1127,7 +1112,7 @@ mod mac {
                 .collect()
         };
         let html = format!(
-            "<style>#items td{{color:#c00}} tbody.late td{{background:#00c}}</style><table id=items style='width:100%'><thead><tr><th>Item</th></tr></thead><tbody>{}</tbody><tbody class=late>{}</tbody></table>",
+            "<style>#items{{border-collapse:collapse}} #items td{{color:#c00;border:2px solid #0a0}} tbody.late td{{background:#00c}}</style><table id=items style='width:100%'><thead><tr><th>Item</th></tr></thead><tbody>{}</tbody><tbody class=late>{}</tbody></table>",
             rows(1),
             rows(61)
         );
@@ -1136,8 +1121,254 @@ mod mac {
         assert!(pages.len() >= 3, "{}", pages.len());
         for page in &pages {
             assert!(page.count(red) > 500, "{}", page.said);
+            // The last row on a page has its line below, too.
+            let column = page.rgb[page.width / 4..].iter().step_by(page.width);
+            let seen: Vec<_> = column.filter(|&&[r, _, b]| r < 200 || b < 200).collect();
+            let last = &seen[seen.len() - 4..];
+            assert!(last.iter().any(|&&c| green(c)), "{last:?} {}", page.said);
         }
         assert!(pages[0].count(blue) == 0 && pages[2].count(blue) > 10_000);
+    }
+
+    fn dim_red([r, g, b]: [u8; 3]) -> bool {
+        (80..=130).contains(&r) && g < 40 && b < 40
+    }
+    fn purple([r, g, b]: [u8; 3]) -> bool {
+        (90..=200).contains(&r) && g < 90 && (90..=200).contains(&b)
+    }
+    fn yellow([r, g, b]: [u8; 3]) -> bool {
+        r > 200 && g > 200 && b < 90
+    }
+    fn pink([r, g, b]: [u8; 3]) -> bool {
+        r > 230 && (90..=200).contains(&g) && (90..=200).contains(&b)
+    }
+    fn black([r, g, b]: [u8; 3]) -> bool {
+        r < 40 && g < 40 && b < 40
+    }
+
+    // Use: a flyer with gradient letters, a photo under a dark veil, a card with
+    // a light sheen, a pie chart, a marked line and a chart that fades out.
+    #[test]
+    fn a_pdf_shows_gradients_as_the_page_does() {
+        const FADE: &str = "<svg xmlns='http://www.w3.org/2000/svg' width='300' height='60'><defs><linearGradient id='g'><stop offset='0' stop-color='#f00' stop-opacity='.5'/><stop offset='1' stop-color='#f00' stop-opacity='0'/></linearGradient></defs><rect width='300' height='60' fill='url(#g)'/></svg>";
+        let job = Job::new()
+            .shot("attached/a.png", 400, 100)
+            .with("attached/fade.svg", FADE);
+        let fading = format!("<img src=attached/fade.svg>{FADE}");
+        // What it is, the page, a colour, and how many page widths of it.
+        type Case<'a> = (&'a str, &'a str, fn([u8; 3]) -> bool, usize, usize);
+        let cases: [Case; 6] = [
+            (
+                "letters",
+                "<h1 style='font:900 60px Arial;background:linear-gradient(90deg,#00c,#00c);-webkit-background-clip:text;color:transparent'>SUMMER FESTIVAL</h1>",
+                blue,
+                4,
+                40,
+            ),
+            (
+                "veil",
+                "<style>.v{width:400px;height:100px;background:linear-gradient(rgba(0,0,0,.5),rgba(0,0,0,.5)),url(attached/a.png)}.b{position:relative;width:400px;height:100px;background:#c00}.b::before{content:'';position:absolute;inset:0;background:linear-gradient(rgba(0,0,0,.5),rgba(0,0,0,.5))}</style><div class=v></div><div class=b></div>",
+                dim_red,
+                100,
+                140,
+            ),
+            (
+                "sheen",
+                "<div style='width:400px;height:100px;background:linear-gradient(135deg,rgba(255,255,255,.15),rgba(255,255,255,0)),#808'></div>",
+                purple,
+                50,
+                80,
+            ),
+            (
+                "pie",
+                "<div style='width:200px;height:200px;border-radius:50%;background:conic-gradient(#ff0 0 50%,#0a0 50%)'></div>",
+                yellow,
+                10,
+                30,
+            ),
+            (
+                "marked line",
+                "<div style='height:200px;background:linear-gradient(transparent 60%,#ff0 60%)'></div>",
+                black,
+                0,
+                1,
+            ),
+            ("fading drawings", &fading, pink, 5, 40),
+        ];
+        for (what, html, colour, least, most) in cases {
+            job.make(json!({"name": "a.pdf", "html": format!("<body style='margin:0'>{html}")}));
+            let page = &job.pages("out/a.pdf")[0];
+            let seen = page.count(colour);
+            assert!(
+                (page.width * least..page.width * most).contains(&seen),
+                "{what}: {seen} of {} {}",
+                page.width,
+                page.said
+            );
+        }
+        // What a PDF cannot show is said.
+        let out = job.make(json!({"name": "a.pdf", "html": "<div style='height:90px;background:#c00;-webkit-mask-image:linear-gradient(#000,transparent)'>x</div>"}));
+        assert!(out.contains("mask-image"), "{out}");
+    }
+
+    // Use: a page written for print sets its own paper and margins, or none.
+    #[test]
+    fn the_paper_and_margins_a_page_asks_for_are_used() {
+        let job = Job::new().shot("attached/a.png", 300, 200);
+        let photos = "<img src=attached/a.png style='width:100%;height:200px'>".repeat(18);
+        let rows: String = (1..=80)
+            .map(|n| format!("<tr><td>Purchase {n}</td></tr>"))
+            .collect();
+        for margin in ["20mm", "0", "2.5cm 1.5cm"] {
+            let style = format!(
+                "<style>@page{{size:A4;margin:{margin}}}body{{margin:0}}table{{width:100%}}td,th{{padding:6px}}</style>"
+            );
+            job.make(json!({"name": "a.pdf", "html": format!("{style}<div style='display:grid;grid-template-columns:1fr 1fr;gap:12px'>{photos}</div>")}));
+            let pages = job.pages("out/a.pdf");
+            let runs: Vec<usize> = pages
+                .iter()
+                .flat_map(|page| page.runs(page.width / 4, red))
+                .collect();
+            assert_eq!(runs.len(), 9, "{margin}: {runs:?}");
+            assert!(
+                runs.iter().all(|run| run.abs_diff(runs[0]) <= 2),
+                "{margin}: {runs:?}"
+            );
+            job.make(json!({"name": "a.pdf", "html": format!("{style}<table><thead><tr><th>Item bought</th></tr></thead><tbody>{rows}</tbody></table>")}));
+            job.each_page_has_the_head();
+        }
+        // Without a margin the page is filled from edge to edge.
+        job.make(json!({"name": "a.pdf", "html": "<style>@media print{@page{margin:0}}body{margin:0}</style><div style='background:#c00;height:100px'></div>"}));
+        let page = &job.pages("out/a.pdf")[0];
+        assert!(
+            page.rgb[..page.width * 10].iter().all(|&c| red(c)),
+            "{}",
+            page.said
+        );
+        // Name cards on their own paper, one on each, and a page turned by its style.
+        let card = "<div style='width:85mm;height:55mm;page-break-after:always'>Budi</div>";
+        let out = job.make(json!({"name": "a.pdf", "html": format!("<!doctype html><style>@page{{size:85mm 55mm;margin:0}}body{{margin:0}}</style>{}", card.repeat(3))}));
+        assert!(
+            out.contains("3 pages, a size of its own (241 x 156 points)"),
+            "{out}"
+        );
+        let out =
+            job.make(json!({"name": "a.pdf", "html": "<style>@page{size:a5 landscape}</style>x"}));
+        assert!(
+            out.contains("1 page, A5 landscape (595 x 420 points)"),
+            "{out}"
+        );
+    }
+
+    // Use: a quiz, staff cards or orders, each of which is to stay on one page.
+    #[test]
+    fn a_block_kept_together_is_not_torn_apart() {
+        let job = Job::new();
+        let long = "She led a team of twelve and planned the weekly rota. ".repeat(4);
+        for (style, inside) in [
+            (
+                "break-inside:avoid",
+                "<div style='display:grid;grid-template-columns:1fr 1fr'><p>Jakarta</p><p>Bandung</p><p>Medan</p><p>Bogor</p></div>",
+            ),
+            (
+                "page-break-inside:avoid;border:1px solid",
+                "<div style='display:flex;justify-content:space-between'><b>Since</b><span>2011</span></div><p></p>",
+            ),
+            (
+                "break-inside:avoid",
+                "<table style='width:100%'><tr><td>Rice</td></tr><tr><td>Eggs</td></tr><tr><td>Tea</td></tr></table>",
+            ),
+        ] {
+            let blocks: String = (1..=24)
+                .map(|n| {
+                    let text = if n % 3 == 0 { "" } else { &long };
+                    format!("<div style='{style}'><p>First {n}.</p><p>{text}</p>{inside}<p>Last {n}.</p></div>")
+                })
+                .collect();
+            job.make(json!({"name": "a.pdf", "html": blocks}));
+            let read = job.read("out/a.pdf");
+            let pages: Vec<&str> = read.split("[page ").skip(1).collect();
+            for n in 1..=24 {
+                let on = |word: &str| {
+                    let word = format!("{word} {n}.");
+                    pages.iter().position(|page| page.contains(&word))
+                };
+                assert_eq!(on("First"), on("Last"), "{inside} {n}: {read}");
+            }
+            // No page with one lone block or less.
+            assert!(
+                pages[..pages.len() - 1]
+                    .iter()
+                    .all(|page| page.matches("First ").count() > 1),
+                "{inside}: {read}"
+            );
+        }
+    }
+
+    // Use: a price list or newsletter written in two CSS columns.
+    #[test]
+    fn css_columns_stand_side_by_side() {
+        let job = Job::new();
+        let part = |n: usize| {
+            let items = "<p>Cut and wash</p>".repeat(5);
+            format!("<div style='break-inside:avoid'><h3>Part {n}</h3>{items}<p>End {n}.</p></div>")
+        };
+        let list = |parts: usize| -> String { (1..=parts).map(part).collect() };
+        // Six parts, 260 pixels each, are on one page only when side by side.
+        let out = job.make(json!({"name": "a.pdf", "html": format!("<h1>Prices</h1><div style='column-count:2'>{}</div>", list(6))}));
+        assert!(out.contains("1 page,") && !out.contains("columns"), "{out}");
+        // Over several pages the first column goes down all of them.
+        let out = job.make(json!({"name": "a.pdf", "html": format!("<div style='columns:200px'>{}</div>", list(24))}));
+        assert!(out.contains("CSS columns") && out.contains("grid"), "{out}");
+    }
+
+    // Use: a report with the name of the shop above and below every page, a list of
+    // what is in it, and a web address.
+    #[test]
+    fn a_long_text_is_there_once_with_its_links_and_its_footer() {
+        let job = Job::new();
+        let parts: String = (1..=30)
+            .map(|n| {
+                let text: String = (1..=40).map(|w| format!("word{n}x{w} ")).collect();
+                format!("<h2 id=p{n}>Part {n}</h2><p>{text}</p>")
+            })
+            .collect();
+        for style in ["font:16px Arial", "font:15px/1.6 Georgia"] {
+            job.make(json!({"name": "a.pdf", "html": format!("<!doctype html><title>Rules of the house</title><body style='{style}'><p><a href='#p30'>To the end</a> <a href='https://shop.example/x'>Shop</a></p>{parts}<div style='position:fixed;bottom:0;left:0;right:0'>Corner shop</div>")}));
+            let read = job.read("out/a.pdf");
+            for n in 1..=30 {
+                for w in 1..=40 {
+                    let word = format!("word{n}x{w}");
+                    let times = read.split_whitespace().filter(|&seen| seen == word).count();
+                    assert_eq!(times, 1, "{style}: {word}");
+                }
+            }
+            let pages: Vec<&str> = read.split("[page ").skip(1).collect();
+            assert!(pages.len() > 2, "{read}");
+            for page in &pages {
+                assert_eq!(page.matches("Corner shop").count(), 1, "{style}: {page}");
+                // A heading is not left alone at the foot.
+                let last = page.lines().rfind(|line| {
+                    !line.trim().is_empty()
+                        && !line.contains("Corner shop")
+                        && !line.starts_with('[')
+                });
+                assert!(last.is_some_and(|line| line.contains("word")), "{page}");
+            }
+        }
+        let raw = fs::read(job.path("out/a.pdf")).unwrap();
+        let has = |what: &[u8]| raw.windows(what.len()).any(|part| part == what);
+        assert!(has(b"https://shop.example/x") && has(b"Rules of the house"));
+        assert!(has(b"/Subtype /Link"));
+    }
+
+    // Use: a page copied from the web that offers a picture on the internet first.
+    #[test]
+    fn a_photo_behind_a_picture_from_the_internet_is_not_called_damaged() {
+        let job = Job::new().shot("attached/a.png", 100, 100);
+        let out = job.make(json!({"name": "a.pdf", "html": "<h1>Cat</h1><picture><source srcset='https://cdn.example/cat.webp' type='image/webp'><img src=attached/a.png></picture>"}));
+        assert!(out.contains("https://cdn.example/cat.webp: "), "{out}");
+        assert!(!out.contains("damaged"), "{out}");
     }
 
     // Use: a letter with a photo straight from a phone, and a page wider than
@@ -1151,17 +1382,34 @@ mod mac {
         }
         let page = &job.pages("out/a.pdf")[0];
         assert!(page.count(red) > page.width * 20, "{}", page.said);
-        let out = job
-            .make(json!({"name": "a.pdf", "html": "<div style='width:1200px'>A wide line</div>"}));
+        let wide = |px: u32| {
+            format!(
+                "<div style='width:{px}px;display:flex;justify-content:space-between'><b>LEFT</b><b>RIGHT</b></div>"
+            )
+        };
+        let out = job.make(json!({"name": "a.pdf", "html": wide(1020)}));
         assert!(
             out.contains("smaller") && out.contains("max-width:100%"),
             "{out}"
         );
-        let why =
-            job.refused(json!({"name": "a.pdf", "html": "<div style='width:4000px'>x</div>"}));
+        assert!(job.read("out/a.pdf").contains("RIGHT"));
+        // Smaller than 60% nobody can read it.
+        for px in [1200, 4000] {
+            let why = job.refused(json!({"name": "a.pdf", "html": wide(px)}));
+            assert!(
+                why.contains("too wide")
+                    && why.contains("max-width:100%")
+                    && why.contains("landscape"),
+                "{why}"
+            );
+        }
+        job.make(json!({"name": "a.pdf", "html": wide(1500), "landscape": true}));
+        assert!(job.read("out/a.pdf").contains("RIGHT"));
+        // A wide table in a box to scroll in, which paper cannot do.
+        let out = job.make(json!({"name": "a.pdf", "html": format!("<div style='overflow-x:auto'>{}</div>", wide(1000))}));
         assert!(
-            why.contains("too wide") && why.contains("max-width:100%"),
-            "{why}"
+            out.contains("smaller") && job.read("out/a.pdf").contains("RIGHT"),
+            "{out}"
         );
     }
 

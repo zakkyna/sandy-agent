@@ -1,5 +1,7 @@
 // What Sandy makes PDF files and pictures with: WebKit lays out an HTML page or
-// an SVG drawing. It runs inside its own confinement (crates/host/src/tools/maker.sb).
+// an SVG drawing. For a PDF the helper itself decides where each page ends, and
+// draws the laid-out page strip by strip onto the sheets. It runs inside its
+// own confinement (crates/host/src/tools/maker.sb).
 // usage: sandy-maker <job folder> <page .html|.svg> <output .pdf|.png> <A4|Letter> <portrait|landscape> <png width>
 // The page is read from where it lies, but every address in it is a path of the
 // job folder. On success one line of JSON goes to the standard output.
@@ -21,13 +23,22 @@ func jobFolder() -> String { guard let r = real(a[1]) else { fail("no job folder
 let job = jobFolder()
 guard let input = real(a[2]) else { fail("no page", 2) }
 let out = URL(fileURLWithPath: a[3])
+let png = out.pathExtension.lowercased() == "png"
+// The sheet of a PDF and its margins, in points. A page may ask for its own.
+let papers: [(String, CGFloat, CGFloat)] = [("A4", 595, 842), ("Letter", 612, 792), ("A3", 842, 1191), ("A5", 420, 595), ("Legal", 612, 1008)]
 var paper = a[4] == "Letter" ? NSSize(width: 612, height: 792) : NSSize(width: 595, height: 842)
 if a[5] == "landscape" { paper = NSSize(width: paper.height, height: paper.width) }
-let png = out.pathExtension.lowercased() == "png"
-let margin: CGFloat = 40
-// Printing lays a page out 1.25 times as wide as the paper is, then shrinks it.
-let shrink: CGFloat = 1.25
-let width = png ? CGFloat(min(max(Int(a[6]) ?? 1200, 100), 3000)) : ((paper.width - 2 * margin) * shrink).rounded(.down)
+var margins = NSEdgeInsets(top: 40, left: 40, bottom: 40, right: 40)
+func room() -> NSSize { NSSize(width: paper.width - margins.left - margins.right, height: paper.height - margins.top - margins.bottom) }
+// One CSS pixel on paper, in points, as browsers print it; less when something
+// too wide makes the whole page smaller.
+var pixel: CGFloat = 0.75
+// How much of that WebKit does. macOS shows letters filled with a background only
+// when they need not be made smaller afterwards, but then lines are whole points.
+var zoomed = false
+var zoom: CGFloat { zoomed ? pixel : 1 }
+let smallest: CGFloat = 0.6
+var width = CGFloat(min(max(Int(a[6]) ?? 1200, 100), 3000))
 let maxHeight: CGFloat = 8000
 let maxPages = 200
 // The screen a picture is laid out for: what is sized by the window's height
@@ -83,6 +94,8 @@ func standard(_ page: Data) -> Data {
 
 final class Files: NSObject, WKURLSchemeHandler {
     var total = 0, count = 0
+    // The drawings with a gradient that something may be seen through, by address.
+    var fading = [String: String]()
     // A file of the job, or why it is not given.
     func load(_ url: URL) -> (Data?, String, String) {
         guard url.host == "job" else { return (nil, "", elsewhere) }
@@ -126,6 +139,7 @@ final class Files: NSObject, WKURLSchemeHandler {
             task.didFailWithError(URLError(.fileDoesNotExist)); return
         }
         if type == "text/css" || type == "image/svg+xml" { unloadable(decoded(data), drawing: type == "image/svg+xml") }
+        if type == "image/svg+xml", !matches(#"stop-opacity|stop-color\s*[:=]\s*["']?\s*(transparent|rgba|hsla)"#, decoded(data)).isEmpty { fading[url.absoluteString] = decoded(data) }
         var h = ["Content-Type": type, "Content-Length": String(data.count), "Content-Security-Policy": csp, "X-DNS-Prefetch-Control": "off"]
         if type.hasPrefix("text/") { h["Content-Type"] = type + "; charset=utf-8" }
         task.didReceive(HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: h)!)
@@ -135,132 +149,319 @@ final class Files: NSObject, WKURLSchemeHandler {
     func webView(_ w: WKWebView, stop task: WKURLSchemeTask) {}
 }
 
-// Where the printed pages end, WebKit does two things badly: it does not repeat
-// a table's head, and inside a flex or grid box it cuts through pictures, lines
-// and rows. The helper mends both before printing: it cuts a long table into one
-// table per page, each with the head, and moves down what a page end would cut in
-// a box. It can only know where page ends fall for what starts on the first page
-// or on a page of its own, so anything else that needs this starts a new page.
-// The page's own scripts are off; this one runs in a world of its own.
-let paginate = """
-(H => {
-  let shift = 0;
-  // Whatever the page forgot: no row, picture or figure is cut in two, and
-  // colours behind text are printed.
+// The next four scripts are for PDFs. Like all here they are the helper's own and
+// run in a world of their own; the page's scripts are off.
+//
+// The paper the page asks for with @page, in points, and what holds for all.
+let sheet = #"""
+(() => {
   const rule = document.createElement('style');
-  rule.textContent = 'tr, img, figure, svg { break-inside: avoid; page-break-inside: avoid } *, *::before, *::after { -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important }';
+  rule.textContent = '*, *::before, *::after { -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important } ::-webkit-scrollbar { display: none }';
   (document.head || document.documentElement).appendChild(rule);
-  const boxed = e => /^(flex|grid)$/.test(getComputedStyle(e).display);
-  const inBox = e => { for (let p = e.parentElement; p; p = p.parentElement) if (boxed(p)) return true; return false; };
-  const at = e => { const r = e.getBoundingClientRect(); return [r.top + scrollY + shift, r.bottom + scrollY + shift]; };
-  // Where the page that holds y ends.
-  const after = y => (Math.floor((y + 1) / H) + 1) * H;
-  // Starts an element, and the headings above it, on a new page.
-  const turn = e => {
-    let first = e;
-    while (first.previousElementSibling && /^H[1-6]$/.test(first.previousElementSibling.tagName)) first = first.previousElementSibling;
-    shift += after(at(e)[0]) - at(first)[0];
-    first.style.breakBefore = first.style.pageBreakBefore = 'page';
-  };
-  // Inside a box: moves what lies side by side and would be cut down to the next
-  // page, and looks inside what is taller than a page.
-  const spread = box => {
-    if (!(box instanceof HTMLElement) || box.tagName === 'TABLE') return;
-    const rows = [];
-    const inside = Array.from(box.children).filter(e => { const s = getComputedStyle(e); return e.getBoundingClientRect().height && !/absolute|fixed/.test(s.position) && s.display !== 'inline'; });
-    for (const [e, top, bottom] of inside.map(e => [e, ...at(e)]).sort((a, b) => a[1] - b[1])) {
-      const row = rows[rows.length - 1];
-      if (row && top < row.end - 1) { row.all.push(e); row.end = Math.max(row.end, bottom); }
-      else rows.push({ all: [e], end: bottom });
-    }
-    // Rows of a set height would take the margin out of what lies in them, so
-    // each keeps its height by itself and the rows follow it.
-    if (/grid/.test(getComputedStyle(box).display)) {
-      inside.map(e => [e, e.getBoundingClientRect().height]).forEach(([e, h]) => { e.style.boxSizing = 'border-box'; e.style[h > H ? 'minHeight' : 'height'] = h + 'px'; });
-      box.style.gridAutoRows = 'auto';
-      box.style.gridTemplateRows = 'none';
-    }
-    for (const { all } of rows) {
-      const top = Math.min(...all.map(e => at(e)[0])), bottom = Math.max(...all.map(e => at(e)[1])), end = after(top);
-      if (bottom <= end + 1) continue;
-      if (bottom - top > H) { all.forEach(spread); continue; }
-      const margin = e => parseFloat(getComputedStyle(e).marginTop) || 0;
-      if (boxed(box)) all.map(e => [e, margin(e) + end - top]).forEach(([e, m]) => e.style.marginTop = m + 'px');
-      // Outside a box margins fall into each other: add until it has moved.
-      else for (const e of all) for (let k = 0; k < 3 && at(e)[0] < end - 1; k++) e.style.marginTop = (margin(e) + end - at(e)[0]) + 'px';
+  const asked = {}, probe = document.documentElement.appendChild(document.createElement('div'));
+  const points = length => { probe.style.width = ''; probe.style.width = length; return probe.style.width ? parseFloat(getComputedStyle(probe).width) * 0.75 : null; };
+  const read = rules => {
+    for (const r of rules) {
+      if (r instanceof CSSPageRule) {
+        if (r.selectorText) continue;
+        for (const side of ['top', 'right', 'bottom', 'left']) { const n = points(r.style.getPropertyValue('margin-' + side)); if (n !== null) asked[side] = n; }
+        const size = r.style.getPropertyValue('size').toLowerCase().split(' ').filter(Boolean);
+        const turned = size.find(w => /^(landscape|portrait)$/.test(w)), rest = size.filter(w => w !== turned && w !== 'auto');
+        if (turned) asked.turned = turned;
+        if (rest.length) { const [w, h = w] = rest.map(points); if (w && h) { asked.width = w; asked.height = h; } else asked.name = rest[0]; }
+      } else if (!r.media || matchMedia(r.media.mediaText).matches) read((r.styleSheet || r).cssRules || []);
     }
   };
-  const table = t => {
-    const head = t.tHead;
-    if (!head || t.parentElement.closest('table') || t.querySelector('[rowspan]:not([rowspan="1"]), table')) return;
-    const rows = Array.from(t.tBodies).flatMap(b => Array.from(b.rows));
-    if (!rows.length || rows.length > 5000) return;
-    const headHeight = head.getBoundingClientRect().height;
-    let [top, bottom] = at(t);
-    // A break between two tables, or before one, that lies directly in a box is
-    // not made, so a table that crosses a page end gets a box of its own.
-    if (bottom > after(top) - 2 && boxed(t.parentElement)) { const own = document.createElement('div'); t.before(own); own.appendChild(t); }
-    // After the first page, what lies above may have pushed it further down than
-    // is known here: a table that fits on a page is then not split at all.
-    if (top >= H && bottom - top < H) t.style.breakInside = 'avoid';
-    // The table starts on the next page: when not one row fits here, or when it
-    // is too long for this page and where it ends is not known for certain.
-    if (at(rows[0])[1] > after(top) - 2 || (top >= H && bottom > after(top) - 2 && !inBox(t))) turn(t);
-    let end = after(at(t)[0]);
-    const cuts = [];
-    let added = 0;
-    for (let i = 1; i < rows.length; i++) {
-      let [a, b] = at(rows[i]);
-      if (b + added > end - 2) { cuts.push(i); added += end + headHeight - (a + added); end += H; }
+  // A sheet from a data: address does not let itself be read.
+  for (const s of document.styleSheets) if (matchMedia(s.media.mediaText).matches) try { read(s.cssRules); } catch {}
+  probe.remove();
+  asked.letters = Array.from(document.querySelectorAll('*')).some(e => getComputedStyle(e).webkitBackgroundClip.includes('text'));
+  return asked;
+})()
+"""#
+
+// How wide the page is once nothing in it is left to scroll: paper cannot.
+let unrolled = """
+(() => {
+  for (const e of document.querySelectorAll('body *')) {
+    if (e.scrollWidth <= e.clientWidth + 1 && e.scrollHeight <= e.clientHeight + 1) continue;
+    const s = getComputedStyle(e);
+    if (/auto|scroll/.test(s.overflowX + s.overflowY) && s.display !== 'inline') for (const [name, value] of [['overflow', 'visible'], ['height', 'auto'], ['max-height', 'none']]) e.style.setProperty(name, value, 'important');
+  }
+  return Math.max(document.documentElement.scrollWidth, document.body ? document.body.scrollWidth : 0);
+})()
+"""
+
+// What a PDF cannot draw is replaced before it is drawn: a gradient that
+// something is seen through comes out solid, a conic one not at all, and a mask
+// as a black box. Drawn as a picture each gradient is right.
+let mend = #"""
+const notes = {};
+// Pictures taller than a page are made to fit it.
+for (const e of document.querySelectorAll('img, svg')) {
+  const r = e.getBoundingClientRect();
+  if (r.height <= room || e.ownerSVGElement) continue;
+  if (e.viewBox && !e.getAttribute('viewBox')) e.setAttribute('viewBox', `0 0 ${r.width} ${r.height}`);
+  for (const [name, value] of [['min-width', '0'], ['min-height', '0'], ['max-height', 'none'], ['height', room + 'px'], ['width', r.width * room / r.height + 'px']]) e.style.setProperty(name, value, 'important');
+}
+const drawn = new Map();
+const picture = async (css, w, h) => {
+  const key = [css, w, h].join();
+  if (!drawn.has(key)) {
+    // Three times its size, but no more than 4 million dots.
+    const k = Math.min(3, Math.sqrt(4e6 / (w * h))), i = new Image(), c = document.createElement('canvas');
+    c.width = Math.max(1, Math.round(w * k)); c.height = Math.max(1, Math.round(h * k));
+    i.src = 'data:image/svg+xml,' + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="${c.width}" height="${c.height}" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none"><foreignObject width="${w}" height="${h}"><div xmlns="http://www.w3.org/1999/xhtml" style="height:${h}px;background:${css}"></div></foreignObject></svg>`);
+    // An older macOS may not give the picture out: the gradient is then left out.
+    try { await i.decode(); c.getContext('2d').drawImage(i, 0, 0, c.width, c.height); drawn.set(key, `url(${c.toDataURL()})`); } catch { notes.gradients = true; drawn.set(key, 'none'); }
+  }
+  return drawn.get(key);
+};
+const undrawable = css => /conic-gradient|gradient\(.*(rgba\(|hsla\(| \/ )/.test(css);
+const extra = document.head.appendChild(document.createElement('style'));
+let marked = 0;
+for (const e of document.querySelectorAll('*')) for (const part of ['', '::before', '::after']) {
+  const s = getComputedStyle(e, part || null), set = {};
+  if (part && /^(none|normal)$/.test(s.content)) continue;
+  if (/url|gradient/.test(s.webkitMaskImage) && !e.closest('svg')) { notes.masks = true; set['-webkit-mask-image'] = 'none'; }
+  const bad = undrawable(s.backgroundImage), border = undrawable(s.borderImageSource);
+  if (bad || border) {
+    // The background of the body is that of the whole page.
+    const box = e === document.body && getComputedStyle(document.documentElement).backgroundImage === 'none' ? document.documentElement : e;
+    const lines = Array.from(box.getClientRects()), of = name => parseFloat(s[name]) || 0;
+    let w = box.clientWidth || lines.reduce((sum, r) => sum + r.width, 0), h = box.clientHeight || (lines[0] || {}).height || 0;
+    if (part) { const inner = s.boxSizing !== 'border-box'; w = of('width') + (inner ? of('paddingLeft') + of('paddingRight') : 0); h = of('height') + (inner ? of('paddingTop') + of('paddingBottom') : 0); }
+    if (bad && w && h) {
+      const sizes = s.backgroundSize.split(', '), layers = [];
+      for (const [i, layer] of s.backgroundImage.split(/, (?=(?:[a-z-]*gradient|url|image-set)\(|none)/).entries()) {
+        const size = sizes[i % sizes.length];
+        if (!undrawable(layer)) { layers.push([layer, size]); continue; }
+        const [x, y = 'auto'] = size.split(' ').map(v => /^[\d.]/.test(v) ? v : '100%');
+        const span = (v, all) => Math.max(1, v.endsWith('%') ? all * parseFloat(v) / 100 : parseFloat(v)), tall = y === 'auto' ? '100%' : y;
+        layers.push([await picture(layer, span(x, w), span(tall, h)), x + ' ' + tall]);
+      }
+      set['background-image'] = layers.map(l => l[0]).join(', ');
+      set['background-size'] = layers.map(l => l[1]).join(', ');
     }
-    // The repeated heads will be real elements; only the page gaps are not.
-    shift += added - cuts.length * headHeight;
-    if (!cuts.length) return;
-    const widths = Array.from(head.rows[0].cells, c => [c.getBoundingClientRect().width, c.colSpan]);
-    const cols = document.createElement('colgroup');
-    for (const [w, n] of widths) for (let k = 0; k < n; k++) { const c = document.createElement('col'); c.style.width = (w / n) + 'px'; cols.appendChild(c); }
-    t.querySelectorAll('colgroup').forEach(c => c.remove());
-    t.style.width = t.getBoundingClientRect().width + 'px';
-    t.style.tableLayout = 'fixed';
-    t.insertBefore(cols, t.firstChild);
-    let last = t;
-    cuts.forEach((from, k) => {
-      const part = t.cloneNode(false);
-      part.style.breakBefore = part.style.pageBreakBefore = 'page';
-      part.style.marginTop = '0';
-      part.appendChild(cols.cloneNode(true));
-      part.appendChild(head.cloneNode(true));
-      let group = null, body = null;
-      rows.slice(from, cuts[k + 1] ?? rows.length).forEach(r => {
-        if (r.parentElement !== group && r.parentElement !== body) { group = r.parentElement; body = group.cloneNode(false); part.appendChild(body); }
-        body.appendChild(r);
-      });
-      if (k === cuts.length - 1 && t.tFoot) part.appendChild(t.tFoot);
-      last.style.marginBottom = '0';
-      last.after(part);
-      last = part;
-    });
-  };
-  // A page break the page asks for itself ends a page here too.
-  const forced = s => /^(page|always|left|right|recto|verso)$/.test(s);
-  for (const e of Array.from(document.querySelectorAll('body, body *'))) {
-    const last = e.previousElementSibling;
-    if ((forced(getComputedStyle(e).breakBefore) || (last && forced(getComputedStyle(last).breakAfter))) && !inBox(e)) {
-      const top = at(e)[0];
-      shift += Math.ceil((top - 1) / H) * H - top;
-    }
-    if (e.tagName === 'TABLE') table(e);
-    else if (boxed(e) && !inBox(e)) {
-      const [top, bottom] = at(e);
-      if (bottom <= after(top) + 1) continue;
-      if (bottom - top <= H) { turn(e); continue; }
-      if (top >= H) turn(e);
-      spread(e);
+    if (border && w && h) {
+      // The slices of a gradient are counted in its own pixels, those of a picture in dots.
+      const [W, H] = [w + of('borderLeftWidth') + of('borderRightWidth'), h + of('borderTopWidth') + of('borderBottomWidth')];
+      set['border-image-source'] = await picture(s.borderImageSource, W, H);
+      const k = Math.min(3, Math.sqrt(4e6 / (W * H)));
+      set['border-image-slice'] = s.borderImageSlice.replace(/[\d.]+(?![\d.%])/g, n => n * k);
     }
   }
-  return 1;
+  if (!Object.keys(set).length) continue;
+  if (part) { e.dataset.sandyMark = e.dataset.sandyMark || ++marked; extra.textContent += `[data-sandy-mark="${e.dataset.sandyMark}"]${part}{${Object.entries(set).map(([k, v]) => `${k}:${v} !important`).join(';')}}`; }
+  else for (const [k, v] of Object.entries(set)) e.style.setProperty(k, v, 'important');
+}
+// In a drawing the gradient fills a pattern instead, which is drawn as it looks.
+const patterned = (root, all) => {
+  for (const g of Array.from(root.querySelectorAll('linearGradient, radialGradient'))) {
+    if (!g.id || !(all || Array.from(g.querySelectorAll('stop'), e => getComputedStyle(e)).some(s => s.stopOpacity < 1 || /rgba|\//.test(s.stopColor)))) continue;
+    const make = name => root.createElementNS('http://www.w3.org/2000/svg', name), pattern = make('pattern'), rect = make('rect');
+    const own = g.getAttribute('gradientUnits') === 'userSpaceOnUse', svg = g.ownerSVGElement;
+    const [x, y, w, h] = own ? (svg.getAttribute('viewBox') || `0 0 ${parseFloat(svg.getAttribute('width')) || 300} ${parseFloat(svg.getAttribute('height')) || 150}`).trim().split(/[\s,]+/) : [0, 0, 1, 1];
+    for (const e of [pattern, rect]) for (const [name, value] of Object.entries({ x, y, width: w, height: h })) e.setAttribute(name, value);
+    pattern.setAttribute(own ? 'patternUnits' : 'patternContentUnits', own ? 'userSpaceOnUse' : 'objectBoundingBox');
+    pattern.id = g.id;
+    pattern.dataset.sandy = '';
+    g.id += '-sandy';
+    rect.setAttribute('fill', `url(#${g.id})`);
+    pattern.appendChild(rect);
+    g.after(pattern);
+  }
+  return root;
+};
+patterned(document, false);
+// WebKit goes on painting the gradient it knew until the drawing is put in anew.
+if (document.querySelector('pattern[data-sandy]')) for (const e of document.querySelectorAll('svg')) if (!e.ownerSVGElement) e.replaceWith(e.cloneNode(true));
+for (const i of document.images) if (fading[i.currentSrc]) {
+  const d = patterned(new DOMParser().parseFromString(fading[i.currentSrc], 'image/svg+xml'), true);
+  i.removeAttribute('srcset');
+  i.src = 'data:image/svg+xml,' + encodeURIComponent(new XMLSerializer().serializeToString(d));
+  await i.decode().catch(() => {});
+}
+return notes;
+"""#
+
+// Chooses where the pages end; nothing in the page is changed. `room` is the
+// height of a page in CSS pixels, `margin` that of the margin above it, `edge` the
+// usual margin, 40 points, and `dot` the thinnest line WebKit paints. Gives for
+// each sheet its strips, as [x, y, width, height, and where that comes to lie on
+// the sheet: x, y], and its links.
+let paginate = #"""
+((room, margin, edge, dot) => {
+  // What must not be cut, as [top, bottom], by what gives way first: what asks to
+  // stay together, what belongs to the next line, table rows, lines and pictures.
+  const [kept, tied, rows, solid] = [[], [], [], []];
+  // The lines of text once more, with their room and where their ink begins and ends.
+  const lines = [], pen = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
+  const starts = [], boxes = [], forced = [], heads = [], links = [], notes = {};
+  const root = document.documentElement, body = document.body || root, bare = 'rgba(0, 0, 0, 0)';
+  const place = r => [r.top + scrollY, r.bottom + scrollY];
+  const paint = getComputedStyle(root).backgroundColor !== bare ? getComputedStyle(root).backgroundColor : getComputedStyle(body).backgroundColor;
+  const breaks = s => /^(page|always|left|right|recto|verso)$/.test(s), avoids = s => /^avoid/.test(s);
+  let titles = [], head = 0, foot = 0;
+  // The highest and the lowest of what was seen inside an element.
+  const add = (seen, strip) => { if (!seen.first || strip[0] < seen.first[0]) seen.first = strip; if (!seen.last || strip[1] > seen.last[1]) seen.last = strip; };
+  const see = (seen, [top, bottom], clip, r) => {
+    const strip = [Math.max(top, clip[0]), Math.min(bottom, clip[1]), r.left, r.right];
+    if (strip[1] <= strip[0]) return;
+    solid.push(strip); starts.push(strip); add(seen, strip);
+    // A heading goes with the first line below it.
+    titles = titles.filter(t => { if (strip[0] < t[1] - 1) return true; tied.push([t[0], strip[1]]); return false; });
+  };
+  // Rows that share a line: how much of it lies below the end of the upper one.
+  const under = row => row && row.cells && row.cells[0] && getComputedStyle(row).borderCollapse === 'collapse' ? Math.ceil(parseFloat(getComputedStyle(row.cells[0]).borderBottomWidth) / 2) : 0;
+  const visit = (e, clip) => {
+    const s = getComputedStyle(e), seen = {};
+    if (s.display === 'none' || s.opacity === '0') return seen;
+    const r = e.getBoundingClientRect(), at = place(r), shown = s.visibility === 'visible';
+    if (breaks(s.breakBefore)) forced.push(at[0]);
+    if (breaks(s.breakAfter)) forced.push(at[1]);
+    if (r.height) starts.push(at);
+    // What is fixed to the page is drawn on every sheet, as browsers print it.
+    if (s.position === 'fixed') {
+      e.dataset.sandyFixed = '';
+      if (at[1] <= room / 3) head = Math.max(head, at[1]); else if (at[0] >= room / 1.5) foot = Math.max(foot, room - at[0]);
+      return seen;
+    }
+    if (/^(img|svg|canvas|input|textarea|select|progress|meter|video|iframe|object|embed)$/i.test(e.tagName)) {
+      if (shown && r.width) see(seen, at, clip, r);
+      return seen;
+    }
+    if (e.href && e.getAttribute('href')) for (const l of e.getClientRects()) links.push([e.getAttribute('href').trim(), l.left, ...place(l), l.width]);
+    const inside = s.overflowY === 'visible' || e === body || e === root ? clip : [Math.max(clip[0], at[0]), Math.min(clip[1], at[1])];
+    const lineHeight = parseFloat(s.lineHeight) || Infinity;
+    for (const child of e.childNodes) {
+      if (child.nodeType === 1) { const c = visit(child, inside); if (c.first) { add(seen, c.first); add(seen, c.last); } }
+      else if (child.nodeType === 3 && shown && child.data.trim()) {
+        const range = document.createRange();
+        range.selectNodeContents(child);
+        for (const l of range.getClientRects()) {
+          // Where lines are set closer than their letters may be tall, they overlap.
+          const [top, bottom] = place(l), spare = Math.max(0, bottom - top - lineHeight) / 2;
+          if (!l.width) continue;
+          see(seen, [top + spare, bottom - spare], inside, l);
+          let high = 1, low = 1;
+          if (spare) {
+            pen.font = s.font;
+            const m = pen.measureText(child.data), k = (bottom - top) / (m.fontBoundingBoxAscent + m.fontBoundingBoxDescent);
+            high = (m.fontBoundingBoxAscent - m.actualBoundingBoxAscent) * k; low = (m.fontBoundingBoxDescent - m.actualBoundingBoxDescent) * k;
+          }
+          lines.push({ from: top + spare, to: bottom - spare, top, bottom, high: top + high, low: bottom - low });
+        }
+      }
+    }
+    const own = part => !/^(none|normal)$/.test(getComputedStyle(e, part).content);
+    const page = e === root || e === body;
+    const box = shown && r.width && r.height && (s.boxShadow !== 'none' || ['Top', 'Right', 'Bottom', 'Left'].some(side => parseFloat(s['border' + side + 'Width'])) || (!page && (s.backgroundImage !== 'none' || ![bare, paint].includes(s.backgroundColor) || own('::before') || own('::after'))));
+    if (box) {
+      // Something one can see: its edges stay with what is next to them inside.
+      if (seen.first) tied.push([at[0], seen.first[1]], [seen.last[0], at[1]]);
+      else see(seen, at, clip, r);
+      boxes.push([Math.max(at[0], clip[0]), Math.min(at[1], clip[1]), seen.last ? seen.last[1] : at[1]]);
+    }
+    if (/^H[1-6]$/.test(e.tagName) || avoids(s.breakAfter)) titles.push(at);
+    // So is a card or a table when it is small: nobody would tear it.
+    if (avoids(s.breakInside) || e.tagName === 'FIGURE' || ((box || e.tagName === 'TABLE') && r.height <= room / 3)) kept.push(at);
+    if (s.columnCount > 1 || e.clientWidth >= 2 * parseFloat(s.columnWidth)) { kept.push(at); if (r.height > room) notes.columns = true; }
+    if (s.display === 'table-row') rows.push([...at, under(e)]);
+    if (e.tagName === 'TABLE' && e.tHead && getComputedStyle(e.tHead).display === 'table-header-group') {
+      const inner = Array.from(e.tBodies).flatMap(b => Array.from(b.rows)).map(row => place(row.getBoundingClientRect())), head = place(e.tHead.getBoundingClientRect());
+      if (inner.length) {
+        tied.push([at[0], inner[0][1]]);
+        heads.push({ x: r.left, width: r.width, top: head[0], height: head[1] - head[0], line: under(e.tHead.rows[e.tHead.rows.length - 1]), from: inner[0][0], to: inner[inner.length - 1][1] });
+      }
+    }
+    return seen;
+  };
+  visit(root, [0, Infinity]);
+  const within = (strips, y) => strips.find(([top, bottom]) => top < y - 0.5 && y < bottom - 0.5);
+  const shown = solid.concat(boxes), left = y => shown.some(([, bottom]) => bottom > y + 1);
+  // The lowest place up to `limit` that cuts nothing, or null.
+  const lowest = (from, limit) => {
+    for (const strips of [[kept, tied, rows, solid], [tied, rows, solid], [rows, solid], [solid]].map(all => all.flat())) {
+      const fitting = strips.filter(([top, bottom]) => bottom - top <= limit - from && bottom > from && top < limit);
+      let y = limit;
+      for (let cut; (cut = within(fitting, y));) y = cut[0];
+      if (y > from + 2) return y;
+    }
+    return null;
+  };
+  // Where the next page starts: at the first thing that is not over yet, so the
+  // empty space between two blocks is left out.
+  const next = y => {
+    let from = Infinity;
+    for (const [top, bottom] of starts) if (bottom > y + 0.5 && top >= y - 1.5) from = Math.min(from, top);
+    if (within(solid, y) || boxes.some(([top, bottom, last]) => top < y - 1.5 && bottom > y + 1 && last <= y + 0.5)) from = Math.min(from, y);
+    return from;
+  };
+  forced.sort((a, b) => a - b);
+  // A page without a margin of its own keeps the space above its first line at
+  // the top and the foot of the pages it goes on to: no text at the paper's edge.
+  const first = shown.reduce((least, [top]) => Math.min(least, top), Infinity), end = solid.reduce((most, strip) => Math.max(most, strip[1]), 0);
+  const rim = Math.max(0, Math.min(edge, first) - margin);
+  if (head) head = Math.max(head, Math.min(first, head + edge / 2));
+  if (foot) foot += edge / 5;
+  const pages = [];
+  for (let y = 0, on = false; y < Infinity && pages.length <= 200;) {
+    // The heads of the tables that go on here are drawn again.
+    let again = heads.filter(h => h.from < y + 1 && y < h.to - 1 && h.height <= room / 4);
+    again = again.filter(h => !again.some(o => o !== h && o.top < h.top && o.x <= h.x && o.x + o.width >= h.x + h.width));
+    const above = pages.length ? Math.max(head, on ? rim : 0) : 0;
+    let top = above + Math.max(0, ...again.map(h => h.height));
+    // One pixel is allowed for: 297mm is a little more than A4 in whole points.
+    let limit = y + room - top + 1;
+    const asked = forced.find(f => f > y + 1 && f <= limit && !within(solid, f) && !within(rows, f) && left(f));
+    if (asked && !shown.some(([a, b]) => b > y + 1 && a < asked - 1)) { y = next(asked); on = false; continue; }
+    const last = !asked && !left(limit) && !(foot && end > limit - foot);
+    let to = asked || limit, line;
+    if (!asked && !last) {
+      to = lowest(y, limit - Math.max(rim, foot));
+      if (to === null) { again = []; top = above; to = lowest(y, limit) ?? limit; }
+      line = rows.find(row => row[2] && Math.abs(row[1] - to) < 1);
+      if (line) to += Math.max(line[2], dot);
+    }
+    const strips = again.map(h => {
+      // With what lies behind it, unless something else stands beside it.
+      const wide = !solid.some(([a, b, left, right]) => b > h.top + 1 && a < h.top + h.height - 1 && (left < h.x - 1 || right > h.x + h.width + 1));
+      return [wide ? 0 : h.x, h.top, wide ? innerWidth : h.width, h.height + h.line, wide ? 0 : h.x, top - h.height];
+    });
+    // WebKit also draws what only touches the strip: a line would be in its text,
+    // though not seen, and a picture can show as a hair.
+    let [a, b] = [y, last || line || shown.some(strip => strip[1] > to - dot && strip[1] <= to + 0.5) ? to : to - dot];
+    for (const l of lines) {
+      if (l.to <= y + 0.5 && l.bottom > a - dot) a = Math.ceil(l.bottom / dot) * dot;
+      if (l.from >= to - 0.5 && l.top < b + dot) b = Math.floor(l.top / dot) * dot;
+    }
+    for (const l of lines) {
+      if (l.from >= y - 0.5 && l.high < a && l.from < a + 9) a = Math.floor(l.high / dot) * dot;
+      if (l.to <= to + 0.5 && l.low > b && l.to > b - 9) b = Math.ceil(l.low / dot) * dot;
+    }
+    strips.push([0, a, innerWidth, b - a, 0, top + a - y]);
+    on = !asked;
+    pages.push({ strips, from: y, end: to, top, links: [], targets: {} });
+    if (last) break;
+    y = next(line ? line[1] : to);
+  }
+  // The page that shows this height, and how far down.
+  const holds = y => pages.find(p => y >= p.from - 1 && y < p.end), down = (page, y) => y - page.from + page.top;
+  for (const [address, x, top, bottom, width] of links) {
+    const page = holds((top + bottom) / 2);
+    if (!page) continue;
+    const box = [x, down(page, top), width, bottom - top];
+    if (/^(https?:|mailto:|tel:)/i.test(address)) page.links.push({ address, box });
+    const target = address.startsWith('#') && document.getElementById(address.slice(1));
+    if (!target) continue;
+    const y = place(target.getBoundingClientRect())[0], there = holds(y + 1);
+    if (there) { there.targets[target.id] = down(there, y); page.links.push({ target: target.id, box }); }
+  }
+  pen.fillStyle = '#fff'; pen.fillRect(0, 0, 1, 1); pen.fillStyle = paint; pen.fillRect(0, 0, 1, 1);
+  return { pages, notes, fixed: !!root.querySelector('[data-sandy-fixed]'), title: document.title, paint: Array.from(pen.getImageData(0, 0, 1, 1).data) };
 })
-"""
+"""#
 
 // The pages are laid out by WebKit's processes, which are not children of the
 // helper, so the program that started it cannot see how much they take.
@@ -315,7 +516,8 @@ const pictures = await Promise.all(Array.from(document.images).filter(i => i.get
 const behind = new Set();
 for (const e of document.querySelectorAll('*')) for (const m of getComputedStyle(e).backgroundImage.matchAll(/url\("([^"]+)"\)/g)) behind.add(m[1]);
 for (const address of behind) { const i = new Image(); i.src = address; pictures.push(await load(i)); }
-const broken = pictures.filter(i => !i.naturalWidth).map(i => i.src).filter(a => /^(sandy-doc|data):/.test(a));
+// In a <picture> or a srcset the address tried is not the one in src.
+const broken = pictures.filter(i => !i.naturalWidth).map(i => i.currentSrc || i.src).filter(a => /^(sandy-doc|data):/.test(a));
 if (document.documentElement.scrollWidth > innerWidth) for (const i of document.images) if (i.getBoundingClientRect().right > innerWidth) {
   i.style.setProperty('max-width', '100%', 'important');
   i.style.setProperty('height', 'auto', 'important');
@@ -342,8 +544,9 @@ final class Maker: NSObject, WKNavigationDelegate, WKUIDelegate {
     var first = true, finished = false
     var notes = [String: Any]()
     var timer: DispatchSourceTimer?
+    // The colour of the sheets, and what is fixed to every one of them.
+    var paint = CGColor.white, layer: CGPDFPage?
     func start() {
-        // Not on the main thread, which printing keeps busy for long.
         let rules = #"[{"trigger":{"url-filter":".*"},"action":{"type":"block"}},{"trigger":{"url-filter":"^sandy-doc:"},"action":{"type":"ignore-previous-rules"}},{"trigger":{"url-filter":"^data:"},"action":{"type":"ignore-previous-rules"}}]"#
         let store = URL(fileURLWithPath: ProcessInfo.processInfo.environment["TMPDIR"] ?? NSTemporaryDirectory()).appendingPathComponent("rules")
         guard let rs = WKContentRuleListStore(url: store) else { fail("no rule store") }
@@ -363,19 +566,24 @@ final class Maker: NSObject, WKNavigationDelegate, WKUIDelegate {
             c.mediaTypesRequiringUserActionForPlayback = .all
             c.userContentController.add(list)
             c.setURLSchemeHandler(self.files, forURLScheme: "sandy-doc")
-            let frame = NSRect(x: 0, y: 0, width: width, height: png ? screen : paper.height - 2 * margin)
+            let frame = NSRect(x: 0, y: 0, width: width, height: screen)
             self.web = WKWebView(frame: frame, configuration: c)
-            // 100vh is the screen of a picture, and on paper one page.
+            if !png {
+                self.web.mediaType = "print"
+                // The sheets have their colour from here, and strips lie on them.
+                if self.web.responds(to: NSSelectorFromString("_setDrawsBackground:")) { self.web.setValue(false, forKey: "drawsBackground") }
+            }
+            // 100vh stays the screen of a picture, also when that is made taller.
             let units = NSSelectorFromString("_setViewportSizeForCSSViewportUnits:")
-            if self.web.responds(to: units) {
+            if png, self.web.responds(to: units) {
                 typealias SetSize = @convention(c) (AnyObject, Selector, CGSize) -> Void
-                let window = png ? frame.size : CGSize(width: width, height: (frame.height * shrink).rounded(.down) - 1)
-                unsafeBitCast(self.web.method(for: units), to: SetSize.self)(self.web, units, window)
+                unsafeBitCast(self.web.method(for: units), to: SetSize.self)(self.web, units, frame.size)
             }
             self.web.navigationDelegate = self
             self.web.uiDelegate = self
             self.window = NSWindow(contentRect: frame, styleMask: [.borderless], backing: .buffered, defer: false)
             self.window.contentView = self.web
+            // Not on the main thread, which drawing can keep busy for long.
             let t = DispatchSource.makeTimerSource(queue: .global())
             t.schedule(deadline: .now() + 0.1, repeating: 0.1)
             let watched = self.web!
@@ -399,9 +607,31 @@ final class Maker: NSObject, WKNavigationDelegate, WKUIDelegate {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
             self.web.evaluateJavaScript(outside, in: nil, in: .defaultClient) { r in
                 if case .success(let v) = r, let found = v as? [String] { found.forEach { refuse($0, $0.lowercased().hasPrefix("file:") ? elsewhere : offline) } }
-                self.settled()
+                if png { self.settled() } else { self.chosen() }
             }
         }
+    }
+    // The paper of a PDF: what the page asks for, or else what the tool was given.
+    func chosen() {
+        web.evaluateJavaScript(sheet, in: nil, in: .defaultClient) { r in
+            guard case .success(let v) = r, let asked = v as? [String: Any] else { fail("the page could not be read: \(r)") }
+            func points(_ name: String) -> CGFloat? { (asked[name] as? NSNumber).map { CGFloat($0.doubleValue) } }
+            if let w = points("width"), let h = points("height") { paper = NSSize(width: min(max(w, 100), 3000), height: min(max(h, 100), 3000)) }
+            else if let name = asked["name"] as? String, let known = papers.first(where: { $0.0.lowercased() == name }) { paper = NSSize(width: known.1, height: known.2) }
+            if let turned = asked["turned"] as? String, (turned == "landscape") != (paper.width > paper.height) { paper = NSSize(width: paper.height, height: paper.width) }
+            func side(_ name: String, _ of: CGFloat) -> CGFloat { min(max(points(name) ?? 40, 0), of / 3) }
+            margins = NSEdgeInsets(top: side("top", paper.height), left: side("left", paper.width), bottom: side("bottom", paper.height), right: side("right", paper.width))
+            zoomed = asked["letters"] as? Bool ?? false
+            self.resize((room().width / pixel).rounded(.up)) { self.settled() }
+        }
+    }
+    // Lays a PDF's page out as wide as this, with 100vh as tall as one page.
+    func resize(_ to: CGFloat, _ then: @escaping () -> Void) {
+        width = to
+        web.pageZoom = zoom
+        web.frame = NSRect(x: 0, y: 0, width: width * zoom, height: (room().height / pixel).rounded(.up) * zoom)
+        window.setContentSize(web.frame.size)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1, execute: then)
     }
     func settled() {
         web.callAsyncJavaScript(settle, arguments: ["drawing": svg ? decoded(source) : NSNull()], in: nil, in: .defaultClient) { r in
@@ -413,7 +643,7 @@ final class Maker: NSObject, WKNavigationDelegate, WKUIDelegate {
                     : kind == "svg" ? "not a drawing that shows: its <svg> tag needs xmlns=\"http://www.w3.org/2000/svg\", and & is written &amp;"
                     : "the file is damaged or not really a picture; leave it out and tell the person")
             }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { self.measure() }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { if png { self.size { height, _ in self.picture(height) } } else { self.fit(width, 1) } }
         }
     }
     func size(_ then: @escaping (CGFloat, CGFloat) -> Void) {
@@ -422,19 +652,100 @@ final class Maker: NSObject, WKNavigationDelegate, WKUIDelegate {
             then(CGFloat(n[0].doubleValue), CGFloat(n[1].doubleValue))
         }
     }
-    func measure() {
-        size { height, wide in
-            if png { self.picture(height); return }
-            let page = ((paper.height - 2 * margin) * shrink * max(1, wide / width)).rounded(.down)
-            if wide > width * 3 { fail("too wide for the paper: something is \(Int(wide)) pixels wide and a page holds \(Int(width)); give it max-width:100% or a smaller width, and let long text wrap", 3) }
-            if height > page * CGFloat(maxPages) { fail("too long: more than \(maxPages) pages", 3) }
-            // Everything is made smaller until the widest thing fits.
-            if wide > width * 1.1 { self.notes = ["shrunk": Int(width / wide * 100), "wide": Int(wide), "holds": Int(width)] }
-            self.web.evaluateJavaScript(paginate + "(\(page))", in: nil, in: .defaultClient) { r in
-                if case .failure(let e) = r { fail("pages: \(e.localizedDescription)") }
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { self.paged() }
+    // Makes the whole page smaller until the widest thing in it fits.
+    func fit(_ holds: CGFloat, _ round: Int) {
+        web.evaluateJavaScript(unrolled, in: nil, in: .defaultClient) { r in
+            guard case .success(let v) = r, let wide = (v as? NSNumber).map({ CGFloat($0.doubleValue) }) else { fail("could not measure: \(r)") }
+            if wide > width + 1 {
+                if wide * smallest > holds || round > 4 { fail("too wide for the paper: something is \(Int(wide)) pixels wide and a page holds \(Int(holds)); give it max-width:100% or a smaller width, and let long text wrap\(paper.width > paper.height ? "" : ", or use landscape")", 3) }
+                pixel = 0.75 * holds / wide
+                self.resize(wide) { self.fit(holds, round + 1) }
+                return
+            }
+            // A few pixels are nobody's concern.
+            if holds < width * 0.95 { self.notes = ["shrunk": Int(holds / width * 100), "wide": Int(width), "holds": Int(holds)] }
+            self.web.callAsyncJavaScript(mend, arguments: ["room": room().height / pixel, "fading": self.files.fading], in: nil, in: .defaultClient) { r in
+                guard case .success(let v) = r, let found = v as? [String: Any] else { fail("the page could not be drawn: \(r)") }
+                self.notes.merge(found) { a, _ in a }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { self.cut() }
             }
         }
+    }
+    func cut() {
+        size { height, _ in
+            if height * pixel > room().height * CGFloat(maxPages) { fail("too long: more than \(maxPages) pages", 3) }
+            self.web.evaluateJavaScript(paginate + "(\(room().height / pixel), \(margins.top / pixel), \(40 / pixel), \(1 / zoom))", in: nil, in: .defaultClient) { r in
+                guard case .success(let v) = r, let cut = v as? [String: Any], let pages = cut["pages"] as? [[String: Any]] else { fail("pages: \(r)") }
+                if pages.count > maxPages { fail("too long: more than \(maxPages) pages", 3) }
+                self.notes.merge(cut["notes"] as? [String: Any] ?? [:]) { a, _ in a }
+                var all = CGRect(origin: .zero, size: paper)
+                guard let pdf = CGContext(out as CFURL, mediaBox: &all, [kCGPDFContextTitle: cut["title"] as? String ?? ""] as CFDictionary) else { fail("no PDF was made") }
+                let paint = (cut["paint"] as? [NSNumber] ?? []).map { CGFloat($0.doubleValue) / 255 }
+                self.paint = CGColor(srgbRed: paint[0], green: paint[1], blue: paint[2], alpha: 1)
+                if cut["fixed"] as? Bool != true { self.draw(pages, 0, 0, pdf); return }
+                // Once by itself, and then no more with the rest.
+                self.look(":not([data-sandy-fixed], [data-sandy-fixed] *) { visibility: hidden !important } [data-sandy-fixed] { visibility: visible !important } html, body { background: none !important }")
+                self.strip(CGRect(x: 0, y: 0, width: self.web.frame.width, height: self.web.frame.height)) { layer in
+                    self.layer = layer
+                    self.look("[data-sandy-fixed], [data-sandy-fixed] * { visibility: hidden !important }")
+                    self.draw(pages, 0, 0, pdf)
+                }
+            }
+        }
+    }
+    func look(_ rule: String) {
+        web.evaluateJavaScript("(document.querySelector('style[data-sandy]') || document.head.appendChild(document.createElement('style'))).textContent = '\(rule)'; document.head.lastElementChild.dataset.sandy = ''", in: nil, in: .defaultClient) { _ in }
+    }
+    // A part of the laid-out page, as a PDF of its own.
+    func strip(_ rect: CGRect, _ then: @escaping (CGPDFPage) -> Void) {
+        let c = WKPDFConfiguration(); c.rect = rect
+        web.createPDF(configuration: c) { r in
+            guard case .success(let data) = r, let from = CGDataProvider(data: data as CFData).flatMap({ CGPDFDocument($0) }), let page = from.page(at: 1) else { fail("no PDF was made: \(r)") }
+            then(page)
+        }
+    }
+    func lay(_ piece: CGPDFPage, _ x: CGFloat, _ y: CGFloat, _ pdf: CGContext) {
+        let box = piece.getBoxRect(.mediaBox)
+        pdf.saveGState()
+        pdf.translateBy(x: margins.left, y: paper.height - margins.top)
+        pdf.scaleBy(x: pixel / zoom, y: pixel / zoom)
+        pdf.translateBy(x: x, y: -y - box.height)
+        pdf.clip(to: box)
+        pdf.drawPDFPage(piece)
+        pdf.restoreGState()
+    }
+    // Draws one strip onto its sheet, and then the next one.
+    func draw(_ pages: [[String: Any]], _ page: Int, _ next: Int, _ pdf: CGContext) {
+        if page == pages.count { pdf.closePDF(); drawn(); return }
+        let strips = pages[page]["strips"] as! [[NSNumber]]
+        if next == 0 { pdf.beginPDFPage(nil); pdf.setFillColor(paint); pdf.fill(CGRect(origin: .zero, size: paper)) }
+        if next < strips.count {
+            // Boxes and lines are painted on whole dots, so the strip is cut there too.
+            let s = strips[next].map { CGFloat($0.doubleValue) * zoom }
+            let (x, y) = (s[0].rounded(), s[1].rounded())
+            strip(CGRect(x: x, y: y, width: (s[0] + s[2]).rounded() - x, height: (s[1] + s[3]).rounded() - y)) { piece in
+                self.lay(piece, s[4], s[5].rounded(), pdf)
+                self.draw(pages, page, next + 1, pdf)
+            }
+            return
+        }
+        if let layer = layer { lay(layer, 0, 0, pdf) }
+        for link in pages[page]["links"] as? [[String: Any]] ?? [] {
+            let b = (link["box"] as! [NSNumber]).map { CGFloat($0.doubleValue) * pixel }
+            let box = CGRect(x: margins.left + b[0], y: paper.height - margins.top - b[1] - b[3], width: b[2], height: b[3])
+            if let address = link["address"] as? String { if let url = URL(string: address) { pdf.setURL(url as CFURL, for: box) } }
+            else if let name = link["target"] as? String { pdf.setDestination(name as CFString, for: box) }
+        }
+        for (name, y) in pages[page]["targets"] as? [String: NSNumber] ?? [:] {
+            pdf.addDestination(name as CFString, at: CGPoint(x: 0, y: paper.height - margins.top - CGFloat(y.doubleValue) * pixel))
+        }
+        pdf.endPDFPage()
+        draw(pages, page + 1, 0, pdf)
+    }
+    func drawn() {
+        guard let pdf = PDFDocument(url: out), pdf.pageCount > 0 else { fail("no PDF was made") }
+        let name = papers.first { abs($0.1 - min(paper.width, paper.height)) < 1 && abs($0.2 - max(paper.width, paper.height)) < 1 }.map { "\($0.0) \(paper.width > paper.height ? "landscape" : "portrait")" }
+        done(["pages": pdf.pageCount, "paper": name ?? "a size of its own", "width": Int(paper.width.rounded()), "height": Int(paper.height.rounded()), "blank": (0..<pdf.pageCount).allSatisfy { white(pdf.page(at: $0)!) }])
     }
     func done(_ info: [String: Any]) -> Never {
         var i = info.merging(notes) { a, _ in a }
@@ -479,22 +790,6 @@ final class Maker: NSObject, WKNavigationDelegate, WKUIDelegate {
             do { try data.write(to: out) } catch { fail("write: \(error.localizedDescription)") }
             self.done(["width": Int(width), "height": Int(height), "blank": blank])
         }
-    }
-    func paged() {
-        let info = NSPrintInfo(dictionary: [.jobDisposition: NSPrintInfo.JobDisposition.save, .jobSavingURL: out])
-        info.paperSize = paper
-        info.topMargin = margin; info.bottomMargin = margin; info.leftMargin = margin; info.rightMargin = margin
-        info.horizontalPagination = .fit; info.verticalPagination = .automatic
-        info.isHorizontallyCentered = false; info.isVerticallyCentered = false
-        let op = web.printOperation(with: info)
-        op.showsPrintPanel = false; op.showsProgressPanel = false
-        op.view?.frame = NSRect(x: 0, y: 0, width: paper.width - 2 * margin, height: paper.height - 2 * margin)
-        op.runModal(for: window, delegate: self, didRun: #selector(printed(_:success:context:)), contextInfo: nil)
-    }
-    @objc func printed(_ op: NSPrintOperation, success: Bool, context: UnsafeMutableRawPointer?) {
-        guard success, let pdf = PDFDocument(url: out) else { fail("no PDF was made") }
-        if pdf.pageCount > maxPages { try? FileManager.default.removeItem(at: out); fail("too long: more than \(maxPages) pages", 3) }
-        done(["pages": pdf.pageCount, "width": Int(paper.width), "height": Int(paper.height), "blank": (0..<pdf.pageCount).allSatisfy { white(pdf.page(at: $0)!) }])
     }
 }
 
