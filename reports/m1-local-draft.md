@@ -1,6 +1,6 @@
 # M1 local draft
 
-This report is not complete. It holds the T05b part only. The M1 exit walkthrough in the [plan](../docs/superpowers/plans/2026-12-23-sandy-agent-m1.md#m1-exit-and-recovery) has not been run.
+This report is not complete. It holds the T05b part and the first T06 path only. The M1 exit walkthrough in the [plan](../docs/superpowers/plans/2026-12-23-sandy-agent-m1.md#m1-exit-and-recovery) has not been run.
 
 ## T05b: stale work and controls, 24 December 2026
 
@@ -51,3 +51,60 @@ Flutter analyze reported no issues. Schema version is 3 (`003-attempts.sql`). No
 - Results outside General are still not listed in the General overview. Open questions from every granted channel now are.
 - The crash tests kill the process. They do not prove durability against a power cut.
 - The forty-seed race test does not record how often each order happened. Separate tests force each order.
+
+## T06: the first path on a Mac, 25 December 2026
+
+### What a person can do
+
+Open Sandy, pick one price list, write "Make the menu PDF" or "Buatkan PDF menu" and press Send. The page appears in the chat with what was checked. "Open file" opens a verified copy. "Ask for a change" gives a second version with the new amount marked. An earlier version opens as itself. A name that appears twice asks which one, and one press finishes. After the app is closed and opened again the chat, the cards, the unfinished text and the file it is about are still there.
+
+The request reader is scripted. It knows two kinds of sentence. No model is used and nothing leaves the Mac.
+
+### What was seen in the running app
+
+The debug app was driven with the Flutter driver on macOS 27.3.1, arm64, at 1180 by 760 and 390 by 844 points. The test entry point replaced the system file window with a fixed file. It was never committed.
+
+- Version 1 showed banana bread at Rp45.000, brownies at Rp30.000 and cinnamon roll at Rp18.000. After "Ubah banana bread jadi 48.000" version 2 showed Rp48.000 marked and the other two unchanged.
+- Both opened PDF files were rendered with `sips`. `Bakery.pdf` held Rp48.000 and `Bakery 1.pdf` held Rp45.000.
+- The app was closed and started again. The work program kept running in between.
+- A question about two items named bread was answered 6 minutes and 52 seconds after it appeared, longer than the program offers one answer for. The work finished.
+
+The pictures are local files in the ignored `.workflow/renders/path` folder.
+
+The release build was also built and started on a spare home folder. It started the work program from inside the app. Its screen was not pictured or pressed, because this Mac grants no screen capture or control to the builder.
+
+### Command output
+
+`./scripts/check` on macOS, rustc 1.100.1, Flutter 3.50.3. Exit 0.
+
+| Target | Passed |
+| --- | --- |
+| sandy-core | 15 |
+| sandy-host unit tests | 2 |
+| boot | 7 |
+| card | 9 |
+| change | 13 |
+| headless | 13 |
+| inputs | 16 |
+| menu | 19 |
+| question | 9 |
+| restart | 41 |
+| revision | 91 |
+| shared_decision | 23 |
+| Flutter | 278 |
+
+`flutter test integration_test/local_menu_test.dart -d macos` passed with the real program in a temporary workspace.
+
+New direct app dependencies are `file_selector` 1.1.0 and `crypto` 3.0.8, both BSD-3-Clause. No new Rust dependency. Not run on Linux here.
+
+### Gaps
+
+- The system file window was not pressed by anyone. The release build's screen was not seen.
+- No real model (T08), no phone (T10b). Topics, moving messages, the shelf and the news feed are the second part of T06.
+- Stop and Resume on a running line were tested with a stand-in program only. The real program finishes this work in under a second.
+- The same amount asked a second time ends in "needs a look" with unfinished drafts. That is the program's current behaviour.
+- A file attached and then edited before Send goes with its current content when its size is unchanged.
+- The app assumes authority generation 1. A restore (T09) changes it.
+- The app no longer uses the macOS App Sandbox, so that it can start its work program. The security review of that and of the socket is still open.
+- The program is built for arm64 only and carries the `get-task-allow` entitlement of a local build. This is not a release.
+- The macOS menu shows the app name in lower case.
