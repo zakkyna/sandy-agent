@@ -83,15 +83,15 @@ The release build was also built and started on a spare home folder. It started 
 | sandy-host unit tests | 2 |
 | boot | 7 |
 | card | 9 |
-| change | 13 |
-| headless | 13 |
-| inputs | 16 |
-| menu | 19 |
+| change | 14 |
+| headless | 17 |
+| inputs | 17 |
+| menu | 20 |
 | question | 9 |
 | restart | 41 |
 | revision | 91 |
 | shared_decision | 23 |
-| Flutter | 278 |
+| Flutter | 274 |
 
 `flutter test integration_test/local_menu_test.dart -d macos` passed with the real program in a temporary workspace.
 
