@@ -31,14 +31,14 @@ class AnswerText extends StatelessWidget {
   const AnswerText(this.source, {this.files = const [], super.key});
   final String source;
 
-  /// Stand after the first paragraph, where a person looks first. A text that
+  /// Stand where a person looks first: after the first paragraph. A text that
   /// starts with something else, or whose first paragraph ends in a colon and so
-  /// belongs to what comes next, stays whole, and they follow it.
+  /// belongs to what comes next, stays whole below them.
   final List<Widget> files;
 
   @override
   Widget build(BuildContext context) {
-    final (blocks, opening) = _blocks(context);
+    final (blocks, at) = _blocks(context);
     final children = <Widget>[
       for (final (i, block) in blocks.indexed)
         Padding(
@@ -46,14 +46,13 @@ class AnswerText extends StatelessWidget {
           child: block,
         ),
     ];
-    final at = opening ?? children.length;
     if (files.isNotEmpty) {
       children.insert(
         at,
         // A card is not part of the words a person selects and copies.
         SelectionContainer.disabled(
           child: Padding(
-            padding: EdgeInsets.only(bottom: at < blocks.length ? 8 : 0),
+            padding: EdgeInsets.only(bottom: at == 0 ? 16 : 8),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
@@ -76,8 +75,9 @@ class AnswerText extends StatelessWidget {
     );
   }
 
-  /// The blocks, and the place after a first paragraph that stands by itself.
-  (List<Widget>, int?) _blocks(BuildContext context) {
+  /// The blocks, and how many stand above the files: a first paragraph, when
+  /// it stands by itself, or none.
+  (List<Widget>, int) _blocks(BuildContext context) {
     final c = SandyColors.of(context);
     final style = Theme.of(context).textTheme.bodyLarge!;
     final strong = style.copyWith(fontWeight: FontWeight.w600);
@@ -86,7 +86,7 @@ class AnswerText extends StatelessWidget {
     final lines = source.replaceAll('\r\n', '\n').split('\n');
     final paragraph = <String>[];
     var room = _maxCells;
-    int? opening;
+    var opening = 0;
 
     Widget rich(String words, TextStyle base) =>
         Text.rich(TextSpan(children: _spans(words, mono)), style: base);

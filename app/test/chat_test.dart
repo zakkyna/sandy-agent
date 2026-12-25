@@ -1060,8 +1060,12 @@ void main() {
       );
       expect(
         tester.getTopLeft(byKey('open-file_costs.csv')).dy,
-        greaterThan(
-          tester.getTopLeft(find.text('Last words', findRichText: true)).dy,
+        lessThan(
+          tester
+              .getTopLeft(
+                find.textContaining('Costs', findRichText: true).first,
+              )
+              .dy,
         ),
         reason: words,
       );
@@ -1097,7 +1101,12 @@ void main() {
       final card = tester.getTopLeft(byKey('open-file_invite.csv')).dy;
       double top(String text) =>
           tester.getTopLeft(find.text(text, findRichText: true)).dy;
-      expect(card, greaterThan(top('Last words')), reason: words);
+      // Below the text it was off the first screen.
+      expect(
+        card,
+        lessThan(top(words.split('\n').first.replaceAll('*', ''))),
+        reason: words,
+      );
     }
     // A sentence that is complete does not send the file below a long list.
     await start(
