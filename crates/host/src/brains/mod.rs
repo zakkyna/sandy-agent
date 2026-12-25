@@ -6,6 +6,9 @@ mod openrouter;
 mod responses;
 mod sign_in;
 
+#[doc(hidden)]
+pub use openrouter::Free as FreeModel;
+
 use responses::{Failure, Way};
 use sandy_core::agent::{Brain, Entry, Step, ToolSpec, Trouble};
 use sandy_core::ports::Cancellation;
@@ -69,6 +72,8 @@ struct Free {
 #[derive(Default)]
 struct State {
     free: Free,
+    /// The free models that may be asked.
+    models: &'static [openrouter::Free],
     /// The free requests of today, as last read.
     counted: Option<FreeSteps>,
     /// The public list of models, read once after the program starts.
@@ -164,6 +169,7 @@ impl Connection {
                 state: Mutex::new(State {
                     account,
                     free,
+                    models: openrouter::MODELS,
                     ..State::default()
                 }),
                 refreshing: Mutex::new(()),
@@ -176,6 +182,12 @@ impl Connection {
             Inner::count_in_background(&connection.inner);
         }
         Ok(connection)
+    }
+
+    /// A test stands its own list of free models in the place of Sandy's.
+    #[doc(hidden)]
+    pub fn use_models(&self, models: &'static [FreeModel]) {
+        self.inner.lock().models = models;
     }
 
     pub fn state(&self) -> BrainState {
@@ -224,7 +236,10 @@ impl Connection {
     /// The state with what is true of each way to connect, as a device is told.
     pub fn view(&self) -> BrainView {
         let ways = [
-            (BrainMaker::Openrouter, openrouter::facts()),
+            (
+                BrainMaker::Openrouter,
+                openrouter::facts(self.inner.lock().models),
+            ),
             // OpenAI's pages do not say clearly what a plan keeps or learns.
             (
                 BrainMaker::Chatgpt,
@@ -445,18 +460,18 @@ impl Inner {
         tools: &[ToolSpec],
         cut: &http::Cut,
     ) -> Result<Step, Trouble> {
-        let (key, epoch, listed) = {
+        let (key, epoch, listed, models) = {
             let state = inner.lock();
             let Some(key) = state.free.key.clone() else {
                 return Err(Trouble::SignedOut);
             };
-            (key, state.epoch, state.listed.clone())
+            (key, state.epoch, state.listed.clone(), state.models)
         };
         let listed = match listed {
             Some(listed) => listed,
             None => openrouter::listed(&inner.openrouter, cut)?,
         };
-        let models = openrouter::fit(talk, &listed);
+        let models = openrouter::fit(models, talk, &listed);
         // A list that names none of ours is read again the next time.
         inner.lock().listed = (!models.is_empty()).then_some(listed);
         let asked = openrouter::Asked {
@@ -470,7 +485,8 @@ impl Inner {
         // Models that refused the request with a picture in it.
         let mut refused = Vec::new();
         let shown = openrouter::digest(talk);
-        for model in models {
+        for free in models {
+            let model = free.model;
             let seen = {
                 let state = inner.lock();
                 if state.refused.contains(&(model, shown)) {
@@ -479,7 +495,7 @@ impl Inner {
                     state.sight.get(model).copied()
                 }
             };
-            match asked.step(model, seen, cut) {
+            match asked.step(free, seen, cut) {
                 Ok((step, sight)) => {
                     let mut state = inner.lock();
                     if let Some(sight) = sight {

@@ -19,34 +19,26 @@ const PATH: &str = "/callback";
 
 /// A free model and the one company that may run it: what the person is told
 /// and what every request asks for both come from here.
-struct Free {
-    model: &'static str,
+#[derive(Clone, Copy)]
+pub struct Free {
+    pub model: &'static str,
     /// The company's name as the person is told it.
-    company: &'static str,
+    pub company: &'static str,
     /// Its name in a request.
-    slug: &'static str,
-    pictures: bool,
-    /// OpenRouter lists it as keeping nothing (read on 25 December 2026), and
-    /// the request asks for that.
-    keeps_nothing: bool,
+    pub slug: &'static str,
+    pub pictures: bool,
+    /// The days OpenRouter lists it as keeping what is sent, and whether it is
+    /// listed as training on it (read on 25 December 2026).
+    pub days_kept: u16,
+    pub trains: bool,
 }
 
-/// The free models Sandy asks, in this order.
-const MODELS: [Free; 2] = [
-    Free {
-        model: "z-ai/glm-5.3:free",
-        company: "Decart",
-        slug: "decart",
-        pictures: false,
-        keeps_nothing: true,
-    },
-    Free {
-        model: "particle-ai/particle-1:free",
-        company: "Particle AI",
-        slug: "particle-ai",
-        pictures: true,
-        keeps_nothing: false,
-    },
+/// The free models Sandy asks, in this order. A person's yes covers the
+/// companies named here, and no request goes to another.
+#[rustfmt::skip]
+pub const MODELS: &[Free] = &[
+    Free { model: "z-ai/glm-5.3:free", company: "Decart", slug: "decart", pictures: false, days_kept: 0, trains: false },
+    Free { model: "recursive/flint-v1.1:free", company: "Recursive", slug: "recursive", pictures: false, days_kept: 30, trains: false },
 ];
 
 /// About how many small jobs OpenRouter's free requests of a day are enough for.
@@ -55,16 +47,19 @@ const JOBS_A_DAY: u32 = 7;
 /// What a model that cannot see is told in the place of the pictures.
 const NOT_SHOWN: &str = "(The picture could not be shown to you: no model that sees pictures answered. Go on with the text above, and tell the person what you could not check.)";
 
-pub fn facts() -> WayFacts {
-    WayFacts {
-        readers: MODELS.iter().map(|m| m.company.to_owned()).collect(),
-        kept: if MODELS.iter().all(|m| m.keeps_nothing) {
+pub fn facts(models: &[Free]) -> WayFacts {
+    let none = |never: bool| {
+        if never {
             Promise::No
         } else {
             Promise::Unstated
-        },
-        // Every request refuses companies that collect what is sent.
-        learned: Promise::No,
+        }
+    };
+    WayFacts {
+        readers: models.iter().map(|m| m.company.to_owned()).collect(),
+        kept: none(models.iter().all(|m| m.days_kept == 0)),
+        // Every request also refuses companies that collect what is sent.
+        learned: none(models.iter().all(|m| !m.trains)),
         jobs_a_day: Some(JOBS_A_DAY),
     }
 }
@@ -278,14 +273,14 @@ pub fn digest(talk: &[Entry]) -> [u8; 32] {
 
 /// The models to ask, of those the list still names, the best first: when there
 /// are pictures, those that see them before those that do not.
-pub fn fit(talk: &[Entry], listed: &[String]) -> Vec<&'static str> {
+pub fn fit(models: &'static [Free], talk: &[Entry], listed: &[String]) -> Vec<&'static Free> {
     let needed = pictures(talk);
-    let mut models: Vec<&Free> = MODELS
+    let mut models: Vec<&Free> = models
         .iter()
         .filter(|m| listed.iter().any(|l| l == m.model))
         .collect();
     models.sort_by_key(|m| needed && !m.pictures);
-    models.into_iter().map(|m| m.model).collect()
+    models
 }
 
 /// The talk with a note in the place of every picture.
@@ -413,18 +408,15 @@ pub struct Asked<'a> {
 }
 
 impl Asked<'_> {
-    /// One step from `model`. Only free models are named, and no price is allowed.
+    /// One step from a free model. No price is allowed.
     /// `seen` is what the model did with a picture before; what is returned with
     /// the step is what it did now.
     pub fn step(
         &self,
-        model: &str,
+        free: &Free,
         seen: Option<Sight>,
         cut: &Cut,
     ) -> Result<(Step, Option<Sight>), No> {
-        let Some(free) = MODELS.iter().find(|m| m.model == model) else {
-            return Err(No::Shape);
-        };
         let plain = |step| (step, None);
         if !pictures(self.talk) {
             return self.post(free, self.talk, false, cut).map(plain);
@@ -450,7 +442,7 @@ impl Asked<'_> {
         let model = free.model;
         let mut provider = json!({"max_price":{"prompt":0,"completion":0},
             "data_collection":"deny","only":[free.slug]});
-        if free.keeps_nothing {
+        if free.days_kept == 0 {
             provider["zdr"] = true.into();
         }
         let way = Way::Openrouter { model, apart };

@@ -32,7 +32,7 @@ fn opens_general_offline() {
         reply["chat"],
         json!({"channelId":"general","revision":"0","turns":[],"brain":{"state":"missing","ways":{
             "chatgpt":{"readers":["OpenAI"],"kept":"unstated","learned":"unstated"},
-            "openrouter":{"readers":["Decart","Particle AI"],"kept":"unstated","learned":"no",
+            "openrouter":{"readers":["Decart","Recursive"],"kept":"unstated","learned":"no",
                 "jobsADay":7}}}})
     );
     assert_eq!(workspace.opened_at(), UnixMillis(1234));

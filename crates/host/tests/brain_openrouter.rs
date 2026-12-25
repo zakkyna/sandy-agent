@@ -11,7 +11,7 @@ use sandy_core::agent::{Brain, Call, Entry, Outcome, Picture, Step, ToolSpec, Tr
 use sandy_core::policy::gate::Kind;
 use sandy_core::ports::{Cancellation, UnixMillis};
 use sandy_core::protocol_chat::{BrainControl, BrainMaker, BrainState, FreeSteps, SignInProblem};
-use sandy_host::brains::{Connection, OpenAi};
+use sandy_host::brains::{Connection, FreeModel, OpenAi};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
@@ -24,7 +24,16 @@ use std::time::{Duration, Instant};
 
 const KEY: &str = "sk-or-v1-pretend-key";
 const GLM: &str = "z-ai/glm-5.3:free";
-const PARTICLE: &str = "particle-ai/particle-1:free";
+const FLINT: &str = "recursive/flint-v1.1:free";
+const SEES: &str = "pretend/sees:free";
+
+/// Sandy's first model and one that sees pictures. Sandy's own list has no such
+/// model yet; what it does with pictures is tried with this one.
+#[rustfmt::skip]
+static WITH_SIGHT: [FreeModel; 2] = [
+    FreeModel { model: GLM, company: "Decart", slug: "decart", pictures: false, days_kept: 0, trains: false },
+    FreeModel { model: SEES, company: "Sees", slug: "sees", pictures: true, days_kept: 55, trains: false },
+];
 
 type Answer = Box<dyn FnMut(&Value) -> Reply + Send>;
 
@@ -135,7 +144,7 @@ impl Pretend {
     fn new() -> Self {
         let world = Arc::new(Mutex::new(World {
             challenge: String::new(),
-            listed: vec!["someone/else:free", GLM, PARTICLE],
+            listed: vec!["someone/else:free", GLM, FLINT, SEES],
             used: 3,
             left: 47,
             answer: Box::new(|_| hi()),
@@ -212,6 +221,13 @@ impl Pretend {
             }),
         )
         .unwrap()
+    }
+
+    /// Opened anew with a model that sees pictures on the list.
+    fn open_sighted(&self) -> Connection {
+        let brain = self.open();
+        brain.use_models(&WITH_SIGHT);
+        brain
     }
 
     /// Starts to sign in and remembers what the address asks for.
@@ -438,14 +454,17 @@ fn every_request_names_a_free_model_and_allows_no_price() {
     });
     ask(&brain).unwrap();
     next(&brain, &looked()).unwrap();
+    assert!(openrouter.models_asked().contains(&FLINT.to_owned()));
     for body in openrouter.requests() {
         assert!(body["model"].as_str().unwrap().ends_with(":free"), "{body}");
         let mut provider = json!({"max_price":{"prompt":0,"completion":0},
             "data_collection":"deny","only":["decart"],"zdr":true});
-        if body["model"] == PARTICLE {
-            // No company lists its free model as keeping nothing.
-            provider["only"] = json!(["particle-ai"]);
+        if body["model"] == FLINT {
+            // Its company keeps what is sent for 30 days.
+            provider["only"] = json!(["recursive"]);
             provider.as_object_mut().unwrap().remove("zdr");
+        } else {
+            assert_eq!(body["model"], GLM);
         }
         assert_eq!(body["provider"], provider);
         for absent in ["models", "plugins", "route"] {
@@ -469,7 +488,7 @@ fn the_facts_told_are_the_ones_each_request_enforces() {
     assert_eq!(
         told["ways"],
         json!({
-            "openrouter":{"readers":["Decart","Particle AI"],"kept":"unstated",
+            "openrouter":{"readers":["Decart","Recursive"],"kept":"unstated",
                 "learned":"no","jobsADay":7},
             "chatgpt":{"readers":["OpenAI"],"kept":"unstated","learned":"unstated"},
         })
@@ -495,14 +514,29 @@ fn a_reported_price_ends_the_connection() {
     assert_eq!(openrouter.requests().len(), 1);
 }
 
-// Use: a person adds a photo. Only a model that takes pictures may see it.
+// Owner: no model on Sandy's list sees pictures yet. The picture is not sent,
+// and the model is told that it could not be shown.
 #[test]
-fn pictures_go_only_to_a_model_that_takes_them() {
+fn without_a_model_that_sees_the_model_is_told_so() {
     let openrouter = Pretend::new();
     let brain = openrouter.signed_in();
     next(&brain, &looked()).unwrap();
     let body = openrouter.requests().remove(0);
-    assert_eq!(body["model"], PARTICLE);
+    assert_eq!(body["model"], GLM);
+    assert!(!body.to_string().contains("input_image"), "{body}");
+    let outcome = body["input"][2]["output"].as_str().unwrap();
+    assert!(outcome.contains("could not be shown"), "{outcome}");
+}
+
+// Use: a person adds a photo. Only a model that takes pictures may see it.
+#[test]
+fn pictures_go_only_to_a_model_that_takes_them() {
+    let openrouter = Pretend::new();
+    openrouter.signed_in();
+    let brain = openrouter.open_sighted();
+    next(&brain, &looked()).unwrap();
+    let body = openrouter.requests().remove(0);
+    assert_eq!(body["model"], SEES);
     let outcome = &body["input"][2];
     assert_eq!(outcome["type"], "function_call_output");
     assert_eq!(
@@ -516,10 +550,11 @@ fn pictures_go_only_to_a_model_that_takes_them() {
 #[test]
 fn without_a_model_for_pictures_the_text_model_goes_on() {
     let openrouter = Pretend::new();
-    let brain = openrouter.signed_in();
+    openrouter.signed_in();
+    let brain = openrouter.open_sighted();
     for no in [404, 429] {
         openrouter.answer(move |body| match body["model"].as_str() {
-            Some(PARTICLE) => refusal(
+            Some(SEES) => refusal(
                 no,
                 "",
                 json!({"limit_source":if no == 429 {"upstream_provider_shared_pool"} else {""}}),
@@ -542,9 +577,9 @@ fn without_a_model_for_pictures_the_text_model_goes_on() {
         (422, "unprocessable"),
     ] {
         // Opened anew, so that no earlier refusal is remembered.
-        let brain = openrouter.open();
+        let brain = openrouter.open_sighted();
         openrouter.answer(move |body| match body["model"].as_str() {
-            Some(PARTICLE) => refusal(no, "", json!({"error_type":kind})),
+            Some(SEES) => refusal(no, "", json!({"error_type":kind})),
             _ => hi(),
         });
         assert_eq!(next(&brain, &looked()).unwrap().say, "hi", "{no} {kind}");
@@ -556,7 +591,7 @@ fn without_a_model_for_pictures_the_text_model_goes_on() {
     }
     // It is gone from the list altogether.
     openrouter.world.lock().unwrap().listed = vec![GLM];
-    let brain = openrouter.open();
+    let brain = openrouter.open_sighted();
     openrouter.answer(|_| hi());
     assert_eq!(next(&brain, &looked()).unwrap().say, "hi");
 }
@@ -567,7 +602,7 @@ fn a_refused_picture_goes_after_the_outcome_as_the_persons() {
     let openrouter = Pretend::new();
     openrouter.signed_in();
     for kind in ["invalid_request", "unmapped"] {
-        let brain = openrouter.open();
+        let brain = openrouter.open_sighted();
         openrouter.answer(move |body| {
             if body["input"][2]["output"].is_array() {
                 refusal(400, "", json!({"error_type":kind}))
@@ -577,7 +612,7 @@ fn a_refused_picture_goes_after_the_outcome_as_the_persons() {
         });
         assert_eq!(next(&brain, &looked()).unwrap().say, "hi", "{kind}");
         let body = openrouter.requests().pop().unwrap();
-        assert_eq!(body["model"], PARTICLE);
+        assert_eq!(body["model"], SEES);
         assert_eq!(body["input"][2]["output"], "One picture.");
         assert_eq!(body["input"][3]["role"], "user");
         assert_eq!(body["input"][3]["content"][1]["type"], "input_image");
@@ -592,9 +627,9 @@ fn what_a_model_did_with_a_picture_is_remembered() {
     let openrouter = Pretend::new();
     openrouter.signed_in();
     // It refuses the request with the picture in either place.
-    let brain = openrouter.open();
+    let brain = openrouter.open_sighted();
     openrouter.answer(|body| match body["model"].as_str() {
-        Some(PARTICLE) => refusal(400, "", json!({"error_type":"invalid_request"})),
+        Some(SEES) => refusal(400, "", json!({"error_type":"invalid_request"})),
         _ => hi(),
     });
     next(&brain, &looked()).unwrap();
@@ -602,7 +637,7 @@ fn what_a_model_did_with_a_picture_is_remembered() {
     next(&brain, &looked()).unwrap();
     assert_eq!(openrouter.models_asked()[before..], [GLM]);
     // It takes the picture only after the outcome.
-    let brain = openrouter.open();
+    let brain = openrouter.open_sighted();
     openrouter.answer(|body| {
         if body["input"][2]["output"].is_array() {
             refusal(400, "", json!({"error_type":"invalid_request"}))
@@ -613,7 +648,7 @@ fn what_a_model_did_with_a_picture_is_remembered() {
     next(&brain, &looked()).unwrap();
     let before = openrouter.requests().len();
     next(&brain, &looked()).unwrap();
-    assert_eq!(openrouter.models_asked()[before..], [PARTICLE]);
+    assert_eq!(openrouter.models_asked()[before..], [SEES]);
     let body = openrouter.requests().pop().unwrap();
     assert_eq!(body["input"][3]["content"][1]["type"], "input_image");
 }
@@ -623,10 +658,11 @@ fn what_a_model_did_with_a_picture_is_remembered() {
 #[test]
 fn a_refusal_is_remembered_for_the_pictures_it_was_about() {
     let openrouter = Pretend::new();
-    let brain = openrouter.signed_in();
+    openrouter.signed_in();
+    let brain = openrouter.open_sighted();
     // "AQID" is the picture of `looked`.
     openrouter.answer(|body| {
-        if body["model"] == PARTICLE && body.to_string().contains("AQID") {
+        if body["model"] == SEES && body.to_string().contains("AQID") {
             refusal(400, "", json!({"error_type":"invalid_request"}))
         } else {
             hi()
@@ -644,7 +680,7 @@ fn a_refusal_is_remembered_for_the_pictures_it_was_about() {
     pictures[0].bytes = vec![4, 5, 6];
     let before = openrouter.requests().len();
     next(&brain, &other).unwrap();
-    assert_eq!(openrouter.models_asked()[before..], [PARTICLE]);
+    assert_eq!(openrouter.models_asked()[before..], [SEES]);
     // The refused one is still not sent again.
     let before = openrouter.requests().len();
     next(&brain, &looked()).unwrap();
@@ -655,10 +691,10 @@ fn a_refusal_is_remembered_for_the_pictures_it_was_about() {
 #[test]
 fn only_listed_models_are_asked_and_none_left_is_said() {
     let openrouter = Pretend::new();
-    openrouter.world.lock().unwrap().listed = vec![PARTICLE];
+    openrouter.world.lock().unwrap().listed = vec![FLINT];
     let brain = openrouter.signed_in();
     ask(&brain).unwrap();
-    assert_eq!(openrouter.models_asked(), [PARTICLE]);
+    assert_eq!(openrouter.models_asked(), [FLINT]);
 
     openrouter.world.lock().unwrap().listed = vec!["someone/else:free"];
     let brain = openrouter.open();
@@ -706,7 +742,7 @@ fn each_limit_says_when_it_goes_on() {
         _ => hi(),
     });
     assert_eq!(ask(&brain).unwrap().say, "hi");
-    assert_eq!(openrouter.models_asked()[2..], [GLM, PARTICLE]);
+    assert_eq!(openrouter.models_asked()[2..], [GLM, FLINT]);
 
     let in_20 = now_ms() + 20_000;
     openrouter.answer(|_| {
@@ -899,7 +935,7 @@ fn a_replayed_talk_has_ids_and_keeps_reasoning_for_the_same_model_only() {
     });
     next(&brain, &talk).unwrap();
     let body = openrouter.requests().pop().unwrap();
-    assert_eq!(body["model"], PARTICLE);
+    assert_eq!(body["model"], FLINT);
     assert!(!body.to_string().contains("encrypted_content"), "{body}");
 }
 
