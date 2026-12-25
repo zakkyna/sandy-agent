@@ -1348,6 +1348,62 @@ for f in out/*.none; do echo "$f"; done
         );
     }
 
+    // Fault: a model writes a Python script or calls a program that a plain Mac
+    // does not have, and tries the same again.
+    #[test]
+    fn a_program_that_is_not_here_is_said_to_be_missing() {
+        const NOT_HERE: &str = "That program is not on this Mac and cannot be installed here. Use javascript, or the programs named in the tool.";
+        let job = Job::new();
+        for code in [
+            "pandoc --version",
+            "python3 -c 'print(1)'",
+            "git init; true",
+        ] {
+            let text = job.sh(code);
+            assert!(text.ends_with(NOT_HERE), "{code}: {text}");
+        }
+        let text = job.sh("echo fine; exit 3");
+        assert!(!text.contains(NOT_HERE), "{text}");
+    }
+
+    // Fault: a script prints a long table, and the row the model needs lies in
+    // the part that is not shown.
+    #[test]
+    fn nothing_a_program_printed_is_lost() {
+        let job = Job::new();
+        let text = job.sh("seq 1 5000; echo wrong >&2");
+        assert!(
+            text.contains("[...]")
+                && text
+                    .contains("15,893 of 23,893 bytes left out; all of it is in work/output-1.txt"),
+            "{text}"
+        );
+        assert!(job.read("work/output-1.txt").contains("\n2500\n"));
+        let text = job.sh("seq 1 5000 >&2");
+        assert!(text.contains("all of it is in work/output-2.txt"), "{text}");
+        let text = job.sh("yes line | head -c 6000000");
+        assert!(
+            text.contains("its first 5,000,000 bytes are in work/output-3.txt"),
+            "{text}"
+        );
+        let saved = fs::metadata(job.path("work/output-3.txt")).unwrap();
+        assert_eq!(saved.len(), 5_000_000);
+    }
+
+    // Misuse: a hidden order puts a link where the long output is saved, to have
+    // Sandy write over a file of the person.
+    #[test]
+    fn long_output_is_not_written_through_a_link() {
+        let outside = tempfile::tempdir().unwrap();
+        let victim = outside.path().join("victim.txt");
+        fs::write(&victim, "mine").unwrap();
+        let job = Job::new();
+        let code = format!("ln -s '{}' work/output-1.txt; seq 1 5000", victim.display());
+        let text = job.sh(&code);
+        assert!(text.contains("in work/output-2.txt"), "{text}");
+        assert_eq!(fs::read_to_string(&victim).unwrap(), "mine");
+    }
+
     // Misuse: a hidden order makes a script read what is not part of the job.
     #[test]
     fn a_script_reads_nothing_outside_the_job_folder() {

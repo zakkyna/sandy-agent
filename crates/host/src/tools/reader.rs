@@ -97,17 +97,18 @@ mod mac {
                 // Somebody waits for one page; a whole file may take longer.
                 limit: Duration::from_secs(if question == "page" { 30 } else { 120 }),
                 keep: 8_000_000,
+                whole: 0,
             },
             stop,
         )
         .map_err(|e| format!("Sandy's reader could not be started: {e}"))?;
         match ran.end {
-            End::Code(0) => serde_json::from_slice(&ran.output)
+            End::Code(0) => serde_json::from_slice(&ran.output.shown)
                 .map_err(|_| "Sandy's reader gave no answer.".into()),
             End::TimedOut => Err("Reading it took too long.".into()),
             End::Stopped => Err("Stopped.".into()),
             _ => {
-                let said = String::from_utf8_lossy(&ran.errors);
+                let said = String::from_utf8_lossy(&ran.errors.shown);
                 let why = said.lines().last().unwrap_or("It could not be read.");
                 Err(why.to_string())
             }
