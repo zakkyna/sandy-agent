@@ -19,8 +19,9 @@ const LIMIT: Duration = Duration::from_secs(45);
 const LARGEST: u64 = 100_000_000;
 /// One render at a time: each takes much memory.
 static ONE: Mutex<()> = Mutex::new(());
-/// Said when the time was up before its turn came.
-pub(crate) const BUSY: &str = "Another page is being drawn.";
+/// Said when it was stopped after it had to wait for another page: with the
+/// whole time to itself it may well be drawn.
+pub(crate) const BUSY: &str = "Stopped while another page was being drawn.";
 
 fn beside() -> Option<PathBuf> {
     let program = std::env::current_exe().ok()?.canonicalize().ok()?;
@@ -83,12 +84,16 @@ fn render(
         .filter(|p| p.is_file())
         .ok_or("Sandy's maker is missing on this computer.")?;
     let beside = program.parent().ok_or("Sandy's maker is missing.")?;
+    let mut waited = false;
     let _one = loop {
         match ONE.try_lock() {
             Ok(held) => break held,
             Err(TryLockError::Poisoned(held)) => break held.into_inner(),
             Err(TryLockError::WouldBlock) if stop.cancelled() => return Err(BUSY.into()),
-            Err(TryLockError::WouldBlock) => thread::sleep(Duration::from_millis(50)),
+            Err(TryLockError::WouldBlock) => {
+                waited = true;
+                thread::sleep(Duration::from_millis(50));
+            }
         }
     };
     let failed = |e: std::io::Error| format!("It could not be drawn: {e}");
@@ -149,6 +154,7 @@ fn render(
     match ran.end {
         End::Code(0) => {}
         End::TimedOut => return Err("Drawing it took too long.".into()),
+        End::Stopped if waited => return Err(BUSY.into()),
         End::Stopped => return Err("Stopped.".into()),
         _ => {
             let said = String::from_utf8_lossy(&ran.errors.shown);
