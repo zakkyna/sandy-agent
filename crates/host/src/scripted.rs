@@ -53,16 +53,16 @@ impl Interpreter for Scripted {
                             Ok(_) if this_month && list.several_months => {
                                 unclear(json!({"code":"several_months"}))
                             }
-                            Ok(printed) if too_long(&printed, with_total, name, language) => {
-                                unclear(json!({"code":"too_many_rows"}))
-                            }
-                            Ok(_) => {
-                                return Reading::MakeList {
-                                    source_id: file.source_id.clone(),
-                                    language: language.into(),
-                                    with_total,
-                                };
-                            }
+                            Ok(printed) => match unfit(&printed, with_total, name, language) {
+                                Some(code) => unclear(json!({"code":code})),
+                                None => {
+                                    return Reading::MakeList {
+                                        source_id: file.source_id.clone(),
+                                        language: language.into(),
+                                        with_total,
+                                    };
+                                }
+                            },
                         }
                     }
                     Err(question) if asked => unclear(question.detail()),
@@ -79,21 +79,22 @@ impl Interpreter for Scripted {
     }
 }
 
-/// Whether the list does not fit the one page the writer makes.
-fn too_long(list: &PriceList, with_total: bool, name: &str, language: &str) -> bool {
+/// Why the list does not fit the one page the writer makes, if it does not.
+fn unfit(list: &PriceList, with_total: bool, name: &str, language: &str) -> Option<&'static str> {
     let sum = list
         .rows
         .iter()
         .fold(0, |sum: u64, row| sum.saturating_add(row.amount.0));
-    matches!(
-        write_menu_pdf(&MenuDocument {
-            title: title_for(name, language),
-            language: language.into(),
-            total: with_total.then_some(Rupiah(sum)),
-            list: list.clone(),
-        }),
-        Err(MenuPdfError::TooManyRows)
-    )
+    match write_menu_pdf(&MenuDocument {
+        title: title_for(name, language),
+        language: language.into(),
+        total: with_total.then_some(Rupiah(sum)),
+        list: list.clone(),
+    }) {
+        Err(MenuPdfError::TooManyRows) => Some("too_many_rows"),
+        Err(MenuPdfError::NameTooLong) => Some("name_too_long"),
+        _ => None,
+    }
 }
 
 fn language(heard: &Heard) -> &'static str {

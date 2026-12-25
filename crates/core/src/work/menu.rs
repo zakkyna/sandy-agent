@@ -178,12 +178,37 @@ fn sum(rows: &[PriceRow]) -> Result<Rupiah, Question> {
         })
 }
 
-/// Whether the name of a last line says that it is the sum of the lines above.
-fn is_own_total(name: &str) -> bool {
-    let words = words(name);
-    let mut words = words
+/// What a total line is called, besides what starts it.
+const TOTAL_WORDS: [&str; 16] = [
+    "total",
+    "subtotal",
+    "sub",
+    "grand",
+    "jumlah",
+    "semua",
+    "keseluruhan",
+    "belanja",
+    "pengeluaran",
+    "expenses",
+    "bulan",
+    "ini",
+    "this",
+    "month",
+    "rp",
+    "idr",
+];
+
+fn name_words(name: &str) -> Vec<String> {
+    words(name)
         .iter()
-        .map(|word| word.trim_matches(|c: char| !c.is_alphanumeric()));
+        .map(|word| word.trim_matches(|c: char| !c.is_alphanumeric()).to_owned())
+        .filter(|word| !word.is_empty())
+        .collect()
+}
+
+/// Whether the name of a last line may say that it is the sum of the lines above.
+fn starts_as_total(words: &[String]) -> bool {
+    let mut words = words.iter().map(String::as_str);
     match words.next() {
         Some("total" | "subtotal" | "jumlah") => true,
         Some("grand" | "sub") => words.next() == Some("total"),
@@ -206,11 +231,18 @@ pub fn for_total(mut list: PriceList) -> Result<PriceList, Question> {
     let Some((last, rows)) = list.rows.split_last() else {
         return Ok(list);
     };
-    if rows.is_empty() || !is_own_total(&last.name) {
+    let name = name_words(&last.name);
+    if rows.is_empty() || !starts_as_total(&name) {
         return Ok(list);
     }
     let (stated, sum) = (last.amount, sum(rows)?);
     if stated != sum {
+        // A sum is never smaller than its biggest part, so a smaller amount
+        // under a name of its own, such as a shop's, is an expense.
+        let own_name = name.iter().any(|w| !TOTAL_WORDS.contains(&w.as_str()));
+        if own_name && rows.iter().any(|row| row.amount.0 > stated.0) {
+            return Ok(list);
+        }
         return Err(Question::TotalInFile { stated, sum });
     }
     list.rows.pop();
@@ -389,6 +421,7 @@ fn says_the_new_amount(clause: &str) -> Option<(&str, &str)> {
             after
                 .trim_start_matches("rp")
                 .trim_start_matches("idr")
+                .trim_start_matches('.')
                 .trim_start()
                 .starts_with(|c: char| c.is_ascii_digit())
         })
@@ -592,6 +625,15 @@ const NAME_SEPARATORS: [(&str, char); 11] = [
     (", ", '\u{e00a}'),
 ];
 
+/// Hides the words inside a product's name that would split a sentence.
+fn encode_name(name: &str) -> String {
+    NAME_SEPARATORS
+        .iter()
+        .fold(name.to_string(), |value, (word, marker)| {
+            value.replace(word, &marker.to_string())
+        })
+}
+
 fn decode_name(s: &str) -> String {
     NAME_SEPARATORS
         .iter()
@@ -678,11 +720,11 @@ fn in_units(number: &str, unit: u64) -> Option<u64> {
 }
 
 fn parse_number(s: &str, text: &str) -> Result<u64, Question> {
-    let s = s
-        .trim()
-        .strip_prefix("rp")
-        .or_else(|| s.trim().strip_prefix("idr"))
-        .unwrap_or(s.trim())
+    let s = s.trim();
+    let s = ["rp.", "rp", "idr"]
+        .iter()
+        .find_map(|currency| s.strip_prefix(currency))
+        .unwrap_or(s)
         .trim();
     UNITS
         .iter()
@@ -886,14 +928,10 @@ pub fn ground_instruction(instruction: &str, context: &MenuContext) -> Result<Di
     }
     let mut names: Vec<_> = list.rows.iter().map(|row| folded(&row.name)).collect();
     names.sort_by_key(|name| std::cmp::Reverse(name.len()));
-    for name in names {
-        let encoded = NAME_SEPARATORS
-            .iter()
-            .fold(name.clone(), |value, (word, marker)| {
-                value.replace(word, &marker.to_string())
-            });
-        if encoded != name {
-            s = s.replace(&name, &encoded);
+    for name in &names {
+        let encoded = encode_name(name);
+        if encoded != *name {
+            s = s.replace(name, &encoded);
         }
     }
     let mut changes = Vec::new();
@@ -910,9 +948,16 @@ pub fn ground_instruction(instruction: &str, context: &MenuContext) -> Result<Di
                 text,
             });
         }
-        let (mut op, rest) = VERBS
-            .iter()
-            .find_map(|(verb, op)| part.strip_prefix(verb).map(|rest| (*op, rest)))
+        // A product may be called what a verb is: "ganti oli", "cetak foto".
+        let starts_with_product = says_the_new_amount(part)
+            .is_some_and(|(before, _)| names.iter().any(|name| encode_name(name) == before));
+        let (mut op, rest) = starts_with_product
+            .then_some(("set", part))
+            .or_else(|| {
+                VERBS
+                    .iter()
+                    .find_map(|(verb, op)| part.strip_prefix(verb).map(|rest| (*op, rest)))
+            })
             // "change A to 5 and B to 6" says the verb once.
             .or_else(|| {
                 let said = without_making_word(part);
@@ -1347,6 +1392,10 @@ mod tests {
             ("bikin harga es teh jadi 5000", &warung, "Es teh=5000"),
             ("coba es teh jadi 5000", &warung, "Es teh=5000"),
             ("coba ubah es teh jadi 5000", &warung, "Es teh=5000"),
+            // Use: rupiah written with its dot.
+            ("es teh jadi Rp. 5.000", &warung, "Es teh=5000"),
+            ("es teh jadi Rp.5.000", &warung, "Es teh=5000"),
+            ("es teh jadi rp. 48", &warung, "ask unclear_amount"),
             // Use: never mind.
             ("es teh gak jadi 5rb", &warung, "no"),
             ("mie ayam nggak jadi 13rb", &warung, "no"),
@@ -1452,6 +1501,32 @@ mod tests {
             ),
         ] {
             assert_eq!(outcome(text, list), expected, "{text}");
+        }
+    }
+
+    // Use: a copy shop or a workshop, where a product is named after what is done.
+    #[test]
+    fn a_product_named_like_a_verb_is_the_one_changed() {
+        let shop = list(
+            "harga.csv",
+            &[
+                ("Foto", 10_000),
+                ("Cetak foto", 2_000),
+                ("Format ulang", 60_000),
+                ("Oli", 45_000),
+                ("Ganti oli", 15_000),
+            ],
+        );
+        for (text, expected) in [
+            ("cetak foto jadi 3000", "Cetak foto=3000"),
+            ("format ulang jadi 70rb", "Format ulang=70000"),
+            ("ganti oli jadi 20rb", "Ganti oli=20000"),
+            // The verb and the making word still work beside those names.
+            ("ganti harga oli ke 50rb", "Oli=50000"),
+            ("ubah cetak foto jadi 3000", "Cetak foto=3000"),
+            ("buat foto jadi 11rb", "Foto=11000"),
+        ] {
+            assert_eq!(outcome(text, &shop), expected, "{text}");
         }
     }
 

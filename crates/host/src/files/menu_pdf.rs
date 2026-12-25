@@ -24,6 +24,8 @@ pub struct MenuDocument {
 #[derive(Debug)]
 pub enum MenuPdfError {
     TooManyRows,
+    /// A name does not fit two lines, even in the smallest print.
+    NameTooLong,
     UnsupportedCharacter(char),
     Font,
     Render,
@@ -149,9 +151,11 @@ pub fn write_menu_pdf(menu: &MenuDocument) -> Result<Vec<u8>, MenuPdfError> {
         .collect();
     let faced = |strong: bool| if strong { &bold_face } else { &face };
     let mut chosen = None;
+    let mut unwrapped = false;
     for size in (11..=17).rev() {
         let size = size as f32;
         let mut lines = Vec::new();
+        unwrapped = false;
         for &(name, amount, strong) in &printed {
             let price_width = width(faced(strong), &format_rupiah(amount), size);
             let Some(wrapped) = wrap(
@@ -160,19 +164,23 @@ pub fn write_menu_pdf(menu: &MenuDocument) -> Result<Vec<u8>, MenuPdfError> {
                 size,
                 WIDTH - MARGIN * 2.0 - price_width - 24.0,
             ) else {
-                lines.clear();
+                unwrapped = true;
                 break;
             };
             lines.push(wrapped);
         }
         let gap = row_gap(size);
         let height: f32 = lines.iter().map(|l| size * (l.len() as f32 + gap)).sum();
-        if lines.len() == printed.len() && height <= HEIGHT - MARGIN - 130.0 {
+        if !unwrapped && height <= HEIGHT - MARGIN - 130.0 {
             chosen = Some((size, lines));
             break;
         }
     }
-    let (size, lines) = chosen.ok_or(MenuPdfError::TooManyRows)?;
+    let (size, lines) = chosen.ok_or(if unwrapped {
+        MenuPdfError::NameTooLong
+    } else {
+        MenuPdfError::TooManyRows
+    })?;
     let regular = Font::new(REGULAR.to_vec().into(), 0).ok_or(MenuPdfError::Font)?;
     let bold = Font::new(BOLD.to_vec().into(), 0).ok_or(MenuPdfError::Font)?;
     let mut doc = Document::new();

@@ -506,3 +506,108 @@ fn a_list_too_long_for_one_page_is_said() {
         "too_many_rows"
     );
 }
+
+// Use: the headings shops give their count column.
+#[test]
+fn a_count_under_any_heading_is_not_ignored() {
+    for heading in [
+        "banyaknya",
+        "pcs",
+        "unit",
+        "Qty.",
+        "jumlah barang",
+        "jumlah (pcs)",
+        "kuantiti",
+        "porsi",
+    ] {
+        let file = format!("keterangan,{heading},harga (Rp)\nsabun,3,5000\nberas,2 kg,70000\n");
+        assert_eq!(
+            refused(file.as_bytes(), "rapikan catatan pengeluaran saya"),
+            "no_line_totals",
+            "{heading}"
+        );
+    }
+    // A row number, a date or a note is not a count.
+    let file = b"no,waktu,keterangan,catatan,harga (Rp)\n1,1/12/2026,sabun,warung,5000\n2,2/12/2026,beras,,70000\n";
+    let desk = Desk::new("december", file, "rapikan catatan pengeluaran saya");
+    desk.run();
+    assert_eq!(desk.card()["total"], "Rp75.000");
+}
+
+// Use: a sheet that keeps a running total beside each expense.
+#[test]
+fn a_running_total_is_not_added_up() {
+    for heading in ["total (Rp)", "jumlah (Rp)"] {
+        let file =
+            format!("keterangan,harga (Rp),{heading}\nlistrik,400000,400000\nair,100000,500000\n");
+        let desk = Desk::new(
+            "december",
+            file.as_bytes(),
+            "rapikan catatan pengeluaran saya",
+        );
+        desk.run();
+        assert_eq!(desk.card()["total"], "Rp500.000", "{heading}");
+    }
+    // A column that is neither the running sum nor the price is not guessed at.
+    let file = b"keterangan,harga (Rp),total (Rp)\nsabun,5000,15000\nberas,70000,140000\n";
+    assert_eq!(
+        refused(file, "rapikan catatan pengeluaran saya"),
+        "no_line_totals"
+    );
+}
+
+// Use: one month, with the dates as phones and spreadsheets write them.
+#[test]
+fn one_month_is_read_from_any_usual_date() {
+    for (first, second) in [
+        ("12/1/2026", "12/15/2026"),
+        ("\"Selasa, 1 Des 2026\"", "\"Rabu, 2 Des 2026\""),
+        ("\"Tue, Dec 1 2026\"", "\"Wed, Dec 2 2026\""),
+    ] {
+        let file =
+            format!("date,description,amount (Rp)\n{first},rent,400000\n{second},school,100000\n");
+        let desk = Desk::new("december", file.as_bytes(), TIDY);
+        desk.run();
+        assert_eq!(desk.card()["total"], "Rp500.000", "{first}");
+    }
+    // A day past 12 says that the month is written first.
+    let file = b"date,description,amount (Rp)\n11/1/2026,rent,400000\n12/15/2026,school,100000\n";
+    assert_eq!(refused(file, TIDY), "several_months");
+}
+
+// Use: a fruit shop whose name starts with Total, as the last expense.
+#[test]
+fn a_shop_called_total_is_an_expense() {
+    let file = b"keterangan,jumlah (Rp)\nlistrik,400000\nTotal Buah Segar,85000\n";
+    let desk = Desk::new("december", file, "rapikan catatan pengeluaran saya");
+    desk.run();
+    let card = desk.card();
+    assert_eq!(card["items"], 2, "{card}");
+    assert_eq!(card["total"], "Rp485.000", "{card}");
+}
+
+// Use: a bank app's long transfer description.
+#[test]
+fn a_name_too_long_for_its_line_is_said() {
+    let name = "transfer untuk keperluan rumah tangga ".repeat(5);
+    let file = format!("keterangan,jumlah (Rp)\n{name},10000\n");
+    assert_eq!(
+        refused(file.as_bytes(), "rapikan catatan pengeluaran saya"),
+        "name_too_long"
+    );
+}
+
+// Use: "Rp." with its dot, in a table and in plain lines.
+#[test]
+fn rupiah_with_a_dot_is_read_from_a_file() {
+    for file in [
+        &b"keterangan,harga (Rp)\nsabun,Rp. 5.000\nberas,Rp.70.000\n"[..],
+        b"sabun Rp. 5.000\nberas Rp.70.000\n",
+    ] {
+        let desk = Desk::new("december", file, "rapikan catatan pengeluaran saya");
+        desk.run();
+        let card = desk.card();
+        assert_eq!(card["state"], "checked", "{card}");
+        assert_eq!(card["total"], "Rp75.000", "{card}");
+    }
+}

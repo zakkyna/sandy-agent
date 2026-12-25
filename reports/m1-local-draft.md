@@ -63,9 +63,10 @@ Use cases U24 and U44. The app side is not part of this, so no box of T06 is tic
 - A correction makes the next version. The older one still opens.
 - An unclear or missing item gets one question with ready answers.
 - "Tidy up this month's expenses from my file" and "Rapikan pengeluaran bulan ini dari file saya" give a list with the person's own title and a total. Sandy adds the rows, prints the sum, reads it back from the PDF and compares it in the check `total`. A wrong, missing or hidden total is never marked checked.
-- A total line that is already in the file is not added twice. It is the last line, with a name that starts with total, subtotal, jumlah, grand total or sub total. One that does not add up is named with both amounts and nothing is made.
-- In a table with a count beside the price of one, the total adds the line totals, never the prices of one. A price list from the same table shows the prices of one.
-- Nothing is made, and the reason is given, when such a table has no line totals (`no_line_totals`), when the sentence says this month and the file's dates fall in more than one month (`several_months`), or when the list does not fit one page (`too_many_rows`).
+- A total line that is already in the file is not added twice. It is the last line, with a name that starts with total, subtotal, jumlah, grand total or sub total. One that does not add up is named with both amounts and nothing is made. A last line with a name of its own, such as a shop called Total Buah Segar, is an expense when its amount is smaller than another line.
+- In a table with a count beside the price of one, the total adds the line totals, never the prices of one. A column under any heading that holds only quantities, such as 3 or 2 kg, is taken as a count. A price list from the same table shows the prices of one.
+- Without a count, a total or jumlah (Rp) column that repeats the price or keeps a running total is left out, and the prices are added.
+- Nothing is made, and the reason is given, when such a table has no line totals (`no_line_totals`), when the sentence says this month and the file's dates fall in more than one month (`several_months`), when the list does not fit one page (`too_many_rows`), or when a name does not fit two lines (`name_too_long`).
 
 The page picture of the December list was looked at: the title "December", eight rows, then a bold "Total" with Rp2.685.000. That is the sum in the fixture's key, worked out by hand.
 
@@ -109,8 +110,8 @@ A sentence with any other word starts no list, for example "make a pdf without p
 
 - No real model, no phone and no second computer.
 - A total or subtotal line in the middle of a file is read as an item and added. So is a last line whose name only ends in such a word, such as "Belanja total".
-- A count column is known by the headings qty, quantity, kuantitas, banyak and jml, or as jumlah or amount beside a price. In a table with a count, a total line that leaves the price cell empty is refused as an unclear amount.
-- "This month" is not compared with today's date: a file whose dates all fall in an older month is added up. Dates in numbers are read day first.
-- The app has no words yet for `no_line_totals`, `several_months` and `too_many_rows`. The app side of T06 shows its general line about something unclear in the file.
+- A column of numbers that is not a count, such as a code or a phone number, is also taken as one beside the price of one. The total is then refused (`no_line_totals`). A row number headed no, nomor or # is not. A count column under an unlisted heading that also holds words or fractions is not seen. In a table with a count, a total line that leaves the price cell empty is refused as an unclear amount.
+- "This month" is not compared with today's date: a file whose dates all fall in an older month is added up. Dates in numbers are read day first, unless one date in the file has a day past 12 in second place. A file written month first with no such day, such as 11/1 and 12/1, is read as two days of January.
+- The app has no words yet for `no_line_totals`, `several_months`, `too_many_rows` and `name_too_long`. The last one does not say which line. The app side of T06 shows its general line about something unclear in the file.
 - A total cannot be added to a list that was made without one. Sentences such as "add it up" without a file ask for the file.
 - The fixed rules do not read "48k", or a new list and a price change in one sentence. Both are answered with "not yet".
