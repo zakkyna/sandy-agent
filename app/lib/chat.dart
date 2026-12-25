@@ -242,6 +242,10 @@ String replyWords(AppLocalizations t, SandyReply reply) => switch (reply.code) {
     'total_in_file' => t.replyTotalDiffers(reply.stated ?? '', reply.sum ?? ''),
     'no_line_totals' => t.replyNoLineTotals,
     'several_months' => t.replySeveralMonths,
+    'unprintable_name' => t.replyUnprintable(
+      reply.item ?? '',
+      reply.name ?? '',
+    ),
     _ => t.replyFileUnclear(reply.name ?? ''),
   },
   SandyReplyCode.whichFile => t.replyWhichFile,

@@ -640,5 +640,16 @@
         "type": "String"
       }
     }
+  },
+  "replyUnprintable": "Sandy cannot print a sign in \"{item}\" from {name} yet. Remove the sign, then send the file again.",
+  "@replyUnprintable": {
+    "placeholders": {
+      "item": {
+        "type": "String"
+      },
+      "name": {
+        "type": "String"
+      }
+    }
   }
 }

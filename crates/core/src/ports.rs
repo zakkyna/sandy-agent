@@ -197,7 +197,7 @@ impl Said {
             Self::OneFileOnly => json!({"code":"one_file_only"}),
             Self::FileUnclear { name, reason } => {
                 let mut body = json!({"code":"file_unclear","name":name,"reason":reason["code"]});
-                for amount in ["stated", "sum"] {
+                for amount in ["stated", "sum", "item"] {
                     if let Some(value) = reason.get(amount) {
                         body[amount] = value.clone();
                     }

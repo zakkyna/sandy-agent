@@ -57,6 +57,8 @@ pub(crate) struct StoredList {
     /// Result id, version and title of the list the person has now.
     pub result: Option<(String, String, String)>,
     pub name: String,
+    /// The list is added up, so its rows are what the page was made of.
+    pub with_total: bool,
     /// The rows of that version, once nothing is left to do on the list.
     pub finished: Option<Vec<Row>>,
 }
@@ -174,9 +176,10 @@ impl Store {
             Option<String>,
             Option<String>,
             Option<String>,
+            String,
         );
         let rows: Vec<Row> = {
-            let mut stmt = db.prepare("SELECT w.id,w.token,w.state,w.message_id,i.reference,EXISTS(SELECT 1 FROM clarifications q WHERE q.work_id=w.id AND q.answered=0),r.id,r.version,json_extract(r.facts,'$.title'),json_extract(r.facts,'$.rows') FROM work w JOIN work_jobs j ON j.work_id=w.id JOIN work_inputs i ON i.work_id=w.id AND i.kind='source' AND i.purpose='basis' LEFT JOIN current_results c ON c.work_id=w.id LEFT JOIN results r ON r.id=c.result_id AND r.version=c.result_version WHERE w.channel_id=?1 ORDER BY w.rowid DESC").map_err(|_| RefusalCode::StorageUnavailable)?;
+            let mut stmt = db.prepare("SELECT w.id,w.token,w.state,w.message_id,i.reference,EXISTS(SELECT 1 FROM clarifications q WHERE q.work_id=w.id AND q.answered=0),r.id,r.version,json_extract(r.facts,'$.title'),json_extract(r.facts,'$.rows'),j.operation FROM work w JOIN work_jobs j ON j.work_id=w.id JOIN work_inputs i ON i.work_id=w.id AND i.kind='source' AND i.purpose='basis' LEFT JOIN current_results c ON c.work_id=w.id LEFT JOIN results r ON r.id=c.result_id AND r.version=c.result_version WHERE w.channel_id=?1 ORDER BY w.rowid DESC").map_err(|_| RefusalCode::StorageUnavailable)?;
             stmt.query_map([channel], |r| {
                 Ok((
                     r.get(0)?,
@@ -189,6 +192,7 @@ impl Store {
                     r.get(7)?,
                     r.get(8)?,
                     r.get(9)?,
+                    r.get(10)?,
                 ))
             })
             .map_err(|_| RefusalCode::StorageUnavailable)?
@@ -196,7 +200,9 @@ impl Store {
             .map_err(|_| RefusalCode::StorageUnavailable)?
         };
         let mut lists = Vec::new();
-        for (work, token, state, message, source_id, asking, id, version, title, now) in rows {
+        for (work, token, state, message, source_id, asking, id, version, title, now, operation) in
+            rows
+        {
             let mut messages = vec![message.clone()];
             let mut stmt = db.prepare("SELECT json_extract(body,'$.messageId') FROM directions WHERE work_id=?1 AND json_extract(body,'$.messageId') IS NOT NULL").map_err(|_| RefusalCode::StorageUnavailable)?;
             for named in stmt
@@ -217,6 +223,7 @@ impl Store {
                 .filter(|_| state == "finished" && result.is_some())
                 .and_then(|now| serde_json::from_str(&now).ok());
             lists.push(StoredList {
+                with_total: Operation::parse(&operation) == Some(Operation::ListTotalPdf),
                 finished,
                 stopped: state == "stopped",
                 work,

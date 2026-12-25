@@ -131,6 +131,7 @@ class SandyReply {
     this.reason,
     this.stated,
     this.sum,
+    this.item,
     this.amount,
     this.can = const [],
     this.choices = const [],
@@ -144,6 +145,9 @@ class SandyReply {
 
   /// The file's own total and the sum of its rows, when they differ.
   final String? stated, sum;
+
+  /// The name in the file that Sandy cannot print.
+  final String? item;
 
   /// The price that is already so.
   final String? amount;
@@ -528,7 +532,7 @@ List<SandyReply>? _replies(Object? json) {
     }) {
       final name = item['name'], reason = item['reason'];
       final stated = item['stated'], sum = item['sum'];
-      final amount = item['amount'];
+      final amount = item['amount'], unprintable = item['item'];
       final can = item['can'], choices = _fileChoices(item['choices']);
       if (choices == null) return null;
       replies.add(
@@ -540,6 +544,7 @@ List<SandyReply>? _replies(Object? json) {
           reason: reason is String ? reason : null,
           stated: stated is String ? stated : null,
           sum: sum is String ? sum : null,
+          item: unprintable is String ? unprintable : null,
           amount: amount is String ? amount : null,
           can: can is List ? can.whereType<String>().toList() : const [],
           choices: choices,

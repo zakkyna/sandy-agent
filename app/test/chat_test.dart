@@ -516,6 +516,17 @@ void main() {
         'has no total for each line',
         'tidak ada total per baris',
       ),
+      // Use: a menu copied from a chat app.
+      (
+        {
+          'code': 'file_unclear',
+          'name': 'warung.csv',
+          'reason': 'unprintable_name',
+          'item': 'nasi goreng \u{1f336}',
+        },
+        'cannot print a sign in "nasi goreng \u{1f336}"',
+        'belum bisa mencetak tanda di "nasi goreng \u{1f336}"',
+      ),
       (
         {
           'code': 'file_unclear',

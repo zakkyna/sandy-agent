@@ -237,6 +237,30 @@ fn pieces(cell: &str) -> Option<(u64, u64)> {
     }
 }
 
+/// Headings of a column that says which one of a thing a row is.
+const VARIANTS: [&str; 12] = [
+    "menu", "layanan", "ukuran", "size", "varian", "variant", "rasa", "jenis", "tipe", "type",
+    "kategori", "satuan",
+];
+
+/// Adds to rows with the same name what such a column says, where it differs.
+fn tell_apart(entries: &mut [(String, String)], records: &[Vec<String>], product: usize) {
+    let (first, rows) = (&records[0], &records[1..]);
+    let names: Vec<String> = entries.iter().map(|e| e.0.trim().to_lowercase()).collect();
+    for at in (0..first.len()).filter(|&at| at != product && header(&first[at], &VARIANTS)) {
+        for (row, name) in names.iter().enumerate() {
+            let differs = names
+                .iter()
+                .zip(rows)
+                .any(|(other, cells)| other == name && cells[at].trim() != rows[row][at].trim());
+            let cell = rows[row][at].trim();
+            if differs && !cell.is_empty() {
+                entries[row].0 = format!("{}, {cell}", entries[row].0);
+            }
+        }
+    }
+}
+
 pub fn read_price_list(
     bytes: &[u8],
     source_id: &str,
@@ -248,7 +272,9 @@ pub fn read_price_list(
     })?;
     let input = raw.trim_start_matches('\u{feff}');
     let bad = || Question::UnsupportedFormat { text: raw.into() };
-    let records = csv_records(input).ok_or_else(bad)?;
+    let mut records = csv_records(input).ok_or_else(bad)?;
+    // A spreadsheet or a note often ends in rows with nothing in them.
+    records.retain(|row| row.iter().any(|cell| !cell.trim().is_empty()));
     let first = records.first().ok_or_else(bad)?;
     let column = |names: &[&str]| first.iter().position(|h| header(h, names));
     let product = column(&[
@@ -265,9 +291,9 @@ pub fn read_price_list(
         "description",
         "pengeluaran",
         "keterangan",
-        "menu",
-        "layanan",
-    ]);
+    ])
+    // Beside one of the above, these say the kind of thing, not which one.
+    .or_else(|| column(&["menu", "layanan"]));
     let priced = column(&[
         "price",
         "price (rp)",
@@ -319,7 +345,7 @@ pub fn read_price_list(
         for line in input.lines() {
             let line = line.trim();
             if line.is_empty() {
-                return Err(bad());
+                continue;
             }
             let (name, amount) = line.rsplit_once(char::is_whitespace).ok_or_else(bad)?;
             let (name, amount) = if let Some(prefix) = [" Rp", " Rp.", " IDR"]
@@ -332,6 +358,9 @@ pub fn read_price_list(
             };
             entries.push((name.trim().to_string(), amount));
         }
+    }
+    if let (Some(product), false) = (product, plain) {
+        tell_apart(&mut entries, &records, product);
     }
     if entries.is_empty()
         || entries.len() > 500

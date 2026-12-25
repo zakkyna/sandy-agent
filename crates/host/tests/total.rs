@@ -879,3 +879,131 @@ fn a_long_name_takes_more_lines() {
         );
     }
 }
+
+impl Desk {
+    /// The next sentence in the chat.
+    fn say(&self, command: &str, text: &str) {
+        let reply = self.send(&message(command, text, None));
+        assert_eq!(reply["status"], "ok", "{reply}");
+        self.run();
+    }
+    fn answers(&self) -> Vec<Value> {
+        self.view()["replies"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default()
+    }
+}
+
+fn amounts(desk: &Desk, card: &Value) -> Vec<String> {
+    let read = pdf_of(desk, card);
+    read.rows
+        .iter()
+        .map(|row| format!("{} {}", row.name, row.amount))
+        .collect()
+}
+
+// Use: a month of spending with a sum after each group, and changes further down.
+#[test]
+fn a_price_after_a_subtotal_is_changed() {
+    let file = b"keterangan,jumlah (Rp)\nberas,70000\nsabun,5000\nSubtotal dapur,75000\nbensin,20000\nbensin,30000\nlistrik,400000\nair,100000\n";
+    let desk = Desk::new("belanja", file, "rapikan catatan pengeluaran saya");
+    desk.run();
+    desk.say("second", "listrik jadi 100rb");
+    assert_eq!(desk.answers(), Vec::<Value>::new());
+    let card = desk.card();
+    assert_eq!(card["version"], "2", "{card}");
+    assert_eq!(card["state"], "checked", "{card}");
+    assert_eq!(card["total"], "Rp325.000");
+    assert_eq!(card["changes"][0]["name"], "listrik");
+
+    desk.say("third", "air jadi 100rb");
+    assert_eq!(desk.answers()[0]["name"], "air", "{:?}", desk.answers());
+    assert_eq!(desk.card()["version"], "2");
+
+    desk.say("fourth", "bensin jadi 25rb");
+    let choices = desk.view()["questions"][0]["detail"]["choices"].clone();
+    assert_eq!(choices.as_array().map(Vec::len), Some(2), "{}", desk.view());
+    assert_eq!(choices[1]["amount"], "Rp30.000");
+}
+
+// Fault: a total written in the file that is wrong, or right, on a path that
+// was not asked to add up.
+#[test]
+fn a_total_line_of_the_file_is_never_an_item() {
+    let wrong = b"keterangan,jumlah (Rp)\nberas,70000\nsabun,5000\ntelur,30000\nTotal,150000\n";
+    assert_eq!(
+        refused(wrong, "Buat PDF dari december.csv"),
+        "total_in_file"
+    );
+
+    let right = b"keterangan,jumlah (Rp)\nberas,70000\nsabun,5000\ntelur,30000\nTotal,105000\n";
+    let desk = Desk::new("belanja", right, "Buat PDF dari belanja.csv");
+    desk.run();
+    let card = desk.card();
+    assert_eq!(
+        (&card["items"], &card["total"]),
+        (&json!(3), &json!("Rp105.000")),
+        "{card}"
+    );
+    desk.say("second", "beras jadi 80rb");
+    let card = desk.card();
+    assert_eq!(card["state"], "checked", "{card}");
+    assert_eq!(card["total"], "Rp115.000", "{card}");
+}
+
+// Fault: a spreadsheet export or a note that ends in empty rows.
+#[test]
+fn empty_rows_say_nothing() {
+    for file in [
+        "nama,harga (Rp)\nsoto,12000\nes teh,5000\n\n",
+        "nama,harga (Rp)\r\nsoto,12000\r\nes teh,5000\r\n,\r\n,\r\n",
+        "soto Rp12.000\nes teh Rp5.000\n\n",
+        "soto Rp12.000\r\nes teh Rp5.000\r\n \r\n",
+    ] {
+        let desk = Desk::new("warung", file.as_bytes(), "buatkan pdf daftar harga");
+        desk.run();
+        let card = desk.card();
+        assert_eq!(card["state"], "checked", "{file:?} {card}");
+        assert_eq!(card["items"], 2, "{file:?}");
+    }
+}
+
+// Use: a laundry's list with a service beside each item, and a menu with sizes.
+#[test]
+fn a_column_that_tells_two_items_apart_is_printed() {
+    for (file, rows) in [
+        (
+            "layanan,barang,harga (Rp)\nCuci kering,selimut,25000\nCuci kering,jas,30000\n",
+            ["selimut Rp25.000", "jas Rp30.000"],
+        ),
+        (
+            "menu,ukuran,harga (Rp)\nEs teh,kecil,5000\nEs teh,besar,7000\n",
+            ["Es teh, kecil Rp5.000", "Es teh, besar Rp7.000"],
+        ),
+    ] {
+        let desk = Desk::new("daftar", file.as_bytes(), "buatkan pdf daftar harga");
+        desk.run();
+        let card = desk.card();
+        assert_eq!(card["state"], "checked", "{card}");
+        assert_eq!(amounts(&desk, &card), rows);
+        // The name without what tells them apart still asks which one.
+        if file.starts_with("menu") {
+            desk.say("second", "es teh jadi 6rb");
+            let choices = desk.view()["questions"][0]["detail"]["choices"].clone();
+            assert_eq!(choices.as_array().map(Vec::len), Some(2), "{}", desk.view());
+        }
+    }
+}
+
+// Use: a warung's menu copied from a chat app, with a picture sign in a name.
+#[test]
+fn a_name_the_page_cannot_print_is_named() {
+    let file = "menu,harga (Rp)\nnasi goreng \u{1f336}\u{fe0f},15000\nes teh,5000\n";
+    let desk = Desk::new("warung", file.as_bytes(), "Buat PDF dari warung.csv");
+    desk.run();
+    let answer = desk.answers()[0].clone();
+    assert_eq!(answer["reason"], "unprintable_name", "{}", desk.view());
+    assert_eq!(answer["item"], "nasi goreng \u{1f336}\u{fe0f}");
+    assert_eq!(desk.view()["work"], json!([]));
+}

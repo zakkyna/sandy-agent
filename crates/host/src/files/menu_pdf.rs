@@ -175,6 +175,15 @@ fn page_starts(heights: &[f32], size: f32, with_total: bool) -> Vec<usize> {
     starts
 }
 
+/// The first name with a sign the page has no letter for.
+pub fn unprintable(list: &PriceList) -> Option<&str> {
+    let face = rustybuzz::Face::from_slice(REGULAR, 0)?;
+    list.rows
+        .iter()
+        .map(|row| row.name.as_str())
+        .find(|name| name.chars().any(|c| face.glyph_index(c).is_none()))
+}
+
 pub fn write_menu_pdf(menu: &MenuDocument) -> Result<Vec<u8>, MenuPdfError> {
     let face = rustybuzz::Face::from_slice(REGULAR, 0).ok_or(MenuPdfError::Font)?;
     let bold_face = rustybuzz::Face::from_slice(BOLD, 0).ok_or(MenuPdfError::Font)?;

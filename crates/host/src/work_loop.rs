@@ -13,7 +13,9 @@ use sandy_core::ports::{
 use sandy_core::protocol::RefusalCode;
 use sandy_core::use_cases::choose_target::{Listed, Pointers, Target, choose_target};
 use sandy_core::work::card::Row;
-use sandy_core::work::menu::{MenuContext, PriceList, Question, Rupiah, already_so, changes_list};
+use sandy_core::work::menu::{
+    MenuContext, PriceList, Question, Rupiah, already_so, changes_list, for_total,
+};
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
@@ -102,10 +104,15 @@ fn sentence(
                 // Only names and amounts are read, so no version is needed.
                 let rows =
                     read_price_list(&bytes, &list.source_id, "", DeclaredFormat::default()).ok()?;
-                Some(PriceList {
+                let rows = PriceList {
                     name: list.name.clone(),
                     ..rows
-                })
+                };
+                if list.with_total {
+                    for_total(rows).ok()
+                } else {
+                    Some(rows)
+                }
             })
         })
         .collect();
@@ -178,7 +185,6 @@ fn sentence(
 /// the first one. `now` holds the rows of the finished file, in its order.
 fn already(text: &str, list: &PriceList, now: &[Row]) -> Option<Said> {
     let mut list = list.clone();
-    list.rows.truncate(now.len());
     for (row, now) in list.rows.iter_mut().zip(now) {
         let digits: String = now.amount.chars().filter(char::is_ascii_digit).collect();
         row.amount = Rupiah(digits.parse().ok()?);

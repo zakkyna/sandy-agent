@@ -1,12 +1,14 @@
 //! A scripted stand-in for the model that T08b brings. It understands only the
 //! phrasings Core can ground and writes the list itself. server.rs names it in
 //! exactly one place, which is where the model replaces it.
-use crate::files::menu_pdf::{MenuDocument, write_menu_pdf};
+use crate::files::menu_pdf::{MenuDocument, unprintable, write_menu_pdf};
 use sandy_core::ports::{
     Assignment, Cancellation, Heard, Interpreter, Reading, Said, Worker, WorkerProposal,
     WorkerReply,
 };
-use sandy_core::work::menu::{Asked, Proposal, asked, for_total, reads_as_request, wants_total};
+use sandy_core::work::menu::{
+    Asked, Proposal, asked, for_total, has_sum_line, reads_as_request, wants_total,
+};
 use serde_json::json;
 use sha2::{Digest, Sha256};
 
@@ -35,7 +37,7 @@ impl Interpreter for Scripted {
                         name: file.name.clone(),
                     },
                     Ok(list) if reads_as_request(&heard.text, list) => {
-                        let with_total = wants_total(&heard.text, name);
+                        let with_total = wants_total(&heard.text, name) || has_sum_line(list);
                         let language = language(heard);
                         let spoken = heard.text.to_lowercase();
                         // "bulan ini" comes with Indonesian dates, day first.
@@ -49,6 +51,9 @@ impl Interpreter for Scripted {
                         match added_up {
                             Err(question) => unclear(question.detail()),
                             Ok(_) if other_months => unclear(json!({"code":"several_months"})),
+                            Ok(added) if unprintable(&added).is_some() => unclear(
+                                json!({"code":"unprintable_name","item":unprintable(&added)}),
+                            ),
                             Ok(_) => {
                                 return Reading::MakeList {
                                     source_id: file.source_id.clone(),
