@@ -1,6 +1,8 @@
 #!/bin/sh
-# usage: native/build.sh <folder>   Puts sandy-reader into that folder, where
-# sandy-host looks for it: beside its own program.
+# usage: native/build.sh <folder>   Puts sandy-reader and sandy-maker into that
+# folder, where sandy-host looks for them: beside its own program.
 set -eu
-env -i HOME="$HOME" PATH=/usr/bin:/bin xcrun swiftc -O -target "$(uname -m)-apple-macos12.0" \
-  -o "$1/sandy-reader" "$(dirname "$0")/reader.swift"
+for name in reader maker; do
+  env -i HOME="$HOME" PATH=/usr/bin:/bin xcrun swiftc -O -target "$(uname -m)-apple-macos12.0" \
+    -o "$1/sandy-$name" "$(dirname "$0")/$name.swift"
+done
