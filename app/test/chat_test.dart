@@ -320,6 +320,42 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
+  // Use: the words are not understood, and the person presses what Sandy
+  // offers. Then a first word with no file at all.
+  testWidgets('what Sandy offers after words it does not know works with one '
+      'press', (tester) async {
+    final host = Program().host();
+    await pumpApp(
+      tester,
+      DraftStore(tempDir()),
+      languages: ['id-ID'],
+      host: host,
+      ports: Ports(files: Picks([bakery]), transfer: HostTransfer(host)),
+      size: const Size(1000, 1400),
+    );
+    await tester.tap(byKey('example-0'));
+    await tester.pump();
+    await tester.enterText(byKey('composer'), 'bikin bagus buat dipajang');
+    await tester.tap(byKey('send'));
+    await until(tester, () => shows(byKey('reply')));
+    await tester.tap(find.text('Buat PDF dari bakery.csv'));
+    await until(tester, () => pageOf(tester) != null);
+    expect(find.textContaining('Sudah jadi.'), findsOneWidget);
+    // A real item of this list, put in the box for the amount to be changed.
+    await say(tester, 'warnanya kurang cerah');
+    await until(tester, () => shows(find.textContaining('Ubah banana bread')));
+    await tester.tap(find.textContaining('Ubah banana bread'));
+    await tester.pump();
+    expect(
+      find.descendant(
+        of: byKey('composer'),
+        matching: find.textContaining('Ubah banana bread jadi Rp'),
+      ),
+      findsWidgets,
+    );
+    await leave(tester);
+  });
+
   // Use: a price list longer than a page, and a price further down it.
   testWidgets('the card says which page it shows', (tester) async {
     const dishes = [
@@ -479,12 +515,9 @@ void main() {
     const answers = <(Map<String, Object?>, String, String)>[
       ({'code': 'needs_file'}, 'price list file', 'file daftar harga'),
       (
-        {
-          'code': 'cannot_do_yet',
-          'can': ['list_from_file', 'change_amount'],
-        },
-        'cannot do that yet',
-        'belum bisa Sandy kerjakan',
+        {'code': 'cannot_do_yet', 'can': <String>[]},
+        'Start with the file of your list',
+        'Mulai dengan file daftar Anda',
       ),
       ({'code': 'one_file_only'}, 'one file at a time', 'satu file saja'),
       (
@@ -817,8 +850,10 @@ void main() {
     await until(tester, () => pageOf(tester) != null);
     await say(tester, 'Change bread to 48,000');
     await until(tester, () => shows(find.byType(QuestionCard)));
-    expect(find.textContaining('line 1'), findsOneWidget);
-    await tester.tap(find.textContaining('line 2'));
+    expect(find.text('bread, Rp30.000'), findsOneWidget);
+    expect(find.text('bread, Rp45.000'), findsOneWidget);
+    expect(find.textContaining('line'), findsNothing);
+    await tester.tap(find.text('bread, Rp45.000'));
     await tester.pump();
     await until(
       tester,
@@ -868,6 +903,47 @@ void main() {
     await tester.pump();
     expect(host.sent, hasLength(1));
     expect(host.sent.single['scopeRef'], 'scope_new');
+  });
+
+  // Use: a list with the same item twice at the same price.
+  testWidgets('two items that read the same are told apart by which comes '
+      'first', (tester) async {
+    final host = FakeHost();
+    await pumpApp(
+      tester,
+      DraftStore(tempDir()),
+      languages: ['id-ID'],
+      host: host,
+    );
+    host.show(
+      messages: [message('m1', 'es teh jadi 6rb')],
+      work: [work('m1', 'waiting')],
+      questions: [
+        {
+          'questionId': 'q1',
+          'workId': 'work',
+          'messageId': 'm1',
+          'body': 'duplicate_name',
+          'detail': {
+            'code': 'duplicate_name',
+            'named': 'es teh',
+            'choices': [
+              for (final row in [1, 2])
+                {
+                  'choiceId': 'c$row',
+                  'name': 'Es teh',
+                  'row': row,
+                  'amount': 'Rp5.000',
+                  'change': {'kind': 'text_choice', 'text': 'es teh #$row'},
+                },
+            ],
+          },
+        },
+      ],
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Es teh yang pertama'), findsOneWidget);
+    expect(find.text('Es teh yang kedua'), findsOneWidget);
   });
 
   testWidgets('a running change can be stopped and taken up again', (

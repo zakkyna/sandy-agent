@@ -88,8 +88,8 @@ void main() {
 
   testWidgets('the screen says that it is an early version', (tester) async {
     for (final (language, before, after) in [
-      ('en-US', 'Early version', 'Not sent yet'),
-      ('id-ID', 'Versi awal', 'Belum terkirim'),
+      ('en-US', 'still a trial version', 'Not sent yet'),
+      ('id-ID', 'masih versi percobaan', 'Belum terkirim'),
     ]) {
       await pumpApp(tester, DraftStore(tempDir()), languages: [language]);
       expect(find.textContaining(before), findsOneWidget);

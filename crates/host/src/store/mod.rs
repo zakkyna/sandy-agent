@@ -765,7 +765,16 @@ fn attached_name(
 ) -> Result<Option<String>, RefusalCode> {
     db.query_row("SELECT json_extract(p.value,'$.name') FROM json_each(COALESCE((SELECT s.parts FROM queued_messages q JOIN queue_snapshots s ON s.queue_id=q.id AND s.revision=q.revision WHERE q.message_id=?1 AND q.state='claimed'),(SELECT json_extract(body,'$.parts') FROM messages WHERE id=?1))) p WHERE json_extract(p.value,'$.kind')='attachment' AND json_extract(p.value,'$.digest')='sha256:'||?2", params![message,digest], |r| r.get(0))
         .optional()
-        .map_err(|_| RefusalCode::StorageUnavailable)
+        .map_err(|_| RefusalCode::StorageUnavailable)?
+        .map_or_else(
+            // A request without a file is about one sent earlier in its chat.
+            || {
+                db.query_row("SELECT json_extract(p.value,'$.name') FROM messages own JOIN messages m ON m.channel_id=own.channel_id AND m.rowid<own.rowid, json_each(json_extract(m.body,'$.parts')) p WHERE own.id=?1 AND json_extract(p.value,'$.kind')='attachment' AND json_extract(p.value,'$.digest')='sha256:'||?2 ORDER BY m.rowid DESC LIMIT 1", params![message,digest], |r| r.get(0))
+                    .optional()
+                    .map_err(|_| RefusalCode::StorageUnavailable)
+            },
+            |name| Ok(Some(name)),
+        )
 }
 /// The accepted versions this one replaced, newest first.
 fn older_versions(db: &Connection, id: &str, version: &str) -> Result<Vec<String>, RefusalCode> {

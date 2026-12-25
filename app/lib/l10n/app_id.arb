@@ -200,9 +200,9 @@
   "resultItems": "Sudah jadi. {count, plural, one{{count} barang} other{{count} barang}}, dengan harga dari Anda",
   "thisComputer": "komputer ini",
   "failChanged": "Berubah sejak ditambahkan",
-  "earlyNote": "Versi awal. Sandy sudah bisa merapikan daftar dari satu file, menjumlahkan pengeluaran, dan mengubah harga.",
+  "earlyNote": "Sandy masih versi percobaan. Yang sudah bisa: merapikan daftar dari satu file, menjumlahkan pengeluaran, dan mengubah harga.",
   "exampleMenu": "Buatkan PDF menu",
-  "sentenceChange": "Ubah banana bread jadi 48.000",
+  "sentenceChange": "Ubah {name} jadi {amount}",
   "replyNeedsFile": "Tambahkan file daftar harga Anda, lalu kirim lagi.",
   "replyCannot": "Itu belum bisa Sandy kerjakan. Yang sudah bisa:",
   "replyOneFile": "Kirim satu file saja setiap kali.",
@@ -222,7 +222,6 @@
   "askTarget": "Barang mana yang mau diubah?",
   "askRounding": "Hasil hitungannya tidak bulat. Tulis harga barunya.",
   "askChange": "Apa yang perlu diubah? Tulis misalnya: ubah brownies jadi 35.000",
-  "rowNumber": "baris {row}",
   "aboutFile": "Mengubah: {title}",
   "openFailed": "File itu belum bisa dibuka. Coba lagi.",
   "changeHint": "Apa yang perlu diubah?",
@@ -235,5 +234,7 @@
   "replyNoLineTotals": "File ini mencatat banyaknya barang, tetapi tidak ada total per baris. Tambahkan kolom total per baris, lalu kirim lagi.",
   "replySeveralMonths": "Tanggal di file ini mungkin lebih dari satu bulan. Kirim file yang berisi bulan ini saja, atau tulis tanggalnya seperti 2 Des 2026.",
   "resultTotal": "Sudah jadi. {count, plural, one{{count} baris} other{{count} baris}}, totalnya {total}",
-  "replyUnprintable": "Sandy belum bisa mencetak tanda di \"{item}\" pada {name}. Hapus tandanya, lalu kirim lagi."
+  "replyUnprintable": "Sandy belum bisa mencetak tanda di \"{item}\" pada {name}. Hapus tandanya, lalu kirim lagi.",
+  "replyCannotNoFile": "Itu belum bisa Sandy kerjakan. Mulai dengan file daftar Anda.",
+  "nthItem": "{n, select, 1{{name} yang pertama} 2{{name} yang kedua} 3{{name} yang ketiga} 4{{name} yang keempat} 5{{name} yang kelima} other{{name} yang keenam}}"
 }

@@ -468,9 +468,7 @@ fn a_request_sandy_cannot_do_gets_one_honest_answer() {
     );
     assert_eq!(
         replies,
-        [
-            json!({"messageId":"weather","code":"cannot_do_yet","can":["list_from_file","change_amount"],"scripted":true})
-        ]
+        [json!({"messageId":"weather","code":"cannot_do_yet","can":[],"scripted":true})]
     );
     drop(workspace);
     let workspace = open(temp.path());

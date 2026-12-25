@@ -486,9 +486,19 @@
   },
   "thisComputer": "this computer",
   "failChanged": "Changed since you added it",
-  "earlyNote": "Early version. Sandy can tidy a list from one file, add up spending and change prices.",
+  "earlyNote": "Sandy is still a trial version. What works: tidying a list from one file, adding up spending and changing prices.",
   "exampleMenu": "Make the menu PDF",
-  "sentenceChange": "Change banana bread to 48,000",
+  "sentenceChange": "Change {name} to {amount}",
+  "@sentenceChange": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      },
+      "amount": {
+        "type": "String"
+      }
+    }
+  },
   "replyNeedsFile": "Add your price list file and send it again.",
   "replyCannot": "Sandy cannot do that yet. These work today:",
   "replyOneFile": "Send one file at a time.",
@@ -567,14 +577,6 @@
   "askTarget": "Which item should change?",
   "askRounding": "That does not come out as a whole number. Write the new price.",
   "askChange": "What should change? Write it like: change brownies to 35,000",
-  "rowNumber": "line {row}",
-  "@rowNumber": {
-    "placeholders": {
-      "row": {
-        "type": "int"
-      }
-    }
-  },
   "aboutFile": "Changing: {title}",
   "@aboutFile": {
     "placeholders": {
@@ -645,6 +647,18 @@
   "@replyUnprintable": {
     "placeholders": {
       "item": {
+        "type": "String"
+      },
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "replyCannotNoFile": "Sandy cannot do that yet. Start with the file of your list.",
+  "nthItem": "{n, select, 1{{name}, the first one} 2{{name}, the second one} 3{{name}, the third one} 4{{name}, the fourth one} 5{{name}, the fifth one} other{{name}, the sixth one}}",
+  "@nthItem": {
+    "placeholders": {
+      "n": {
         "type": "String"
       },
       "name": {

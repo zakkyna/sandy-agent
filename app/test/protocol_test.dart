@@ -133,7 +133,7 @@ void main() {
         ('unclear', SandyReplyCode.fileUnclear, true),
       ],
     );
-    expect(overview.replies[1].can, ['list_from_file', 'change_amount']);
+    expect(overview.replies[1].can, isEmpty);
     expect(
       (overview.replies[3].name, overview.replies[3].reason),
       ('notes.txt', 'unsupported_format'),

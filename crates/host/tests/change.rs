@@ -576,3 +576,60 @@ fn choice_fixture_matches_the_host() {
     .unwrap();
     assert_eq!(replies, fixture[1]["reply"]["view"]["replies"]);
 }
+
+// Use: the words are not understood the first time, and the person presses
+// what Sandy offers instead.
+#[test]
+fn a_list_asked_for_without_a_file_uses_the_file_sent_last() {
+    let desk = Desk::new();
+    let warung = b"menu,harga (Rp)\nnasi goreng,18000\nes teh,5000\n";
+    let unknown = desk.start("warung", warung, "bikin bagus buat dipajang di toko");
+    desk.run();
+    let answer = desk.answer(&unknown);
+    assert_eq!(answer["code"], "cannot_do_yet", "{answer}");
+    assert_eq!(answer["can"], json!(["list_from_file"]), "{answer}");
+    assert_eq!(answer["name"], "warung.csv", "{answer}");
+
+    desk.say("second", "Buat PDF dari warung.csv");
+    desk.run();
+    let card = desk.results()[0].clone();
+    assert_eq!(card["state"], "checked", "{card}");
+    assert_eq!(card["source"]["name"], "warung.csv", "{card}");
+    assert_eq!(card["title"], "Warung", "{card}");
+
+    // With a list, one real change of it is offered, and it works.
+    let unknown = desk.say("third", "warnanya kurang cerah");
+    desk.run();
+    let answer = desk.answer(&unknown);
+    assert_eq!(answer["can"], json!(["change_amount"]), "{answer}");
+    assert_eq!(
+        (&answer["name"], &answer["amount"]),
+        (&json!("nasi goreng"), &json!("Rp19.000")),
+        "{answer}"
+    );
+    desk.say("fourth", "Ubah nasi goreng jadi Rp19.000");
+    desk.run();
+    assert_eq!(desk.results()[0]["changes"][0]["after"], "Rp19.000");
+
+    // Asking for the file's list again keeps what was changed.
+    desk.say("fifth", "buatkan pdf menu");
+    desk.run();
+    let card = desk.results()[0].clone();
+    assert_eq!(card["state"], "checked", "{card}");
+    assert_eq!(desk.results().len(), 1, "{card}");
+    let kept = desk.number(
+        "SELECT count(*) FROM results WHERE status!='historical' AND facts LIKE '%19.000%'",
+    );
+    assert_eq!(kept, 1);
+}
+
+// Use: a first word to Sandy that is about no file at all.
+#[test]
+fn with_no_file_ever_sent_nothing_is_offered() {
+    let desk = Desk::new();
+    let weather = desk.say("first", "What is the weather tomorrow?");
+    let list = desk.say("second", "buatkan pdf menu");
+    desk.run();
+    assert_eq!(desk.answer(&weather)["can"], json!([]));
+    assert_eq!(desk.answer(&list)["code"], "needs_file");
+}

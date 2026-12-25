@@ -4,7 +4,7 @@ use crate::files::menu_pdf::title_for;
 use crate::files::price_list::{DeclaredFormat, read_price_list};
 use crate::run_work::{Step, run_next};
 use crate::store::attempts::{Lane, MenuJob};
-use crate::store::interpret::Unread;
+use crate::store::interpret::{Attached, Unread};
 use crate::workspace::Workspace;
 use sandy_core::ports::{
     Artifact, Artifacts, Documents, Heard, HeardFile, Interpreter, ListChoice, Operation, Reading,
@@ -12,7 +12,9 @@ use sandy_core::ports::{
 };
 use sandy_core::protocol::RefusalCode;
 use sandy_core::use_cases::choose_target::{Listed, Pointers, Target, choose_target};
-use sandy_core::work::menu::{PriceList, Question, changes_list};
+use sandy_core::work::menu::{
+    Asked, PriceList, Question, Rupiah, asked, changes_list, format_rupiah,
+};
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
@@ -42,10 +44,9 @@ impl Documents for Inputs<'_> {
     }
 }
 
-fn heard(workspace: &Workspace, message: &Unread) -> Heard {
+fn read_files(workspace: &Workspace, files: &[Attached]) -> Vec<HeardFile> {
     let documents = Inputs(&workspace.files);
-    let files = message
-        .files
+    files
         .iter()
         .map(|file| {
             let source_id = source_id(file.size, &file.digest);
@@ -73,12 +74,47 @@ fn heard(workspace: &Workspace, message: &Unread) -> Heard {
                 list,
             }
         })
-        .collect();
-    Heard {
-        text: message.text.clone(),
-        output_language: message.output_language.clone(),
-        files,
+        .collect()
+}
+
+/// What Sandy can do for a message it does not understand: a list from the
+/// file in question, or a new price in the list made of it.
+fn what_works(
+    workspace: &Workspace,
+    session: &Session,
+    message: &Unread,
+    files: &[HeardFile],
+) -> Result<Said, RefusalCode> {
+    let earlier;
+    let files = if files.is_empty() {
+        earlier = read_files(workspace, &workspace.store.last_files(&message.message)?);
+        &earlier
+    } else {
+        files
+    };
+    let (mut name, mut amount) = (None, None);
+    if let [file] = files
+        && let Ok(list) = &file.list
+    {
+        let lists = workspace.store.lists(session, &message.channel)?;
+        match lists
+            .iter()
+            .find(|own| !own.stopped && own.source_id == file.source_id)
+        {
+            None => name = Some(file.name.clone()),
+            Some(own) => {
+                let offered = own.finished.iter().flatten().find_map(|row| {
+                    let digits: String = row.amount.chars().filter(char::is_ascii_digit).collect();
+                    let thousands = digits.parse::<u64>().ok()? / 1000 + 1;
+                    let new = format_rupiah(Rupiah(thousands.checked_mul(1000)?));
+                    let sentence = format!("ubah {} jadi {new}", row.name);
+                    changes_list(&sentence, list).then(|| (row.name.clone(), new))
+                });
+                (name, amount) = offered.unzip();
+            }
+        }
     }
+    Ok(Said::CannotDoYet { name, amount })
 }
 
 /// What one sentence about an existing list comes to.
@@ -156,7 +192,10 @@ fn sentence(
                 .as_ref()
                 .is_some_and(|rows| !changes_list(&message.text, rows))
             {
-                Sentence::Say(Said::CannotDoYet)
+                Sentence::Say(Said::CannotDoYet {
+                    name: None,
+                    amount: None,
+                })
             } else {
                 Sentence::Correct {
                     work: list.work.clone(),
@@ -193,16 +232,56 @@ pub fn read_next(
         )
     };
     for message in workspace.store.unread(&session)? {
-        let heard = heard(workspace, &message);
-        let done = match interpreter.interpret(&heard) {
-            Reading::Say(said) => say(&message.message, said),
-            Reading::Change => match sentence(workspace, &session, &message)? {
-                Sentence::Say(said) => say(&message.message, said),
-                // The list may have moved meanwhile. The next round reads again.
-                Sentence::Correct { work, token } => workspace
+        let mut heard = Heard {
+            text: message.text.clone(),
+            output_language: message.output_language.clone(),
+            files: read_files(workspace, &message.files),
+        };
+        // A request for a list without a file means the file sent last here.
+        // The list already made of it keeps what was changed since.
+        let mut made = None;
+        if heard.files.is_empty() {
+            let last = workspace.store.last_files(&message.message)?;
+            if let [file] = &last[..]
+                && asked(&message.text, &file.name) == Some(Asked::Make)
+            {
+                let source = source_id(file.size, &file.digest);
+                made = workspace
                     .store
-                    .correct(&session, &message, (&work, &token), &id("chg_")?)
-                    .map(|_| ()),
+                    .lists(&session, &message.channel)?
+                    .into_iter()
+                    .find(|list| !list.stopped && list.source_id == source);
+                heard.files = read_files(workspace, &last);
+            }
+        }
+        let reading = match made {
+            Some(_) => Reading::Change,
+            None => interpreter.interpret(&heard),
+        };
+        let reply = |said| {
+            let said = match said {
+                Said::CannotDoYet { .. } => {
+                    what_works(workspace, &session, &message, &heard.files)?
+                }
+                said => said,
+            };
+            say(&message.message, said)
+        };
+        // The list may have moved meanwhile. The next round reads again.
+        let correct = |work: &str, token: &str| {
+            workspace
+                .store
+                .correct(&session, &message, (work, token), &id("chg_")?)
+                .map(|_| ())
+        };
+        let done = match reading {
+            Reading::Say(said) => reply(said),
+            Reading::Change => match made {
+                Some(list) => correct(&list.work, &list.token),
+                None => match sentence(workspace, &session, &message)? {
+                    Sentence::Say(said) => reply(said),
+                    Sentence::Correct { work, token } => correct(&work, &token),
+                },
             },
             Reading::MakeList {
                 source_id,

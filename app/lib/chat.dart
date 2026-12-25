@@ -234,7 +234,8 @@ ResultView resultView(ResultCard card) {
 /// The sentence for an answer the program gave without doing the work.
 String replyWords(AppLocalizations t, SandyReply reply) => switch (reply.code) {
   SandyReplyCode.needsFile => t.replyNeedsFile,
-  SandyReplyCode.cannotDoYet => t.replyCannot,
+  SandyReplyCode.cannotDoYet =>
+    reply.can.isEmpty ? t.replyCannotNoFile : t.replyCannot,
   SandyReplyCode.oneFileOnly => t.replyOneFile,
   SandyReplyCode.fileUnclear => switch (reply.reason) {
     'unsupported_format' => t.replyFileUnreadable(reply.name ?? ''),
@@ -277,6 +278,7 @@ class ChatTurn extends StatelessWidget {
     required this.turn,
     required this.chat,
     required this.onSentence,
+    required this.onAddFile,
     required this.onChoose,
     required this.onOffer,
     required this.onOpen,
@@ -290,15 +292,18 @@ class ChatTurn extends StatelessWidget {
   final Turn turn;
   final Chat chat;
 
-  /// Puts a sentence that works today into the box.
+  /// Puts a sentence that works today into the box, to be changed first.
   final ValueChanged<String> onSentence;
+
+  /// Opens the choice of a file. Null where there is none to open.
+  final VoidCallback? onAddFile;
 
   /// Sends the message again, now about one file. Null once something newer
   /// was sent, so that one change is never made twice.
   final ValueChanged<FileChoice>? onChoose;
 
-  /// Sends the file of this message again, with the sentence Sandy offers for
-  /// it. Null like [onChoose].
+  /// Sends the sentence Sandy offers, with the files of this message if it had
+  /// any. Null like [onChoose].
   final ValueChanged<String>? onOffer;
   final ValueChanged<ResultCard> onOpen;
   final ValueChanged<ResultCard> onRevise;
@@ -407,16 +412,21 @@ class ChatTurn extends StatelessWidget {
     );
   }
 
+  /// Name and price. Items that read the same in both are told apart by which
+  /// comes first, as no list on the screen has line numbers.
   String _choice(
     AppLocalizations t,
     SandyQuestion question,
     QuestionChoice choice,
-  ) => [
-    choice.name,
-    choice.amount,
-    if (question.code == 'duplicate_name' && choice.row != null)
-      t.rowNumber(choice.row!),
-  ].join(', ');
+  ) {
+    final alike = [
+      for (final other in question.choices)
+        if (other.name == choice.name && other.amount == choice.amount) other,
+    ];
+    return question.code == 'duplicate_name' && alike.length > 1
+        ? t.nthItem('${alike.indexOf(choice) + 1}', choice.name)
+        : '${choice.name}, ${choice.amount}';
+  }
 
   /// Two files that read the same are told apart by their order, which is the
   /// newest first.
@@ -445,15 +455,24 @@ class ChatTurn extends StatelessWidget {
             ),
           ),
           if (onOffer case final offer?
-              when reply.code == SandyReplyCode.whatToDo)
+              when reply.code == SandyReplyCode.whatToDo ||
+                  reply.can.contains('list_from_file'))
             press(
               t.sentenceFromFile(reply.name ?? ''),
               () => offer(t.sentenceFromFile(reply.name ?? '')),
             ),
-          if (reply.can.contains('list_from_file'))
-            press(t.exampleMenu, () => onSentence(t.exampleMenu)),
+          // Not sent at once: the amount is only a suggestion.
           if (reply.can.contains('change_amount'))
-            press(t.sentenceChange, () => onSentence(t.sentenceChange)),
+            press(
+              t.sentenceChange(reply.name ?? '', reply.amount ?? ''),
+              () => onSentence(
+                t.sentenceChange(reply.name ?? '', reply.amount ?? ''),
+              ),
+            ),
+          if (onAddFile case final add?
+              when reply.code == SandyReplyCode.cannotDoYet &&
+                  reply.can.isEmpty)
+            press(t.attach, add),
           if (onChoose case final choose?)
             for (final (i, choice) in reply.choices.indexed)
               press(_fileLabel(t, reply.choices, i), () => choose(choice)),

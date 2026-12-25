@@ -160,7 +160,12 @@ pub enum Said {
         name: String,
     },
     NeedsFile,
-    CannotDoYet,
+    /// With the thing that does work here: a list from the file `name`, or with
+    /// `amount` too, a new price for the item `name`.
+    CannotDoYet {
+        name: Option<String>,
+        amount: Option<String>,
+    },
     OneFileOnly,
     FileUnclear {
         name: String,
@@ -191,9 +196,15 @@ impl Said {
         let mut body = match self {
             Self::WhatToDo { name } => json!({"code":"what_to_do","name":name}),
             Self::NeedsFile => json!({"code":"needs_file"}),
-            Self::CannotDoYet => {
-                json!({"code":"cannot_do_yet","can":["list_from_file","change_amount"]})
-            }
+            Self::CannotDoYet { name, amount } => match (name, amount) {
+                (None, _) => json!({"code":"cannot_do_yet","can":[]}),
+                (Some(name), None) => {
+                    json!({"code":"cannot_do_yet","can":["list_from_file"],"name":name})
+                }
+                (Some(name), Some(amount)) => {
+                    json!({"code":"cannot_do_yet","can":["change_amount"],"name":name,"amount":amount})
+                }
+            },
             Self::OneFileOnly => json!({"code":"one_file_only"}),
             Self::FileUnclear { name, reason } => {
                 let mut body = json!({"code":"file_unclear","name":name,"reason":reason["code"]});

@@ -2438,6 +2438,7 @@ class GeneralScreenState extends State<GeneralScreen>
       composer.insertText(sentence);
       _focus.requestFocus();
     },
+    onAddFile: widget.ports.files == null ? null : browse,
     onChoose: _latest(turn)
         ? (choice) => _sendAbout(turn.message, choice)
         : null,

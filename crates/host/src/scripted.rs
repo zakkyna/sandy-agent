@@ -14,6 +14,12 @@ use sha2::{Digest, Sha256};
 
 pub struct Scripted;
 
+/// What works here is for the host to say, which knows the chat.
+const CANNOT: Said = Said::CannotDoYet {
+    name: None,
+    amount: None,
+};
+
 impl Interpreter for Scripted {
     fn interpret(&self, heard: &Heard) -> Reading {
         let name = match heard.files.as_slice() {
@@ -64,11 +70,11 @@ impl Interpreter for Scripted {
                         }
                     }
                     Err(question) if asked => unclear(question.detail()),
-                    _ => Said::CannotDoYet,
+                    _ => CANNOT,
                 }
             }
             [_, _, ..] if asked => Said::OneFileOnly,
-            _ => Said::CannotDoYet,
+            _ => CANNOT,
         };
         Reading::Say(said)
     }
