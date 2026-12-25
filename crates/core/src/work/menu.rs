@@ -393,19 +393,22 @@ fn says_the_new_amount(clause: &str) -> Option<(&str, &str)> {
         .iter()
         .filter(|word| **word != " sekarang " || clause.starts_with("harga "))
         .find_map(|word| clause.split_once(word))
-        .filter(|(_, after)| {
-            after
-                .trim_start_matches("rp")
-                .trim_start_matches("idr")
-                .trim_start_matches('.')
-                .trim_start()
-                .starts_with(|c: char| c.is_ascii_digit())
-        })
+        .filter(|(_, after)| starts_amount(after))
+}
+
+/// Whether a number comes first, with or without its currency.
+fn starts_amount(s: &str) -> bool {
+    s.trim_start_matches("rp")
+        .trim_start_matches("idr")
+        .trim_start_matches('.')
+        .trim_start()
+        .starts_with(|c: char| c.is_ascii_digit())
 }
 
 /// Whether a clause begins with the product `name`, with or without its place,
 /// and goes on to a new amount. A product may be called what a verb is, such as
-/// "ganti oli". "sekarang" needs "harga", which no name comes before.
+/// "ganti oli". "sekarang" needs "harga", which no name comes before. Words
+/// after the amount, as in "jadi 50rb aja", are asked about as the amount.
 fn names_then_amount(clause: &str, name: &str) -> bool {
     let Some(mut rest) = clause.strip_prefix(&encode_name(name)) else {
         return false;
@@ -416,7 +419,7 @@ fn names_then_amount(clause: &str, name: &str) -> bool {
     NEW_AMOUNT
         .iter()
         .filter(|word| **word != " sekarang ")
-        .any(|word| rest.strip_prefix(word).is_some_and(is_amount))
+        .any(|word| rest.strip_prefix(word).is_some_and(starts_amount))
 }
 
 /// "buat es teh jadi 5rb" changes the tea, not a product called "buat es teh".
@@ -1525,6 +1528,18 @@ mod tests {
             ("buat foto jadi 11rb", "Foto=11000"),
         ] {
             assert_eq!(outcome(text, &shop), expected, "{text}");
+        }
+    }
+
+    // Use: a workshop owner who adds a chat word after the new amount.
+    #[test]
+    fn a_chat_word_after_the_amount_keeps_the_product_named_like_a_verb() {
+        let workshop = list(
+            "harga.csv",
+            &[("Ganti oli", 45_000), ("Tambal ban", 15_000)],
+        );
+        for text in ["ganti oli jadi 50rb aja", "ganti oli jadi 50rb ya kak"] {
+            assert_eq!(outcome(text, &workshop), "ask unclear_amount", "{text}");
         }
     }
 
