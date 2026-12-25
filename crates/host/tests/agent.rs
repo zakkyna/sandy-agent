@@ -2312,3 +2312,61 @@ fn a_file_handed_over_again_is_as_new_as_that_answer() {
         &done("keep", &[])
     );
 }
+
+/// The real tools, held before a call runs until the test has looked.
+struct Held {
+    tools: sandy_host::tools::Toolbox,
+    begun: std::sync::mpsc::Sender<()>,
+    go: std::sync::Mutex<std::sync::mpsc::Receiver<()>>,
+}
+impl Tools for Held {
+    fn specs(&self) -> Vec<ToolSpec> {
+        self.tools.specs()
+    }
+    fn about(&self, folder: &std::path::Path, call: &sandy_core::agent::Call) -> Vec<String> {
+        self.tools.about(folder, call)
+    }
+    fn run(
+        &self,
+        folder: &std::path::Path,
+        call: &sandy_core::agent::Call,
+        stop: &dyn Cancellation,
+    ) -> Outcome {
+        self.begun.send(()).unwrap();
+        self.go.lock().unwrap().recv().unwrap();
+        self.tools.run(folder, call, stop)
+    }
+    fn open(
+        &self,
+        file: &std::path::Path,
+        stop: &dyn Cancellation,
+    ) -> Result<sandy_core::agent::Opened, String> {
+        self.tools.open(file, stop)
+    }
+}
+
+// Use: five notes are read at once. The line that says what Sandy does can say
+// how many, not only the first name.
+#[test]
+fn what_sandy_is_reading_says_how_many_files() {
+    let desk = Desk::new();
+    let names = ["a.txt", "b.txt", "c.txt", "d.txt", "e.txt"];
+    let files: Vec<(&str, &[u8])> = names.iter().map(|name| (*name, &b"1"[..])).collect();
+    desk.ask("Add these up", &files);
+    let paths: Vec<String> = names.iter().map(|n| format!("attached/{n}")).collect();
+    let brain = Prepared::new([call("c", "read_file", json!({"paths":paths})), say("5")]);
+    let (begun, begins) = std::sync::mpsc::channel();
+    let (go, gone) = std::sync::mpsc::channel();
+    let tools = Held {
+        tools: sandy_host::tools::Toolbox::new(),
+        begun,
+        go: std::sync::Mutex::new(gone),
+    };
+    std::thread::scope(|scope| {
+        scope.spawn(|| run_until_idle(desk.workspace(), &brain, &tools));
+        begins.recv().unwrap();
+        let doing = desk.turn(0)["work"]["doing"].clone();
+        go.send(()).unwrap();
+        assert_eq!(doing, json!({"kind":"read","file":"a.txt","count":5}));
+    });
+}

@@ -503,4 +503,28 @@ void main() {
       expect(find.textContaining(said), findsOneWidget);
     }
   });
+
+  // Use: five receipts are read at once.
+  testWidgets('the working line says how many files are read', (tester) async {
+    for (final (language, said) in const [
+      ('en-US', 'Reading 5 files'),
+      ('id-ID', 'Membaca 5 file'),
+    ]) {
+      await start(
+        tester,
+        language: language,
+        turns: [
+          turn(
+            'm1',
+            'Add these up',
+            work: work(
+              'running',
+              doing: {'kind': 'read', 'file': 'a.jpg', 'count': 5},
+            ),
+          ),
+        ],
+      );
+      expect(find.text(said), findsOneWidget);
+    }
+  });
 }

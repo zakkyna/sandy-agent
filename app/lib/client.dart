@@ -240,9 +240,12 @@ class BrainReply extends HostReply {
 enum ToolKind { read, write, run }
 
 class Doing {
-  const Doing(this.kind, [this.file]);
+  const Doing(this.kind, [this.file, this.count]);
   final ToolKind kind;
   final String? file;
+
+  /// How many files it is about, when more than one.
+  final int? count;
 }
 
 /// Why a job stands still.
@@ -569,7 +572,11 @@ WorkItem _workItem(Map<Object?, Object?> item) {
     _as<String>(item['revision']),
     doing: doing == null
         ? null
-        : Doing(_kind(doing['kind']), _as<String?>(doing['file'])),
+        : Doing(
+            _kind(doing['kind']),
+            _as<String?>(doing['file']),
+            _as<int?>(doing['count']),
+          ),
     trouble: trouble == null ? null : _as<Trouble>(_trouble[trouble['code']]),
     until: until == null ? null : DateTime.fromMillisecondsSinceEpoch(until),
   );

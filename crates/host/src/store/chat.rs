@@ -171,12 +171,12 @@ impl Store {
                 let doing = if state == WorkState::Running {
                     err(db.query_row("SELECT kind,files FROM calls WHERE work_id=?1 AND begun IS NOT NULL AND ended IS NULL ORDER BY step DESC,ordinal LIMIT 1", [&work_id], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))).optional())?
                         .and_then(|(kind, files)| {
+                            let files: Vec<String> =
+                                serde_json::from_str(&files).unwrap_or_default();
                             Some(Doing {
                                 kind: Kind::parse(&kind)?,
-                                file: serde_json::from_str::<Vec<String>>(&files)
-                                    .unwrap_or_default()
-                                    .into_iter()
-                                    .next(),
+                                count: (files.len() > 1).then_some(files.len() as u32),
+                                file: files.into_iter().next(),
                             })
                         })
                 } else {

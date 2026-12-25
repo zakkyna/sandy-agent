@@ -105,6 +105,7 @@ class Chat extends ChangeNotifier {
 /// One line about what Sandy does now, in the app's words.
 String doingWords(AppLocalizations t, Doing? doing) => switch (doing) {
   null => t.doingThinking,
+  Doing(kind: ToolKind.read, :final count?) => t.doingRead(t.fileCount(count)),
   Doing(kind: ToolKind.read, :final file?) => t.doingRead(file),
   Doing(kind: ToolKind.read) => t.doingLook,
   Doing(kind: ToolKind.write, :final file?) => t.doingWrite(file),
