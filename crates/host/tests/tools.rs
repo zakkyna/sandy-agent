@@ -921,50 +921,6 @@ fn a_file_that_runs_when_opened_is_not_handed_over() {
     }
 }
 
-/// A PDF whose page draws a form that draws the next one twice, `deep` times.
-fn nested_forms(deep: usize) -> Vec<u8> {
-    let form = |number: usize| {
-        let draws = if number < deep {
-            "/N Do /N Do"
-        } else {
-            "0 0 1 1 re f"
-        };
-        let resources = if number < deep {
-            format!("/Resources<</XObject<</N {} 0 R>>>>", number + 5)
-        } else {
-            String::new()
-        };
-        format!(
-            "<</Type/XObject/Subtype/Form/BBox[0 0 9 9]{resources}/Length {}>>stream\n{draws}\nendstream",
-            draws.len()
-        )
-    };
-    let mut objects = vec![
-        "<</Type/Catalog/Pages 2 0 R>>".to_string(),
-        "<</Type/Pages/Kids[3 0 R]/Count 1>>".into(),
-        "<</Type/Page/Parent 2 0 R/MediaBox[0 0 100 100]/Contents 4 0 R/Resources<</XObject<</N 5 0 R>>>>>>".into(),
-        "<</Length 5>>stream\n/N Do\nendstream".into(),
-    ];
-    // Object 5 is the first form.
-    objects.extend((1..=deep).map(form));
-    pdf(&objects)
-}
-
-fn pdf(objects: &[String]) -> Vec<u8> {
-    let mut pdf = String::from("%PDF-1.4\n");
-    let mut table = format!("xref\n0 {}\n0000000000 65535 f \n", objects.len() + 1);
-    for (at, object) in objects.iter().enumerate() {
-        table.push_str(&format!("{:010} 00000 n \n", pdf.len()));
-        pdf.push_str(&format!("{} 0 obj\n{object}\nendobj\n", at + 1));
-    }
-    let start = pdf.len();
-    pdf.push_str(&format!(
-        "{table}trailer\n<</Size {}/Root 1 0 R>>\nstartxref\n{start}\n%%EOF\n",
-        objects.len() + 1
-    ));
-    pdf.into_bytes()
-}
-
 #[cfg(not(target_os = "macos"))]
 // Use: a person runs Sandy on Linux.
 #[test]
@@ -1638,5 +1594,49 @@ for f in out/*.none; do echo "$f"; done
              sips -s format heic work/a.png --out work/a.heic",
         );
         assert!(!text.contains("sysctlbyname"), "{text}");
+    }
+
+    /// A PDF whose page draws a form that draws the next one twice, `deep` times.
+    fn nested_forms(deep: usize) -> Vec<u8> {
+        let form = |number: usize| {
+            let draws = if number < deep {
+                "/N Do /N Do"
+            } else {
+                "0 0 1 1 re f"
+            };
+            let resources = if number < deep {
+                format!("/Resources<</XObject<</N {} 0 R>>>>", number + 5)
+            } else {
+                String::new()
+            };
+            format!(
+                "<</Type/XObject/Subtype/Form/BBox[0 0 9 9]{resources}/Length {}>>stream\n{draws}\nendstream",
+                draws.len()
+            )
+        };
+        let mut objects = vec![
+            "<</Type/Catalog/Pages 2 0 R>>".to_string(),
+            "<</Type/Pages/Kids[3 0 R]/Count 1>>".into(),
+            "<</Type/Page/Parent 2 0 R/MediaBox[0 0 100 100]/Contents 4 0 R/Resources<</XObject<</N 5 0 R>>>>>>".into(),
+            "<</Length 5>>stream\n/N Do\nendstream".into(),
+        ];
+        // Object 5 is the first form.
+        objects.extend((1..=deep).map(form));
+        pdf(&objects)
+    }
+
+    fn pdf(objects: &[String]) -> Vec<u8> {
+        let mut pdf = String::from("%PDF-1.4\n");
+        let mut table = format!("xref\n0 {}\n0000000000 65535 f \n", objects.len() + 1);
+        for (at, object) in objects.iter().enumerate() {
+            table.push_str(&format!("{:010} 00000 n \n", pdf.len()));
+            pdf.push_str(&format!("{} 0 obj\n{object}\nendobj\n", at + 1));
+        }
+        let start = pdf.len();
+        pdf.push_str(&format!(
+            "{table}trailer\n<</Size {}/Root 1 0 R>>\nstartxref\n{start}\n%%EOF\n",
+            objects.len() + 1
+        ));
+        pdf.into_bytes()
     }
 }
