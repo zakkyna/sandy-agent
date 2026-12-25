@@ -36,6 +36,9 @@ pub struct PriceList {
     pub line_totals: Option<Vec<Rupiah>>,
     /// The file's dates fall in more than one month.
     pub several_months: bool,
+    /// They do so too when numbers that could be read either way are read
+    /// month first, as in the US.
+    pub several_months_either_way: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -178,26 +181,6 @@ fn sum(rows: &[PriceRow]) -> Result<Rupiah, Question> {
         })
 }
 
-/// What a total line is called, besides what starts it.
-const TOTAL_WORDS: [&str; 16] = [
-    "total",
-    "subtotal",
-    "sub",
-    "grand",
-    "jumlah",
-    "semua",
-    "keseluruhan",
-    "belanja",
-    "pengeluaran",
-    "expenses",
-    "bulan",
-    "ini",
-    "this",
-    "month",
-    "rp",
-    "idr",
-];
-
 fn name_words(name: &str) -> Vec<String> {
     words(name)
         .iter()
@@ -231,18 +214,11 @@ pub fn for_total(mut list: PriceList) -> Result<PriceList, Question> {
     let Some((last, rows)) = list.rows.split_last() else {
         return Ok(list);
     };
-    let name = name_words(&last.name);
-    if rows.is_empty() || !starts_as_total(&name) {
+    if rows.is_empty() || !starts_as_total(&name_words(&last.name)) {
         return Ok(list);
     }
     let (stated, sum) = (last.amount, sum(rows)?);
     if stated != sum {
-        // A sum is never smaller than its biggest part, so a smaller amount
-        // under a name of its own, such as a shop's, is an expense.
-        let own_name = name.iter().any(|w| !TOTAL_WORDS.contains(&w.as_str()));
-        if own_name && rows.iter().any(|row| row.amount.0 > stated.0) {
-            return Ok(list);
-        }
         return Err(Question::TotalInFile { stated, sum });
     }
     list.rows.pop();
@@ -425,6 +401,22 @@ fn says_the_new_amount(clause: &str) -> Option<(&str, &str)> {
                 .trim_start()
                 .starts_with(|c: char| c.is_ascii_digit())
         })
+}
+
+/// Whether a clause begins with the product `name`, with or without its place,
+/// and goes on to a new amount. A product may be called what a verb is, such as
+/// "ganti oli". "sekarang" needs "harga", which no name comes before.
+fn names_then_amount(clause: &str, name: &str) -> bool {
+    let Some(mut rest) = clause.strip_prefix(&encode_name(name)) else {
+        return false;
+    };
+    if let Some(place) = rest.strip_prefix(" #") {
+        rest = place.trim_start_matches(|c: char| c.is_ascii_digit());
+    }
+    NEW_AMOUNT
+        .iter()
+        .filter(|word| **word != " sekarang ")
+        .any(|word| rest.strip_prefix(word).is_some_and(is_amount))
 }
 
 /// "buat es teh jadi 5rb" changes the tea, not a product called "buat es teh".
@@ -948,10 +940,10 @@ pub fn ground_instruction(instruction: &str, context: &MenuContext) -> Result<Di
                 text,
             });
         }
-        // A product may be called what a verb is: "ganti oli", "cetak foto".
-        let starts_with_product = says_the_new_amount(part)
-            .is_some_and(|(before, _)| names.iter().any(|name| encode_name(name) == before));
-        let (mut op, rest) = starts_with_product
+        // A product's name wins over a verb. The names are longest first.
+        let (mut op, rest) = names
+            .iter()
+            .any(|name| names_then_amount(part, name))
             .then_some(("set", part))
             .or_else(|| {
                 VERBS
@@ -1241,6 +1233,7 @@ mod tests {
             rows,
             line_totals: None,
             several_months: false,
+            several_months_either_way: false,
         }
     }
 
@@ -1515,18 +1508,41 @@ mod tests {
                 ("Format ulang", 60_000),
                 ("Oli", 45_000),
                 ("Ganti oli", 15_000),
+                ("Meja", 300_000),
+                ("Set meja", 400_000),
             ],
         );
         for (text, expected) in [
             ("cetak foto jadi 3000", "Cetak foto=3000"),
             ("format ulang jadi 70rb", "Format ulang=70000"),
             ("ganti oli jadi 20rb", "Ganti oli=20000"),
+            ("ganti oli ke 20rb", "Ganti oli=20000"),
+            ("set meja to 450000", "Set meja=450000"),
+            ("ganti oli #5 jadi 20rb", "Ganti oli=20000"),
             // The verb and the making word still work beside those names.
             ("ganti harga oli ke 50rb", "Oli=50000"),
             ("ubah cetak foto jadi 3000", "Cetak foto=3000"),
             ("buat foto jadi 11rb", "Foto=11000"),
         ] {
             assert_eq!(outcome(text, &shop), expected, "{text}");
+        }
+    }
+
+    // Use: a copy shop with two sizes of print under one name.
+    #[test]
+    fn a_name_like_a_verb_that_stands_twice_gets_both_answers() {
+        let context = MenuContext {
+            original: list("harga.csv", &[("Cetak foto", 2_000), ("Cetak foto", 4_000)]),
+            approved: None,
+            confirmed: Vec::new(),
+        };
+        let text = "cetak foto jadi 3000";
+        let question = ground_instruction(text, &context).unwrap_err();
+        let offered = choices(&question, text, &context);
+        assert_eq!(offered.len(), 2, "{question:?}");
+        for (row, choice) in offered.iter().enumerate() {
+            let direction = ground_instruction(&choice.text, &context).unwrap();
+            assert_eq!(direction.changes[0].row.position, row as u32);
         }
     }
 
@@ -1544,6 +1560,7 @@ mod tests {
                 rows: Vec::new(),
                 line_totals: None,
                 several_months: false,
+                several_months_either_way: false,
             },
             approved: None,
             confirmed: Vec::new(),
@@ -1613,6 +1630,7 @@ mod tests {
             rows,
             line_totals: None,
             several_months: false,
+            several_months_either_way: false,
         };
         let context = MenuContext {
             original: list.clone(),
@@ -1728,6 +1746,7 @@ mod tests {
             rows,
             line_totals: None,
             several_months: false,
+            several_months_either_way: false,
         };
         let context = MenuContext {
             original: list.clone(),
@@ -1822,6 +1841,7 @@ mod tests {
                 rows,
                 line_totals: None,
                 several_months: false,
+                several_months_either_way: false,
             },
             &[
                 published("Change banana bread to 48,000"),
@@ -1873,6 +1893,7 @@ mod tests {
                 rows,
                 line_totals: None,
                 several_months: false,
+                several_months_either_way: false,
             },
             approved: None,
             confirmed: Vec::new(),
@@ -1993,6 +2014,7 @@ mod tests {
             }],
             line_totals: None,
             several_months: false,
+            several_months_either_way: false,
         };
         let context = MenuContext {
             original: list,

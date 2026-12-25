@@ -488,6 +488,20 @@ fn other_months_are_not_presented_as_this_month() {
     }
 }
 
+// Use: dates in numbers only, which a person in the US reads month first.
+#[test]
+fn this_month_needs_one_month_however_the_numbers_are_read() {
+    let file = b"date,description,amount (Rp)\n11/1/2026,rent,400000\n12/1/2026,school,100000\n";
+    assert_eq!(refused(file, TIDY), "several_months");
+    let desk = Desk::new(
+        "december",
+        file,
+        "rapikan catatan pengeluaran saya bulan ini",
+    );
+    desk.run();
+    assert_eq!(desk.card()["total"], "Rp500.000");
+}
+
 // Use: a file shared without words that no button could turn into a list.
 #[test]
 fn an_unreadable_file_without_words_is_named_at_once() {
@@ -575,15 +589,86 @@ fn one_month_is_read_from_any_usual_date() {
     assert_eq!(refused(file, TIDY), "several_months");
 }
 
-// Use: a fruit shop whose name starts with Total, as the last expense.
+// Use: a fruit shop whose name starts with Total. On the last line it cannot be
+// told from the file's own total, so it is asked about.
 #[test]
-fn a_shop_called_total_is_an_expense() {
-    let file = b"keterangan,jumlah (Rp)\nlistrik,400000\nTotal Buah Segar,85000\n";
+fn a_shop_called_total_is_an_expense_before_the_last_line() {
+    let file = b"keterangan,jumlah (Rp)\nTotal Buah Segar,85000\nlistrik,400000\n";
     let desk = Desk::new("december", file, "rapikan catatan pengeluaran saya");
     desk.run();
     let card = desk.card();
     assert_eq!(card["items"], 2, "{card}");
     assert_eq!(card["total"], "Rp485.000", "{card}");
+    let file = b"keterangan,jumlah (Rp)\nlistrik,400000\nTotal Buah Segar,85000\n";
+    assert_eq!(
+        refused(file, "rapikan catatan pengeluaran saya"),
+        "total_in_file"
+    );
+}
+
+// Use: a sheet whose own total is named after the month, and is out of date.
+#[test]
+fn a_last_line_called_total_that_does_not_add_up_is_named() {
+    for name in [
+        "Total Desember",
+        "Total Des",
+        "Total biaya",
+        "Total pengeluaran Desember 2026",
+    ] {
+        let file = format!(
+            "keterangan,jumlah (Rp)\nsewa,1500000\nlistrik,400000\nair,100000\n{name},500000\n"
+        );
+        let desk = Desk::new(
+            "december",
+            file.as_bytes(),
+            "rapikan catatan pengeluaran saya",
+        );
+        desk.run();
+        let view = desk.view();
+        let reply = &view["replies"][0];
+        assert_eq!(reply["reason"], "total_in_file", "{name} {view}");
+        assert_eq!(reply["stated"], "Rp500.000", "{name}");
+        assert_eq!(reply["sum"], "Rp2.000.000", "{name}");
+    }
+}
+
+// Use: how people write a count in their own sheet.
+#[test]
+fn a_count_heading_decides_whatever_the_cells_look_like() {
+    for (first, second) in [
+        ("3 pcs.", "2 kg."),
+        ("3\u{d7}", "2\u{d7}"),
+        ("x3", "x2"),
+        ("1/2 kg", "2"),
+    ] {
+        let file =
+            format!("keterangan,banyaknya,harga (Rp)\nsabun,{first},5000\nberas,{second},70000\n");
+        assert_eq!(
+            refused(file.as_bytes(), "rapikan catatan pengeluaran saya"),
+            "no_line_totals",
+            "{first}"
+        );
+    }
+}
+
+// Use: sheets with a size, a year or a day beside each price.
+#[test]
+fn a_column_that_names_something_else_is_no_count() {
+    for file in [
+        "keterangan,ukuran,harga (Rp)\nsabun,250 ml,5000\nberas,5 kg,70000\n",
+        "keterangan,tahun,harga (Rp)\nsabun,2026,5000\nberas,2026,70000\n",
+        "hari,keterangan,harga (Rp)\n1 Des,sabun,5000\n2 Des,beras,70000\n",
+    ] {
+        let desk = Desk::new(
+            "december",
+            file.as_bytes(),
+            "rapikan catatan pengeluaran saya",
+        );
+        desk.run();
+        let card = desk.card();
+        assert_eq!(card["state"], "checked", "{file} {card}");
+        assert_eq!(card["total"], "Rp75.000", "{file}");
+    }
 }
 
 // Use: a bank app's long transfer description.

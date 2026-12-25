@@ -92,10 +92,10 @@ const MONTHS: [&str; 17] = [
     "okt", "nov", "dec", "des",
 ];
 
-/// The months and years of dates such as 2026-12-02, 02/12/2026 or 2 Dec 2026.
-/// Numbers are read day first, as they are written in Indonesia, unless one
-/// of the dates can only be read month first.
-fn months<'a>(dates: impl Iterator<Item = &'a str>) -> BTreeSet<(String, String)> {
+/// Whether dates such as 2026-12-02, 02/12/2026 or 2 Dec 2026 fall in more
+/// than one month: read day first, as they are written in Indonesia, unless one
+/// of them can only be read month first, and then also in any way they can be.
+fn several_months<'a>(dates: impl Iterator<Item = &'a str>) -> (bool, bool) {
     let dates: Vec<Vec<String>> = dates
         .map(|date| {
             date.split(|c: char| !c.is_alphanumeric())
@@ -104,10 +104,22 @@ fn months<'a>(dates: impl Iterator<Item = &'a str>) -> BTreeSet<(String, String)
                 .collect()
         })
         .collect();
-    let month_first = dates.iter().any(|parts| {
-        matches!(parts.as_slice(), [first, second, ..]
-            if first.len() <= 2 && second.parse::<u32>().is_ok_and(|day| day > 12))
-    });
+    // Whether some date has a number past 12 where only a day can stand.
+    let day_at = |at: usize| {
+        dates.iter().any(|parts| {
+            parts.first().is_some_and(|first| first.len() <= 2)
+                && parts
+                    .get(at)
+                    .is_some_and(|p| p.parse::<u32>().is_ok_and(|day| day > 12))
+        })
+    };
+    let month_first = day_at(1);
+    let several = months(&dates, month_first).len() > 1;
+    let either = !month_first && !day_at(0);
+    (several, several || either && months(&dates, true).len() > 1)
+}
+
+fn months(dates: &[Vec<String>], month_first: bool) -> BTreeSet<(String, String)> {
     dates
         .iter()
         .filter_map(|parts| {
@@ -131,6 +143,52 @@ fn months<'a>(dates: impl Iterator<Item = &'a str>) -> BTreeSet<(String, String)
             ))
         })
         .collect()
+}
+
+/// Headings of a column that says how many. "jumlah (Rp)" is money.
+const COUNTS: [&str; 14] = [
+    "qty",
+    "quantity",
+    "count",
+    "pcs",
+    "pieces",
+    "unit",
+    "units",
+    "kuantitas",
+    "kuantiti",
+    "banyak",
+    "banyaknya",
+    "jml",
+    "porsi",
+    "jumlah",
+];
+/// Headings of a column that never counts pieces, whatever it holds.
+const NOT_COUNTS: [&str; 21] = [
+    "ukuran", "size", "berat", "weight", "isi", "tahun", "year", "hari", "day", "bulan", "month",
+    "date", "tanggal", "tgl", "no", "nomor", "#", "kode", "code", "catatan", "note",
+];
+
+/// Whether a column counts pieces. Its heading decides, and its cells only
+/// under a heading that says neither. A dash or an empty cell says nothing.
+fn counts<'a>(heading: &str, cells: impl Iterator<Item = &'a str>) -> bool {
+    let heading = heading.to_lowercase();
+    let words: Vec<&str> = heading
+        .split(|c: char| !c.is_alphanumeric() && c != '#')
+        .collect();
+    let any = |list: &[&str]| words.iter().any(|word| list.contains(word));
+    if any(&["rp", "idr"]) {
+        false
+    } else if any(&COUNTS) {
+        true
+    } else if any(&NOT_COUNTS) {
+        false
+    } else {
+        let mut cells = cells
+            .map(str::trim)
+            .filter(|cell| !matches!(*cell, "" | "-"))
+            .peekable();
+        cells.peek().is_some() && cells.all(quantity)
+    }
 }
 
 /// Whether a cell says how many, such as 3, 2,5 or "3 pcs". A date does not.
@@ -273,31 +331,21 @@ pub fn read_price_list(
             },
         );
     }
-    // Beside the price of one, a column under any other heading that holds
-    // only quantities counts the pieces. A dash or an empty cell says nothing.
-    let counted = column(&["qty", "quantity", "kuantitas", "banyak", "jml"]).is_some()
-        || !plain
-            && (0..first.len()).any(|at| {
-                let mut cells = records
-                    .iter()
-                    .skip(1)
-                    .map(|row| row[at].trim())
-                    .filter(|cell| !matches!(*cell, "" | "-"))
-                    .peekable();
-                ![product, price, summed, total, dated].contains(&Some(at))
-                    && !header(&first[at], &["no", "no.", "nomor", "#"])
-                    && cells.peek().is_some()
-                    && cells.all(quantity)
-            });
+    let count = |at: usize| {
+        counts(
+            &first[at],
+            records.iter().skip(1).map(|row| row[at].as_str()),
+        )
+    };
+    // Beside the price of one, whether another column counts the pieces.
+    let counted = !plain
+        && (0..first.len())
+            .any(|at| ![product, price, summed, total].contains(&Some(at)) && count(at));
     let line_totals = priced
         .filter(|_| !plain && (counted || summed.is_some() || total.is_some()))
         .and_then(|_| {
-            // "jumlah" without a currency beside no other count is the count.
-            let money = total.or_else(|| {
-                summed.filter(|&at| {
-                    counted || ["(rp)", "(idr)"].iter().any(|c| header_has(&first[at], c))
-                })
-            });
+            // A column that counts is never what the lines come to.
+            let money = total.or_else(|| summed.filter(|&at| !count(at)));
             let pieces = counted || summed.is_some_and(|at| Some(at) != money);
             let Some(stated) = money.and_then(|at| {
                 records
@@ -343,14 +391,16 @@ pub fn read_price_list(
             amount: Rupiah(amount),
         })
         .collect();
+    let (several_months, several_months_either_way) = dated.map_or((false, false), |at| {
+        let dates = records.iter().skip(1).filter_map(|row| row.get(at));
+        several_months(dates.map(String::as_str))
+    });
     Ok(PriceList {
         source,
         name: String::new(),
         rows,
         line_totals,
-        several_months: dated.is_some_and(|at| {
-            let dates = records.iter().skip(1).filter_map(|row| row.get(at));
-            months(dates.map(String::as_str)).len() > 1
-        }),
+        several_months,
+        several_months_either_way,
     })
 }

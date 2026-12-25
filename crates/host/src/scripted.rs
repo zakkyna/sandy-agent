@@ -40,9 +40,9 @@ impl Interpreter for Scripted {
                         let with_total = wants_total(&heard.text, name);
                         let language = language(heard);
                         let spoken = heard.text.to_lowercase();
-                        let this_month = ["this month", "bulan ini"]
-                            .iter()
-                            .any(|words| spoken.contains(words));
+                        // "bulan ini" comes with Indonesian dates, day first.
+                        let other_months = spoken.contains("bulan ini") && list.several_months
+                            || spoken.contains("this month") && list.several_months_either_way;
                         let printed = if with_total {
                             for_total(list.clone())
                         } else {
@@ -50,9 +50,7 @@ impl Interpreter for Scripted {
                         };
                         match printed {
                             Err(question) => unclear(question.detail()),
-                            Ok(_) if this_month && list.several_months => {
-                                unclear(json!({"code":"several_months"}))
-                            }
+                            Ok(_) if other_months => unclear(json!({"code":"several_months"})),
                             Ok(printed) => match unfit(&printed, with_total, name, language) {
                                 Some(code) => unclear(json!({"code":code})),
                                 None => {
