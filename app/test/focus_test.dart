@@ -242,6 +242,26 @@ void main() {
     expect(state.composer.text, 'half written');
   }, variant: macOS);
 
+  testWidgets('a second Enter after Send under a request removes no other', (
+    tester,
+  ) async {
+    final state = await pumpApp(
+      tester,
+      DraftStore(tempDir()),
+      onSend: (_) => Completer<HostReply?>().future,
+    );
+    for (final (id, words) in [('a', 'first'), ('b', 'second')]) {
+      state.outbox.add({'clientMessageId': id}, Content(words), send: false);
+    }
+    await tester.pumpAndSettle();
+    final key = state.outbox.requests.last.key;
+    await tabTo(tester, 'continue $key');
+    await press(tester, LogicalKeyboardKey.enter);
+    await press(tester, LogicalKeyboardKey.enter);
+    expect(state.outbox.requests, hasLength(2));
+    expect(focused(), 'saved $key');
+  }, variant: macOS);
+
   testWidgets('a request that names a revoked item twice still shows', (
     tester,
   ) async {
@@ -603,6 +623,33 @@ void main() {
     await press(tester, LogicalKeyboardKey.enter);
     expect(sent, hasLength(1));
     expect(state.composer.text, 'half written');
+  }, variant: macOS);
+
+  testWidgets('an Edit that leaves on news never leaves Enter to remove '
+      'another request', (tester) async {
+    final answer = Completer<HostReply?>();
+    var asked = 0;
+    final state = await pumpApp(
+      tester,
+      DraftStore(tempDir()),
+      onSend: (_) => switch (++asked) {
+        1 => Future.value(const OverviewReply('view', '1')),
+        2 => answer.future,
+        _ => Completer<HostReply?>().future,
+      },
+    );
+    for (final text in ['first', 'second', 'third']) {
+      await send(tester, state, text);
+    }
+    final key = state.outbox.requests.last.key;
+    await tabTo(tester, 'edit $key');
+    answer.complete(const OverviewReply('view', '1'));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('edit-2')), findsNothing);
+    await press(tester, LogicalKeyboardKey.enter);
+    expect(words(state), ['first', 'second', 'third']);
+    expect(state.outbox.editing, isNull);
+    expect(focused(), 'saved $key');
   }, variant: macOS);
 
   for (final control in ['edit', 'remove']) {

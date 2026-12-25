@@ -59,7 +59,9 @@ No character was lost, the caret stayed where expected and focus stayed in the e
 - After the last attached file is removed with the keyboard, the next Enter in the editor does not send.
 - Requests of one channel go in order. A later one waits while an earlier one has not been answered, after a lost answer and after a restart too.
 - A request is marked on disk before it is handed over. Without an answer it says that it may have arrived. An edit of it keeps the earlier IDs on this device.
-- An answered request says "Sent", also after a restart. Neither it nor an unanswered one ever says "Not sent". An answered one loses no file from this list.
+- An answered request says "Sent", also after a restart. Neither it nor an unanswered one says "Not sent" until the person edits it. Neither loses an item from this list, so an item taken back stays and reads "Unavailable item".
+- A saved request this version cannot read asks for an update. It offers Remove only.
+- When a button under a saved request goes away, the keyboard moves to that request, so the next Enter does nothing.
 - A revoked item chosen again is marked unavailable at once and blocks Send. The app can give access back, but no host message does so yet.
 - Edit opens a separate draft. It replaces the request only on Send.
 - A request over 200 parts, 48 KiB of text or one 64 KiB line cannot be sent.

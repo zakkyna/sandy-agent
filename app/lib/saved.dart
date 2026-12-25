@@ -85,6 +85,8 @@ class SavedRequestView extends StatelessWidget {
       ])
         ref.id: ref,
     }.values.toList();
+    // A request without files has no row, so it takes the keyboard itself.
+    final own = node('saved ${request.key}');
     final card = Align(
       alignment: AlignmentDirectional.centerEnd,
       child: Padding(
@@ -92,13 +94,17 @@ class SavedRequestView extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.end,
           children: [
-            Container(
-              width: rows.isEmpty ? null : 480,
-              clipBehavior: Clip.antiAlias,
-              decoration: BoxDecoration(
-                color: c.surface,
-                border: Border.all(color: c.line),
-                borderRadius: BorderRadius.circular(10),
+            ListenableBuilder(
+              listenable: own,
+              builder: (context, child) => Container(
+                width: rows.isEmpty ? null : 480,
+                clipBehavior: Clip.antiAlias,
+                decoration: BoxDecoration(
+                  color: own.hasPrimaryFocus ? c.docket : c.surface,
+                  border: Border.all(color: c.line),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: child,
               ),
               child: Column(
                 mainAxisSize: MainAxisSize.min,
@@ -145,7 +151,7 @@ class SavedRequestView extends StatelessWidget {
     // Words lose their highlight when the keyboard leaves them, and nothing
     // reports it. Away from the request, nothing is selected any more.
     return Focus(
-      canRequestFocus: false,
+      focusNode: own,
       skipTraversal: true,
       onFocusChange: (inside) {
         if (!inside &&
@@ -194,12 +200,24 @@ class SavedRequestView extends StatelessWidget {
         status == RequestStatus.saved &&
         outbox.onSend != null &&
         outbox.editing == null;
-    Widget step(String name, String word, VoidCallback run) => TextButton(
-      key: Key('$name-$index'),
-      focusNode: node('$name ${request.key}'),
-      onPressed: run,
-      child: Text(word),
-    );
+    // Any of these may go on news, so each hands the keyboard to the request.
+    final row = node('saved ${request.files.firstOrNull?.id ?? request.key}');
+    Widget step(String name, String word, VoidCallback run, [String? slot]) {
+      final focus = node('${slot ?? name} ${request.key}');
+      return _Step(
+        // It stays with its button when one before it goes.
+        key: ObjectKey(focus),
+        step: name,
+        focus: focus,
+        row: row,
+        child: TextButton(
+          key: Key('$name-$index'),
+          focusNode: focus,
+          onPressed: run,
+          child: Text(word),
+        ),
+      );
+    }
 
     return Padding(
       padding: const EdgeInsets.fromLTRB(4, 4, 4, 0),
@@ -219,24 +237,14 @@ class SavedRequestView extends StatelessWidget {
             ),
           ),
           if (stopped || waiting)
-            _Step(
-              step: stopped ? 'continue' : 'submit',
-              focus: node('continue ${request.key}'),
-              // A request without files has no row to take the keyboard.
-              row: node(
-                'saved ${request.files.firstOrNull?.id ?? request.key}',
-              ),
-              child: TextButton(
-                key: Key('${stopped ? 'continue' : 'submit'}-$index'),
-                focusNode: node('continue ${request.key}'),
-                onPressed: onContinue,
-                child: Text(stopped ? t.continueCopy : t.send),
-              ),
+            step(
+              stopped ? 'continue' : 'submit',
+              stopped ? t.continueCopy : t.send,
+              onContinue,
+              'continue',
             ),
-          if (free) ...[
-            step('edit', t.edit, onEdit),
-            step('remove', t.remove, onRemove),
-          ],
+          if (free && request.content != null) step('edit', t.edit, onEdit),
+          if (free) step('remove', t.remove, onRemove),
           // Replying needs the stored message, which nothing sends back yet.
           if (selected &&
               quotable &&
@@ -353,9 +361,9 @@ class SavedRequestView extends StatelessWidget {
     );
     final remove = ('remove-file', t.remove, () => onRemoveFile(ref.id));
     // While one request is changed, no other leaves through its last file.
-    // What the host has already received keeps what it had.
+    // What may be on the host keeps what it had.
     final removable =
-        !request.delivered &&
+        !request.handed &&
         (outbox.editing == null ||
             !(request.content?.without(ref.id).isEmpty ?? false));
     switch (copy.state) {
@@ -410,10 +418,11 @@ class SavedRequestView extends StatelessWidget {
   }
 }
 
-/// A button that may leave or change its word on news from a copy. Focus on it
-/// goes to its [row], so the next Enter starts and stops nothing.
+/// A button that may leave or change its word on news. Focus on it goes to its
+/// [row], so the next Enter starts, stops and removes nothing.
 class _Step extends StatefulWidget {
   const _Step({
+    super.key,
     required this.step,
     required this.focus,
     required this.row,

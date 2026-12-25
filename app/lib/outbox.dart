@@ -153,11 +153,8 @@ class Outbox extends ChangeNotifier {
       ...?(old?._local['replaces'] as List?),
       if (old != null && old.handed) old.id,
     ];
-    final local = {...json['local']! as Map<String, Object?>}
-      ..remove('handed')
-      ..remove('delivered');
-    if (replaces.isNotEmpty) local['replaces'] = replaces;
-    return {...json, 'local': local};
+    if (replaces.isNotEmpty) (json['local']! as Map)['replaces'] = replaces;
+    return json;
   }
 
   bool _write(
@@ -353,10 +350,10 @@ class Outbox extends ChangeNotifier {
   bool removeFile(String key, String id) => _edit(key, id, null);
   bool _edit(String key, String id, Ref? next) {
     final r = _find(key);
-    // The host has one that was received, so it stays as it went.
+    // The host may have one that left, so it stays as it went.
     if (r == null ||
         _locked(r) ||
-        r.delivered ||
+        r.handed ||
         r.content == null ||
         ![...r.content!.refs, ...r.content!.files].any((f) => f.id == id)) {
       return false;
@@ -365,14 +362,11 @@ class Outbox extends ChangeNotifier {
         ? r.content!.without(id)
         : r.content!.swapped(id, next);
     if (c.isEmpty) return _editing == null && _take(r);
-    final json = _successor(
-      r,
-      _content({
-        ...r.json,
-        'commandId': newId(),
-        'clientMessageId': newId(),
-      }, c),
-    );
+    final json = _content({
+      ...r.json,
+      'commandId': newId(),
+      'clientMessageId': newId(),
+    }, c);
     if (!_write(requests, changed: r, json: json)) return false;
     r.json = json;
     r.content = c;
@@ -460,6 +454,8 @@ class Outbox extends ChangeNotifier {
     // What may have arrived is never said to be unsent.
     if (r.delivered) return RequestStatus.sent;
     if (r.handed) return RequestStatus.unknown;
+    // A newer version wrote what this one cannot read.
+    if (r.content == null) return RequestStatus.updateNeeded;
     if (needsYouCount(r) > 0) return RequestStatus.needsYou;
     switch (r.answer) {
       case UpdateNeededReply() || RefusedReply(code: 'upgrade_required'):

@@ -218,6 +218,31 @@ void main() {
     expect(find.byKey(const Key('remove-file-secret')), findsNothing);
   });
 
+  testWidgets('a request that may have arrived keeps saying so when an item '
+      'of it is taken back', (tester) async {
+    final state = await pumpApp(
+      tester,
+      DraftStore(tempDir()),
+      onSend: (_) async => null,
+    );
+    state.composer.load(
+      const Content('Use $placeholder', [], [
+        Ref.reference('skill', 's', '1', 'Menu'),
+      ]),
+    );
+    await tester.pumpAndSettle();
+    await press(tester, 'send');
+    state.revoke('s', '1');
+    await tester.pumpAndSettle();
+    expect(find.text('Unavailable item'), findsOneWidget);
+    // Taking it out would turn the request into one that was never sent.
+    expect(find.byKey(const Key('remove-file-s')), findsNothing);
+    expect(
+      find.text('Sent, but no answer. It may have arrived'),
+      findsOneWidget,
+    );
+  });
+
   testWidgets('Quote does not bring back a revoked name from a selection', (
     tester,
   ) async {

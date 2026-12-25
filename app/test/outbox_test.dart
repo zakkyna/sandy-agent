@@ -526,19 +526,23 @@ void main() {
     });
   }
 
-  test('a received request is not turned into an unsent one', () async {
-    final box = Outbox(
-      DraftStore(tempDir()),
-      onSend: (_) async => const OverviewReply('view', '1'),
-    );
-    addTearDown(box.dispose);
-    box.add(request, const Content('Use $placeholder', [], [skill]));
-    await Future<void>.delayed(Duration.zero);
-    final r = box.requests.single;
-    box.revoke('s', '1');
-    expect(box.removeFile(r.key, 's'), isFalse);
-    expect(r.id, 'm');
-  });
+  for (final (reply, status) in const [
+    (OverviewReply('view', '1'), RequestStatus.sent),
+    (null, RequestStatus.unknown),
+  ]) {
+    test('a request that may have arrived loses no item and keeps its ID '
+        '($status)', () async {
+      final box = Outbox(DraftStore(tempDir()), onSend: (_) async => reply);
+      addTearDown(box.dispose);
+      box.add(request, const Content('Use $placeholder', [], [skill]));
+      await Future<void>.delayed(Duration.zero);
+      final r = box.requests.single;
+      box.revoke('s', '1');
+      expect(box.removeFile(r.key, 's'), isFalse);
+      expect(r.id, 'm');
+      expect(box.statusOf(r), status);
+    });
+  }
 
   test('a request brought back waits for Send, which frees the next', () async {
     final answer = Completer<HostReply?>();
@@ -589,19 +593,6 @@ void main() {
     after.add({'clientMessageId': 'b'}, const Content('B'));
     await Future<void>.delayed(Duration.zero);
     expect(asked, 2);
-  });
-
-  test('a changed request keeps the ID the host may already have', () async {
-    final box = Outbox(DraftStore(tempDir()), onSend: (_) async => null);
-    addTearDown(box.dispose);
-    box.add(request, const Content('Use $placeholder', [], [skill]));
-    await Future<void>.delayed(Duration.zero);
-    box.revoke('s', '1');
-    expect(box.removeFile(box.requests.single.key, 's'), isTrue);
-    final r = box.requests.single;
-    expect(r.id, isNot('m'));
-    expect((r.json['local']! as Map)['replaces'], ['m']);
-    expect(r.handed, isFalse);
   });
 
   test('requests can still be saved after a revocation rewrote them', () {

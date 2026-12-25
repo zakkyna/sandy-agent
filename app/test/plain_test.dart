@@ -588,6 +588,25 @@ void main() {
     }
   });
 
+  testWidgets('a request this version cannot read offers no Send and no Edit', (
+    tester,
+  ) async {
+    final dir = tempDir();
+    DraftStore(dir).saveOutbox([
+      {
+        'clientMessageId': 'm',
+        'parts': [
+          {'kind': 'future'},
+        ],
+      },
+    ]);
+    await pumpApp(tester, DraftStore(dir), onSend: (_) async => null);
+    expect(find.text('Not sent. Sandy needs an update first'), findsOneWidget);
+    expect(byKey('submit-0'), findsNothing);
+    expect(byKey('edit-0'), findsNothing);
+    expect(byKey('remove-0'), findsOneWidget);
+  });
+
   testWidgets('a replacement that cannot be saved is said, and stays out of '
       'the draft', (tester) async {
     final transfer = FixtureTransfer(
