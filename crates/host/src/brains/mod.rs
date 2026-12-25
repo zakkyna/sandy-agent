@@ -268,6 +268,8 @@ impl Connection {
                     kept: Promise::Unstated,
                     learned: Promise::Unstated,
                     jobs_a_day: None,
+                    kept_days: None,
+                    sees_pictures: None,
                 },
             ),
         ];

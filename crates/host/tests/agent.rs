@@ -2077,7 +2077,10 @@ fn an_answer_in_pieces_that_names_an_inner_folder_stays_whole() {
     let mut piece = cut("Only a pie", say("")).unwrap();
     piece.keep = Some("[\"the piece\"]".into());
     for (second, told) in [
-        (Err(Trouble::Offline), "First part.\n\nIt is a.txt, in out/."),
+        (
+            Err(Trouble::Offline),
+            "First part.\n\nIt is a.txt, in out/.",
+        ),
         (Ok(piece), "First part.\n\nIt is a.txt, in out/."),
         (say("It is made."), "It is made."),
     ] {

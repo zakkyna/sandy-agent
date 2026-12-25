@@ -110,6 +110,12 @@ pub struct WayFacts {
     pub kept: Promise,
     /// Whether they learn from it.
     pub learned: Promise,
+    /// The most days any of them keeps it, when that is known and not none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kept_days: Option<u16>,
+    /// Whether any of them sees pictures themselves, when a list says so.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sees_pictures: Option<bool>,
     /// About how many small jobs fit in a day, where the number is limited.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub jobs_a_day: Option<u32>,

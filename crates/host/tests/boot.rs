@@ -33,7 +33,7 @@ fn opens_general_offline() {
         json!({"channelId":"general","revision":"0","turns":[],"brain":{"state":"missing","ways":{
             "chatgpt":{"readers":["OpenAI"],"kept":"unstated","learned":"unstated"},
             "openrouter":{"readers":["Decart","Recursive"],"kept":"unstated","learned":"no",
-                "jobsADay":7}}}})
+                "jobsADay":7,"keptDays":30,"seesPictures":false}}}})
     );
     assert_eq!(workspace.opened_at(), UnixMillis(1234));
     use std::os::unix::fs::PermissionsExt;

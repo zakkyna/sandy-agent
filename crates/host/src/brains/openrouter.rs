@@ -65,6 +65,12 @@ pub fn facts(models: &[Free]) -> WayFacts {
         // Every request also refuses companies that collect what is sent.
         learned: none(models.iter().all(|m| !m.trains)),
         jobs_a_day: Some(JOBS_A_DAY),
+        kept_days: models
+            .iter()
+            .map(|m| m.days_kept)
+            .max()
+            .filter(|days| *days > 0),
+        sees_pictures: Some(models.iter().any(|m| m.pictures)),
     }
 }
 

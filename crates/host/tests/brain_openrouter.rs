@@ -477,6 +477,26 @@ fn every_request_names_a_free_model_and_allows_no_price() {
     }
 }
 
+// Owner: how long it is kept and whether a model sees pictures come from the
+// list, so what the person is told changes with it.
+#[test]
+fn the_days_kept_and_the_sight_told_are_those_of_the_list() {
+    let openrouter = Pretend::new();
+    let brain = openrouter.open();
+    let told = |models| {
+        brain.use_models(models);
+        serde_json::to_value(brain.view()).unwrap()["ways"]["openrouter"].take()
+    };
+    let longest = told(&WITH_SIGHT);
+    assert_eq!(longest["keptDays"], 55);
+    assert_eq!(longest["seesPictures"], true);
+    // Where nobody keeps it there are no days to tell.
+    let none = told(&WITH_SIGHT[..1]);
+    assert_eq!(none["kept"], "no");
+    assert!(none.get("keptDays").is_none(), "{none}");
+    assert_eq!(none["seesPictures"], false);
+}
+
 // Owner: the names the person is told and what is promised are those the
 // requests enforce.
 #[test]
@@ -489,7 +509,7 @@ fn the_facts_told_are_the_ones_each_request_enforces() {
         told["ways"],
         json!({
             "openrouter":{"readers":["Decart","Recursive"],"kept":"unstated",
-                "learned":"no","jobsADay":7},
+                "learned":"no","jobsADay":7,"keptDays":30,"seesPictures":false},
             "chatgpt":{"readers":["OpenAI"],"kept":"unstated","learned":"unstated"},
         })
     );
