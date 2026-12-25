@@ -16,16 +16,28 @@ func fail(_ message: String) -> Never {
     exit(1)
 }
 
-func words(in image: CGImage) -> String {
-    let request = VNRecognizeTextRequest()
-    if #available(macOS 13.0, *) { request.automaticallyDetectsLanguage = true }
-    do { try VNImageRequestHandler(cgImage: image).perform([request]) } catch {
-        FileHandle.standardError.write(Data("no text recognition: \(error)\n".utf8))
-        return ""
+// Nil when macOS could not recognise, which is not the same as seeing no text.
+// It is tried twice: a busy Mac can fail once.
+func words(in image: CGImage) -> String? {
+    var failed = ""
+    for _ in 1...2 {
+        let request = VNRecognizeTextRequest()
+        if #available(macOS 13.0, *) { request.automaticallyDetectsLanguage = true }
+        do {
+            try VNImageRequestHandler(cgImage: image).perform([request])
+            return (request.results ?? [])
+                .compactMap { $0.topCandidates(1).first?.string }
+                .joined(separator: "\n")
+        } catch { failed = "\(error)" }
     }
-    return (request.results ?? [])
-        .compactMap { $0.topCandidates(1).first?.string }
-        .joined(separator: "\n")
+    FileHandle.standardError.write(Data("no text recognition: \(failed)\n".utf8))
+    return nil
+}
+
+// What was recognised in a picture, or the mark that nothing could be.
+func recognised(_ image: CGImage) -> [String: Any] {
+    guard let text = words(in: image) else { return ["text": "", "unreadable": true] }
+    return ["text": text]
 }
 
 func jpeg(_ image: CGImage) -> String {
@@ -121,7 +133,9 @@ case "pdf":
         }
         if scanned >= scannedPages { return ["text": "", "seen": false, "skipped": true] }
         scanned += 1
-        return ["text": autoreleasepool { words(in: picture(of: page)) }, "seen": true]
+        var read = autoreleasepool { recognised(picture(of: page)) }
+        read["seen"] = true
+        return read
     }
     let size = pdf.page(at: 0)!.bounds(for: .cropBox).size
     answer = ["pages": pages, "width": Int(size.width), "height": Int(size.height)]
@@ -162,7 +176,8 @@ case "picture", "size":
     let context = sheet(size, scale: 1)
     context.draw(image, in: CGRect(origin: .zero, size: size))
     let flat = context.makeImage()!
-    answer = ["width": width, "height": height, "picture": jpeg(flat), "text": words(in: flat)]
+    answer = recognised(flat).merging(
+        ["width": width, "height": height, "picture": jpeg(flat)]) { _, new in new }
 case "look":
     let number = arguments.count > 3 ? Int(arguments[3]) ?? 1 : 1
     if url.pathExtension.lowercased() == "pdf" {

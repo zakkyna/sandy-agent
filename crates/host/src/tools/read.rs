@@ -104,6 +104,15 @@ fn words(answer: &Value) -> &str {
     answer["text"].as_str().unwrap_or_default()
 }
 
+/// What is said of the text in a picture.
+fn seen_in(answer: &Value) -> &str {
+    match words(answer) {
+        _ if answer["unreadable"] == true => "(the text in it could not be read)",
+        "" => "(none)",
+        found => found,
+    }
+}
+
 /// The text of a file with no layout, or None when it is not text.
 fn plain(file: &Path) -> Result<Option<String>, String> {
     let mut bytes = Vec::new();
@@ -145,12 +154,11 @@ fn one(
     if PICTURES.contains(&extension) {
         let seen = reader::ask("picture", file, None, stop)?;
         pictures.push(picture(&seen)?);
-        let found = words(&seen);
         text.push_str(&format!(
             " (picture {} x {}, shown as a viewer shows it)\nText seen in it:\n{}",
             seen["width"],
             seen["height"],
-            if found.is_empty() { "(none)" } else { found }
+            seen_in(&seen)
         ));
         return Ok(());
     }
@@ -181,9 +189,10 @@ fn one(
             read["height"]
         ));
         // Said first, so that a cut answer still holds it.
+        let not_read = |page: &Value| page["skipped"] == true || page["unreadable"] == true;
         let skipped: Vec<String> = (1..)
             .zip(&pages)
-            .filter(|(_, page)| page["skipped"] == true)
+            .filter(|(_, page)| not_read(page))
             .map(|(number, _): (u32, _)| number.to_string())
             .collect();
         if !skipped.is_empty() {
@@ -193,7 +202,7 @@ fn one(
             ));
         }
         for (number, page) in pages.iter().enumerate() {
-            let seen = if page["skipped"] == true {
+            let seen = if not_read(page) {
                 ", not read"
             } else if page["seen"] == true {
                 ", a picture of text: this is what was recognised"
@@ -231,4 +240,19 @@ fn one(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::seen_in;
+    use serde_json::json;
+
+    // Fault: a receipt whose text macOS could not recognise.
+    #[test]
+    fn a_picture_that_was_not_recognised_is_not_said_to_hold_no_text() {
+        let failed = json!({"text":"","unreadable":true});
+        assert_eq!(seen_in(&failed), "(the text in it could not be read)");
+        assert_eq!(seen_in(&json!({"text":""})), "(none)");
+        assert_eq!(seen_in(&json!({"text":"TOTAL 125.000"})), "TOTAL 125.000");
+    }
 }

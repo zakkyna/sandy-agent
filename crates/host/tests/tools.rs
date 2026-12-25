@@ -1281,6 +1281,48 @@ $.CGPDFContextClose(ctx);
         assert_eq!(size(), before, "still writing");
     }
 
+    // Fault: macOS cannot recognise text, as on a busy Mac, and a receipt or a
+    // scan would pass for one that holds no text.
+    #[test]
+    fn text_that_could_not_be_recognised_is_marked_as_such() {
+        reader();
+        let dir = tempfile::tempdir().unwrap();
+        let program = std::env::current_exe()
+            .unwrap()
+            .with_file_name("sandy-reader");
+        // A page with no text layer, and a picture of it.
+        let picture = dir.path().join("receipt.png");
+        let scan = dir.path().join("scan.pdf");
+        fs::write(
+            &scan,
+            pdf(&[
+                "<</Type/Catalog/Pages 2 0 R>>".to_string(),
+                "<</Type/Pages/Kids[3 0 R]/Count 1>>".to_string(),
+                "<</Type/Page/Parent 2 0 R/MediaBox[0 0 100 100]>>".to_string(),
+            ]),
+        )
+        .unwrap();
+        let made = Command::new("/usr/bin/sips")
+            .args(["-s", "format", "png"])
+            .args([scan.as_os_str(), "--out".as_ref(), picture.as_os_str()])
+            .output()
+            .unwrap();
+        assert!(made.status.success());
+        let ask = |rule: &str, question: &str, file: &Path| -> Value {
+            let ran = Command::new("/usr/bin/sandbox-exec")
+                .args(["-p", &format!("(version 1)(allow default){rule}")])
+                .args([program.as_os_str(), question.as_ref(), file.as_os_str()])
+                .output()
+                .unwrap();
+            serde_json::from_slice(&ran.stdout).unwrap()
+        };
+        let blocked = "(deny iokit-open*)";
+        assert_eq!(ask(blocked, "picture", &picture)["unreadable"], true);
+        assert_eq!(ask(blocked, "pdf", &scan)["pages"][0]["unreadable"], true);
+        // Nothing to see is not the same as not seen.
+        assert_eq!(ask("", "picture", &picture)["unreadable"], Value::Null);
+    }
+
     // Use: a person adds a long scanned contract.
     #[test]
     fn scanned_pages_that_were_not_read_are_said() {
