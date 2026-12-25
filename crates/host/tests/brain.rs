@@ -167,7 +167,8 @@ fn a_call_goes_back_with_its_reasoning_and_its_picture() {
 }
 
 // Fault: the program was updated or the step was stored without what the maker
-// kept. The call is written anew, also one whose arguments could not be read.
+// kept. The call is written anew. Arguments that could not be read are not sent
+// back: a server that reads them would refuse the whole talk.
 #[test]
 fn a_call_without_kept_items_is_written_from_the_journal() {
     let maker = Maker::serve(|_| Reply::Events(events(&[answer("ok")], 1, 1)));
@@ -188,7 +189,7 @@ fn a_call_without_kept_items_is_written_from_the_journal() {
     let input = maker.requests()[0].json()["input"].clone();
     assert_eq!(
         input[1],
-        json!({"type":"function_call","call_id":"c1","name":"read_file","arguments":"{broken"})
+        json!({"type":"function_call","call_id":"c1","name":"read_file","arguments":"{}"})
     );
     assert_eq!(input[2]["output"], "Not done.");
 }

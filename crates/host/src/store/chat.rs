@@ -1,7 +1,7 @@
 //! The chat as the person sees it.
 use super::*;
 use crate::names::one_name;
-use crate::store::journal::LEFT_OUT;
+use crate::store::journal::{LEFT_OUT, NO_CLOSING};
 use sandy_core::agent::Trouble;
 use sandy_core::policy::gate::Kind;
 use sandy_core::ports::Artifact;
@@ -166,6 +166,7 @@ impl Store {
                 if state == WorkState::Finished {
                     let text = err(db.query_row("SELECT say FROM steps WHERE work_id=?1 AND speaker='brain' ORDER BY seq DESC LIMIT 1", [&work_id], |r| r.get(0)).optional())?;
                     let left_out: Option<String> = err(db.query_row("SELECT say FROM steps WHERE work_id=?1 AND speaker='sandy' AND keep=?2", [work_id.as_str(), LEFT_OUT], |r| r.get(0)).optional())?;
+                    let words_missing = err(db.query_row("SELECT EXISTS(SELECT 1 FROM steps WHERE work_id=?1 AND speaker='sandy' AND keep=?2)", [work_id.as_str(), NO_CLOSING], |r| r.get(0)))?;
                     let files = files_of(&db, &work_id)?;
                     turn.reply = Some(ChatReply {
                         text: text.unwrap_or_default(),
@@ -176,6 +177,7 @@ impl Store {
                             .flat_map(|names| names.lines())
                             .map(String::from)
                             .collect(),
+                        words_missing,
                     });
                 }
                 turn.work = Some(WorkView {

@@ -62,6 +62,10 @@ pub struct ChatReply {
     /// Made files that could not be handed over. The app writes the sentence.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub left_out: Vec<String>,
+    /// The files are handed over, and the brain's closing words never came.
+    /// The app writes the sentence.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub words_missing: bool,
 }
 
 /// A file Sandy made. Every version has its own id.

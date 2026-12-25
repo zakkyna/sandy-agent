@@ -108,6 +108,10 @@ pub(crate) struct BrokeOff {
 /// line.
 pub(crate) const LEFT_OUT: &str = "left_out";
 
+/// Why Sandy wrote the step after which the made files are handed over without
+/// the brain's closing words, which did not come.
+pub(crate) const NO_CLOSING: &str = "no_closing";
+
 const MINUTE: u64 = 60_000;
 /// With no connection nothing is used up, so the job asks again after this long,
 /// for as long as it lasts.

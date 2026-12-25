@@ -5,11 +5,14 @@
 //! `packages/ai/src/utils/json-parse.ts` at commit
 //! f925ebc1f8d8ed718a105937e4647ceff3642ac2 of
 //! <https://github.com/badlogic/pi-mono>, MIT licence, in
-//! THIRD-PARTY-NOTICES.md. The rest is Sandy's own.
+//! THIRD-PARTY-NOTICES.md. The rest is Sandy's own. Unlike the original,
+//! `\b` and `\f` count as no escape: what a model means by them is a
+//! backslash, as in a regular expression, never a backspace or a form feed.
 use serde_json::{Value, json};
 
 /// The text with raw control characters inside its strings escaped and every
-/// backslash that starts no escape doubled.
+/// backslash that starts no escape doubled. A text that needs none of this
+/// comes back as it is.
 fn repair(json: &str) -> String {
     let mut repaired = String::with_capacity(json.len());
     let mut in_string = false;
@@ -40,7 +43,7 @@ fn repair(json: &str) -> String {
                         repaired.extend(after.by_ref().take(4));
                         chars = after;
                     }
-                    Some(known @ ('"' | '\\' | '/' | 'b' | 'f' | 'n' | 'r' | 't')) => {
+                    Some(known @ ('"' | '\\' | '/' | 'n' | 'r' | 't')) => {
                         repaired.push('\\');
                         repaired.push(known);
                         chars = after;
@@ -77,9 +80,7 @@ pub fn looks_cut(text: &str) -> bool {
 }
 
 fn parse(text: &str) -> Option<Value> {
-    serde_json::from_str(text)
-        .or_else(|_| serde_json::from_str(&repair(text)))
-        .ok()
+    serde_json::from_str(&repair(text)).ok()
 }
 
 /// The object that the text of a call's arguments stands for, also when it was

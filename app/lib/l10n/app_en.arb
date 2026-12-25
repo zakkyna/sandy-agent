@@ -424,7 +424,7 @@
   "factNotKeptNorLearned": "OpenRouter says it is not kept and not used to train AI",
   "factNotLearned": "OpenRouter says it is not used to train AI. How long it is kept is not clearly said, so leave out anything very private",
   "factNotKept": "OpenRouter says it is not kept. Whether it is used to train AI is not clearly said, so leave out anything very private",
-  "factNoPictures": "Sandy reads the text in photos and scans, but the free AI cannot see the pictures",
+  "factNoPictures": "Sandy reads the text in photos and in up to 20 scanned pages of a file, but the free AI cannot see the pictures",
   "factNotLearnedKeptDays": "OpenRouter says it is not used to train AI. Kept for at most {days, plural, one{{days} day} other{{days} days}}, so leave out anything very private",
   "@factNotLearnedKeptDays": {"placeholders": {"days": {"type": "int"}}},
   "factKeptDays": "Kept for at most {days, plural, one{{days} day} other{{days} days}}. Their pages do not clearly say whether it is used to train AI",
@@ -482,6 +482,7 @@
   "didWriteFile": "wrote a file",
   "didRun": "ran a small program {count} times",
   "didRunMade": "{ran}, making {names}",
+  "wordsMissing": "The answer of the AI did not arrive whole, so some work may be missing. Check these files before you use them.",
   "leftOut": "Sandy could not give you these files, so they are left out: {names}",
   "@leftOut": {
     "placeholders": {

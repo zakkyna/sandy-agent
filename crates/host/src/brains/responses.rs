@@ -109,8 +109,10 @@ pub fn input(talk: &[Entry], way: Way) -> Vec<Value> {
                 if sent.contains(&call.id) {
                     continue;
                 }
+                // Arguments that could not be read are kept as their text,
+                // which a server could refuse.
                 let arguments = match &call.arguments {
-                    Value::String(unread) => unread.clone(),
+                    Value::String(_) => "{}".to_owned(),
                     other => other.to_string(),
                 };
                 let mut item = json!({"type":"function_call","call_id":call.id,
@@ -404,9 +406,13 @@ fn read(
                         }
                         meant
                     }
-                    // What broke off is not sent back: it could be refused.
-                    None if cut => json!({}),
-                    None => text.into(),
+                    None => {
+                        let unread = if cut { json!({}) } else { text.into() };
+                        // What cannot be read is not sent back: it could be
+                        // refused, and with it the whole talk.
+                        item["arguments"] = "{}".into();
+                        unread
+                    }
                 };
                 calls.push(Call {
                     id,

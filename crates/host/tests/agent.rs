@@ -1931,6 +1931,7 @@ fn an_empty_reply_is_asked_about_again() {
 
 // Fault: every reply breaks. The third in a row ends the job, also when the
 // program was closed in between, and a step that comes through starts anew.
+// What was already made is handed over.
 #[test]
 fn the_third_broken_reply_in_a_row_ends_the_job() {
     let mut desk = Desk::new();
@@ -1950,7 +1951,9 @@ fn the_third_broken_reply_in_a_row_ends_the_job() {
     // A fourth question would panic: one step is prepared.
     let brain = Prepared::new([cut("", write("d", "list.txt", "r"))]);
     let turn = work(&desk, 0, &brain, &tools);
-    assert_eq!(state(&turn), ("needs_review", "broken"));
+    assert_eq!(state(&turn), ("finished", ""));
+    assert_eq!(turn["reply"]["wordsMissing"], true);
+    assert_eq!(desk.file_bytes(&turn["reply"]["files"][0]), b"rice");
     assert_eq!(tools.ran(), ["write_file b"]);
 }
 
@@ -2109,4 +2112,81 @@ fn an_answer_in_pieces_that_names_an_inner_folder_stays_whole() {
             shown[0]
         );
     }
+}
+
+// Fault: the file is made, and then only the closing words fail to come, three
+// times. The person gets the file and is told that words are missing.
+#[test]
+fn a_made_file_is_handed_over_when_the_closing_words_never_come() {
+    let desk = Desk::new();
+    desk.ask("A list", &[]);
+    let brain = Prepared::new([write("w", "list.txt", "rice"), say(""), say(" \n"), say("")]);
+    let turn = work(&desk, 0, &brain, &Bench::default());
+    assert_eq!(state(&turn), ("finished", ""), "{turn}");
+    assert_eq!(desk.file_bytes(&turn["reply"]["files"][0]), b"rice");
+    assert_eq!(turn["reply"]["wordsMissing"], true);
+    assert_eq!(turn["reply"]["text"].as_str().map(str::trim), Some(""));
+    assert_eq!(desk.folders(), 0);
+    // The next request knows what happened, and an ordinary answer says nothing
+    // of missing words.
+    desk.ask("Thanks", &[]);
+    let next = Prepared::new([say("Gladly.")]);
+    let turn = work(&desk, 1, &next, &Bench::default());
+    assert!(turn["reply"].get("wordsMissing").is_none(), "{turn}");
+    let shown = next.shown.lock().unwrap();
+    assert!(
+        shown[0]
+            .iter()
+            .any(|entry| matches!(entry, Entry::Said { files, .. }
+            if files == &["results/list.txt"])),
+        "{:?}",
+        shown[0]
+    );
+}
+
+// Fault: the replies are cut off and no file opens. The job ends as before, and
+// Try again asks the brain again.
+#[test]
+fn without_a_file_that_opens_broken_replies_still_end_the_job() {
+    let desk = Desk::new();
+    desk.ask("A list", &[]);
+    let brain = Prepared::new([write("w", "list.txt", "damaged"), say(""), say(""), say("")]);
+    let turn = work(&desk, 0, &brain, &Bench::default());
+    assert_eq!(state(&turn), ("needs_review", "broken"));
+    desk.control(0, "resume");
+    let brain = Prepared::new([say("")]);
+    assert_eq!(
+        state(&work(&desk, 0, &brain, &Bench::default())),
+        ("needs_review", "broken")
+    );
+    assert_eq!(brain.shown.lock().unwrap().len(), 1);
+}
+
+// Use: a person has something fixed step by step: change, check, change, check.
+// The second check says the same, and was rightly made again.
+#[test]
+fn a_check_made_again_after_a_change_is_not_called_the_same() {
+    let desk = Desk::new();
+    desk.ask("Fix it", &[]);
+    let tools = Bench::running(|_, call, _| {
+        Some(match call.arguments["check"].as_bool() {
+            Some(true) => done("exit: 1\nstderr:\nwrong", &[]),
+            _ => done("exit: 0\n", &[]),
+        })
+    });
+    let edit = |id, n| call(id, "run_program", json!({"edit":n}));
+    let check = |id| call(id, "run_program", json!({"check":true}));
+    let brain = Prepared::new([
+        edit("a", 0),
+        check("b"),
+        edit("c", 1),
+        check("d"),
+        say("Still wrong."),
+    ]);
+    work(&desk, 0, &brain, &tools);
+    let shown = brain.shown.lock().unwrap();
+    assert_eq!(
+        last_outcome(&shown[4]),
+        &done("exit: 1\nstderr:\nwrong", &[])
+    );
 }

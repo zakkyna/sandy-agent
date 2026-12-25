@@ -2,7 +2,7 @@
 //! What it needs to go on after a crash is in the journal.
 use crate::names::one_name;
 use crate::store::journal::{
-    Asked, Attached, BrokeOff, CUT, CallRow, Handed, Job, LEFT_OUT, NewFile, StepRow,
+    Asked, Attached, BrokeOff, CUT, CallRow, Handed, Job, LEFT_OUT, NO_CLOSING, NewFile, StepRow,
 };
 use crate::workspace::Workspace;
 use sandy_core::agent::{
@@ -874,7 +874,7 @@ impl Turn<'_> {
             let steps = store.steps(&self.job.id)?;
             let calls: usize = steps.iter().map(|step| step.calls.len()).sum();
             if let Some(step) = steps.last()
-                && !step.sandy
+                && (!step.sandy || step.keep.as_deref() == Some(NO_CLOSING))
             {
                 if step.calls.is_empty() {
                     if self.hand_over(&steps, &paths, &handed)? {
@@ -949,6 +949,20 @@ impl Turn<'_> {
                         words: if empty { EMPTY_REPLY } else { CUT_REPLY },
                     });
                     if broke_off.is_some() && broken + 1 >= MAX_BROKEN_REPLIES {
+                        // Finished files are not lost for want of words.
+                        let made = self.made_what_opens();
+                        if self.cancelled() {
+                            break;
+                        }
+                        if made {
+                            store.add_sandy_step(
+                                &self.job,
+                                "Your closing words did not arrive. The person was handed the made files without them.",
+                                NO_CLOSING,
+                                self.workspace.clock.now(),
+                            )?;
+                            continue;
+                        }
                         return self.trouble(if ceiling {
                             Trouble::TooLong
                         } else {
@@ -1169,7 +1183,7 @@ impl Turn<'_> {
     ) -> Result<(), RefusalCode> {
         let store = &self.workspace.store;
         // What this run of the step came to, which `steps` does not have yet.
-        let mut new: Vec<(&Call, Outcome)> = Vec::new();
+        let mut new: Vec<(&Call, Option<Kind>, Outcome)> = Vec::new();
         for (at, row) in step.calls.iter().enumerate() {
             if row.outcome.is_some() {
                 continue;
@@ -1204,11 +1218,16 @@ impl Turn<'_> {
             if self.cancelled() {
                 return Ok(());
             }
+            // Only since the last call that did get somewhere: after a change,
+            // the same check is rightly made again.
             let repeats = got_nowhere(&outcome, row.kind)
                 && ended(steps)
-                    .map(|(row, told)| (&row.call, told))
-                    .chain(new.iter().map(|(call, told)| (*call, told)))
-                    .any(|earlier| same(earlier, (&row.call, &outcome)));
+                    .map(|(row, told)| (&row.call, row.kind, told))
+                    .chain(new.iter().map(|(call, kind, told)| (*call, *kind, told)))
+                    .fold(false, |seen, (call, kind, told)| {
+                        got_nowhere(told, kind)
+                            && (seen || same((call, told), (&row.call, &outcome)))
+                    });
             let mut outcome = outcome;
             if repeats {
                 let (Outcome::Refused(words) | Outcome::Done { text: words, .. }) = &mut outcome;
@@ -1217,7 +1236,7 @@ impl Turn<'_> {
             }
             let now = self.workspace.clock.now();
             self.kept(store.end(&self.job, step.seq, row.ordinal, &outcome, &files, now))?;
-            new.push((&row.call, outcome));
+            new.push((&row.call, row.kind, outcome));
         }
         Ok(())
     }
@@ -1255,6 +1274,18 @@ impl Turn<'_> {
             .then(|| "Not done: the limit of work for one request is reached.".into())
     }
 
+    /// Whether a file in out/ can be handed over.
+    fn made_what_opens(&self) -> bool {
+        if !self.tools.end(&self.folder) {
+            return false;
+        }
+        let checked = self.folder.with_extension("check");
+        remove_folder_if_there(&checked);
+        let drafts = self.open_drafts(&checked, Some(&mut Vec::new()));
+        remove_folder_if_there(&checked);
+        drafts.is_ok_and(|drafts| !drafts.is_empty())
+    }
+
     /// Checks the made files and gives them to the person. False when the brain
     /// has to do more first.
     fn hand_over(
@@ -1278,14 +1309,19 @@ impl Turn<'_> {
         let ceiling = steps
             .iter()
             .any(|step| step.sandy && step.keep.as_deref() == Some(CEILING));
+        let no_closing = steps
+            .iter()
+            .any(|step| step.sandy && step.keep.as_deref() == Some(NO_CLOSING));
+        // Nothing more is asked of the brain.
+        let last_chance = ceiling || no_closing;
         // Beside the job folder, where no script writes: what is checked here is
         // what is handed over.
         let checked = self.folder.with_extension("check");
         remove_folder_if_there(&checked);
-        // At the limit nothing is left to mend a file with: what opens is handed
-        // over, and what does not is named.
+        // At the limit, or with a brain that says no more, nothing is left to
+        // mend a file with: what opens is handed over, and what does not is named.
         let mut left_out = Vec::new();
-        let drafts = self.open_drafts(&checked, ceiling.then_some(&mut left_out));
+        let drafts = self.open_drafts(&checked, last_chance.then_some(&mut left_out));
         // A check cut off by Stop or by closing says nothing about the file.
         if (drafts.is_err() || !left_out.is_empty()) && self.cancelled() {
             remove_folder_if_there(&checked);
@@ -1319,8 +1355,9 @@ impl Turn<'_> {
                     files.push(file);
                 }
                 let answer = steps
-                    .last()
-                    .map(|step| (step.seq, as_seen(&whole_answer(steps), seen)));
+                    .iter()
+                    .rposition(|step| !step.sandy)
+                    .map(|at| (steps[at].seq, as_seen(&whole_answer(&steps[..=at]), seen)));
                 let asked_again = steps
                     .iter()
                     .any(|step| step.sandy && step.keep.as_deref() == Some(INNER_NAMES));
@@ -1337,6 +1374,7 @@ impl Turn<'_> {
                     })
                     .collect();
                 if !asked_again
+                    && !no_closing
                     && answer
                         .as_ref()
                         .is_some_and(|(_, say)| names_any(say, &inner))
@@ -1353,8 +1391,12 @@ impl Turn<'_> {
                     Ok(true)
                 }
             }
-            Err(_) if ceiling => {
-                self.trouble(Trouble::TooLong)?;
+            Err(_) if last_chance => {
+                self.trouble(if ceiling {
+                    Trouble::TooLong
+                } else {
+                    Trouble::Broken
+                })?;
                 Ok(true)
             }
             Err(why) => {

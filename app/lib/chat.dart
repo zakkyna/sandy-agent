@@ -237,6 +237,8 @@ class ChatTurn extends StatelessWidget {
                 ),
                 16,
               ),
+            if (reply.wordsMissing)
+              below(Text(t.wordsMissing, style: text.bodyMedium)),
             if (reply.leftOut.isNotEmpty)
               below(
                 Text(

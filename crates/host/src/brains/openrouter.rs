@@ -340,11 +340,6 @@ pub enum No {
     Spent,
 }
 
-fn soon(seconds: Option<u64>) -> Option<UnixMillis> {
-    let wait = seconds.unwrap_or(60).saturating_mul(1000);
-    Some(UnixMillis(now_ms().saturating_add(wait)))
-}
-
 /// When OpenRouter's day ends: at midnight UTC.
 fn tomorrow() -> Option<UnixMillis> {
     const DAY: u64 = 86_400_000;
@@ -390,17 +385,19 @@ fn refusal(
         ("permission_denied" | "content_policy_violation" | "refusal", _) | (_, Some(403)) => {
             No::Trouble(Trouble::Blocked)
         }
-        ("rate_limit_exceeded", _) | (_, Some(429)) => No::Trouble(match reset {
+        // A cap of the person says when it ends, or has used up the day. A
+        // company's limit does neither.
+        ("rate_limit_exceeded", _) | (_, Some(429)) => match reset {
             // A cap of a minute ends soon; the day's cap does not.
-            Some(at) if at > now_ms().saturating_add(120_000) => Trouble::Limit {
+            Some(at) if at > now_ms().saturating_add(120_000) => No::Trouble(Trouble::Limit {
                 until: Some(UnixMillis(at)),
-            },
-            Some(at) => Trouble::MinuteLimit {
+            }),
+            Some(at) => No::Trouble(Trouble::MinuteLimit {
                 until: Some(UnixMillis(at)),
-            },
-            None if used_up() => Trouble::Limit { until: tomorrow() },
-            None => Trouble::MinuteLimit { until: soon(retry) },
-        }),
+            }),
+            None if used_up() => No::Trouble(Trouble::Limit { until: tomorrow() }),
+            None => No::Busy(retry),
+        },
         ("not_found", _) | (_, Some(404 | 410)) => No::Gone,
         (_, Some(503)) => No::Busy(retry),
         // "unmapped" says nothing by itself: with a status that refuses the
@@ -422,6 +419,8 @@ pub struct Asked<'a> {
     pub tools: &'a [ToolSpec],
     /// The requests this step has cost so far.
     pub requests: Cell<u32>,
+    /// Whether the person is still connected with this key.
+    pub connected: &'a dyn Fn() -> bool,
 }
 
 impl Asked<'_> {
@@ -458,6 +457,9 @@ impl Asked<'_> {
     fn post(&self, free: &Free, talk: &[Entry], apart: bool, cut: &Cut) -> Result<Step, No> {
         if self.requests.get() == AT_MOST {
             return Err(No::Spent);
+        }
+        if !(self.connected)() {
+            return Err(No::Trouble(Trouble::NeedsBrain));
         }
         self.requests.set(self.requests.get() + 1);
         let model = free.model;

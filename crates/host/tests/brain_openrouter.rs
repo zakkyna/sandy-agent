@@ -736,6 +736,9 @@ fn server_faults() -> Faults {
         }),
         ("no status at all", || Reply::Raw(String::new())),
         ("an empty answer", || done("response.completed", &[], 0.0)),
+        ("an empty answer of blank lines", || {
+            done("response.completed", &[says("\n\n ")], 0.0)
+        }),
         ("a cut-off answer", || {
             Reply::Events(vec![json!({"type":"response.incomplete","response":{}})])
         }),
@@ -759,7 +762,10 @@ fn a_bad_step_is_asked_of_the_next_model() {
         openrouter.answer(move |_| no());
         if what.starts_with("an empty") || what.starts_with("a cut") {
             let step = ask(&brain).unwrap();
-            assert!(step.say.is_empty() && step.calls.is_empty(), "{what}");
+            assert!(
+                step.say.trim().is_empty() && step.calls.is_empty(),
+                "{what}"
+            );
         } else {
             assert_eq!(ask(&brain), Err(Trouble::Failed), "{what}");
         }
@@ -1066,7 +1072,8 @@ fn both_ends_and_errors_inside_the_stream_are_read() {
             json!({"type":"error","code":"rate_limit_exceeded","message":"no"}),
         ])
     });
-    assert!(matches!(ask_anew(), Err(Trouble::MinuteLimit { .. })));
+    // Without a time it ends, it is not taken for the person's own cap.
+    assert!(matches!(ask_anew(), Err(Trouble::Busy { .. })));
     openrouter.answer(|_| {
         Reply::Events(vec![json!({"type":"response.failed","response":{
             "error":{"code":"server_error","message":"no"}}})])
@@ -1317,4 +1324,169 @@ fn the_program_signs_in_and_answers_without_showing_the_key() {
         let bytes = std::fs::read(file.unwrap().path()).unwrap();
         assert!(!bytes.windows(KEY.len()).any(|w| w == KEY.as_bytes()));
     }
+}
+
+// Fault: the company behind one model is rate limited, and says so only as a
+// provider's limit does: no time at which a cap of the person ends. The model
+// rests and the next one is asked.
+#[test]
+fn a_company_rate_limit_without_a_reset_time_rests_that_model() {
+    let openrouter = Pretend::new();
+    openrouter.signed_in();
+    let forms: Faults = vec![
+        ("a provider's code", || {
+            refusal(
+                429,
+                "",
+                json!({"error_type":"rate_limit_exceeded","provider_code":429}),
+            )
+        }),
+        ("a failed answer", || {
+            Reply::Events(vec![json!({"type":"response.failed","response":{
+                "error_type":"rate_limit_exceeded",
+                "error":{"code":"rate_limit_exceeded","message":"no"}}})])
+        }),
+    ];
+    for (what, no) in forms {
+        let brain = openrouter.open();
+        only_the_first_fails(&openrouter, no);
+        let before = openrouter.requests().len();
+        assert_eq!(ask(&brain).map(|step| step.say), Ok("hi".into()), "{what}");
+        ask(&brain).unwrap();
+        assert_eq!(
+            openrouter.models_asked()[before..],
+            [GLM, FLINT, FLINT],
+            "{what}"
+        );
+    }
+}
+
+fn calls(arguments: &str) -> Reply {
+    done(
+        "response.completed",
+        &[json!({"type":"function_call","call_id":"c1","name":"list_files","arguments":arguments})],
+        0.0,
+    )
+}
+
+// Fault: a weak model writes a regular expression with single backslashes
+// inside its arguments. A backspace or a form feed is never meant there.
+#[test]
+fn a_single_backslash_b_or_f_stays_a_backslash() {
+    let openrouter = Pretend::new();
+    let brain = openrouter.signed_in();
+    for (sent, meant) in [
+        // Cannot be read as it is, because of the \s.
+        (r#"{"code":"/\bTotal\b\s\d+\f/"}"#, r"/\bTotal\b\s\d+\f/"),
+        // Can be read as it is, and would mean a backspace.
+        (r#"{"code":"/\bTotal\b/\n"}"#, "/\\bTotal\\b/\n"),
+        // Written right.
+        (r#"{"code":"/\\bTotal/"}"#, r"/\bTotal/"),
+    ] {
+        openrouter.answer(move |_| calls(sent));
+        let step = ask(&brain).unwrap();
+        assert_eq!(step.calls[0].arguments["code"], meant, "{sent}");
+        assert!(!step.cut);
+    }
+}
+
+// Fault: a model forgets to escape the quotes in its code. A server that reads
+// the arguments of earlier calls would refuse the whole talk for good.
+#[test]
+fn arguments_that_cannot_be_read_are_not_sent_back() {
+    let openrouter = Pretend::new();
+    let brain = openrouter.signed_in();
+    openrouter.answer(|_| calls(r#"{"code":"console.log("hi")"}"#));
+    let first = ask(&brain).unwrap();
+    assert!(first.calls[0].arguments.is_string());
+    openrouter.answer(|_| hi());
+    // With what the maker kept, and from the journal's call alone.
+    for keep in [first.keep.clone(), None] {
+        let talk = [
+            person(),
+            Entry::Said {
+                text: String::new(),
+                files: vec![],
+                keep,
+            },
+            Entry::Call(first.calls[0].clone()),
+            Entry::Outcome {
+                call: "c1".into(),
+                outcome: Outcome::Refused("Not an object.".into()),
+            },
+        ];
+        next(&brain, &talk).unwrap();
+        let body = openrouter.requests().pop().unwrap();
+        assert_eq!(body["input"][1]["type"], "function_call", "{body}");
+        assert_eq!(body["input"][1]["arguments"], "{}", "{body}");
+    }
+}
+
+// Fault: the model with the larger memory is busy for a moment, and the other
+// cannot take a long job. The job waits for the first one.
+#[test]
+fn too_long_for_one_model_waits_for_the_one_that_rests() {
+    let openrouter = Pretend::new();
+    let brain = openrouter.signed_in();
+    openrouter.answer(|body| match body["model"].as_str() {
+        Some(GLM) => refusal(503, "Retry-After: 20\r\n", json!({})),
+        _ => refusal(400, "", json!({"error_type":"context_length_exceeded"})),
+    });
+    let soon = now_ms() + 20_000;
+    // In the step in which it was busy, and in the next, while it rests.
+    for _ in 0..2 {
+        let Err(Trouble::Busy { until: Some(until) }) = ask(&brain) else {
+            panic!("busy");
+        };
+        assert!(until.0.abs_diff(soon) < 10_000, "{until:?}");
+    }
+}
+
+// Fault: the model that made the last step cannot take what the job has become.
+// The one with more memory can.
+#[test]
+fn too_long_for_one_model_is_asked_of_the_other() {
+    let openrouter = Pretend::new();
+    let brain = openrouter.signed_in();
+    openrouter.answer(|body| match body["model"].as_str() {
+        Some(FLINT) => refusal(400, "", json!({"error_type":"context_length_exceeded"})),
+        _ => hi(),
+    });
+    let talk = [
+        person(),
+        Entry::Said {
+            text: "So far.".into(),
+            files: vec![],
+            keep: Some(json!({"model":FLINT}).to_string()),
+        },
+    ];
+    assert_eq!(next(&brain, &talk).unwrap().say, "hi");
+    assert_eq!(openrouter.models_asked(), [FLINT, GLM]);
+}
+
+// Misuse: the person disconnects the free AI while a request is under way. The
+// talk goes to no other company with the old key.
+#[test]
+fn after_sign_out_nothing_more_is_sent() {
+    let openrouter = Pretend::new();
+    let brain = openrouter.signed_in();
+    let (arrived, seen) = std::sync::mpsc::channel();
+    let (signed_out, wait) = std::sync::mpsc::channel::<()>();
+    openrouter.answer(move |body| {
+        if body["model"] != GLM {
+            return hi();
+        }
+        arrived.send(()).unwrap();
+        wait.recv_timeout(Duration::from_secs(5)).unwrap();
+        refusal(500, "", json!({}))
+    });
+    let result = std::thread::scope(|scope| {
+        let asking = scope.spawn(|| ask(&brain));
+        seen.recv_timeout(Duration::from_secs(5)).unwrap();
+        brain.control(BrainControl::SignOut, None);
+        signed_out.send(()).unwrap();
+        asking.join().unwrap()
+    });
+    assert_eq!(result, Err(Trouble::NeedsBrain));
+    assert_eq!(openrouter.requests().len(), 1);
 }

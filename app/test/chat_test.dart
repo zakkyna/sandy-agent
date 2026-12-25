@@ -369,13 +369,21 @@ void main() {
       (
         'en-US',
         told(blind),
-        ['Kept for at most 30 days', 'the free AI cannot see the pictures'],
+        [
+          'Kept for at most 30 days',
+          'up to 20 scanned pages of a file',
+          'the free AI cannot see the pictures',
+        ],
         ['not clearly said'],
       ),
       (
         'id-ID',
         told(blind),
-        ['Disimpan paling lama 30 hari', 'AI gratis tidak bisa melihat gambar'],
+        [
+          'Disimpan paling lama 30 hari',
+          'paling banyak 20 halaman pindaian',
+          'AI gratis tidak bisa melihat gambar',
+        ],
         ['tidak dijelaskan'],
       ),
       (
@@ -1037,6 +1045,32 @@ void main() {
       ),
       findsOneWidget,
     );
+  });
+  // Fault: the file is made and the closing words of the AI never come.
+  testWidgets('missing closing words are said under the files', (tester) async {
+    for (final (language, expected) in [
+      ('en-US', 'The answer of the AI did not arrive whole'),
+      ('id-ID', 'Jawaban AI tidak sampai utuh'),
+    ]) {
+      await start(
+        tester,
+        language: language,
+        turns: [
+          turn(
+            'm1',
+            'Make a list',
+            work: work('finished'),
+            reply: {
+              ...answer('', files: [file('list.pdf', 'application/pdf')]),
+              'wordsMissing': true,
+            },
+          ),
+          turn('m2', 'Hello', work: work('finished'), reply: answer('Hi.')),
+        ],
+      );
+      expect(find.textContaining(expected), findsOneWidget);
+      expect(find.text('list.pdf'), findsOneWidget);
+    }
   });
   // Use: the app is opened again after a long answer was given.
   testWidgets('a long chat opens at the start of the newest answer', (

@@ -546,7 +546,9 @@ impl Inner {
             let other = last.as_deref() != Some(free.model);
             (pictures && !free.pictures, other)
         });
+        let connected = || inner.lock().epoch == epoch;
         let asked = openrouter::Asked {
+            connected: &connected,
             base: &inner.openrouter,
             key: &key,
             rules,
@@ -557,6 +559,8 @@ impl Inner {
         // Models that refused the request with a picture in it.
         let mut refused = Vec::new();
         let (mut failed, mut malformed) = (false, 0);
+        // Models that the talk is too long for.
+        let mut long = Vec::new();
         // What arrived of a reply that broke off or said nothing.
         let mut broke = None;
         let shown = openrouter::digest(talk);
@@ -580,7 +584,7 @@ impl Inner {
                     for model in refused.drain(..) {
                         state.refused.insert((model, shown));
                     }
-                    let broken = step.cut || (step.say.is_empty() && step.calls.is_empty());
+                    let broken = step.cut || (step.say.trim().is_empty() && step.calls.is_empty());
                     if broken {
                         state.note_failure(model);
                     }
@@ -615,6 +619,8 @@ impl Inner {
                     state.rest(model, GONE_REST, true);
                     state.listed = None;
                 }
+                // Another model may have more room.
+                Err(openrouter::No::Trouble(Trouble::TooLong)) => long.push(model),
                 Err(openrouter::No::Trouble(trouble)) => return Err(trouble),
                 // The model that sees pictures is asked first. When it refuses
                 // the request, the text model is still to be asked.
@@ -636,12 +642,16 @@ impl Inner {
         if failed {
             return Err(Trouble::Failed);
         }
-        // Nobody is left: the wait is until the first of them has rested.
+        // Nobody is left: the wait is until the first of them has rested. When
+        // the talk was too long for one, only a model that rests and is still
+        // to be had may take it.
         let first = {
             let state = inner.lock();
             let resting = named
                 .iter()
-                .filter_map(|free| state.resting.get(free.model));
+                .filter(|free| !long.contains(&free.model))
+                .filter_map(|free| state.resting.get(free.model))
+                .filter(|rest| long.is_empty() || !rest.gone);
             resting.copied().min_by_key(|rest| rest.until)
         };
         Err(match first {
@@ -652,6 +662,7 @@ impl Inner {
                 until: Some(UnixMillis(until)),
             },
             None if none => Trouble::NoModel { until: None },
+            None if !long.is_empty() => Trouble::TooLong,
             None => Trouble::Broken,
         })
     }
