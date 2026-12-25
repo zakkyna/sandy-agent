@@ -68,3 +68,42 @@ pub trait Artifacts {
     fn promote(&self, staged: Self::Staged) -> std::io::Result<Artifact>;
     fn open(&self, artifact: &Artifact) -> std::io::Result<Vec<u8>>;
 }
+
+pub trait Documents {
+    fn read(&self, source_id: &str) -> Option<Vec<u8>>;
+}
+pub trait Cancellation {
+    fn cancelled(&self) -> bool;
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Operation {
+    MenuPdf,
+}
+pub struct Assignment {
+    pub work_id: String,
+    pub attempt_id: String,
+    pub generation: u64,
+    pub direction_revision: String,
+    pub instruction: String,
+    pub operation: Operation,
+    pub base: crate::work::menu::PriceList,
+    /// The amounts Sandy read from the instruction, relative to `base`. An
+    /// instruction may refer to the original file, which `base` does not show.
+    pub changes: Vec<crate::work::menu::ProposedChange>,
+    pub title: String,
+    pub language: String,
+    pub deadline: UnixMillis,
+    pub max_output_bytes: usize,
+}
+pub struct WorkerProposal {
+    pub proposal: crate::work::menu::Proposal,
+    pub output: Vec<u8>,
+}
+pub enum WorkerReply {
+    Proposal(WorkerProposal),
+    Question(crate::work::menu::Question),
+    Failed,
+}
+pub trait Worker {
+    fn run(&self, assignment: &Assignment, cancellation: &dyn Cancellation) -> WorkerReply;
+}

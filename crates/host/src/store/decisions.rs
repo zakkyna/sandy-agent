@@ -7,13 +7,17 @@ use serde_json::{Value, json};
 fn db_error<T>(r: rusqlite::Result<T>) -> Result<T, RefusalCode> {
     r.map_err(|_| RefusalCode::StorageUnavailable)
 }
-fn members(db: &Connection, decision: &str) -> Result<Vec<String>, RefusalCode> {
+pub(super) fn members(db: &Connection, decision: &str) -> Result<Vec<String>, RefusalCode> {
     let mut stmt = db_error(db.prepare("SELECT work_id FROM decision_memberships WHERE decision_id=?1 AND end_revision IS NULL ORDER BY work_id"))?;
     db_error(db_error(stmt.query_map([decision], |r| r.get(0)))?.collect())
 }
 /// Whether this session may use the channel of every listed work item now.
 /// Unknown work counts as not granted.
-fn grants_cover(db: &Connection, session: &Session, work: &[String]) -> Result<bool, RefusalCode> {
+pub(super) fn grants_cover(
+    db: &Connection,
+    session: &Session,
+    work: &[String],
+) -> Result<bool, RefusalCode> {
     for id in work {
         let channel: Option<String> = db_error(
             db.query_row("SELECT channel_id FROM work WHERE id=?1", [id], |r| {
@@ -27,7 +31,29 @@ fn grants_cover(db: &Connection, session: &Session, work: &[String]) -> Result<b
     }
     Ok(true)
 }
+/// The work a decision is about. One that everyone left keeps the channels of
+/// those who were in it.
+pub(super) fn scope(db: &Connection, decision: &str) -> Result<Vec<String>, RefusalCode> {
+    let active = members(db, decision)?;
+    if !active.is_empty() {
+        return Ok(active);
+    }
+    let mut stmt = db_error(db.prepare(
+        "SELECT DISTINCT work_id FROM decision_memberships WHERE decision_id=?1 ORDER BY work_id",
+    ))?;
+    db_error(db_error(stmt.query_map([decision], |r| r.get(0)))?.collect())
+}
+/// Unknown decisions have no scope, so they look like hidden ones.
+pub(super) fn covers(
+    db: &Connection,
+    session: &Session,
+    decision: &str,
+) -> Result<bool, RefusalCode> {
+    let work = scope(db, decision)?;
+    Ok(!work.is_empty() && grants_cover(db, session, &work)?)
+}
 /// A receipt names the work it changed, so reading it needs the same channels.
+/// Where it also tells how work stands, it needs whatever that work uses.
 fn readable(db: &Connection, session: &Session, receipt: Receipt) -> Result<Receipt, RefusalCode> {
     let named: Vec<String> = [&receipt.applied, &receipt.held]
         .into_iter()
@@ -35,11 +61,16 @@ fn readable(db: &Connection, session: &Session, receipt: Receipt) -> Result<Rece
         .flatten()
         .cloned()
         .collect();
-    if grants_cover(db, session, &named)? {
-        Ok(receipt)
-    } else {
-        Err(RefusalCode::Unavailable)
+    if !grants_cover(db, session, &named)? {
+        return Err(RefusalCode::Unavailable);
     }
+    for item in &receipt.work {
+        let id = item["workId"].as_str().unwrap_or_default();
+        if !attempts::reads_dependencies(db, session, id)? {
+            return Err(RefusalCode::Unavailable);
+        }
+    }
+    Ok(receipt)
 }
 fn value_json(value: &DecisionValue) -> Result<String, RefusalCode> {
     serde_json::to_string(value).map_err(|_| RefusalCode::InvalidRequest)
@@ -177,11 +208,11 @@ fn checked_scope(
         )
         .optional(),
     )?;
-    let members = members(tx, decision)?;
     // Unknown and hidden look the same.
-    if current.is_none() || !grants_cover(tx, session, &members)? {
+    if current.is_none() || !covers(tx, session, decision)? {
         return Err(RefusalCode::Unavailable);
     }
+    let members = members(tx, decision)?;
     if current.as_deref() != Some(expected)
         || !matches_scope(
             tx,
@@ -198,7 +229,7 @@ fn checked_scope(
     Ok(members)
 }
 
-fn replay(
+pub(super) fn replay(
     tx: &Connection,
     session: &Session,
     command: &str,
@@ -211,7 +242,10 @@ fn replay(
         Some((previous, receipt)) if previous == fingerprint => {
             readable(tx, session, receipt).map(Some)
         }
-        Some(_) => Err(RefusalCode::Conflict),
+        Some((_, receipt)) => {
+            readable(tx, session, receipt)?;
+            Err(RefusalCode::Conflict)
+        }
         None => Ok(None),
     }
 }
@@ -235,34 +269,43 @@ fn advance_work(
     )?;
     write(
         tx,
-        "UPDATE work SET revision=?2,state='changed' WHERE id=?1",
+        "UPDATE work SET revision=?2,state=CASE WHEN state IN ('paused','stopped') THEN state ELSE 'changed' END,reason=NULL WHERE id=?1",
         params![work, revision],
     )?;
+    db_error(tx.execute("UPDATE attempts SET state='superseded' WHERE work_id=?1 AND state IN ('leased','released')", [work]))?;
+    db_error(tx.execute(
+        "UPDATE work_jobs SET failures=0,lane='interactive' WHERE work_id=?1",
+        [work],
+    ))?;
+    db_error(tx.execute(
+        "UPDATE clarifications SET answered=1 WHERE work_id=?1 AND answered=0",
+        [work],
+    ))?;
     db_error(tx.execute(
         "UPDATE previews SET state='invalidated' WHERE work_id=?1 AND state='active'",
         [work],
     ))?;
     write(
         tx,
-        "INSERT INTO pending_work(work_id,revision,state) VALUES(?1,?2,'queued')",
+        "INSERT INTO pending_work(work_id,revision,state) VALUES(?1,?2,CASE WHEN (SELECT state FROM work WHERE id=?1)='stopped' THEN 'held' ELSE 'queued' END)",
         params![work, revision],
     )?;
     Ok(channel)
 }
-fn finish(
+pub(super) fn finish(
     tx: &Transaction<'_>,
     session: &Session,
     command: &str,
     fingerprint: &str,
     change: &str,
-    references: (Vec<String>, Vec<String>),
+    references: (Vec<String>, Vec<String>, Vec<Value>),
     now: UnixMillis,
 ) -> Result<Receipt, RefusalCode> {
     let receipt = Receipt {
         command_id: command.into(),
         change: change.into(),
         message: None,
-        work: vec![],
+        work: references.2,
         interpretation: "applied".into(),
         applied: Some(references.0),
         held: Some(references.1),
@@ -283,7 +326,7 @@ fn finish(
     )?;
     Ok(receipt)
 }
-fn authorize_tx(
+pub(super) fn authorize_tx(
     tx: &Connection,
     session: &Session,
     authority: &str,
@@ -466,21 +509,15 @@ impl Store {
             "UPDATE decisions SET current_revision=?2,state='settled' WHERE id=?1 AND current_revision=?3",
             params![request.decision_id, change, request.expected_revision],
         )?;
-        channels.insert("general".into());
-        for (i, channel) in channels.iter().enumerate() {
-            write(
-                &tx,
-                "INSERT INTO changes(change_id,channel_id) VALUES(?1,?2)",
-                params![format!("{change}_c{i}"), channel],
-            )?;
-        }
+        channels.extend(attempts::recheck(&tx, None)?);
+        attempts::changes_in(&tx, &channels, &change)?;
         let receipt = finish(
             &tx,
             session,
             &request.command_id,
             &fingerprint,
             &change,
-            (request.included.clone(), exceptions),
+            (request.included.clone(), exceptions, vec![]),
             now,
         )?;
         db_error(tx.commit())?;
@@ -511,7 +548,7 @@ impl Store {
         let change = change.map_err(|_| RefusalCode::StorageUnavailable)?;
         let current: Option<String> = db_error(
             tx.query_row(
-                "SELECT revision FROM work WHERE id=?1",
+                "SELECT token FROM work WHERE id=?1",
                 [&request.direction_ref],
                 |r| r.get(0),
             )
@@ -520,7 +557,7 @@ impl Store {
         if !grants_cover(&tx, session, std::slice::from_ref(&request.direction_ref))? {
             return Err(RefusalCode::Unavailable);
         }
-        if current.as_deref() != Some(&request.expected_revision) {
+        if current.as_deref().map(without_asks) != Some(without_asks(&request.expected_revision)) {
             return Err(RefusalCode::Conflict);
         }
         let mut stmt = db_error(tx.prepare("SELECT d.id,d.current_revision FROM decisions d JOIN decision_memberships m ON m.decision_id=d.id WHERE m.work_id=?1 AND m.end_revision IS NULL ORDER BY d.id"))?;
@@ -596,21 +633,15 @@ impl Store {
                 &request.change,
             )?);
         }
-        channels.insert("general".into());
-        for (i, channel) in channels.iter().enumerate() {
-            write(
-                &tx,
-                "INSERT INTO changes(change_id,channel_id) VALUES(?1,?2)",
-                params![format!("{change}_c{i}"), channel],
-            )?;
-        }
+        channels.extend(attempts::recheck(&tx, None)?);
+        attempts::changes_in(&tx, &channels, &change)?;
         let receipt = finish(
             &tx,
             session,
             &request.command_id,
             &fingerprint,
             &change,
-            (affected, vec![]),
+            (affected, vec![], vec![]),
             now,
         )?;
         db_error(tx.commit())?;
@@ -649,7 +680,12 @@ impl Store {
         } else {
             vec![id.to_owned()]
         };
-        if !grants_cover(&db, session, &affected).ok()? {
+        let covered = if decision {
+            covers(&db, session, id)
+        } else {
+            grants_cover(&db, session, &affected)
+        };
+        if !covered.ok()? {
             return None;
         }
         if decision {
@@ -662,9 +698,12 @@ impl Store {
                 .ok()?;
             return Some(json!({"revision":revision,"members":affected}));
         }
-        let revision: String = db
-            .query_row("SELECT revision FROM work WHERE id=?1", [id], |r| r.get(0))
+        let mut revision: String = db
+            .query_row("SELECT token FROM work WHERE id=?1", [id], |r| r.get(0))
             .ok()?;
+        if !super::attempts::reads_dependencies(&db, session, id).ok()? {
+            revision = without_asks(&revision).into();
+        }
         Some(json!({"revision":revision,"members":affected}))
     }
 }

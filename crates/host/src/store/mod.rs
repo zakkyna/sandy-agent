@@ -1,3 +1,4 @@
+pub(crate) mod attempts;
 mod decisions;
 mod migrate;
 mod queue;
@@ -16,12 +17,15 @@ use sha2::{Digest, Sha256};
 use std::io;
 use std::path::Path;
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 pub struct Store {
     db: Mutex<Connection>,
     ownership_generation: i64,
     workspace_id: String,
     hook: Box<dyn Fn(&str) + Send + Sync>,
+    /// How many looks at the files have been committed.
+    looks: AtomicU64,
 }
 struct ReadTx<'a>(&'a Connection);
 
@@ -71,6 +75,36 @@ impl Fingerprint for Sha256Fingerprint {
             .map(|b| format!("{b:02x}"))
             .collect())
     }
+}
+
+/// Work's revision without its count of wording questions. A question can follow
+/// a hidden change, and only a Resume has to tell one question from the next.
+fn without_asks(revision: &str) -> &str {
+    revision.split_once('?').map_or(revision, |(rest, _)| rest)
+}
+
+/// A device compares revisions to see whether its view changed. Taken from the
+/// finished view, one cannot tell it about anything hidden. Scope references are
+/// left out because the clock alone renews them.
+pub(crate) fn shown_revision(view: &View) -> Result<String, RefusalCode> {
+    let parts = [
+        &view.results,
+        &view.questions,
+        &view.decisions,
+        &view.work,
+        &view.queue,
+        &view.messages,
+    ];
+    if parts.iter().all(|part| part.is_empty()) {
+        return Ok("0".into());
+    }
+    let mut shown = parts.map(Clone::clone);
+    for item in shown.iter_mut().flatten() {
+        if let Some(item) = item.as_object_mut() {
+            item.remove("scopeRef");
+        }
+    }
+    Sha256Fingerprint.fingerprint(&serde_json::json!(shown))
 }
 
 fn affected(count: usize) -> Result<(), RefusalCode> {
@@ -136,6 +170,38 @@ impl Store {
             ));
         }
         migrate::migrate(&mut db, now.0, new_ids, hook.as_ref())?;
+        {
+            let tx = db
+                .transaction_with_behavior(TransactionBehavior::Immediate)
+                .map_err(io::Error::other)?;
+            let channels = {
+                let mut stmt = tx.prepare("SELECT DISTINCT channel_id FROM work WHERE state='running' OR id IN (SELECT work_id FROM attempts WHERE state='leased')").map_err(io::Error::other)?;
+                let rows = stmt
+                    .query_map([], |r| r.get::<_, String>(0))
+                    .map_err(io::Error::other)?;
+                rows.collect::<rusqlite::Result<std::collections::BTreeSet<_>>>()
+                    .map_err(io::Error::other)?
+            };
+            tx.execute(
+                "UPDATE attempts SET state='released' WHERE state='leased'",
+                [],
+            )
+            .map_err(io::Error::other)?;
+            tx.execute(
+                "UPDATE work SET state='interrupted' WHERE state='running'",
+                [],
+            )
+            .map_err(io::Error::other)?;
+            if !channels.is_empty() {
+                for channel in channels
+                    .into_iter()
+                    .collect::<std::collections::BTreeSet<_>>()
+                {
+                    tx.execute("INSERT INTO changes(change_id,channel_id) VALUES('restart_' || lower(hex(randomblob(16))),?1)", [&channel]).map_err(io::Error::other)?;
+                }
+            }
+            tx.commit().map_err(io::Error::other)?;
+        }
         let (workspace_id, ownership_generation) = db
             .query_row(
                 "SELECT id,ownership_generation FROM workspace WHERE activation='active'",
@@ -148,6 +214,7 @@ impl Store {
             ownership_generation,
             workspace_id,
             hook,
+            looks: Default::default(),
         })
     }
     pub fn overview(
@@ -174,7 +241,7 @@ impl Store {
                 return Err(RefusalCode::Unavailable);
             }
             let mut statement = db
-                .prepare("SELECT id,message_id,state,revision,channel_id FROM work ORDER BY id")
+                .prepare("SELECT id,message_id,state,token,channel_id FROM work ORDER BY id")
                 .map_err(|_| RefusalCode::StorageUnavailable)?;
             let rows = statement
                 .query_map([], |r| {
@@ -189,15 +256,13 @@ impl Store {
                 .map_err(|_| RefusalCode::StorageUnavailable)?
                 .collect::<Result<Vec<_>, _>>()
                 .map_err(|_| RefusalCode::StorageUnavailable)?;
-            let work: Vec<_> = rows.into_iter().filter(|(_,_,_,_,channel)| session.grants.contains(channel)).map(|(id,message,state,revision,_)| serde_json::json!({"workId":id,"messageId":message,"state":state,"revision":revision})).collect();
+            let mut work: Vec<_> = rows.into_iter().filter(|(_,_,_,_,channel)| session.grants.contains(channel)).map(|(id,message,state,revision,_)| serde_json::json!({"workId":id,"messageId":message,"state":sandy_core::work::state::WorkState::parse(&state).unwrap_or(sandy_core::work::state::WorkState::NeedsReview).as_str(),"revision":revision})).collect();
+            without_hidden_state(&db, session, &mut work)?;
             let questions = decisions::restricted_questions(&db, session, "asked")?;
             let decisions = decisions::restricted_questions(&db, session, "settled")?;
-            let revision = Sha256Fingerprint.fingerprint(
-                &serde_json::json!({"work":work,"questions":questions,"decisions":decisions}),
-            )?;
             return Ok(View {
                 view_ref,
-                revision,
+                revision: String::new(),
                 results: vec![],
                 questions,
                 decisions,
@@ -210,22 +275,25 @@ impl Store {
         if view_ref != "general" || !session.grants.contains(&view_ref) {
             return Err(RefusalCode::Unavailable);
         }
-        let revision: String = db.query_row(
-            "SELECT COALESCE((SELECT change_id FROM changes WHERE channel_id=?1 ORDER BY sequence DESC LIMIT 1),'0')",
-            [&view_ref], |r| r.get(0),
-        ).map_err(|_| RefusalCode::StorageUnavailable)?;
         let mut work_stmt = db
-            .prepare("SELECT id,message_id,state,revision,channel_id FROM work ORDER BY rowid")
+            .prepare("SELECT id,message_id,state,token,channel_id,reason FROM work ORDER BY rowid")
             .map_err(|_| RefusalCode::StorageUnavailable)?;
         // General brings together the work of every channel this device may use.
-        let mut work: Vec<serde_json::Value> = work_stmt.query_map([], |r| Ok((serde_json::json!({"workId":r.get::<_,String>(0)?,"messageId":r.get::<_,String>(1)?,"state":r.get::<_,String>(2)?,"revision":r.get::<_,String>(3)?}),r.get::<_,String>(4)?))).map_err(|_| RefusalCode::StorageUnavailable)?.collect::<Result<Vec<_>,_>>().map_err(|_| RefusalCode::StorageUnavailable)?.into_iter().filter(|(_,channel)| session.grants.contains(channel)).map(|(item,_)| item).collect();
-        let mut question_stmt = db.prepare("SELECT c.id,c.work_id,w.message_id,c.body FROM clarifications c JOIN work w ON w.id=c.work_id WHERE w.channel_id=?1 AND c.answered=0 ORDER BY c.rowid").map_err(|_| RefusalCode::StorageUnavailable)?;
-        let mut questions: Vec<serde_json::Value> = question_stmt.query_map([&view_ref], |r| Ok(serde_json::json!({"questionId":r.get::<_,String>(0)?,"workId":r.get::<_,String>(1)?,"messageId":r.get::<_,String>(2)?,"body":r.get::<_,String>(3)?}))).map_err(|_| RefusalCode::StorageUnavailable)?.collect::<Result<Vec<_>,_>>().map_err(|_| RefusalCode::StorageUnavailable)?;
+        let mut work: Vec<serde_json::Value> = work_stmt.query_map([], |r| { let state: String = r.get(2)?; let mut item=serde_json::json!({"workId":r.get::<_,String>(0)?,"messageId":r.get::<_,String>(1)?,"state":sandy_core::work::state::WorkState::parse(&state).unwrap_or(sandy_core::work::state::WorkState::NeedsReview).as_str(),"revision":r.get::<_,String>(3)?}); if let Some(reason)=r.get::<_,Option<String>>(5)? { item["reason"]=serde_json::json!(reason); } Ok((item,r.get::<_,String>(4)?)) }).map_err(|_| RefusalCode::StorageUnavailable)?.collect::<Result<Vec<_>,_>>().map_err(|_| RefusalCode::StorageUnavailable)?.into_iter().filter(|(_,channel)| session.grants.contains(channel)).map(|(item,_)| item).collect();
+        without_hidden_state(&db, session, &mut work)?;
+        let mut question_stmt = db.prepare("SELECT c.id,c.work_id,w.message_id,c.body,c.detail,w.channel_id FROM clarifications c JOIN work w ON w.id=c.work_id WHERE c.answered=0 ORDER BY c.rowid").map_err(|_| RefusalCode::StorageUnavailable)?;
+        let mut questions: Vec<serde_json::Value> = question_stmt.query_map([], |r| Ok((serde_json::json!({"questionId":r.get::<_,String>(0)?,"workId":r.get::<_,String>(1)?,"messageId":r.get::<_,String>(2)?,"body":r.get::<_,String>(3)?}),r.get::<_,Option<String>>(4)?,r.get::<_,String>(5)?))).map_err(|_| RefusalCode::StorageUnavailable)?.collect::<Result<Vec<_>,_>>().map_err(|_| RefusalCode::StorageUnavailable)?.into_iter().filter(|(_,_,channel)| session.grants.contains(channel)).map(|(mut item,detail,_)| { if let Some(detail)=detail { item["detail"]=serde_json::from_str(&detail).map_err(|_| RefusalCode::StorageUnavailable)?; } Ok(item) }).collect::<Result<Vec<_>,RefusalCode>>()?;
         questions.extend(decisions::questions(&db, session, now, "asked")?);
         let decisions = decisions::questions(&db, session, now, "settled")?;
         decisions::direction_scopes(&db, session, now, &mut work)?;
-        let mut result_stmt = db.prepare("SELECT r.id,r.version FROM results r JOIN work w ON w.id=r.work_id LEFT JOIN current_results c ON c.work_id=r.work_id LEFT JOIN results current ON current.id=c.result_id AND current.version=c.result_version WHERE w.channel_id=?1 AND ((r.id=c.result_id AND r.version=c.result_version) OR (r.status IN ('draft','incomplete') AND (current.rowid IS NULL OR r.rowid>current.rowid))) ORDER BY r.rowid").map_err(|_| RefusalCode::StorageUnavailable)?;
-        let results = result_stmt.query_map([&view_ref], |r| Ok(serde_json::json!({"resultId":r.get::<_,String>(0)?,"version":r.get::<_,String>(1)?}))).map_err(|_| RefusalCode::StorageUnavailable)?.collect::<Result<Vec<_>,_>>().map_err(|_| RefusalCode::StorageUnavailable)?;
+        let mut result_stmt = db.prepare("SELECT r.id,r.version,r.work_id FROM results r JOIN work w ON w.id=r.work_id LEFT JOIN current_results c ON c.work_id=r.work_id LEFT JOIN results current ON current.id=c.result_id AND current.version=c.result_version WHERE w.channel_id=?1 AND ((r.id=c.result_id AND r.version=c.result_version) OR (r.status IN ('draft','incomplete') AND (current.rowid IS NULL OR r.rowid>current.rowid))) ORDER BY r.rowid").map_err(|_| RefusalCode::StorageUnavailable)?;
+        let listed = result_stmt.query_map([&view_ref], |r| Ok((serde_json::json!({"resultId":r.get::<_,String>(0)?,"version":r.get::<_,String>(1)?}),r.get::<_,String>(2)?))).map_err(|_| RefusalCode::StorageUnavailable)?.collect::<Result<Vec<_>,_>>().map_err(|_| RefusalCode::StorageUnavailable)?;
+        let mut results = Vec::new();
+        for (item, work) in listed {
+            if attempts::reads_dependencies(&db, session, &work)? {
+                results.push(item);
+            }
+        }
         let queue = queue::overview_queue(&db, &view_ref)?;
         let mut stmt = db.prepare("SELECT m.id,COALESCE((SELECT s.parts FROM queued_messages q JOIN queue_snapshots s ON s.queue_id=q.id AND s.revision=q.revision WHERE q.message_id=m.id),json_extract(m.body,'$.parts')) FROM messages m WHERE m.channel_id=?1 ORDER BY m.rowid").map_err(|_| RefusalCode::StorageUnavailable)?;
         let messages = stmt.query_map([&view_ref], |r| Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?))).map_err(|_| RefusalCode::StorageUnavailable)?.map(|row| { let (id,body)=row.map_err(|_| RefusalCode::StorageUnavailable)?; let missing=queue::missing(&db,&id,&body)?; let inputs=queue::input_states(&db,&id,&body)?; let parts: serde_json::Value=serde_json::from_str(&body).map_err(|_| RefusalCode::StorageUnavailable)?; Ok(serde_json::json!({"messageId":id,"parts":parts,"inputState":if missing {"pending"} else {"available"},"inputs":inputs})) }).collect::<Result<Vec<_>,RefusalCode>>()?;
@@ -233,7 +301,7 @@ impl Store {
             queue,
             messages,
             view_ref,
-            revision,
+            revision: String::new(),
             results,
             questions,
             decisions,
@@ -524,28 +592,25 @@ impl Store {
             target_revision,
         }) = &request.timing
         {
-            let target: Option<(String, String)> = tx
+            let target: Option<(String, String, String)> = tx
                 .query_row(
-                    "SELECT revision,state FROM work WHERE id=?1 AND channel_id=?2",
+                    "SELECT token,revision,state FROM work WHERE id=?1 AND channel_id=?2",
                     params![target_work_id, request.channel_id],
-                    |r| Ok((r.get(0)?, r.get(1)?)),
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
                 )
                 .optional()
                 .map_err(|_| RefusalCode::StorageUnavailable)?;
-            let state = match target {
+            let (direction, state) = match target {
                 None => return Err(RefusalCode::Unavailable),
-                Some((revision, _)) if revision != *target_revision => {
+                Some((token, _, _)) if without_asks(&token) != without_asks(target_revision) => {
                     return Err(RefusalCode::Conflict);
                 }
-                Some((_, state))
-                    if matches!(
-                        state.as_str(),
-                        "stopped" | "waiting" | "needs_permission" | "changed"
-                    ) =>
+                Some((_, direction, state))
+                    if matches!(state.as_str(), "stopped" | "waiting" | "needs_permission") =>
                 {
-                    "held"
+                    (direction, "held")
                 }
-                _ => "waiting",
+                Some((_, direction, _)) => (direction, "waiting"),
             };
             let queue_id = format!("queue_{}", message.message_id);
             write(
@@ -555,7 +620,7 @@ impl Store {
                     queue_id,
                     message.message_id,
                     target_work_id,
-                    target_revision,
+                    direction,
                     change_id,
                     state
                 ],
@@ -663,7 +728,7 @@ pub struct PublishResult {
 pub struct Check {
     pub name: String,
     pub outcome: CheckOutcome,
-    pub evidence: String,
+    pub evidence: sandy_core::work::checks::Evidence,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CheckOutcome {
@@ -677,7 +742,36 @@ pub enum Verdict {
     Incomplete,
     Draft,
 }
+fn without_hidden_state(
+    db: &Connection,
+    session: &Session,
+    work: &mut [serde_json::Value],
+) -> Result<(), RefusalCode> {
+    for item in work {
+        let id = item["workId"].as_str().unwrap_or_default();
+        if attempts::reads_dependencies(db, session, id)? {
+            continue;
+        }
+        let state = item["state"]
+            .as_str()
+            .and_then(sandy_core::work::state::WorkState::parse)
+            .ok_or(RefusalCode::StorageUnavailable)?;
+        let (state, reason) = attempts::state_without_dependencies(state);
+        item["state"] = state.as_str().into();
+        item["revision"] = without_asks(item["revision"].as_str().unwrap_or_default()).into();
+        if let Some(fields) = item.as_object_mut() {
+            fields.remove("reason");
+        }
+        if let Some(reason) = reason {
+            item["reason"] = reason.as_str().into();
+        }
+    }
+    Ok(())
+}
 impl Store {
+    pub(crate) fn looks(&self) -> u64 {
+        self.looks.load(Ordering::SeqCst)
+    }
     pub fn hook(&self, name: &str) {
         (self.hook)(name);
     }
@@ -719,7 +813,6 @@ impl Store {
         files: &crate::files::artifacts::Files,
         change: String,
     ) -> Result<(), RefusalCode> {
-        use sandy_core::ports::Artifacts;
         let mut db = self
             .db
             .lock()
@@ -727,7 +820,23 @@ impl Store {
         let tx = db
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(|_| RefusalCode::StorageUnavailable)?;
-        let authority = ReadTx(&tx)
+        self.publish_in(&tx, session, result, artifact, files, (&change, None))?;
+        self.hook("before_publish_commit");
+        tx.commit().map_err(|_| RefusalCode::StorageUnavailable)?;
+        Ok(())
+    }
+    fn publish_in(
+        &self,
+        tx: &Transaction<'_>,
+        session: &Session,
+        result: &PublishResult,
+        artifact: &sandy_core::ports::Artifact,
+        files: &crate::files::artifacts::Files,
+        publication: (&str, Option<&str>),
+    ) -> Result<(), RefusalCode> {
+        let (change, attempt) = publication;
+        use sandy_core::ports::Artifacts;
+        let authority = ReadTx(tx)
             .authority()
             .map_err(|_| RefusalCode::StorageUnavailable)?;
         submit_message::authorize(session, &authority)?;
@@ -745,6 +854,12 @@ impl Store {
         }
         if revision != result.direction_revision {
             return Err(RefusalCode::Conflict);
+        }
+        if attempt.is_none() {
+            let blocked: bool = tx.query_row("SELECT state='stopped' OR EXISTS(SELECT 1 FROM attempts WHERE work_id=?1 AND state='leased') FROM work WHERE id=?1", [&result.outcome_id], |r| r.get(0)).map_err(|_| RefusalCode::StorageUnavailable)?;
+            if blocked {
+                return Err(RefusalCode::Conflict);
+            }
         }
         let current: Option<(String, String)> = tx
             .query_row(
@@ -807,7 +922,7 @@ impl Store {
             Verdict::Incomplete => "incomplete",
             Verdict::Draft => "draft",
         };
-        tx.execute("INSERT INTO results(id,version,message_id,work_id,source_id,source_version,direction_revision,language,artifact_ref,media_type,purpose,size,digest,status) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?9,?13)", params![result.result_id,result.version,result.message_id,result.outcome_id,result.source_id,result.source_version,result.direction_revision,result.language,artifact.digest,result.media_type,result.purpose,artifact.size as i64,status]).map_err(|_| RefusalCode::Conflict)?;
+        tx.execute("INSERT INTO results(id,version,message_id,work_id,source_id,source_version,direction_revision,language,artifact_ref,media_type,purpose,size,digest,status,attempt_id) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?9,?13,?14)", params![result.result_id,result.version,result.message_id,result.outcome_id,result.source_id,result.source_version,result.direction_revision,result.language,artifact.digest,result.media_type,result.purpose,artifact.size as i64,status,attempt]).map_err(|_| RefusalCode::Conflict)?;
         for (i, check) in result.checks.iter().enumerate() {
             let outcome = match check.outcome {
                 CheckOutcome::Pass => "pass",
@@ -830,16 +945,13 @@ impl Store {
         }
         if matches!(result.verdict, Verdict::Checked) {
             tx.execute("UPDATE results SET status='historical' WHERE (id,version) IN (SELECT result_id,result_version FROM current_results WHERE work_id=?1)", [&result.outcome_id]).map_err(|_| RefusalCode::StorageUnavailable)?;
-            tx.execute("INSERT INTO current_results(work_id,result_id,result_version) VALUES(?1,?2,?3) ON CONFLICT(work_id) DO UPDATE SET result_id=excluded.result_id,result_version=excluded.result_version", params![result.outcome_id,result.result_id,result.version]).map_err(|_| RefusalCode::StorageUnavailable)?;
+            tx.execute("INSERT INTO current_results(work_id,result_id,result_version) VALUES(?1,?2,?3) ON CONFLICT(work_id) DO UPDATE SET result_id=excluded.result_id,result_version=excluded.result_version,standing='valid'", params![result.outcome_id,result.result_id,result.version]).map_err(|_| RefusalCode::StorageUnavailable)?;
         }
         write(
-            &tx,
+            tx,
             "INSERT INTO changes(change_id,channel_id) VALUES(?1,?2)",
             params![change, channel],
-        )?;
-        self.hook("before_publish_commit");
-        tx.commit().map_err(|_| RefusalCode::StorageUnavailable)?;
-        Ok(())
+        )
     }
     pub fn result(
         &self,
@@ -869,9 +981,9 @@ impl Store {
             i64,
             String,
             String,
-            bool,
+            Option<String>,
         );
-        let row: Option<ResultRow> = db.query_row("SELECT r.work_id,r.message_id,r.status,r.language,r.source_id,r.source_version,s.digest,r.direction_revision,r.media_type,r.digest,r.size,r.purpose,w.channel_id,EXISTS(SELECT 1 FROM current_results c WHERE c.work_id=r.work_id AND c.result_id=r.id AND c.result_version=r.version) FROM results r JOIN work w ON w.id=r.work_id JOIN sources s ON s.id=r.source_id AND s.version=r.source_version WHERE r.id=?1 AND r.version=?2", params![id,version], |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?,r.get(5)?,r.get(6)?,r.get(7)?,r.get(8)?,r.get(9)?,r.get(10)?,r.get(11)?,r.get(12)?,r.get(13)?))).optional().map_err(|_| RefusalCode::StorageUnavailable)?;
+        let row: Option<ResultRow> = db.query_row("SELECT r.work_id,r.message_id,r.status,r.language,r.source_id,r.source_version,s.digest,r.direction_revision,r.media_type,r.digest,r.size,r.purpose,w.channel_id,c.standing FROM results r JOIN work w ON w.id=r.work_id JOIN sources s ON s.id=r.source_id AND s.version=r.source_version LEFT JOIN current_results c ON c.work_id=r.work_id AND c.result_id=r.id AND c.result_version=r.version WHERE r.id=?1 AND r.version=?2", params![id,version], |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?,r.get(5)?,r.get(6)?,r.get(7)?,r.get(8)?,r.get(9)?,r.get(10)?,r.get(11)?,r.get(12)?,r.get(13)?))).optional().map_err(|_| RefusalCode::StorageUnavailable)?;
         let (
             outcome,
             message,
@@ -886,11 +998,23 @@ impl Store {
             size,
             purpose,
             channel,
-            current,
+            standing,
         ) = row.ok_or(RefusalCode::Unavailable)?;
-        if !session.grants.contains(&channel) || status == "unavailable" || size < 0 {
+        // Any version may carry something learned from an input, so reading one
+        // needs them all.
+        if !session.grants.contains(&channel)
+            || status == "unavailable"
+            || size < 0
+            || !attempts::reads_dependencies(&db, session, &outcome)?
+        {
             return Err(RefusalCode::Unavailable);
         }
+        let (status, current) = match standing.as_deref() {
+            Some("valid") => (status, true),
+            Some("redo") => ("historical".into(), false),
+            Some("review") | Some(_) => ("incomplete".into(), false),
+            None => (status, false),
+        };
         let mut stmt = db
             .prepare(
                 "SELECT body FROM checks WHERE result_id=?1 AND result_version=?2 ORDER BY rowid",
@@ -907,9 +1031,16 @@ impl Store {
                     })
             })
             .collect::<Result<Vec<_>, _>>()?;
+        for check in &mut checks {
+            if check["evidence"].is_string() {
+                let found = check["evidence"].as_str().unwrap_or_default().to_owned();
+                check["evidence"] =
+                    serde_json::json!({"found":sandy_core::work::checks::limited(&found)});
+            }
+        }
         if status == "checked" || status == "historical" {
             checks
-                .push(serde_json::json!({"name":"purpose","outcome":"stated","evidence":purpose}));
+                .push(serde_json::json!({"name":"purpose","outcome":"stated","evidence":{"found":sandy_core::work::checks::limited(&purpose)}}));
         }
         let artifact = sandy_core::ports::Artifact {
             digest: digest.clone(),
@@ -955,7 +1086,7 @@ impl Store {
                 let Some(name) = name.to_str() else {
                     continue;
                 };
-                let referenced: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM results WHERE digest=?1) OR EXISTS(SELECT 1 FROM artifact_holds WHERE digest=?1)", [name], |r| r.get(0)).map_err(|_| RefusalCode::StorageUnavailable)?;
+                let referenced: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM results WHERE digest=?1) OR EXISTS(SELECT 1 FROM artifact_holds WHERE digest=?1) OR EXISTS(SELECT 1 FROM attempts WHERE artifact_digest=?1 AND state IN ('leased','released'))", [name], |r| r.get(0)).map_err(|_| RefusalCode::StorageUnavailable)?;
                 if referenced {
                     continue;
                 }

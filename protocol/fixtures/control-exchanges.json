@@ -1,0 +1,146 @@
+[
+  {
+    "name": "pause running work",
+    "request": {
+      "protocol": {
+        "major": 1,
+        "minor": 0
+      },
+      "operation": "ControlWork",
+      "commandId": "pause",
+      "authorityGeneration": "1",
+      "workId": "work",
+      "expectedRevision": "revision",
+      "control": "pause"
+    },
+    "reply": {
+      "status": "ok",
+      "protocol": {
+        "major": 1,
+        "minor": 0
+      },
+      "receipt": {
+        "commandId": "pause",
+        "change": "change",
+        "work": [
+          {
+            "workId": "work",
+            "state": "paused"
+          }
+        ],
+        "interpretation": "applied",
+        "applied": [
+          "work"
+        ],
+        "held": []
+      }
+    }
+  },
+  {
+    "name": "resume paused work",
+    "request": {
+      "protocol": {
+        "major": 1,
+        "minor": 0
+      },
+      "operation": "ControlWork",
+      "commandId": "resume",
+      "authorityGeneration": "1",
+      "workId": "work",
+      "expectedRevision": "revision",
+      "control": "resume"
+    },
+    "reply": {
+      "status": "ok",
+      "protocol": {
+        "major": 1,
+        "minor": 0
+      },
+      "receipt": {
+        "commandId": "resume",
+        "change": "change",
+        "work": [
+          {
+            "workId": "work",
+            "state": "pending"
+          }
+        ],
+        "interpretation": "applied",
+        "applied": [
+          "work"
+        ],
+        "held": []
+      }
+    }
+  },
+  {
+    "name": "control a stale revision",
+    "request": {
+      "protocol": {
+        "major": 1,
+        "minor": 0
+      },
+      "operation": "ControlWork",
+      "commandId": "stale",
+      "authorityGeneration": "1",
+      "workId": "work",
+      "expectedRevision": "old",
+      "control": "pause"
+    },
+    "reply": {
+      "status": "refused",
+      "protocol": {
+        "major": 1,
+        "minor": 0
+      },
+      "code": "conflict",
+      "difference": {
+        "revision": "revision",
+        "members": [
+          "work"
+        ]
+      }
+    }
+  },
+  {
+    "name": "stop finished work",
+    "request": {
+      "protocol": {
+        "major": 1,
+        "minor": 0
+      },
+      "operation": "ControlWork",
+      "commandId": "stop",
+      "authorityGeneration": "1",
+      "workId": "work",
+      "expectedRevision": "revision",
+      "control": "stop"
+    },
+    "reply": {
+      "status": "ok",
+      "protocol": {
+        "major": 1,
+        "minor": 0
+      },
+      "receipt": {
+        "commandId": "stop",
+        "change": "change",
+        "work": [
+          {
+            "workId": "work",
+            "state": "finished",
+            "result": {
+              "resultId": "result",
+              "version": "1"
+            }
+          }
+        ],
+        "interpretation": "applied",
+        "applied": [
+          "work"
+        ],
+        "held": []
+      }
+    }
+  }
+]

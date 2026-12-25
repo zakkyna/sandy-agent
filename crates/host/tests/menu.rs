@@ -744,12 +744,97 @@ fn every_planted_defect_fails_its_own_check() {
                 "{label}: {:?}",
                 verification.checks
             );
+            if !is_valid {
+                let failed = verification
+                    .checks
+                    .iter()
+                    .find(|c| c.name == check)
+                    .unwrap();
+                assert_ne!(
+                    failed.evidence.expected.as_deref(),
+                    Some(failed.evidence.found.as_str()),
+                    "{label}: {:?}",
+                    failed.evidence
+                );
+            }
         }
     }
     assert!(inspect_pdf(&[]).is_err());
     assert!(inspect_pdf(&vec![0; 20 * 1024 * 1024 + 1]).is_err());
     let valid = menu_fixture::pdf(&valid, "", 1);
     assert!(inspect_pdf(&valid[..valid.len() / 2]).is_err());
+}
+
+#[test]
+fn a_failing_check_shows_the_difference() {
+    use sandy_core::work::menu::{
+        ExpectedMenu, ObservedMenu, Proposal, ProposedChange, verify_result,
+    };
+    use sandy_host::files::inspect_pdf::inspect_pdf;
+    let ctx = context();
+    let instruction = "Change banana bread to 48,000";
+    let expected = ExpectedMenu::from_instruction(instruction, &ctx)
+        .unwrap()
+        .with_title("Menu");
+    let proposal = Proposal {
+        source: ctx.original.source.clone(),
+        changes: vec![ProposedChange {
+            position: 0,
+            amount: Rupiah(48_000),
+        }],
+        operation: instruction.into(),
+        output_digest: "output".into(),
+    };
+    for (rows, pages, name, expected_value, found) in [
+        (
+            vec![
+                ("banana bread", "Rp45.000"),
+                ("brownies", "Rp30.000"),
+                ("cinnamon roll", "Rp18.000"),
+            ],
+            1,
+            "amounts",
+            "Rp48.000",
+            "Rp45.000",
+        ),
+        (
+            vec![
+                ("banana bread", "Rp48.000"),
+                ("brownies", "Rp30.000"),
+                ("cinnamon roll", "Rp18.000"),
+            ],
+            2,
+            "page_count",
+            "1",
+            "2",
+        ),
+        (
+            vec![("banana bread", "Rp48.000"), ("cinnamon roll", "Rp18.000")],
+            1,
+            "row_count",
+            "3",
+            "2",
+        ),
+    ] {
+        let bytes = menu_fixture::pdf(&rows, "", pages);
+        let document = inspect_pdf(&bytes).unwrap();
+        let observed = ObservedMenu {
+            source: ctx.original.source.clone(),
+            page_count: document.page_count,
+            page_size: document.page_size,
+            title: document.title,
+            rows: document.rows,
+            output_digest: "output".into(),
+        };
+        let result = verify_result(&expected, &observed, &proposal);
+        let check = result
+            .checks
+            .iter()
+            .find(|check| check.name == name)
+            .unwrap();
+        assert_eq!(check.evidence.expected.as_deref(), Some(expected_value));
+        assert_eq!(check.evidence.found, found);
+    }
 }
 
 #[test]

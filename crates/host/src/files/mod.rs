@@ -78,23 +78,10 @@ pub fn prepare_menu(
         Ok(v) => v,
         Err(_) => return held(),
     };
-    let parsed = match inspect_pdf::inspect_pdf(&bytes) {
-        Ok(v) => v,
-        Err(_) => return held(),
+    let verification = match verify_saved(&bytes, authorized_source, &expected, proposal) {
+        Some(value) => value,
+        None => return held(),
     };
-    let digest = Sha256::digest(&bytes)
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect();
-    let observed = ObservedMenu {
-        source: authorized_source.clone(),
-        page_count: parsed.page_count,
-        page_size: parsed.page_size,
-        title: parsed.title,
-        rows: parsed.rows,
-        output_digest: digest,
-    };
-    let verification = verify_result(&expected, &observed, proposal);
     if matches!(verification.status, VerificationStatus::Checked { .. }) {
         PreparedMenu::Checked {
             bytes,
@@ -108,3 +95,25 @@ pub fn prepare_menu(
     }
 }
 pub mod artifacts;
+
+pub(crate) fn verify_saved(
+    bytes: &[u8],
+    source: &SourceVersion,
+    expected: &ExpectedMenu,
+    proposal: &Proposal,
+) -> Option<Verification> {
+    let parsed = inspect_pdf::inspect_pdf(bytes).ok()?;
+    let digest = Sha256::digest(bytes)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    let observed = ObservedMenu {
+        source: source.clone(),
+        page_count: parsed.page_count,
+        page_size: parsed.page_size,
+        title: parsed.title,
+        rows: parsed.rows,
+        output_digest: digest,
+    };
+    Some(verify_result(expected, &observed, proposal))
+}

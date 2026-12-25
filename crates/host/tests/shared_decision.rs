@@ -3,6 +3,7 @@ mod launch;
 use launch::Launch;
 use sandy_core::ports::Session;
 use sandy_core::protocol::{RefusalCode, Reply};
+use sandy_core::work::state::WorkState;
 
 #[test]
 fn commits_the_split_once() {
@@ -49,6 +50,31 @@ fn commits_the_split_once() {
     assert_eq!(receipt["receipt"]["held"], serde_json::json!(["book"]));
     assert_eq!(fixture.count("decision_answers"), 1);
     assert_eq!(fixture.count("pending_work"), 3);
+}
+
+#[test]
+fn the_overview_never_shows_an_unknown_work_state() {
+    let fixture = Launch::new(true);
+    fixture
+        .db()
+        .execute("UPDATE work SET state='mystery' WHERE id='store'", [])
+        .unwrap();
+    let owner = fixture.overview(&launch::owner());
+    let mut viewer = launch::owner();
+    viewer.actor = "viewer".into();
+    viewer.grants.push("summary".into());
+    let summary = fixture.overview(&viewer);
+    for view in [&owner, &summary] {
+        let work = view["view"]["work"].as_array().unwrap();
+        assert_eq!(
+            work.iter().find(|item| item["workId"] == "store").unwrap()["state"],
+            "needs_review"
+        );
+        assert!(work.iter().all(|item| {
+            WorkState::parse(item["state"].as_str().unwrap())
+                .is_some_and(|state| WorkState::ALL.contains(&state))
+        }));
+    }
 }
 
 fn question<'a>(view: &'a serde_json::Value, id: &str) -> &'a serde_json::Value {

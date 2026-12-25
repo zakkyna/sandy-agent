@@ -1,5 +1,5 @@
 use crate::files::artifacts::Files;
-use crate::store::Store;
+use crate::store::{Store, shown_revision};
 use sandy_core::ports::Artifacts;
 use sandy_core::ports::{Clock, IdSource, Session, UnixMillis};
 use sandy_core::protocol::{
@@ -28,12 +28,14 @@ impl IdSource for RandomIds {
 
 pub struct Workspace {
     opened_at: UnixMillis,
-    clock: Box<dyn Clock + Send + Sync>,
-    ids: Box<dyn IdSource>,
-    closed: AtomicBool,
-    store: Store,
-    files: Files,
-    artifact_lock: Mutex<()>,
+    pub(crate) clock: Box<dyn Clock + Send + Sync>,
+    pub(crate) ids: Box<dyn IdSource>,
+    pub(crate) closed: AtomicBool,
+    pub(crate) store: Store,
+    pub(crate) files: Files,
+    pub(crate) artifact_lock: Mutex<()>,
+    /// Leases to give up, kept until storage accepts the write.
+    pub(crate) orphaned: Mutex<Vec<(String, u64)>>,
     _lock: WorkspaceLock,
 }
 
@@ -126,6 +128,7 @@ pub fn open_workspace_with_hook(
         store,
         files,
         artifact_lock: Mutex::new(()),
+        orphaned: Mutex::new(Vec::new()),
         _lock: WorkspaceLock(lock),
     })
 }
@@ -172,8 +175,10 @@ impl Workspace {
                 _ => Reply::refused(RefusalCode::Unavailable),
             },
             Query::GetOverview { view_ref } => {
-                match self.store.overview(session, view_ref, self.clock.now()) {
-                    Ok(mut view) => {
+                let view = self
+                    .store
+                    .overview(session, view_ref, self.clock.now())
+                    .and_then(|mut view| {
                         for result in &mut view.results {
                             let id = result["resultId"].as_str().unwrap_or_default().to_owned();
                             let version = result["version"].as_str().unwrap_or_default().to_owned();
@@ -184,11 +189,15 @@ impl Workspace {
                                 }
                             };
                         }
-                        Reply::Ok {
-                            protocol: PROTOCOL,
-                            view,
-                        }
-                    }
+                        // Last, so that a result going old or losing its file moves it.
+                        view.revision = shown_revision(&view)?;
+                        Ok(view)
+                    });
+                match view {
+                    Ok(view) => Reply::Ok {
+                        protocol: PROTOCOL,
+                        view,
+                    },
                     Err(code) => Reply::refused(code),
                 }
             }
@@ -264,6 +273,29 @@ impl Workspace {
                 Err(RefusalCode::Conflict) => self
                     .store
                     .decision_difference(session, &request.direction_ref, false)
+                    .map_or_else(
+                        || Reply::refused(RefusalCode::Conflict),
+                        |difference| Reply::Conflict {
+                            protocol: PROTOCOL,
+                            code: RefusalCode::Conflict,
+                            difference,
+                        },
+                    ),
+                Err(code) => Reply::refused(code),
+            },
+            Ok(Request::ControlWork(request)) => match self.store.control_work(
+                session,
+                &request,
+                self.ids.id("chg_"),
+                self.clock.now(),
+            ) {
+                Ok(receipt) => Reply::Accepted {
+                    protocol: PROTOCOL,
+                    receipt,
+                },
+                Err(RefusalCode::Conflict) => self
+                    .store
+                    .decision_difference(session, &request.work_id, false)
                     .map_or_else(
                         || Reply::refused(RefusalCode::Conflict),
                         |difference| Reply::Conflict {
@@ -367,6 +399,8 @@ impl Workspace {
     pub fn set_test_flush_failure(&self, fail: bool) {
         self.files.fail_flush(fail);
     }
+    #[doc(hidden)]
+    /// Injects a verdict for storage tests.
     pub fn publish_result(
         &self,
         session: &Session,
@@ -430,5 +464,20 @@ impl Workspace {
             .map_err(|_| RefusalCode::StorageUnavailable)?;
         self.store
             .collect_orphans(&[&self.files.staging, &self.files.objects], now, grace)
+    }
+}
+
+pub use crate::store::attempts::{Lane, MenuJob, Use};
+impl Workspace {
+    pub fn add_menu_job(
+        &self,
+        session: &Session,
+        work_id: &str,
+        job: &MenuJob,
+    ) -> Result<(), RefusalCode> {
+        if self.closed.load(Ordering::SeqCst) {
+            return Err(RefusalCode::Unavailable);
+        }
+        self.store.add_menu_job(session, work_id, job)
     }
 }

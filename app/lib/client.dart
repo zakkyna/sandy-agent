@@ -3,6 +3,52 @@ import 'dart:async';
 /// The protocol major this client can read.
 const protocolMajor = 1;
 
+const workStates = {
+  'pending',
+  'pending_inputs',
+  'running',
+  'waiting',
+  'needs_permission',
+  'changed',
+  'paused',
+  'interrupted',
+  'needs_review',
+  'finished',
+  'stopped',
+};
+
+enum WorkControl { pause, resume, stop }
+
+Map<String, Object?> controlWork({
+  required String commandId,
+  required String authorityGeneration,
+  required String workId,
+  required String expectedRevision,
+  required WorkControl control,
+}) => {
+  'protocol': {'major': 1, 'minor': 0},
+  'operation': 'ControlWork',
+  'commandId': commandId,
+  'authorityGeneration': authorityGeneration,
+  'workId': workId,
+  'expectedRevision': expectedRevision,
+  'control': control.name,
+};
+
+class ControlReply extends HostReply {
+  const ControlReply(
+    this.commandId,
+    this.workId,
+    this.state,
+    this.resultId,
+    this.resultVersion,
+  );
+  final String commandId, workId, state;
+  final String? resultId, resultVersion;
+  @override
+  bool get operationEnabled => true;
+}
+
 const _refusals = {
   'invalid_request',
   'unsupported_operation',
@@ -41,6 +87,33 @@ class UpdateNeededReply extends HostReply {
 HostReply decodeReply(Object? json) {
   const update = UpdateNeededReply();
   if (json case {'protocol': {'major': protocolMajor}}) {
+    if (json case {
+      'status': 'ok',
+      'receipt': {
+        'commandId': final String commandId,
+        'work': final List<Object?> work,
+      },
+    }) {
+      if (work.length == 1) {
+        if (work.single case {
+          'workId': final String workId,
+          'state': final String state,
+        }) {
+          if (!workStates.contains(state)) return update;
+          final item = work.single as Map;
+          if (!item.containsKey('result')) {
+            return ControlReply(commandId, workId, state, null, null);
+          }
+          if (item['result'] case {
+            'resultId': final String id,
+            'version': final String version,
+          }) {
+            return ControlReply(commandId, workId, state, id, version);
+          }
+          return update;
+        }
+      }
+    }
     if (json case {
       'status': 'ok',
       'view': {

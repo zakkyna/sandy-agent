@@ -270,5 +270,75 @@
       },
       "code": "invalid_request"
     }
+  },
+  {
+    "name": "control unknown word",
+    "request": {
+      "protocol": {
+        "major": 1,
+        "minor": 0
+      },
+      "operation": "ControlWork",
+      "commandId": "control",
+      "authorityGeneration": "1",
+      "workId": "missing",
+      "expectedRevision": "revision",
+      "control": "delete"
+    },
+    "reply": {
+      "status": "refused",
+      "protocol": {
+        "major": 1,
+        "minor": 0
+      },
+      "code": "invalid_request"
+    }
+  },
+  {
+    "name": "control extra actor",
+    "request": {
+      "protocol": {
+        "major": 1,
+        "minor": 0
+      },
+      "operation": "ControlWork",
+      "commandId": "control",
+      "authorityGeneration": "1",
+      "workId": "missing",
+      "expectedRevision": "revision",
+      "control": "pause",
+      "actor": "owner"
+    },
+    "reply": {
+      "status": "refused",
+      "protocol": {
+        "major": 1,
+        "minor": 0
+      },
+      "code": "invalid_request"
+    }
+  },
+  {
+    "name": "control hidden work",
+    "request": {
+      "protocol": {
+        "major": 1,
+        "minor": 0
+      },
+      "operation": "ControlWork",
+      "commandId": "control",
+      "authorityGeneration": "1",
+      "workId": "missing",
+      "expectedRevision": "revision",
+      "control": "pause"
+    },
+    "reply": {
+      "status": "refused",
+      "protocol": {
+        "major": 1,
+        "minor": 0
+      },
+      "code": "unavailable"
+    }
   }
 ]
