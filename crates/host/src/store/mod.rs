@@ -78,7 +78,7 @@ impl Fingerprint for Sha256Fingerprint {
 }
 
 /// Work's revision without its count of wording questions. A question can follow
-/// a hidden change, and only a control has to tell one question from the next.
+/// a hidden change, and only a Resume has to tell one question from the next.
 fn without_asks(revision: &str) -> &str {
     revision.split_once('?').map_or(revision, |(rest, _)| rest)
 }

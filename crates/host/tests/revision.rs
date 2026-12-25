@@ -4138,6 +4138,17 @@ fn a_resume_tapped_before_the_wording_question_was_shown_is_refused() {
 }
 
 #[test]
+fn a_stop_tapped_before_the_wording_question_was_shown_still_stops() {
+    let (d, list) = menu_that_mentions_other_work();
+    take_price_list_away(&d);
+    change_other_work(&d);
+    let seen = d.item();
+    put_price_list_back(&d, &list);
+    assert_eq!(d.tap("late", "stop", &seen["revision"])["status"], "ok");
+    assert_eq!(d.item()["state"], "stopped");
+}
+
+#[test]
 fn a_resume_for_the_question_asked_before_the_file_went_away_is_refused() {
     let (d, list) = menu_that_mentions_other_work();
     change_other_work(&d);

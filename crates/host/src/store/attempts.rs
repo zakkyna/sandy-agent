@@ -1,5 +1,6 @@
 use super::*;
 use sandy_core::ports::Artifact;
+use sandy_core::protocol_control::WorkControl;
 use sandy_core::work::impact::{self, Impact, InputKind, Observed, Purpose};
 use sandy_core::work::menu::{Approved, Earlier, Proposal};
 use sandy_core::work::state::{Reason, WorkState};
@@ -1385,7 +1386,12 @@ impl Store {
             [&request.work_id],
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
         ))?;
-        if token != request.expected_revision {
+        // Only a Resume answers a question, so a new one never turns a Stop away.
+        let same = match request.control {
+            WorkControl::Resume => token == request.expected_revision,
+            _ => without_asks(&token) == without_asks(&request.expected_revision),
+        };
+        if !same {
             return Err(RefusalCode::Conflict);
         }
         let state = WorkState::parse(&state).ok_or(RefusalCode::StorageUnavailable)?;
