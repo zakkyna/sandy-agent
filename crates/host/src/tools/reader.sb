@@ -14,7 +14,9 @@
 (allow file-read-metadata (path-ancestors (param "INPUT")) (path-ancestors (param "PROGRAM")) (path-ancestors (param "CACHE")) (literal "/etc") (literal "/tmp") (literal "/var"))
 (allow file-write-data (literal "/dev/null"))
 (allow sysctl-read)
-; Text recognition: the neural engine, and a cache of its compiled models.
-(allow mach-lookup (global-name "com.apple.appleneuralengine"))
-(allow iokit-open-user-client (iokit-user-client-class "AGXDeviceUserClient") (iokit-user-client-class "H1xANELoadBalancerDirectPathClient") (iokit-user-client-class "IOSurfaceRootUserClient"))
+; Text recognition: the neural engine, the graphics card of any Mac with the
+; service that compiles for it, and a cache of compiled models. Without the
+; compiler it finds no text and says no word about it.
+(allow mach-lookup (global-name "com.apple.appleneuralengine") (xpc-service-name "com.apple.MTLCompilerService"))
+(allow iokit-open-user-client (iokit-connection "IOAccelerator") (iokit-user-client-class "H1xANELoadBalancerDirectPathClient") (iokit-user-client-class "IOSurfaceRootUserClient"))
 (allow file-read* file-write* file-issue-extension (subpath (param "CACHE")))
