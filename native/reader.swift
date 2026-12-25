@@ -117,6 +117,16 @@ func layout(_ url: URL, page number: Int) -> (CGImage, Int) {
     return (context.makeImage()!, pages.count)
 }
 
+// Opening a PDF or laying out a page makes AppKit ask macOS to take the process
+// in as an app. The reader is refused inside its confinement, and macOS can end a
+// refused program without a word. A process that says it is a daemon never asks.
+// The call is not in the public headers, so it is looked up: without it the
+// reader works as it did before.
+typealias SetDaemon = @convention(c) (UInt8) -> Int32
+if let found = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "SetApplicationIsDaemon") {
+    _ = unsafeBitCast(found, to: SetDaemon.self)(1)
+}
+
 let arguments = CommandLine.arguments
 if arguments.count < 3 { fail("usage: sandy-reader pdf|text|picture|size|look|page <file> [page]") }
 let url = URL(fileURLWithPath: arguments[2])

@@ -975,6 +975,68 @@ for (const line of ['Electricity bill 245.000', 'Pay before 20 January']) {
 $.CGPDFContextClose(ctx);
 "#;
 
+    // Fault: the reader asked macOS to take it in as an app while it opened a PDF
+    // or laid out a page. macOS can end a program that asks and is refused, and
+    // the person was then told now and then that their file could not be read.
+    #[test]
+    fn the_reader_never_asks_to_be_taken_in_as_an_app() {
+        reader();
+        let job = Job::new();
+        let file = job.path("out/a.pdf");
+        fs::write(
+            &file,
+            pdf(&[
+                "<< /Type /Catalog /Pages 2 0 R >>".into(),
+                "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".into(),
+                "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] >>".into(),
+            ]),
+        )
+        .unwrap();
+        let file = file.canonicalize().unwrap();
+        let program = std::env::current_exe().unwrap().canonicalize().unwrap();
+        let program = program.with_file_name("sandy-reader");
+        let cache = tempfile::tempdir().unwrap();
+        let cache = cache.path().canonicalize().unwrap();
+        // The reader's own confinement, which ends it at the first word to the
+        // service that takes apps in.
+        let profile = format!(
+            "{}\n(deny mach-lookup (global-name \"com.apple.coreservices.launchservicesd\") (with send-signal SIGKILL))",
+            include_str!("../src/tools/reader.sb")
+        );
+        for question in ["pdf", "page", "look"] {
+            let mut command = Command::new("/usr/bin/sandbox-exec");
+            for (name, value) in [
+                ("PROGRAM", program.as_path()),
+                ("BESIDE", program.parent().unwrap()),
+                ("INPUT", &file),
+                ("CACHE", &cache),
+            ] {
+                command.arg("-D").arg(format!("{name}={}", value.display()));
+            }
+            let ran = command
+                .arg("-p")
+                .arg(&profile)
+                .arg(&program)
+                .arg(question)
+                .arg(&file)
+                .env_clear()
+                .envs([
+                    ("HOME", &cache),
+                    ("CFFIXED_USER_HOME", &cache),
+                    ("TMPDIR", &cache),
+                ])
+                .current_dir(&cache)
+                .output()
+                .unwrap();
+            assert!(
+                ran.status.success(),
+                "{question}: {} {}",
+                ran.status,
+                String::from_utf8_lossy(&ran.stderr)
+            );
+        }
+    }
+
     // Use: a person asks for a document, then about a PDF and a photo of it.
     #[test]
     fn a_script_makes_a_pdf_and_it_is_read_back_as_text_and_pictures() {
