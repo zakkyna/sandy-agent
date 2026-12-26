@@ -1852,6 +1852,62 @@ mod mac {
         );
     }
 
+    // Use: a price list with lines around its cells, as brains write most tables, that
+    // a person hands back as a PDF. Fault: macOS gives such a table column by column,
+    // so names and prices stood apart.
+    #[test]
+    fn a_table_with_lines_is_read_row_by_row() {
+        let job = Job::new();
+        let style = "<style>table{width:100%;border-collapse:collapse}td,th{border:1px solid #999;padding:3px 6px;text-align:left}b{background:#cfc;border-radius:9px;padding:0 8px}</style>";
+        let sender = "<div style='display:flex;gap:60px'><p>Holm Ltd<br>Harbour 2<br>0150 Oslo</p><p>Anna Berg<br>Mill Street 14<br>5003 Bergen</p></div>";
+        let rows: String = (1..=60)
+            .map(|n| format!("<tr><td>{n}</td><td>Paint number{n}<br>tin</td><td><b>ready</b></td><td>{}.00</td></tr>", 900 + n * 7))
+            .collect();
+        job.make(json!({"name": "a.pdf", "html": format!("{style}{sender}<table><thead><tr><th>No<th>Article<th>State<th>Price</thead>{rows}<tr><td colspan=3>All</td><td>5.00</td></tr></table><p>Thank you.</p>")}));
+        let read = job.read("out/a.pdf");
+        assert!(read.contains("[page 2]"), "{read}");
+        for n in 1..=60 {
+            let row = format!("\n{n}\tPaint number{n} tin\tready\t{}.00\n", 900 + n * 7);
+            assert!(read.contains(&row), "{row}: {read}");
+        }
+        let sheets = read.matches("[page ").count();
+        assert_eq!(
+            read.matches("\nNo\tArticle\tState\tPrice\n").count(),
+            sheets
+        );
+        // A cell over three columns leaves the other two empty.
+        assert!(read.contains("\nAll\t\t\t5.00\nThank you."), "{read}");
+        // What stands side by side without lines around it stays as it was.
+        assert!(read.contains("Holm Ltd\nHarbour 2\n0150 Oslo\nAnna Berg\n"));
+    }
+
+    // Use: a newsletter in two columns with a line between them, and a CV with a side
+    // bar, that a person adds as a PDF.
+    #[test]
+    fn columns_of_text_are_read_one_after_the_other() {
+        let job = Job::new();
+        let sentences: Vec<String> = (1..=30)
+            .map(|n| format!("Story {n} tells how the street market moved to the square because the old place floods."))
+            .collect();
+        let text: String = sentences.iter().map(|s| format!("<p>{s}</p>")).collect();
+        let flat = |read: String| read.split_whitespace().collect::<Vec<_>>().join(" ");
+        for style in [
+            "columns:2",
+            "columns:2;column-rule:1px solid;border:1px solid;padding:9px",
+        ] {
+            job.make(json!({"name": "a.pdf", "html": format!("<h1>News</h1><div style='{style}'>{text}</div>")}));
+            let read = flat(job.read("out/a.pdf"));
+            for sentence in &sentences {
+                assert!(read.contains(sentence), "{style}: {read}");
+            }
+        }
+        job.make(json!({"name": "a.pdf", "html": format!("<div style='display:flex'><div style='width:160px;background:#223;color:#fff;padding:9px'><h2 style='border-bottom:2px solid'>Contact</h2>Mill Street 14<br>5003 Bergen</div><div style='flex:1;padding:9px'><h2 style='border-bottom:2px solid'>Work</h2>{}</div></div>", sentences[..9].join(" "))}));
+        let read = flat(job.read("out/a.pdf"));
+        for whole in [&sentences[..9].join(" "), "Mill Street 14 5003 Bergen"] {
+            assert!(read.contains(whole), "{read}");
+        }
+    }
+
     // Use: tips on cards in two columns of their own, and the same cards in rows.
     #[test]
     fn a_card_that_is_cut_is_said() {

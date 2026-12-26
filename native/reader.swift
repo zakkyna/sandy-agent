@@ -90,6 +90,92 @@ func document(_ url: URL) -> PDFDocument {
     return document
 }
 
+// The text of a page. PDFKit takes the upright lines of a table for the edges of
+// columns of text and gives such a table column by column. Its rows are put together
+// again here, a line for each with a tab from cell to cell. Only lines drawn all
+// around the cells tell a table from two columns of text, a side bar or two addresses
+// side by side: without them the text stays as PDFKit has it.
+func text(of page: PDFPage) -> String {
+    let whole = page.string ?? "", paper = page.bounds(for: .mediaBox)
+    let lines = (page.selection(for: paper)?.selectionsByLine() ?? []).map { $0.bounds(for: page) }
+    // A text that never goes back up the page has its rows already.
+    guard page.rotation == 0, let drawing = page.pageRef,
+        zip(lines, lines.dropFirst()).contains(where: { $0.maxY < $1.midY })
+    else { return whole }
+    let scale = min(2, 3000 / max(paper.width, paper.height)), context = sheet(paper.size, scale: scale)
+    context.translateBy(x: -paper.minX, y: -paper.minY)
+    context.drawPDFPage(drawing)
+    let dots = context.data!.assumingMemoryBound(to: UInt8.self)
+    let (wide, high, row) = (context.width, context.height, context.bytesPerRow)
+    // Whether another colour begins at each of these dots, from the left or from above.
+    func edge(_ x: Int, _ y: Int, _ length: Int, upright: Bool) -> Bool {
+        let (along, back) = upright ? (row, 4) : (4, row)
+        return length > 0 && (0..<length).allSatisfy { n in
+            let at = y * row + x * 4 + n * along
+            return (0..<3).contains { abs(Int(dots[at + $0]) - Int(dots[at + $0 - back])) > 6 }
+        }
+    }
+    // Each word, counted from the top left, and the cell around it: the nearest edges
+    // above, below and beside it that reach from one to the other.
+    var words: [(range: NSRange, box: CGRect, cell: CGRect?)] = []
+    for match in try! NSRegularExpression(pattern: "\\S+").matches(in: whole, range: NSRange(whole.startIndex..., in: whole)) {
+        guard let place = page.selection(for: match.range)?.bounds(for: page) else { return whole }
+        let box = CGRect(x: (place.minX - paper.minX) * scale, y: (paper.maxY - place.maxY) * scale, width: place.width * scale, height: place.height * scale)
+        words.append((match.range, box, nil))
+        guard !place.isEmpty, CGRect(x: 3, y: 3, width: wide - 6, height: high - 6).contains(box) else { continue }
+        var cell = box.insetBy(dx: -2, dy: 0).integral
+        for _ in 1...3 {
+            let (from, length, y) = (Int(cell.minX) + 2, Int(cell.width) - 4, Int(box.midY))
+            guard let top = stride(from: y, to: 0, by: -1).first(where: { edge(from, $0, length, upright: false) }),
+                let bottom = (y + 1..<high).first(where: { edge(from, $0, length, upright: false) }),
+                let left = stride(from: Int(box.minX), to: 0, by: -1).first(where: { edge($0, top + 2, bottom - top - 4, upright: true) }),
+                let right = (Int(box.maxX)..<wide).first(where: { edge($0, top + 2, bottom - top - 4, upright: true) })
+            else { break }
+            let found = CGRect(x: left, y: top, width: right - left, height: bottom - top)
+            if found == cell { words[words.count - 1].cell = cell; break }
+            cell = found
+        }
+    }
+    // Cells next to each other are one table when two of its rows have two of them.
+    var tables: [[CGRect]] = []
+    for cell in words.compactMap(\.cell) where !tables.joined().contains(cell) {
+        let beside = { (table: [CGRect]) in table.contains { other in
+            !other.insetBy(dx: 2, dy: 2).intersects(cell) && (other.insetBy(dx: -8, dy: 2).intersects(cell) || other.insetBy(dx: 2, dy: -8).intersects(cell))
+        } }
+        tables = tables.filter { !beside($0) } + [tables.filter(beside).joined() + [cell]]
+    }
+    // Where rows or columns begin. A line can be a little thicker beside one cell.
+    func starts(_ places: [CGFloat]) -> [CGFloat] {
+        places.sorted().reduce(into: []) { if $1 > ($0.last ?? -9) + 4 { $0.append($1) } }
+    }
+    tables.removeAll { table in
+        starts(table.map(\.minY)).filter { top in table.filter { abs($0.minY - top) <= 4 }.count > 1 }.count < 2
+    }
+    if tables.isEmpty { return whole }
+    // Each table stands where its first word stood.
+    let extents = tables.map { $0.reduce(CGRect.null) { $0.union($1) } }
+    let owners = words.map { word in extents.firstIndex { $0.contains(CGPoint(x: word.box.midX, y: word.box.midY)) } }
+    var (told, given) = ("", Set<Int>())
+    for (n, word) in words.enumerated() {
+        let goesOn = n > 0 && owners[n] == nil && owners[n - 1] == nil
+        if !goesOn, !told.isEmpty, !told.hasSuffix("\n") { told += "\n" }
+        guard let owner = owners[n] else {
+            let start = goesOn ? NSMaxRange(words[n - 1].range) : word.range.location
+            told += (whole as NSString).substring(with: NSRange(location: start, length: NSMaxRange(word.range) - start))
+            continue
+        }
+        if !given.insert(owner).inserted { continue }
+        let (tops, lefts) = (starts(tables[owner].map(\.minY)), starts(tables[owner].map(\.minX)))
+        var grid = tops.map { _ in lefts.map { _ in [String]() } }
+        for (other, table) in zip(words, owners) where table == owner {
+            let place = (other.cell ?? other.box).origin
+            grid[tops.lastIndex { $0 <= place.y + 4 } ?? 0][lefts.lastIndex { $0 <= place.x + 4 } ?? 0].append((whole as NSString).substring(with: other.range))
+        }
+        for cells in grid { told += cells.map { $0.joined(separator: " ") }.joined(separator: "\t") + "\n" }
+    }
+    return told
+}
+
 // Word processor files, as AppKit reads them.
 func written(_ url: URL) -> NSAttributedString {
     let types: [String: NSAttributedString.DocumentType] = [
@@ -151,7 +237,7 @@ case "pdf":
     var scanned = 0
     let pages: [[String: Any]] = (0..<pdf.pageCount).map { index in
         let page = pdf.page(at: index)!
-        let text = page.string ?? ""
+        let text = text(of: page)
         if !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             return ["text": text, "seen": false]
         }
