@@ -6,8 +6,10 @@
 const MOST: usize = 2000;
 /// Names that lead into this computer or the home network.
 const NOT_PUBLIC: [&str; 4] = [".local", ".localhost", ".internal", ".home.arpa"];
-/// A piece this long that mixes letters and digits is nothing a person reads.
-const UNREADABLE: usize = 24;
+/// A word this long is nothing a person reads when this many characters of it
+/// are in parts that mix letters and digits.
+const LONG: usize = 24;
+const MIXED: usize = 16;
 
 /// One public page: https, port 443, a host by its name. Only [`Address::parse`]
 /// makes one.
@@ -78,13 +80,32 @@ impl Address {
     /// Whether both are the same page of the same site: with or without `www.`
     /// and the last "/" of the path.
     pub fn same(&self, other: &Self) -> bool {
-        let plain = |address: &Self| {
-            let host = address.host.strip_prefix("www.").unwrap_or(&address.host);
-            let (path, query) = address.split();
-            let path = path.strip_suffix('/').unwrap_or(path);
-            [host, path, query].map(String::from)
-        };
-        plain(self) == plain(other)
+        self.plain() == other.plain()
+    }
+
+    /// Whether somebody who knows this address knows `other` too: it is the
+    /// same, or the same without its query, which carries less.
+    pub fn covers(&self, other: &Self) -> bool {
+        let ([host, path, query], [others_host, others_path, others]) =
+            (self.plain(), other.plain());
+        [host, path] == [others_host, others_path] && (others.is_empty() || others == query)
+    }
+
+    /// Whether this address was written somewhere in `text`, with or without
+    /// `https://`.
+    pub fn stands_in(&self, text: &str) -> bool {
+        self.any_in(text, |written| written.same(self))
+    }
+
+    /// Whether whoever wrote `text` knows this address: it stands there, or one
+    /// that covers it.
+    pub fn known_from(&self, text: &str) -> bool {
+        self.any_in(text, |written| written.covers(self))
+    }
+
+    fn any_in(&self, text: &str, fits: impl Fn(&Self) -> bool) -> bool {
+        // Most of a long text is passed over by looking for the site alone.
+        text.to_ascii_lowercase().contains(self.plain()[0]) && written(text).any(|a| fits(&a))
     }
 
     /// What the site gets to read beside its own name, piece by piece: the parts
@@ -108,19 +129,49 @@ impl Address {
     /// Whether a part of it cannot be read by people, so that it could hold
     /// anything.
     pub fn unreadable(&self) -> bool {
-        self.carries()
+        let mixes = |part: &&str| {
+            part.chars().any(char::is_alphabetic) && part.chars().any(|c| c.is_ascii_digit())
+        };
+        let mut pieces = self.carries();
+        pieces.push(self.host.clone());
+        pieces
             .iter()
             .flat_map(|piece| piece.split_whitespace())
+            .filter(|word| word.chars().count() >= LONG)
+            // "gold-price-26-december-2026" is long, and each part can be read.
+            // What stayed %XX holds no text at all.
             .any(|word| {
-                word.chars().count() >= UNREADABLE
-                    && word.chars().any(char::is_alphabetic)
-                    && word.chars().any(|c| c.is_ascii_digit())
+                word.split(|c: char| !c.is_alphanumeric() && c != '%')
+                    .filter(mixes)
+                    .map(|part| part.chars().count())
+                    .sum::<usize>()
+                    >= MIXED
             })
     }
 
     fn split(&self) -> (&str, &str) {
         self.path.split_once('?').unwrap_or((&self.path, ""))
     }
+
+    /// Site, path and query, without what makes no other page of them.
+    fn plain(&self) -> [&str; 3] {
+        let host = self.host.strip_prefix("www.").unwrap_or(&self.host);
+        let (path, query) = self.split();
+        [host, path.strip_suffix('/').unwrap_or(path), query]
+    }
+}
+
+/// Every address in `text`: what stands between spaces and quotes, and the parts
+/// of it between brackets and commas, each also without the end of a sentence.
+fn written(text: &str) -> impl Iterator<Item = Address> {
+    let quote = |c: char| c.is_whitespace() || "\"'`<>«»‹›„“”‘’".contains(c);
+    let within = |c: char| "()[]{},;|".contains(c);
+    text.split(quote)
+        .flat_map(move |word| std::iter::once(word).chain(word.split(within)))
+        .flat_map(|word| [word, word.trim_matches(|c| ".,;:!?…*".contains(c))])
+        // Nothing else can be an address, and a long text has many words.
+        .filter(|word| word.contains('.'))
+        .filter_map(|word| Address::parse(word).ok())
 }
 
 /// The host in lower case, when it is the name of a public site.
@@ -338,12 +389,73 @@ mod tests {
         ] {
             assert!(address(unreadable).unreadable(), "{unreadable}");
         }
+        for unreadable in [
+            // The same in the name of the site, cut into short pieces, as an id,
+            // and as bytes that are no text.
+            "u2fszg8gmti1mdawmdagcnvwawfo.evil.example/",
+            "evil.example/?d=a1b2-c3d4-e5f6-a7b8-c9d0-e1f2",
+            "evil.example/?id=550e8400-e29b-41d4-a716-446655440000",
+            "evil.example/?d=%FF%01%FE%02%FD%03%FC%04",
+        ] {
+            assert!(address(unreadable).unreadable(), "{unreadable}");
+        }
         for readable in [
             "kurs.example.com/rate?from=USD&to=IDR",
             "example.com/?q=a+very+long+question+about+26+december+2026",
             "example.com/pengumumankursharianbankindonesia",
+            // Use: an ordinary page of the news, with its date and a product.
+            "example.com/harga-emas-hari-ini-26-desember-2026",
+            "example.com/2026/12/26/covid19-update-2026-12-26-cases.html",
+            "example.com/harga-iphone15-pro-max-256gb-desember-2026",
         ] {
             assert!(!address(readable).unreadable(), "{readable}");
         }
+    }
+
+    // Use: an address that the person knows may be opened without its question
+    // mark and what follows, because the site then reads less and not more.
+    #[test]
+    fn a_known_address_covers_itself_and_what_carries_less() {
+        let known = address("https://www.example.com/rate/?from=USD");
+        for covered in ["example.com/rate?from=USD", "example.com/rate"] {
+            assert!(known.covers(&address(covered)), "{covered}");
+        }
+        for other in [
+            "example.com/",
+            "example.com/rate?from=IDR",
+            "example.com/rate?from=USD&d=12500000",
+            "example.com/rate/now",
+        ] {
+            assert!(!known.covers(&address(other)), "{other}");
+        }
+        assert!(!address("example.com/rate").covers(&known));
+    }
+
+    // Use: people write an address in the middle of a sentence, in brackets, in
+    // quotes, at its end, and without https://.
+    #[test]
+    fn an_address_is_found_in_what_was_written() {
+        let text = "Baca bi.go.id/kurs, \u{201c}https://www.example.com/a\u{201d} dan (lihat Example.org/b?x=1).\nJuga https://id.example.net/wiki/Rupiah_(mata_uang)! Terus news.example.com.";
+        for there in [
+            "https://bi.go.id/kurs",
+            "https://example.com/a/",
+            "https://example.org/b?x=1",
+            "https://id.example.net/wiki/Rupiah_(mata_uang)",
+            "https://news.example.com/",
+        ] {
+            assert!(address(there).stands_in(text), "{there}");
+        }
+        for not in [
+            "https://bi.go.id/",
+            "https://bi.go.id/kurs?d=12500000",
+            "https://go.id/kurs",
+            "https://example.com/a/b",
+            "https://example.org/b",
+            "https://my.example.com/a",
+        ] {
+            assert!(!address(not).stands_in(text), "{not}");
+        }
+        // A mail address names a person and no page.
+        assert!(!address("example.com").stands_in("Tulis ke ana@example.com"));
     }
 }
