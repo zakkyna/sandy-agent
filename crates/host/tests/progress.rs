@@ -513,6 +513,35 @@ fn the_words_name_files_as_the_person_knows_them() {
     );
 }
 
+// Use: a person asks for files sorted into a folder, and it is called as one of
+// the inner ones is. It is theirs, so the words that name it are seen too.
+#[test]
+fn a_folder_of_the_person_is_named_while_the_answer_is_written() {
+    let desk = Desk::new();
+    desk.ask("Put the notes in a folder work", &[]);
+    let words = ["It is in out/work/", "note.txt.", " Three lines."];
+    let whole = "It is in out/work/note.txt. Three lines.";
+    let brain = Writes::of(
+        &desk,
+        [
+            (vec![], call("a", "run_program", json!({}))),
+            (words.map(Words).into(), say(whole)),
+        ],
+    );
+    let tools = Bench::running(|folder, _, _| {
+        std::fs::create_dir(folder.join("out/work")).unwrap();
+        std::fs::write(folder.join("out/work/note.txt"), "1\n2\n3").unwrap();
+        None
+    });
+    run_until_idle(desk.workspace(), &brain, &tools);
+    let whole = "It is in work/note.txt. Three lines.";
+    assert_eq!(desk.turn(0)["reply"]["text"], whole);
+    assert_eq!(
+        brain.seen()[2..],
+        ["It is in work", "It is in work/note.txt.", whole]
+    );
+}
+
 /// Tools that note what the person sees while they run.
 struct Looks<'a>(&'a Desk, Bench, Mutex<Vec<Value>>);
 impl Tools for Looks<'_> {

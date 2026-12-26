@@ -567,6 +567,19 @@ pub(crate) fn as_seen(say: &str, mut files: Vec<(String, String)>) -> String {
     told
 }
 
+/// The inner folders, without one that is called as a folder the person was
+/// handed: that is theirs, whatever its name.
+pub(crate) fn inner_but<'a>(handed: impl Iterator<Item = &'a str>) -> Vec<&'static str> {
+    let theirs: HashSet<String> = handed
+        .flat_map(|folder| folder.split('/'))
+        .map(|part| one_name(&format!("{part}/")))
+        .collect();
+    INNER
+        .into_iter()
+        .filter(|inner| !theirs.contains(&one_name(inner)))
+        .collect()
+}
+
 /// Whether `say` names one of these folders, or a file or folder below one.
 fn names_any(say: &str, folders: &[&str]) -> bool {
     folders.iter().any(|folder| {
@@ -1793,18 +1806,8 @@ impl Turn<'_> {
                 let asked_again = steps
                     .iter()
                     .any(|step| step.sandy && step.keep.as_deref() == Some(INNER_NAMES));
-                // A folder the person was handed is theirs, whatever its name.
-                let inner: Vec<_> = INNER
-                    .into_iter()
-                    .filter(|inner| {
-                        !handed_before
-                            .iter()
-                            .map(|file| &file.folder)
-                            .chain(files.iter().map(|file| &file.folder))
-                            .flat_map(|folder| folder.split('/'))
-                            .any(|part| one_name(&format!("{part}/")) == one_name(inner))
-                    })
-                    .collect();
+                let folders = handed_before.iter().map(|file| file.folder.as_str());
+                let inner = inner_but(folders.chain(files.iter().map(|f| f.folder.as_str())));
                 if !asked_again
                     && !no_closing
                     && !as_it_is
