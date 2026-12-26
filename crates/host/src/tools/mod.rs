@@ -526,7 +526,7 @@ impl Tools for Toolbox {
             specs.push(spec(
                 "make_document",
                 Kind::Write,
-                "Make a PDF or a PNG picture in out/ from HTML and CSS: the way to a letter, an invoice, a table, a chart (as inline SVG) or a sheet of pictures. The ending of name, .pdf or .png, chooses which. Give html, or source (an .html or .svg file of the job). File names inside are paths of the job folder, such as attached/photo.jpg; an .svg file, or a page from attached/, cannot load other files. Nothing from the internet loads and scripts do not run. An @page rule with a size or margins counts over paper and landscape. width is of a PNG, in pixels.",
+                "Make a PDF or a PNG picture in out/ from HTML and CSS: the way to a letter, an invoice, a table, a chart (as inline SVG) or a sheet of pictures. The ending of name, .pdf or .png, chooses which. Give html, or source (an .html or .svg file of the job). File names inside are paths of the job folder, such as attached/photo.jpg; an .svg file, or a page from attached/, cannot load other files. Nothing from the internet loads and scripts do not run. You get it back as pictures, of a PDF the first 3 pages, so do not look at those again. An @page rule with a size or margins counts over paper and landscape. width is of a PNG, in pixels.",
                 json!({
                     "name": string,
                     "html": string,

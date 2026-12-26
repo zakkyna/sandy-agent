@@ -622,6 +622,35 @@ mod mac {
         assert!(out.contains("1 page") && !out.contains("Blank"), "{out}");
     }
 
+    // Use: a person asks for a list as a PDF or for a chart. Models made it and
+    // then spent a request on looking at each page.
+    #[test]
+    fn a_made_document_comes_back_with_how_it_looks() {
+        let job = Job::new();
+        let pages = |count: usize| "<p style='break-after:page'>Prices</p>".repeat(count - 1);
+        let names = |pictures: &[Picture]| {
+            let names = pictures.iter().map(|picture| picture.name.clone());
+            names.collect::<Vec<_>>()
+        };
+        let make = |name: &str, html: String| {
+            job.done("make_document", json!({"name": name, "html": html}))
+        };
+        let (out, pictures, _) = make("two.pdf", pages(2) + "<p>End</p>");
+        assert_eq!(
+            names(&pictures),
+            ["out/two.pdf, page 1", "out/two.pdf, page 2"]
+        );
+        assert!(!out.contains("not shown"), "{out}");
+        let first = Pixels::of(&pictures[0].bytes, &out);
+        assert!(first.width < first.height, "{out}");
+        // Of a long one the first pages, and how to see the others.
+        let (out, pictures, _) = make("five.pdf", pages(5) + "<p>End</p>");
+        assert_eq!(pictures.len(), 3, "{out}");
+        assert!(out.contains("Pages 4 to 5 are not shown"), "{out}");
+        let (out, pictures, _) = make("chart.png", "<h1>Chart</h1>".into());
+        assert_eq!(names(&pictures), ["out/chart.png"], "{out}");
+    }
+
     // Use: a person asks how the page or chart looks, and sees it.
     #[test]
     fn looking_at_a_page_or_a_drawing_shows_a_picture() {

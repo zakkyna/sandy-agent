@@ -193,7 +193,9 @@ case "picture", "size":
                 kCGImageSourceThumbnailMaxPixelSize: whole ? Int(longSide) : 64,
             ] as CFDictionary)
     else { fail("not a picture that can be read") }
-    if (properties[kCGImagePropertyOrientation] as? Int ?? 1) > 4 { swap(&width, &height) }
+    let tag = properties[kCGImagePropertyOrientation] as? Int ?? 1
+    let stored = "\(width) x \(height)"
+    if tag > 4 { swap(&width, &height) }
     if !whole {
         answer = ["width": width, "height": height]
         break
@@ -204,7 +206,10 @@ case "picture", "size":
     context.draw(image, in: CGRect(origin: .zero, size: size))
     let flat = context.makeImage()!
     answer = recognised(flat).merging(
-        ["width": width, "height": height, "picture": jpeg(flat)]) { _, new in new }
+        [
+            "width": width, "height": height, "picture": jpeg(flat),
+            "stored": tag > 1 ? stored : "",
+        ]) { _, new in new }
 case "look":
     let number = arguments.count > 3 ? Int(arguments[3]) ?? 1 : 1
     if url.pathExtension.lowercased() == "pdf" {
