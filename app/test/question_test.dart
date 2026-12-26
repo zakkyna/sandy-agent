@@ -258,7 +258,7 @@ void main() {
     expect(shown('Search for these words?'), findsOneWidget);
     expect(shown('account 1234567890'), findsOneWidget);
     expect(
-      shown('a number or an e-mail address that you did not write yourself'),
+      shown('a number or an e-mail address that is not in your messages'),
       findsOneWidget,
     );
     expect(
@@ -282,7 +282,7 @@ void main() {
     );
     expect(
       shown(
-        'Ada nomor atau alamat email yang tidak Anda tulis sendiri. Bisa jadi '
+        'Ada nomor atau alamat email yang tidak ada di pesan Anda. Bisa jadi '
         'itu berasal dari salah satu file Anda.',
       ),
       findsOneWidget,
@@ -316,7 +316,7 @@ void main() {
     // there, so every card says the same.
     expect(
       find.text(
-        'Sandy has worked with files in this chat. This address could carry '
+        'There are files in this chat. This address could carry '
         'something from them, even if you cannot see it here.',
       ),
       findsNWidgets(3),
@@ -352,7 +352,7 @@ void main() {
     expect(shown('Sandy menyusun alamat ini sendiri'), findsNothing);
     expect(
       find.text(
-        'Sandy sudah memakai file di obrolan ini. Alamat ini bisa saja membawa '
+        'Ada file di obrolan ini. Alamat ini bisa saja membawa '
         'sebagian isi file itu, walaupun tidak terlihat di sini.',
       ),
       findsNWidgets(3),
@@ -381,7 +381,7 @@ void main() {
       );
       expect(find.text(line), findsOneWidget, reason: language);
       expect(shown('files in this chat'), findsNothing);
-      expect(shown('memakai file'), findsNothing);
+      expect(shown('Ada file'), findsNothing);
     }
   });
 
@@ -878,7 +878,8 @@ void main() {
       expect(find.text('Search the internet'), findsOneWidget);
       expect(
         find.text(
-          'The words go to Parallel or Exa. They may keep the words and learn '
+          'The words go to a search service, Parallel or Exa. They may keep the '
+          'words and learn '
           'from them',
         ),
         findsOneWidget,
