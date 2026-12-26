@@ -175,6 +175,7 @@ String didWords(AppLocalizations t, List<Did> did, [WebUse? web]) {
     for (final source in web?.sources ?? const <Source>[])
       if (source.opened) source.site,
   }.toList();
+  final unread = web?.unread ?? const <String>[];
   final parts = [
     for (final entry in did)
       [
@@ -183,24 +184,28 @@ String didWords(AppLocalizations t, List<Did> did, [WebUse? web]) {
         if (entry.unread.isNotEmpty) t.didNotOpen(entry.unread.length),
       ].join(', '),
     for (final search in web?.searches ?? const <Searched>[])
-      (search.failed ? t.didSearchFailed : t.didSearched)(
-        search.words,
-        _joined(t, search.companies),
-      ),
-    if (read.isNotEmpty) t.didRead(names(read)),
+      search.companies.isEmpty
+          ? t.didNotSearch(search.words)
+          : (search.failed ? t.didSearchFailed : t.didSearched)(
+              search.words,
+              _joined(t, search.companies),
+            ),
+    // Every site by its name, never only a number of them.
+    if (read.isNotEmpty) t.didRead(_joined(t, read)),
+    if (unread.isNotEmpty) t.didNotRead(_joined(t, unread)),
   ];
-  final declined = web?.declined ?? const <String>[];
-  // What went over the internet and is listed nowhere, such as a page that did
-  // not open, leaves nothing to promise.
-  final unlisted =
-      web != null &&
-      web.searches.isEmpty &&
-      web.sources.isEmpty &&
-      declined.isEmpty;
+  final declined = [
+    if (web?.searchDeclined ?? false) t.searching,
+    ...?web?.declined,
+  ];
+  final sent =
+      read.isNotEmpty ||
+      unread.isNotEmpty ||
+      (web?.searches.any((search) => search.companies.isNotEmpty) ?? false);
   return [
     '${t.didLine(parts.isEmpty ? t.didOnlyAnswer : _joined(t, parts))}.',
     if (declined.isNotEmpty) '${t.didDeclined(_joined(t, declined))}.',
-    if (web == null) t.didSentNothing else if (!unlisted) t.didSentNothingElse,
+    sent ? t.didSentNothingElse : t.didSentNothing,
   ].join(' ');
 }
 

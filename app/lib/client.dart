@@ -349,7 +349,8 @@ class Search {
   final List<String> readers;
 }
 
-/// One search and the companies that were sent its words.
+/// One search and the companies that were sent its words, none when they had
+/// just failed.
 class Searched {
   const Searched(this.words, this.companies, {this.failed = false});
   final String words;
@@ -367,12 +368,24 @@ class Source {
 
 /// What an answer took from the internet, from the program's journal.
 class WebUse {
-  const WebUse(this.searches, this.sources, this.declined);
+  const WebUse(
+    this.searches,
+    this.sources,
+    this.declined, {
+    this.searchDeclined = false,
+    this.unread = const [],
+  });
   final List<Searched> searches;
   final List<Source> sources;
 
   /// The sites the person said no to.
   final List<String> declined;
+
+  /// The person said no to a search.
+  final bool searchDeclined;
+
+  /// The sites that were asked for a page and gave none.
+  final List<String> unread;
 }
 
 class WorkItem {
@@ -738,6 +751,8 @@ WebUse _web(Map<Object?, Object?> web) => WebUse(
         ),
   ],
   _strings(web['declined']),
+  searchDeclined: _as<bool?>(web['searchDeclined']) ?? false,
+  unread: _strings(web['unread'] ?? const <Object?>[]),
 );
 
 ChatEntry _entry(Object? json) {

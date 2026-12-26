@@ -528,13 +528,89 @@ void main() {
     expect(find.text('Sumber'), findsNothing);
   });
 
-  // Use: a person turns search off and on again in the menu at the top.
+  // Use: after a no there is an answer, and the line under it says that nothing
+  // was searched for and nothing left.
+  testWidgets('a no to searching is said under the answer', (tester) async {
+    await start(
+      tester,
+      'an answer without the search the person said no to',
+      language: 'id-ID',
+    );
+    expect(
+      find.text(
+        'Yang Sandy lakukan: hanya menulis jawaban ini. Anda menolak '
+        'pencarian. Tidak ada yang dikirim ke siapa pun selain AI yang Anda '
+        'hubungkan',
+      ),
+      findsOneWidget,
+    );
+  });
+
+  // Fault: a page does not come. Its site was asked all the same, so it is
+  // named before the promise that nothing else was sent.
+  testWidgets('a site that gave no page is named', (tester) async {
+    await start(tester, 'a page that did not come');
+    expect(
+      find.text(
+        'What Sandy did: got no page from www.bank.example. Nothing else was '
+        'sent to anyone except the AI you connected',
+      ),
+      findsOneWidget,
+    );
+  });
+
+  // Fault: both companies failed a moment ago, so none is asked.
+  testWidgets('a search nobody was asked for is said', (tester) async {
+    await start(tester, 'a search that could not be made');
+    expect(
+      find.text(
+        'What Sandy did: could not search for “harga emas”. Nothing was sent '
+        'to anyone except the AI you connected',
+      ),
+      findsOneWidget,
+    );
+  });
+
+  // Use: a person compares offers. Every site that was read is named, however
+  // many there are.
+  testWidgets('no site that was read is only counted', (tester) async {
+    final chat = chatOf('an answer with its sources');
+    final sites = [for (var i = 1; i < 6; i++) 'shop$i.example'];
+    chat['turns'][0]['reply']['web']['sources'] = [
+      for (final site in sites)
+        {
+          'address': 'https://$site/',
+          'site': site,
+          'title': 'Offer',
+          'opened': true,
+        },
+    ];
+    await start(tester, '', chat: chat);
+    expect(
+      shown(
+        'read shop1.example, shop2.example, shop3.example, shop4.example and '
+        'shop5.example.',
+      ),
+      findsOneWidget,
+    );
+  });
+
+  // Use: a person turns search off and on again in the menu at the top. A yes
+  // there says the same as the first question: who gets the words, and that
+  // they may keep them.
   testWidgets('search is turned off and on in the menu', (tester) async {
     final host = await start(tester, 'the first search asks');
     for (final allow in [false, true]) {
       await tester.tap(byKey('brain'));
       await settle(tester);
       expect(find.text('Search the internet'), findsOneWidget);
+      expect(
+        find.text(
+          'The words go to Parallel or Exa. They may keep the words and learn '
+          'from them',
+        ),
+        findsOneWidget,
+      );
       await tester.tap(byKey('search-switch').first);
       await settle(tester);
       expect(host.asked.lastWhere((r) => r['operation'] == 'ControlSearch'), {

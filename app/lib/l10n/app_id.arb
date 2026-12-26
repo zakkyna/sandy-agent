@@ -317,10 +317,13 @@
   "doingSearch": "Mencari {words}",
   "doingInternet": "Melihat di internet",
   "searchSwitch": "Cari di internet",
-  "searchReaders": "Kata-kata dikirim ke {names}",
+  "searchReaders": "Kata-kata dikirim ke {names}. Mereka boleh menyimpannya dan belajar darinya",
   "sources": "Sumber",
   "didSearched": "mencari “{words}” lewat {names}",
   "didSearchFailed": "mencoba mencari “{words}” lewat {names}, tanpa hasil",
+  "didNotSearch": "tidak bisa mencari “{words}”",
+  "didNotRead": "tidak mendapat halaman dari {sites}",
+  "searching": "pencarian",
   "didDeclined": "Anda menolak {sites}",
   "didSentNothingElse": "Tidak ada lagi yang dikirim ke siapa pun selain AI yang Anda hubungkan"
 }
