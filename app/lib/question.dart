@@ -125,7 +125,17 @@ class _QuestionCardState extends State<QuestionCard> {
               Text(_cut(context, words), style: text.titleMedium),
             ]),
           ),
-          below(Text(_goTo(t, readers), style: body)),
+          // Private words may come from a file, so only the first question
+          // can say that files stay.
+          below(
+            Text(
+              [
+                _goTo(t, readers),
+                if (question.why == Why.first) t.filesStay,
+              ].join(' '),
+              style: body,
+            ),
+          ),
         ],
       ),
       AddressQuestion() => (
