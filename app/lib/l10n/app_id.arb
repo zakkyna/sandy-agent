@@ -19,6 +19,7 @@
   "statusWaiting": "Belum terkirim",
   "notSaved": "Belum tersimpan",
   "helperDown": "Sandy gagal menyalakan program pembantunya. Tekan Coba lagi.",
+  "newerChats": "Percakapan ini terakhir dipakai dengan Sandy yang lebih baru. Buka Sandy yang terbaru.",
   "updateNeeded": "Perbarui Sandy untuk mengirim ini. Permintaan Anda tetap tersimpan di perangkat ini.",
   "refused": "Komputer Anda tidak menerima permintaan ini. Permintaan itu tetap tersimpan di sini. Tekan Ubah untuk memeriksanya, lalu Kirim",
   "preservedDraft": "Tulisan sebelumnya tidak bisa dibuka. Disimpan apa adanya di perangkat ini.",

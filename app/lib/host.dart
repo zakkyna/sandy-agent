@@ -78,10 +78,12 @@ class SocketHost implements HostClient {
     final Socket socket;
     try {
       socket = await _reach(await launch());
-    } catch (_) {
+    } catch (error) {
       // So that the next news is told, even if nothing changed.
       _told = null;
-      if (_updates.hasListener) _updates.add(const UnreachableReply());
+      if (_updates.hasListener) {
+        _updates.add(UnreachableReply(newerChats: error is NewerChats));
+      }
       rethrow;
     }
     _socket = socket;

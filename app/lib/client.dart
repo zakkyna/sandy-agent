@@ -562,8 +562,17 @@ class UpdateNeededReply extends HostReply {
 }
 
 /// The program that does the work could not be started or reached.
+/// Thrown in place of a start: a newer Sandy wrote the chats.
+class NewerChats implements Exception {
+  const NewerChats();
+}
+
+/// No program could be reached.
 class UnreachableReply extends HostReply {
-  const UnreachableReply();
+  const UnreachableReply({this.newerChats = false});
+
+  /// The program did not start because a newer Sandy wrote the chats.
+  final bool newerChats;
 }
 
 /// Decodes a protocol 1.0 reply. Unknown informational fields are ignored.

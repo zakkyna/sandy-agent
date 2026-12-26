@@ -337,4 +337,47 @@ void main() {
       expect(find.text('Hello'), findsOneWidget);
     }
   });
+
+  // Fault: a person opens an older Sandy on chats that a newer one wrote.
+  test('chats of a newer Sandy are told to the screen', () async {
+    await app().exchange(getChat);
+    final added = Process.runSync('sqlite3', [
+      '${dir.path}/workspace/state/workspace.db',
+      "INSERT INTO schema_migrations VALUES(1000,'1000-later.sql','x',0)",
+    ]);
+    expect(added.exitCode, 0, reason: '${added.stderr}');
+    Process.killPid(running());
+    // Until the program that opened them before has let go.
+    final news = await app().updates
+        .firstWhere((r) => r is UnreachableReply && r.newerChats)
+        .timeout(const Duration(seconds: 15));
+    expect(news, isA<UnreachableReply>());
+    // A program that could not start names nothing to stop.
+    File('${dir.path}/workspace/host.lock').deleteSync();
+  });
+
+  // Fault: the same, as the person reads it.
+  testWidgets('the screen says to open the newest Sandy', (tester) async {
+    for (final (language, sentence) in [
+      (
+        'en-US',
+        'These chats were last used with a newer Sandy. Open the newest one.',
+      ),
+      (
+        'id-ID',
+        'Percakapan ini terakhir dipakai dengan Sandy yang lebih baru. Buka Sandy yang terbaru.',
+      ),
+    ]) {
+      final host = DownHost();
+      await pumpApp(
+        tester,
+        DraftStore(tempDir()),
+        languages: [language],
+        host: host,
+      );
+      host.news.add(const UnreachableReply(newerChats: true));
+      await tester.pumpAndSettle();
+      expect(find.text(sentence), findsOneWidget);
+    }
+  });
 }

@@ -26,6 +26,7 @@
   "statusWaiting": "Not sent yet",
   "notSaved": "Not saved yet",
   "helperDown": "Sandy could not start its helper. Press Try again.",
+  "newerChats": "These chats were last used with a newer Sandy. Open the newest one.",
   "updateNeeded": "Update Sandy to send this. Your request is kept on this device.",
   "refused": "Your computer did not accept this request. It is kept here. Press Edit to check it, then Send",
   "preservedDraft": "Something you wrote earlier could not be opened. It is kept unchanged on this device.",

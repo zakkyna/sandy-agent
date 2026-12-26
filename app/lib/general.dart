@@ -198,6 +198,9 @@ class GeneralScreenState extends State<GeneralScreen>
   /// The program that does the work could not be started.
   bool _helperDown = false;
 
+  /// It could not, because a newer Sandy wrote the chats.
+  bool _newerChats = false;
+
   @override
   void initState() {
     super.initState();
@@ -736,6 +739,7 @@ class GeneralScreenState extends State<GeneralScreen>
 
   /// Takes a host update. It never touches what is being written.
   void receive(HostReply reply) {
+    if (reply is UnreachableReply) _newerChats = reply.newerChats;
     if (reply is UnreachableReply || reply is ChatReply) {
       final down = reply is UnreachableReply;
       if (down != _helperDown && mounted) setState(() => _helperDown = down);
@@ -2853,7 +2857,7 @@ class GeneralScreenState extends State<GeneralScreen>
     final t = AppLocalizations.of(context);
     final c = SandyColors.of(context);
     final message = _helperDown
-        ? t.helperDown
+        ? (_newerChats ? t.newerChats : t.helperDown)
         : switch (notice!) {
             _Notice.preserved => t.preservedDraft,
             _Notice.updateNeeded => t.updateNeeded,

@@ -3,6 +3,7 @@ mod control;
 mod inputs;
 pub(crate) mod journal;
 mod migrate;
+pub use migrate::Newer;
 mod questions;
 
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
