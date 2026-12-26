@@ -47,7 +47,15 @@ class PaceButton extends StatelessWidget {
   Widget build(BuildContext context) {
     final t = AppLocalizations.of(context);
     final word = careful ? t.paceCareful : t.paceQuick;
-    final narrow = MediaQuery.sizeOf(context).width <= 480;
+    final width = MediaQuery.sizeOf(context).width;
+    final narrow = width <= 480;
+    // The longer words stand where there is room, which large letters take.
+    final long = width > MediaQuery.textScalerOf(context).scale(480);
+    final shown = !long
+        ? word
+        : careful
+        ? t.paceCarefulButton
+        : t.paceQuickButton;
     return BoxMenu(
       controller: controller,
       down: down,
@@ -72,7 +80,7 @@ class PaceButton extends StatelessWidget {
             spacing: narrow ? 6 : 8,
             children: [
               Icon(paceIcon(careful), size: 20),
-              Text(word),
+              Text(shown),
               const Icon(Icons.keyboard_arrow_down, size: 20),
             ],
           ),

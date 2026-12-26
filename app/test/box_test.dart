@@ -763,17 +763,17 @@ void main() {
       final store = DraftStore(tempDir());
       await open(tester, store: store);
       // Quick comes first.
-      expect(find.text('Quick'), findsOneWidget);
+      expect(find.text('Quick answer'), findsOneWidget);
       await press(tester, 'pace');
       await press(tester, 'pace-careful');
       await say(tester, 'Read the contract');
       expect(lastSent(host)['pace'], 'careful');
-      expect(find.text('Careful'), findsOneWidget);
+      expect(find.text('Careful answer'), findsOneWidget);
       await tester.pumpWidget(const SizedBox());
 
       host = FakeHost()..brain = free;
       await open(tester, store: DraftStore(store.directory));
-      expect(find.text('Careful'), findsOneWidget);
+      expect(find.text('Careful answer'), findsOneWidget);
       await say(tester, 'Compare the offers');
       expect(
         [
@@ -782,6 +782,35 @@ void main() {
         ].last,
         'careful',
       );
+    });
+
+    // Fault: a first-time reader on 27 December 2026 did not understand the
+    // one word on the button. A phone and large letters have no room for more.
+    testWidgets('the button says more than one word where there is room', (
+      tester,
+    ) async {
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      for (final (size, scale, language, words) in [
+        (const Size(900, 640), 1.0, 'en-US', 'Quick answer'),
+        (const Size(900, 640), 1.0, 'id-ID', 'Jawab cepat'),
+        (const Size(900, 640), 2.0, 'id-ID', 'Cepat'),
+        (const Size(390, 844), 1.0, 'en-US', 'Quick'),
+        (const Size(360, 740), 1.0, 'id-ID', 'Cepat'),
+      ]) {
+        tester.platformDispatcher.textScaleFactorTestValue = scale;
+        await pumpApp(
+          tester,
+          DraftStore(tempDir()),
+          size: size,
+          languages: [language],
+          host: FakeHost()..brain = free,
+        );
+        expect(
+          find.descendant(of: byKey('pace'), matching: find.text(words)),
+          findsOneWidget,
+          reason: '$size $scale $language',
+        );
+      }
     });
 
     // Fault: the app is newer than the program, which refuses a field it does
@@ -1125,7 +1154,7 @@ void main() {
       capture.hear('and the third');
       await tester.pump();
       await chooseLanguage(tester, 'id');
-      expect(find.text('Teliti', skipOffstage: false), findsOneWidget);
+      expect(find.text('Jawab teliti', skipOffstage: false), findsOneWidget);
       expect(find.text('Pakai tulisan ini'), findsOneWidget);
       expect(
         find.textContaining('and the third', findRichText: true),

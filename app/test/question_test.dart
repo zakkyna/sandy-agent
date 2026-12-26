@@ -632,7 +632,7 @@ void main() {
       find.text(
         'What Sandy did: searched for “kurs dolar hari ini” with Parallel and '
         'read www.bank.example. You said no to kurs.example.com. Nothing else '
-        'was sent to anyone except the AI you connected',
+        'was sent to anyone but the AI service you use',
       ),
       findsOneWidget,
     );
@@ -646,14 +646,14 @@ void main() {
       (
         'en-US',
         'What Sandy did: read shop.example and passed through bit.example and '
-            'tracker.example. Nothing else was sent to anyone except the AI you '
-            'connected',
+            'tracker.example. Nothing else was sent to anyone but the AI service '
+            'you use',
       ),
       (
         'id-ID',
         'Yang Sandy lakukan: membaca shop.example dan melewati bit.example dan '
             'tracker.example. Tidak ada lagi yang dikirim ke siapa pun selain '
-            'AI yang Anda hubungkan',
+            'layanan AI yang Anda pakai',
       ),
     ]) {
       await start(
@@ -809,8 +809,8 @@ void main() {
     expect(
       find.text(
         'Yang Sandy lakukan: hanya menulis jawaban ini. Anda menolak '
-        'pencarian. Tidak ada yang dikirim ke siapa pun selain AI yang Anda '
-        'hubungkan',
+        'pencarian. Tidak ada yang dikirim ke siapa pun selain layanan AI '
+        'yang Anda pakai',
       ),
       findsOneWidget,
     );
@@ -823,7 +823,7 @@ void main() {
     expect(
       find.text(
         'What Sandy did: got no page from www.bank.example. Nothing else was '
-        'sent to anyone except the AI you connected',
+        'sent to anyone but the AI service you use',
       ),
       findsOneWidget,
     );
@@ -835,7 +835,7 @@ void main() {
     expect(
       find.text(
         'What Sandy did: could not search for “harga emas”. Nothing was sent '
-        'to anyone except the AI you connected',
+        'to anyone but the AI service you use',
       ),
       findsOneWidget,
     );

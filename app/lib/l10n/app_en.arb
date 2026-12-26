@@ -295,7 +295,7 @@
       }
     }
   },
-  "openFile": "Open",
+  "openFile": "View",
   "pageUnavailable": "No picture here",
   "pagePicture": "Picture of a page of {title}",
   "@pagePicture": {
@@ -449,6 +449,7 @@
   "seeUsage": "See your usage",
   "signOut": "Sign out",
   "doingThinking": "Sandy is thinking",
+  "doingStillThinking": "Sandy is still thinking",
   "doingLook": "Looking at files",
   "doingRead": "Reading {file}",
   "doingWrite": "Making {file}",
@@ -479,7 +480,7 @@
       }
     }
   },
-  "didSentNothing": "Nothing was sent to anyone except the AI you connected",
+  "didSentNothing": "Nothing was sent to anyone but the AI service you use",
   "pageCount": "{count, plural, one{{count} page} other{{count} pages}}",
   "@doingRead": {
     "placeholders": {
@@ -614,7 +615,7 @@
   "save": "Save…",
   "saving": "Saving…",
   "savedGone": "It is no longer there. Save it again",
-  "openOnlyLooksSaved": "Open is only for a look. Changes made there do not reach the saved file",
+  "openOnlyLooksSaved": "View is only for a look. Changes made there do not reach the saved file",
   "openOnlyLooksSavedAll": "What you see without saving is not the saved file. Changes made there do not reach the saved files",
   "countedSinceVersion": "Sandy counted: {counts} since the version before",
   "@countedSinceVersion": {
@@ -677,7 +678,7 @@
   "saveNoRoom": "Not saved: there is no room left there",
   "saveNotAllowed": "Not saved: Sandy may not write there. Choose another folder",
   "saveFailed": "Not saved. Try again",
-  "openOnlyLooks": "Open is only for a look. To keep the file, press Save…",
+  "openOnlyLooks": "To keep or change it, press Save… and choose a place",
   "openOnlyLooksAll": "Looking does not keep them. To keep the files, press Save…",
   "didNotOpen": "could not open {count, plural, one{{count} file} other{{count} files}}",
   "@didNotOpen": {
@@ -749,7 +750,7 @@
   "@didDeclinedWords": {"placeholders": {"words": {"type": "String"}}},
   "didDeclined": "You said no to {sites}",
   "@didDeclined": {"placeholders": {"sites": {"type": "String"}}},
-  "didSentNothingElse": "Nothing else was sent to anyone except the AI you connected",
+  "didSentNothingElse": "Nothing else was sent to anyone but the AI service you use",
   "emptyHelpNoVoice": "Write it, or drop a file here",
   "aiConnected": "AI connected",
   "plusFile": "File",
@@ -764,8 +765,10 @@
   "searchAsks": "Sandy asks you first",
   "searchOff": "Sandy does not search the internet",
   "paceQuick": "Quick",
+  "paceQuickButton": "Quick answer",
   "paceQuickHelp": "For everyday work",
   "paceCareful": "Careful",
+  "paceCarefulButton": "Careful answer",
   "paceCarefulHelp": "Takes longer, for difficult work",
   "paceNow": "How Sandy works: {pace}",
   "@paceNow": {"placeholders": {"pace": {"type": "String"}}},

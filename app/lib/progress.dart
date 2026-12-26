@@ -142,6 +142,8 @@ class Progress extends StatelessWidget {
               child: Text(
                 work!.writing != null && work.doing == null
                     ? t.doingAnswer
+                    : work.doing == null && steps.isNotEmpty
+                    ? t.doingStillThinking
                     : doingWords(t, work.doing),
                 style: text.bodyLarge!.copyWith(fontWeight: FontWeight.w600),
               ),
