@@ -207,7 +207,7 @@ pub(super) fn web_view(
     let searches = sent.iter().filter(|web| web.words.is_some());
     let found: Vec<_> = searches.flat_map(sources).filter_map(read).collect();
     let earlier: Vec<_> = earlier.iter().cloned().filter_map(read).collect();
-    let named = Address::all_in(text);
+    let named = Address::named_in(text);
     let mut listed: Vec<Address> = view.sources.iter().filter_map(|s| of(&s.address)).collect();
     // A page that was opened can have led to another site.
     let ends: Vec<_> = view.sources.iter().filter_map(|s| of(&s.site)).collect();
