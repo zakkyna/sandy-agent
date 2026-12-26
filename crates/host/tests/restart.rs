@@ -764,3 +764,60 @@ fn a_chosen_reference_keeps_its_kind_and_version() {
     request["parts"][4]["label"] = json!("extra");
     assert_eq!(send(&request)["code"], "invalid_request");
 }
+
+// Fault: a newer program opens the chats that the version at 710fff4 wrote,
+// kept as it left them: a made-up chat with one file added and one made.
+#[test]
+fn chats_written_before_the_installable_app_open_with_their_file() {
+    use std::os::unix::fs::PermissionsExt;
+    let kept =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/workspace-710fff4");
+    let temp = tempfile::tempdir().unwrap();
+    let folder = |name: &str| {
+        let path = temp.path().join(name);
+        std::fs::create_dir(&path).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700)).unwrap();
+        path
+    };
+    let private = |path: &std::path::Path| {
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600)).unwrap()
+    };
+    let database = folder("state").join("workspace.db");
+    rusqlite::Connection::open(&database)
+        .unwrap()
+        .execute_batch(&std::fs::read_to_string(kept.join("workspace.sql")).unwrap())
+        .unwrap();
+    private(&database);
+    folder("files");
+    let objects = folder("files/objects");
+    for object in std::fs::read_dir(kept.join("objects")).unwrap() {
+        let object = object.unwrap();
+        let copy = objects.join(object.file_name());
+        std::fs::copy(object.path(), &copy).unwrap();
+        std::fs::set_permissions(&copy, std::fs::Permissions::from_mode(0o400)).unwrap();
+    }
+    let workspace = open_workspace(temp.path(), FixedClock).unwrap();
+    let ask = |request: Value| {
+        let request = serde_json::to_vec(&request).unwrap();
+        serde_json::to_value(workspace.submit(&Session::owner(), &request)).unwrap()
+    };
+    let protocol = json!({"major":1,"minor":0});
+    let chat = ask(json!({"protocol":protocol,"operation":"GetChat","channelId":"general"}));
+    let turn = &chat["chat"]["turns"][0];
+    assert_eq!(turn["parts"][0]["text"], "Ubah harga beras jadi 78000");
+    assert_eq!(
+        turn["reply"]["text"],
+        "Harga beras sudah saya ubah menjadi Rp78000."
+    );
+    let file = &turn["reply"]["files"][0];
+    assert_eq!(file["name"], "harga-baru.csv");
+    let read = ask(
+        json!({"protocol":protocol,"operation":"ReadFile","fileId":file["fileId"],
+        "offset":0,"length":1024}),
+    );
+    // "barang,harga (Rp)\nberas 5 kg,78000\n"
+    assert_eq!(
+        read["data"], "YmFyYW5nLGhhcmdhIChScCkKYmVyYXMgNSBrZyw3ODAwMAo=",
+        "{read}"
+    );
+}
