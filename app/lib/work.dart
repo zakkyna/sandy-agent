@@ -16,11 +16,15 @@ class WorkLine extends StatelessWidget {
     this.live = false,
     this.attention = false,
     this.steps = const [],
+    this.quiet = false,
   });
   final String label;
 
   /// Sandy is at work on it now.
   final bool live;
+
+  /// A screen reader is not told of it: what it says was announced already.
+  final bool quiet;
 
   /// It stands still until something happens.
   final bool attention;
@@ -32,7 +36,7 @@ class WorkLine extends StatelessWidget {
     final text = Theme.of(context).textTheme;
     final tone = attention ? c.attention : c.ink2;
     final words = Semantics(
-      liveRegion: true,
+      liveRegion: !quiet,
       child: Text(
         label,
         style: text.bodyMedium!.copyWith(

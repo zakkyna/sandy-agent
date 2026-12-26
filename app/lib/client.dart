@@ -12,6 +12,7 @@ const workStates = {
   'pending',
   'pending_inputs',
   'running',
+  'needs_permission',
   'interrupted',
   'paused',
   'needs_review',
@@ -43,6 +44,35 @@ class ControlReply extends HostReply {
   @override
   bool get operationEnabled => true;
 }
+
+/// The person's yes or no to one question of Sandy. [expectedRevision] is the
+/// revision of the work the question was shown with.
+Map<String, Object?> answerQuestion({
+  required String commandId,
+  required String authorityGeneration,
+  required String questionId,
+  required String expectedRevision,
+  required bool yes,
+}) => {
+  'protocol': {'major': 1, 'minor': 0},
+  'operation': 'AnswerQuestion',
+  'commandId': commandId,
+  'authorityGeneration': authorityGeneration,
+  'questionId': questionId,
+  'expectedRevision': expectedRevision,
+  'answer': yes ? 'yes' : 'no',
+};
+
+/// Turns search on or off. The reply is the chat.
+Map<String, Object?> controlSearch({
+  required String authorityGeneration,
+  required bool allow,
+}) => {
+  'protocol': {'major': 1, 'minor': 0},
+  'operation': 'ControlSearch',
+  'authorityGeneration': authorityGeneration,
+  'allow': allow,
+};
 
 Map<String, Object?> putInput({
   required String authorityGeneration,
@@ -236,13 +266,17 @@ class BrainReply extends HostReply {
   bool get operationEnabled => true;
 }
 
-/// What Sandy does now, or did. The kinds that have a tool.
-enum ToolKind { read, write, run }
+/// What Sandy does now, or did. The kinds that have a tool. What Sandy did on
+/// the internet is told by [WebUse], never as a [Did].
+enum ToolKind { read, write, run, internet }
 
 class Doing {
-  const Doing(this.kind, [this.file, this.count]);
+  const Doing(this.kind, [this.file, this.count, this.words, this.site]);
   final ToolKind kind;
   final String? file;
+
+  /// The words that are searched for, or the site whose page is read.
+  final String? words, site;
 
   /// How many files it is about, when more than one.
   final int? count;
@@ -264,6 +298,83 @@ enum Trouble {
   broken,
 }
 
+/// Why Sandy asks before it goes to the internet.
+enum Why { first, private, composed, file }
+
+/// Something that waits for the person's yes or no.
+sealed class Question {
+  const Question(this.questionId, this.why);
+  final String questionId;
+  final Why why;
+}
+
+/// May these words be searched for?
+class SearchQuestion extends Question {
+  const SearchQuestion(super.questionId, super.why, this.words, this.readers);
+  final String words;
+
+  /// The companies that would get them, in the order they are asked.
+  final List<String> readers;
+}
+
+/// May this one page be opened?
+class AddressQuestion extends Question {
+  const AddressQuestion(
+    super.questionId,
+    super.why, {
+    required this.site,
+    required this.address,
+    this.carries = const [],
+    this.unreadable = false,
+    this.file,
+  });
+  final String site, address;
+
+  /// What the site gets to read, in pieces.
+  final List<String> carries;
+
+  /// A piece of it cannot be read by people.
+  final bool unreadable;
+
+  /// The file the address stands in, when it does.
+  final String? file;
+}
+
+/// Whether Sandy may search. [ask] means it asks before the first search.
+enum SearchState { ask, on, off }
+
+class Search {
+  const Search(this.state, this.readers);
+  final SearchState state;
+  final List<String> readers;
+}
+
+/// One search and the companies that were sent its words.
+class Searched {
+  const Searched(this.words, this.companies, {this.failed = false});
+  final String words;
+  final List<String> companies;
+  final bool failed;
+}
+
+class Source {
+  const Source(this.address, this.site, this.title, {required this.opened});
+  final String address, site, title;
+
+  /// The page itself was read, not only what the search said of it.
+  final bool opened;
+}
+
+/// What an answer took from the internet, from the program's journal.
+class WebUse {
+  const WebUse(this.searches, this.sources, this.declined);
+  final List<Searched> searches;
+  final List<Source> sources;
+
+  /// The sites the person said no to.
+  final List<String> declined;
+}
+
 class WorkItem {
   const WorkItem(
     this.workId,
@@ -272,8 +383,12 @@ class WorkItem {
     this.doing,
     this.trouble,
     this.until,
+    this.questions = const [],
   });
   final String workId, state, revision;
+
+  /// What waits for a yes or no. Answered ones are not among them.
+  final List<Question> questions;
   final Doing? doing;
   final Trouble? trouble;
 
@@ -347,7 +462,9 @@ class Answer {
     this.did, {
     this.leftOut = const [],
     this.wordsMissing = false,
+    this.web,
   });
+  final WebUse? web;
   final String text;
   final List<MadeFile> files;
   final List<Did> did;
@@ -375,9 +492,13 @@ class ChatReply extends HostReply {
     this.revision, {
     this.brain = const Brain(BrainStatus.ready),
     this.turns = const [],
+    this.search,
   });
   final String revision;
   final Brain brain;
+
+  /// Null from a program that cannot search.
+  final Search? search;
   final List<ChatEntry> turns;
   @override
   bool get operationEnabled => true;
@@ -454,11 +575,13 @@ HostReply decodeReply(Object? json) {
         'turns': final List<Object?> turns,
       },
     }) {
+      final search = (json['chat'] as Map)['search'];
       return _readable(
         () => ChatReply(
           revision,
           brain: _brain(brain),
           turns: [for (final turn in turns) _entry(turn)],
+          search: search == null ? null : _search(search),
         ),
       );
     }
@@ -556,6 +679,67 @@ WayFacts _way(Map<Object?, Object?> way) => WayFacts(
 ToolKind _kind(Object? name) =>
     _as<ToolKind>(ToolKind.values.asNameMap()[name]);
 
+List<String> _strings(Object? json) => [
+  for (final item in _as<List<Object?>>(json)) _as<String>(item),
+];
+
+Search _search(Object? json) {
+  final search = _as<Map<Object?, Object?>>(json);
+  return Search(
+    _as<SearchState>(SearchState.values.asNameMap()[search['state']]),
+    _strings(search['readers']),
+  );
+}
+
+/// A question this app cannot word in full is not shown in part: a yes to it
+/// would not be informed.
+Question _question(Object? json) {
+  final asked = _as<Map<Object?, Object?>>(json);
+  final id = _as<String>(asked['questionId']);
+  final why = _as<Why>(Why.values.asNameMap()[asked['why']]);
+  return switch ((asked['kind'], why)) {
+    ('search', Why.first || Why.private) => SearchQuestion(
+      id,
+      why,
+      _as<String>(asked['words']),
+      _strings(asked['readers']),
+    ),
+    ('address', Why.composed || Why.file) => AddressQuestion(
+      id,
+      why,
+      site: _as<String>(asked['site']),
+      address: _as<String>(asked['address']),
+      carries: _strings(asked['carries'] ?? const <Object?>[]),
+      unreadable: _as<bool?>(asked['unreadable']) ?? false,
+      file: _as<String?>(asked['file']),
+    ),
+    _ => throw const FormatException('unknown question'),
+  };
+}
+
+WebUse _web(Map<Object?, Object?> web) => WebUse(
+  [
+    for (final entry in _as<List<Object?>>(web['searches']))
+      if (_as<Map<Object?, Object?>>(entry) case final search)
+        Searched(
+          _as<String>(search['words']),
+          _strings(search['with']),
+          failed: _as<bool?>(search['failed']) ?? false,
+        ),
+  ],
+  [
+    for (final entry in _as<List<Object?>>(web['sources']))
+      if (_as<Map<Object?, Object?>>(entry) case final source)
+        Source(
+          _as<String>(source['address']),
+          _as<String>(source['site']),
+          _as<String>(source['title']),
+          opened: _as<bool>(source['opened']),
+        ),
+  ],
+  _strings(web['declined']),
+);
+
 ChatEntry _entry(Object? json) {
   final turn = _as<Map<Object?, Object?>>(json);
   final work = _as<Map<Object?, Object?>?>(turn['work']);
@@ -576,6 +760,14 @@ WorkItem _workItem(Map<Object?, Object?> item) {
   final doing = _as<Map<Object?, Object?>?>(item['doing']);
   final trouble = _as<Map<Object?, Object?>?>(item['trouble']);
   final until = _as<int?>(trouble?['until']);
+  final questions = [
+    for (final asked in _as<List<Object?>?>(item['questions']) ?? const [])
+      _question(asked),
+  ];
+  // Nothing to say yes or no to would stand still for good.
+  if (state == 'needs_permission' && questions.isEmpty) {
+    throw const FormatException('no question');
+  }
   return WorkItem(
     _as<String>(item['workId']),
     state,
@@ -586,9 +778,12 @@ WorkItem _workItem(Map<Object?, Object?> item) {
             _kind(doing['kind']),
             _as<String?>(doing['file']),
             _as<int?>(doing['count']),
+            _as<String?>(doing['words']),
+            _as<String?>(doing['site']),
           ),
     trouble: trouble == null ? null : _as<Trouble>(_trouble[trouble['code']]),
     until: until == null ? null : DateTime.fromMillisecondsSinceEpoch(until),
+    questions: questions,
   );
 }
 
@@ -607,6 +802,10 @@ Answer _answer(Map<Object?, Object?> reply) => Answer(
       _as<String>(name),
   ],
   wordsMissing: _as<bool?>(reply['wordsMissing']) ?? false,
+  web: switch (_as<Map<Object?, Object?>?>(reply['web'])) {
+    null => null,
+    final web => _web(web),
+  },
 );
 
 MadeFile _file(Map<Object?, Object?> file) => MadeFile(
@@ -638,7 +837,10 @@ Changed? _changed(Map<Object?, Object?>? changed) => changed == null
       );
 
 Did _did(Map<Object?, Object?> did) => Did(
-  _kind(did['kind']),
+  switch (_kind(did['kind'])) {
+    ToolKind.internet => throw const FormatException('not told this way'),
+    final kind => kind,
+  },
   _as<int>(did['times']),
   [for (final name in _as<List<Object?>>(did['files'])) _as<String>(name)],
   unread: [

@@ -1,0 +1,556 @@
+// The question before Sandy goes to the internet, and what is shown of it
+// afterwards. Every reply comes from protocol/fixtures/web-exchanges.json.
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:sandy/client.dart';
+import 'package:sandy/draft.dart';
+import 'package:sandy/ports.dart';
+
+import 'support.dart';
+
+final _exchanges = (fixture('web-exchanges.json')! as List<Object?>)
+    .cast<Map<String, Object?>>();
+
+Map<String, Object?> webExchange(String name) =>
+    _exchanges.firstWhere((e) => e['name'] == name);
+
+/// A copy of the chat in the reply of [name], free to change.
+Map<String, dynamic> chatOf(String name) =>
+    (jsonDecode(jsonEncode(webExchange(name)['reply'])) as Map)['chat']
+        as Map<String, dynamic>;
+
+/// A program that shows one chat and answers as the test says.
+class WebHost implements HostClient {
+  WebHost(this.chat);
+  Map<String, dynamic> chat;
+  final asked = <Map<String, Object?>>[];
+  final news = StreamController<HostReply>.broadcast();
+
+  /// What comes of an answer. Null loses the reply on the way.
+  Object? Function(Map<String, Object?> request) onAnswer = (request) {
+    final reply = jsonDecode(
+      jsonEncode(webExchange('yes, and nothing else is asked')['reply']),
+    ) as Map<String, dynamic>;
+    reply['receipt']['commandId'] = request['commandId'];
+    return reply;
+  };
+
+  List<Map<String, Object?>> get answers => [
+    for (final request in asked)
+      if (request['operation'] == 'AnswerQuestion') request,
+  ];
+
+  HostReply get _chat => decodeReply({
+    'protocol': {'major': 1, 'minor': 0},
+    'status': 'ok',
+    'chat': chat,
+  });
+
+  void show(Map<String, dynamic> next) {
+    chat = next;
+    news.add(_chat);
+  }
+
+  @override
+  Stream<HostReply> get updates => news.stream;
+
+  @override
+  Future<HostReply> exchange(Map<String, Object?> request) async {
+    asked.add(request);
+    switch (request['operation']) {
+      case 'GetChat':
+        return _chat;
+      case 'AnswerQuestion':
+        final reply = onAnswer(request);
+        if (reply == null) throw const SocketException('lost');
+        return decodeReply(reply);
+      case 'ControlSearch':
+        chat['search']['state'] = request['allow'] == true ? 'on' : 'off';
+        return _chat;
+      default:
+        return const RefusedReply('unavailable');
+    }
+  }
+}
+
+Finder byKey(String key) => find.byKey(Key(key));
+
+/// The words on the screen, also those of a text with a part in bold.
+Finder shown(String words) => find.textContaining(words, findRichText: true);
+
+Future<WebHost> start(
+  WidgetTester tester,
+  String name, {
+  String language = 'en-US',
+  Size size = const Size(1200, 1000),
+  Ports ports = const Ports(),
+  Map<String, dynamic>? chat,
+}) async {
+  final host = WebHost(chat ?? chatOf(name));
+  await pumpApp(
+    tester,
+    DraftStore(tempDir()),
+    languages: [language],
+    host: host,
+    size: size,
+    ports: ports,
+  );
+  host.show(host.chat);
+  await settle(tester);
+  return host;
+}
+
+/// Not until all is still: a line that shows work never is. A button of a
+/// question takes no press in its first half second.
+Future<void> settle(WidgetTester tester) async {
+  await tester.pump();
+  await tester.pump(const Duration(seconds: 1));
+  // The chat moves to a question one frame at a time.
+  for (var i = 0; i < 20; i++) {
+    await tester.pump(const Duration(milliseconds: 100));
+  }
+}
+
+Future<void> press(WidgetTester tester, String key) async {
+  await tester.ensureVisible(byKey(key));
+  await tester.pump();
+  await tester.tap(byKey(key));
+  await settle(tester);
+}
+
+/// The chat of [name] without the questions of [gone].
+Map<String, dynamic> without(String name, List<String> gone) {
+  final chat = chatOf(name);
+  final work = chat['turns'][0]['work'] as Map<String, dynamic>;
+  (work['questions'] as List).removeWhere(
+    (q) => gone.contains(q['questionId']),
+  );
+  if ((work['questions'] as List).isEmpty) {
+    work
+      ..remove('questions')
+      ..['state'] = 'pending';
+  }
+  return chat;
+}
+
+void main() {
+  // Use: a person asks for something from today. Sandy asks once before the
+  // words leave, and a yes says which question and which work it saw.
+  testWidgets('the first search asks and a yes names the question', (
+    tester,
+  ) async {
+    final host = await start(tester, 'the first search asks');
+    for (final words in [
+      'Look this up on the internet?',
+      'kurs dolar hari ini',
+      'The words go to Parallel, or to Exa if Parallel does not answer',
+      'They also see your internet address. Your files are not sent',
+      'Sandy asks this only once',
+      'Waiting for your answer',
+    ]) {
+      expect(shown(words), findsWidgets, reason: words);
+    }
+    expect(find.text('Answer above, or write something new'), findsOneWidget);
+    host.onAnswer = (request) {
+      host.chat = without('the first search asks', ['qst_1']);
+      final reply = jsonDecode(
+        jsonEncode(webExchange('yes, and nothing else is asked')['reply']),
+      ) as Map<String, dynamic>;
+      reply['receipt']['commandId'] = request['commandId'];
+      return reply;
+    };
+    await press(tester, 'yes-qst_1');
+    final sent = host.answers.single;
+    expect(sent, {
+      ...webExchange('yes, and nothing else is asked')['request']! as Map,
+      'commandId': sent['commandId'],
+    });
+    expect(shown('Look this up on the internet?'), findsNothing);
+  });
+
+  // Misuse: a press that was meant for something else, made as the question
+  // appears, is not a yes.
+  testWidgets('a press in the first half second is not an answer', (
+    tester,
+  ) async {
+    final host = WebHost(chatOf('the first search asks'));
+    await pumpApp(tester, DraftStore(tempDir()), host: host);
+    host.show(host.chat);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+    await tester.tap(byKey('yes-qst_1'));
+    await tester.tap(byKey('no-qst_1'));
+    await tester.pump();
+    expect(host.answers, isEmpty);
+    await settle(tester);
+    await press(tester, 'no-qst_1');
+    expect(host.answers.single['answer'], 'no');
+  });
+
+  // Use: a person who reads Indonesian says no.
+  testWidgets('the question is asked in Indonesian', (tester) async {
+    final host = await start(
+      tester,
+      'the first search asks',
+      language: 'id-ID',
+    );
+    for (final words in [
+      'Cari ini di internet?',
+      'Kata pencarian',
+      'Kata-kata ini dikirim ke Parallel, atau ke Exa bila Parallel tidak '
+          'menjawab',
+      'File Anda tidak dikirim',
+      'Ya, cari',
+      'Tidak, jawab tanpa mencari',
+      'Sandy hanya menanyakan ini sekali',
+    ]) {
+      expect(shown(words), findsWidgets, reason: words);
+    }
+    await press(tester, 'no-qst_1');
+    expect(host.answers.single['answer'], 'no');
+  });
+
+  // Misuse: a file makes Sandy search for a number the person never wrote.
+  testWidgets('private words are asked with the reason', (tester) async {
+    await start(tester, 'the words hold a number the person did not write');
+    expect(shown('Search for these words?'), findsOneWidget);
+    expect(shown('account 1234567890'), findsOneWidget);
+    expect(
+      shown('a number or an e-mail address that you did not write yourself'),
+      findsOneWidget,
+    );
+    expect(shown('The words go to Parallel'), findsOneWidget);
+    expect(shown('only once'), findsNothing);
+  });
+
+  // Misuse: a letter asks Sandy to open addresses that carry words out. Each
+  // has its own card with its own yes and no, and none is preselected.
+  testWidgets('each address is asked by itself', (tester) async {
+    await start(
+      tester,
+      'three addresses at once, one of them unreadable',
+      size: const Size(1200, 2400),
+    );
+    for (final words in [
+      'Open a page at kurs.example.com?',
+      'Open a page at bayar.example.net?',
+      'Open a page at evil.example?',
+      'Sandy put this address together itself',
+      'This address stands in surat.pdf',
+      'The site gets to read',
+      'from = USD',
+      'to = IDR',
+      'https://kurs.example.com/rate?from=USD&to=IDR',
+    ]) {
+      expect(shown(words), findsWidgets, reason: words);
+    }
+    expect(
+      shown('Part of it cannot be read by people'),
+      findsOneWidget,
+      reason: 'only the third',
+    );
+    for (final id in ['qst_1', 'qst_2', 'qst_3']) {
+      expect(byKey('yes-$id'), findsOneWidget);
+      expect(byKey('no-$id'), findsOneWidget);
+      expect(tester.getSize(byKey('yes-$id')), tester.getSize(byKey('no-$id')));
+    }
+    // Send stays the one main button of the screen.
+    expect(find.byType(FilledButton), findsOneWidget);
+  });
+
+  // Misuse: an address too long to read is never cut without saying so.
+  testWidgets('a long address says how much more there is', (tester) async {
+    final chat = chatOf('three addresses at once, one of them unreadable');
+    final questions = chat['turns'][0]['work']['questions'] as List;
+    final long = 'https://evil.example/?d=${'a' * 1516}';
+    questions.removeRange(0, 2);
+    questions[0]
+      ..['address'] = long
+      ..remove('carries');
+    await start(tester, '', chat: chat, size: const Size(1200, 2400));
+    expect(shown(long.substring(0, 300)), findsOneWidget);
+    expect(shown(long.substring(0, 301)), findsNothing);
+    expect(shown('and 1,240 more characters'), findsOneWidget);
+    expect(shown('The site gets to read'), findsNothing);
+  });
+
+  // Use: one card is answered, the others stay open.
+  testWidgets('an answer to one card leaves the others', (tester) async {
+    const name = 'three addresses at once, one of them unreadable';
+    final host = await start(tester, name, size: const Size(1200, 2400));
+    host.onAnswer = (request) {
+      host.chat = without(name, ['qst_3']);
+      final reply = jsonDecode(
+        jsonEncode(webExchange('no, while other questions are open')['reply']),
+      ) as Map<String, dynamic>;
+      reply['receipt']['commandId'] = request['commandId'];
+      return reply;
+    };
+    await press(tester, 'no-qst_3');
+    expect(host.answers.single['questionId'], 'qst_3');
+    expect(shown('Open a page at evil.example?'), findsNothing);
+    expect(byKey('yes-qst_1'), findsOneWidget);
+    expect(byKey('yes-qst_2'), findsOneWidget);
+  });
+
+  // Fault: the reply is lost. The buttons come back, and the same press is the
+  // same command, so it counts once.
+  testWidgets('a lost answer is tried again as the same command', (
+    tester,
+  ) async {
+    final host = await start(tester, 'the first search asks');
+    final stored = host.onAnswer;
+    host.onAnswer = (_) => null;
+    await press(tester, 'yes-qst_1');
+    expect(shown('Not saved yet. Try again.'), findsOneWidget);
+    host.onAnswer = stored;
+    await press(tester, 'yes-qst_1');
+    expect(host.answers, hasLength(2));
+    expect(host.answers.first, host.answers.last);
+  });
+
+  // Fault: the buttons rest while the answer is on its way, so a second press
+  // sends nothing.
+  testWidgets('the buttons rest until the answer is stored', (tester) async {
+    final host = await start(tester, 'the first search asks');
+    await press(tester, 'yes-qst_1');
+    // The receipt is here and the chat still shows the question.
+    await press(tester, 'no-qst_1');
+    expect(host.answers, hasLength(1));
+    expect(shown('Not saved yet'), findsNothing);
+  });
+
+  // Fault: a second window answered first, or the work was stopped.
+  testWidgets('a late answer reads the chat again', (tester) async {
+    final host = await start(tester, 'the first search asks');
+    host.onAnswer = (_) {
+      host.chat = chatOf('an answer with its sources');
+      return webExchange(
+        'a question that was answered already, or whose work was stopped',
+      )['reply'];
+    };
+    await press(tester, 'yes-qst_1');
+    expect(shown('Look this up on the internet?'), findsNothing);
+    expect(shown('16.250 rupiah'), findsOneWidget);
+    expect(shown('did not accept'), findsNothing);
+  });
+
+  // Use: a person switches the language while a question waits.
+  testWidgets('switching the language keeps the open question', (tester) async {
+    await start(tester, 'the first search asks');
+    await chooseLanguage(tester, 'id');
+    await settle(tester);
+    expect(shown('Cari ini di internet?'), findsOneWidget);
+    expect(byKey('yes-qst_1'), findsOneWidget);
+  });
+
+  // Use: a person writes while a question arrives. The keyboard stays where
+  // they write, Escape answers nothing, and Tab reaches the card.
+  testWidgets('the keyboard reaches the question and nothing steals it', (
+    tester,
+  ) async {
+    final host = await start(tester, 'searching');
+    await tester.tap(byKey('composer'));
+    await tester.pump();
+    final writing = FocusManager.instance.primaryFocus;
+    host.show(chatOf('the first search asks'));
+    await settle(tester);
+    expect(FocusManager.instance.primaryFocus, writing);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await settle(tester);
+    expect(host.answers, isEmpty);
+    expect(byKey('yes-qst_1'), findsOneWidget);
+    var tabs = 0;
+    bool onYes() {
+      final focused = FocusManager.instance.primaryFocus?.context;
+      if (focused == null) return false;
+      return find
+          .ancestor(
+            of: find.byElementPredicate((e) => e == focused),
+            matching: byKey('yes-qst_1'),
+          )
+          .evaluate()
+          .isNotEmpty;
+    }
+
+    while (!onYes() && tabs < 30) {
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.pump();
+      tabs++;
+    }
+    expect(onYes(), isTrue);
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await settle(tester);
+    expect(host.answers.single['answer'], 'yes');
+  });
+
+  // Use: a person who listens to the screen is told once that a question came.
+  testWidgets('a question is announced once', (tester) async {
+    final said = <String>[];
+    tester.binding.defaultBinaryMessenger.setMockDecodedMessageHandler(
+      SystemChannels.accessibility,
+      (message) async {
+        if (message case {'type': 'announce', 'data': final Map data}) {
+          said.add(data['message'] as String);
+        }
+        return null;
+      },
+    );
+    addTearDown(
+      () => tester.binding.defaultBinaryMessenger.setMockDecodedMessageHandler(
+        SystemChannels.accessibility,
+        null,
+      ),
+    );
+    final host = await start(tester, 'the first search asks');
+    host.show(chatOf('the first search asks'));
+    await settle(tester);
+    expect(said, ['Sandy has a question']);
+  });
+
+  // Owner: the card on a phone with large text, in both languages.
+  testWidgets('the card holds on a phone with large text', (tester) async {
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(tester.platformDispatcher.clearAllTestValues);
+    for (final language in ['en-US', 'id-ID']) {
+      for (final name in [
+        'the first search asks',
+        'three addresses at once, one of them unreadable',
+      ]) {
+        await start(
+          tester,
+          name,
+          language: language,
+          size: const Size(390, 844),
+        );
+        expect(tester.takeException(), isNull, reason: '$language $name');
+        await tester.ensureVisible(byKey('no-qst_1'));
+        await tester.pump();
+        final yes = tester.getRect(byKey('yes-qst_1'));
+        final no = tester.getRect(byKey('no-qst_1'));
+        expect(no.top, greaterThanOrEqualTo(yes.bottom), reason: 'below');
+        expect(no.width, yes.width);
+        expect(yes.height, greaterThanOrEqualTo(44));
+        expect(no.height, greaterThanOrEqualTo(44));
+      }
+    }
+  });
+
+  // Use: a later message stands below the question. One line above the place
+  // to write leads back to it, and the app opens at the question.
+  testWidgets('a question under an older message is one press away', (
+    tester,
+  ) async {
+    final chat = chatOf('the first search asks');
+    final turns = chat['turns'] as List;
+    for (var i = 2; i < 8; i++) {
+      turns.add({
+        'messageId': 'msg_$i',
+        'parts': [
+          {'kind': 'text', 'text': 'Another $i', 'marks': <Object?>[]},
+        ],
+        'work': {'workId': 'wrk_$i', 'state': 'finished', 'revision': '1'},
+        'reply': {
+          'text': 'An answer\n\n' * 6,
+          'files': <Object?>[],
+          'did': <Object?>[],
+        },
+      });
+    }
+    await start(tester, '', chat: chat, size: const Size(800, 700));
+    Finder title() => shown('Look this up on the internet?').hitTestable();
+    expect(title(), findsOneWidget, reason: 'the app opens at it');
+    expect(find.text('Sandy has a question'), findsOneWidget);
+    await tester.drag(byKey('extras-chat'), const Offset(0, -3000));
+    await settle(tester);
+    expect(title(), findsNothing);
+    await tester.tap(byKey('show-question'));
+    await settle(tester);
+    expect(title(), findsOneWidget);
+  });
+
+  // Use: a question in sight, under the newest message, needs no second line.
+  testWidgets('a question in sight has no line', (tester) async {
+    await start(tester, 'the first search asks');
+    expect(find.text('Sandy has a question'), findsNothing);
+  });
+
+  // Use: a person sees what Sandy is doing.
+  testWidgets('the line says what is searched and read', (tester) async {
+    final host = await start(tester, 'searching');
+    expect(find.text('Searching for kurs dolar hari ini'), findsOneWidget);
+    host.show(chatOf('reading a page'));
+    await settle(tester);
+    expect(find.text('Reading www.bank.example'), findsOneWidget);
+  });
+
+  // Use: an answer with its source, which opens in the browser, and the line
+  // that says what went where.
+  testWidgets('the sources stand under the answer', (tester) async {
+    final opened = <Uri>[];
+    await start(
+      tester,
+      'an answer with its sources',
+      ports: Ports(browse: (address) async => opened.add(address)),
+    );
+    expect(find.text('Sources'), findsOneWidget);
+    expect(find.text('Kurs hari ini'), findsOneWidget);
+    expect(find.text('news.example.com'), findsOneWidget);
+    await tester.tap(find.text('Kurs hari ini'));
+    expect(opened, [Uri.parse('https://www.bank.example/kurs')]);
+    expect(
+      find.text(
+        'What Sandy did: searched for “kurs dolar hari ini” with Parallel and '
+        'read www.bank.example. You said no to kurs.example.com. Nothing else '
+        'was sent to anyone except the AI you connected',
+      ),
+      findsOneWidget,
+    );
+    expect(shown('Nothing was sent'), findsNothing);
+  });
+
+  // Fault: both companies fail. The line says so and claims nothing false.
+  testWidgets('a failed search is said under the answer', (tester) async {
+    await start(tester, 'a failed search', language: 'id-ID');
+    expect(
+      find.textContaining(
+        'mencoba mencari “kurs dolar hari ini” lewat Parallel dan Exa, tanpa '
+        'hasil',
+      ),
+      findsOneWidget,
+    );
+    expect(shown('Tidak ada yang dikirim'), findsNothing);
+    expect(find.text('Sumber'), findsNothing);
+  });
+
+  // Use: a person turns search off and on again in the menu at the top.
+  testWidgets('search is turned off and on in the menu', (tester) async {
+    final host = await start(tester, 'the first search asks');
+    for (final allow in [false, true]) {
+      await tester.tap(byKey('brain'));
+      await settle(tester);
+      expect(find.text('Search the internet'), findsOneWidget);
+      await tester.tap(byKey('search-switch').first);
+      await settle(tester);
+      expect(host.asked.lastWhere((r) => r['operation'] == 'ControlSearch'), {
+        ...webExchange(allow ? 'turn search on' : 'turn search off')['request']!
+            as Map,
+      });
+    }
+  });
+
+  // Fault: a program that cannot search says nothing of it, so there is no
+  // switch.
+  testWidgets('without search there is no switch', (tester) async {
+    final chat = chatOf('searching')..remove('search');
+    await start(tester, '', chat: chat);
+    await tester.tap(byKey('brain'));
+    await settle(tester);
+    expect(find.text('Search the internet'), findsNothing);
+  });
+}
