@@ -245,6 +245,7 @@ class ChatTurn extends StatelessWidget {
     required this.onAnswer,
     this.onSource,
     this.free = false,
+    this.idle = false,
     this.wordsKey,
     this.questionKey,
   });
@@ -286,6 +287,9 @@ class ChatTurn extends StatelessWidget {
 
   /// The free models are the way in use, so the words are theirs.
   final bool free;
+
+  /// There is no helper, so a running job does not go on.
+  final bool idle;
 
   @override
   Widget build(BuildContext context) {
@@ -436,7 +440,7 @@ class ChatTurn extends StatelessWidget {
       // How long, and the way to stop it, stand above the box.
       'running' => Padding(
         padding: const EdgeInsets.only(top: 8),
-        child: Progress(work, wordsKey: wordsKey),
+        child: Progress(work, idle: idle, wordsKey: wordsKey),
       ),
       'pending' => WorkLine(t.workPending, steps: [cancel]),
       'pending_inputs' => WorkLine(t.workPendingInputs, steps: [cancel]),

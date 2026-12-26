@@ -1195,6 +1195,45 @@ void main() {
       expect(host.controls, ['stop']);
     });
 
+    // Fault: Sandy is moved or removed while a job runs. Seen in the second
+    // look on 26 December 2026: nothing worked any more, and the window still
+    // counted the seconds beside a Stop that did nothing.
+    testWidgets('without a helper nothing says that Sandy works', (
+      tester,
+    ) async {
+      for (final why in NoHelper.values) {
+        await open(
+          tester,
+          turns: [
+            turn(
+              'm1',
+              'Make the rota',
+              work: running(steps: steps, writing: 'Week one'),
+            ),
+          ],
+        );
+        host.news.add(UnreachableReply(why));
+        await tester.pumpAndSettle();
+        for (final gone in [
+          find.byType(WorkingLine),
+          find.byType(TextCaret),
+          byKey('stop'),
+          find.text('Writing the answer'),
+          find.text('Sandy is thinking'),
+        ]) {
+          expect(gone, findsNothing, reason: '$why');
+        }
+        // What was done until then stays as it stood.
+        expect(find.text('Making Rota.pdf'), findsOneWidget);
+        expect(find.text('9 seconds'), findsOneWidget);
+        expect(find.text('Week one', findRichText: true), findsOneWidget);
+        host.show();
+        await tester.pumpAndSettle();
+        expect(find.byType(WorkingLine), findsOneWidget, reason: '$why');
+        expect(find.text('Writing the answer'), findsOneWidget);
+      }
+    });
+
     // Use: the answer is there. What was done is one line, not the whole list.
     testWidgets('no list of steps stays after the answer', (tester) async {
       await open(

@@ -14,8 +14,11 @@ import 'theme.dart';
 import 'work.dart';
 
 class Progress extends StatelessWidget {
-  const Progress(this.work, {super.key, this.wordsKey});
+  const Progress(this.work, {super.key, this.idle = false, this.wordsKey});
   final WorkItem work;
+
+  /// Nothing goes on: only what was done until now stands.
+  final bool idle;
 
   /// Put on the answer, once its first words are there.
   final Key? wordsKey;
@@ -74,27 +77,31 @@ class Progress extends StatelessWidget {
             ),
             step.took,
           ),
-        row(
-          Container(
-            width: 9,
-            height: 9,
-            decoration: BoxDecoration(color: c.accent, shape: BoxShape.circle),
-          ),
-          Semantics(
-            liveRegion: true,
-            child: Text(
-              writing != null && work.doing == null
-                  ? t.doingAnswer
-                  : doingWords(t, work.doing),
-              style: text.bodyLarge!.copyWith(fontWeight: FontWeight.w600),
+        if (!idle)
+          row(
+            Container(
+              width: 9,
+              height: 9,
+              decoration: BoxDecoration(
+                color: c.accent,
+                shape: BoxShape.circle,
+              ),
+            ),
+            Semantics(
+              liveRegion: true,
+              child: Text(
+                writing != null && work.doing == null
+                    ? t.doingAnswer
+                    : doingWords(t, work.doing),
+                style: text.bodyLarge!.copyWith(fontWeight: FontWeight.w600),
+              ),
             ),
           ),
-        ),
         if (writing != null)
           Padding(
             // As the finished answer stands, so that nothing moves then.
             padding: const EdgeInsets.only(top: 16),
-            child: AnswerText.unfinished(writing, caret: true, key: wordsKey),
+            child: AnswerText.unfinished(writing, caret: !idle, key: wordsKey),
           ),
       ],
     );

@@ -462,6 +462,18 @@ void main() {
         await tester.pump();
         await tester.tap(find.byKey(const Key('send')));
       },
+    // Sandy is moved while a job runs: what was done stands, nothing works.
+    'moved-working': (tester, stage) async {
+      stage.host.show(
+        turns: _talk(stage.id, {
+          ...work('running'),
+          'began': DateTime.now().millisecondsSinceEpoch - 11000,
+          'steps': _steps,
+        }),
+      );
+      await tester.pumpAndSettle();
+      stage.host.news.add(const UnreachableReply(NoHelper.moved));
+    },
     // The plus menu while nothing is searched for.
     'search': (tester, stage) async {
       stage.host

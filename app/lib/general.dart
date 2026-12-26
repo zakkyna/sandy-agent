@@ -1804,7 +1804,8 @@ class GeneralScreenState extends State<GeneralScreen>
             ),
           )
         : null;
-    final running = _running;
+    // Without a helper nothing is at work.
+    final running = _noHelper == null ? _running : null;
     final working = running == null
         ? null
         : WorkingLine(
@@ -2990,6 +2991,7 @@ class GeneralScreenState extends State<GeneralScreen>
   Widget _turnView(ChatEntry turn, double room) => ChatTurn(
     turn: turn,
     chat: _chat,
+    idle: _noHelper != null,
     room: room,
     onOpen: (file) => _openFiles(turn, file: file),
     onReveal: (file) => _openFiles(turn, file: file, reveal: true),
