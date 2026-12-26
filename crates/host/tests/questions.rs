@@ -784,20 +784,24 @@ impl IdSource for Ids {
     }
 }
 
-// Fault: a step is thrown away after its search, because the files it was made
-// with have changed. What went out stays said, and a no stays a no.
+// Fault: the steps of a job are thrown away after its searches, because the files
+// it was made with have changed. What went out stays said and a no stays a no. The
+// searches start to count anew, as what the first ones found is gone.
 #[test]
 fn what_went_out_is_said_also_when_the_steps_are_thrown_away() {
     let desk = Desk::new();
     let tools = internet();
     desk.search(true);
     desk.ask("Cari kurs", &[]);
-    let brain = Prepared::new([
-        search("s1", "kurs dolar"),
-        open("o1", "https://a.example/1"),
-        open("o2", "https://a.example/1"),
-        say("Selesai."),
-    ]);
+    let searches = |from: usize, to: usize| {
+        (from..=to).map(|at| search(&format!("s{at}"), &format!("kurs {at}")))
+    };
+    let mut steps: Vec<_> = searches(1, 11).collect();
+    steps.push(open("o1", "https://a.example/1"));
+    steps.push(open("o2", "https://a.example/1"));
+    steps.extend(searches(12, 13));
+    steps.push(say("Selesai."));
+    let brain = Prepared::new(steps);
     work(&desk, &brain, &tools);
     assert_eq!(desk.answer(0, "no")["status"], "ok");
     // As when an earlier message handed over a file in the meantime.
@@ -812,15 +816,13 @@ fn what_went_out_is_said_also_when_the_steps_are_thrown_away() {
     )
     .unwrap();
     work(&desk, &brain, &tools);
-    let shown = brain.shown.lock().unwrap();
-    assert_eq!(shown[2].len(), 1, "it began again");
-    drop(shown);
+    assert_eq!(brain.shown.lock().unwrap()[12].len(), 1, "it began again");
     assert!(refused(&brain, "o2").contains("The person said no"));
+    assert_eq!(tools.ran().len(), 13);
     let web = desk.turn(0)["reply"]["web"].clone();
-    assert_eq!(
-        web["searches"],
-        json!([{"words":"kurs dolar","with":["Parallel"]}])
-    );
+    let first = json!({"words":"kurs 1","with":["Parallel"]});
+    let searches = web["searches"].as_array().unwrap();
+    assert_eq!((searches.len(), &searches[0]), (13, &first));
     assert_eq!(web["declined"], json!(["a.example"]));
 }
 

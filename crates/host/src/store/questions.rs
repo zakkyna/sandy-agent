@@ -246,7 +246,12 @@ impl Store {
         let mut known = Known {
             search: search_state(&db)?,
             readers: READERS.map(String::from).into(),
-            used: sent(&db, &job.id)?.len(),
+            // Without the steps that were thrown away: what those found is gone.
+            used: err(db.query_row(
+                "SELECT COUNT(*) FROM calls WHERE work_id=?1 AND web IS NOT NULL AND ended IS NOT NULL",
+                [&job.id],
+                |r| r.get::<_, i64>(0),
+            ))? as usize,
             ..Known::default()
         };
         let mut statement =

@@ -96,7 +96,8 @@ pub struct Known {
     pub read: Vec<(String, String)>,
     /// Every question of this chat, the oldest first.
     pub asked: Vec<Asked>,
-    /// How often the request at work now went out to the internet.
+    /// How often the request at work now went out to the internet, in the steps it
+    /// still has.
     pub used: usize,
 }
 
@@ -274,11 +275,11 @@ fn long_numbers(text: &str) -> Vec<String> {
         let digits: String = part.chars().filter(|c| c.is_numeric()).collect();
         if !digits.is_empty() {
             let size = digits.chars().count();
-            // A space also stands between a date and an amount, so it joins no
-            // group of one or two digits.
+            // A comma stands before cents. A space also stands between a date and
+            // an amount, so it joins no group of one or two digits.
             let joined = since.chars().count() <= 2
-                && since.chars().all(|c| " .-/()".contains(c))
-                && (!since.contains(' ') || size.min(group) >= 3);
+                && since.chars().all(|c| !c.is_alphanumeric() && c != ',')
+                && (!since.contains(char::is_whitespace) || size.min(group) >= 3);
             match numbers.last_mut().filter(|_| joined) {
                 Some(number) => number.push_str(&digits),
                 None => numbers.push(digits),
@@ -518,6 +519,8 @@ mod tests {
             "rekening 1234 5678 9012",
             "telepon (0813) 3456-7890",
             "npwp 01.234.567.8-901.000",
+            "rekening 1234_5678:9012",
+            "telepon 0813–3456–7890",
             "siapa budi@example.com",
             "siapa <Budi@Example.com>",
         ];
@@ -535,7 +538,8 @@ mod tests {
             "siapa Ana@example.com",
             "kurs 26-12-2026",
             "harga emas 26/12/2026 1 gram",
-            "harga 12.500.000",
+            "harga 12.500.000,00",
+            "buka 26/12/2026 08:00-17:30",
             "@bankindonesia",
         ] {
             assert_eq!(decide(&search(words), &known), Verdict::Run, "{words}");

@@ -300,8 +300,8 @@ impl Store {
         self.hook("after_begun");
         Ok(begun)
     }
-    /// Writes what came of a call, given by its step and its place in it. `files` replaces
-    /// the call's files, and `web` what it was about to send.
+    /// Writes what came of a call, which is named by its step and its place there.
+    /// `files` replaces the call's files, and `web` what it was about to send.
     pub(crate) fn end(
         &self,
         job: &Job,
