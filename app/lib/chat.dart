@@ -16,6 +16,7 @@ import 'files.dart' show fileIcon;
 import 'l10n/app_localizations.dart';
 import 'markdown.dart';
 import 'ports.dart';
+import 'question.dart';
 import 'result.dart';
 import 'theme.dart';
 import 'work.dart';
@@ -36,6 +37,13 @@ class Chat extends ChangeNotifier {
 
   /// Null until the program has said.
   Brain? brain;
+
+  /// Null from a program that cannot search.
+  Search? search;
+
+  /// The questions whose answer is on its way or stored, and those whose answer
+  /// was not stored.
+  final answering = <String>{}, lost = <String>{};
 
   /// By file. An empty one reads as a picture that is not available.
   final pictures = <String, ImageProvider>{};
@@ -72,6 +80,14 @@ class Chat extends ChangeNotifier {
   void take(ChatReply next) {
     turns = next.turns;
     brain = next.brain;
+    search = next.search;
+    final open = {
+      for (final turn in turns)
+        for (final asked in turn.work?.questions ?? const <Question>[])
+          asked.questionId,
+    };
+    answering.retainAll(open);
+    lost.retainAll(open);
     for (final turn in turns) {
       for (final file in turn.reply?.files ?? const <MadeFile>[]) {
         if (hasPicture(file)) {
@@ -89,6 +105,14 @@ class Chat extends ChangeNotifier {
   /// Opens up [what], or folds it again.
   void toggle(Object what) {
     if (!unfolded.remove(what)) unfolded.add(what);
+    notifyListeners();
+  }
+
+  /// The answer to this question is sent, or with [sent] false was not stored.
+  void answer(String questionId, {bool sent = true}) {
+    if (_disposed) return;
+    (sent ? answering : lost).add(questionId);
+    (sent ? lost : answering).remove(questionId);
     notifyListeners();
   }
 
@@ -126,10 +150,13 @@ String doingWords(AppLocalizations t, Doing? doing) => switch (doing) {
   Doing(kind: ToolKind.write, :final file?) => t.doingWrite(file),
   Doing(kind: ToolKind.write) => t.doingWriteFile,
   Doing(kind: ToolKind.run) => t.doingRun,
+  Doing(kind: ToolKind.internet, :final words?) => t.doingSearch(words),
+  Doing(kind: ToolKind.internet, :final site?) => t.doingRead(site),
+  Doing(kind: ToolKind.internet) => t.doingInternet,
 };
 
 /// What Sandy did, from the program's journal and never from the answer.
-String didWords(AppLocalizations t, List<Did> did) {
+String didWords(AppLocalizations t, List<Did> did, [WebUse? web]) {
   // More than three are a number; the cards name them.
   String names(List<String> files) =>
       files.length > 3 ? t.fileCount(files.length) : _joined(t, files);
@@ -141,7 +168,13 @@ String didWords(AppLocalizations t, List<Did> did) {
     ToolKind.write => t.didWrite(names(entry.files)),
     ToolKind.run when entry.files.isEmpty => ran(entry.times),
     ToolKind.run => t.didRunMade(ran(entry.times), names(entry.files)),
+    // Never in a [Did]; see [WebUse].
+    ToolKind.internet => '',
   };
+  final read = {
+    for (final source in web?.sources ?? const <Source>[])
+      if (source.opened) source.site,
+  }.toList();
   final parts = [
     for (final entry in did)
       [
@@ -149,9 +182,26 @@ String didWords(AppLocalizations t, List<Did> did) {
         if (entry.files.isNotEmpty || entry.unread.isEmpty) done(entry),
         if (entry.unread.isNotEmpty) t.didNotOpen(entry.unread.length),
       ].join(', '),
+    for (final search in web?.searches ?? const <Searched>[])
+      (search.failed ? t.didSearchFailed : t.didSearched)(
+        search.words,
+        _joined(t, search.companies),
+      ),
+    if (read.isNotEmpty) t.didRead(names(read)),
   ];
-  return '${t.didLine(parts.isEmpty ? t.didOnlyAnswer : _joined(t, parts))}. '
-      '${t.didSentNothing}';
+  final declined = web?.declined ?? const <String>[];
+  // What went over the internet and is listed nowhere, such as a page that did
+  // not open, leaves nothing to promise.
+  final unlisted =
+      web != null &&
+      web.searches.isEmpty &&
+      web.sources.isEmpty &&
+      declined.isEmpty;
+  return [
+    '${t.didLine(parts.isEmpty ? t.didOnlyAnswer : _joined(t, parts))}.',
+    if (declined.isNotEmpty) '${t.didDeclined(_joined(t, declined))}.',
+    if (web == null) t.didSentNothing else if (!unlisted) t.didSentNothingElse,
+  ].join(' ');
 }
 
 /// "A, B and C" in the person's language.
@@ -174,9 +224,19 @@ class ChatTurn extends StatelessWidget {
     required this.onUnfold,
     required this.onAll,
     required this.room,
+    required this.onAnswer,
+    this.onSource,
     this.free = false,
     this.answerKey,
+    this.questionKey,
   });
+  final void Function(WorkItem work, Question question, bool yes) onAnswer;
+
+  /// Opens a source in the browser. Null where no page can be opened.
+  final ValueChanged<Uri>? onSource;
+
+  /// Put on the first open question, to lead the person there.
+  final Key? questionKey;
   final ChatEntry turn;
   final Chat chat;
 
@@ -324,9 +384,11 @@ class ChatTurn extends StatelessWidget {
                   style: text.bodyMedium,
                 ),
               ),
+            if (reply.web case WebUse(:final sources) when sources.isNotEmpty)
+              below(_Sources(sources, onSource), 16),
             below(
               Text(
-                didWords(t, reply.did),
+                didWords(t, reply.did, reply.web),
                 key: const Key('did'),
                 style: text.bodySmall!.copyWith(color: c.muted),
               ),
@@ -366,6 +428,29 @@ class ChatTurn extends StatelessWidget {
       ),
       'stopped' => WorkLine(t.workStopped),
       'finished' => WorkLine(t.workFinished),
+      // Where "Sandy is thinking" stands otherwise, one card a question.
+      'needs_permission' => Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          for (final (i, asked) in work.questions.indexed)
+            Padding(
+              key: ValueKey(asked.questionId),
+              padding: EdgeInsets.only(top: i == 0 ? 0 : 16),
+              child: KeyedSubtree(
+                key: i == 0 ? questionKey : null,
+                child: QuestionCard(
+                  question: asked,
+                  place: work.questions.map((q) => q.questionId).join(' '),
+                  resting: chat.answering.contains(asked.questionId),
+                  lost: chat.lost.contains(asked.questionId),
+                  onAnswer: (yes) => onAnswer(work, asked, yes),
+                ),
+              ),
+            ),
+          const SizedBox(height: 4),
+          WorkLine(t.waitingAnswer, steps: [stop], quiet: true),
+        ],
+      ),
       _ => WorkLine(
         _trouble(context, work),
         attention: true,
@@ -416,6 +501,73 @@ class ChatTurn extends StatelessWidget {
         at.year == now.year && at.month == now.month && at.day == now.day;
     final time = DateFormat.Hm(language).format(at);
     return today ? time : '${DateFormat.MMMd(language).format(at)}, $time';
+  }
+}
+
+/// The pages an answer stands on. A press opens one in the browser.
+class _Sources extends StatelessWidget {
+  const _Sources(this.sources, this.onOpen);
+  final List<Source> sources;
+  final ValueChanged<Uri>? onOpen;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = SandyColors.of(context);
+    final text = Theme.of(context).textTheme;
+    final muted = text.bodySmall!.copyWith(color: c.muted);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text(AppLocalizations.of(context).sources, style: muted),
+        const SizedBox(height: 4),
+        for (final source in sources) ...[
+          const Divider(),
+          _row(context, source, muted),
+        ],
+        const Divider(),
+      ],
+    );
+  }
+
+  Widget _row(BuildContext context, Source source, TextStyle muted) {
+    final c = SandyColors.of(context);
+    final address = Uri.tryParse(source.address);
+    final open = onOpen;
+    // Only a web page goes to the browser.
+    final press = open == null || address?.scheme != 'https'
+        ? null
+        : () => open(address!);
+    return Semantics(
+      link: press != null,
+      child: InkWell(
+        onTap: press,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 4),
+          child: Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      source.title.isEmpty ? source.site : source.title,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: Theme.of(context).textTheme.bodyMedium,
+                    ),
+                    Text(source.site, style: muted),
+                  ],
+                ),
+              ),
+              if (press != null) ...[
+                const SizedBox(width: 12),
+                Icon(Icons.open_in_new, size: 20, color: c.accent),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
   }
 }
 
