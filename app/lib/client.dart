@@ -374,6 +374,8 @@ class WebUse {
     this.declined, {
     this.searchDeclined = false,
     this.unread = const [],
+    this.passed = const [],
+    this.declinedWords = const [],
   });
   final List<Searched> searches;
   final List<Source> sources;
@@ -381,8 +383,14 @@ class WebUse {
   /// The sites the person said no to.
   final List<String> declined;
 
-  /// The person said no to a search.
+  /// The person said no to searching at all.
   final bool searchDeclined;
+
+  /// The search words the person said no to, one search each.
+  final List<String> declinedWords;
+
+  /// Other sites something was sent to on the way to a page.
+  final List<String> passed;
 
   /// The sites that were asked for a page and gave none.
   final List<String> unread;
@@ -753,6 +761,8 @@ WebUse _web(Map<Object?, Object?> web) => WebUse(
   _strings(web['declined']),
   searchDeclined: _as<bool?>(web['searchDeclined']) ?? false,
   unread: _strings(web['unread'] ?? const <Object?>[]),
+  passed: _strings(web['passed'] ?? const <Object?>[]),
+  declinedWords: _strings(web['declinedWords'] ?? const <Object?>[]),
 );
 
 ChatEntry _entry(Object? json) {

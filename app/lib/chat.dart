@@ -176,6 +176,7 @@ String didWords(AppLocalizations t, List<Did> did, [WebUse? web]) {
       if (source.opened) source.site,
   }.toList();
   final unread = web?.unread ?? const <String>[];
+  final passed = web?.passed ?? const <String>[];
   final parts = [
     for (final entry in did)
       [
@@ -193,14 +194,18 @@ String didWords(AppLocalizations t, List<Did> did, [WebUse? web]) {
     // Every site by its name, never only a number of them.
     if (read.isNotEmpty) t.didRead(_joined(t, read)),
     if (unread.isNotEmpty) t.didNotRead(_joined(t, unread)),
+    if (passed.isNotEmpty) t.didPass(_joined(t, passed)),
   ];
   final declined = [
     if (web?.searchDeclined ?? false) t.didDeclinedSearch,
+    for (final words in web?.declinedWords ?? const <String>[])
+      t.didDeclinedWords(words),
     ...?web?.declined,
   ];
   final sent =
       read.isNotEmpty ||
       unread.isNotEmpty ||
+      passed.isNotEmpty ||
       (web?.searches.any((search) => search.companies.isNotEmpty) ?? false);
   return [
     '${t.didLine(parts.isEmpty ? t.didOnlyAnswer : _joined(t, parts))}.',
