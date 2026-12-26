@@ -139,7 +139,10 @@ class SocketHost implements HostClient {
       final reply = decodeReply(await _send(getChat));
       if (reply is ChatReply) {
         final words = reply.turns
-            .map((turn) => turn.work?.writing ?? '')
+            .map(
+              (turn) =>
+                  turn.work?.state == 'running' ? turn.work!.writing ?? '' : '',
+            )
             .join();
         if ((reply.revision, words) != _told) {
           _told = (reply.revision, words);

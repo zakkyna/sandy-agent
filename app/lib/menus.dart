@@ -48,6 +48,8 @@ class MenuPanel extends StatelessWidget {
       width: wide,
       child: TapRegion(
         groupId: info.tapRegionGroupId,
+        // The anchor only closes the menus under it, never itself.
+        onTapOutside: (_) => MenuController.maybeOf(context)?.close(),
         child: TextFieldTapRegion(
           child: Container(
             constraints: BoxConstraints(
@@ -84,11 +86,13 @@ class BoxMenu extends StatelessWidget {
     required this.onPressed,
     required this.button,
     required this.content,
+    this.needs = 250,
   });
   final MenuController controller;
 
   /// See [MenuPanel.down].
   final bool down;
+  final double needs;
 
   /// It opened or closed.
   final VoidCallback onMoved, onPressed;
@@ -106,6 +110,7 @@ class BoxMenu extends StatelessWidget {
       // The bar and the border of the box lie between.
       gap: 13.5,
       down: down,
+      needs: needs,
       child: CallbackShortcuts(
         bindings: {
           const SingleActivator(LogicalKeyboardKey.escape): controller.close,

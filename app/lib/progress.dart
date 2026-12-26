@@ -95,7 +95,7 @@ class Progress extends StatelessWidget {
             key: answerKey,
             // As the finished answer stands, so that nothing moves then.
             padding: const EdgeInsets.only(top: 16),
-            child: AnswerText.writing(writing),
+            child: AnswerText.unfinished(writing, caret: true),
           ),
       ],
     );

@@ -414,7 +414,7 @@ class _Program implements HostClient {
       'chat': {
         'channelId': 'general',
         'revision': '1',
-        'brain': {'state': 'ready', 'with': 'chatgpt'},
+        'brain': {'state': 'ready', 'with': 'openrouter'},
         'search': {
           'state': 'ask',
           'readers': ['Exa', 'Parallel'],

@@ -109,6 +109,13 @@ class GeneralScreenState extends State<GeneralScreen>
   /// Sandy writes under it moves nothing.
   String? _roomy;
 
+  /// The request [_roomy] was made for. Once it arrived, the chat knows the
+  /// message by a name of the program's own.
+  SavedRequest? _roomyRequest;
+
+  /// The message whose words Sandy wrote last.
+  String? _wrote;
+
   /// By message, to measure how much one grows.
   final _turnKeys = <String, GlobalKey>{};
 
@@ -563,7 +570,7 @@ class GeneralScreenState extends State<GeneralScreen>
   double? _belowWords(String id, RenderMeasured row) {
     if (!row.attached) return null;
     final turn = _chat.turns.where((turn) => turn.messageId == id).firstOrNull;
-    final start = turn?.work?.writing != null
+    final start = id == _wrote && turn?.work?.writing != null
         ? _writing
         : turn?.reply != null && id == _answered
         ? _newestAnswer
@@ -594,7 +601,7 @@ class GeneralScreenState extends State<GeneralScreen>
   }
 
   /// What is read stays where it stood in [before]. With [follow] the end stays
-  /// in view as long as the start of the answer does. Several updates may come
+  /// in view. Several updates may come
   /// before a frame, so what stood before the first one counts.
   void _keepPlace(Place? before, {bool follow = false}) {
     if (_undrawn != null || before == null) return;
@@ -617,7 +624,7 @@ class GeneralScreenState extends State<GeneralScreen>
           (_belowWords(answer.id, answer.row) ?? answer.below) - answer.below;
     }
     if (place.follow) {
-      grown = answer == null ? 0 : math.max(0, grown - (answer.top - 12));
+      grown = 0;
     }
     final by = grown - place.moved;
     place.moved = grown;
@@ -763,8 +770,10 @@ class GeneralScreenState extends State<GeneralScreen>
       );
       _chat.take(reply);
       final busy = _running;
+      if (busy?.work?.writing != null) _wrote = busy!.messageId;
       if (opening && busy != null && busy == _chat.turns.last) {
         _roomy = busy.messageId;
+        _roomyRequest = null;
       }
       final asks = _announce();
       final arrived = reply.turns
@@ -780,7 +789,12 @@ class GeneralScreenState extends State<GeneralScreen>
           : watching && arrived != null && words == null && !_hasRoom) {
         WidgetsBinding.instance.addPostFrameCallback((_) => _showAnswer());
       } else {
-        _keepPlace(before, follow: watching && arrived == null && !_hasRoom);
+        // Who is at the end sees what comes. Who followed the words stays with
+        // them when they become the answer.
+        _keepPlace(
+          before,
+          follow: watching && (arrived == null || words != null),
+        );
       }
       outbox
         ..shown(reply.turns.map((turn) => turn.messageId))
@@ -815,7 +829,8 @@ class GeneralScreenState extends State<GeneralScreen>
       _roomy != null &&
       !_boxScrolls &&
       (outbox.requests.isEmpty
-          ? _chat.turns.lastOrNull?.messageId == _roomy
+          ? _chat.turns.lastOrNull?.messageId ==
+                (_roomyRequest?.messageId ?? _roomy)
           : outbox.requests.last.id == _roomy);
 
   /// ChatGPT takes no pace, so none is offered and none goes with a request.
@@ -1001,6 +1016,7 @@ class GeneralScreenState extends State<GeneralScreen>
     // will come now.
     if (_running == null && widget.host != null && !_helperDown) {
       _roomy = messageId;
+      _roomyRequest = outbox.requests.last;
     }
     setState(() {
       _draft = _newDraft();
@@ -1305,11 +1321,11 @@ class GeneralScreenState extends State<GeneralScreen>
   void _restoreFile() {
     final removed = _removedFile;
     if (removed == null) return;
-    final typing = _typing;
     composer.addFiles([removed.file]);
     // One that stood in the sentence comes back beside it.
     if (removed.index >= 0) composer.moveFile(removed.file.id, removed.index);
-    if (!typing) _moveFocus('file ${removed.file.id}');
+    // Back to the words: on the file, the next Backspace would take it again.
+    _focus.requestFocus();
   }
 
   Future<void> _replaceFile(String id) async {
@@ -1852,53 +1868,61 @@ class GeneralScreenState extends State<GeneralScreen>
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        // The talk ends short of what stands below it, so that words never run
+        // into the frame of the box.
         Expanded(
-          child: ClipRect(
-            clipper: const _RoomBeside(),
-            child: NotificationListener<ScrollEndNotification>(
-              onNotification: (_) {
-                _lookForQuestion();
-                return false;
-              },
-              child: KeyedSubtree(
-                key: _chatArea,
-                // Tab goes through the chat as one, top to bottom. What is
-                // scrolled out of sight does not mix with what stands outside.
-                child: FocusTraversalGroup(
-                  child: LayoutBuilder(
-                    // A short talk begins at the top and grows down, so that
-                    // nothing in it moves.
-                    builder: (context, area) => Align(
-                      alignment: Alignment.topCenter,
-                      child: ListView(
-                        key: const Key('extras-chat'),
-                        controller: _chatScroll,
-                        physics: KeepsPlace(_shift),
-                        // Reversed: the first child sits nearest the composer.
-                        reverse: true,
-                        shrinkWrap: true,
-                        clipBehavior: Clip.none,
-                        padding: const EdgeInsets.symmetric(vertical: 12),
-                        // While a question is open every row is built, so that
-                        // the keyboard finds its cards however far up they are.
-                        scrollCacheExtent: asking == null
-                            ? null
-                            : const ScrollCacheExtent.pixels(1e7),
-                        children: [
-                          ...history,
-                          for (final (i, row) in [...waiting, ...chat].indexed)
-                            i == 0 && _hasRoom
-                                ? ConstrainedBox(
-                                    constraints: BoxConstraints(
-                                      minHeight: math.max(
-                                        0,
-                                        area.maxHeight - 24,
+          child: Padding(
+            padding: const EdgeInsets.only(bottom: 12),
+            child: ClipRect(
+              clipper: const _RoomBeside(),
+              child: NotificationListener<ScrollEndNotification>(
+                onNotification: (_) {
+                  _lookForQuestion();
+                  return false;
+                },
+                child: KeyedSubtree(
+                  key: _chatArea,
+                  // Tab goes through the chat as one, top to bottom. What is
+                  // scrolled out of sight does not mix with what stands outside.
+                  child: FocusTraversalGroup(
+                    child: LayoutBuilder(
+                      // A short talk begins at the top and grows down, so that
+                      // nothing in it moves.
+                      builder: (context, area) => Align(
+                        alignment: Alignment.topCenter,
+                        child: ListView(
+                          key: const Key('extras-chat'),
+                          controller: _chatScroll,
+                          physics: KeepsPlace(_shift),
+                          // Reversed: the first child sits nearest the composer.
+                          reverse: true,
+                          shrinkWrap: true,
+                          clipBehavior: Clip.none,
+                          padding: const EdgeInsets.only(top: 12),
+                          // While a question is open every row is built, so that
+                          // the keyboard finds its cards however far up they are.
+                          scrollCacheExtent: asking == null
+                              ? null
+                              : const ScrollCacheExtent.pixels(1e7),
+                          children: [
+                            ...history,
+                            for (final (i, row) in [
+                              ...waiting,
+                              ...chat,
+                            ].indexed)
+                              i == 0 && _hasRoom
+                                  ? ConstrainedBox(
+                                      constraints: BoxConstraints(
+                                        minHeight: math.max(
+                                          0,
+                                          area.maxHeight - 12,
+                                        ),
                                       ),
-                                    ),
-                                    child: row,
-                                  )
-                                : row,
-                        ],
+                                      child: row,
+                                    )
+                                  : row,
+                          ],
+                        ),
                       ),
                     ),
                   ),
@@ -2191,7 +2215,9 @@ class GeneralScreenState extends State<GeneralScreen>
                 SizedBox(
                   height: cramped
                       ? 0
-                      : composer.files.isEmpty
+                      // While files are held over the window, the card for
+                      // them stands there without sheets.
+                      : composer.files.isEmpty || _over > 0
                       ? 28
                       : 28 - SheetSize.over,
                 ),
@@ -2581,6 +2607,8 @@ class GeneralScreenState extends State<GeneralScreen>
     return BoxMenu(
       controller: _plus,
       down: _menusDown,
+      // With the line about searching, its longest.
+      needs: 300,
       onMoved: () => _menuMoved(_plus),
       onPressed: () => _toggleMenu(_plus),
       button: button,
@@ -2996,7 +3024,7 @@ class GeneralScreenState extends State<GeneralScreen>
       },
       onAll: () => _openFiles(turn),
       answerKey: turn.reply == null
-          ? (turn == _running ? _writing : null)
+          ? (turn.messageId == _wrote ? _writing : null)
           : turn.messageId == _answered
           ? _newestAnswer
           : null,

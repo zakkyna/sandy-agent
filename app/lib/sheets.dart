@@ -402,10 +402,8 @@ class _SheetView extends StatelessWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(
+                    _Name(
                       name,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
                       style: text.bodySmall!.copyWith(
                         fontWeight: FontWeight.w500,
                         color: file.unavailable ? c.attention : null,
@@ -475,6 +473,55 @@ class _SheetView extends StatelessWidget {
       },
     );
   }
+}
+
+/// One line of a file's name. A long one loses its middle, so that the end and
+/// with it the type stay.
+class _Name extends StatelessWidget {
+  const _Name(this.name, {required this.style});
+  final String name;
+  final TextStyle style;
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, room) {
+      final painter = TextPainter(
+        textDirection: Directionality.of(context),
+        textScaler: MediaQuery.textScalerOf(context),
+        maxLines: 1,
+      );
+      final full = DefaultTextStyle.of(context).style.merge(style);
+      bool fits(String words) {
+        painter
+          ..text = TextSpan(text: words, style: full)
+          ..layout();
+        return painter.width <= room.maxWidth;
+      }
+
+      var shown = name;
+      if (!fits(name)) {
+        final letters = name.characters;
+        final dot = name.lastIndexOf('.');
+        // The type, and two letters before it where the name has a type.
+        final kind = dot < 0 ? 0 : name.substring(dot).characters.length;
+        final tail = letters
+            .takeLast(math.min(kind + 2, letters.length ~/ 2))
+            .string;
+        var head = letters.length - tail.characters.length;
+        do {
+          shown = '${letters.take(--head)}\u2026$tail';
+        } while (head > 1 && !fits(shown));
+      }
+      painter.dispose();
+      return Text(
+        shown,
+        semanticsLabel: name,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: style,
+      );
+    },
+  );
 }
 
 /// The round button that takes a sheet out of the box.

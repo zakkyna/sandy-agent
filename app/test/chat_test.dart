@@ -30,6 +30,9 @@ class FakeHost implements HostClient {
   final asked = <Map<String, Object?>>[];
   Completer<HostReply> receipt = Completer();
   Map<String, Object?> brain = ready;
+
+  /// Null from a program that cannot search.
+  Map<String, Object?>? search;
   List<Object?> turns = const [];
   int _revision = 0;
 
@@ -49,6 +52,7 @@ class FakeHost implements HostClient {
       'channelId': 'general',
       'revision': '$_revision',
       'brain': brain,
+      'search': ?search,
       'turns': turns,
     },
   });

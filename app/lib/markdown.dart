@@ -3,6 +3,8 @@
 /// a file's contents out.
 library;
 
+import 'dart:math' as math;
+
 import 'package:material_ui/material_ui.dart';
 
 import 'client.dart';
@@ -29,8 +31,12 @@ final _inline = RegExp(
   r'|(?<![\w*])\*(?![\s*])([^*\n]+?)(?<![\s*])\*(?![\w*])',
 );
 
-/// Stands for the caret in a text that is still being written.
+/// Stands for the end of a text that is not finished, where the caret is while
+/// it is written.
 const _caret = '\u{E000}';
+
+// A mark that has opened and not closed yet.
+final _openMark = RegExp(r'\*\*|`|(?<![\w*])\*(?![\s*])|\*+$');
 
 // An address in brackets. What is written as code comes first and stays as it is.
 final _cited = RegExp(
@@ -81,13 +87,18 @@ String citedBySite(String text, Iterable<Source> sources) {
 String _site(String host) => host.startsWith('www.') ? host.substring(4) : host;
 
 class AnswerText extends StatelessWidget {
-  const AnswerText(this.source, {this.files = const [], super.key});
+  const AnswerText(this.source, {this.files = const [], super.key})
+    : finished = true,
+      caret = false;
 
-  /// Words that are still coming, with a caret after the last one.
-  AnswerText.writing(String words, {super.key})
+  /// Words that are no answer yet, drawn fainter than one: with [caret] they
+  /// are still coming, without it the person stopped them.
+  AnswerText.unfinished(String words, {this.caret = false, super.key})
     : source = '${words.trimRight()}$_caret',
-      files = const [];
+      files = const [],
+      finished = false;
   final String source;
+  final bool finished, caret;
 
   /// Stand where a person looks first: after the first paragraph. A text that
   /// starts with something else, or whose first paragraph ends in a colon and so
@@ -144,17 +155,36 @@ class AnswerText extends StatelessWidget {
   /// it stands by itself, or none.
   (List<Widget>, int) _blocks(BuildContext context) {
     final c = SandyColors.of(context);
-    final style = Theme.of(context).textTheme.bodyLarge!;
+    var style = Theme.of(context).textTheme.bodyLarge!;
+    if (!finished) style = style.copyWith(color: c.muted);
     final strong = style.copyWith(fontWeight: FontWeight.w600);
     final mono = style.copyWith(fontFamily: monoFamily, fontSize: 13);
     final blocks = <Widget>[];
     final lines = source.replaceAll('\r\n', '\n').split('\n');
     final paragraph = <String>[];
     var room = _maxCells;
+    // One width for every number of the answer, wide enough for the longest.
+    final longest = lines.fold('', (longest, line) {
+      final mark = _item.firstMatch(line)?[2] ?? '';
+      return mark.length > longest.length && mark.startsWith(RegExp(r'\d'))
+          ? mark
+          : longest;
+    });
+    var column = 24.0;
+    // One digit fits as it is.
+    if (longest.length > 2) {
+      final painter = TextPainter(
+        text: TextSpan(text: longest, style: style),
+        textDirection: Directionality.of(context),
+        textScaler: MediaQuery.textScalerOf(context),
+      )..layout();
+      column = math.max(column, painter.width + 6);
+      painter.dispose();
+    }
     var opening = 0;
 
     Widget rich(String words, TextStyle base) =>
-        Text.rich(TextSpan(children: _spans(words, mono)), style: base);
+        Text.rich(TextSpan(children: _spans(words, mono, caret)), style: base);
     void flush() {
       if (paragraph.isEmpty) return;
       if (blocks.isEmpty && !paragraph.last.contains(_colon)) opening = 1;
@@ -252,7 +282,7 @@ class AnswerText extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 SizedBox(
-                  width: 24,
+                  width: number ? column : 24,
                   child: Text(number ? mark : '•', style: style),
                 ),
                 Expanded(child: rich(match[3] ?? '', style)),
@@ -273,11 +303,22 @@ class AnswerText extends StatelessWidget {
     return (blocks, opening);
   }
 
-  static List<InlineSpan> _spans(String words, TextStyle mono) {
+  static List<InlineSpan> _spans(String words, TextStyle mono, bool caret) {
     final spans = <InlineSpan>[];
     var at = 0;
+    final unfinished = words.endsWith(_caret);
+    final end = unfinished ? words.length - _caret.length : words.length;
+    final line = words.lastIndexOf('\n') + 1;
+    // In the last line of a text that goes on, an open mark is left out.
+    String between(int from, int to) {
+      if (!unfinished || to <= line) return words.substring(from, to);
+      final cut = math.max(from, line);
+      return words.substring(from, cut) +
+          words.substring(cut, to).replaceAll(_openMark, '');
+    }
+
     for (final match in _inline.allMatches(words)) {
-      spans.add(TextSpan(text: words.substring(at, match.start)));
+      spans.add(TextSpan(text: between(at, match.start)));
       at = match.end;
       spans.add(switch (match) {
         // A link or a picture is its words and, in plain sight, its address.
@@ -286,7 +327,7 @@ class AnswerText extends StatelessWidget {
         ),
         _ when match[3] != null => TextSpan(
           style: const TextStyle(fontWeight: FontWeight.w600),
-          children: _spans(match[3]!, mono),
+          children: _spans(match[3]!, mono, false),
         ),
         _ when match[4] != null => TextSpan(text: match[4], style: mono),
         _ => TextSpan(
@@ -295,10 +336,8 @@ class AnswerText extends StatelessWidget {
         ),
       });
     }
-    final writing = words.endsWith(_caret);
-    final end = writing ? words.length - _caret.length : words.length;
-    spans.add(TextSpan(text: words.substring(at, end)));
-    if (writing) {
+    spans.add(TextSpan(text: between(at, end)));
+    if (unfinished && caret) {
       spans.add(
         const WidgetSpan(
           alignment: PlaceholderAlignment.middle,

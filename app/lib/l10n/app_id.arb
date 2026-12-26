@@ -293,7 +293,7 @@
   "doingSearch": "Mencari {words}",
   "doingInternet": "Melihat di internet",
   "searchSwitch": "Cari di internet",
-  "searchReaders": "Kata-kata dikirim ke layanan pencari {names}. Mereka boleh menyimpannya dan belajar darinya",
+  "searchReaders": "Kata-kata dikirim ke {names}, yang boleh menyimpannya",
   "sources": "Sumber",
   "didSearched": "mencari “{words}” lewat {names}",
   "didSearchFailed": "mencoba mencari “{words}” lewat {names}, tanpa hasil",
@@ -345,5 +345,7 @@
   "cannotListen": "Sandy tidak bisa mendengarkan sekarang",
   "notAdded": "{count, plural, one{{count} yang ditaruh tidak bisa ditambahkan} other{{count} yang ditaruh tidak bisa ditambahkan}}",
   "@notAdded": {"placeholders": {"count": {"type": "int"}}},
+  "cancelMessage": "Batalkan pesan ini",
+  "searchUnasked": "Sandy mencari tanpa bertanya lagi",
   "takingScreen": "Mengambil gambar layar"
 }

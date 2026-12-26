@@ -912,11 +912,7 @@ void main() {
     await settle(tester);
     for (final (allow, says) in const [
       (false, 'Sandy asks you first'),
-      (
-        true,
-        'The words go to a search service, Parallel or Exa. They may keep the '
-            'words and learn from them',
-      ),
+      (true, 'The words go to Parallel or Exa, who may keep them'),
     ]) {
       expect(find.text('Search the internet'), findsOneWidget);
       expect(find.text(says), findsOneWidget);
@@ -926,6 +922,31 @@ void main() {
         ...webExchange(allow ? 'turn search on' : 'turn search off')['request']!
             as Map,
       });
+    }
+  });
+
+  // Use: a person only tries the switch, off and on again. That is a yes for
+  // good, so the line says that Sandy no longer asks.
+  testWidgets('search that no longer asks says so', (tester) async {
+    for (final (language, says) in const [
+      (
+        'en-US',
+        'Sandy searches without asking again. The words go to Parallel or Exa, '
+            'who may keep them',
+      ),
+      (
+        'id-ID',
+        'Sandy mencari tanpa bertanya lagi. Kata-kata dikirim ke Parallel atau '
+            'Exa, yang boleh menyimpannya',
+      ),
+    ]) {
+      final chat = chatOf('searching');
+      chat['search']['state'] = 'on';
+      await start(tester, '', chat: chat, language: language);
+      await tester.tap(byKey('add'));
+      await settle(tester);
+      expect(find.text(says), findsOneWidget);
+      await tester.pumpWidget(const SizedBox());
     }
   });
 

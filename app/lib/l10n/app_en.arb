@@ -725,7 +725,7 @@
   "@doingSearch": {"placeholders": {"words": {"type": "String"}}},
   "doingInternet": "Looking on the internet",
   "searchSwitch": "Search the internet",
-  "searchReaders": "The words go to a search service, {names}. They may keep the words and learn from them",
+  "searchReaders": "The words go to {names}, who may keep them",
   "@searchReaders": {"placeholders": {"names": {"type": "String"}}},
   "sources": "Sources",
   "didSearched": "searched for “{words}” with {names}",
@@ -793,5 +793,7 @@
   "cannotListen": "Sandy cannot listen right now",
   "notAdded": "{count, plural, one{{count} dropped item could not be added} other{{count} dropped items could not be added}}",
   "@notAdded": {"placeholders": {"count": {"type": "int"}}},
+  "cancelMessage": "Cancel this message",
+  "searchUnasked": "Sandy searches without asking again",
   "takingScreen": "Taking a picture of the screen"
 }

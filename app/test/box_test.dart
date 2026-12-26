@@ -1,11 +1,13 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:sandy/chat.dart';
 import 'package:sandy/client.dart';
+import 'package:sandy/composer.dart';
 import 'package:sandy/draft.dart';
 import 'package:sandy/fixtures.dart';
 import 'package:sandy/general.dart';
@@ -464,6 +466,170 @@ void main() {
       files.hold(0);
       await tester.pump();
       expect(find.textContaining(more), findsNothing);
+      await tester.pumpWidget(const SizedBox());
+    }
+  });
+
+  // Use: a person follows the answer and finds it too much, or wrong.
+  testWidgets('what was written stays after Stop, fainter than an answer', (
+    tester,
+  ) async {
+    await open(
+      tester,
+      turns: [
+        turn(
+          'm1',
+          'Six ways',
+          work: {...work('stopped'), 'writing': 'First, the **tap'},
+        ),
+      ],
+    );
+    final words = find.textContaining('First, the tap', findRichText: true);
+    expect(words, findsOneWidget);
+    expect(
+      tester.widget<RichText>(words).text.style!.color,
+      SandyColors.light.muted,
+    );
+    expect(
+      tester.getBottomLeft(words).dy,
+      lessThanOrEqualTo(tester.getTopLeft(find.text('You stopped this')).dy),
+    );
+    expect(find.byType(TextCaret), findsNothing);
+  });
+
+  // Use: a person presses the plus or the pace and then goes on elsewhere.
+  testWidgets('a press outside closes the menus of the box', (tester) async {
+    await open(tester);
+    for (final (button, inside) in const [
+      ('add', 'menu-files'),
+      ('pace', 'pace-careful'),
+    ]) {
+      for (final away in [const Offset(880, 200), const Offset(450, 20)]) {
+        await tester.tap(byKey(button), kind: PointerDeviceKind.mouse);
+        await tester.pumpAndSettle();
+        expect(byKey(inside), findsOneWidget);
+        await tester.tapAt(away, kind: PointerDeviceKind.mouse);
+        await tester.pumpAndSettle();
+        expect(byKey(inside), findsNothing, reason: '$button $away');
+      }
+      await tester.tap(byKey(button), kind: PointerDeviceKind.mouse);
+      await tester.pumpAndSettle();
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(byKey(inside), findsNothing, reason: '$button Escape');
+    }
+  }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+  // Use: a file is taken out by mistake, brought back, and the person types on.
+  testWidgets('after Undo the keyboard is in the box', (tester) async {
+    files.next = const [IncomingFile('one.jpg', 10, '/1')];
+    final state = await open(tester);
+    await chooseFiles(tester);
+    await press(tester, 'remove-${state.composer.files.single.id}');
+    await press(tester, 'undo-remove');
+    expect(tester.widget<TextField>(box).focusNode!.hasPrimaryFocus, isTrue);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+  // Owner: "the whole explanation can be read without scrolling at 900x640".
+  testWidgets('who gets the search words can be read at once', (tester) async {
+    for (final language in ['en-US', 'id-ID']) {
+      for (final search in ['off', 'on', 'ask']) {
+        await open(tester, language: language);
+        host.search = {
+          'state': search,
+          'readers': ['Parallel', 'Exa'],
+        };
+        host.show();
+        await tester.pump();
+        await tester.tap(byKey('add'));
+        await tester.pumpAndSettle();
+        final menu = Scrollable.of(tester.element(byKey('search-switch')));
+        expect(menu.position.maxScrollExtent, 0, reason: '$language $search');
+        await tester.pumpWidget(const SizedBox());
+      }
+    }
+  });
+
+  // Use: two messages are on the screen, one worked on and one waiting. Two
+  // buttons that both say Stop do not say which stops what.
+  testWidgets('a waiting message is cancelled by its own name', (tester) async {
+    for (final (language, cancel) in const [
+      ('en-US', 'Cancel this message'),
+      ('id-ID', 'Batalkan pesan ini'),
+    ]) {
+      await open(
+        tester,
+        language: language,
+        turns: [
+          turn('m1', 'One', work: work('running')),
+          turn('m2', 'Two', work: work('pending')),
+        ],
+      );
+      expect(find.text(cancel), findsOneWidget);
+      await tester.tap(find.text(cancel));
+      await tester.pump();
+      expect(host.controls.last, 'stop');
+      await tester.pumpWidget(const SizedBox());
+    }
+  });
+
+  // Use: files with long names that begin alike are told apart by their type.
+  testWidgets('a long name keeps its end and its type', (tester) async {
+    const name = 'Iuran warga bulan Desember 2026 RT 05.xlsx';
+    files.next = const [IncomingFile(name, 10, '/1')];
+    await open(tester);
+    await chooseFiles(tester);
+    final shown = tester.widget<Text>(find.textContaining('\u2026'));
+    expect(shown.data, allOf(startsWith('Iuran'), endsWith('05.xlsx')));
+    expect(shown.semanticsLabel, name);
+  });
+
+  // Use: files are dragged onto an empty chat. The sheets drawn for them must
+  // not hide the line that says what to do.
+  testWidgets('held files are drawn clear of the words above', (tester) async {
+    files.next = const [IncomingFile('one.pdf', 10, '/1')];
+    await open(tester, language: 'id-ID');
+    // With a file in the box already, as it was seen.
+    await chooseFiles(tester);
+    files.hold(3);
+    await tester.pump();
+    final above = tester.getRect(find.textContaining('taruh file di sini'));
+    final sheets = find.descendant(
+      of: byKey('drop-here'),
+      matching: find.byType(DecoratedBox),
+    );
+    for (final element in sheets.evaluate()) {
+      final box_ = element.renderObject! as RenderBox;
+      for (final corner in [Offset.zero, Offset(box_.size.width, 0)]) {
+        expect(box_.localToGlobal(corner).dy, greaterThan(above.bottom));
+      }
+    }
+  }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+  // Use: a person reads further up in a talk. The words do not run into the
+  // frame of the box.
+  testWidgets('the talk ends short of the box', (tester) async {
+    for (final size in const [Size(900, 640), Size(390, 844)]) {
+      await open(
+        tester,
+        size: size,
+        turns: [
+          for (var i = 0; i < 12; i++)
+            turn(
+              'm$i',
+              'Request $i',
+              work: work('finished'),
+              reply: answer('.'),
+            ),
+        ],
+      );
+      final talk = tester.getRect(find.byType(ListView));
+      final below = tester.getRect(find.byType(Composer));
+      expect(
+        below.top - talk.bottom,
+        greaterThanOrEqualTo(12),
+        reason: '$size',
+      );
       await tester.pumpWidget(const SizedBox());
     }
   });
@@ -1025,22 +1191,65 @@ void main() {
       ),
     );
 
+    // Use: from the second message on, a person sends and waits. What Sandy
+    // does and writes has to be in view without a touch.
+    testWidgets('a sent message is followed to the end of its answer', (
+      tester,
+    ) async {
+      host.receipt = Completer();
+      await open(
+        tester,
+        turns: talk(
+          turn('m12', 'Plan', work: work('finished'), reply: answer('.')),
+        ),
+      );
+      await say(tester, 'Twelve tips');
+      final sent = lastSent(host);
+      // The program has a name of its own for the message.
+      host.receipt.complete(SentReply(sent['commandId']! as String, 'h1'));
+      await tester.pump();
+      List<Object?> with_(Map<String, Object?> work) => [
+        ...talk(turn('m12', 'Plan', work: {...work, 'state': 'finished'})),
+        turn('h1', 'Twelve tips', work: work),
+      ];
+      host.show(turns: with_(running(steps: steps)));
+      await tester.pump(const Duration(seconds: 1));
+      final box_ = tester.getRect(box);
+      // The message stands near the top, with room below it for what comes.
+      expect(tester.getTopLeft(find.text('Twelve tips')).dy, lessThan(240));
+      for (final lines in [5, 40, 60]) {
+        host.show(
+          turns: with_(running(steps: steps, writing: written(lines))),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(seconds: 1));
+        final last = find.textContaining(
+          'Day ${lines - 1}',
+          findRichText: true,
+        );
+        expect(last.hitTestable(), findsOneWidget, reason: '$lines');
+        expect(tester.getRect(box), box_);
+      }
+    });
+
     // Use: a person reads the answer while it is still being written.
     testWidgets('words that arrive move neither the reader nor the box', (
       tester,
     ) async {
       for (final size in const [Size(900, 640), Size(360, 740)]) {
         await open(tester, size: size, turns: writes(1));
-        final start = find.textContaining('Start here', findRichText: true);
         final where = tester.getRect(box);
         for (final lines in [2, 5, 20, 40]) {
-          await steady(tester, writes(lines), start, '$size $lines');
+          host.show(turns: writes(lines));
+          await tester.pump();
+          await tester.pump();
           expect(tester.getRect(box), where);
         }
-        // The person reads on, in the midst of the words.
-        await tester.drag(find.byType(ListView), const Offset(0, -300));
+        // The person reads something a little further up, in the midst of the
+        // words.
+        await tester.drag(find.byType(ListView), const Offset(0, 500));
         await tester.pumpAndSettle();
-        final day = find.textContaining('Day 14 ', findRichText: true);
+        final day = find.textContaining('Day 24 ', findRichText: true);
         await steady(tester, writes(60), day, '$size reading');
         // One more step is done, above the words.
         await steady(

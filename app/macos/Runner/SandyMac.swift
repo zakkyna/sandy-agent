@@ -7,6 +7,7 @@ import FlutterMacOS
 import PDFKit
 import QuickLookThumbnailing
 import Speech
+import UniformTypeIdentifiers
 
 /// The private folder of the app for files that have no place of their own:
 /// a pasted picture, a picture of the screen, a promised file.
@@ -154,6 +155,42 @@ final class DropDesk: NSObject, NSDraggingDestination {
   }
 }
 
+/// The top of [page] at the shape of a sheet: from where something is written,
+/// and a little under half as wide as the page.
+private func topPart(_ page: CGImage) -> CGImage? {
+  let width = page.width
+  let height = page.height
+  var pixels = [UInt8](repeating: 255, count: width * height)
+  let drawn = pixels.withUnsafeMutableBytes { bytes -> Bool in
+    guard
+      let context = CGContext(
+        data: bytes.baseAddress, width: width, height: height, bitsPerComponent: 8,
+        bytesPerRow: width, space: CGColorSpaceCreateDeviceGray(),
+        bitmapInfo: CGImageAlphaInfo.none.rawValue)
+    else { return false }
+    // Where the page is clear, it is paper.
+    context.setFillColor(gray: 1, alpha: 1)
+    context.fill(CGRect(x: 0, y: 0, width: width, height: height))
+    context.draw(page, in: CGRect(x: 0, y: 0, width: width, height: height))
+    return true
+  }
+  if !drawn { return page }
+  var top = height
+  var left = width
+  for y in 0..<height {
+    guard let x = (0..<width).first(where: { pixels[y * width + $0] < 235 }) else { continue }
+    top = min(top, y)
+    left = min(left, x)
+  }
+  if top == height { return page }
+  let wide = max(1, width * 9 / 20)
+  let margin = wide / 20
+  let x = max(0, min(left - margin, width - wide))
+  let tall = min(height, wide * 132 / 112)
+  let y = max(0, min(top - margin, height - tall))
+  return page.cropping(to: CGRect(x: x, y: y, width: wide, height: tall))
+}
+
 /// The first page of the file at [path] as a PNG, and for a PDF how many pages
 /// it has. Nil for what cannot be pictured. [done] is called on the main thread.
 func previewFile(_ path: String, done: @escaping ([String: Any]?) -> Void) {
@@ -171,11 +208,15 @@ func previewFile(_ path: String, done: @escaping ([String: Any]?) -> Void) {
       done(preview)
     }
   }
+  // A photo stays whole. A page of words or figures is unreadable so small, so
+  // it is made larger and its top part is shown.
+  let photo = UTType(filenameExtension: url.pathExtension)?.conforms(to: .image) == true
   let request = QLThumbnailGenerator.Request(
-    fileAt: url, size: CGSize(width: 112, height: 132), scale: 2,
+    fileAt: url, size: CGSize(width: 112, height: 132), scale: photo ? 2 : 5,
     representationTypes: .thumbnail)
   QLThumbnailGenerator.shared.generateBestRepresentation(for: request) { picture, _ in
-    guard let image = picture?.cgImage,
+    guard let whole = picture?.cgImage,
+      let image = photo ? whole : topPart(whole),
       let png = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])
     else { return answer(nil) }
     var preview: [String: Any] = ["picture": FlutterStandardTypedData(bytes: png)]

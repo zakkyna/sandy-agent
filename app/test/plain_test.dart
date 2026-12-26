@@ -373,7 +373,13 @@ void main() {
       await tester.pumpAndSettle();
       final id = state.composer.files.single.id;
       expect(find.byKey(Key('options-$id')), findsOneWidget);
-      expect(find.text(batch.first.name), findsOneWidget);
+      // Its sheet may cut the middle of a long name.
+      expect(
+        find.byWidgetPredicate(
+          (w) => w is Text && w.semanticsLabel == batch.first.name,
+        ),
+        findsOneWidget,
+      );
       state.setReplyTarget('m1', 'Menu');
       await tester.pumpAndSettle();
       expect(

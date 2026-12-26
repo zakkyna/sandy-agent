@@ -152,6 +152,49 @@ void main() {
     );
   });
 
+  // Use: an answer was stopped yesterday. Its words are still shown, and they
+  // must not keep the program asked five times a second.
+  test('words of a stopped job are not asked for again soon', () async {
+    final path = '${dir.path}/stopped.sock';
+    final server = await ServerSocket.bind(
+      InternetAddress(path, type: InternetAddressType.unix),
+      0,
+    );
+    addTearDown(server.close);
+    var asked = 0;
+    server.listen(
+      (client) => client
+          .cast<List<int>>()
+          .transform(utf8.decoder)
+          .transform(const LineSplitter())
+          .listen((_) {
+            asked++;
+            client.write(
+              '${jsonEncode({
+                'protocol': {'major': 1, 'minor': 0},
+                'status': 'ok',
+                'chat': {
+                  'channelId': 'general',
+                  'revision': '1',
+                  'brain': {'state': 'ready', 'with': 'test'},
+                  'turns': [
+                    {
+                      'messageId': 'm1',
+                      'parts': <Object?>[],
+                      'work': {'workId': 'w', 'state': 'stopped', 'revision': '2', 'writing': 'Jadwal'},
+                    },
+                  ],
+                },
+              })}\n',
+            );
+          }),
+    );
+    final heard = SocketHost(() async => path).updates.listen((_) {});
+    addTearDown(heard.cancel);
+    await Future<void>.delayed(const Duration(seconds: 1));
+    expect(asked, 1);
+  });
+
   // Use: the app is opened while its program is already running.
   test('a second app uses the same program', () async {
     expect(await app().exchange(getChat), answered());

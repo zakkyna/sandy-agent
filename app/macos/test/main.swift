@@ -180,9 +180,14 @@ func pdf(_ pages: Int) -> Data {
 let three = preview(made("tiga.pdf", pdf(3)))
 let shown = (three?["picture"] as? FlutterStandardTypedData).map { NSBitmapImageRep(data: $0.data)! }
 check(three?["pages"] as? Int == 3, "a PDF has its pages counted")
+// Use: the person knows a list or a letter again by what is written at its top.
+// The page's only bar begins 50 points in and 700 up, a part of 595x842.
 check(
-  shown != nil && shown!.pixelsWide <= 224 && shown!.pixelsHigh <= 264 && shown!.pixelsHigh > 132,
-  "its first page at twice 112x132 (\(shown?.pixelsWide ?? 0)x\(shown?.pixelsHigh ?? 0))")
+  shown != nil && shown!.pixelsWide >= 196 && shown!.pixelsWide <= 224
+    && shown!.pixelsHigh > shown!.pixelsWide,
+  "the top of its first page, large (\(shown?.pixelsWide ?? 0)x\(shown?.pixelsHigh ?? 0))")
+let corner = shown.flatMap { $0.colorAt(x: $0.pixelsWide / 8, y: $0.pixelsWide / 12) }
+check((corner?.redComponent ?? 1) < 0.5, "beginning where it is written")
 let photo = preview(made("foto.png", picture(.png)))
 check(photo?["picture"] != nil && photo?["pages"] == nil, "a photo is pictured")
 check(preview(letter)?["picture"] != nil, "a text is pictured")

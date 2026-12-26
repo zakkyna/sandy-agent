@@ -314,14 +314,16 @@ void main() {
     expect(undo.right, lessThanOrEqualTo(360));
   }, variant: TargetPlatformVariant.only(TargetPlatform.android));
 
-  testWidgets('Undo of a removed file focuses its row', (tester) async {
+  // Fault: words typed after Undo went nowhere, and Backspace then removed the
+  // file again.
+  testWidgets('Undo of a removed file returns to the box', (tester) async {
     final state = await attach(tester, batch.sublist(0, 2));
     final [first, _] = rows(state);
     await tabTo(tester, first);
     await press(tester, LogicalKeyboardKey.delete);
     await tabTo(tester, 'undo-remove');
     await press(tester, LogicalKeyboardKey.enter);
-    expect(focused(), first);
+    expect(focused(), 'composer');
   }, variant: macOS);
 
   testWidgets('Quote by keyboard returns to the box, and the next Enter sends '

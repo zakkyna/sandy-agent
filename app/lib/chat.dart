@@ -426,6 +426,8 @@ class ChatTurn extends StatelessWidget {
       return WorkLine(t.workPending);
     }
     final stop = ('stop', t.stopWork, () => onControl(work, WorkControl.stop));
+    // It has not begun, so this takes back the message, not the running work.
+    final cancel = ('stop', t.cancelMessage, stop.$3);
     WorkStep retry() =>
         ('retry', t.retry, () => onControl(work, WorkControl.resume));
     return switch (work.state) {
@@ -434,8 +436,8 @@ class ChatTurn extends StatelessWidget {
         padding: const EdgeInsets.only(top: 8),
         child: Progress(work, answerKey: answerKey),
       ),
-      'pending' => WorkLine(t.workPending, steps: [stop]),
-      'pending_inputs' => WorkLine(t.workPendingInputs, steps: [stop]),
+      'pending' => WorkLine(t.workPending, steps: [cancel]),
+      'pending_inputs' => WorkLine(t.workPendingInputs, steps: [cancel]),
       'interrupted' => WorkLine(t.workInterrupted, steps: [stop]),
       'paused' => WorkLine(
         t.workStopped,
@@ -444,7 +446,21 @@ class ChatTurn extends StatelessWidget {
           stop,
         ],
       ),
-      'stopped' => WorkLine(t.workStopped),
+      'stopped' => switch (work.writing) {
+        null => WorkLine(t.workStopped),
+        // What the person was reading when they stopped it.
+        final words => Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Padding(
+              key: answerKey,
+              padding: const EdgeInsets.only(top: 8),
+              child: AnswerText.unfinished(words),
+            ),
+            WorkLine(t.workStopped),
+          ],
+        ),
+      },
       'finished' => WorkLine(t.workFinished),
       // Where "Sandy is thinking" stands otherwise, one card a question.
       'needs_permission' => Column(
