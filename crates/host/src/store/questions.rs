@@ -204,8 +204,20 @@ pub(super) fn web_view(
     // Something was sent to every page that was opened, so none is left out.
     let most = view.sources.len().max(MOST_SOURCES);
     let found = sent.iter().filter(|web| web.words.is_some());
-    for source in found.flat_map(sources).chain(earlier.iter().cloned()) {
+    let found: Vec<Source> = found
+        .flat_map(sources)
+        .chain(earlier.iter().cloned())
+        .collect();
+    for source in &found {
         if of(&source.address).is_some_and(|address| address.stands_in(text)) {
+            add_source(&mut view.sources, source.clone());
+        }
+    }
+    // An answer that names only the site rests on what was found there.
+    let listed: Vec<String> = view.sources.iter().map(|one| one.site.clone()).collect();
+    for source in found {
+        let named = of(&source.address).is_some_and(|address| address.site_stands_in(text));
+        if named && !listed.contains(&source.site) {
             add_source(&mut view.sources, source);
         }
     }
@@ -307,7 +319,7 @@ impl Store {
             }
         }
         // Not of a comparison, which also shows what stands only in the draft.
-        let mut statement = err(db.prepare("SELECT c.files,COALESCE(json_array_length(c.arguments,'$.paths'),1),c.outcome FROM calls c JOIN work w ON w.id=c.work_id JOIN messages m ON m.id=w.message_id WHERE m.channel_id=?1 AND c.tool='read_file' AND c.refused=0 AND c.files<>'[]' ORDER BY m.seq,c.step,c.ordinal"))?;
+        let mut statement = err(db.prepare("SELECT c.files,COALESCE(json_array_length(CASE WHEN json_valid(c.arguments->>'$.paths') THEN c.arguments->>'$.paths' ELSE json_array(c.arguments->>'$.paths') END),1),c.outcome FROM calls c JOIN work w ON w.id=c.work_id JOIN messages m ON m.id=w.message_id WHERE m.channel_id=?1 AND c.tool='read_file' AND c.refused=0 AND c.files<>'[]' ORDER BY m.seq,c.step,c.ordinal"))?;
         let reads: Vec<(String, i64, String)> = err(err(
             statement.query_map([&job.channel], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
         )?

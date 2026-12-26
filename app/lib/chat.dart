@@ -308,7 +308,7 @@ class ChatTurn extends StatelessWidget {
             if (reply.text.trim().isNotEmpty || reply.files.isNotEmpty)
               below(
                 AnswerText(
-                  reply.text,
+                  citedBySite(reply.text, reply.web?.sources ?? const []),
                   files: [
                     if (inFolders)
                       FolderSet(

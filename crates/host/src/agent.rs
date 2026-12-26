@@ -1508,6 +1508,14 @@ impl Turn<'_> {
                         {
                             web.hosts = sends.hosts;
                         }
+                        // Nor a company that got the words before the work was cut off.
+                        if let (Some(web), Some(before)) = (&mut web, &row.web) {
+                            for name in &before.asked {
+                                if !web.asked.contains(name) {
+                                    web.asked.push(name.clone());
+                                }
+                            }
+                        }
                     }
                     (outcome, files, web)
                 }

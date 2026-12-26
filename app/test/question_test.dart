@@ -9,6 +9,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:sandy/client.dart';
 import 'package:sandy/draft.dart';
+import 'package:sandy/markdown.dart';
 import 'package:sandy/ports.dart';
 
 import 'support.dart';
@@ -181,7 +182,7 @@ void main() {
     for (final words in [
       'Look this up on the internet?',
       'kurs dolar hari ini',
-      'The words go to Parallel, or to Exa if Parallel does not answer',
+      'The words go to the search service Parallel, or to Exa if Parallel does not answer',
       'They also see your internet address. Your files are not sent.',
       'After a yes Sandy does not ask this again. You can turn search off in '
           'the menu at the top.',
@@ -236,7 +237,7 @@ void main() {
     for (final words in [
       'Cari ini di internet?',
       'Kata pencarian',
-      'Kata-kata ini dikirim ke Parallel, atau ke Exa bila Parallel tidak '
+      'Kata-kata ini dikirim ke layanan pencari Parallel, atau ke Exa bila Parallel tidak '
           'menjawab',
       'Mereka juga melihat alamat internet Anda. File Anda tidak dikirim.',
       'Ya, cari',
@@ -259,7 +260,10 @@ void main() {
       shown('a number or an e-mail address that is not in your messages'),
       findsOneWidget,
     );
-    expect(shown('The words go to Parallel'), findsOneWidget);
+    expect(
+      shown('The words go to the search service Parallel'),
+      findsOneWidget,
+    );
     expect(shown('does not ask this again'), findsNothing);
     // The number may be from a file, so the card cannot say that files stay.
     expect(shown('It may come from one of your files.'), findsOneWidget);
@@ -833,6 +837,28 @@ void main() {
       ),
       findsOneWidget,
     );
+  });
+
+  // Use: a person reads an answer with its sources on a phone. In brackets the
+  // site is enough, as the list below has the whole address. An address that the
+  // person asked for stays whole, and so does one that nobody looked at.
+  test('an address in brackets is shown by its site', () {
+    const page = 'https://www.bank.example/kurs/hari-ini?mata=usd';
+    const sources = [Source(page, 'www.bank.example', 'Kurs', opened: true)];
+    for (final (text, shown) in const [
+      ('Rp 16.250 ($page).', 'Rp 16.250 (bank.example).'),
+      ('Rp 16.250 (sumber: $page).', 'Rp 16.250 (sumber: bank.example).'),
+      (
+        'Menurut **bank.example** ($page) naik',
+        'Menurut **bank.example** naik',
+      ),
+      ('[Kurs]($page)', '[Kurs](bank.example)'),
+      ('[bank.example]($page)', 'bank.example'),
+      ('Ini tautannya: $page', 'Ini tautannya: $page'),
+      ('Lihat (https://lain.example/x)', 'Lihat (https://lain.example/x)'),
+    ]) {
+      expect(citedBySite(text, sources), shown);
+    }
   });
 
   // Use: a person compares offers. Every site that was read is named, however

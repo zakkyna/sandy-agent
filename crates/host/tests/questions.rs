@@ -1106,3 +1106,22 @@ fn a_search_that_was_cut_off_is_still_told_of() {
         json!([{"words":"kurs","with":["Parallel","Exa"],"failed":true}])
     );
 }
+
+// Fault: the program is killed during a search, and the same search then ends well
+// with the first company. The second one may have had the words before.
+#[test]
+fn a_company_asked_before_a_kill_is_still_told_of() {
+    let mut desk = Desk::new();
+    desk.search(true);
+    desk.ask("Kurs?", &[]);
+    let brain = Prepared::new([search("s1", "kurs"), say("16.250.")]);
+    let killed = Bench::running(|_, _, _| panic!("killed"));
+    let worker = std::panic::AssertUnwindSafe(|| work(&desk, &brain, &killed));
+    assert!(std::panic::catch_unwind(worker).is_err());
+    desk.reopen();
+    work(&desk, &brain, &internet());
+    assert_eq!(
+        desk.turn(0)["reply"]["web"]["searches"],
+        json!([{"words":"kurs","with":["Parallel","Exa"]}])
+    );
+}

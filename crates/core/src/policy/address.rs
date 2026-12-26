@@ -97,6 +97,11 @@ impl Address {
         self.any_in(text, |written| written.same(self))
     }
 
+    /// Whether `text` names the site of this address and no page of it.
+    pub fn site_stands_in(&self, text: &str) -> bool {
+        self.any_in(text, |written| written.plain() == [self.plain()[0], "", ""])
+    }
+
     /// Whether whoever wrote `text` knows this address: it stands there, or one
     /// that covers it.
     pub fn known_from(&self, text: &str) -> bool {
