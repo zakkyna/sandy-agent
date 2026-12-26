@@ -1,12 +1,14 @@
 //! The chat as the person sees it.
 use super::*;
 use crate::names::one_name;
-use crate::store::journal::{COMPARE, FOUND, LEFT_OUT, LOOKED, NO_CLOSING};
-use crate::store::questions::{open_questions, sent, sources, web_view};
-use sandy_core::agent::{Trouble, Web};
+use crate::store::journal::{COMPARE, FOUND, LEFT_OUT, LOOKED, NO_CLOSING, SINCE};
+use crate::store::questions::{add, open_questions, sent, sources, web_view};
+use sandy_core::agent::{RAN_WELL, Trouble, Web};
 use sandy_core::policy::gate::Kind;
 use sandy_core::ports::Artifact;
-use sandy_core::protocol_chat::{ChatReply, Did, Doing, HandedFile, Source, Turn, WorkView};
+use sandy_core::protocol_chat::{
+    ChatReply, Did, Doing, FinishedStep, HandedFile, Source, Turn, WorkView,
+};
 use sandy_core::work::state::WorkState;
 
 fn trouble(code: &str, go_on_at: Option<i64>) -> Option<Trouble> {
@@ -128,6 +130,97 @@ fn did(db: &Connection, work: &str, handed: &[HandedFile]) -> Result<Vec<Did>, R
     Ok(done)
 }
 
+fn names(files: &str) -> Vec<String> {
+    serde_json::from_str(files).unwrap_or_default()
+}
+fn web_of(web: Option<String>) -> Web {
+    web.and_then(|web| serde_json::from_str(&web).ok())
+        .unwrap_or_default()
+}
+fn doing(kind: Kind, files: &[String], web: Web) -> Doing {
+    Doing {
+        kind,
+        count: (files.len() > 1).then_some(files.len() as u32),
+        file: files.first().cloned(),
+        words: web.words,
+        // The last one that was dialled is the one whose page it is.
+        site: web.hosts.into_iter().next_back(),
+    }
+}
+
+/// The calls of a job that ran to an end. Those that were refused before they
+/// began are none: nothing was done.
+fn finished(db: &Connection, work: &str) -> Result<Vec<FinishedStep>, RefusalCode> {
+    let mut statement = err(db.prepare("SELECT s.seq,COALESCE(s.thought,0),c.kind,c.files,c.unread,c.web,c.begun,c.ended,c.refused OR (c.kind='run' AND substr(c.outcome,1,length(?2))<>?2) FROM steps s LEFT JOIN calls c ON c.work_id=s.work_id AND c.step=s.seq AND c.begun IS NOT NULL AND c.ended IS NOT NULL WHERE s.work_id=?1 ORDER BY s.seq,c.ordinal"))?;
+    let mut rows = err(statement.query([work, RAN_WELL]))?;
+    // Each with all its files.
+    let mut steps: Vec<(FinishedStep, Vec<String>)> = Vec::new();
+    let (mut seq, mut millis, mut until) = (0, 0, 0);
+    while let Some(row) = err(rows.next())? {
+        // The time of a step without such a call goes to the next one.
+        let of: i64 = err(row.get(0))?;
+        if of != seq {
+            seq = of;
+            millis += err(row.get::<_, i64>(1))?;
+        }
+        let kind: Option<String> = err(row.get(2))?;
+        let Some(kind) = kind.as_deref().and_then(Kind::parse) else {
+            continue;
+        };
+        let (begun, ended): (i64, i64) = (err(row.get(6))?, err(row.get(7))?);
+        millis += (ended - begun.max(until)).max(0);
+        until = until.max(ended);
+        let web = web_of(err(row.get(5))?);
+        let failed = err(row.get::<_, bool>(8))? || web.failed;
+        let files = names(&err(row.get::<_, String>(3))?);
+        let unread = names(&err(row.get::<_, String>(4))?);
+        // Of the files of one call, some may have opened.
+        let mut parts = Vec::new();
+        if unread.is_empty() || !files.is_empty() {
+            parts.push((files, failed));
+        }
+        if !unread.is_empty() {
+            parts.push((unread, true));
+        }
+        for (files, failed) in parts {
+            let web = web.clone();
+            let millis = std::mem::take(&mut millis) as u64;
+            match steps.last_mut() {
+                Some((last, all)) if last.what.kind == kind && last.failed == failed => {
+                    for file in files {
+                        add(all, file);
+                    }
+                    let (words, site) = (last.what.words.take(), last.what.site.take());
+                    last.what = doing(kind, all, web);
+                    last.what.words = words.or(last.what.words.take());
+                    last.what.site = site.or(last.what.site.take());
+                    last.millis += millis;
+                }
+                _ => {
+                    let what = doing(kind, &files, web);
+                    let step = FinishedStep {
+                        what,
+                        millis,
+                        failed,
+                    };
+                    steps.push((step, files));
+                }
+            }
+        }
+    }
+    Ok(steps.into_iter().map(|(step, _)| step).collect())
+}
+
+/// The turns of a chat as they were last read. While an answer is written they
+/// are asked for five times a second, and nothing in the store moves.
+pub(super) struct LastRead {
+    channel: String,
+    /// How often the store was changed by this program, and a number that moves
+    /// when another one changes it.
+    at: (u64, i64),
+    turns: Vec<Turn>,
+}
+
 impl Store {
     pub(crate) fn turns(&self, session: &Session, channel: &str) -> Result<Vec<Turn>, RefusalCode> {
         let db = self.db()?;
@@ -138,6 +231,18 @@ impl Store {
         if !session.grants.iter().any(|grant| grant == channel) {
             return Err(RefusalCode::Unavailable);
         }
+        let others = err(db.query_row("PRAGMA data_version", [], |r| r.get(0)))?;
+        let at = (db.total_changes(), others);
+        let mut last = self
+            .last_read
+            .lock()
+            .map_err(|_| RefusalCode::StorageUnavailable)?;
+        if let Some(last) = &*last
+            && last.channel == channel
+            && last.at == at
+        {
+            return Ok(last.turns.clone());
+        }
         type Row = (
             String,
             String,
@@ -146,8 +251,9 @@ impl Store {
             Option<i64>,
             Option<String>,
             Option<i64>,
+            Option<i64>,
         );
-        let mut statement = err(db.prepare("SELECT m.id,m.parts,w.id,w.state,w.revision,w.trouble,w.go_on_at FROM messages m LEFT JOIN work w ON w.message_id=m.id WHERE m.channel_id=?1 ORDER BY m.seq"))?;
+        let mut statement = err(db.prepare("SELECT m.id,m.parts,w.id,w.state,w.revision,w.trouble,w.go_on_at,w.began FROM messages m LEFT JOIN work w ON w.message_id=m.id WHERE m.channel_id=?1 ORDER BY m.seq"))?;
         let rows: Vec<Row> = err(err(statement.query_map([channel], |r| {
             Ok((
                 r.get(0)?,
@@ -157,13 +263,14 @@ impl Store {
                 r.get(4)?,
                 r.get(5)?,
                 r.get(6)?,
+                r.get(7)?,
             ))
         }))?
         .collect())?;
         let mut turns = Vec::new();
         // What the requests before found or read on the internet.
         let mut earlier: Vec<Source> = Vec::new();
-        for (message_id, parts, work_id, state, revision, code, go_on_at) in rows {
+        for (message_id, parts, work_id, state, revision, code, go_on_at, began) in rows {
             let mut turn = Turn {
                 message_id,
                 parts: serde_json::from_str(&parts).map_err(|_| RefusalCode::StorageUnavailable)?,
@@ -176,26 +283,13 @@ impl Store {
                 let doing = if state == WorkState::Running {
                     err(db.query_row("SELECT kind,files,web FROM calls WHERE work_id=?1 AND begun IS NOT NULL AND ended IS NULL ORDER BY step DESC,ordinal LIMIT 1", [&work_id], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, Option<String>>(2)?))).optional())?
                         .and_then(|(kind, files, web)| {
-                            let files: Vec<String> =
-                                serde_json::from_str(&files).unwrap_or_default();
-                            let web: Web = web
-                                .and_then(|web| serde_json::from_str(&web).ok())
-                                .unwrap_or_default();
-                            Some(Doing {
-                                kind: Kind::parse(&kind)?,
-                                count: (files.len() > 1).then_some(files.len() as u32),
-                                file: files.into_iter().next(),
-                                words: web.words,
-                                site: web.hosts.into_iter().next(),
-                            })
+                            Some(doing(Kind::parse(&kind)?, &names(&files), web_of(web)))
                         })
                 } else {
                     None
                 };
-                // The last time it got further: it was taken up, a step came, or
-                // a tool began or ended.
                 let since = if state == WorkState::Running {
-                    err(db.query_row("SELECT MAX(taken,COALESCE((SELECT MAX(created) FROM steps WHERE work_id=work.id),0),COALESCE((SELECT MAX(COALESCE(ended,begun)) FROM calls WHERE work_id=work.id),0)) FROM work WHERE id=?1", [&work_id], |r| r.get::<_, Option<i64>>(0)))?
+                    err(db.query_row(SINCE, [&work_id], |r| r.get::<_, Option<i64>>(0)))?
                         .map(|at| UnixMillis(at as u64))
                 } else {
                     None
@@ -228,11 +322,19 @@ impl Store {
                 } else {
                     Vec::new()
                 };
+                let steps = if state == WorkState::Finished {
+                    Vec::new()
+                } else {
+                    finished(&db, &work_id)?
+                };
                 turn.work = Some(WorkView {
                     work_id,
+                    began: began.map(|at| UnixMillis(at as u64)),
+                    steps,
                     state,
                     revision: revision.to_string(),
                     doing,
+                    writing: None,
                     since,
                     trouble: code.and_then(|code| trouble(&code, go_on_at)),
                     questions,
@@ -240,6 +342,11 @@ impl Store {
             }
             turns.push(turn);
         }
+        *last = Some(LastRead {
+            channel: channel.into(),
+            at,
+            turns: turns.clone(),
+        });
         Ok(turns)
     }
     /// Where the bytes of a handed file lie.

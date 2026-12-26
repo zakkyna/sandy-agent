@@ -2,6 +2,7 @@
 use crate::policy::gate::Kind;
 use crate::policy::internet::Reach;
 use crate::ports::{Cancellation, UnixMillis};
+use crate::protocol::Pace;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::path::Path;
@@ -19,6 +20,22 @@ pub trait Brain: Send + Sync {
         tools: &[ToolSpec],
         stop: &dyn Cancellation,
     ) -> Result<Step, Trouble>;
+
+    /// The same at the pace of the request. `writing` is given the words of the
+    /// reply piece by piece as they arrive, and None when those so far are not
+    /// the answer after all: the reply asks for a tool, or another one begins.
+    /// A brain that has one pace and gives its words whole needs only `next`.
+    fn next_at(
+        &self,
+        _pace: Pace,
+        rules: &str,
+        talk: &[Entry],
+        tools: &[ToolSpec],
+        stop: &dyn Cancellation,
+        _writing: &dyn Fn(Option<&str>),
+    ) -> Result<Step, Trouble> {
+        self.next(rules, talk, tools, stop)
+    }
 
     /// Whether work that waits for a brain may go on. False after `next` said
     /// [`Trouble::SignedOut`] or [`Trouble::NeedsBrain`], until the person acts.

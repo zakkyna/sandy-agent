@@ -283,10 +283,15 @@ pub enum End {
     Lost(Trouble),
 }
 
+/// Who is given the words of a reply as they arrive, as
+/// [`sandy_core::agent::Brain::next_at`] says it.
+pub type Words<'a> = &'a dyn Fn(Option<&str>);
+
 /// Reads an answer. It is whole only once one of the events named in `ends` has
 /// arrived. `heard` is called for every event that brings something of the
-/// answer.
-pub fn answer(response: http::Response, ends: &[&str], heard: &dyn Fn()) -> End {
+/// answer, and `words` gets what is written to the person. What is thought, and
+/// what is called, is none of it.
+pub fn answer(response: http::Response, ends: &[&str], heard: &dyn Fn(), words: Words) -> End {
     if response.status != 200 {
         return End::Refused(response.json().unwrap_or_default());
     }
@@ -294,6 +299,9 @@ pub fn answer(response: http::Response, ends: &[&str], heard: &dyn Fn()) -> End 
     let mut reader = response.body.take(MOST);
     let mut items: Vec<Value> = Vec::new();
     let mut data = String::new();
+    // Whether the reply asks for a tool, whether what is written now is only
+    // said on the way, and the item that words last came of.
+    let (mut calls, mut aside, mut last) = (false, false, None);
     loop {
         // One event is one line and holds a whole item, or the whole answer.
         let line = match http::line(&mut reader, MOST) {
@@ -319,7 +327,22 @@ pub fn answer(response: http::Response, ends: &[&str], heard: &dyn Fn()) -> End 
         ) {
             heard();
         }
+        let item = &event["item"];
+        if !calls && item["type"] == "function_call" {
+            calls = true;
+            words(None);
+        }
         match kind {
+            "response.output_item.added" => aside = item["phase"] == "commentary",
+            "response.output_text.delta" if !calls && !aside => {
+                let item = event["output_index"].as_u64();
+                // As the items of the whole reply are put together.
+                if last.is_some_and(|last| last != item) {
+                    words(Some("\n\n"));
+                }
+                last = Some(item);
+                words(event["delta"].as_str());
+            }
             "response.output_item.done" => items.push(event["item"].take()),
             kind if ends.contains(&kind) => {
                 let response = event["response"].take();
@@ -345,9 +368,9 @@ pub fn answer(response: http::Response, ends: &[&str], heard: &dyn Fn()) -> End 
 }
 
 /// The answer of ChatGPT, or of a program on this computer.
-pub fn step(response: http::Response, tools: &[ToolSpec]) -> Result<Step, Failure> {
+pub fn step(response: http::Response, tools: &[ToolSpec], words: Words) -> Result<Step, Failure> {
     let (status, retry) = (response.status, response.retry_after);
-    match answer(response, &["response.completed"], &|| {}) {
+    match answer(response, &["response.completed"], &|| {}, words) {
         End::Done(items, response) => whole(items, &response, tools),
         End::Refused(body) => Err(failure(Some(status), &body["error"], retry)),
         End::Failed(event) => {

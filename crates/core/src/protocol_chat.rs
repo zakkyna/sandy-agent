@@ -47,9 +47,20 @@ pub struct WorkView {
     pub work_id: String,
     pub state: WorkState,
     pub revision: String,
+    /// When Sandy first took the job up.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub began: Option<crate::ports::UnixMillis>,
+    /// What was finished so far, from the journal and in order. An answered job
+    /// has none: [`ChatReply::did`] says what was done.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub steps: Vec<FinishedStep>,
     /// Missing while the brain thinks.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub doing: Option<Doing>,
+    /// The words of the answer as far as they have come, while the job is worked
+    /// on. They may be taken back.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub writing: Option<String>,
     /// Since when that has lasted, while the job is worked on.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub since: Option<crate::ports::UnixMillis>,
@@ -85,6 +96,18 @@ pub struct Doing {
     /// The site whose page is read.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub site: Option<String>,
+}
+
+/// Neighbours of one kind that went the same way are one step, so that one that
+/// failed never hides in one that worked.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+pub struct FinishedStep {
+    #[serde(flatten)]
+    pub what: Doing,
+    /// How long it took, with the thinking before it.
+    pub millis: u64,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub failed: bool,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]

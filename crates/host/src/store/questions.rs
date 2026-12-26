@@ -127,7 +127,7 @@ pub(super) fn open_questions(
         .collect()
 }
 
-fn add<T: PartialEq>(to: &mut Vec<T>, one: T) {
+pub(super) fn add<T: PartialEq>(to: &mut Vec<T>, one: T) {
     if !to.contains(&one) {
         to.push(one);
     }

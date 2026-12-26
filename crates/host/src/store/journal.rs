@@ -3,6 +3,7 @@
 use super::*;
 use sandy_core::agent::{Call, Outcome, Picture, Step, Trouble, Web};
 use sandy_core::policy::gate::Kind;
+use sandy_core::protocol::Pace;
 use sandy_core::protocol_chat::Changed;
 use serde_json::Value;
 use std::collections::HashMap;
@@ -15,6 +16,7 @@ pub(crate) struct Job {
     pub channel: String,
     /// The place of its message in the order of all messages.
     pub seq: i64,
+    pub pace: Pace,
 }
 
 /// One step of the journal. The marks of tries that brought no step, and of what
@@ -130,6 +132,10 @@ pub(crate) const LEFT_OUT: &str = "left_out";
 /// the brain's closing words, which did not come.
 pub(crate) const NO_CLOSING: &str = "no_closing";
 
+/// The last time job ?1 got further: it was taken up, a step came, or a tool
+/// began or ended.
+pub(super) const SINCE: &str = "SELECT MAX(taken,COALESCE((SELECT MAX(created) FROM steps WHERE work_id=?1),0),COALESCE((SELECT MAX(COALESCE(ended,begun)) FROM calls WHERE work_id=?1),0)) FROM work WHERE id=?1";
+
 const MINUTE: u64 = 60_000;
 /// With no connection nothing is used up, so the job asks again after this long,
 /// for as long as it lasts.
@@ -171,13 +177,18 @@ impl Store {
         // A message that goes on by itself is finished first: its answer must not
         // become the newer one.
         let job = {
-            let mut statement = err(tx.prepare("SELECT w.id,w.revision,m.channel_id,m.seq FROM work w JOIN messages m ON m.id=w.message_id WHERE w.state IN ('pending','interrupted','running') AND NOT EXISTS(SELECT 1 FROM work o JOIN messages om ON om.id=o.message_id WHERE om.channel_id=m.channel_id AND om.seq<m.seq AND o.state='needs_review' AND o.go_on_at IS NOT NULL) ORDER BY m.seq"))?;
-            let mut waiting = err(statement.query_map([], |r| {
+            let mut statement = err(tx.prepare("SELECT w.id,w.revision,m.channel_id,m.seq,m.pace IS ?1 FROM work w JOIN messages m ON m.id=w.message_id WHERE w.state IN ('pending','interrupted','running') AND NOT EXISTS(SELECT 1 FROM work o JOIN messages om ON om.id=o.message_id WHERE om.channel_id=m.channel_id AND om.seq<m.seq AND o.state='needs_review' AND o.go_on_at IS NOT NULL) ORDER BY m.seq"))?;
+            let mut waiting = err(statement.query_map([Pace::Quick.as_str()], |r| {
                 Ok(Job {
                     id: r.get(0)?,
                     revision: r.get(1)?,
                     channel: r.get(2)?,
                     seq: r.get(3)?,
+                    pace: if r.get(4)? {
+                        Pace::Quick
+                    } else {
+                        Pace::Careful
+                    },
                 })
             }))?;
             err(waiting
@@ -191,7 +202,7 @@ impl Store {
         if let Some(job) = &job {
             write(
                 &tx,
-                "UPDATE work SET state='running',taken=?2 WHERE id=?1",
+                "UPDATE work SET state='running',began=COALESCE(began,taken,?2),taken=?2 WHERE id=?1",
                 params![job.id, now.0 as i64],
             )?;
         }
@@ -234,7 +245,7 @@ impl Store {
         let added = self.change(job, |tx| {
             write(
                 tx,
-                "INSERT INTO steps(work_id,seq,speaker,say,keep,used_input,used_output,created) SELECT ?1,COALESCE(MAX(seq),0)+1,'brain',?2,?3,?4,?5,?6 FROM steps WHERE work_id=?1",
+                &format!("INSERT INTO steps(work_id,seq,speaker,say,keep,used_input,used_output,created,thought) SELECT ?1,COALESCE(MAX(seq),0)+1,'brain',?2,?3,?4,?5,?6,MAX(0,?6-({SINCE})) FROM steps WHERE work_id=?1"),
                 params![job.id, step.say, step.keep, step.used.input as i64, step.used.output as i64, now.0 as i64],
             )?;
             for (ordinal, (call, kind)) in calls.iter().enumerate() {

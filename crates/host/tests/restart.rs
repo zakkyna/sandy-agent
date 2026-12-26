@@ -558,7 +558,8 @@ fn a_workspace_of_the_version_before_opens_with_its_files() {
         "DROP TABLE files; {files} DELETE FROM schema_migrations WHERE version>1;
          ALTER TABLE pictures DROP COLUMN name; ALTER TABLE calls DROP COLUMN unread;
          ALTER TABLE calls DROP COLUMN web; DROP TABLE questions; DROP TABLE lasting;
-         ALTER TABLE work DROP COLUMN taken;
+         ALTER TABLE work DROP COLUMN taken; ALTER TABLE messages DROP COLUMN pace;
+         ALTER TABLE work DROP COLUMN began; ALTER TABLE steps DROP COLUMN thought;
          INSERT INTO messages(id,workspace_id,channel_id,actor,client_message_id,fingerprint,parts,created) SELECT 'm',id,'general','owner','c','f','[]',1 FROM workspace;
          INSERT INTO work(id,message_id,state) VALUES('w','m','finished');
          INSERT INTO files VALUES('file','w','general',0,'March - a.txt',1,'text/plain',NULL,1,'{}');",

@@ -6,6 +6,7 @@ use maker::{Maker, Reply, events};
 use sandy_core::agent::{Brain, Call, Entry, Outcome, Picture, Step, ToolSpec, Trouble};
 use sandy_core::policy::gate::Kind;
 use sandy_core::ports::Cancellation;
+use sandy_core::protocol::Pace;
 use sandy_core::protocol_chat::{BrainMaker, BrainState};
 use sandy_host::brains::Connection;
 use serde_json::{Value, json};
@@ -537,4 +538,34 @@ fn recorded_replies_of_openrouter_are_read() {
         second.say
     );
     assert_eq!(ask(&brain, &talk).unwrap().say, "OK");
+}
+
+// Use: the same recorded replies. The words given while they come are the words
+// of the step, and a call has none.
+#[test]
+fn the_words_of_recorded_replies_are_those_of_their_steps() {
+    let mut replies = recorded(include_str!(
+        "fixtures/openrouter-responses/continues-a-tool-call.json"
+    ));
+    replies.extend(recorded(include_str!(
+        "fixtures/openrouter-responses/streams-text.json"
+    )));
+    let turn = std::sync::atomic::AtomicUsize::new(0);
+    let maker =
+        Maker::serve(move |_| Reply::Raw(replies[turn.fetch_add(1, Ordering::SeqCst)].clone()));
+    let (_folder, brain) = open(&maker.url);
+    let stop = Stop(AtomicBool::new(false));
+    let mut told = Vec::new();
+    for _ in 0..3 {
+        let given = std::sync::Mutex::new(String::new());
+        let note = |words: Option<&str>| given.lock().unwrap().push_str(words.unwrap_or_default());
+        let talk = [person("What is the weather in Paris?")];
+        let step = brain
+            .next_at(Pace::Quick, "Be Sandy.", &talk, &[], &stop, &note)
+            .unwrap();
+        let given = given.into_inner().unwrap();
+        assert_eq!(given, step.say);
+        told.push(given);
+    }
+    assert_eq!(told, ["", "Paris is currently sunny and 22°C.", "OK"]);
 }
