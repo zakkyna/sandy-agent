@@ -397,7 +397,8 @@ fn a_new_installation_reads_a_picture_of_its_own_once() {
     let host = installed(&temp, runtime.path(), &maker.url);
     let done = temp.join("sandy-reader/warmed");
     until("it has read its own picture", || {
-        done.is_file().then_some(())
+        // The file is there a moment before what it says.
+        std::fs::read(&done).ok().filter(|said| !said.is_empty())
     });
     let written = || std::fs::metadata(&done).unwrap().modified().unwrap();
     let first = written();

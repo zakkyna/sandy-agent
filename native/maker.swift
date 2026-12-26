@@ -787,7 +787,8 @@ final class Maker: NSObject, WKNavigationDelegate, WKUIDelegate {
             let c = WKWebViewConfiguration()
             let data = WKWebsiteDataStore.nonPersistent()
             if #available(macOS 14.0, *) {
-                // Whatever still gets to the network process goes to a closed port.
+                // What still gets to the network process goes to a closed port, unless it
+                // is meant for this computer itself.
                 var p = ProxyConfiguration(httpCONNECTProxy: .hostPort(host: "127.0.0.1", port: 9))
                 p.allowFailover = false
                 data.proxyConfigurations = [p]
@@ -831,7 +832,7 @@ final class Maker: NSObject, WKNavigationDelegate, WKUIDelegate {
     }
     func webView(_ w: WKWebView, createWebViewWith c: WKWebViewConfiguration, for n: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? { nil }
     func webView(_ w: WKWebView, didReceive c: URLAuthenticationChallenge, completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) { completionHandler(.cancelAuthenticationChallenge, nil) }
-    func webViewWebContentProcessDidTerminate(_ w: WKWebView) { fail("the page could not be laid out (it needed too much)", 3) }
+    func webViewWebContentProcessDidTerminate(_ w: WKWebView) { fail("macOS ended the process that lays pages out before this one was done; if a page of one line fails too, the fault is not in the page", 3) }
     func webView(_ w: WKWebView, didFail n: WKNavigation!, withError e: Error) { fail("load: " + e.localizedDescription) }
     func webView(_ w: WKWebView, didFailProvisionalNavigation n: WKNavigation!, withError e: Error) { fail("load: " + e.localizedDescription) }
     func webView(_ w: WKWebView, didFinish n: WKNavigation!) {
