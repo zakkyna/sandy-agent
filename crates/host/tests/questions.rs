@@ -646,6 +646,32 @@ fn what_sandy_is_doing_names_the_words_and_the_site() {
     );
 }
 
+// Use: a person has ten offers compared. Every page that was read is named, or
+// the line under the answer would be wrong that nothing else was sent.
+#[test]
+fn every_page_that_was_read_is_named() {
+    let desk = Desk::new();
+    let tools = internet();
+    let shops: Vec<String> = (0..10)
+        .map(|n| format!("https://shop{n}.example/"))
+        .collect();
+    desk.ask(&format!("Bandingkan {}", shops.join(" ")), &[]);
+    let reads = shops
+        .iter()
+        .enumerate()
+        .map(|(n, shop)| open(&format!("o{n}"), shop));
+    let brain = Prepared::new([several(reads), say("shop3 paling murah.")]);
+    work(&desk, &brain, &tools);
+    let sources = desk.turn(0)["reply"]["web"]["sources"].clone();
+    let named: Vec<&str> = sources
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|source| source["address"].as_str().unwrap())
+        .collect();
+    assert_eq!(named, shops);
+}
+
 // Fault: both companies fail, and a site does not answer. Something was sent all
 // the same, and the line under the answer says so.
 #[test]

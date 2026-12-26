@@ -203,7 +203,7 @@ pub enum Outcome {
         /// Of the files the call is about, those that could not be read.
         unread: Vec<String>,
         /// What went over the internet. Always there when anything did, also
-        /// when nothing came of it.
+        /// when nothing came of it, and for a search that could not be made.
         web: Option<Web>,
     },
     /// It did not run, and nothing left this computer. In words for the brain.
@@ -217,9 +217,10 @@ pub struct Web {
     /// The words of a search. None for a page.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub words: Option<String>,
-    /// The companies that were sent the words, in that order.
+    /// The companies that were sent the words, in that order. None when all of
+    /// them had just failed.
     pub asked: Vec<String>,
-    /// Something was sent and no result or page came of it.
+    /// No result or page came of it.
     pub failed: bool,
     /// The results of a search, or the page that was opened.
     pub pages: Vec<Page>,

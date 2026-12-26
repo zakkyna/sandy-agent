@@ -9,7 +9,7 @@ use sandy_core::policy::internet::{Answer, Asked, Known, Question, SearchState, 
 use sandy_core::protocol_chat::{QuestionView, Searched, Source, WebView};
 use sandy_core::protocol_control::{AnswerQuestion, ControlSearch};
 
-/// The most sources of an answer.
+/// The most sources of an answer, unless more pages were opened.
 const MOST_SOURCES: usize = 8;
 
 fn stored<T: serde::de::DeserializeOwned>(text: &str) -> Result<T, RefusalCode> {
@@ -176,6 +176,8 @@ pub(super) fn web_view(
             }
         }
     }
+    // Something was sent to every page that was opened, so none is left out.
+    let most = view.sources.len().max(MOST_SOURCES);
     for page in sent
         .iter()
         .filter(|web| web.words.is_some())
@@ -191,7 +193,7 @@ pub(super) fn web_view(
             add_source(&mut view.sources, source);
         }
     }
-    view.sources.truncate(MOST_SOURCES);
+    view.sources.truncate(most);
     // One that answered another time was read after all.
     let sources = &view.sources;
     view.unread

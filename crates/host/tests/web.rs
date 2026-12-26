@@ -1,14 +1,17 @@
 //! Searching and reading pages, against a pretend internet that records what is
 //! looked up, dialled and sent. No test here touches the real one.
+#[path = "common/net.rs"]
+mod net;
+
+use net::{EXA, Net, PARALLEL, PUBLIC, html, ip, named, net, parallel, reply, streamed};
 use sandy_core::agent::{Call, Outcome, Page, Tools, Web};
 use sandy_core::ports::Cancellation;
-use sandy_host::tools::{Cut, Network, Outgoing, Response, Toolbox};
+use sandy_host::tools::{Response, Toolbox};
 use serde_json::{Value, json};
 use std::fs;
-use std::io::{self, BufReader, Cursor, Read};
-use std::net::IpAddr;
+use std::io::{self, Read};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
@@ -18,75 +21,6 @@ impl Cancellation for Stop {
     fn cancelled(&self) -> bool {
         self.0.load(Ordering::SeqCst)
     }
-}
-
-const PUBLIC: &str = "93.184.216.34";
-const PARALLEL: &str = "search.parallel.ai";
-const EXA: &str = "mcp.exa.ai";
-
-type Answer = dyn Fn(&str, &str) -> io::Result<Response> + Send + Sync;
-type Names = dyn Fn(&str) -> Vec<IpAddr> + Send + Sync;
-
-/// The pretend internet.
-struct Net {
-    names: Box<Names>,
-    answer: Box<Answer>,
-    /// "look host", "send number host path" and the bodies, in order.
-    log: Mutex<Vec<String>>,
-}
-
-impl Network for Net {
-    fn look_up(&self, host: &str) -> io::Result<Vec<IpAddr>> {
-        self.log.lock().unwrap().push(format!("look {host}"));
-        Ok((self.names)(host))
-    }
-
-    fn send(&self, to: &Outgoing, _: &Cut) -> io::Result<Response> {
-        let number = to.number.map_or("-".into(), |n| n.to_string());
-        let body = String::from_utf8_lossy(to.body.unwrap_or_default());
-        let line = format!("send {number} {} {} {body}", to.host, to.path);
-        self.log.lock().unwrap().push(line.trim_end().to_owned());
-        (self.answer)(to.host, to.path)
-    }
-}
-
-fn ip(text: &str) -> IpAddr {
-    text.parse().unwrap()
-}
-
-fn net(answer: impl Fn(&str, &str) -> io::Result<Response> + Send + Sync + 'static) -> Arc<Net> {
-    named(|_| vec![ip(PUBLIC)], answer)
-}
-
-fn named(
-    names: impl Fn(&str) -> Vec<IpAddr> + Send + Sync + 'static,
-    answer: impl Fn(&str, &str) -> io::Result<Response> + Send + Sync + 'static,
-) -> Arc<Net> {
-    Arc::new(Net {
-        names: Box::new(names),
-        answer: Box::new(answer),
-        log: Mutex::default(),
-    })
-}
-
-fn streamed(status: u16, kind: &str, body: impl Read + Send + 'static) -> io::Result<Response> {
-    Ok(Response {
-        status,
-        retry_after: None,
-        reset: None,
-        content_type: kind.into(),
-        location: None,
-        encoded: false,
-        body: Box::new(BufReader::new(body)),
-    })
-}
-
-fn reply(status: u16, kind: &str, body: impl Into<Vec<u8>>) -> io::Result<Response> {
-    streamed(status, kind, Cursor::new(body.into()))
-}
-
-fn html(body: &str) -> io::Result<Response> {
-    reply(200, "text/html; charset=utf-8", body)
 }
 
 fn moved(to: &str) -> io::Result<Response> {
@@ -108,16 +42,6 @@ impl Read for Slow {
             sleep(Duration::from_secs(60));
         }
     }
-}
-
-/// Parallel's reply, cut down from one of 26 December 2026.
-fn parallel(results: Value) -> io::Result<Response> {
-    let found = json!({"search_id": "search_6a01", "results": results, "warnings": null});
-    let envelope = json!({"jsonrpc": "2.0", "id": 1, "result": {
-        "content": [{"type": "text", "text": serde_json::to_string_pretty(&found).unwrap()}],
-        "isError": false,
-    }});
-    reply(200, "application/json", envelope.to_string())
 }
 
 fn two_trains() -> io::Result<Response> {
@@ -189,7 +113,7 @@ impl Desk {
     }
 
     fn log(&self) -> Vec<String> {
-        self.net.log.lock().unwrap().clone()
+        self.net.log()
     }
 
     fn sent(&self) -> usize {
@@ -331,9 +255,9 @@ fn when_both_fail_it_is_said_and_no_third_is_asked() {
     let said = "Search is not available now. Say that you could not look this up. Do not give figures from memory as today's.";
     assert_eq!(text, said);
     // Both rest, so nothing is sent, and that is said the same way.
-    let again = desk.run("search_web", json!({"words": "kurs"}), &Stop::default());
-    assert_eq!(again, Outcome::Refused(said.into()));
-    assert_eq!(desk.sent(), 2);
+    let (text, web) = desk.search("kurs");
+    assert!(web.failed && web.asked.is_empty());
+    assert_eq!((text.as_str(), desk.sent()), (said, 2));
 }
 
 // Fault: a search company takes the words and answers nothing.

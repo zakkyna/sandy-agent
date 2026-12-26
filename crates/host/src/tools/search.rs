@@ -249,8 +249,8 @@ fn told(hits: &[Hit]) -> (String, Vec<Page>) {
 }
 
 /// Sends the tidied `words`, and nothing else, to the first of [`READERS`] that
-/// answers. An error means that nothing was sent. After that it is
-/// `Outcome::Done`, with `failed` in its `web` when none of them gave results.
+/// answers. `failed` in the outcome's `web` says that none of them gave results,
+/// also when none was asked because both had just failed.
 pub(super) fn search_web(
     network: &Arc<dyn Network>,
     resting: &Resting,
@@ -289,9 +289,7 @@ pub(super) fn search_web(
         };
         resting.lock().unwrap()[company] = Some(Instant::now() + rest(named));
     }
-    if web.asked.is_empty() {
-        return Err(text);
-    }
+    // Also when both rest and none was asked: the person is told of it.
     Ok(web::done(text, web))
 }
 

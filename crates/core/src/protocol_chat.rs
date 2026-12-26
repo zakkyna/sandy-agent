@@ -130,7 +130,8 @@ pub struct WebView {
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 pub struct Searched {
     pub words: String,
-    /// The companies that were sent the words.
+    /// The companies that were sent the words. None when all of them had just
+    /// failed, so that nothing was sent.
     pub with: Vec<String>,
     /// None of them gave results.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
