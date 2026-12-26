@@ -37,10 +37,10 @@ Changes. The screening below is history. In a [throwaway trial](../../../reports
 Changes. Next after pieces 1 to 3.
 
 - **Goal.** A person installs one app that works on a clean Mac.
-- **Adds.** The app starts its program. Scripts and the file reader run confined. Help with words works offline with a small model, if one is good enough for that.
+- **Adds.** A disk image made by `scripts/package`, holding the app and everything it runs. Built before this piece: the app starts its program, and scripts, the file reader and the maker run confined. Not part of it: help with words offline, for which no small model is good enough yet ([trial](../../../reports/general-loop-trial.md)).
 - **Falls away.** Sorting requests into kinds, and the prompts for sums and price lists. No Python: scripts use what every Mac has.
 - **Shown in the app.** Install the package on a Mac without developer tools, attach a file, do a job, close the window and reopen. From inside a script, try to read another file, reach the network and change an original: all refused, while a harmless job still works.
-- **Not proven:** signing and distribution (no certificate or account), Linux, the confinement of the reader and renderer, which has not been tried.
+- **Not proven:** a Developer ID signature and Apple's check (the signature is ad hoc, so macOS refuses a downloaded Sandy until the person allows it), a Mac without developer tools, macOS 13 to 26, Intel Macs, Linux.
 
 ### T08c Grade the installed experience
 

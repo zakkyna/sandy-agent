@@ -23,7 +23,7 @@ Read [CLAUDE.md](../../../CLAUDE.md), the **Current handoff** in [CONTEXT.txt](.
 ## Delivery map
 
 1. [Pieces 1 to 3](#next-work-the-new-core), one after another.
-2. Installable app, with help with words offline ([T08b](2026-12-23-sandy-agent-m2.md#t08b-integrate-the-desktop-without-widening-access)).
+2. Installable app ([T08b](2026-12-23-sandy-agent-m2.md#t08b-integrate-the-desktop-without-widening-access)).
 3. Backup ([T09](2026-12-23-sandy-agent-m2.md#t09-restore-data-without-reviving-authority)).
 4. My files, search and memory ([T06](2026-12-23-sandy-agent-m1.md#t06-present-the-result-and-the-next-decision), [T07](2026-12-23-sandy-agent-m2.md#t07-enforce-permissions-through-memory-and-search)).
 5. Phone ([T10b](2026-12-23-sandy-agent-m2.md#t10b-pair-revise-and-stop)).
