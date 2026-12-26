@@ -454,7 +454,7 @@ class ChatTurn extends StatelessWidget {
           children: [
             Padding(
               key: answerKey,
-              padding: const EdgeInsets.only(top: 8),
+              padding: const EdgeInsets.symmetric(vertical: 8),
               child: AnswerText.unfinished(words),
             ),
             WorkLine(t.workStopped),

@@ -156,7 +156,8 @@ final class DropDesk: NSObject, NSDraggingDestination {
 }
 
 /// The top of [page] at the shape of a sheet: from where something is written,
-/// and a little under half as wide as the page.
+/// a little under half as wide as the page, and narrower for what is narrower
+/// than that.
 private func topPart(_ page: CGImage) -> CGImage? {
   let width = page.width
   let height = page.height
@@ -177,14 +178,18 @@ private func topPart(_ page: CGImage) -> CGImage? {
   if !drawn { return page }
   var top = height
   var left = width
+  var right = 0
   for y in 0..<height {
-    guard let x = (0..<width).first(where: { pixels[y * width + $0] < 235 }) else { continue }
+    let written = { (x: Int) in pixels[y * width + x] < 235 }
+    guard let x = (0..<width).first(where: written) else { continue }
     top = min(top, y)
     left = min(left, x)
+    right = max(right, (0..<width).last(where: written)!)
   }
   if top == height { return page }
-  let wide = max(1, width * 9 / 20)
-  let margin = wide / 20
+  let margin = width / 40
+  // Not under a third of the page, or a single word would fill the sheet.
+  let wide = max(1, min(width * 9 / 20, max(width / 3, right - left + 2 * margin)))
   let x = max(0, min(left - margin, width - wide))
   let tall = min(height, wide * 132 / 112)
   let y = max(0, min(top - margin, height - tall))
@@ -212,7 +217,7 @@ func previewFile(_ path: String, done: @escaping ([String: Any]?) -> Void) {
   // it is made larger and its top part is shown.
   let photo = UTType(filenameExtension: url.pathExtension)?.conforms(to: .image) == true
   let request = QLThumbnailGenerator.Request(
-    fileAt: url, size: CGSize(width: 112, height: 132), scale: photo ? 2 : 5,
+    fileAt: url, size: CGSize(width: 112, height: 132), scale: photo ? 2 : 6,
     representationTypes: .thumbnail)
   QLThumbnailGenerator.shared.generateBestRepresentation(for: request) { picture, _ in
     guard let whole = picture?.cgImage,

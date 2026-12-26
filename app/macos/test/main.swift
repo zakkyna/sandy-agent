@@ -183,7 +183,7 @@ check(three?["pages"] as? Int == 3, "a PDF has its pages counted")
 // Use: the person knows a list or a letter again by what is written at its top.
 // The page's only bar begins 50 points in and 700 up, a part of 595x842.
 check(
-  shown != nil && shown!.pixelsWide >= 196 && shown!.pixelsWide <= 224
+  shown != nil && shown!.pixelsWide >= 150 && shown!.pixelsWide <= 260
     && shown!.pixelsHigh > shown!.pixelsWide,
   "the top of its first page, large (\(shown?.pixelsWide ?? 0)x\(shown?.pixelsHigh ?? 0))")
 let corner = shown.flatMap { $0.colorAt(x: $0.pixelsWide / 8, y: $0.pixelsWide / 12) }
