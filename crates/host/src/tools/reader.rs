@@ -104,10 +104,12 @@ mod mac {
     /// The first text recognition after an installation makes macOS build its
     /// model, which can take longer than a reading may. So the program reads a
     /// picture of its own, once for each version of the reader. It gives way to
-    /// every reading somebody waits for, and is tried again after it.
+    /// every reading somebody waits for, and is tried again after it. While other
+    /// programs keep the neural engine busy it can fail, and is tried again too.
     pub(crate) fn warm_up(stop: &dyn Cancellation) {
         // Not in the first moments, which belong to the start.
         let mut wait = 30;
+        let mut tries = 5;
         loop {
             for _ in 0..wait {
                 if stop.cancelled() {
@@ -128,10 +130,13 @@ mod mac {
                 return;
             }
             if !turn.gave.load(Ordering::SeqCst) {
-                if let Err(why) = read {
-                    eprintln!("sandy-host: the first reading did not work: {why}");
+                let Err(why) = read else { return };
+                eprintln!("sandy-host: the first reading did not work: {why}");
+                tries -= 1;
+                if tries == 0 {
+                    return;
                 }
-                return;
+                wait = 300;
             }
         }
     }

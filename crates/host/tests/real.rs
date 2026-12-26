@@ -410,6 +410,24 @@ fn a_new_installation_reads_a_picture_of_its_own_once() {
     assert!(maker.requests().is_empty());
 }
 
+// Fault: found on 27 December 2026. On a busy Mac the first reading failed, and it
+// was not tried again until the next start. Here something is in its way.
+#[test]
+fn a_first_reading_that_failed_is_tried_again() {
+    let (temp, _, runtime) = folders();
+    let temp = temp.path().canonicalize().unwrap();
+    let maker = Maker::start([]);
+    let cache = temp.join("sandy-reader");
+    std::fs::write(&cache, "in the way").unwrap();
+    let _host = installed(&temp, runtime.path(), &maker.url);
+    // Longer than the program waits before it reads.
+    std::thread::sleep(Duration::from_secs(6));
+    std::fs::remove_file(&cache).unwrap();
+    until("it has read its own picture", || {
+        cache.join("warmed").exists().then_some(())
+    });
+}
+
 // Fault: a person adds a photo while the program still reads its own picture.
 // Two first readings at once can both fail, so the program's own gives way. It
 // is done later.
