@@ -1233,6 +1233,22 @@ fn the_two_internet_tools_are_offered() {
     );
 }
 
+// Use: a person asks what the page named in their letter says. The brain asks for
+// that address, and the person decides. Nothing else of the letter goes out.
+#[test]
+fn an_address_in_a_file_can_be_asked_for() {
+    let specs = Toolbox::new().specs();
+    let open = specs.iter().find(|spec| spec.name == "open_address");
+    let says = &open.unwrap().description;
+    for words in [
+        "Sandy asks the person first on a card",
+        "An address that is written in a file can be asked for as it stands",
+        "Put nothing else from the person's files into an address",
+    ] {
+        assert!(says.contains(words), "{says}");
+    }
+}
+
 #[cfg(not(target_os = "macos"))]
 // Use: a person runs Sandy on Linux.
 #[test]
