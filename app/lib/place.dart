@@ -95,7 +95,9 @@ class _TalkPosition extends ScrollPositionWithSingleContext {
       if (_taken > 0) to = math.max(to, math.min(end, to + _taken));
       _taken = 0;
       // Flutter does this itself only until the talk grows from another row.
-      to = clampDouble(to, minScrollExtent, math.max(max, end + 2 * talk.line));
+      // In a low view that is less, or nothing would be left in it.
+      final free = math.min(2 * talk.line, viewportDimension / 3);
+      to = clampDouble(to, minScrollExtent, math.max(max, end + free));
       max = math.max(max, to);
     }
     if (to != pixels) {

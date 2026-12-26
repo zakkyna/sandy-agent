@@ -599,7 +599,10 @@ class GeneralScreenState extends State<GeneralScreen>
   /// furthest it may go: the newest message may stand at its top though the talk
   /// ends above its foot.
   (double, double) _reach(double height) {
-    if (_first == _boxEnd) return (_boxPlace, _boxPlace);
+    if (_first == _boxEnd) {
+      final end = -math.min(_boxPlace, height);
+      return (end, end);
+    }
     final talk = _talk.currentContext!.findRenderObject()! as RenderBox;
     final end = _top(_boxScrolls ? _boxEnd : _talkEnd, talk) - height;
     return (end, math.max(end, _newestTop(height)));
@@ -609,11 +612,18 @@ class GeneralScreenState extends State<GeneralScreen>
   /// that is written in the end is seen, where Send is.
   void _growFrom(GlobalKey row) {
     final view = _view!, top = _top(row, view);
-    final place = _boxPlace = -(row == _boxEnd
-        ? math.min(top, view.size.height)
-        : top);
+    _boxPlace = top;
+    final place = -(row == _boxEnd ? math.min(top, view.size.height) : top);
     _chatScroll.next = (_, _) => place;
     setState(() => _first = row);
+  }
+
+  /// While the talk grows below the view nothing that is read moves. A row
+  /// further down would be measured from before what is above it was laid out.
+  bool _belowThat(GlobalKey row) {
+    if (_first?.currentContext == null) return false;
+    final from = _top(_first!, _view!);
+    return from >= _view!.size.height && _top(row, _view!) > from;
   }
 
   /// The oldest message that waits for a yes or no.
@@ -667,6 +677,7 @@ class GeneralScreenState extends State<GeneralScreen>
       if (first != null &&
           first != _first &&
           first.currentContext != null &&
+          !_belowThat(first) &&
           !_chatScroll.position.isScrollingNotifier.value) {
         _growFrom(first);
       }

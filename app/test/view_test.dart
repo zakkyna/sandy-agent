@@ -460,6 +460,19 @@ void main() {
         }
       }
     }
+    // A long text in the box of a low window leaves two lines of the talk.
+    for (final size in const [Size(900, 420), Size(480, 430)]) {
+      List<Object?> now(Map<String, Object?> work) =>
+          talk([turn('m12', 'Twelve tips', work: work)]);
+      await open(tester, size, now(running(writing: words('plan', 9))));
+      await tester.enterText(box, 'And Sunday off\n' * 12);
+      await drag(tester, 9000);
+      host.show(turns: now(running(done: finished(3))));
+      for (final wait in const [0, 0, 16, 1000]) {
+        await tester.pump(Duration(milliseconds: wait));
+        expect(inView(tester), isNotEmpty, reason: '$size');
+      }
+    }
   });
 
   // Use: two things are asked in a row, and the first answer is read while it
@@ -467,8 +480,13 @@ void main() {
   testWidgets('an answer is read in peace while a later message waits', (
     tester,
   ) async {
+    // Twice as far up, the first message is no longer near the view either.
     for (final (size, up) in [
-      for (final size in sizes) ...[(size, 300.0), (size, 1100.0)],
+      for (final size in sizes) ...[
+        (size, [300.0]),
+        (size, [1100.0]),
+        (size, [500.0, 1500.0]),
+      ],
     ]) {
       List<Object?> now(
         Map<String, Object?> work, [
@@ -485,7 +503,9 @@ void main() {
       host.show(turns: now(running(writing: words('plan', 12))));
       await tester.pump();
       expect(top(tester, find.text('And then')), closeTo(waits, .01));
-      await drag(tester, -up);
+      for (final by in up) {
+        await drag(tester, -by);
+      }
       for (final next in [
         now(running(writing: words('plan', 14))),
         now(running(writing: words('plan', 20))),
@@ -796,6 +816,22 @@ void main() {
     await tester.pump(const Duration(seconds: 1));
     expect(tester.getRect(byKey('send')), send);
     expect(byKey('send').hitTestable(), findsOneWidget);
+    // Fault: a review of 27 December 2026. A keyboard comes in steps, and Send
+    // was left below it.
+    await open(tester, const Size(390, 844), now(2), scale: 2);
+    await drag(tester, 9000);
+    await tester.tap(box);
+    await tester.enterText(box, 'And Sunday off');
+    await tester.pump(const Duration(seconds: 1));
+    for (var i = 1; i <= 15; i++) {
+      tester.view.viewInsets = FakeViewPadding(
+        bottom: i * 20 * tester.view.devicePixelRatio,
+      );
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+    await tester.pump(const Duration(seconds: 1));
+    expect(tester.getBottomLeft(byKey('send')).dy, lessThan(844 - 300));
+    tester.view.resetViewInsets();
     // Fault: a random walk of 27 December 2026. A long text was taken out again
     // under a short talk, which then ended above the place that was held.
     await open(tester, const Size(900, 640), [

@@ -36,7 +36,7 @@ class Progress extends StatelessWidget {
     final scale = MediaQuery.textScalerOf(context);
     var lines = (window.height - 145) / scale.scale(21) - 6;
     // Most steps take two lines there.
-    if (window.width < scale.scale(300)) lines *= .6;
+    if (window.width < scale.scale(320)) lines *= .6;
     return lines >= 12
         ? 4
         : lines >= 9
