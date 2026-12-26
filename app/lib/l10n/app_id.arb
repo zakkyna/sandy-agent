@@ -323,7 +323,7 @@
   "didSearchFailed": "mencoba mencari “{words}” lewat {names}, tanpa hasil",
   "didNotSearch": "tidak bisa mencari “{words}”",
   "didNotRead": "tidak mendapat halaman dari {sites}",
-  "searching": "pencarian",
+  "didDeclinedSearch": "pencarian",
   "didDeclined": "Anda menolak {sites}",
   "didSentNothingElse": "Tidak ada lagi yang dikirim ke siapa pun selain AI yang Anda hubungkan"
 }

@@ -195,7 +195,7 @@ String didWords(AppLocalizations t, List<Did> did, [WebUse? web]) {
     if (unread.isNotEmpty) t.didNotRead(_joined(t, unread)),
   ];
   final declined = [
-    if (web?.searchDeclined ?? false) t.searching,
+    if (web?.searchDeclined ?? false) t.didDeclinedSearch,
     ...?web?.declined,
   ];
   final sent =

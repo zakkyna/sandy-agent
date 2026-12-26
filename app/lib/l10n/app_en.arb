@@ -760,7 +760,7 @@
   "@didNotSearch": {"placeholders": {"words": {"type": "String"}}},
   "didNotRead": "got no page from {sites}",
   "@didNotRead": {"placeholders": {"sites": {"type": "String"}}},
-  "searching": "searching",
+  "didDeclinedSearch": "searching",
   "didDeclined": "You said no to {sites}",
   "@didDeclined": {"placeholders": {"sites": {"type": "String"}}},
   "didSentNothingElse": "Nothing else was sent to anyone except the AI you connected"
