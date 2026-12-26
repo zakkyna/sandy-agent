@@ -7,12 +7,16 @@ use crate::store::journal::{
     AS_IT_IS, Asked, Attached, BrokeOff, COMPARE, CUT, CallRow, Handed, Job, LEFT_OUT, LOOKED,
     NO_CLOSING, NewFile, StepRow,
 };
+use crate::tools::search::{NAME as SEARCH_WEB, READERS};
 use crate::tools::{cut_note, one_thing};
 use crate::workspace::Workspace;
 use sandy_core::agent::{
-    Brain, Call, Entry, Outcome, Picture, RAN_WELL, Step, TIMED_OUT, ToolSpec, Tools, Trouble,
+    Brain, Call, Entry, Outcome, Picture, RAN_WELL, Step, TIMED_OUT, ToolSpec, Tools, Trouble, Web,
 };
 use sandy_core::policy::gate::{Kind, allows, repeats};
+use sandy_core::policy::internet::{
+    self, MOST_AT_ONCE, Question, Reach, SearchState, Verdict, decide,
+};
 use sandy_core::ports::{Artifact, Artifacts, Cancellation, UnixMillis};
 use sandy_core::protocol::{MessagePart, ReferenceTarget, RefusalCode};
 use serde::{Deserialize, Serialize};
@@ -61,6 +65,13 @@ const MAX_DEPTH: usize = 5;
 const MAX_FOLDER_BYTES: usize = 80;
 /// The folders of a job folder, which the person does not know of.
 const INNER: [&str; 4] = ["attached/", "results/", "work/", "out/"];
+
+/// What a call without an outcome came to in a job that ended, and in one that
+/// waits for the person.
+const NOT_DONE: &str = "Not done.";
+const WAITS: &str = "Not done yet: the person is being asked on cards, and this goes on when all of them are answered. Nothing failed. Do not offer to try again.";
+/// Said once for a request while searching is off.
+const SEARCH_OFF: &str = "The person turned web search off, so you cannot search. They can turn it on again in the menu at the top. When that keeps you from answering, tell them both.";
 
 /// Why Sandy wrote a step.
 const BAD_FILES: &str = "files";
@@ -248,6 +259,15 @@ impl Cancellation for Turn<'_> {
     fn cancelled(&self) -> bool {
         // Storage that cannot be read does not end a program that works.
         self.workspace.closed() || self.workspace.store.holds(&self.job) == Ok(false)
+    }
+}
+
+/// Ends a search as Stop does, also when the person turns searching off.
+struct WhileAllowed<'a>(&'a Turn<'a>);
+
+impl Cancellation for WhileAllowed<'_> {
+    fn cancelled(&self) -> bool {
+        self.0.cancelled() || self.0.workspace.store.search() == Ok(SearchState::Off)
     }
 }
 
@@ -707,12 +727,28 @@ fn person(asked: &Asked, paths: &Paths, talk: &mut Vec<Entry>) {
     }
 }
 
+/// What a call is about to send, before anything is known to come of it.
+fn going_out(reach: &Reach) -> Web {
+    let mut web = Web {
+        failed: true,
+        ..Web::default()
+    };
+    match reach {
+        Reach::Search { words } => {
+            web.words = Some(words.clone());
+            web.asked = READERS.map(String::from).into();
+        }
+        Reach::Open(address) => web.hosts = vec![address.host().into()],
+    }
+    web
+}
+
 /// Whether a call cannot have got the job further: it only read, it did not run,
 /// or its program ended with an error. One that the time limit ended may have got
 /// further.
 fn got_nowhere(outcome: &Outcome, kind: Option<Kind>) -> bool {
     match (outcome, kind) {
-        (Outcome::Refused(_), _) | (_, Some(Kind::Read)) => true,
+        (Outcome::Refused(_), _) | (_, Some(Kind::Read | Kind::Internet)) => true,
         (Outcome::Done { text, .. }, Some(Kind::Run)) => {
             !text.starts_with(RAN_WELL) && !text.starts_with(TIMED_OUT)
         }
@@ -852,8 +888,15 @@ fn silent(step: &StepRow) -> bool {
     matches!(step.keep.as_deref(), Some(COMPARE | LOOKED))
 }
 
-/// A job as it went, step by step. `cut` cuts its long outcomes.
-fn in_full(steps: &[StepRow], answer_files: &[String], cut: bool, talk: &mut Vec<Entry>) {
+/// A job as it went, step by step. `cut` cuts its long outcomes, and `open` is
+/// said of a call that has none.
+fn in_full(
+    steps: &[StepRow],
+    answer_files: &[String],
+    cut: bool,
+    open: &str,
+    talk: &mut Vec<Entry>,
+) {
     for (at, step) in steps.iter().enumerate() {
         if step.sandy {
             talk.push(Entry::Sandy(match step.keep.as_deref() {
@@ -887,7 +930,7 @@ fn in_full(steps: &[StepRow], answer_files: &[String], cut: bool, talk: &mut Vec
             let outcome = row
                 .outcome
                 .clone()
-                .unwrap_or_else(|| Outcome::Refused("Not done.".into()));
+                .unwrap_or_else(|| Outcome::Refused(open.into()));
             talk.push(Entry::Outcome {
                 call: row.call.id.clone(),
                 outcome: if cut {
@@ -1025,7 +1068,7 @@ impl Turn<'_> {
             let specs = if ceiling || again {
                 Vec::new()
             } else {
-                self.tools.specs()
+                self.offered()?
             };
             let asked = self.ask(&paths, &unread, &handed, &steps, &specs);
             if self.cancelled() {
@@ -1276,24 +1319,26 @@ impl Turn<'_> {
     ) -> Result<Step, Trouble> {
         let today = date(local(self.workspace.clock.now()));
         let rules = format!("{RULES}\nToday is {today}.\n");
+        let mut notes = Vec::new();
+        if !unread.is_empty() {
+            notes.push(Entry::Sandy(format!(
+                "These files of this chat are unreadable and not in the job folder: {}",
+                unread.join(", ")
+            )));
+        }
+        if self.workspace.store.search() == Ok(SearchState::Off) {
+            notes.push(Entry::Sandy(SEARCH_OFF.into()));
+        }
         let talk = |short: bool| {
             let mut talk = self
                 .talk(paths, handed, steps, short)
                 .map_err(|_| Trouble::Broken)?;
-            if !unread.is_empty() {
-                // Before the steps of this job, which it must not come between.
-                let at = talk
-                    .iter()
-                    .rposition(|entry| matches!(entry, Entry::Person { .. }))
-                    .map_or(0, |at| at + 1);
-                talk.insert(
-                    at,
-                    Entry::Sandy(format!(
-                        "These files of this chat are unreadable and not in the job folder: {}",
-                        unread.join(", ")
-                    )),
-                );
-            }
+            // Before the steps of this job, which they must not come between.
+            let at = talk
+                .iter()
+                .rposition(|entry| matches!(entry, Entry::Person { .. }))
+                .map_or(0, |at| at + 1);
+            talk.splice(at..at, notes.iter().cloned());
             Ok(talk)
         };
         let ask = |talk: &[Entry]| self.brain.next(&rules, talk, specs, self);
@@ -1333,7 +1378,7 @@ impl Turn<'_> {
         for (at, past) in asked.iter().enumerate() {
             person(past, paths, &mut talk);
             if past.work_id == self.job.id {
-                in_full(steps, &[], short, &mut talk);
+                in_full(steps, &[], short, NOT_DONE, &mut talk);
                 continue;
             }
             let files: Vec<String> = handed
@@ -1343,7 +1388,8 @@ impl Turn<'_> {
                 .collect();
             let before = at + 2 == asked.len() && !short;
             if before {
-                in_full(&store.steps(&past.work_id)?, &files, false, &mut talk);
+                let open = if past.waiting { WAITS } else { NOT_DONE };
+                in_full(&store.steps(&past.work_id)?, &files, false, open, &mut talk);
             }
             if past.finished && !before {
                 let text = store
@@ -1362,6 +1408,8 @@ impl Turn<'_> {
                 talk.push(Entry::Sandy(
                     if past.stopped {
                         "This was stopped."
+                    } else if past.waiting {
+                        "This waits for a yes or no of the person."
                     } else {
                         "There was no answer."
                     }
@@ -1372,8 +1420,19 @@ impl Turn<'_> {
         Ok(talk)
     }
 
+    /// The tools the brain may ask for now.
+    fn offered(&self) -> Result<Vec<ToolSpec>, RefusalCode> {
+        let mut specs = self.tools.specs();
+        if self.workspace.store.search()? == SearchState::Off {
+            specs.retain(|spec| spec.name != SEARCH_WEB);
+        }
+        Ok(specs)
+    }
+
     /// Runs what is left of the calls of a step of the job's `steps`. `before`
-    /// counts the calls of the steps before it.
+    /// counts the calls of the steps before it. Calls that need a yes of the
+    /// person stay open while others run, as what those find may make it
+    /// needless. When only such calls are left, the person is asked.
     fn run_calls(
         &self,
         steps: &[StepRow],
@@ -1383,86 +1442,176 @@ impl Turn<'_> {
         let store = &self.workspace.store;
         // What this run of the step came to, which `steps` does not have yet.
         let mut new: Vec<(&Call, Option<Kind>, Outcome)> = Vec::new();
+        let mut questions: Vec<Question> = Vec::new();
+        let mut too_many = Vec::new();
         for (at, row) in step.calls.iter().enumerate() {
             if row.outcome.is_some() {
                 continue;
             }
-            let refusal = self.refusal(row, before + at);
-            let (outcome, files) = match refusal {
-                Some(words) => (Outcome::Refused(words), row.files.clone()),
-                None => {
+            let (verdict, reach) = self.judge(row, before + at, &questions)?;
+            let came = match verdict {
+                Verdict::Ask(question) if questions.contains(&question) => continue,
+                Verdict::Ask(_) if questions.len() == MOST_AT_ONCE => {
+                    too_many.push(row);
+                    continue;
+                }
+                Verdict::Ask(question) => {
+                    questions.push(question);
+                    continue;
+                }
+                // One that was cut off may have sent something.
+                Verdict::Refuse(words) => {
+                    (Outcome::Refused(words), row.files.clone(), row.web.clone())
+                }
+                Verdict::Run => {
                     let mut files = self.tools.about(&self.folder, &row.call);
                     let asked = shown_names(&files);
+                    let sends = reach.as_ref().map(going_out);
                     let now = self.workspace.clock.now();
                     if store
-                        .begin(&self.job, step.seq, row.ordinal, &asked, now)?
+                        .begin(
+                            &self.job,
+                            step.seq,
+                            row.ordinal,
+                            &asked,
+                            sends.as_ref(),
+                            now,
+                        )?
                         .is_none()
                     {
                         return Ok(());
                     }
-                    let outcome = self.tools.run(&self.folder, &row.call, self);
-                    if let Outcome::Done { made, unread, .. } = &outcome {
+                    let searching = WhileAllowed(self);
+                    let stop: &dyn Cancellation = match reach {
+                        Some(Reach::Search { .. }) => &searching,
+                        _ => self,
+                    };
+                    let outcome = self.tools.run(&self.folder, &row.call, stop);
+                    let mut web = None;
+                    if let Outcome::Done {
+                        made,
+                        unread,
+                        web: sent,
+                        ..
+                    } = &outcome
+                    {
                         for name in unread {
                             if let Some(at) = files.iter().position(|file| file == name) {
                                 files.remove(at);
                             }
                         }
                         files.extend(made.iter().cloned());
+                        web = sent.clone().or_else(|| sends.clone());
+                        // No site that was asked is left out for not answering.
+                        if let (Some(web), Some(sends)) = (&mut web, sends)
+                            && web.hosts.is_empty()
+                        {
+                            web.hosts = sends.hosts;
+                        }
+                        // Nor a company that got the words before the work was cut off.
+                        if let (Some(web), Some(before)) = (&mut web, &row.web) {
+                            for name in &before.asked {
+                                if !web.asked.contains(name) {
+                                    web.asked.push(name.clone());
+                                }
+                            }
+                        }
                     }
-                    (outcome, files)
+                    (outcome, files, web)
                 }
             };
-            let files = shown_names(&files);
             // What came of a call that was stopped is not used.
             if self.cancelled() {
                 return Ok(());
             }
-            // Only since the last call that did get somewhere: after a change,
-            // the same check is rightly made again. What the loop runs itself
-            // is no circle of the brain.
-            let repeats = !look::compares(step)
-                && got_nowhere(&outcome, row.kind)
-                && ended(steps)
-                    .map(|(row, told)| (&row.call, row.kind, told))
-                    .chain(new.iter().map(|(call, kind, told)| (*call, *kind, told)))
-                    .fold(false, |seen, (call, kind, told)| {
-                        got_nowhere(told, kind)
-                            && (seen || same((call, told), (&row.call, &outcome)))
-                    });
-            let mut outcome = outcome;
-            if let Outcome::Done { unread, .. } = &mut outcome {
-                *unread = shown_names(unread);
-            }
-            if repeats {
-                let (Outcome::Refused(words) | Outcome::Done { text: words, .. }) = &mut outcome;
-                words.push('\n');
-                words.push_str(SAME_AGAIN);
-            }
-            let now = self.workspace.clock.now();
-            self.kept(store.end(&self.job, step.seq, row.ordinal, &outcome, &files, now))?;
+            let outcome = self.end_call(steps, step, row, &new, came)?;
             new.push((&row.call, row.kind, outcome));
         }
+        if !new.is_empty() || questions.is_empty() {
+            return Ok(());
+        }
+        for row in too_many {
+            let words = format!("Not opened: ask for at most {MOST_AT_ONCE} at a time.");
+            let came = (Outcome::Refused(words), Vec::new(), None);
+            let outcome = self.end_call(steps, step, row, &new, came)?;
+            new.push((&row.call, row.kind, outcome));
+        }
+        let questions = questions
+            .into_iter()
+            .map(|question| Ok((self.workspace.ids.id("qst_")?, question)))
+            .collect::<io::Result<Vec<_>>>()
+            .map_err(|_| RefusalCode::StorageUnavailable)?;
+        store.ask(&self.job, &questions, self.workspace.clock.now())?;
         Ok(())
     }
 
-    /// Why a call does not run, when it does not.
-    fn refusal(&self, row: &CallRow, number: usize) -> Option<String> {
-        if row.begun {
+    /// Writes down what came of a call, and says so when it is what came of an
+    /// earlier one. `new` are the calls of this step that ended before it. With
+    /// the outcome come the call's files and what it sent.
+    fn end_call(
+        &self,
+        steps: &[StepRow],
+        step: &StepRow,
+        row: &CallRow,
+        new: &[(&Call, Option<Kind>, Outcome)],
+        (mut outcome, files, web): (Outcome, Vec<String>, Option<Web>),
+    ) -> Result<Outcome, RefusalCode> {
+        let files = shown_names(&files);
+        // Only since the last call that did get somewhere: after a change,
+        // the same check is rightly made again. What the loop runs itself
+        // is no circle of the brain.
+        let repeats = !look::compares(step)
+            && got_nowhere(&outcome, row.kind)
+            && ended(steps)
+                .map(|(row, told)| (&row.call, row.kind, told))
+                .chain(new.iter().map(|(call, kind, told)| (*call, *kind, told)))
+                .fold(false, |seen, (call, kind, told)| {
+                    got_nowhere(told, kind) && (seen || same((call, told), (&row.call, &outcome)))
+                });
+        if let Outcome::Done { unread, .. } = &mut outcome {
+            *unread = shown_names(unread);
+        }
+        if repeats {
+            let (Outcome::Refused(words) | Outcome::Done { text: words, .. }) = &mut outcome;
+            words.push('\n');
+            words.push_str(SAME_AGAIN);
+        }
+        let now = self.workspace.clock.now();
+        let at = (step.seq, row.ordinal);
+        self.kept(
+            self.workspace
+                .store
+                .end(&self.job, at, &outcome, &files, web.as_ref(), now),
+        )?;
+        Ok(outcome)
+    }
+
+    /// Whether a call runs, and what it wants from the internet. `questions` are
+    /// those of this step that the person is about to be asked.
+    fn judge(
+        &self,
+        row: &CallRow,
+        number: usize,
+        questions: &[Question],
+    ) -> Result<(Verdict, Option<Reach>), RefusalCode> {
+        let refuse = |words: String| Ok((Verdict::Refuse(words), None));
+        if row.begun && !row.kind.is_some_and(repeats) {
             // It was cut off when the program ended.
-            return (!row.kind.is_some_and(repeats)).then(|| {
+            return refuse(
                 "Not certain: this may have happened before the program stopped. It is not done again."
-                    .into()
-            });
+                    .into(),
+            );
         }
         if row.kind.is_none() {
-            let names: Vec<String> = self.tools.specs().into_iter().map(|t| t.name).collect();
-            return Some(format!(
+            let names: Vec<String> = self.offered()?.into_iter().map(|t| t.name).collect();
+            return refuse(format!(
                 "There is no such tool. The tools are: {}.",
                 names.join(", ")
             ));
         }
-        if !allows(row.kind) {
-            return Some(
+        let internet = row.kind == Some(Kind::Internet);
+        if !internet && !allows(row.kind) {
+            return refuse(
                 "Not allowed: this needs a yes of the person, and there is no way to ask yet."
                     .into(),
             );
@@ -1470,12 +1619,32 @@ impl Turn<'_> {
         if let Value::String(unread) = &row.call.arguments {
             let from = unread.chars().count().saturating_sub(SHOWN_ARGUMENTS);
             let end: String = unread.chars().skip(from).collect();
-            return Some(format!(
+            return refuse(format!(
                 "The arguments are not a JSON object. The last characters received: {end}"
             ));
         }
-        self.at_ceiling(number)
-            .then(|| "Not done: the limit of work for one request is reached.".into())
+        if !row.begun && self.at_ceiling(number) {
+            return refuse("Not done: the limit of work for one request is reached.".into());
+        }
+        let reach = match self.tools.reaches(&row.call) {
+            Ok(Some(reach)) => reach,
+            Ok(None) if internet => {
+                return refuse(
+                    "Not allowed: this tool does not say what it wants from the internet.".into(),
+                );
+            }
+            Ok(None) => return Ok((Verdict::Run, None)),
+            Err(words) => return refuse(words),
+        };
+        let mut known = self.workspace.store.known(&self.job)?;
+        known
+            .asked
+            .extend(questions.iter().map(|question| internet::Asked {
+                question: question.clone(),
+                answer: None,
+                now: true,
+            }));
+        Ok((decide(&reach, &known), Some(reach)))
     }
 
     /// Whether a file in out/ can be handed over.

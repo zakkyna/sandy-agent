@@ -54,6 +54,17 @@ impl Url {
         (!url.host.is_empty() && (tls || url.loopback())).then_some(url)
     }
 
+    /// `https://host/path`, from parts that were checked before. Nothing is
+    /// read out of them again.
+    pub fn of(host: &str, path: &str) -> Self {
+        Self {
+            tls: true,
+            host: host.to_owned(),
+            port: 443,
+            path: path.to_owned(),
+        }
+    }
+
     /// Exactly 127.0.0.1 or ::1. A name such as localhost can point elsewhere.
     pub fn loopback(&self) -> bool {
         self.host
@@ -66,7 +77,9 @@ impl Url {
     }
 
     fn authority(&self) -> String {
-        if self.host.contains(':') {
+        if self.tls && self.port == 443 && !self.host.contains(':') {
+            self.host.clone()
+        } else if self.host.contains(':') {
             format!("[{}]:{}", self.host, self.port)
         } else {
             format!("{}:{}", self.host, self.port)
@@ -119,6 +132,11 @@ pub struct Response {
     pub retry_after: Option<u64>,
     /// When a cap ends, in milliseconds since 1970, when the server says.
     pub reset: Option<u64>,
+    /// The `Content-Type`, as it came. Empty when there was none.
+    pub content_type: String,
+    pub location: Option<String>,
+    /// The body is compressed, which was asked not to be done.
+    pub encoded: bool,
     pub body: Box<dyn BufRead + Send>,
 }
 
@@ -156,8 +174,12 @@ fn tls_config() -> io::Result<Arc<rustls::ClientConfig>> {
         .ok_or_else(|| io::Error::other("no TLS"))
 }
 
-fn connect(url: &Url) -> io::Result<TcpStream> {
-    let addresses: Vec<SocketAddr> = (url.host.as_str(), url.port).to_socket_addrs()?.collect();
+/// Connects to `number` alone when it is given. Otherwise the name is looked up.
+fn connect(url: &Url, number: Option<IpAddr>) -> io::Result<TcpStream> {
+    let addresses: Vec<SocketAddr> = match number {
+        Some(number) => vec![SocketAddr::new(number, url.port)],
+        None => (url.host.as_str(), url.port).to_socket_addrs()?.collect(),
+    };
     let mut failed = io::Error::from(io::ErrorKind::NotFound);
     for address in addresses {
         match TcpStream::connect_timeout(&address, Duration::from_secs(10)) {
@@ -189,8 +211,19 @@ pub fn reached(error: &io::Error) -> bool {
 }
 
 pub fn send(request: Request, cut: &Cut) -> io::Result<Response> {
+    send_at(request, None, None, cut)
+}
+
+/// [`send`] to a number that was looked up and checked before, the name of the
+/// URL still being the one TLS asks for, and saying what kinds are accepted.
+pub fn send_at(
+    request: Request,
+    number: Option<IpAddr>,
+    accept: Option<&str>,
+    cut: &Cut,
+) -> io::Result<Response> {
     let url = request.url;
-    let socket = connect(url)?;
+    let socket = connect(url, number)?;
     cut.hold(&socket)?;
     socket.set_read_timeout(Some(request.patience))?;
     socket.set_write_timeout(Some(Duration::from_secs(60)))?;
@@ -213,6 +246,9 @@ pub fn send(request: Request, cut: &Cut) -> io::Result<Response> {
         url.authority(),
         env!("CARGO_PKG_VERSION"),
     );
+    if let Some(accept) = accept {
+        head.push_str(&format!("Accept: {accept}\r\n"));
+    }
     if let Some(token) = request.bearer {
         if token.chars().any(|c| c.is_ascii_control()) {
             return Err(io::ErrorKind::InvalidData.into());
@@ -243,6 +279,7 @@ fn response(mut reader: BufReader<Box<dyn Duplex>>) -> io::Result<Response> {
         .ok_or(io::ErrorKind::InvalidData)?;
     let (mut length, mut chunked) = (None, false);
     let (mut retry_after, mut reset) = (None, None);
+    let (mut content_type, mut location, mut encoded) = (String::new(), None, false);
     for _ in 0..200 {
         let header = line(&mut reader, HEAD_LINE)?;
         if header.is_empty() {
@@ -261,6 +298,9 @@ fn response(mut reader: BufReader<Box<dyn Duplex>>) -> io::Result<Response> {
                 status,
                 retry_after,
                 reset,
+                content_type,
+                location,
+                encoded,
                 body,
             });
         }
@@ -271,6 +311,9 @@ fn response(mut reader: BufReader<Box<dyn Duplex>>) -> io::Result<Response> {
                 "transfer-encoding" => chunked = value.eq_ignore_ascii_case("chunked"),
                 "retry-after" => retry_after = value.parse().ok(),
                 "x-ratelimit-reset" => reset = value.parse().ok(),
+                "content-type" => content_type = value.to_owned(),
+                "location" => location = Some(value.to_owned()),
+                "content-encoding" => encoded = !value.eq_ignore_ascii_case("identity"),
                 _ => {}
             }
         }
@@ -358,5 +401,36 @@ mod tests {
         };
         assert!(failed(&there));
         assert!(!failed("http://127.0.0.1:1"));
+    }
+
+    // Misuse: a name gives another number after it was checked. What was checked
+    // is dialled, and TLS still asks for the site by its name.
+    #[test]
+    fn a_given_number_is_dialled_and_the_name_goes_to_tls() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let hello = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut bytes = [0; 4096];
+            let read = stream.read(&mut bytes).unwrap();
+            bytes[..read].to_vec()
+        });
+        // A name that no lookup gives, so only the number can lead anywhere.
+        let url = Url {
+            port,
+            ..Url::of("nowhere.invalid", "/")
+        };
+        let request = Request {
+            url: &url,
+            body: None,
+            bearer: None,
+            patience: Duration::from_secs(5),
+        };
+        let number = Some(Ipv4Addr::LOCALHOST.into());
+        assert!(send_at(request, number, None, &Cut::default()).is_err());
+        // Ends the wait when the number was not dialled.
+        let _ = TcpStream::connect(("127.0.0.1", port));
+        let hello = hello.join().unwrap();
+        assert!(hello.windows(15).any(|at| at == b"nowhere.invalid"));
     }
 }

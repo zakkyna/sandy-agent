@@ -184,7 +184,7 @@ class Ports {
   final Opener? open;
   final Keeper? keep;
 
-  /// Opens an address in the person's web browser. The app only ever gives it
-  /// the sign-in and usage pages of OpenAI.
+  /// Opens an address in the person's web browser: the sign-in and usage pages
+  /// of an AI, and a source under an answer when the person presses it.
   final Future<void> Function(Uri address)? browse;
 }

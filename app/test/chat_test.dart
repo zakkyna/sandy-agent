@@ -328,13 +328,13 @@ void main() {
       (
         'en-US',
         [
-          'through OpenRouter to the company that runs it, Model Co or Other Co',
+          'through OpenRouter to the company that runs it, Model Co or Other Co.',
           'not used to train AI',
-          'How long it is kept is not clearly said',
-          'It costs nothing. No card is needed',
+          'so leave out anything very private.',
+          'No card is needed, so do not enter one.',
           'original files stay unchanged',
           'free account at OpenRouter',
-          'about 7 small requests a day',
+          'For people 18 and older. Enough for about 7 small requests a day.',
         ],
         [
           'sent to OpenAI to be read',
@@ -347,13 +347,13 @@ void main() {
       (
         'id-ID',
         [
-          'lewat OpenRouter ke perusahaan yang menjalankannya, Model Co atau Other Co',
+          'lewat OpenRouter ke perusahaan yang menjalankannya, Model Co atau Other Co.',
           'tidak dipakai untuk melatih AI',
-          'Berapa lama disimpan tidak dijelaskan',
-          'Gratis. Kartu tidak diperlukan',
+          'jadi jangan sertakan hal yang sangat pribadi.',
+          'Kartu tidak diperlukan, jadi jangan diisi.',
           'File asli Anda tetap utuh',
           'akun gratis di OpenRouter',
-          'sekitar 7 permintaan kecil sehari',
+          '18 tahun ke atas. Cukup untuk sekitar 7 permintaan kecil sehari.',
         ],
         [
           'dikirim ke OpenAI untuk dibaca',

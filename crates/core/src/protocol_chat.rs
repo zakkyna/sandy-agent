@@ -1,5 +1,6 @@
 use crate::agent::Trouble;
 use crate::policy::gate::Kind;
+use crate::policy::internet::{Question, SearchState};
 use crate::protocol::{MessagePart, ProtocolVersion};
 use crate::work::state::WorkState;
 use serde::{Deserialize, Serialize};
@@ -13,7 +14,18 @@ pub struct ChatView {
     /// Moves when anything shown here moves.
     pub revision: String,
     pub brain: BrainView,
+    /// Missing from a program that cannot search.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub search: Option<SearchView>,
     pub turns: Vec<Turn>,
+}
+
+/// Whether Sandy may search, and the companies that get the words.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+pub struct SearchView {
+    pub state: SearchState,
+    /// In the order they are asked.
+    pub readers: Vec<String>,
 }
 
 /// One message and what came of it.
@@ -40,6 +52,18 @@ pub struct WorkView {
     pub doing: Option<Doing>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub trouble: Option<Trouble>,
+    /// What waits for a yes or no, with `needs_permission`. An answered question
+    /// is not among them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub questions: Vec<QuestionView>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct QuestionView {
+    pub question_id: String,
+    #[serde(flatten)]
+    pub question: Question,
 }
 
 /// What Sandy is doing now. The app writes the sentence.
@@ -52,6 +76,12 @@ pub struct Doing {
     /// How many files the call is about, when more than one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub count: Option<u32>,
+    /// The words that are searched for.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub words: Option<String>,
+    /// The site whose page is read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub site: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -69,6 +99,63 @@ pub struct ChatReply {
     /// The app writes the sentence.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub words_missing: bool,
+    /// What went over the internet, from the journal. Missing when nothing did,
+    /// nothing was asked and the answer names no earlier source.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub web: Option<WebView>,
+}
+
+/// What an answer took from the internet. [`Did`] has no entry for it.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+pub struct WebView {
+    pub searches: Vec<Searched>,
+    /// Every page that was opened, and every search result whose address stands
+    /// in the answer, also one of an earlier request of the chat.
+    pub sources: Vec<Source>,
+    /// The sites the person said no to.
+    pub declined: Vec<String>,
+    /// The person said no to searching at all.
+    #[serde(
+        default,
+        rename = "searchDeclined",
+        skip_serializing_if = "std::ops::Not::not"
+    )]
+    pub search_declined: bool,
+    /// The search words the person said no to, where only those were asked about.
+    #[serde(
+        default,
+        rename = "declinedWords",
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    pub declined_words: Vec<String>,
+    /// The sites that were asked for a page and gave none. Something was sent to
+    /// them all the same.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unread: Vec<String>,
+    /// Every other site that something was sent to, on the way to a page.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub passed: Vec<String>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+pub struct Searched {
+    pub words: String,
+    /// The companies that were sent the words. None when all of them had just
+    /// failed, so that nothing was sent.
+    pub with: Vec<String>,
+    /// None of them gave results.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub failed: bool,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+pub struct Source {
+    pub address: String,
+    pub site: String,
+    pub title: String,
+    /// The page itself was read for this answer. Otherwise it is known from a
+    /// search or from an earlier request.
+    pub opened: bool,
 }
 
 /// A file Sandy made. Every version has its own id.

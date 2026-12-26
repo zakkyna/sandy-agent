@@ -9,6 +9,11 @@ mod office;
 mod program;
 mod read;
 mod reader;
+pub(crate) mod search;
+mod web;
+
+pub use crate::brains::http::{Cut, Response};
+pub use web::{Network, Outgoing};
 
 pub(crate) use compare::{Difference, NAME as COMPARE_FILES, card, difference};
 #[cfg(target_os = "macos")]
@@ -18,7 +23,9 @@ pub(crate) use read::cut_note;
 pub(crate) use reader::warm_up;
 
 use sandy_core::agent::{Call, Opened, Outcome, ToolSpec, Tools};
+use sandy_core::policy::address::Address;
 use sandy_core::policy::gate::Kind;
+use sandy_core::policy::internet::Reach;
 use sandy_core::ports::Cancellation;
 use serde_json::{Value, json};
 #[cfg(target_os = "macos")]
@@ -27,6 +34,7 @@ use std::fs;
 use std::io::{Read, Write};
 use std::os::unix::fs::MetadataExt;
 use std::path::{Component, Path, PathBuf};
+use std::sync::Arc;
 
 /// The folders of a job. No tool sees anything else.
 const FOLDERS: [&str; 4] = ["attached", "results", "out", "work"];
@@ -89,12 +97,31 @@ const NOT_TEXT: [&str; 16] = [
 ];
 
 /// The tools of this computer.
-#[derive(Default)]
-pub struct Toolbox {}
+pub struct Toolbox {
+    network: Arc<dyn Network>,
+    /// The search companies that just failed.
+    resting: search::Resting,
+}
+
+impl Default for Toolbox {
+    fn default() -> Self {
+        Self::with_network(Arc::new(web::Internet))
+    }
+}
 
 impl Toolbox {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// The tools with another way to the internet, for tests. What may be
+    /// dialled is checked before anything gets to it.
+    #[doc(hidden)]
+    pub fn with_network(network: Arc<dyn Network>) -> Self {
+        Self {
+            network,
+            resting: search::Resting::default(),
+        }
     }
 
     /// The call with each argument in the type its spec names, as cheap models
@@ -330,6 +357,7 @@ fn list_files(job: &Job, stop: &dyn Cancellation) -> Outcome {
         pictures: Vec::new(),
         made: Vec::new(),
         unread: Vec::new(),
+        web: None,
     }
 }
 
@@ -384,6 +412,7 @@ fn write_file(job: &Job, name: &str, content: &str) -> Result<Outcome, String> {
         pictures: Vec::new(),
         made: vec![name.to_string()],
         unread: Vec::new(),
+        web: None,
     })
 }
 
@@ -517,6 +546,20 @@ impl Tools for Toolbox {
             ));
         }
         specs.push(compare::tool());
+        specs.push(spec(
+            search::NAME,
+            Kind::Internet,
+            "Search the web. Gives titles, addresses and excerpts, which often hold the answer already. Use a few general words. Leave out names, numbers and anything else from the person's files unless they asked you to look that up.",
+            json!({"words": string}),
+            &["words"],
+        ));
+        specs.push(spec(
+            web::NAME,
+            Kind::Internet,
+            "Read one public web page or PDF. An address from the person's message or from a search result opens at once, unless the search says otherwise. For any other Sandy asks the person first on a card, so search before you put an address together. An address that is written in a file can be asked for as it stands: do not refuse it, the person decides. Put nothing else from the person's files into an address.",
+            json!({"address": string}),
+            &["address"],
+        ));
         specs
     }
 
@@ -529,7 +572,10 @@ impl Tools for Toolbox {
                 let Ok(job) = Job::new(folder) else {
                     return Vec::new();
                 };
-                let compared = ["original", "new"].map(|name| &call.arguments[name]);
+                let compared = ["original", "new"]
+                    .iter()
+                    .filter(|_| call.tool == compare::NAME)
+                    .map(|name| &call.arguments[name]);
                 call.arguments["paths"]
                     .as_array()
                     .into_iter()
@@ -564,10 +610,35 @@ impl Tools for Toolbox {
         Job::new(folder).map_or_else(|_| Vec::new(), |job| read::first(&job, files))
     }
 
+    fn reaches(&self, call: &Call) -> Result<Option<Reach>, String> {
+        let argument = |name: &str| {
+            let call = self.fitted(call)?;
+            let text = call.arguments[name].as_str().map(String::from);
+            text.ok_or_else(|| format!("{name} is missing."))
+        };
+        Ok(match call.tool.as_str() {
+            search::NAME => Some(Reach::Search {
+                words: search::tidied(&argument("words")?)?,
+            }),
+            web::NAME => Some(Reach::Open(Address::parse(&argument("address")?)?)),
+            _ => None,
+        })
+    }
+
     fn run(&self, folder: &Path, call: &Call, stop: &dyn Cancellation) -> Outcome {
-        self.fitted(call)
-            .and_then(|call| dispatch(folder, &call, stop))
-            .unwrap_or_else(Outcome::Refused)
+        // What goes out is what `reaches` said, not the arguments read again.
+        match self.reaches(call) {
+            Ok(Some(Reach::Search { words })) => {
+                search::search_web(&self.network, &self.resting, &words, stop)
+            }
+            Ok(Some(Reach::Open(address))) => Job::new(folder)
+                .and_then(|job| web::open_address(&self.network, &job, &address, stop)),
+            Ok(None) => self
+                .fitted(call)
+                .and_then(|call| dispatch(folder, &call, stop)),
+            Err(why) => Err(why),
+        }
+        .unwrap_or_else(Outcome::Refused)
     }
 
     fn open(&self, file: &Path, stop: &dyn Cancellation) -> Result<Opened, String> {

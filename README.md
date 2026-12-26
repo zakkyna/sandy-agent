@@ -15,7 +15,7 @@ Start for free or connect an AI subscription you already have. Either way, you c
 3. Write what you need, with or without files, and press **Send**. In Indonesian the buttons are **Mulai gratis**, **Pakai paket ChatGPT saya** and **Kirim**.
 4. Files Sandy makes appear in the answer, near its start. Files it sorted into folders show as those folders. **Save…** puts a file, or all files of an answer in their folders, where you choose, and replaces nothing there. **Open** and **Look without saving** show copies in Sandy's own folder, for a look only: changes made there do not reach a saved file, and the next time Sandy starts it removes the copies you did not change. The chat still has the files. When a file was made from one you added or from an earlier version, its card can say which lines changed, counted by Sandy and not told by the AI. For a PDF, a picture or a drawing it says nothing of lines. Ask for a change in your next message. Your own files are not changed.
 
-It reads files, makes new ones and runs small programs on copies. It cannot use the internet, install anything or send anything yet, and there is no phone app.
+It reads files, makes new ones, runs small programs on copies and, when you allow it, searches the internet and opens public pages. It cannot sign in to a site, install anything or send anything yet, and there is no phone app.
 
 **Not proven.** No real free AI account and no real ChatGPT account has been used with it. It has been run against a pretend AI, and through a test bridge against a small paid model that Sandy does not offer ([results](reports/general-loop-trial.md)). Nothing is known yet about the quality of the answers on either way, the sign-in pages or the daily limits.
 

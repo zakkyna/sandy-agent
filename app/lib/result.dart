@@ -125,7 +125,7 @@ class FileCard extends StatelessWidget {
           if (hasPicture && !beside)
             CustomPaint(
               size: const Size.fromHeight(1),
-              painter: _TearLine(c.muted),
+              painter: TearLine(c.muted),
             ),
           Padding(
             padding: const EdgeInsets.fromLTRB(20, 16, 20, 16),
@@ -187,7 +187,7 @@ class FileCard extends StatelessWidget {
         ],
       ),
     );
-    return _Paper([
+    return Paper([
       if (hasPicture && !beside)
         _Page(
           picture: picture,
@@ -220,8 +220,8 @@ String? _kindWord(AppLocalizations t, String name) =>
     };
 
 /// A sheet that lies on the chat.
-class _Paper extends StatelessWidget {
-  const _Paper(this.children);
+class Paper extends StatelessWidget {
+  const Paper(this.children, {super.key});
   final List<Widget> children;
 
   @override
@@ -368,7 +368,7 @@ class FolderSet extends StatelessWidget {
       );
     }
 
-    return _Paper([
+    return Paper([
       Material(
         color: c.raised,
         child: Column(
@@ -405,7 +405,7 @@ class FolderSet extends StatelessWidget {
               ),
               CustomPaint(
                 size: const Size.fromHeight(1),
-                painter: _TearLine(c.muted),
+                painter: TearLine(c.muted),
               ),
             ],
             if (tall)
@@ -905,8 +905,8 @@ class _Page extends StatelessWidget {
 }
 
 /// Where the slip would tear off the page.
-class _TearLine extends CustomPainter {
-  const _TearLine(this.color);
+class TearLine extends CustomPainter {
+  const TearLine(this.color);
   final Color color;
 
   @override
@@ -920,5 +920,5 @@ class _TearLine extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(_TearLine old) => old.color != color;
+  bool shouldRepaint(TearLine old) => old.color != color;
 }

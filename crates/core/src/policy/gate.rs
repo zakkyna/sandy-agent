@@ -42,8 +42,9 @@ impl Kind {
     }
 }
 
-/// Whether a call may run. `None` is a tool nobody knows. The kinds that need a
-/// yes of the person are refused until there is a way to ask.
+/// Whether a call may run by its kind alone. `None` is a tool nobody knows. For
+/// the internet [`super::internet::decide`] looks at the call itself. The others
+/// that need a yes of the person are refused until there is a way to ask.
 pub fn allows(kind: Option<Kind>) -> bool {
     match kind {
         Some(Kind::Read | Kind::Write | Kind::Run) => true,

@@ -90,7 +90,7 @@ class ConnectCard extends StatelessWidget {
             ? t.factPlan
             : switch (facts.jobsADay) {
                 null => t.factFreeAccount,
-                final jobs => '${t.factFreeAccount}. ${t.factJobsADay(jobs)}',
+                final jobs => '${t.factFreeAccount} ${t.factJobsADay(jobs)}',
               },
       ),
     ];

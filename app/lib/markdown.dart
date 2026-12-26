@@ -5,6 +5,7 @@ library;
 
 import 'package:material_ui/material_ui.dart';
 
+import 'client.dart';
 import 'theme.dart';
 
 // The words start at the first letter after the space, so that a long run of
@@ -26,6 +27,72 @@ final _inline = RegExp(
   r'|`([^`\n]+)`'
   r'|(?<![\w*])\*(?![\s*])([^*\n]+?)(?<![\s*])\*(?![\w*])',
 );
+
+// What stands in brackets. Code, as it is drawn below, comes first and stays as
+// it is.
+final _brackets = RegExp(
+  r'^[ \t]*```[\s\S]*?(?:^[ \t]*```|(?![\s\S]))|`[^`\n]+`'
+  r'|\(((?:[^()\n]|\([^()\n]*\)){1,4000})\)',
+  multiLine: true,
+);
+
+// Without the comma, the full stop or the bracket after it. Code comes first here
+// too.
+final _address = RegExp(
+  r'`[^`\n]+`'
+  r'|https?://(?:(?!,https?://)(?:[^\s()]|\([^\s()]*\)))*'
+  r'(?:[^\s(),;.]|\([^\s()]*\))',
+);
+
+/// An address in brackets says where something comes from. The list of sources
+/// opens the page, so in the text its site is enough. Any other stays as it is.
+String citedBySite(String text, Iterable<Source> sources) {
+  String plain(String address) {
+    final uri = Uri.tryParse(address);
+    if (uri == null) return address;
+    final path = uri.path.endsWith('/')
+        ? uri.path.substring(0, uri.path.length - 1)
+        : uri.path;
+    return '${_site(uri.host)}$path?${uri.query}';
+  }
+
+  final sites = {
+    for (final source in sources) plain(source.address): _site(source.site),
+  };
+  return sites.isEmpty ? text : _short(text, (one) => sites[plain(one)]);
+}
+
+String _short(String text, String? Function(String address) siteOf) {
+  final out = StringBuffer();
+  var at = 0;
+  for (final match in _brackets.allMatches(text)) {
+    final inside = match[1];
+    if (inside == null) continue;
+    // There can be brackets inside, such as those of a link.
+    final short = _short(
+      inside,
+      siteOf,
+    ).replaceAllMapped(_address, (one) => siteOf(one[0]!) ?? one[0]!);
+    if (short == inside) continue;
+    final before = text.substring(at, match.start);
+    at = match.end;
+    // The word before it can be the site already.
+    final end = before.endsWith(' ') ? before.length - 1 : before.length;
+    final start = before.substring(0, end).lastIndexOf(RegExp(r'[\s|,]')) + 1;
+    final word = before.substring(start, end);
+    final said = word.replaceAll(RegExp(r'^[*_([]+|[*_\]]+$'), '');
+    if (_site(said) == short) {
+      out.write(before.substring(0, start));
+      out.write(word.replaceAll(RegExp(r'[\[\]]'), ''));
+    } else {
+      out.write('$before($short)');
+    }
+  }
+  out.write(text.substring(at));
+  return out.toString();
+}
+
+String _site(String host) => host.startsWith('www.') ? host.substring(4) : host;
 
 class AnswerText extends StatelessWidget {
   const AnswerText(this.source, {this.files = const [], super.key});

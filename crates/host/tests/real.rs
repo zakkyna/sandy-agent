@@ -470,3 +470,50 @@ fn reading_its_own_picture_does_not_hold_up_a_stop() {
     assert!(!warming(&temp));
     assert!(!temp.join("sandy-reader/warmed").exists());
 }
+
+// Use: a person asks for something from today. This one asks the real internet,
+// so it runs only by hand:
+// cargo test -p sandy-host --test real -- --ignored --nocapture the_real
+#[test]
+#[ignore = "asks the real internet"]
+fn the_real_search_opens_a_page_and_a_pdf() {
+    use sandy_core::agent::{Call, Outcome, Tools};
+    let job = tempfile::tempdir().unwrap();
+    let tools = sandy_host::tools::Toolbox::new();
+    let stop = std::sync::atomic::AtomicBool::new(false);
+    let run = |tool: &str, arguments: Value| {
+        let call = Call {
+            id: "c1".into(),
+            tool: tool.into(),
+            arguments,
+        };
+        let began = Instant::now();
+        let outcome = tools.run(job.path(), &call, &Stop(&stop));
+        let Outcome::Done { text, web, .. } = outcome else {
+            panic!("{tool}: {outcome:?}")
+        };
+        let start: String = text.chars().take(700).collect();
+        println!(
+            "== {tool}, {:?}, {} characters\n{start}\n{web:#?}",
+            began.elapsed(),
+            text.chars().count()
+        );
+        web
+    };
+    let found = run("search_web", json!({"words": "jadwal kereta bandara"})).unwrap();
+    assert!(!found.failed);
+    let page = run("open_address", json!({"address": "https://example.com/"})).unwrap();
+    assert!(!page.failed);
+    let result = &found.pages[0].address;
+    run("open_address", json!({ "address": result }));
+    let form = "https://www.w3.org/WAI/ER/tests/xhtml/testfiles/resources/pdf/dummy.pdf";
+    let pdf = run("open_address", json!({ "address": form })).unwrap();
+    assert!(!pdf.failed);
+}
+
+struct Stop<'a>(&'a std::sync::atomic::AtomicBool);
+impl sandy_core::ports::Cancellation for Stop<'_> {
+    fn cancelled(&self) -> bool {
+        self.0.load(std::sync::atomic::Ordering::SeqCst)
+    }
+}

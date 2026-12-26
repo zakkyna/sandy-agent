@@ -343,6 +343,7 @@ fn looked() -> Vec<Entry> {
                 }],
                 made: vec![],
                 unread: vec![],
+                web: None,
             },
         },
     ]

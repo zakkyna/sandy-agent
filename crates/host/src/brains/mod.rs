@@ -1,7 +1,7 @@
 //! The way to the brain: free models through OpenRouter, the person's own
 //! ChatGPT account, or for development and tests a program on this computer. One
 //! way is connected at a time.
-mod http;
+pub(crate) mod http;
 mod mend;
 mod openrouter;
 mod responses;

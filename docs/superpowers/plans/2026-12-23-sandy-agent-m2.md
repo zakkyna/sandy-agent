@@ -71,7 +71,7 @@ Stays.
 
 - **Goal.** A person moves to a new computer or puts a backup back and loses nothing.
 - **Adds.** Backup and restore of chat, journal and files.
-- **Rules.** A restored copy starts held. Removed phones stay removed, forgotten text stays forgotten, old requests are refused and an old yes does not count. A backup never holds `brain/` or any credential, and a test shows it. A send without an outcome stays "not certain".
+- **Rules.** A restored copy starts held. Removed phones stay removed, forgotten text stays forgotten, old requests are refused and an old yes does not count. The table `lasting`, which holds the yes to searching, and every yes in `questions` are left out of a backup. A backup never holds `brain/` or any credential, and a test shows it. A send without an outcome stays "not certain".
 - **Shown in the app.** Back up, forget something and remove a phone, restore, and check both.
 - **Not proven** without a second computer: a real move.
 

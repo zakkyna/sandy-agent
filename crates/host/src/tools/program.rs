@@ -127,6 +127,7 @@ pub(super) fn run_program(
         pictures: Vec::new(),
         made,
         unread: Vec::new(),
+        web: None,
     })
 }
 
