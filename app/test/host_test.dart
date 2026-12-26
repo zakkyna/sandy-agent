@@ -526,6 +526,48 @@ void main() {
     }
   });
 
+  // Fault: the second look on 26 December 2026. A file that waited for a helper
+  // that was still to start was shown as being copied, with a bar and a Stop.
+  testWidgets('no copy of a file goes on while there is no helper', (
+    tester,
+  ) async {
+    final host = DownHost()..gone = NoHelper.failed;
+    final transfer = ManualTransfer();
+    await pumpApp(
+      tester,
+      DraftStore(tempDir()),
+      host: host,
+      onSend: (frozen) => host.exchange(frozen),
+      ports: Ports(
+        files: FixtureFiles(batch.take(1).toList()),
+        transfer: transfer,
+      ),
+    );
+    await chooseFiles(tester);
+    await tester.enterText(find.byKey(const Key('composer')), 'What is in it?');
+    await tester.pump();
+    await tester.tap(find.byKey(const Key('send')));
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 2));
+    await tester.pump();
+    final goes = [
+      find.textContaining('%', skipOffstage: false),
+      find.byType(LinearProgressIndicator),
+      find.text('Stop', skipOffstage: false),
+    ];
+    // The copy shows while a helper is there to take it.
+    for (final one in goes) {
+      expect(one, findsWidgets);
+    }
+    host.news.add(const UnreachableReply());
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 2));
+    await tester.pump();
+    for (final one in goes) {
+      expect(one, findsNothing);
+    }
+  });
+
   // Fault: the app is opened just as the helper ends by itself. The start still
   // finds it, and gives an address that is gone a moment later.
   test('the program is asked for again when its address is gone', () async {

@@ -3329,6 +3329,7 @@ class GeneralScreenState extends State<GeneralScreen>
       outbox: outbox,
       request: request,
       nothingArrives: _nothingArrives,
+      noHelper: _noHelper != null,
       index: index,
       selected: (_selected[request.key] ?? '').isNotEmpty,
       onSelected: (text) {

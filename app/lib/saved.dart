@@ -43,6 +43,7 @@ class SavedRequestView extends StatelessWidget {
     required this.node,
     required this.onMenu,
     this.nothingArrives = false,
+    this.noHelper = false,
   });
   final Outbox outbox;
   final SavedRequest request;
@@ -51,6 +52,9 @@ class SavedRequestView extends StatelessWidget {
   /// No program can be reached until Sandy is opened anew, so what is not yet
   /// known to have arrived is only kept here.
   final bool nothingArrives;
+
+  /// There is no helper to take a file, so no copy goes on for now.
+  final bool noHelper;
 
   /// Words of this request are selected.
   final bool selected;
@@ -302,8 +306,8 @@ class SavedRequestView extends StatelessWidget {
     final name = ref.unavailable ? t.unavailableItem : ref.label;
     final size = ref.size == null ? null : formatSize(ref.size!, language);
     String sized(String state) => size == null ? state : '$size, $state';
-    // No copy goes on where nothing can arrive.
-    var state = nothingArrives && copy.state == CopyState.copying
+    // No copy goes on without a helper.
+    var state = noHelper && copy.state == CopyState.copying
         ? CopyState.stopped
         : copy.state;
     // One that left for the host never says that it did not.
