@@ -381,6 +381,7 @@ pub(super) fn make_document(
         pictures: Vec::new(),
         made: vec![name.to_string()],
         unread: Vec::new(),
+        web: None,
     })
 }
 

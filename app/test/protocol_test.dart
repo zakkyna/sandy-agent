@@ -139,7 +139,11 @@ void main() {
     final [first, second, third] = long.turns;
     expect(first.reply!.files.first.pages, 1);
     expect(first.reply!.files.last.pages, isNull);
-    expect(first.reply!.did.map((d) => d.kind), ToolKind.values);
+    expect(first.reply!.did.map((d) => d.kind), [
+      ToolKind.read,
+      ToolKind.write,
+      ToolKind.run,
+    ]);
     expect((second.work!.state, second.work!.doing), ('running', null));
     expect(third.work!.state, 'pending');
     final limit =
@@ -160,7 +164,14 @@ void main() {
       }
 
       for (final change in <void Function(Map<String, dynamic>)>[
+        (work) => work['state'] = 'needs_money',
+        // A question that cannot be worded in full gets no yes and no.
         (work) => work['state'] = 'needs_permission',
+        (work) => work
+          ..['state'] = 'needs_permission'
+          ..['questions'] = [
+            {'questionId': 'q', 'kind': 'send', 'why': 'first'},
+          ],
         (work) => work['doing'] = {'kind': 'send'},
         (work) => work['trouble'] = {'code': 'moon'},
       ]) {
@@ -176,6 +187,84 @@ void main() {
       );
     },
   );
+
+  final web = (fixture('web-exchanges.json')! as List<Object?>)
+      .cast<Map<String, Object?>>();
+  Map<String, Object?> exchange(String name) =>
+      web.firstWhere((e) => e['name'] == name);
+
+  // Use: a person is asked before words leave, and sees afterwards where they
+  // went.
+  test('every internet reply of the contract is read', () {
+    for (final entry in web) {
+      final reply = entry['reply']! as Map;
+      expect(
+        describe(decodeReply(reply)),
+        reply['code'] ?? 'ok',
+        reason: '${entry['name']}',
+      );
+    }
+    ChatReply chat(String name) =>
+        decodeReply(exchange(name)['reply']) as ChatReply;
+    final first = chat('the first search asks');
+    expect(first.search!.state, SearchState.ask);
+    final search = first.turns.single.work!.questions.single as SearchQuestion;
+    expect(
+      (search.why, search.words, search.readers.join(',')),
+      (Why.first, 'kurs dolar hari ini', 'Parallel,Exa'),
+    );
+    final [composed, file, unreadable] = chat(
+      'three addresses at once, one of them unreadable',
+    ).turns.single.work!.questions.cast<AddressQuestion>();
+    expect(composed.carries, ['rate', 'from = USD', 'to = IDR']);
+    expect((file.why, file.file), (Why.file, 'surat.pdf'));
+    expect((composed.unreadable, unreadable.unreadable), (false, true));
+    final [alone] = chat('an address nobody can read, in a chat without a file')
+        .turns
+        .single
+        .work!
+        .questions
+        .cast<AddressQuestion>();
+    expect(
+      (composed.files, alone.files, alone.unreadable),
+      (true, false, true),
+    );
+    final sources = chat('an answer with its sources').turns.single.reply!.web!;
+    expect(sources.sources.map((s) => s.opened), [true, false]);
+    expect(sources.declined, ['kurs.example.com']);
+    final failed = chat('a failed search').turns.single.reply!.web!;
+    expect(failed.searches.single.failed, isTrue);
+    expect(failed.searches.single.companies, ['Parallel', 'Exa']);
+    final doing = chat('reading a page').turns.single.work!.doing!;
+    expect((doing.kind, doing.site), (ToolKind.internet, 'www.bank.example'));
+  });
+
+  // Use: a person answers a question, or turns search off.
+  test('the app builds the internet requests of the contract', () {
+    expect(
+      answerQuestion(
+        commandId: 'yes',
+        authorityGeneration: '1',
+        questionId: 'qst_1',
+        expectedRevision: '1',
+        yes: true,
+      ),
+      exchange('yes, and nothing else is asked')['request'],
+    );
+    for (final (name, allow) in [
+      ('turn search off', false),
+      ('turn search on', true),
+    ]) {
+      expect(
+        controlSearch(authorityGeneration: '1', allow: allow),
+        exchange(name)['request'],
+      );
+    }
+    expect(
+      decodeReply(exchange('no, while other questions are open')['reply']),
+      isA<ControlReply>(),
+    );
+  });
 
   test('every refusal the host can send is read as a refusal', () {
     for (final code in [

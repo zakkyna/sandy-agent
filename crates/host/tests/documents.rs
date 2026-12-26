@@ -3,6 +3,10 @@
 #[allow(dead_code)]
 #[path = "common/desk.rs"]
 mod desk;
+#[cfg(target_os = "macos")]
+#[allow(dead_code)]
+#[path = "common/net.rs"]
+mod net;
 #[allow(dead_code)]
 #[path = "common/prepared.rs"]
 mod prepared;
@@ -559,6 +563,7 @@ fn pictures() -> Bench {
                 .collect(),
             made: Vec::new(),
             unread: Vec::new(),
+            web: None,
         })
     })
 }
@@ -1506,6 +1511,36 @@ fn nothing_is_said_of_the_lines_of_a_pdf() {
     let now = pdf(&["Item Price", "pen red 12", "ink black 30"]);
     let card = card_of(&[("prices.pdf", &given)], "prices.pdf", now);
     assert_eq!(card, (Value::Null, 1));
+}
+
+// Use: a person asks when the airport train goes. The railway gives its times as a
+// PDF. It is fetched, read like a file of theirs, and named as the source; of the
+// copy that Sandy made to read it nothing is said.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_pdf_from_the_internet_is_read_and_named() {
+    reader();
+    const TIMES: &str = "https://www.kci.example.com/jadwal.pdf";
+    let desk = Desk::new();
+    desk.ask(&format!("Kereta terakhir jam berapa? {TIMES}"), &[]);
+    let brain = Prepared::new([
+        call("o1", "open_address", json!({"address":TIMES})),
+        call("r1", "read_file", json!({"paths":["work/page-1.pdf"]})),
+        say("Yang terakhir pukul 23.09."),
+    ]);
+    let net = net::net(|_, _| {
+        let times = pdf(&["Manggarai 05.37", "Manggarai 23.09"]);
+        net::reply(200, "application/pdf", times)
+    });
+    run_until_idle(desk.workspace(), &brain, &Toolbox::with_network(net));
+    let read = last_text(brain.shown.lock().unwrap().last().unwrap());
+    assert!(read.contains("Manggarai 23.09"), "{read}");
+    let reply = desk.turn(0)["reply"].clone();
+    assert_eq!(reply["did"], json!([]));
+    assert_eq!(
+        reply["web"]["sources"],
+        json!([{"address":TIMES,"site":"www.kci.example.com","title":"jadwal.pdf","opened":true}])
+    );
 }
 
 // Use: a person asks for a second logo with a dark ground. The card listed the

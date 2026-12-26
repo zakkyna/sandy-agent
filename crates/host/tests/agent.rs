@@ -8,7 +8,7 @@ mod prepared;
 
 use desk::{Bench, Desk, done};
 use prepared::{Prepared, call, say};
-use sandy_core::agent::{Brain, Entry, Outcome, Step, ToolSpec, Tools, Trouble};
+use sandy_core::agent::{Brain, Entry, Outcome, Page, Step, ToolSpec, Tools, Trouble, Web};
 use sandy_core::ports::{Cancellation, UnixMillis};
 use sandy_host::agent::run_until_idle;
 use serde_json::{Value, json};
@@ -361,6 +361,46 @@ fn stop_ends_the_program_and_keeps_its_drafts_out() {
         .unwrap();
     assert_eq!(ended, 0, "a late outcome is not written");
     assert_eq!(desk.folders(), 0);
+}
+
+// Fault: the program ends after something went to the internet. Where it went
+// stays written down.
+#[test]
+fn what_a_call_did_on_the_internet_stands_in_the_journal() {
+    let desk = Desk::new();
+    desk.ask("What is the rate today?", &[]);
+    let web = Web {
+        words: Some("rate today".into()),
+        asked: vec!["First".into(), "Second".into()],
+        pages: vec![Page {
+            address: "https://bank.example/rate".into(),
+            title: "Rate".into(),
+        }],
+        ..Web::default()
+    };
+    let did = web.clone();
+    let tools = Bench::running(move |_, call, _| {
+        let Outcome::Done { text, .. } = done("16,250", &[]) else {
+            unreachable!()
+        };
+        Some(Outcome::Done {
+            text,
+            pictures: Vec::new(),
+            made: Vec::new(),
+            unread: Vec::new(),
+            web: (call.id == "c1").then(|| did.clone()),
+        })
+    });
+    let brain = Prepared::new([run("c1"), run("c2"), say("16,250.")]);
+    run_until_idle(desk.workspace(), &brain, &tools);
+    let db = desk.db();
+    let mut kept = db.prepare("SELECT web FROM calls ORDER BY step").unwrap();
+    let kept: Vec<Option<Web>> = kept
+        .query_map([], |r| r.get::<_, Option<String>>(0))
+        .unwrap()
+        .map(|web| web.unwrap().map(|web| serde_json::from_str(&web).unwrap()))
+        .collect();
+    assert_eq!(kept, [Some(web), None]);
 }
 
 // Fault: a brain that was asked before a pause answers after it.
@@ -2059,7 +2099,7 @@ fn a_call_that_cannot_run_says_why() {
     };
     assert_eq!(
         words(1),
-        "There is no such tool. The tools are: read_file, write_file, run_program, send_mail."
+        "There is no such tool. The tools are: read_file, write_file, run_program, send_mail, search_web, open_address, post_form."
     );
     let tail = &unread[unread.len() - 80..];
     assert_eq!(

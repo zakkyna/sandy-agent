@@ -23,6 +23,7 @@ import 'outbox.dart';
 import 'paste.dart';
 import 'picker.dart';
 import 'ports.dart';
+import 'question.dart';
 import 'saved.dart';
 import 'theme.dart';
 import 'welcome.dart';
@@ -79,6 +80,19 @@ class GeneralScreenState extends State<GeneralScreen>
   /// Stands where the newest answer starts, which is under [_answered].
   final _newestAnswer = GlobalKey();
   String? _answered;
+
+  /// Stands on the question that has waited longest, and on the chat's list.
+  final _openQuestion = GlobalKey(), _chatArea = GlobalKey();
+
+  /// Questions a screen reader was told of.
+  final _announced = <String>{};
+
+  /// The command of each answer, so that the same answer is sent as the same
+  /// command.
+  final _answerIds = <(String, bool), String>{};
+
+  /// The open question cannot be seen where the chat stands.
+  bool _questionAway = false;
 
   /// The heights before what no frame has drawn yet.
   Map<String, double>? _undrawn;
@@ -511,6 +525,101 @@ class GeneralScreenState extends State<GeneralScreen>
     }
   }
 
+  /// The oldest message that waits for a yes or no.
+  ChatEntry? get _asking => _chat.turns
+      .where((turn) => turn.work?.questions.isNotEmpty ?? false)
+      .firstOrNull;
+
+  /// A screen reader is told once that a question arrived. True when one did.
+  bool _announce() {
+    var arrived = false;
+    for (final turn in _chat.turns) {
+      for (final asked in turn.work?.questions ?? const <Question>[]) {
+        arrived = _announced.add(asked.questionId) || arrived;
+      }
+    }
+    if (arrived) {
+      SemanticsService.sendAnnouncement(
+        View.of(context),
+        AppLocalizations.of(context).hasQuestion,
+        Directionality.of(context),
+      );
+    }
+    return arrived;
+  }
+
+  /// Brings the start of the open question into view. What is far from view is
+  /// not built yet, so the chat moves up until it is.
+  Future<void> _showQuestion() async {
+    while (mounted && _chatScroll.hasClients) {
+      final question = _openQuestion.currentContext;
+      if (question != null && question.mounted) {
+        await Scrollable.ensureVisible(question, alignment: 1);
+        return;
+      }
+      final position = _chatScroll.position;
+      if (position.pixels >= position.maxScrollExtent) return;
+      position.jumpTo(
+        math.min(
+          position.pixels + position.viewportDimension,
+          position.maxScrollExtent,
+        ),
+      );
+      await WidgetsBinding.instance.endOfFrame;
+    }
+  }
+
+  /// Measured against the chat's list after a frame, as only then it is known.
+  void _lookForQuestion() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final question =
+          _openQuestion.currentContext?.findRenderObject() as RenderBox?;
+      final area = _chatArea.currentContext?.findRenderObject() as RenderBox?;
+      var away = false;
+      if (_asking != null && area != null) {
+        away = true;
+        if (question != null && question.attached) {
+          final seen = (area.localToGlobal(Offset.zero) & area.size).intersect(
+            question.localToGlobal(Offset.zero) & question.size,
+          );
+          // Its title and first words at the least.
+          away = seen.height < math.min(96, question.size.height);
+        }
+      }
+      if (away != _questionAway) setState(() => _questionAway = away);
+    });
+  }
+
+  /// Sends a yes or no. The buttons rest until the chat no longer asks.
+  Future<void> _answer(WorkItem work, Question question, bool yes) async {
+    final host = widget.host!;
+    final id = question.questionId;
+    _chat.answer(id);
+    try {
+      final reply = await host.exchange(
+        answerQuestion(
+          commandId: _answerIds.putIfAbsent((id, yes), newId),
+          authorityGeneration: localAuthority,
+          questionId: id,
+          expectedRevision: work.revision,
+          yes: yes,
+        ),
+      );
+      if (reply is UpdateNeededReply) receive(reply);
+      // Stored, or answered elsewhere, or no longer asked: the chat says which.
+      final now = await host.exchange(getChat);
+      if (!mounted) return;
+      receive(now);
+      final still = _chat.turns.any(
+        (turn) => turn.work?.questions.any((q) => q.questionId == id) ?? false,
+      );
+      if (reply is! ControlReply && still) _chat.answer(id, sent: false);
+    } on Exception {
+      _chat.answer(id, sent: false);
+    }
+  }
+
   /// Takes a host update. It never touches what is being written.
   void receive(HostReply reply) {
     if (reply is UnreachableReply || reply is ChatReply) {
@@ -530,11 +639,15 @@ class GeneralScreenState extends State<GeneralScreen>
           if (turn.reply == null) turn.messageId: ?_heightOf(turn.messageId),
       };
       _chat.take(reply);
+      final asks = _announce();
       final arrived = reply.turns
           .where((t) => t.reply != null && !answered.contains(t.messageId))
           .lastOrNull;
       _answered = arrived?.messageId ?? _answered;
-      if (opening || (watching && arrived != null)) {
+      if (_asking != null && (opening || (watching && asks))) {
+        // Before the newest answer: it waits for the person.
+        WidgetsBinding.instance.addPostFrameCallback((_) => _showQuestion());
+      } else if (opening || (watching && arrived != null)) {
         WidgetsBinding.instance.addPostFrameCallback((_) => _showAnswer());
       } else if (!watching) {
         _keepPlace(waiting);
@@ -1445,6 +1558,28 @@ class GeneralScreenState extends State<GeneralScreen>
       for (final turn in _chat.turns.reversed)
         _turnView(turn, constraints.maxHeight),
     ];
+    _lookForQuestion();
+    // The way back to a question that is out of sight, or under an older
+    // message.
+    final asking = _asking;
+    final leadBack =
+        asking != null && (_questionAway || asking != _chat.turns.last)
+        ? Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: WorkLine(
+              AppLocalizations.of(context).hasQuestion,
+              attention: true,
+              quiet: true,
+              steps: [
+                (
+                  'show-question',
+                  AppLocalizations.of(context).showQuestion,
+                  _showQuestion,
+                ),
+              ],
+            ),
+          )
+        : null;
     if (constraints.maxHeight < scale.scale(320)) {
       // Too short to dock: everything scrolls, starting at the editor.
       _boxScrolls = true;
@@ -1454,6 +1589,7 @@ class GeneralScreenState extends State<GeneralScreen>
         slivers: [
           box(composerBox),
           const SliverToBoxAdapter(child: SizedBox(height: 12)),
+          if (leadBack != null) box(leadBack),
           ...extras.reversed,
           for (final line in [...history, ...waiting, ...chat]) box(line),
         ],
@@ -1466,13 +1602,32 @@ class GeneralScreenState extends State<GeneralScreen>
         Expanded(
           child: ClipRect(
             clipper: const _RoomBeside(),
-            child: ListView(
-              controller: _chatScroll,
-              // Reversed: the first child sits nearest the composer.
-              reverse: true,
-              clipBehavior: Clip.none,
-              padding: const EdgeInsets.symmetric(vertical: 12),
-              children: [...history, ...waiting, ...chat],
+            child: NotificationListener<ScrollEndNotification>(
+              onNotification: (_) {
+                _lookForQuestion();
+                return false;
+              },
+              child: KeyedSubtree(
+                key: _chatArea,
+                // Tab goes through the chat as one, top to bottom. What is
+                // scrolled out of sight does not mix with what stands outside.
+                child: FocusTraversalGroup(
+                  child: ListView(
+                    key: const Key('extras-chat'),
+                    controller: _chatScroll,
+                    // Reversed: the first child sits nearest the composer.
+                    reverse: true,
+                    clipBehavior: Clip.none,
+                    padding: const EdgeInsets.symmetric(vertical: 12),
+                    // While a question is open every row is built, so that
+                    // the keyboard finds its cards however far up they are.
+                    scrollCacheExtent: asking == null
+                        ? null
+                        : const ScrollCacheExtent.pixels(1e7),
+                    children: [...history, ...waiting, ...chat],
+                  ),
+                ),
+              ),
             ),
           ),
         ),
@@ -1485,6 +1640,7 @@ class GeneralScreenState extends State<GeneralScreen>
                 box(_suggestionView(context, suggestion)),
             ], shrink: true),
           ),
+        ?leadBack,
         composerBox,
       ],
     );
@@ -2031,7 +2187,11 @@ class GeneralScreenState extends State<GeneralScreen>
       focusNode: _focus,
       scrollController: _scroll,
       label: t.composerLabel,
-      hint: _chat.turns.isEmpty ? t.composerHint : t.composerHintNext,
+      hint: _asking != null
+          ? t.composerHintAnswer
+          : _chat.turns.isEmpty
+          ? t.composerHint
+          : t.composerHintNext,
       sendLabel: t.send,
       onSend: send,
       enterAddsLine: widget.settings.enterAddsLine,
@@ -2567,6 +2727,9 @@ class GeneralScreenState extends State<GeneralScreen>
     },
     onAll: () => _openFiles(turn),
     answerKey: turn.messageId == _answered ? _newestAnswer : null,
+    onAnswer: _answer,
+    onSource: widget.ports.browse,
+    questionKey: turn.messageId == _asking?.messageId ? _openQuestion : null,
     free: _chat.brain?.free ?? false,
     onUsage: widget.ports.browse == null
         ? null
@@ -2634,6 +2797,20 @@ class GeneralScreenState extends State<GeneralScreen>
         address != null &&
         address.startsWith(signInSites[maker]!)) {
       await widget.ports.browse?.call(Uri.parse(address));
+    }
+  }
+
+  /// The reply is the chat. A lost one changes nothing here, and the switch
+  /// can be pressed again.
+  Future<void> _controlSearch(bool allow) async {
+    try {
+      final reply = await widget.host!.exchange(
+        controlSearch(authorityGeneration: localAuthority, allow: allow),
+      );
+      // A refusal is not about a request that is kept here.
+      if (mounted && reply is! RefusedReply) receive(reply);
+    } on Exception {
+      // The menu shows what the program last said.
     }
   }
 
@@ -2798,6 +2975,27 @@ class GeneralScreenState extends State<GeneralScreen>
             onPressed: () =>
                 widget.ports.browse!(brain.free ? freeUsagePage : usagePage),
             child: Text(t.seeUsage),
+          ),
+        if (_chat.search case final search?)
+          CheckboxMenuButton(
+            key: const Key('search-switch'),
+            value: search.state != SearchState.off,
+            onChanged: (allow) => _controlSearch(allow!),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 240),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(t.searchSwitch),
+                  if (search.readers.isNotEmpty)
+                    Text(
+                      t.searchReaders(eitherOf(t, search.readers)),
+                      style: Theme.of(context).textTheme.bodySmall!
+                          .copyWith(color: c.muted),
+                    ),
+                ],
+              ),
+            ),
           ),
         if (!brain.test)
           MenuItemButton(

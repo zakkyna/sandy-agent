@@ -5,6 +5,7 @@ library;
 
 import 'package:material_ui/material_ui.dart';
 
+import 'client.dart';
 import 'theme.dart';
 
 // The words start at the first letter after the space, so that a long run of
@@ -26,6 +27,42 @@ final _inline = RegExp(
   r'|`([^`\n]+)`'
   r'|(?<![\w*])\*(?![\s*])([^*\n]+?)(?<![\s*])\*(?![\w*])',
 );
+
+// An address in brackets, with the word before them. As the address of a link
+// it follows a "]".
+final _cited = RegExp(
+  r'(\S{0,300})( ?)\(([^()\s]{0,60} ?)(https?://[^()\s]{1,2000})\)',
+);
+
+/// An address in brackets says where something comes from. The list of sources
+/// has it in full, so in the text its site is enough. Any other stays as it is.
+String citedBySite(String text, Iterable<Source> sources) {
+  String plain(String address) {
+    final uri = Uri.tryParse(address);
+    if (uri == null) return address;
+    final path = uri.path.endsWith('/')
+        ? uri.path.substring(0, uri.path.length - 1)
+        : uri.path;
+    return '${_site(uri.host)}$path?${uri.query}';
+  }
+
+  final sites = {
+    for (final source in sources) plain(source.address): _site(source.site),
+  };
+  if (sites.isEmpty) return text;
+  return text.replaceAllMapped(_cited, (match) {
+    final site = sites[plain(match[4]!)];
+    if (site == null) return match[0]!;
+    final before = match[1]!;
+    final said = before.replaceAll(RegExp(r'^[*_([]+|[*_\]]+$'), '');
+    if (match[3]!.isEmpty && _site(said) == site) {
+      return before.replaceAll(RegExp(r'[\[\]]'), '');
+    }
+    return '$before${match[2]}(${match[3]}$site)';
+  });
+}
+
+String _site(String host) => host.startsWith('www.') ? host.substring(4) : host;
 
 class AnswerText extends StatelessWidget {
   const AnswerText(this.source, {this.files = const [], super.key});
