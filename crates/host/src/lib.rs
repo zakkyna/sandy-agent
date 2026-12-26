@@ -9,5 +9,6 @@ mod writing;
 mod frames;
 pub mod server;
 
+pub mod backup;
 mod store;
-pub use store::Newer;
+pub use store::{Newer, QUIET_CHECKED_MIGRATION, quiet};

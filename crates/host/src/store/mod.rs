@@ -2,7 +2,7 @@ mod chat;
 mod control;
 mod inputs;
 pub(crate) mod journal;
-mod migrate;
+pub(crate) mod migrate;
 pub use migrate::Newer;
 mod questions;
 
@@ -412,4 +412,34 @@ impl Store {
         err(tx.commit())?;
         Ok(count)
     }
+}
+
+/// The newest migration that [`quiet`] was checked against.
+pub const QUIET_CHECKED_MIGRATION: i64 = 7;
+
+/// Makes a copy of the workspace safe to open: no permission is left in it and no
+/// job goes on by itself. The person sees what they saw before.
+pub fn quiet(db: &mut Connection, new_authority: &str) -> rusqlite::Result<()> {
+    db.pragma_update(None, "secure_delete", true)?;
+    db.pragma_update(None, "foreign_keys", true)?;
+    let tx = db.transaction()?;
+    let jobs: Vec<String> = {
+        let mut statement =
+            tx.prepare("SELECT id FROM work WHERE state NOT IN ('finished','stopped')")?;
+        let rows = statement.query_map([], |row| row.get(0))?;
+        rows.collect::<rusqlite::Result<_>>()?
+    };
+    for job in jobs {
+        questions::keep_sent(&tx, &job)?;
+        tx.execute(
+            "DELETE FROM steps WHERE work_id=?1 AND NOT (speaker='sandy' AND keep IS ?2)",
+            params![job, journal::SENT],
+        )?;
+    }
+    tx.execute_batch("DELETE FROM lasting; DELETE FROM questions WHERE answer IS NULL OR answer='yes'; UPDATE work SET state='paused', revision=revision+1, trouble=NULL, go_on_at=NULL WHERE state NOT IN ('finished','stopped');")?;
+    tx.execute(
+        "UPDATE workspace SET authority_generation=?1",
+        [new_authority],
+    )?;
+    tx.commit()
 }

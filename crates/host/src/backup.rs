@@ -1,0 +1,188 @@
+use rusqlite::{Connection, OpenFlags};
+use sandy_core::ports::Artifact;
+use serde::Serialize;
+use sha2::{Digest, Sha256};
+use std::collections::HashSet;
+use std::fs::{self, File};
+use std::io::{self, Read, Write};
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+use std::path::Path;
+use zip::write::SimpleFileOptions;
+
+#[derive(Serialize)]
+pub struct Counts {
+    pub messages: u64,
+    pub files: u64,
+    pub left_out: u64,
+}
+
+#[derive(Debug)]
+pub enum Refused {
+    NoWorkspace,
+    Damaged,
+    Newer,
+    CannotWrite,
+}
+impl From<io::Error> for Refused {
+    fn from(_: io::Error) -> Self {
+        Self::CannotWrite
+    }
+}
+impl From<zip::result::ZipError> for Refused {
+    fn from(_: zip::result::ZipError) -> Self {
+        Self::CannotWrite
+    }
+}
+impl From<serde_json::Error> for Refused {
+    fn from(_: serde_json::Error) -> Self {
+        Self::CannotWrite
+    }
+}
+/// Not ours or not whole is damaged. A full disk or a busy file is not.
+fn sqlite(error: &rusqlite::Error) -> Refused {
+    use rusqlite::ErrorCode::{DatabaseCorrupt, NotADatabase, Unknown};
+    match error.sqlite_error_code() {
+        Some(NotADatabase | DatabaseCorrupt | Unknown) | None => Refused::Damaged,
+        _ => Refused::CannotWrite,
+    }
+}
+impl From<rusqlite::Error> for Refused {
+    fn from(error: rusqlite::Error) -> Self {
+        sqlite(&error)
+    }
+}
+fn schema(error: io::Error) -> Refused {
+    match error.get_ref() {
+        Some(e) if e.is::<crate::store::Newer>() => Refused::Newer,
+        Some(e) => e.downcast_ref().map_or(Refused::Damaged, sqlite),
+        None => Refused::Damaged,
+    }
+}
+
+pub fn copy(workspace: &Path, target: &Path) -> Result<Counts, Refused> {
+    let source = workspace.join("state/workspace.db");
+    if !source.is_file() {
+        return Err(Refused::NoWorkspace);
+    }
+    let parent = target
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    if fs::canonicalize(parent)?.starts_with(fs::canonicalize(workspace)?) {
+        return Err(Refused::CannotWrite);
+    }
+    let mut output = tempfile::Builder::new()
+        .prefix(".sandy-backup-")
+        .tempfile_in(parent)?;
+    let scratch = tempfile::Builder::new().prefix("sandy-backup-").tempdir()?;
+    let snapshot = scratch.path().join("workspace.db");
+    fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&snapshot)?;
+    let live = Connection::open_with_flags(&source, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    live.busy_timeout(std::time::Duration::from_secs(5))?;
+    live.execute("VACUUM INTO ?1", [snapshot.to_string_lossy().as_ref()])?;
+    fs::set_permissions(&snapshot, fs::Permissions::from_mode(0o600))?;
+    let mut db = Connection::open(&snapshot)?;
+    db.pragma_update(None, "foreign_keys", true)?;
+    crate::store::migrate::validate(&db).map_err(schema)?;
+    crate::store::migrate::migrate(&mut db, 0, Err(io::Error::other("missing first schema")))
+        .map_err(schema)?;
+    let mut random = [0u8; 16];
+    getrandom::fill(&mut random).map_err(io::Error::other)?;
+    let authority: String = random.iter().map(|b| format!("{b:02x}")).collect();
+    crate::store::quiet(&mut db, &authority)?;
+    let messages: i64 = db.query_row("SELECT count(*) FROM messages", [], |r| r.get(0))?;
+    let named: Vec<(String, i64)> = {
+        let mut stmt =
+            db.prepare("SELECT digest,size FROM files UNION SELECT digest,size FROM inputs")?;
+        let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        rows.collect::<rusqlite::Result<_>>()?
+    };
+    drop(db);
+    let mut entries = HashSet::from(["workspace.db".to_string(), "sandy.json".to_string()]);
+    let mut archive = zip::ZipWriter::new(output.as_file_mut());
+    let options = SimpleFileOptions::default().unix_permissions(0o600);
+    archive.start_file("workspace.db", options)?;
+    io::copy(&mut File::open(&snapshot)?, &mut archive)?;
+    let mut counts = Counts {
+        messages: messages as u64,
+        files: 0,
+        left_out: 0,
+    };
+    for (digest, size) in named {
+        let artifact = Artifact {
+            digest: digest.clone(),
+            size: size as u64,
+        };
+        match crate::files::artifacts::open_object(workspace, &artifact) {
+            Ok(bytes) => {
+                let name = format!("files/objects/{digest}");
+                if !entries.insert(name.clone()) {
+                    return Err(Refused::Damaged);
+                }
+                archive.start_file(name, options)?;
+                archive.write_all(&bytes)?;
+                counts.files += 1;
+            }
+            Err(_) => counts.left_out += 1,
+        }
+    }
+    archive.start_file("sandy.json", options)?;
+    serde_json::to_writer(
+        &mut archive,
+        &serde_json::json!({"format":1,"time":std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs(),"messages":counts.messages,"files":counts.files,"left_out":counts.left_out}),
+    )?;
+    archive.finish()?;
+    output.as_file().sync_all()?;
+    // The workspace was whole when it was read, so what does not come back here
+    // was not written well.
+    let mut zip = zip::ZipArchive::new(output.reopen()?)?;
+    for i in 0..zip.len() {
+        let mut entry = zip.by_index(i)?;
+        let name = entry.name()?.to_string();
+        if !entries.remove(&name) {
+            return Err(Refused::CannotWrite);
+        }
+        if let Some(expected) = name.strip_prefix("files/objects/") {
+            let mut hash = Sha256::new();
+            let mut buffer = [0u8; 65536];
+            loop {
+                let count = entry.read(&mut buffer)?;
+                if count == 0 {
+                    break;
+                }
+                hash.update(&buffer[..count]);
+            }
+            let actual: String = hash.finalize().iter().map(|b| format!("{b:02x}")).collect();
+            if actual != expected {
+                return Err(Refused::CannotWrite);
+            }
+        } else if name == "workspace.db" {
+            let check = scratch.path().join("checked.db");
+            let mut f = fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .mode(0o600)
+                .open(&check)?;
+            io::copy(&mut entry, &mut f)?;
+            let db = Connection::open_with_flags(check, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+            let result: String = db.query_row("PRAGMA integrity_check", [], |r| r.get(0))?;
+            if result != "ok" {
+                return Err(Refused::Damaged);
+            }
+        } else {
+            io::copy(&mut entry, &mut io::sink())?;
+        }
+    }
+    if !entries.is_empty() {
+        return Err(Refused::CannotWrite);
+    }
+    drop(zip);
+    output.persist(target).map_err(|e| e.error)?;
+    // Some removable and network drives do not support syncing folders; the file itself is already synced.
+    let _ = File::open(parent).and_then(|folder| folder.sync_all());
+    Ok(counts)
+}

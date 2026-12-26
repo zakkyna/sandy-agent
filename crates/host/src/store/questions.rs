@@ -56,12 +56,12 @@ pub(super) fn sent(db: &Connection, work: &str) -> Result<Vec<Web>, RefusalCode>
 }
 
 /// Notes what was sent before the steps that sent it are thrown away.
-pub(super) fn keep_sent(tx: &Transaction<'_>, work: &str) -> Result<(), RefusalCode> {
+pub(super) fn keep_sent(tx: &Transaction<'_>, work: &str) -> rusqlite::Result<()> {
     // One that was cut off may have been sent as well.
-    err(tx.execute(
+    tx.execute(
         "INSERT INTO steps(work_id,seq,speaker,say,keep,created) SELECT ?1,(SELECT MAX(seq) FROM steps WHERE work_id=?1)+ROW_NUMBER() OVER (ORDER BY step,ordinal),'sandy',web,?2,begun FROM calls WHERE work_id=?1 AND web IS NOT NULL",
         [work, SENT],
-    ))?;
+    )?;
     Ok(())
 }
 

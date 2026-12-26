@@ -501,7 +501,7 @@ impl Store {
     /// of the person hang on the job.
     pub(crate) fn forget_steps(&self, job: &Job) -> Result<Option<()>, RefusalCode> {
         self.change(job, |tx| {
-            questions::keep_sent(tx, &job.id)?;
+            err(questions::keep_sent(tx, &job.id))?;
             // What was waited for stays counted.
             err(tx.execute(
                 "DELETE FROM steps WHERE work_id=?1 AND NOT (speaker='sandy' AND keep IN (?2,?3))",
@@ -513,7 +513,7 @@ impl Store {
     /// Throws the steps away, so that Try again starts from the beginning.
     pub(crate) fn start_over(&self, job: &Job) -> Result<Option<()>, RefusalCode> {
         self.change(job, |tx| {
-            questions::keep_sent(tx, &job.id)?;
+            err(questions::keep_sent(tx, &job.id))?;
             err(tx.execute(
                 "DELETE FROM steps WHERE work_id=?1 AND NOT (speaker='sandy' AND keep=?2)",
                 params![job.id, SENT],

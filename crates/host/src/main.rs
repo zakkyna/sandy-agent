@@ -46,6 +46,43 @@ fn main() {
         }
         return;
     }
+    if args.first().is_some_and(|arg| arg == "backup") {
+        let mut workspace = None;
+        let mut target = None;
+        let mut iter = args[1..].iter();
+        while let Some(arg) = iter.next() {
+            if arg == "--workspace" && workspace.is_none() {
+                workspace = iter.next();
+            } else if arg == "--to" && target.is_none() {
+                target = iter.next();
+            } else {
+                usage();
+            }
+        }
+        let (Some(workspace), Some(target)) = (workspace, target) else {
+            usage()
+        };
+        match sandy_host::backup::copy(
+            std::path::Path::new(workspace),
+            std::path::Path::new(target),
+        ) {
+            Ok(counts) => println!(
+                "{}",
+                serde_json::json!({"status":"ok","messages":counts.messages,"files":counts.files,"left_out":counts.left_out})
+            ),
+            Err(error) => {
+                let why = match error {
+                    sandy_host::backup::Refused::NoWorkspace => "no_workspace",
+                    sandy_host::backup::Refused::Damaged => "damaged",
+                    sandy_host::backup::Refused::Newer => "newer",
+                    sandy_host::backup::Refused::CannotWrite => "cannot_write",
+                };
+                println!("{}", serde_json::json!({"status":"refused","why":why}));
+                std::process::exit(1);
+            }
+        }
+        return;
+    }
     let mut workspace = None;
     let mut runtime = None;
     if args.first().is_some_and(|arg| arg == "serve") {
@@ -90,6 +127,8 @@ fn main() {
     }
 }
 fn usage() -> ! {
-    eprintln!("usage: sandy-host serve --workspace <dir> [--runtime-dir <dir>] | --smoke");
+    eprintln!(
+        "usage: sandy-host serve --workspace <dir> [--runtime-dir <dir>] | backup --workspace <dir> --to <file> | --smoke"
+    );
     std::process::exit(2);
 }
