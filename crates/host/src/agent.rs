@@ -1355,8 +1355,15 @@ impl Turn<'_> {
         let ask = |talk: &[Entry]| {
             writing.begin(&self.job.id, broken_off(steps), seen.clone());
             let add = |words: Option<&str>| writing.add(words);
-            self.brain
-                .next_at(self.job.pace, &rules, talk, specs, self, &add)
+            let step = self
+                .brain
+                .next_at(self.job.pace, &rules, talk, specs, self, &add);
+            // What led to a tool is no part of the answer, nor are the pieces
+            // before it.
+            if step.as_ref().is_ok_and(|step| !step.calls.is_empty()) {
+                writing.end();
+            }
+            step
         };
         let short = self.short.get();
         let first = talk(short)?;

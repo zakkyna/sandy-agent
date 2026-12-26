@@ -460,3 +460,50 @@ fn the_words_name_files_as_the_person_knows_them() {
         ]
     );
 }
+
+/// Tools that note what the person sees while they run.
+struct Looks<'a>(&'a Desk, Bench, Mutex<Vec<Value>>);
+impl Tools for Looks<'_> {
+    fn specs(&self) -> Vec<ToolSpec> {
+        self.1.specs()
+    }
+    fn about(&self, folder: &Path, call: &Call) -> Vec<String> {
+        self.1.about(folder, call)
+    }
+    fn run(&self, folder: &Path, call: &Call, stop: &dyn Cancellation) -> Outcome {
+        self.2.lock().unwrap().push(self.0.turn(0)["work"].clone());
+        self.1.run(folder, call, stop)
+    }
+    fn open(&self, file: &Path, stop: &dyn Cancellation) -> Result<Opened, String> {
+        self.1.open(file, stop)
+    }
+}
+
+// Fault: a reply broke off, and the one after it asks for a tool. The piece is
+// then no part of the answer, and is not seen while the tool runs.
+#[test]
+fn a_piece_that_led_to_a_tool_is_not_seen_any_more() {
+    let desk = Desk::new();
+    desk.ask("Make a list", &[]);
+    let cut = Step {
+        say: "I will make".into(),
+        cut: true,
+        ..Step::default()
+    };
+    let write = json!({"name":"list.txt","text":"rice"});
+    let brain = Writes::of(
+        &desk,
+        [
+            (vec![Words("I will make")], Ok(cut)),
+            (vec![], call("a", "write_file", write)),
+            (vec![Words("Here it is.")], say("Here it is.")),
+        ],
+    );
+    let tools = Looks(&desk, Bench::default(), Mutex::default());
+    run_until_idle(desk.workspace(), &brain, &tools);
+    let seen = tools.2.into_inner().unwrap();
+    assert_eq!(seen.len(), 1);
+    assert_eq!(seen[0]["doing"]["kind"], "write");
+    assert_eq!(seen[0].get("writing"), None);
+    assert_eq!(desk.turn(0)["reply"]["text"], "Here it is.");
+}
