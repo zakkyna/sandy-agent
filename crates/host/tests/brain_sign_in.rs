@@ -306,12 +306,12 @@ impl Pretend {
     fn sign_in(&self, brain: &Connection) -> BrainState {
         let asked = self.begin(brain);
         let client = self.world.lock().unwrap().client.clone();
-        let before = self.changes.load(Ordering::SeqCst);
         self.back(&format!(
             "code=the-code&state={}&client_id={client}",
             asked["state"]
         ));
-        until(|| self.changes.load(Ordering::SeqCst) > before);
+        // Not the next change: that can be the end of an earlier sign-out.
+        until(|| !matches!(brain.state(), BrainState::SigningIn { .. }));
         brain.state()
     }
 
