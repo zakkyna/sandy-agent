@@ -1,0 +1,53 @@
+#!/usr/bin/env bash
+# usage: scripts/package [--trial]   Makes Sandy.dmg in app/build.
+# --trial makes Sandy-trial.dmg, a Sandy with an app ID of its own and so with
+# chats of its own, to try on a Mac that already has Sandy.
+# The signature is ad hoc and Apple has not checked the app.
+set -euo pipefail
+cd "$(dirname "${BASH_SOURCE[0]}")/.."
+root="$PWD"
+
+name=Sandy
+image="$root/app/build/Sandy.dmg"
+case "${1:-}" in
+  '') ;;
+  --trial) name='Sandy Trial'; image="$root/app/build/Sandy-trial.dmg" ;;
+  *) echo 'usage: scripts/package [--trial]' >&2; exit 2 ;;
+esac
+
+(cd app && flutter build macos --release --build-number="$(git rev-list --count HEAD)")
+
+staging="$(mktemp -d)"
+trap 'rm -rf "$staging"' EXIT
+app="$staging/$name.app"
+# ditto keeps the file dates, by which a newer program takes over an older one.
+ditto app/build/macos/Build/Products/Release/Sandy.app "$app"
+if [[ "${1:-}" == --trial ]]; then
+  plutil -replace CFBundleIdentifier -string dev.sandyagent.trial "$app/Contents/Info.plist"
+  plutil -replace CFBundleName -string "$name" "$app/Contents/Info.plist"
+fi
+# The app's own executable lists the source files it was built from.
+strip -S "$app/Contents/MacOS/Sandy"
+# Again, with what a release may do: Xcode also allows a debugger in.
+codesign --force --sign - --entitlements app/macos/Runner/Release.entitlements "$app"
+codesign --verify --deep --strict "$app"
+
+refuse() {
+  echo "not packaged: $1" >&2
+  exit 1
+}
+while IFS= read -r -d '' program; do
+  [[ "$(file -b "$program")" == *Mach-O* ]] || continue
+  [[ "$(lipo -archs "$program")" == arm64 ]] || refuse "not only for Apple silicon: $program"
+  links="$(otool -L "$program" | tail -n +2)"
+  if grep -qvE '^[[:space:]](/System/|/usr/lib/|@rpath/)' <<<"$links"; then
+    refuse "needs what a Mac does not have: $program"
+  fi
+  if LC_ALL=C grep -qF "$HOME" "$program"; then
+    refuse "names this Mac's user folder: $program"
+  fi
+done < <(find "$app" -type f -print0)
+
+ln -s /Applications "$staging/Applications"
+hdiutil create -quiet -ov -volname "$name" -srcfolder "$staging" -format UDZO "$image"
+echo "$image"
