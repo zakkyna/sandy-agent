@@ -272,7 +272,9 @@ impl Store {
         let mut turns = Vec::new();
         // What the requests before found or read on the internet.
         let mut earlier: Vec<Source> = Vec::new();
-        for (message_id, parts, work_id, state, revision, code, go_on_at, taken, stopped_writing) in rows {
+        for (message_id, parts, work_id, state, revision, code, go_on_at, taken, stopped_writing) in
+            rows
+        {
             let mut turn = Turn {
                 message_id,
                 parts: serde_json::from_str(&parts).map_err(|_| RefusalCode::StorageUnavailable)?,
