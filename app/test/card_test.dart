@@ -1,7 +1,9 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
 
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -114,6 +116,20 @@ List<String> _below(Directory root) => [
   for (final entry in root.listSync(recursive: true))
     if (entry is File) entry.path.substring(root.path.length + 1),
 ]..sort();
+
+/// A program whose pictures of pages are damaged.
+class _Damaged extends FakeHost {
+  @override
+  Future<HostReply> exchange(Map<String, Object?> request) async =>
+      request['page'] == null
+      ? super.exchange(request)
+      : ArtifactReply(
+          Uint8List.sublistView(
+            utf8.encode('no picture'),
+            math.min(request['offset']! as int, 10),
+          ),
+        );
+}
 
 void main() {
   setUpAll(_letters);
@@ -868,6 +884,62 @@ void main() {
     }
   });
 
+  // Fault: the third look. In the small card beside the name the notice was cut
+  // off after "Gambar halaman ini tidak".
+  testWidgets('a page that cannot be drawn says so in full', (tester) async {
+    for (final scale in const [1.0, 2.0]) {
+      for (final size in const [Size(900, 640), Size(390, 844)]) {
+        for (final (language, said) in const [
+          ('en-US', 'No picture here'),
+          ('id-ID', 'Gambar tidak ada'),
+        ]) {
+          tester.platformDispatcher.textScaleFactorTestValue = scale;
+          addTearDown(tester.platformDispatcher.clearAllTestValues);
+          final host = _Damaged()
+            ..turns = answered('Done.', [
+              file('Invoice.pdf', 'application/pdf', pages: 1),
+            ]);
+          await pumpApp(
+            tester,
+            DraftStore(tempDir()),
+            languages: [language],
+            host: host,
+            size: size,
+          );
+          host.show();
+          await tester.pumpAndSettle();
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 50)),
+          );
+          await tester.pumpAndSettle();
+          final notice = find.text(said, skipOffstage: false);
+          final sheet = find
+              .ancestor(
+                of: notice,
+                matching: find.byType(Container, skipOffstage: false),
+              )
+              .first;
+          final words = tester.renderObject<RenderParagraph>(
+            find.descendant(
+              of: notice,
+              matching: find.byType(RichText, skipOffstage: false),
+            ),
+          );
+          expect(
+            words.size.height,
+            greaterThanOrEqualTo(words.getMinIntrinsicHeight(words.size.width)),
+            reason: '$language $size x$scale',
+          );
+          expect(
+            tester.getRect(sheet).contains(tester.getRect(notice).bottomRight),
+            isTrue,
+            reason: '$language $size x$scale',
+          );
+        }
+      }
+    }
+  });
+
   // Use: a note, a cut-off PDF and a broken photo are sent together.
   testWidgets('the line of what was done names what could not be opened', (
     tester,
@@ -1079,11 +1151,11 @@ void main() {
           'a.pdf': 'PDF, 13.7 KB',
           'a.docx': 'Word, 13.7 KB',
           'a.xlsx': 'Excel, 13.7 KB',
-          'a.csv': 'table, 13.7 KB',
-          'a.png': 'picture, 13.7 KB',
-          'a.txt': 'text, 13.7 KB',
-          'a.html': 'web page, 13.7 KB',
-          'a.zip': 'zip, 13.7 KB',
+          'a.csv': 'Table, 13.7 KB',
+          'a.png': 'Picture, 13.7 KB',
+          'a.txt': 'Text, 13.7 KB',
+          'a.html': 'Web page, 13.7 KB',
+          'a.zip': 'Zip, 13.7 KB',
           'a.md': '13.7 KB',
           'a.json': '13.7 KB',
         },
@@ -1091,9 +1163,9 @@ void main() {
       (
         'id-ID',
         {
-          'a.csv': 'tabel, 13,7 KB',
-          'a.png': 'gambar, 13,7 KB',
-          'a.html': 'halaman web, 13,7 KB',
+          'a.csv': 'Tabel, 13,7 KB',
+          'a.png': 'Gambar, 13,7 KB',
+          'a.html': 'Halaman web, 13,7 KB',
           'a.md': '13,7 KB',
         },
       ),

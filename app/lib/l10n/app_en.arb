@@ -292,7 +292,7 @@
     }
   },
   "openFile": "Open",
-  "pageUnavailable": "The picture of this page is not available. The file still opens",
+  "pageUnavailable": "No picture here",
   "pagePicture": "Picture of a page of {title}",
   "@pagePicture": {
     "placeholders": {
@@ -685,12 +685,12 @@
   "aiShort": "AI",
   "showFiles": "Show the files",
   "hideFiles": "Hide the files",
-  "kindTable": "table",
-  "kindPicture": "picture",
-  "kindText": "text",
-  "kindWebPage": "web page",
-  "kindVideo": "video",
-  "kindSound": "sound",
+  "kindTable": "Table",
+  "kindPicture": "Picture",
+  "kindText": "Text",
+  "kindWebPage": "Web page",
+  "kindVideo": "Video",
+  "kindSound": "Sound",
   "askSearchTitle": "Look this up on the internet?",
   "askPrivateTitle": "Search for these words?",
   "privateWhy": "They hold a number or an e-mail address that is not in your messages. It may come from one of your files.",

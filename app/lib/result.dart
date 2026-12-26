@@ -864,7 +864,7 @@ class _Page extends StatelessWidget {
                         fit: BoxFit.contain,
                         filterQuality: FilterQuality.medium,
                         errorBuilder: (context, _, _) => Padding(
-                          padding: const EdgeInsets.all(20),
+                          padding: const EdgeInsets.all(8),
                           child: Text(
                             AppLocalizations.of(context).pageUnavailable,
                             textAlign: TextAlign.center,

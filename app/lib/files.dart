@@ -73,7 +73,7 @@ String? kindWord(AppLocalizations t, String name) =>
       'heic' || 'tif' || 'tiff' || 'svg' => t.kindPicture,
       'txt' => t.kindText,
       'html' || 'htm' => t.kindWebPage,
-      'zip' => 'zip',
+      'zip' => 'Zip',
       'mp4' || 'mov' => t.kindVideo,
       'mp3' || 'm4a' || 'wav' => t.kindSound,
       _ => null,
@@ -82,7 +82,7 @@ String? kindWord(AppLocalizations t, String name) =>
 /// The kind of an attached file, as a word that stands by itself.
 String sheetKind(AppLocalizations t, String name) {
   final kind = kindWord(t, name) ?? t.kindFile;
-  return kind == t.kindPicture ? t.kindPhoto : toBeginningOfSentenceCase(kind);
+  return kind == t.kindPicture ? t.kindPhoto : kind;
 }
 
 /// The kind of an attached file and one thing that was counted: its pages, else
