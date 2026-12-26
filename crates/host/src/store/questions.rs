@@ -329,13 +329,16 @@ impl Store {
             ..Known::default()
         };
         let mut statement =
-            err(db.prepare("SELECT parts FROM messages WHERE channel_id=?1 ORDER BY seq"))?;
-        let messages: Vec<String> =
-            err(err(statement.query_map([&job.channel], |r| r.get(0)))?.collect())?;
-        for parts in &messages {
+            err(db.prepare("SELECT parts,seq>(SELECT restored FROM workspace) FROM messages WHERE channel_id=?1 ORDER BY seq"))?;
+        let messages: Vec<(String, bool)> = err(err(
+            statement.query_map([&job.channel], |r| Ok((r.get(0)?, r.get(1)?)))
+        )?
+        .collect())?;
+        for (parts, typed_here) in &messages {
             for part in stored::<Vec<MessagePart>>(parts)? {
                 match part {
-                    MessagePart::Text { text, .. } => known.typed.push(text),
+                    MessagePart::Text { text, .. } if *typed_here => known.typed.push(text),
+                    MessagePart::Text { .. } => {}
                     MessagePart::Attachment { .. } => known.files = true,
                     MessagePart::Reference { .. } => {}
                 }
@@ -351,7 +354,7 @@ impl Store {
             let files = stored::<Vec<String>>(files)?;
             known.read.extend(by_file(&files, *named as usize, text));
         }
-        let mut statement = err(db.prepare("SELECT w.id FROM work w JOIN messages m ON m.id=w.message_id WHERE m.channel_id=?1 ORDER BY m.seq"))?;
+        let mut statement = err(db.prepare("SELECT w.id FROM work w JOIN messages m ON m.id=w.message_id WHERE m.channel_id=?1 AND m.seq>(SELECT restored FROM workspace) ORDER BY m.seq"))?;
         let jobs: Vec<String> =
             err(err(statement.query_map([&job.channel], |r| r.get(0)))?.collect())?;
         for work in &jobs {

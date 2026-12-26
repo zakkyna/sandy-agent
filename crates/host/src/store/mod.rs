@@ -428,7 +428,7 @@ impl Store {
 }
 
 /// The newest migration that [`quiet`] was checked against.
-pub const QUIET_CHECKED_MIGRATION: i64 = 7;
+pub const QUIET_CHECKED_MIGRATION: i64 = 8;
 
 /// Makes a copy of the workspace safe to open: no permission is left in it and no
 /// job goes on by itself. The person sees what they saw before.
@@ -451,7 +451,7 @@ pub fn quiet(db: &mut Connection, new_authority: &str) -> rusqlite::Result<()> {
     }
     tx.execute_batch("DELETE FROM lasting; DELETE FROM questions WHERE answer IS NULL OR answer='yes'; UPDATE work SET state='paused', revision=revision+1, trouble=NULL, go_on_at=NULL WHERE state NOT IN ('finished','stopped');")?;
     tx.execute(
-        "UPDATE workspace SET authority_generation=?1",
+        "UPDATE workspace SET authority_generation=?1, restored=(SELECT COALESCE(MAX(seq),0) FROM messages)",
         [new_authority],
     )?;
     tx.commit()

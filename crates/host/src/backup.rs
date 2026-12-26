@@ -7,6 +7,8 @@ use std::fs::{self, File};
 use std::io::{self, Read, Write};
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::Path;
+use std::time::Duration;
+use tempfile::TempDir;
 use zip::write::SimpleFileOptions;
 
 #[derive(Serialize)]
@@ -25,30 +27,43 @@ pub enum Refused {
     Damaged,
     Newer,
     CannotWrite,
+    CannotRead,
+    /// The disk is full.
+    NoRoom,
     /// The program that has the workspace does not end.
     Busy,
     /// There are messages here, and no file was named to keep them in.
     KeepAsNeeded,
+    /// The file to keep them in is there already, perhaps as the only copy of
+    /// another chat.
+    KeepExists,
 }
 impl From<io::Error> for Refused {
-    fn from(_: io::Error) -> Self {
-        Self::CannotWrite
+    fn from(error: io::Error) -> Self {
+        match error.kind() {
+            io::ErrorKind::StorageFull | io::ErrorKind::QuotaExceeded => Self::NoRoom,
+            _ => Self::CannotWrite,
+        }
     }
 }
 impl From<zip::result::ZipError> for Refused {
-    fn from(_: zip::result::ZipError) -> Self {
-        Self::CannotWrite
+    fn from(error: zip::result::ZipError) -> Self {
+        match error {
+            zip::result::ZipError::Io(error) => error.into(),
+            _ => Self::CannotWrite,
+        }
     }
 }
 impl From<serde_json::Error> for Refused {
-    fn from(_: serde_json::Error) -> Self {
-        Self::CannotWrite
+    fn from(error: serde_json::Error) -> Self {
+        io::Error::from(error).into()
     }
 }
 /// Not ours or not whole is damaged. A full disk or a busy file is not.
 fn sqlite(error: &rusqlite::Error) -> Refused {
-    use rusqlite::ErrorCode::{DatabaseCorrupt, NotADatabase, Unknown};
+    use rusqlite::ErrorCode::{DatabaseCorrupt, DiskFull, NotADatabase, Unknown};
     match error.sqlite_error_code() {
+        Some(DiskFull) => Refused::NoRoom,
         Some(NotADatabase | DatabaseCorrupt | Unknown) | None => Refused::Damaged,
         _ => Refused::CannotWrite,
     }
@@ -73,6 +88,34 @@ pub(crate) fn new_authority() -> io::Result<String> {
     Ok(random.iter().map(|b| format!("{b:02x}")).collect())
 }
 
+/// A folder that only this user can look into. It goes away with the value.
+pub(crate) fn private_folder(inside: &Path, prefix: &str) -> io::Result<TempDir> {
+    tempfile::Builder::new()
+        .prefix(prefix)
+        .permissions(fs::Permissions::from_mode(0o700))
+        .tempdir_in(inside)
+}
+
+/// Removes the unfinished copies of the chat that a killed save or restore left
+/// here. Neither takes anywhere near a day.
+pub(crate) fn clear_left_behind(folder: &Path) {
+    for entry in fs::read_dir(folder).into_iter().flatten().flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let ours = ["sandy-backup-", "sandy-restore-", ".sandy-backup-"]
+            .iter()
+            .any(|prefix| name.strip_prefix(prefix).is_some_and(|end| end.len() == 6));
+        let Ok(meta) = entry.metadata() else { continue };
+        let age = meta.modified().ok().and_then(|at| at.elapsed().ok());
+        if ours && age.is_some_and(|age| age > Duration::from_secs(24 * 60 * 60)) {
+            let _ = if meta.is_dir() {
+                fs::remove_dir_all(entry.path())
+            } else {
+                fs::remove_file(entry.path())
+            };
+        }
+    }
+}
+
 pub fn copy(workspace: &Path, target: &Path) -> Result<Counts, Refused> {
     let source = workspace.join("state/workspace.db");
     if !source.is_file() {
@@ -85,10 +128,12 @@ pub fn copy(workspace: &Path, target: &Path) -> Result<Counts, Refused> {
     if fs::canonicalize(parent)?.starts_with(fs::canonicalize(workspace)?) {
         return Err(Refused::CannotWrite);
     }
+    clear_left_behind(parent);
+    clear_left_behind(&std::env::temp_dir());
     let mut output = tempfile::Builder::new()
         .prefix(".sandy-backup-")
         .tempfile_in(parent)?;
-    let scratch = tempfile::Builder::new().prefix("sandy-backup-").tempdir()?;
+    let scratch = private_folder(&std::env::temp_dir(), "sandy-backup-")?;
     let snapshot = scratch.path().join("workspace.db");
     fs::OpenOptions::new()
         .write(true)
@@ -96,7 +141,7 @@ pub fn copy(workspace: &Path, target: &Path) -> Result<Counts, Refused> {
         .mode(0o600)
         .open(&snapshot)?;
     let live = Connection::open_with_flags(&source, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
-    live.busy_timeout(std::time::Duration::from_secs(5))?;
+    live.busy_timeout(Duration::from_secs(5))?;
     live.execute("VACUUM INTO ?1", [snapshot.to_string_lossy().as_ref()])?;
     fs::set_permissions(&snapshot, fs::Permissions::from_mode(0o600))?;
     let mut db = Connection::open(&snapshot)?;

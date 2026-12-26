@@ -320,6 +320,37 @@ fn busy_database_is_not_damaged() {
     assert_eq!(output["why"], "cannot_write");
 }
 
+// Fault: a save that was killed left a hidden copy of the chat beside the chosen file.
+#[test]
+fn removes_what_a_killed_save_left() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("workspace");
+    drop(sandy_host::workspace::open_workspace(&root, TestClock).unwrap());
+    let folder = temp.path().join("folder");
+    std::fs::create_dir(&folder).unwrap();
+    let long_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(25 * 60 * 60);
+    for (name, old) in [
+        (".sandy-backup-left01", true),
+        (".sandy-backup-goeson", false),
+        ("sandy-backup-letters", true),
+    ] {
+        let file = std::fs::File::create(folder.join(name)).unwrap();
+        if old {
+            file.set_modified(long_ago).unwrap();
+        }
+    }
+    assert_eq!(run_backup(&root, &folder.join("chat"))["status"], "ok");
+    let mut left: Vec<_> = std::fs::read_dir(folder)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .collect();
+    left.sort();
+    assert_eq!(
+        left,
+        [".sandy-backup-goeson", "chat", "sandy-backup-letters"]
+    );
+}
+
 // Fault: a newer schema must not be saved by an older Sandy.
 #[test]
 fn refuses_newer_schema() {
@@ -327,7 +358,7 @@ fn refuses_newer_schema() {
     let root = temp.path().join("workspace");
     drop(sandy_host::workspace::open_workspace(&root, TestClock).unwrap());
     let db = rusqlite::Connection::open(root.join("state/workspace.db")).unwrap();
-    db.execute("INSERT INTO schema_migrations VALUES(8,'future','x',1)", [])
+    db.execute("INSERT INTO schema_migrations VALUES(9,'future','x',1)", [])
         .unwrap();
     let target = temp.path().join("backup");
     std::fs::write(&target, b"older").unwrap();

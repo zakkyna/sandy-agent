@@ -1,5 +1,5 @@
 //! Puts a backup in the place of the chat that is here now.
-use crate::backup::{self, Refused};
+use crate::backup::{self, Counts, Refused, private_folder};
 use crate::files::artifacts::Files;
 use crate::store::{self, Store};
 use crate::workspace;
@@ -11,9 +11,9 @@ use sha2::{Digest, Sha256};
 use std::collections::HashSet;
 use std::fs::{self, File};
 use std::io::{self, Read, Write};
-use std::os::unix::fs::MetadataExt;
 use std::path::Path;
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
+use tempfile::TempDir;
 
 /// Far more than any file Sandy takes or makes. Each is held in memory once.
 const LARGEST_FILE: u64 = 512 << 20;
@@ -30,7 +30,7 @@ pub struct Info {
 /// A backup that was read and checked, unpacked in a private folder that goes
 /// away with it. Nothing in it is allowed anything or goes on by itself.
 pub struct Prepared {
-    folder: tempfile::TempDir,
+    folder: TempDir,
     pub info: Info,
     files: Vec<Artifact>,
 }
@@ -44,8 +44,15 @@ fn damaged<E>(_: E) -> Refused {
 
 /// Reads all of `source` and touches nothing else.
 pub fn prepare(source: &Path) -> Result<Prepared, Refused> {
-    let file = File::open(source).map_err(foreign)?;
-    let mut zip = zip::ZipArchive::new(file).map_err(foreign)?;
+    let mut file = File::open(source).map_err(|_| Refused::CannotRead)?;
+    let mut start = [0; 4];
+    // The list of what is in it stands at the end, so a file that was cut off has
+    // only the start of one.
+    let begun = file.read_exact(&mut start).is_ok() && start == *b"PK\x03\x04";
+    let mut zip = zip::ZipArchive::new(file).map_err(|_| match begun {
+        true => Refused::Damaged,
+        false => Refused::NotABackup,
+    })?;
     // One name twice: which of the two counts is not known.
     if zip.has_duplicate_names() || zip.index_for_name("sandy.json").is_none() {
         return Err(Refused::NotABackup);
@@ -80,12 +87,11 @@ pub fn prepare(source: &Path) -> Result<Prepared, Refused> {
     if !names.contains("workspace.db") {
         return Err(Refused::NotABackup);
     }
-    let folder = tempfile::Builder::new()
-        .prefix("sandy-restore-")
-        .tempdir()?;
+    backup::clear_left_behind(&std::env::temp_dir());
+    let folder = private_folder(&std::env::temp_dir(), "sandy-restore-")?;
     let disk = nix::sys::statvfs::statvfs(folder.path()).map_err(io::Error::from)?;
     if size > u64::from(disk.blocks_available()).saturating_mul(disk.fragment_size()) {
-        return Err(Refused::CannotWrite);
+        return Err(Refused::NoRoom);
     }
 
     let path = folder.path().join("workspace.db");
@@ -106,15 +112,26 @@ pub fn prepare(source: &Path) -> Result<Prepared, Refused> {
         .prepare("SELECT digest,size FROM files UNION SELECT digest,size FROM inputs")?
         .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
         .collect::<rusqlite::Result<_>>()?;
+    // Each becomes the name of a file or a folder of Sandy.
+    let paths: Vec<String> = db
+        .prepare("SELECT id FROM work UNION ALL SELECT name FROM files")?
+        .query_map([], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    let folders: Vec<String> = db
+        .prepare("SELECT folder FROM files WHERE folder<>''")?
+        .query_map([], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    if !paths.iter().all(|name| stays(name))
+        || !folders.iter().flat_map(|path| path.split('/')).all(stays)
+    {
+        return Err(Refused::Damaged);
+    }
     drop(db);
 
     // Every message can be shown.
     let store = Store::open(&path, UnixMillis(0), missing(), Box::new(|_| {})).map_err(damaged)?;
     let session = store.session().map_err(damaged)?;
-    let mut shown = 0;
-    for channel in &session.grants {
-        shown += store.turns(&session, channel).map_err(damaged)?.len();
-    }
+    let shown = store.turns(&session, "general").map_err(damaged)?.len();
     drop(store);
 
     let mut files = Vec::new();
@@ -146,6 +163,11 @@ pub fn prepare(source: &Path) -> Result<Prepared, Refused> {
         info,
         files,
     })
+}
+
+/// Whether a file of this name lies in the folder it is put in.
+fn stays(name: &str) -> bool {
+    !matches!(name, "" | "." | "..") && !name.contains(['/', '\0'])
 }
 
 fn hex(bytes: &[u8]) -> String {
@@ -217,19 +239,17 @@ fn take(directory: &Path) -> Result<workspace::WorkspaceLock, Refused> {
     }
 }
 
-/// Whether the two paths name one file.
-fn same(a: &Path, b: &Path) -> bool {
-    let file = |path| fs::metadata(path).map(|meta| (meta.dev(), meta.ino())).ok();
-    file(a).is_some_and(|a| Some(a) == file(b))
+pub struct Restored {
+    pub info: Info,
+    /// What went to the file named for the chat that was here.
+    pub kept: Option<Counts>,
+    /// The folder in the workspace with the chat that was here, when it was too
+    /// damaged to be kept as a backup.
+    pub set_aside: Option<String>,
 }
 
-/// What is here now goes to `keep` first, as a backup of its own. Says whether
-/// there was something to keep.
-pub fn restore(
-    directory: &Path,
-    source: &Path,
-    keep: Option<&Path>,
-) -> Result<(Info, bool), Refused> {
+/// What is here now goes to `keep` first, as a backup of its own.
+pub fn restore(directory: &Path, source: &Path, keep: Option<&Path>) -> Result<Restored, Refused> {
     restore_with_hook(directory, source, keep, |_| {})
 }
 
@@ -238,40 +258,31 @@ pub fn restore_with_hook(
     source: &Path,
     keep: Option<&Path>,
     hook: impl Fn(&str),
-) -> Result<(Info, bool), Refused> {
-    if keep.is_some_and(|keep| same(source, keep)) {
-        return Err(Refused::CannotWrite);
-    }
+) -> Result<Restored, Refused> {
     let Prepared {
         folder,
         info,
         files,
     } = prepare(source)?;
     let _lock = take(directory)?;
-    let mut database = workspace::database(directory)?;
-    let mut kept = false;
+    let database = workspace::database(directory)?;
+    let objects = Files::new(directory)?;
+    let mut kept = None;
     let mut computer = None;
+    let mut broken = None;
     if fs::metadata(&database)?.len() > 0 {
         match current(&database) {
             Ok((messages, id)) => {
                 if messages > 0 {
-                    backup::copy(directory, keep.ok_or(Refused::KeepAsNeeded)?)?;
-                    kept = true;
+                    let keep = keep.ok_or(Refused::KeepAsNeeded)?;
+                    if fs::symlink_metadata(keep).is_ok() {
+                        return Err(Refused::KeepExists);
+                    }
+                    kept = Some(backup::copy(directory, keep)?);
                 }
                 computer = Some(id);
             }
-            // It cannot be kept as a backup, so it stays beside the restored one.
-            Err(Refused::Damaged) => {
-                let now = SystemTime::now()
-                    .duration_since(UNIX_EPOCH)
-                    .unwrap_or_default()
-                    .as_millis();
-                fs::rename(
-                    directory.join("state"),
-                    directory.join(format!("state-broken-{now}")),
-                )?;
-                database = workspace::database(directory)?;
-            }
+            Err(Refused::Damaged) => broken = Some(Broken::new(directory)?),
             Err(refused) => return Err(refused),
         }
     }
@@ -279,19 +290,67 @@ pub fn restore_with_hook(
     if let Some(id) = computer {
         restored.execute("UPDATE workspace SET host_id=?1", [id])?;
     }
-    let objects = Files::new(directory)?;
     for file in &files {
         objects.put_back(objects.stage(&fs::read(folder.path().join(&file.digest))?)?)?;
     }
     hook("after_files");
     // The only moment of change: all of it, or nothing.
-    let mut live = Connection::open(&database)?;
+    let mut live = Connection::open(match &broken {
+        Some(broken) => workspace::database(broken.new.path())?,
+        None => database,
+    })?;
     live.execute_batch(
         "PRAGMA synchronous=FULL; PRAGMA fullfsync=ON; PRAGMA checkpoint_fullfsync=ON;",
     )?;
     if Backup::new(&restored, &mut live)?.step(-1)? != StepResult::Done {
         return Err(Refused::CannotWrite);
     }
+    drop(live);
+    let set_aside = broken.map(|broken| broken.replace(directory)).transpose()?;
     hook("after_swap");
-    Ok((info, kept))
+    Ok(Restored {
+        info,
+        kept,
+        set_aside,
+    })
+}
+
+/// A chat whose database is damaged. Sandy may still show it, so it stays in the
+/// workspace with its files, beside the restored one.
+struct Broken {
+    aside: TempDir,
+    /// Where the restored database is written before it takes the place.
+    new: TempDir,
+}
+
+impl Broken {
+    fn new(directory: &Path) -> io::Result<Self> {
+        let aside = private_folder(directory, "damaged-")?;
+        let files = aside.path().join("files");
+        fs::create_dir(&files)?;
+        // Sandy removes the files that its database does not name. The same file
+        // under a second name takes no room.
+        for object in fs::read_dir(directory.join("files/objects"))? {
+            let object = object?;
+            fs::hard_link(object.path(), files.join(object.file_name()))?;
+        }
+        Ok(Self {
+            aside,
+            new: private_folder(directory, "restored-")?,
+        })
+    }
+
+    /// Says how the folder is called that has the damaged chat.
+    fn replace(self, directory: &Path) -> io::Result<String> {
+        let state = directory.join("state");
+        fs::rename(&state, self.aside.path().join("state"))?;
+        let aside = self.aside.keep();
+        if let Err(error) = fs::rename(self.new.path().join("state"), &state) {
+            fs::rename(aside.join("state"), &state)?;
+            return Err(error);
+        }
+        File::open(directory)?.sync_all()?;
+        let name = aside.file_name().unwrap_or_default();
+        Ok(name.to_string_lossy().into_owned())
+    }
 }

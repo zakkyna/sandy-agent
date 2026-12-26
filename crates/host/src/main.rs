@@ -52,13 +52,10 @@ fn main() {
         return;
     }
     if let Some(command @ ("backup" | "restore")) = args.first().and_then(|arg| arg.to_str()) {
-        let result = backup_or_restore(command, &args[1..]);
-        let refused = result.is_err();
-        println!(
-            "{}",
-            result.unwrap_or_else(|why| json!({"status":"refused","why":why}))
-        );
-        std::process::exit(refused.into());
+        let answer = backup_or_restore(command, &args[1..])
+            .unwrap_or_else(|why| json!({"status":"refused","why":why}));
+        println!("{answer}");
+        std::process::exit((answer["status"] != "ok").into());
     }
     let mut workspace = None;
     let mut runtime = None;
@@ -134,14 +131,26 @@ fn backup_or_restore(command: &str, args: &[OsString]) -> Result<Value, Refused>
             json!({"status":"ok","messages":saved.messages,"files":saved.files,"left_out":saved.left_out}),
         );
     }
-    let (info, kept) = if check {
-        (restore::prepare(file)?.info, false)
-    } else {
-        restore::restore(workspace, file, keep)?
-    };
-    Ok(
-        json!({"status":"ok","time":info.time,"messages":info.messages,"files":info.files,"left_out":info.left_out,"kept":kept}),
-    )
+    let about = |info: restore::Info| json!({"status":"ok","time":info.time,"messages":info.messages,"files":info.files,"left_out":info.left_out});
+    if check {
+        return Ok(about(restore::prepare(file)?.info));
+    }
+    let there = |keep: &Path| keep.symlink_metadata().is_ok();
+    let new = keep.is_some_and(|keep| !there(keep));
+    match restore::restore(workspace, file, keep) {
+        Ok(restored) => {
+            let mut answer = about(restored.info);
+            answer["kept"] = restored.kept.is_some().into();
+            answer["kept_left_out"] = restored.kept.map_or(0, |kept| kept.left_out).into();
+            answer["set_aside"] = restored.set_aside.into();
+            Ok(answer)
+        }
+        // It went wrong after the chat that is here was saved.
+        Err(why) if new && keep.is_some_and(there) => {
+            Ok(json!({"status":"refused","why":why,"kept":true}))
+        }
+        Err(why) => Err(why),
+    }
 }
 fn usage() -> ! {
     eprintln!(

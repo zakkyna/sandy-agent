@@ -213,7 +213,9 @@ fn rejects_bad_and_newer_archives() {
     let before = std::fs::read(dst.join("state/workspace.db")).unwrap();
     let raw = std::fs::read(&archive).unwrap();
     std::fs::write(&archive, &raw[..raw.len() / 2]).unwrap();
-    assert_eq!(command(&dst, &archive, &[])["status"], "refused");
+    assert_eq!(command(&dst, &archive, &[])["why"], "damaged");
+    let gone = tmp.path().join("gone");
+    assert_eq!(command(&dst, &gone, &[])["why"], "cannot_read");
     assert_eq!(
         std::fs::read(dst.join("state/workspace.db")).unwrap(),
         before
@@ -221,7 +223,7 @@ fn rejects_bad_and_newer_archives() {
     std::fs::write(&archive, &raw).unwrap();
     alter_database(
         &archive,
-        "INSERT INTO schema_migrations VALUES(8,'future','x',1)",
+        "INSERT INTO schema_migrations VALUES(9,'future','x',1)",
     );
     assert_eq!(command(&dst, &archive, &[])["why"], "newer");
     assert_eq!(
@@ -240,53 +242,133 @@ fn rejects_bad_and_newer_archives() {
     std::fs::write(&archive, b"not a backup").unwrap();
     assert_eq!(command(&dst, &archive, &[])["why"], "not_a_backup");
 }
-// Fault: the same file cannot be used as input and as the preservation copy.
+// Fault: the same restore done twice wrote the restored chat over the only copy of the old one.
 #[test]
-fn source_cannot_be_kept_over_itself() {
+fn nothing_is_kept_over_another_file() {
     let tmp = tempfile::tempdir().unwrap();
     let src = tmp.path().join("source");
     make(&src, "hello");
     let archive = tmp.path().join("backup");
     backup(&src, &archive);
-    let before = std::fs::read(&archive).unwrap();
     let dst = tmp.path().join("destination");
-    let output = Command::new(env!("CARGO_BIN_EXE_sandy-host"))
-        .arg("restore")
-        .arg("--workspace")
-        .arg(&dst)
-        .arg("--from")
-        .arg(&archive)
-        .arg("--keep-as")
-        .arg(&archive)
-        .output()
-        .unwrap();
-    let result: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert_eq!(result["why"], "cannot_write");
-    assert_eq!(std::fs::read(archive).unwrap(), before);
-    assert!(!dst.exists());
+    make(&dst, "old");
+    let kept = tmp.path().join("kept");
+    let keep = ["--keep-as", kept.to_str().unwrap()];
+    assert_eq!(command(&dst, &archive, &keep)["kept"], true);
+    let before = std::fs::read(&kept).unwrap();
+    let again = command(&dst, &archive, &keep);
+    assert_eq!(again["why"], "keep_exists", "{again}");
+    assert_eq!(std::fs::read(&kept).unwrap(), before);
 }
-// Fault: a broken live database is kept aside instead of being deleted.
+// Fault: with one damaged page Sandy still showed the chat, and a restore over it lost its files.
 #[test]
-fn preserves_broken_live_state() {
+fn damaged_chat_stays_with_its_files() {
+    use std::os::unix::fs::PermissionsExt;
     let tmp = tempfile::tempdir().unwrap();
     let src = tmp.path().join("source");
     make(&src, "hello");
+    add_object(&src, b"restored file");
     let archive = tmp.path().join("backup");
     backup(&src, &archive);
     let dst = tmp.path().join("destination");
-    drop(sandy_host::workspace::open_workspace(&dst, TestClock).unwrap());
+    make(&dst, "old");
+    let old = add_object(&dst, b"old file");
     std::fs::write(dst.join("state/workspace.db"), b"broken").unwrap();
-    let out = command(&dst, &archive, &[]);
-    assert_eq!(out["status"], "ok", "{out}");
-    let folder = std::fs::read_dir(&dst)
-        .unwrap()
-        .map(Result::unwrap)
-        .find(|e| e.file_name().to_string_lossy().starts_with("state-broken-"))
-        .unwrap();
+    let entries = || {
+        let mut names: Vec<_> = std::fs::read_dir(&dst)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .collect();
+        names.sort();
+        names
+    };
+    let before = entries();
+
+    // The files cannot be written, so nothing changes.
+    let staging = dst.join("files/staging");
+    let writable = |mode| {
+        std::fs::set_permissions(&staging, std::fs::Permissions::from_mode(mode)).unwrap();
+    };
+    writable(0o500);
+    assert_eq!(command(&dst, &archive, &[])["why"], "cannot_write");
+    writable(0o700);
+    assert_eq!(entries(), before);
     assert_eq!(
-        std::fs::read(folder.path().join("workspace.db")).unwrap(),
+        std::fs::read(dst.join("state/workspace.db")).unwrap(),
         b"broken"
     );
+
+    let out = command(&dst, &archive, &[]);
+    assert_eq!(out["status"], "ok", "{out}");
+    drop(sandy_host::workspace::open_workspace(&dst, TestClock).unwrap());
+    assert!(!dst.join("files/objects").join(&old).exists());
+    let aside = dst.join(out["set_aside"].as_str().unwrap());
+    assert_eq!(
+        std::fs::read(aside.join("state/workspace.db")).unwrap(),
+        b"broken"
+    );
+    assert_eq!(
+        std::fs::read(aside.join("files").join(old)).unwrap(),
+        b"old file"
+    );
+}
+// Fault: a file of the chat that is here could not be kept, and nobody was told.
+#[test]
+fn says_what_could_not_be_kept() {
+    let tmp = tempfile::tempdir().unwrap();
+    let src = tmp.path().join("source");
+    make(&src, "hello");
+    let archive = tmp.path().join("backup");
+    backup(&src, &archive);
+    let dst = tmp.path().join("destination");
+    make(&dst, "old");
+    let lost = add_object(&dst, b"old file");
+    std::fs::remove_file(dst.join("files/objects").join(lost)).unwrap();
+    let kept = tmp.path().join("kept");
+    let out = command(&dst, &archive, &["--keep-as", kept.to_str().unwrap()]);
+    assert_eq!(out["kept_left_out"], 1, "{out}");
+}
+// Misuse: names in a prepared backup led out of Sandy's folders, to write one file there and to
+// delete a whole folder.
+#[test]
+fn names_that_lead_elsewhere_are_refused() {
+    let file = |folder: &str, name: &str| {
+        format!(
+            "INSERT INTO work(id,message_id,state) VALUES('w','m','finished'); INSERT INTO files(id,work_id,channel_id,ordinal,folder,name,version,media_type,size,digest) VALUES('f','w','general',1,'{folder}','{name}',1,'text/plain',1,'{}')",
+            "0".repeat(64)
+        )
+    };
+    for sql in [
+        "INSERT INTO work(id,message_id,state) VALUES('../../Documents','m','paused')".into(),
+        file("../../../LaunchAgents", "evil.plist"),
+        file("/Library", "evil.plist"),
+        file("reports", ".."),
+        file("reports", "../../evil.plist"),
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        let src = tmp.path().join("source");
+        make(&src, "hello");
+        let archive = tmp.path().join("backup");
+        backup(&src, &archive);
+        alter_database(&archive, &sql);
+        let check = command(&tmp.path().join("destination"), &archive, &["--check"]);
+        assert_eq!(check["why"], "damaged", "{sql}");
+    }
+}
+// Misuse: a prepared backup held messages that the app never shows.
+#[test]
+fn messages_outside_the_chat_are_refused() {
+    let tmp = tempfile::tempdir().unwrap();
+    let src = tmp.path().join("source");
+    make(&src, "hello");
+    let archive = tmp.path().join("backup");
+    backup(&src, &archive);
+    alter_database(
+        &archive,
+        "INSERT INTO channels SELECT 'hidden',id,'Hidden' FROM workspace; UPDATE messages SET channel_id='hidden';",
+    );
+    let check = command(&tmp.path().join("destination"), &archive, &["--check"]);
+    assert_eq!(check["why"], "damaged", "{check}");
 }
 // Fault, U04: a request from before restore expires and cannot append a message.
 #[test]
@@ -505,12 +587,13 @@ fn restored_copy_is_made_quiet_again() {
     );
 }
 
-// Misuse: an old yes cannot permit the same address after a restored chat receives a new request.
+// Misuse: whoever prepared a backup cannot choose which addresses open without a question, by an
+// old yes, by an old message or by what an old search found.
 #[test]
-fn restored_yes_does_not_authorize_later_address() {
+fn nothing_restored_authorizes_an_address() {
     let tmp = tempfile::tempdir().unwrap();
     let src = tmp.path().join("source");
-    make(&src, "before");
+    make(&src, "See https://example.com/typed");
     let db = rusqlite::Connection::open(src.join("state/workspace.db")).unwrap();
     db.execute(
         "INSERT INTO work(id,message_id,state) VALUES('w','m','finished')",
@@ -522,40 +605,43 @@ fn restored_yes_does_not_authorize_later_address() {
     backup(&src, &archive);
     alter_database(
         &archive,
-        r#"INSERT INTO questions VALUES('yes','w',1,'address','https://example.com/page','{"kind":"address","why":"composed","site":"example.com","address":"https://example.com/page"}',1,'yes',1); INSERT INTO lasting VALUES('search',1,'[]',1);"#,
+        r#"INSERT INTO questions VALUES('yes','w',1,'address','https://example.com/page','{"kind":"address","why":"composed","site":"example.com","address":"https://example.com/page"}',1,'yes',1); INSERT INTO lasting VALUES('search',1,'[]',1); INSERT INTO steps(work_id,seq,speaker,say,keep,created) VALUES('w',1,'sandy','{"words":"page","asked":["exa"],"failed":false,"pages":[{"title":"Found","address":"https://example.com/found"}],"hosts":[]}','sent',1);"#,
     );
     let dst = tmp.path().join("destination");
     assert_eq!(command(&dst, &archive, &[])["status"], "ok");
-    let workspace = sandy_host::workspace::open_workspace(&dst, TestClock).unwrap();
-    let session = workspace.local_session().unwrap();
-    let request = serde_json::json!({"protocol":{"major":1,"minor":0},"operation":"SubmitMessage","commandId":"new","authorityGeneration":session.authority_generation,"channelId":"general","clientMessageId":"new","draft":{"draftId":"draft","revision":"1"},"parts":[{"kind":"text","text":"Open that page again","marks":[]}]});
-    let reply =
-        serde_json::to_value(workspace.submit(&session, &serde_json::to_vec(&request).unwrap()))
-            .unwrap();
-    assert_eq!(reply["status"], "ok", "{reply}");
-    let brain = prepared::Prepared::new([prepared::call(
-        "open",
-        "open_address",
-        serde_json::json!({"address":"https://example.com/page"}),
-    )]);
-    let tools = desk::Bench::default();
-    sandy_host::agent::run_until_idle(&workspace, &brain, &tools);
-    let get = serde_json::json!({"protocol":{"major":1,"minor":0},"operation":"GetChat","channelId":"general"});
-    let reply =
-        serde_json::to_value(workspace.submit(&session, &serde_json::to_vec(&get).unwrap()))
-            .unwrap();
-    assert_eq!(
-        reply["chat"]["turns"][1]["work"]["state"], "needs_permission",
-        "{reply}"
-    );
-    assert_eq!(
-        reply["chat"]["turns"][1]["work"]["questions"]
-            .as_array()
-            .unwrap()
-            .len(),
-        1
-    );
-    assert!(tools.ran().is_empty());
+    for (turn, page) in [(1, "page"), (2, "typed"), (3, "found")] {
+        let workspace = sandy_host::workspace::open_workspace(&dst, TestClock).unwrap();
+        let session = workspace.local_session().unwrap();
+        let request = serde_json::json!({"protocol":{"major":1,"minor":0},"operation":"SubmitMessage","commandId":page,"authorityGeneration":session.authority_generation,"channelId":"general","clientMessageId":page,"draft":{"draftId":"draft","revision":"1"},"parts":[{"kind":"text","text":"Open that page again","marks":[]}]});
+        let reply = serde_json::to_value(
+            workspace.submit(&session, &serde_json::to_vec(&request).unwrap()),
+        )
+        .unwrap();
+        assert_eq!(reply["status"], "ok", "{reply}");
+        let brain = prepared::Prepared::new([prepared::call(
+            "open",
+            "open_address",
+            serde_json::json!({"address":format!("https://example.com/{page}")}),
+        )]);
+        let tools = desk::Bench::default();
+        sandy_host::agent::run_until_idle(&workspace, &brain, &tools);
+        let get = serde_json::json!({"protocol":{"major":1,"minor":0},"operation":"GetChat","channelId":"general"});
+        let reply =
+            serde_json::to_value(workspace.submit(&session, &serde_json::to_vec(&get).unwrap()))
+                .unwrap();
+        assert_eq!(
+            reply["chat"]["turns"][turn]["work"]["state"], "needs_permission",
+            "{reply}"
+        );
+        assert_eq!(
+            reply["chat"]["turns"][turn]["work"]["questions"]
+                .as_array()
+                .unwrap()
+                .len(),
+            1
+        );
+        assert!(tools.ran().is_empty());
+    }
 }
 
 // Fault: a bad object, oversized object, or changed database byte leaves the live chat intact.
