@@ -37,7 +37,7 @@ class MainFlutterWindow: NSWindow, NSDraggingDestination {
     guard volume?.volumeIsReadOnly == true else { return }
     let alert = NSAlert()
     alert.messageText =
-      Locale.preferredLanguages.first?.hasPrefix("id") == true
+      speaksIndonesian(Locale.preferredLanguages)
       ? "Tarik Sandy ke folder Aplikasi, lalu buka dari sana."
       : "Drag Sandy to the Applications folder, then open it there."
     NSApp.activate(ignoringOtherApps: true)

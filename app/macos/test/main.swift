@@ -336,6 +336,18 @@ words.end(one)
 check(words.text == "satu dua tiga empat", "the late words of the old task stand in their place")
 check(words.settled == "satu dua tiga".utf16.count, "and are settled")
 
+// Use: a Mac set to Javanese or Sundanese first and Indonesian second. The alert
+// on the disk image speaks what the app will speak.
+for (languages, indonesian) in [
+  (["jv-ID", "id-ID", "en-US"], true),
+  (["su-ID", "id-ID"], true),
+  (["id-ID", "en-US"], true),
+  (["en-US", "id-ID"], false),
+  (["fr-FR", "en-US"], false),
+] {
+  check(speaksIndonesian(languages) == indonesian, "the alert's language for \(languages)")
+}
+
 boards.forEach { $0.releaseGlobally() }
 try? files.removeItem(at: work)
 print(failed == 0 ? "All passed" : "\(failed) FAILED")
