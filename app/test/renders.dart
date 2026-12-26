@@ -226,11 +226,18 @@ const _steps = [
 class _Program extends FakeHost {
   late Uint8List page;
 
+  /// Why a request that is sent finds no program, when set.
+  NoHelper? gone;
+
   @override
-  Future<HostReply> exchange(Map<String, Object?> request) async =>
-      request['operation'] == 'ReadFile' && request['page'] != null
-      ? ArtifactReply(Uint8List.sublistView(page, request['offset']! as int))
-      : super.exchange(request);
+  Future<HostReply> exchange(Map<String, Object?> request) async {
+    if (gone case final why? when request['operation'] == 'SubmitMessage') {
+      throw why;
+    }
+    return request['operation'] == 'ReadFile' && request['page'] != null
+        ? ArtifactReply(Uint8List.sublistView(page, request['offset']! as int))
+        : super.exchange(request);
+  }
 }
 
 Future<void> _load(String family, List<String> files) async {
@@ -415,6 +422,46 @@ void main() {
         'writing': _told(stage.id),
       }),
     ),
+    // A message to pass on, set apart as a quote.
+    'quote': (tester, stage) async => stage.host.show(
+      turns: _talk(
+        stage.id,
+        work('finished'),
+        answer(
+          stage.id
+              ? 'Ini pesan untuk grup warga:\n\n> Halo tetangga! Minggu ini '
+                    'kita **kerja bakti** bersama.\n>\n> - Sabtu pukul 07.00\n'
+                    '> - Bawa sapu dan sarung tangan\n\n'
+                    'Mau dibuat lebih pendek?'
+              : 'Here is the message for the group:\n\n> Hello neighbours! '
+                    'This week we **clean up** together.\n>\n> - Saturday at '
+                    '7 am\n> - Bring a broom and gloves\n\n'
+                    'Should it be shorter?',
+        ),
+      ),
+    ),
+    // The three reasons why there is no helper, and what is typed then.
+    for (final (name, why) in const [
+      ('failed', NoHelper.failed),
+      ('newer', NoHelper.newerChats),
+      ('moved', NoHelper.moved),
+    ])
+      name: (tester, stage) async {
+        // A newer Sandy's chats cannot be read, so none is shown.
+        if (why != NoHelper.newerChats) {
+          stage.host.show(turns: _talk(stage.id));
+        }
+        stage.host
+          ..gone = why
+          ..news.add(UnreachableReply(why));
+        await tester.pumpAndSettle();
+        await tester.enterText(
+          find.byKey(const Key('composer')),
+          stage.id ? 'Buat lebih pendek' : 'Make it shorter',
+        );
+        await tester.pump();
+        await tester.tap(find.byKey(const Key('send')));
+      },
     // The plus menu while nothing is searched for.
     'search': (tester, stage) async {
       stage.host
