@@ -263,8 +263,13 @@ fn one(
     if PICTURES.contains(&extension) {
         let seen = reader::ask("picture", file, None, stop)?;
         pictures.push(picture(&seen)?);
+        // Programs such as sips give the size from before a viewer turns it.
+        let stored = match seen["stored"].as_str() {
+            None | Some("") => String::new(),
+            Some(size) => format!("; stored as {size} with an orientation tag"),
+        };
         text.push_str(&format!(
-            " (picture {} x {}, shown as a viewer shows it)\nText seen in it:\n{}",
+            " (picture {} x {}, shown as a viewer shows it{stored})\nText seen in it:\n{}",
             seen["width"],
             seen["height"],
             seen_in(&seen)

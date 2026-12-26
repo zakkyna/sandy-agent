@@ -2029,6 +2029,30 @@ for f in out/*.none; do echo "$f"; done
         assert!(!text.contains("sysctlbyname"), "{text}");
     }
 
+    // Use: a person sends photos their phone held upright. Programs give the size
+    // from before the turn, and a model spent four requests on why the two differ.
+    #[test]
+    fn a_photo_turned_by_its_tag_says_how_it_is_stored() {
+        reader();
+        let job = Job::new().with("attached/a.ppm", "P3 2 1 255 0 0 0 0 0 0");
+        job.sh("sips -s format jpeg -z 40 80 attached/a.ppm --out work/flat.jpg >/dev/null");
+        let flat = fs::read(job.path("work/flat.jpg")).unwrap();
+        // Orientation 6: a viewer turns it to the right.
+        let tag = b"\xff\xe1\0\x22Exif\0\0II*\0\x08\0\0\0\x01\0\x12\x01\x03\0\x01\0\0\0\x06\0\0\0\0\0\0\0";
+        let turned = [&flat[..2], tag, &flat[2..]].concat();
+        let job = job.with("attached/turned.jpg", turned);
+        let seen = job.read("attached/turned.jpg");
+        assert!(
+            seen.contains("(picture 40 x 80, shown as a viewer shows it; stored as 80 x 40 with an orientation tag)"),
+            "{seen}"
+        );
+        let seen = job.read("work/flat.jpg");
+        assert!(
+            seen.contains("(picture 80 x 40, shown as a viewer shows it)"),
+            "{seen}"
+        );
+    }
+
     /// A PDF whose page draws a form that draws the next one twice, `deep` times.
     fn nested_forms(deep: usize) -> Vec<u8> {
         let form = |number: usize| {
