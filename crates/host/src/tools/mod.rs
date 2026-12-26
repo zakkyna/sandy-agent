@@ -1,11 +1,21 @@
 //! The general tools. Everything they touch lies in the folder of one job.
+mod compare;
 #[cfg(target_os = "macos")]
 mod confine;
+#[cfg(target_os = "macos")]
+mod maker;
 mod office;
 #[cfg(target_os = "macos")]
 mod program;
 mod read;
 mod reader;
+
+pub(crate) use compare::{Difference, NAME as COMPARE_FILES, card, difference};
+#[cfg(target_os = "macos")]
+pub(crate) use maker::BUSY;
+pub(crate) use read::cut_note;
+#[cfg(target_os = "macos")]
+pub(crate) use reader::warm_up;
 
 use sandy_core::agent::{Call, Opened, Outcome, ToolSpec, Tools};
 use sandy_core::policy::gate::Kind;
@@ -36,6 +46,42 @@ const RUNS: [&str; 11] = [
     "pkg",
     "dmg",
 ];
+/// Endings of folders that macOS takes for one thing to open, beside those of
+/// `RUNS`.
+const PACKAGES: [&str; 16] = [
+    "app",
+    "bundle",
+    "prefpane",
+    "scptd",
+    "plugin",
+    "saver",
+    "framework",
+    "kext",
+    "appex",
+    "action",
+    "mpkg",
+    "qlgenerator",
+    "mdimporter",
+    "service",
+    "wdgt",
+    "xpc",
+];
+
+fn runs(kind: &str) -> String {
+    format!(
+        "A .{kind} file runs or installs something when it is opened, so it cannot be handed over."
+    )
+}
+
+/// Why nothing in this folder of a made file can be handed over: macOS would
+/// show it, or one above it, as one thing that runs or installs.
+pub(crate) fn one_thing(folder: &str) -> Option<String> {
+    folder.split('/').find_map(|part| {
+        let kind = extension(Path::new(part));
+        (PACKAGES.contains(&kind.as_str()) || RUNS.contains(&kind.as_str())).then(|| runs(&kind))
+    })
+}
+
 /// Names that promise a format which plain text is not.
 const NOT_TEXT: [&str; 16] = [
     "pdf", "docx", "doc", "xlsx", "xls", "pptx", "ppt", "odt", "ods", "odp", "pages", "numbers",
@@ -71,10 +117,11 @@ impl Toolbox {
         {
             let needed = required.is_some_and(|all| all.iter().any(|one| one == name.as_str()));
             match arguments.get(name) {
-                // Nothing said for what may be left out.
-                None | Some(Value::Null) if !needed => {
+                // Nothing said for what may be left out, also as an empty text.
+                Some(value) if !needed && (value.is_null() || value == "") => {
                     arguments.remove(name);
                 }
+                None if !needed => {}
                 None => return Err(format!("{name} is missing. {}", form(name, want))),
                 Some(value) => {
                     let value = fit(value, want)
@@ -264,6 +311,11 @@ fn list_files(job: &Job, stop: &dyn Cancellation) -> Outcome {
             {
                 text.push_str(&format!(", {} x {}", size["width"], size["height"]));
             }
+            match extension(&path).as_str() {
+                "svg" => text.push_str(", SVG drawing"),
+                "html" | "htm" => text.push_str(", web page"),
+                _ => {}
+            }
             text.push_str(")\n");
         }
     }
@@ -302,8 +354,15 @@ fn write_file(job: &Job, name: &str, content: &str) -> Result<Outcome, String> {
     let name = draft_name(name)?;
     let kind = extension(Path::new(name));
     if NOT_TEXT.contains(&kind.as_str()) || PICTURES.contains(&kind.as_str()) {
+        let how = if !cfg!(target_os = "macos") {
+            "Use"
+        } else if matches!(kind.as_str(), "pdf" | "png") {
+            "Make it with make_document from HTML, or use"
+        } else {
+            "Make it with run_program, or use"
+        };
         return Err(format!(
-            "A .{kind} file is not text, so it would not open. Make it with run_program, or use a name such as .md, .txt, .csv or .html."
+            "A .{kind} file is not text, so it would not open. {how} a name such as .md, .txt, .csv or .html."
         ));
     }
     let mut within = String::from("out");
@@ -362,6 +421,7 @@ fn dispatch(folder: &Path, call: &Call, stop: &dyn Cancellation) -> Result<Outco
     };
     match call.tool.as_str() {
         "list_files" => Ok(list_files(&job, stop)),
+        compare::NAME => compare::compare_files(&job, text("original")?, text("new")?, stop),
         "read_file" => {
             let paths: Vec<&str> = arguments["paths"]
                 .as_array()
@@ -385,6 +445,10 @@ fn dispatch(folder: &Path, call: &Call, stop: &dyn Cancellation) -> Result<Outco
         "run_program" => program::run_program(&job, text("language")?, text("code")?, stop),
         #[cfg(not(target_os = "macos"))]
         "run_program" => Err("Running programs is not available on this computer yet.".into()),
+        #[cfg(target_os = "macos")]
+        "make_document" => maker::make_document(&job, arguments, stop),
+        #[cfg(not(target_os = "macos"))]
+        "make_document" => Err("Making documents is not available on this computer yet.".into()),
         other => Err(format!("There is no tool named {other}.")),
     }
 }
@@ -393,6 +457,14 @@ impl Tools for Toolbox {
     fn specs(&self) -> Vec<ToolSpec> {
         let string = json!({"type": "string"});
         let number = json!({"type": "integer", "minimum": 0});
+        let other_files = if cfg!(target_os = "macos") {
+            "; make a PDF or PNG picture with make_document and the others with run_program"
+        } else {
+            ""
+        };
+        let writes = format!(
+            "Save text (plain text, Markdown, CSV, HTML, SVG ...) as a new file in out/; name may begin with folders, such as 2026-03/list.csv. It cannot make a PDF, Word, sheet or picture file{other_files}."
+        );
         let mut specs = vec![
             spec(
                 "list_files",
@@ -404,7 +476,7 @@ impl Tools for Toolbox {
             spec(
                 "read_file",
                 Kind::Read,
-                "Read up to 20 files of the job at once: text, PDF, Word, spreadsheet, presentation, web page, picture. A picture comes back as a picture you can see, with the text found in it. look=true shows a page of a PDF or Word file as it looks (page chooses which, counted from 1). Long text is cut; continue with offset.",
+                "Read up to 20 files of the job at once: text, PDF, Word, spreadsheet, presentation, web page, picture. A picture comes back as a picture you can see, with the text found in it. look=true shows a page of a PDF or Word file as it looks (page chooses which, counted from 1), and a web page or SVG drawing as a picture. Long text is cut; continue with offset.",
                 json!({
                     "paths": {"type": "array", "items": string, "minItems": 1, "maxItems": 20},
                     "look": {"type": "boolean"},
@@ -416,12 +488,26 @@ impl Tools for Toolbox {
             spec(
                 "write_file",
                 Kind::Write,
-                "Save text (plain text, Markdown, CSV, HTML, SVG ...) as a new file in out/; name may begin with folders, such as 2026-03/list.csv. It cannot make a PDF, Word, sheet or picture file; use run_program for those.",
+                &writes,
                 json!({"name": string, "text": string}),
                 &["name", "text"],
             ),
         ];
         if cfg!(target_os = "macos") {
+            specs.push(spec(
+                "make_document",
+                Kind::Write,
+                "Make a PDF or a PNG picture in out/ from HTML and CSS: the way to a letter, an invoice, a table, a chart (as inline SVG) or a sheet of pictures. The ending of name, .pdf or .png, chooses which. Give html, or source (an .html or .svg file of the job). File names inside are paths of the job folder, such as attached/photo.jpg; an .svg file, or a page from attached/, cannot load other files. Nothing from the internet loads and scripts do not run. An @page rule with a size or margins counts over paper and landscape. width is of a PNG, in pixels.",
+                json!({
+                    "name": string,
+                    "html": string,
+                    "source": string,
+                    "paper": {"type": "string", "enum": ["A4", "Letter"]},
+                    "landscape": {"type": "boolean"},
+                    "width": number,
+                }),
+                &["name"],
+            ));
             specs.push(spec(
                 "run_program",
                 Kind::Run,
@@ -430,6 +516,7 @@ impl Tools for Toolbox {
                 &["language", "code"],
             ));
         }
+        specs.push(compare::tool());
         specs
     }
 
@@ -438,15 +525,17 @@ impl Tools for Toolbox {
         // A call that does not fit does not run; its names are read as they came.
         let call = self.fitted(call).unwrap_or_else(|_| call.clone());
         match call.tool.as_str() {
-            "read_file" => {
+            "read_file" | compare::NAME => {
                 let Ok(job) = Job::new(folder) else {
                     return Vec::new();
                 };
+                let compared = ["original", "new"].map(|name| &call.arguments[name]);
                 call.arguments["paths"]
                     .as_array()
                     .into_iter()
                     .flatten()
                     .take(20)
+                    .chain(compared)
                     .filter_map(|p| job.file(p.as_str()?).ok())
                     // A draft read back is not a file the person knows.
                     .filter(|p| {
@@ -457,7 +546,7 @@ impl Tools for Toolbox {
                     .filter_map(|p| file_name(&p))
                     .collect()
             }
-            "write_file" => call.arguments["name"]
+            "write_file" | "make_document" => call.arguments["name"]
                 .as_str()
                 .and_then(|n| draft_name(n).ok())
                 .map(String::from)
@@ -465,6 +554,14 @@ impl Tools for Toolbox {
                 .collect(),
             _ => Vec::new(),
         }
+    }
+
+    fn lines(&self, file: &Path, stop: &dyn Cancellation) -> Option<Vec<String>> {
+        read::lines(file, stop)
+    }
+
+    fn to_read_first(&self, folder: &Path, files: &[String]) -> Vec<String> {
+        Job::new(folder).map_or_else(|_| Vec::new(), |job| read::first(&job, files))
     }
 
     fn run(&self, folder: &Path, call: &Call, stop: &dyn Cancellation) -> Outcome {
@@ -518,6 +615,14 @@ pub(crate) fn page_picture(
     page: u64,
     stop: &dyn Cancellation,
 ) -> Result<Vec<u8>, String> {
+    let mut head = Vec::new();
+    fs::File::open(file)
+        .and_then(|f| f.take(1024).read_to_end(&mut head))
+        .map_err(|e| e.to_string())?;
+    // A PDF says so near its start; anything else is a web page or a drawing.
+    if !head.windows(5).any(|at| at == b"%PDF-") {
+        return maker::picture(file, None, stop).map(|(png, _)| png);
+    }
     let seen = reader::ask("page", file, Some(page), stop)?;
     seen["picture"]
         .as_str()
@@ -533,9 +638,7 @@ fn opened(file: &Path, stop: &dyn Cancellation) -> Result<Opened, String> {
     }
     let kind = extension(file);
     if RUNS.contains(&kind.as_str()) {
-        return Err(format!(
-            "A .{kind} file runs or installs something when it is opened, so it cannot be handed over."
-        ));
+        return Err(runs(&kind));
     }
     let mut head = [0; 32];
     let read = fs::File::open(file)
@@ -605,6 +708,15 @@ fn opened(file: &Path, stop: &dyn Cancellation) -> Result<Opened, String> {
             let bytes = fs::read(file).map_err(|e| e.to_string())?;
             office::rtf_opens(&bytes)?;
             "application/rtf"
+        }
+        // Neither is opened by the app; on a Mac its card shows a picture.
+        "svg" | "html" | "htm" => {
+            pages = cfg!(target_os = "macos").then_some(1);
+            if kind == "svg" {
+                "image/svg+xml"
+            } else {
+                "text/html"
+            }
         }
         // Opening such a file could run something: the app only shows where it is.
         _ => "application/octet-stream",

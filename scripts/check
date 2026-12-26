@@ -3,8 +3,8 @@
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
-# What sandy-host reads documents and pictures with lies beside it.
-build_reader() {
+# What sandy-host reads and makes documents and pictures with lies beside it.
+build_helpers() {
   if [[ "$(uname)" == Darwin ]]; then
     mkdir -p target/debug
     native/build.sh target/debug
@@ -14,7 +14,7 @@ build_reader() {
 check_rust() {
   cargo fmt --all -- --check
   cargo clippy --workspace --all-targets --locked -- -D warnings
-  build_reader
+  build_helpers
   # Every failure at once: Linux is seen only on GitHub.
   cargo test --workspace --locked --no-fail-fast
   core_tree=$(cargo tree --locked -p sandy-core -e normal)
@@ -36,7 +36,7 @@ if edges != {("sandy-host", "sandy-core")}:
 check_app() {
   # The app's tests run the real program.
   cargo build -p sandy-host --locked
-  build_reader
+  build_helpers
   export SANDY_HOST="$PWD/target/debug/sandy-host"
   cd app
   flutter pub get --enforce-lockfile

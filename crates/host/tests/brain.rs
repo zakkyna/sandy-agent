@@ -101,10 +101,44 @@ fn a_request_goes_out_whole_and_an_answer_comes_back() {
         input[0]["content"][0]["text"],
         "When is it due?\n\nAttached files: attached/bill.pdf"
     );
+    // The files are Sandy's note, not words of the assistant's: it would copy
+    // them into its answers.
     assert_eq!(input[1]["role"], "assistant");
+    assert_eq!(input[1]["content"][0]["text"], "Here.");
+    assert_eq!(input[2]["role"], "user");
+    let note = input[2]["content"][0]["text"].as_str().unwrap();
+    assert!(note.contains("results/a.pdf"), "{note}");
     // The templates of local models take a system message only at the start,
     // so a program on this computer hears Sandy as a user.
-    assert_eq!(input[2]["role"], "user");
+    assert_eq!(input[3]["role"], "user");
+}
+
+// Fault: a free model ends its answers with the line of files the program had
+// put under its earlier ones. Nothing but the answer is the assistant's, also
+// when it is sent back as its maker kept it, and when it said nothing.
+#[test]
+fn a_list_of_files_is_never_in_the_assistants_words() {
+    let maker = Maker::serve(|_| Reply::Events(events(&[answer("ok")], 1, 1)));
+    let (_folder, brain) = open(&maker.url);
+    let said = |text: &str, keep: Option<String>| Entry::Said {
+        text: text.into(),
+        files: vec!["results/b.csv".into()],
+        keep,
+    };
+    for entry in [
+        said("", None),
+        said("Done.", Some(json!([answer("Done.")]).to_string())),
+    ] {
+        ask(&brain, &[person("Make it"), entry, person("Again")]).unwrap();
+        let input = maker.requests().pop().unwrap().json()["input"].clone();
+        let (note, own): (Vec<_>, Vec<_>) = input
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|item| item.to_string().contains("results/b.csv"))
+            .partition(|item| item["role"] == "user");
+        assert_eq!((note.len(), own.len()), (1, 0), "{input}");
+    }
 }
 
 // Use: Sandy reads a picture for the person. What the model thought and asked
@@ -144,6 +178,7 @@ fn a_call_goes_back_with_its_reasoning_and_its_picture() {
             outcome: Outcome::Done {
                 text: "page 1".into(),
                 pictures: vec![Picture {
+                    name: "attached/bill.pdf, page 1".into(),
                     media_type: "image/png".into(),
                     bytes: b"abc".to_vec(),
                 }],
@@ -161,6 +196,7 @@ fn a_call_goes_back_with_its_reasoning_and_its_picture() {
     assert_eq!(
         input[3]["output"],
         json!([{"type":"input_text","text":"page 1"},
+               {"type":"input_text","text":"Picture: attached/bill.pdf, page 1"},
                {"type":"input_image","image_url":"data:image/png;base64,YWJj"}])
     );
     assert_eq!(input.as_array().unwrap().len(), 4);

@@ -240,9 +240,12 @@ class BrainReply extends HostReply {
 enum ToolKind { read, write, run }
 
 class Doing {
-  const Doing(this.kind, [this.file]);
+  const Doing(this.kind, [this.file, this.count]);
   final ToolKind kind;
   final String? file;
+
+  /// How many files it is about, when more than one.
+  final int? count;
 }
 
 /// Why a job stands still.
@@ -288,6 +291,7 @@ class MadeFile {
     this.size = 0,
     this.pages,
     this.folder = '',
+    this.changed,
   });
   final String fileId, name, mediaType;
 
@@ -298,14 +302,42 @@ class MadeFile {
 
   /// There only when the program can picture the first page.
   final int? pages;
+
+  /// What the program found changed against the file it was made from. Null
+  /// when nothing was compared or nothing differs.
+  final Changed? changed;
+}
+
+/// Counts are of all lines. [lines] holds the first of them: a line that is
+/// only new has no line before, one that is only gone no line after.
+class Changed {
+  const Changed(
+    this.against,
+    this.changed,
+    this.added,
+    this.gone,
+    this.lines, {
+    this.given = false,
+  });
+
+  /// [against] is a file the person gave, not one Sandy made before.
+  final bool given;
+
+  /// The name the person knows the other file by.
+  final String against;
+  final int changed, added, gone;
+  final List<(String?, String?)> lines;
 }
 
 /// How often a kind of tool ran and the files it read or made.
 class Did {
-  const Did(this.kind, this.times, this.files);
+  const Did(this.kind, this.times, this.files, {this.unread = const []});
   final ToolKind kind;
   final int times;
   final List<String> files;
+
+  /// Of the files it was to read, those it could not open.
+  final List<String> unread;
 }
 
 class Answer {
@@ -550,7 +582,11 @@ WorkItem _workItem(Map<Object?, Object?> item) {
     _as<String>(item['revision']),
     doing: doing == null
         ? null
-        : Doing(_kind(doing['kind']), _as<String?>(doing['file'])),
+        : Doing(
+            _kind(doing['kind']),
+            _as<String?>(doing['file']),
+            _as<int?>(doing['count']),
+          ),
     trouble: trouble == null ? null : _as<Trouble>(_trouble[trouble['code']]),
     until: until == null ? null : DateTime.fromMillisecondsSinceEpoch(until),
   );
@@ -581,12 +617,34 @@ MadeFile _file(Map<Object?, Object?> file) => MadeFile(
   size: _as<int>(file['size']),
   pages: _as<int?>(file['pages']),
   folder: _as<String?>(file['folder']) ?? '',
+  changed: _changed(_as<Map<Object?, Object?>?>(file['changed'])),
 );
+
+Changed? _changed(Map<Object?, Object?>? changed) => changed == null
+    ? null
+    : Changed(
+        _as<String>(changed['against']),
+        _as<int>(changed['changed']),
+        _as<int>(changed['added']),
+        _as<int>(changed['gone']),
+        [
+          for (final line in _as<List<Object?>>(changed['lines']))
+            (
+              _as<String?>(_as<Map<Object?, Object?>>(line)['before']),
+              _as<String?>(_as<Map<Object?, Object?>>(line)['after']),
+            ),
+        ],
+        given: _as<bool?>(changed['given']) ?? false,
+      );
 
 Did _did(Map<Object?, Object?> did) => Did(
   _kind(did['kind']),
   _as<int>(did['times']),
   [for (final name in _as<List<Object?>>(did['files'])) _as<String>(name)],
+  unread: [
+    for (final name in _as<List<Object?>?>(did['unread']) ?? const [])
+      _as<String>(name),
+  ],
 );
 
 /// Asks for the whole chat of General.

@@ -92,6 +92,20 @@ class FakeHost implements HostClient {
   }
 }
 
+/// A program that draws something else when it is first asked for a picture.
+class _BusyOnce extends FakeHost {
+  bool _busy = true;
+
+  @override
+  Future<HostReply> exchange(Map<String, Object?> request) async {
+    if (request['operation'] == 'ReadFile' && _busy) {
+      _busy = false;
+      return const RefusedReply('expired');
+    }
+    return super.exchange(request);
+  }
+}
+
 /// A picture of one white dot.
 final onePixel = base64.decode(
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8/58BAwAI'
@@ -229,6 +243,30 @@ Future<void> Function(String, Uint8List, {bool reveal}) opener(
 }
 
 void main() {
+  // Use: a drawing is handed over while Sandy draws a page for another request.
+  test('a picture that had to wait is asked for again', () async {
+    final host = _BusyOnce()
+      ..turns = [
+        turn(
+          'm1',
+          'Draw it',
+          work: work('finished'),
+          reply: answer(
+            'Here.',
+            files: [file('chart.svg', 'image/svg+xml', pages: 1)],
+          ),
+        ),
+      ];
+    final chat = Chat(host);
+    final reply = await host.exchange({'operation': 'GetChat'}) as ChatReply;
+    chat.take(reply);
+    await pumpEventQueue();
+    expect(chat.pictures, isEmpty);
+    chat.take(reply);
+    await pumpEventQueue();
+    expect(chat.pictures.values.single, isA<MemoryImage>());
+  });
+
   // Use: the first start. The box, and the one step to connect, are in view on
   // a laptop and on a phone, and nothing is opened or asked for by itself.
   testWidgets('the first screen shows the box and two short ways', (
@@ -1420,6 +1458,11 @@ void main() {
       );
       await tester.pump();
       expect(find.text(summary), findsOneWidget);
+      // A tall set starts with its list closed.
+      await tester.ensureVisible(byKey('file-list'));
+      await tester.tap(byKey('file-list'));
+      await tester.pump();
+      await tester.pump();
       for (final name in ['2026-10', '2026-11', 'Receipts/2026-12']) {
         expect(find.text(name), findsOneWidget);
       }
@@ -1446,8 +1489,8 @@ void main() {
     tester,
   ) async {
     for (final (language, label) in const [
-      ('en-US', 'Open 19 files in a temporary folder'),
-      ('id-ID', 'Buka 19 file di folder sementara'),
+      ('en-US', 'Look without saving'),
+      ('id-ID', 'Lihat tanpa menyimpan'),
     ]) {
       final (_, opened) = await start(
         tester,
@@ -1498,7 +1541,7 @@ void main() {
         ),
       ],
     );
-    await tester.tap(find.text('Open 2 files in a temporary folder'));
+    await tester.tap(find.text('Look without saving'));
     await tester.pumpAndSettle();
     expect(opened.sets.single.$2, ['a.csv', 'b.csv']);
     await tester.tap(byKey('reveal-file_b.csv'));

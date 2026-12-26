@@ -15,6 +15,7 @@ import 'draft.dart';
 import 'files.dart' show fileIcon;
 import 'l10n/app_localizations.dart';
 import 'markdown.dart';
+import 'ports.dart';
 import 'result.dart';
 import 'theme.dart';
 import 'work.dart';
@@ -42,7 +43,31 @@ class Chat extends ChangeNotifier {
 
   /// What the person has opened up: a long list, or a folder of an answer.
   final unfolded = <Object>{};
+
+  /// What came of saving, by the file, or by the message for all its files.
+  final kept = <String, Kept>{};
+
+  /// What is being saved just now, named as in [kept].
+  final saving = <String>{};
   bool _disposed = false;
+
+  void keep(String key, Kept came) {
+    if (_disposed) return;
+    kept[key] = came;
+    notifyListeners();
+  }
+
+  /// False when [key] is being saved already.
+  bool startSaving(String key) {
+    if (!saving.add(key)) return false;
+    notifyListeners();
+    return true;
+  }
+
+  void endSaving(String key) {
+    saving.remove(key);
+    if (!_disposed) notifyListeners();
+  }
 
   void take(ChatReply next) {
     turns = next.turns;
@@ -95,6 +120,7 @@ class Chat extends ChangeNotifier {
 /// One line about what Sandy does now, in the app's words.
 String doingWords(AppLocalizations t, Doing? doing) => switch (doing) {
   null => t.doingThinking,
+  Doing(kind: ToolKind.read, :final count?) => t.doingRead(t.fileCount(count)),
   Doing(kind: ToolKind.read, :final file?) => t.doingRead(file),
   Doing(kind: ToolKind.read) => t.doingLook,
   Doing(kind: ToolKind.write, :final file?) => t.doingWrite(file),
@@ -104,20 +130,25 @@ String doingWords(AppLocalizations t, Doing? doing) => switch (doing) {
 
 /// What Sandy did, from the program's journal and never from the answer.
 String didWords(AppLocalizations t, List<Did> did) {
-  String names(List<String> files) => files.length > 3
-      ? '${files.take(3).join(', ')} ${t.andMore(files.length - 3)}'
-      : _joined(t, files);
+  // More than three are a number; the cards name them.
+  String names(List<String> files) =>
+      files.length > 3 ? t.fileCount(files.length) : _joined(t, files);
   String ran(int times) => times == 1 ? t.didRunOnce : t.didRun(times);
+  String done(Did entry) => switch (entry.kind) {
+    ToolKind.read when entry.files.isEmpty => t.didLook,
+    ToolKind.read => t.didRead(names(entry.files)),
+    ToolKind.write when entry.files.isEmpty => t.didWriteFile,
+    ToolKind.write => t.didWrite(names(entry.files)),
+    ToolKind.run when entry.files.isEmpty => ran(entry.times),
+    ToolKind.run => t.didRunMade(ran(entry.times), names(entry.files)),
+  };
   final parts = [
     for (final entry in did)
-      switch (entry.kind) {
-        ToolKind.read when entry.files.isEmpty => t.didLook,
-        ToolKind.read => t.didRead(names(entry.files)),
-        ToolKind.write when entry.files.isEmpty => t.didWriteFile,
-        ToolKind.write => t.didWrite(names(entry.files)),
-        ToolKind.run when entry.files.isEmpty => ran(entry.times),
-        ToolKind.run => t.didRunMade(ran(entry.times), names(entry.files)),
-      },
+      [
+        // Nothing opened is not "looked at files" beside what would not.
+        if (entry.files.isNotEmpty || entry.unread.isEmpty) done(entry),
+        if (entry.unread.isNotEmpty) t.didNotOpen(entry.unread.length),
+      ].join(', '),
   ];
   return '${t.didLine(parts.isEmpty ? t.didOnlyAnswer : _joined(t, parts))}. '
       '${t.didSentNothing}';
@@ -136,17 +167,30 @@ class ChatTurn extends StatelessWidget {
     required this.chat,
     required this.onOpen,
     required this.onReveal,
+    required this.onSave,
+    required this.onShow,
     required this.onControl,
     required this.onUsage,
     required this.onUnfold,
     required this.onAll,
+    required this.room,
     this.free = false,
     this.answerKey,
   });
   final ChatEntry turn;
   final Chat chat;
+
+  /// The height the chat and the box share, by which cards are sized.
+  final double room;
   final ValueChanged<MadeFile> onOpen;
   final ValueChanged<MadeFile> onReveal;
+
+  /// Saves one file, or with null all files of the answer. Null where nothing
+  /// can be saved.
+  final ValueChanged<MadeFile?>? onSave;
+
+  /// Shows a saved place in its folder.
+  final ValueChanged<String> onShow;
   final void Function(WorkItem work, WorkControl control) onControl;
 
   /// Asked for where something folded is pressed, named as in [Chat.unfolded].
@@ -174,6 +218,7 @@ class ChatTurn extends StatelessWidget {
     final id = turn.messageId;
     final inFolders = files.any((file) => file.folder.isNotEmpty);
     final folded = files.length > _filesShown && !chat.unfolded.contains(id);
+    final save = onSave;
     Widget below(Widget child, [double gap = 12]) => Padding(
       padding: EdgeInsets.only(top: gap),
       child: child,
@@ -204,24 +249,53 @@ class ChatTurn extends StatelessWidget {
                         onOpen: onOpen,
                         onReveal: onReveal,
                         onAll: onAll,
+                        changesOpen: (file) =>
+                            chat.unfolded.contains(('changes', file.fileId)),
+                        onChanges: (file) => onUnfold(('changes', file.fileId)),
+                        onSave: save,
+                        onShow: onShow,
+                        kept: (file) => chat.kept[file?.fileId ?? id],
+                        saving: (file) =>
+                            chat.saving.contains(file?.fileId ?? id),
+                        // What the chat shows, above the box.
+                        room: room - 150,
+                        listOpen: chat.unfolded.contains(('list', id)),
+                        onList: () => onUnfold(('list', id)),
                       )
                     else ...[
                       if (files.length > 1)
-                        Align(
-                          alignment: AlignmentDirectional.centerStart,
-                          child: FilledButton(
-                            onPressed: onAll,
-                            child: Text(t.openAll(files.length)),
-                          ),
+                        AllFiles(
+                          count: files.length,
+                          onOpen: onAll,
+                          onSave: save == null ? null : () => save(null),
+                          onShow: onShow,
+                          kept: chat.kept[id],
+                          saving: chat.saving.contains(id),
                         ),
                       for (final file in folded ? files.take(1) : files)
                         FileCard(
                           key: ValueKey(file.fileId),
                           file: file,
                           hasPicture: Chat.hasPicture(file),
+                          // In a low window the page gives way, so that the
+                          // name and Open are seen with the first sentence.
+                          // What is taken off is the box and that sentence
+                          // and the slip.
+                          pageHeight: (room - 420).clamp(104, 360),
                           picture: chat.pictures[file.fileId],
                           onOpen: () => onOpen(file),
                           onReveal: () => onReveal(file),
+                          changesOpen: chat.unfolded.contains((
+                            'changes',
+                            file.fileId,
+                          )),
+                          onChanges: () => onUnfold(('changes', file.fileId)),
+                          onSave: save == null ? null : () => save(file),
+                          onShow: onShow,
+                          kept: chat.kept[file.fileId],
+                          saving: chat.saving.contains(file.fileId),
+                          // Said once for a set, above its cards.
+                          saysOpenOnlyLooks: files.length == 1,
                         ),
                       if (files.length > _filesShown)
                         Align(

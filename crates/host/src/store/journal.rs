@@ -3,6 +3,7 @@
 use super::*;
 use sandy_core::agent::{Call, Outcome, Picture, Step, Trouble};
 use sandy_core::policy::gate::Kind;
+use sandy_core::protocol_chat::Changed;
 use serde_json::Value;
 use std::collections::HashMap;
 
@@ -72,6 +73,7 @@ pub(crate) struct NewFile {
     pub pages: Option<u32>,
     pub size: u64,
     pub digest: String,
+    pub changed: Option<Changed>,
 }
 
 fn holds(db: &Connection, store: &Store, job: &Job) -> Result<bool, RefusalCode> {
@@ -94,6 +96,18 @@ fn code(trouble: Trouble) -> &'static str {
         Trouble::Broken => "broken",
     }
 }
+
+/// Why the loop wrote a step of its own, which compares the made files with
+/// those they were made from. These are steps of the brain without words.
+pub(crate) const COMPARE: &str = "sandy:compare";
+/// The same step once a second look at it found nothing to mend.
+pub(crate) const LOOKED: &str = "sandy:looked";
+/// The same step once the look found something, and the step of Sandy right after
+/// it that says what.
+pub(crate) const FOUND: &str = "sandy:found";
+/// Why the loop set down an answer again: mending after the look came to
+/// nothing, so what there is is handed over.
+pub(crate) const AS_IT_IS: &str = "sandy:as_it_is";
 
 /// Why Sandy wrote the step after a reply that broke off or said nothing.
 pub(crate) const CUT: &str = "cut";
@@ -287,21 +301,27 @@ impl Store {
         now: UnixMillis,
     ) -> Result<Option<()>, RefusalCode> {
         let files = serde_json::json!(files).to_string();
-        let (text, refused, pictures): (&str, bool, &[Picture]) = match outcome {
-            Outcome::Done { text, pictures, .. } => (text, false, pictures),
-            Outcome::Refused(words) => (words, true, &[]),
+        let (text, refused, pictures, unread): (&str, bool, &[Picture], &[String]) = match outcome {
+            Outcome::Done {
+                text,
+                pictures,
+                unread,
+                ..
+            } => (text, false, pictures, unread),
+            Outcome::Refused(words) => (words, true, &[], &[]),
         };
+        let unread = serde_json::json!(unread).to_string();
         let ended = self.change(job, |tx| {
             write(
                 tx,
-                "UPDATE calls SET ended=?4,outcome=?5,refused=?6,files=?7 WHERE work_id=?1 AND step=?2 AND ordinal=?3 AND ended IS NULL",
-                params![job.id, step, ordinal, now.0 as i64, text, refused, files],
+                "UPDATE calls SET ended=?4,outcome=?5,refused=?6,files=?7,unread=?8 WHERE work_id=?1 AND step=?2 AND ordinal=?3 AND ended IS NULL",
+                params![job.id, step, ordinal, now.0 as i64, text, refused, files, unread],
             )?;
             for (number, picture) in pictures.iter().enumerate() {
                 write(
                     tx,
-                    "INSERT INTO pictures(work_id,step,call,ordinal,media_type,bytes) VALUES(?1,?2,?3,?4,?5,?6)",
-                    params![job.id, step, ordinal, number as i64, picture.media_type, picture.bytes],
+                    "INSERT INTO pictures(work_id,step,call,ordinal,media_type,bytes,name) VALUES(?1,?2,?3,?4,?5,?6,?7)",
+                    params![job.id, step, ordinal, number as i64, picture.media_type, picture.bytes, picture.name],
                 )?;
             }
             Ok(())
@@ -373,6 +393,76 @@ impl Store {
             )
         })
     }
+    /// Notes what the second look at the comparisons of the last step came to. The
+    /// words about a finding are the next step, in the same write.
+    pub(crate) fn looked(
+        &self,
+        job: &Job,
+        step: i64,
+        finding: Option<&str>,
+        now: UnixMillis,
+    ) -> Result<Option<()>, RefusalCode> {
+        let why = if finding.is_some() { FOUND } else { LOOKED };
+        let noted = self.change(job, |tx| {
+            write(
+                tx,
+                "UPDATE steps SET keep=?3 WHERE work_id=?1 AND seq=?2",
+                params![job.id, step, why],
+            )?;
+            if let Some(words) = finding {
+                write(
+                    tx,
+                    "INSERT INTO steps(work_id,seq,speaker,say,keep,created) SELECT ?1,COALESCE(MAX(seq),0)+1,'sandy',?2,?3,?4 FROM steps WHERE work_id=?1",
+                    params![job.id, words, why, now.0 as i64],
+                )?;
+            }
+            Ok(())
+        })?;
+        self.hook("after_look");
+        Ok(noted)
+    }
+    /// When the pictures of these jobs are more than `most`, takes the oldest
+    /// out for good until `left` are left, and notes it in what came of their
+    /// calls. Those of this job's last step of the brain stay: it has not seen
+    /// them. True when one was taken out.
+    pub(crate) fn drop_pictures(
+        &self,
+        job: &Job,
+        works: &[String],
+        most: usize,
+        left: usize,
+    ) -> Result<bool, RefusalCode> {
+        let works = serde_json::json!(works).to_string();
+        let dropped = self.change(job, |tx| {
+            let mut statement = err(tx.prepare("SELECT p.work_id,p.step,p.call,p.ordinal,p.name,p.work_id=?2 AND p.step=(SELECT MAX(seq) FROM steps WHERE work_id=?2 AND speaker='brain') FROM pictures p JOIN work w ON w.id=p.work_id JOIN messages m ON m.id=w.message_id WHERE p.work_id IN (SELECT value FROM json_each(?1)) ORDER BY m.seq,p.step,p.call,p.ordinal"))?;
+            type Row = (String, i64, i64, i64, String, bool);
+            let pictures: Vec<Row> = err(err(statement.query_map(params![works, job.id], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?))
+            }))?
+            .collect())?;
+            if pictures.len() <= most {
+                return Ok(false);
+            }
+            let mut dropped = false;
+            let old = pictures.iter().filter(|picture| !picture.5);
+            for (work, step, call, ordinal, name, _) in old.take(pictures.len() - left) {
+                write(
+                    tx,
+                    "DELETE FROM pictures WHERE work_id=?1 AND step=?2 AND call=?3 AND ordinal=?4",
+                    params![work, step, call, ordinal],
+                )?;
+                let name = if name.is_empty() { "of an earlier step" } else { name };
+                write(
+                    tx,
+                    "UPDATE calls SET outcome=outcome||?4 WHERE work_id=?1 AND step=?2 AND ordinal=?3",
+                    params![work, step, call, format!("\n(Picture {name} was taken out to save room. Do not say anything about it from memory. Read the file again to see it.)")],
+                )?;
+                dropped = true;
+            }
+            Ok(dropped)
+        })?;
+        Ok(dropped.unwrap_or(false))
+    }
     /// Throws away the steps of a job that goes on, because the files they were
     /// made with have changed. Nothing a step does reaches outside the job
     /// folder; once something can be sent, what was sent has to stay.
@@ -425,8 +515,8 @@ impl Store {
             for (ordinal, file) in files.iter().enumerate() {
                 write(
                     tx,
-                    "INSERT INTO files(id,work_id,channel_id,ordinal,name,version,media_type,pages,size,digest,folder) SELECT ?1,?2,?3,?4,?5,COALESCE((SELECT version+(digest<>?9) FROM files WHERE channel_id=?3 AND folder=?10 AND name=?5 ORDER BY version DESC LIMIT 1),1),?6,?7,?8,?9,?10",
-                    params![file.id, job.id, job.channel, ordinal as i64, file.name, file.media_type, file.pages, file.size as i64, file.digest, file.folder],
+                    "INSERT INTO files(id,work_id,channel_id,ordinal,name,version,media_type,pages,size,digest,folder,changed) SELECT ?1,?2,?3,?4,?5,COALESCE((SELECT version+(digest<>?9) FROM files WHERE channel_id=?3 AND folder=?10 AND name=?5 ORDER BY version DESC LIMIT 1),1),?6,?7,?8,?9,?10,?11",
+                    params![file.id, job.id, job.channel, ordinal as i64, file.name, file.media_type, file.pages, file.size as i64, file.digest, file.folder, file.changed.as_ref().and_then(|changed| serde_json::to_string(changed).ok())],
                 )?;
             }
             write(tx, "UPDATE work SET state='finished' WHERE id=?1", [&job.id])?;
@@ -454,7 +544,7 @@ impl Store {
         }))?
         .collect())?;
         let mut calls = err(db.prepare("SELECT ordinal,call_id,tool,arguments,kind,begun IS NOT NULL,files,outcome,refused FROM calls WHERE work_id=?1 AND step=?2 ORDER BY ordinal"))?;
-        let mut pictures = err(db.prepare("SELECT media_type,bytes FROM pictures WHERE work_id=?1 AND step=?2 AND call=?3 ORDER BY ordinal"))?;
+        let mut pictures = err(db.prepare("SELECT media_type,bytes,name FROM pictures WHERE work_id=?1 AND step=?2 AND call=?3 ORDER BY ordinal"))?;
         for step in &mut steps {
             step.calls = err(err(calls.query_map(params![work_id, step.seq], |r| {
                 let kind = r
@@ -496,6 +586,7 @@ impl Store {
                         params![work_id, step.seq, call.ordinal],
                         |r| {
                             Ok(Picture {
+                                name: r.get(2)?,
                                 media_type: r.get(0)?,
                                 bytes: r.get(1)?,
                             })

@@ -153,6 +153,18 @@ pub trait Tools: Send + Sync {
     /// a brain gets there.
     fn about(&self, folder: &Path, call: &Call) -> Vec<String>;
 
+    /// The text of a file as lines, to compare a made file with the one it was
+    /// made from. None for a file that cannot be compared.
+    fn lines(&self, _file: &Path, _stop: &dyn Cancellation) -> Option<Vec<String>> {
+        None
+    }
+
+    /// Of the files a message brings, as paths in the job folder, those the
+    /// loop reads with `read_file` before the brain is first asked.
+    fn to_read_first(&self, _folder: &Path, _files: &[String]) -> Vec<String> {
+        Vec::new()
+    }
+
     /// Runs one call. When `stop` is set it ends everything it started and
     /// returns. The outcome is then not used.
     fn run(&self, folder: &Path, call: &Call, stop: &dyn Cancellation) -> Outcome;
@@ -190,6 +202,9 @@ pub enum Outcome {
 /// A picture for the brain to look at.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Picture {
+    /// What it shows: a path in the job folder, with the page when it is one of
+    /// a file, such as "attached/bill.pdf, page 2". Said right before it.
+    pub name: String,
     pub media_type: String,
     pub bytes: Vec<u8>,
 }

@@ -1442,7 +1442,8 @@ class GeneralScreenState extends State<GeneralScreen>
       // Nearest the box, where the person looks.
       if (_connectCard() case final card?)
         Padding(padding: const EdgeInsets.only(top: 16), child: card),
-      for (final turn in _chat.turns.reversed) _turnView(turn),
+      for (final turn in _chat.turns.reversed)
+        _turnView(turn, constraints.maxHeight),
     ];
     if (constraints.maxHeight < scale.scale(320)) {
       // Too short to dock: everything scrolls, starting at the editor.
@@ -2542,19 +2543,24 @@ class GeneralScreenState extends State<GeneralScreen>
     );
   }
 
-  Widget _turnView(ChatEntry turn) => ChatTurn(
+  /// [room] is the height the chat and the box share. It does not move while the
+  /// person writes, so neither do the cards.
+  Widget _turnView(ChatEntry turn, double room) => ChatTurn(
     key: _turnKeys.putIfAbsent(turn.messageId, GlobalKey.new),
     turn: turn,
     chat: _chat,
+    room: room,
     onOpen: (file) => _openFiles(turn, file: file),
     onReveal: (file) => _openFiles(turn, file: file, reveal: true),
+    onSave: widget.ports.keep == null ? null : (file) => _keep(turn, file),
+    onShow: _showSaved,
     onControl: _control,
     onUnfold: (what) {
       // What comes in goes below what was pressed, which stays put. A long
       // list has its button below it, so folding one already leaves it there.
-      final closesList =
-          what is! (String, String, String) && _chat.unfolded.contains(what);
-      if (!closesList) {
+      final buttonBelow =
+          what is String || (what is (String, String) && what.$1 == 'said');
+      if (!(buttonBelow && _chat.unfolded.contains(what))) {
         _keepPlace({turn.messageId: ?_heightOf(turn.messageId)});
       }
       _chat.toggle(what);
@@ -2672,12 +2678,7 @@ class GeneralScreenState extends State<GeneralScreen>
     final show = file != null && (reveal || !mayOpen(file));
     final wanted = file == null || show ? turn.reply!.files : [file];
     try {
-      final copies = <MadeCopy>[];
-      for (final made in wanted) {
-        final bytes = await readWhole(widget.host!, made.fileId);
-        if (bytes == null) throw const FormatException('not served');
-        copies.add((folder: made.folder, name: made.name, bytes: bytes));
-      }
+      final copies = await _copies(wanted);
       await open(
         folderFor(turn),
         copies,
@@ -2688,6 +2689,47 @@ class GeneralScreenState extends State<GeneralScreen>
       );
     } on Exception {
       messenger.showSnackBar(SnackBar(content: Text(t.openFailed)));
+    }
+  }
+
+  /// The bytes of made files as the program holds them.
+  Future<List<MadeCopy>> _copies(List<MadeFile> files) async {
+    final copies = <MadeCopy>[];
+    for (final made in files) {
+      final bytes = await readWhole(widget.host!, made.fileId);
+      if (bytes == null) throw const FormatException('not served');
+      copies.add((folder: made.folder, name: made.name, bytes: bytes));
+    }
+    return copies;
+  }
+
+  /// Puts copies where the person says, to keep: one file, or without [file]
+  /// all of the answer. The card then says where they are, or why not. A press
+  /// while that goes on does nothing.
+  Future<void> _keep(ChatEntry turn, MadeFile? file) async {
+    final key = file?.fileId ?? turn.messageId;
+    if (!_chat.startSaving(key)) return;
+    final files = file == null ? turn.reply!.files : [file];
+    try {
+      // The place is asked for first, so that the Mac's window comes at once.
+      final place = await widget.ports.keep!.save([
+        for (final made in files) made.name,
+      ], () => _copies(files));
+      if (place != null) _chat.keep(key, (place: place, trouble: null));
+    } on Exception catch (trouble) {
+      _chat.keep(key, (place: null, trouble: trouble));
+    } finally {
+      _chat.endSaving(key);
+    }
+  }
+
+  Future<void> _showSaved(String place) async {
+    final keeper = widget.ports.keep;
+    if (keeper == null) return;
+    final t = AppLocalizations.of(context);
+    final messenger = ScaffoldMessenger.of(context);
+    if (!await keeper.show(place)) {
+      messenger.showSnackBar(SnackBar(content: Text(t.savedGone)));
     }
   }
 
@@ -2767,20 +2809,15 @@ class GeneralScreenState extends State<GeneralScreen>
       builder: (context, menu, _) {
         void toggle() => menu.isOpen ? menu.close() : menu.open();
         final icon = Icon(Icons.check_circle, size: 20, color: c.accent);
-        return wide
-            ? TextButton.icon(
-                key: const Key('brain'),
-                style: TextButton.styleFrom(foregroundColor: c.ink2),
-                icon: icon,
-                label: Text(name),
-                onPressed: toggle,
-              )
-            : IconButton(
-                key: const Key('brain'),
-                tooltip: name,
-                icon: icon,
-                onPressed: toggle,
-              );
+        final button = TextButton.icon(
+          key: const Key('brain'),
+          style: TextButton.styleFrom(foregroundColor: c.ink2),
+          icon: icon,
+          // A tick alone does not say what it is about.
+          label: Text(wide ? name : t.aiShort),
+          onPressed: toggle,
+        );
+        return wide ? button : Tooltip(message: name, child: button);
       },
     );
   }

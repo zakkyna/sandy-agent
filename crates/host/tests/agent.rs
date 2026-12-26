@@ -997,7 +997,8 @@ fn a_job_folder_with_closed_folders_is_still_removed() {
 }
 
 // Use: a person sends a file that cannot be read, such as a locked statement.
-// The line of what was done does not say it was read.
+// The line of what was done does not say it was read, and names it as one that
+// could not be opened.
 #[test]
 fn a_file_that_could_not_be_read_is_not_said_to_be_read() {
     let desk = Desk::new();
@@ -1014,9 +1015,10 @@ fn a_file_that_could_not_be_read_is_not_said_to_be_read() {
         say("ok"),
     ]);
     run_until_idle(desk.workspace(), &brain, &sandy_host::tools::Toolbox::new());
+    // Sandy read them before the first question, and the model asked again.
     assert_eq!(
         desk.turn(0)["reply"]["did"],
-        json!([{"kind":"read","times":1,"files":["good.txt"]}])
+        json!([{"kind":"read","times":2,"files":["good.txt"],"unread":["locked.docx"]}])
     );
 }
 
@@ -1166,6 +1168,55 @@ fn an_ending_cannot_be_hidden_from_the_check() {
             assert_eq!(state(&turn), ("needs_review", "broken"), "{name}");
         }
     }
+}
+
+// Misuse: a hidden order makes a folder that macOS shows as one thing to open,
+// such as an app, out of files that each pass the check.
+#[test]
+fn a_folder_that_opens_as_one_thing_is_not_handed_over() {
+    for name in [
+        "Letter.app/Contents/MacOS/Letter",
+        "Invoice.workflow/Contents/document.wflow",
+        "March/Tools.bundle/a.txt",
+        "Look.prefPane/a.txt",
+        "Open.scptd/a.txt",
+        "Add.plugin/a.txt",
+        "Rest.SAVER/a.txt",
+    ] {
+        let desk = Desk::new();
+        desk.ask("Make it", &[]);
+        let brain = Prepared::new([run("c"), say("ok"), say("ok"), say("ok")]);
+        let writes = Bench::running(move |folder, _, _| {
+            let path = folder.join("out").join(name);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, "x").unwrap();
+            None
+        });
+        run_until_idle(desk.workspace(), &brain, &Checked(writes));
+        let turn = desk.turn(0);
+        assert_eq!(state(&turn), ("needs_review", "broken"), "{name}");
+        let words = sandy_words(&brain.shown.lock().unwrap()[2]);
+        assert!(
+            words.contains("file runs or installs something when it is opened"),
+            "{words}"
+        );
+    }
+}
+
+// Use: a person has files sorted into folders with a full stop in their names.
+#[test]
+fn a_folder_with_a_full_stop_is_still_a_folder() {
+    let desk = Desk::new();
+    desk.ask("Sort them", &[]);
+    let brain = Prepared::new([run("c"), say("Sorted.")]);
+    let tools = sorts(&[("2026.10/a.txt", "a"), ("P.T. Maju/b.txt", "b")]);
+    run_until_idle(desk.workspace(), &brain, &Checked(tools));
+    let turn = desk.turn(0);
+    assert_eq!(
+        turn["reply"]["files"].as_array().unwrap().len(),
+        2,
+        "{turn}"
+    );
 }
 
 // Use: a script leaves a space or a colon in a name. The person gets the name
@@ -1466,6 +1517,33 @@ fn row(folder: &str, name: &str, version: u64, words: &str) -> (String, String, 
     (folder.into(), name.into(), version, words.into())
 }
 
+// Use: an answer of a free model ends with a line naming a path the person
+// cannot see. Words with a slash are only words.
+#[test]
+fn a_path_below_an_inner_folder_is_asked_to_go() {
+    for (said, again) in [
+        ("Files handed over: results/daftar-harga-minuman.xlsx", true),
+        ("It is in `out/2026-03/`.", true),
+        ("See work/notes.md.", true),
+        (
+            "A good work/life balance, and the in/out results/outcomes.",
+            false,
+        ),
+        ("Saved at /tmp/out/a.txt on your server.", false),
+    ] {
+        let desk = Desk::new();
+        desk.ask("Where is it?", &[]);
+        let mut steps = vec![say(said)];
+        if again {
+            steps.push(say("It is ready."));
+        }
+        let brain = Prepared::new(steps);
+        let turn = work(&desk, 0, &brain, &Bench::default());
+        let wanted = if again { "It is ready." } else { said };
+        assert_eq!(turn["reply"]["text"], wanted, "{said}");
+    }
+}
+
 // Use: a person asks for files sorted into a folder for each month, two months
 // have a file of the same name, and then one of them is corrected.
 #[test]
@@ -1715,15 +1793,17 @@ fn the_answer_names_files_as_the_person_sees_them() {
         std::fs::write(folder.join("out/summary.txt"), "10").unwrap();
         None
     });
-    let brain = Prepared::new([
-        run("a"),
+    // out/other.txt is a place the person cannot see either, so the answer is
+    // asked for once more, and then taken as it is.
+    let answer = || {
         say(
             "From attached/bill.txt I made out/summary.txt and `out/march/list.txt`.\n\
              ```\nout/summary.txt\n```\n\
              Not mine: out/other.txt, workout/summary.txt, /tmp/out/summary.txt, \
              out/summary.txt.bak. Saved: out/summary.txt.",
-        ),
-    ]);
+        )
+    };
+    let brain = Prepared::new([run("a"), answer(), answer()]);
     let turn = work(&desk, 0, &brain, &tools);
     assert_eq!(
         turn["reply"]["text"],
@@ -2265,9 +2345,10 @@ fn a_file_that_could_not_be_opened_was_looked_at() {
             say("I could not open it."),
         ]);
         run_until_idle(desk.workspace(), &brain, &sandy_host::tools::Toolbox::new());
+        // Once by Sandy before the first question, once by the model.
         assert_eq!(
             desk.turn(0)["reply"]["did"],
-            json!([{"kind":"read","times":1,"files":[]}]),
+            json!([{"kind":"read","times":2,"files":[],"unread":["locked.docx"]}]),
             "{path}"
         );
     }
@@ -2308,4 +2389,62 @@ fn a_file_handed_over_again_is_as_new_as_that_answer() {
         last_outcome(&brain.shown.lock().unwrap()[1]),
         &done("keep", &[])
     );
+}
+
+/// The real tools, held before a call runs until the test has looked.
+struct Held {
+    tools: sandy_host::tools::Toolbox,
+    begun: std::sync::mpsc::Sender<()>,
+    go: std::sync::Mutex<std::sync::mpsc::Receiver<()>>,
+}
+impl Tools for Held {
+    fn specs(&self) -> Vec<ToolSpec> {
+        self.tools.specs()
+    }
+    fn about(&self, folder: &std::path::Path, call: &sandy_core::agent::Call) -> Vec<String> {
+        self.tools.about(folder, call)
+    }
+    fn run(
+        &self,
+        folder: &std::path::Path,
+        call: &sandy_core::agent::Call,
+        stop: &dyn Cancellation,
+    ) -> Outcome {
+        self.begun.send(()).unwrap();
+        self.go.lock().unwrap().recv().unwrap();
+        self.tools.run(folder, call, stop)
+    }
+    fn open(
+        &self,
+        file: &std::path::Path,
+        stop: &dyn Cancellation,
+    ) -> Result<sandy_core::agent::Opened, String> {
+        self.tools.open(file, stop)
+    }
+}
+
+// Use: five notes are read at once. The line that says what Sandy does can say
+// how many, not only the first name.
+#[test]
+fn what_sandy_is_reading_says_how_many_files() {
+    let desk = Desk::new();
+    let names = ["a.txt", "b.txt", "c.txt", "d.txt", "e.txt"];
+    let files: Vec<(&str, &[u8])> = names.iter().map(|name| (*name, &b"1"[..])).collect();
+    desk.ask("Add these up", &files);
+    let paths: Vec<String> = names.iter().map(|n| format!("attached/{n}")).collect();
+    let brain = Prepared::new([call("c", "read_file", json!({"paths":paths})), say("5")]);
+    let (begun, begins) = std::sync::mpsc::channel();
+    let (go, gone) = std::sync::mpsc::channel();
+    let tools = Held {
+        tools: sandy_host::tools::Toolbox::new(),
+        begun,
+        go: std::sync::Mutex::new(gone),
+    };
+    std::thread::scope(|scope| {
+        scope.spawn(|| run_until_idle(desk.workspace(), &brain, &tools));
+        begins.recv().unwrap();
+        let doing = desk.turn(0)["work"]["doing"].clone();
+        go.send(()).unwrap();
+        assert_eq!(doing, json!({"kind":"read","file":"a.txt","count":5}));
+    });
 }

@@ -32,6 +32,10 @@ pub(super) struct Run<'a> {
     pub limit: Duration,
     /// How much of each output is kept: this much of its start and of its end.
     pub keep: usize,
+    /// How much of each output is kept from its start on as well, for a file.
+    pub whole: usize,
+    /// How much lower than the program its priority is; 0 for the same.
+    pub nice: i32,
 }
 
 pub(super) enum End {
@@ -41,10 +45,22 @@ pub(super) enum End {
     Stopped,
 }
 
+/// What a program wrote to one of its outputs.
+#[derive(Default)]
+pub(super) struct Printed {
+    /// Its start and its end, with "[...]" between when something was left out.
+    pub shown: Vec<u8>,
+    /// How many bytes it was, and how many of them `shown` leaves out.
+    pub bytes: u64,
+    pub left_out: u64,
+    /// Its first `Run::whole` bytes.
+    pub whole: Vec<u8>,
+}
+
 pub(super) struct Ran {
     pub end: End,
-    pub output: Vec<u8>,
-    pub errors: Vec<u8>,
+    pub output: Printed,
+    pub errors: Printed,
 }
 
 /// A folder of Sandy's own in the temporary directory. No script can reach it.
@@ -157,12 +173,19 @@ pub(super) fn sweep(mark: &Path) -> bool {
     }
 }
 
-fn capture(mut from: impl Read + Send + 'static, keep: usize) -> mpsc::Receiver<Vec<u8>> {
+fn capture(
+    mut from: impl Read + Send + 'static,
+    keep: usize,
+    most: usize,
+) -> mpsc::Receiver<Printed> {
     let (send, receive) = mpsc::channel();
     thread::spawn(move || {
         let (mut head, mut tail, mut cut) = (Vec::new(), Vec::new(), false);
+        let (mut bytes, mut whole) = (0, Vec::new());
         let mut piece = [0; 65_536];
         while let Ok(n @ 1..) = from.read(&mut piece) {
+            bytes += n as u64;
+            whole.extend_from_slice(&piece[..n.min(most - whole.len())]);
             let first = n.min(keep - head.len());
             head.extend_from_slice(&piece[..first]);
             tail.extend_from_slice(&piece[first..n]);
@@ -171,11 +194,17 @@ fn capture(mut from: impl Read + Send + 'static, keep: usize) -> mpsc::Receiver<
                 tail.drain(..tail.len() - keep);
             }
         }
+        let left_out = bytes - (head.len() + tail.len()) as u64;
         if cut {
             head.extend_from_slice(b"\n[...]\n");
         }
         head.append(&mut tail);
-        let _ = send.send(head);
+        let _ = send.send(Printed {
+            shown: head,
+            bytes,
+            left_out,
+            whole,
+        });
     });
     receive
 }
@@ -202,8 +231,12 @@ pub(super) fn run(job: Run, stop: &dyn Cancellation) -> io::Result<Ran> {
         .process_group(0);
     let mut child = command.spawn()?;
     let group = Pid::from_raw(child.id() as i32);
-    let output = child.stdout.take().map(|o| capture(o, job.keep));
-    let errors = child.stderr.take().map(|o| capture(o, job.keep));
+    if job.nice != 0 {
+        // SAFETY: changes the priority of the child just started, nothing else.
+        unsafe { libc::setpriority(libc::PRIO_PROCESS, child.id(), job.nice) };
+    }
+    let output = child.stdout.take().map(|o| capture(o, job.keep, job.whole));
+    let errors = child.stderr.take().map(|o| capture(o, job.keep, job.whole));
     let started = Instant::now();
     let end = loop {
         if let Some(status) = child.try_wait()? {
@@ -227,7 +260,7 @@ pub(super) fn run(job: Run, stop: &dyn Cancellation) -> io::Result<Ran> {
     {
         return Err(io::Error::other("a program it started could not be ended"));
     }
-    let read = |from: Option<mpsc::Receiver<Vec<u8>>>| {
+    let read = |from: Option<mpsc::Receiver<Printed>>| {
         from.and_then(|r| r.recv_timeout(Duration::from_secs(5)).ok())
             .unwrap_or_default()
     };

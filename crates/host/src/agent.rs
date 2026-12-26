@@ -1,9 +1,13 @@
 //! The loop: ask the brain, run what it asks for, write both down, repeat.
 //! What it needs to go on after a crash is in the journal.
+mod look;
+
 use crate::names::one_name;
 use crate::store::journal::{
-    Asked, Attached, BrokeOff, CUT, CallRow, Handed, Job, LEFT_OUT, NO_CLOSING, NewFile, StepRow,
+    AS_IT_IS, Asked, Attached, BrokeOff, COMPARE, CUT, CallRow, Handed, Job, LEFT_OUT, LOOKED,
+    NO_CLOSING, NewFile, StepRow,
 };
+use crate::tools::{cut_note, one_thing};
 use crate::workspace::Workspace;
 use sandy_core::agent::{
     Brain, Call, Entry, Outcome, Picture, RAN_WELL, Step, TIMED_OUT, ToolSpec, Tools, Trouble,
@@ -25,6 +29,12 @@ use std::time::Duration;
 const RULES: &str = include_str!("prompt.txt");
 const MAX_CALLS: usize = 60;
 const MAX_TIME_MS: u64 = 15 * 60 * 1000;
+/// The most characters of an outcome of this job in the shorter talk.
+const SHORTER: usize = 30_000;
+/// The most pictures of a talk, and how many stay when there are more. Taking
+/// some out seldom keeps the start of the talk as it was.
+const MOST_PICTURES: usize = 12;
+const PICTURES_LEFT: usize = 9;
 /// Older jobs the brain is shown, the one before the current one included.
 const MAX_OLDER: usize = 20;
 const MAX_FOLDER_FILES: usize = 50;
@@ -132,6 +142,7 @@ fn once(
     let folder = workspace.jobs.join(&job.id);
     let turn = Turn {
         lost: Cell::new(false),
+        short: Cell::new(false),
         workspace,
         brain,
         tools,
@@ -160,7 +171,12 @@ fn sweep(jobs: &Path, unfinished: &[String], tools: &dyn Tools) {
     for entry in entries.flatten() {
         let name = entry.file_name();
         let name = name.to_string_lossy();
-        let id = name.strip_suffix(".json").unwrap_or(&name);
+        // Beside each job folder: the list of its files, and its made files as
+        // they were before a mend.
+        let id = name
+            .strip_suffix(".json")
+            .or_else(|| name.strip_suffix(".kept"))
+            .unwrap_or(&name);
         if !unfinished.iter().any(|job| job == id) {
             let path = entry.path();
             if path.is_dir() {
@@ -223,6 +239,9 @@ struct Turn<'a> {
     taken: UnixMillis,
     /// What the brain or a tool said could not be written down.
     lost: Cell<bool>,
+    /// The whole talk was refused and the shorter one taken, which the job stays
+    /// with while it is worked on.
+    short: Cell<bool>,
 }
 
 impl Cancellation for Turn<'_> {
@@ -240,6 +259,7 @@ struct Copy {
 }
 
 /// The paths of the chat's files, the same for every job of the chat.
+#[derive(Default)]
 struct Paths {
     /// By name as it was sent and content.
     attached: HashMap<(String, String), String>,
@@ -525,12 +545,25 @@ fn as_seen(say: &str, mut files: Vec<(String, String)>) -> String {
     told
 }
 
-/// Whether `say` names one of these folders as a word of its own.
+/// Whether `say` names one of these folders, or a file or folder below one.
 fn names_any(say: &str, folders: &[&str]) -> bool {
     folders.iter().any(|folder| {
-        say.match_indices(folder)
-            .any(|(at, _)| alone(&say[..at], &say[at + folder.len()..]))
+        say.match_indices(folder).any(|(at, _)| {
+            let (before, after) = (&say[..at], &say[at + folder.len()..]);
+            alone(before, after) || (alone(before, "") && is_path(after))
+        })
     })
+}
+
+/// Whether what stands right after a folder reads as a path in it: a name with
+/// an ending, or a folder. "work/life" is two words.
+fn is_path(after: &str) -> bool {
+    let name = after.split_whitespace().next().unwrap_or_default();
+    let name = name.trim_end_matches(|c: char| !c.is_alphanumeric() && c != '/');
+    name.contains('/')
+        || name.rsplit_once('.').is_some_and(|(stem, ending)| {
+            !stem.is_empty() && ending.chars().all(char::is_alphanumeric)
+        })
 }
 
 /// Whether a path found between these is not part of a longer one.
@@ -765,6 +798,10 @@ fn whole_answer(steps: &[StepRow]) -> String {
     let Some((last, mut before)) = steps.split_last() else {
         return String::new();
     };
+    // One set down again is whole already.
+    if last.keep.as_deref() == Some(AS_IT_IS) {
+        return last.say.clone();
+    }
     let mut pieces = vec![last.say.as_str()];
     while let [rest @ .., piece, told] = before
         && told.sandy
@@ -779,8 +816,44 @@ fn whole_answer(steps: &[StepRow]) -> String {
     pieces.join("\n\n")
 }
 
-/// A job as it went, step by step.
-fn in_full(steps: &[StepRow], answer_files: &[String], talk: &mut Vec<Entry>) {
+/// An outcome as the shorter talk has it: a long one cut, with how to read on.
+fn shortened(call: &Call, mut outcome: Outcome) -> Outcome {
+    let Outcome::Done { text, .. } = &mut outcome else {
+        return outcome;
+    };
+    let Some((end, _)) = text.char_indices().nth(SHORTER) else {
+        return outcome;
+    };
+    let mut total = text.chars().count();
+    let note = if call.tool == "read_file" {
+        let offset = &call.arguments["offset"];
+        let offset = offset
+            .as_u64()
+            .or_else(|| offset.as_str()?.parse().ok())
+            .and_then(|offset| usize::try_from(offset).ok())
+            .unwrap_or(0);
+        // What the call itself left out is told in its last line.
+        let longer = text
+            .rsplit_once("\n[cut at ")
+            .and_then(|(_, note)| note.split_once(" of ")?.1.split_once(" characters;"))
+            .and_then(|(total, _)| total.parse().ok());
+        total = longer.unwrap_or(offset.saturating_add(total));
+        cut_note(offset.saturating_add(SHORTER), total)
+    } else {
+        format!("\n[cut at {SHORTER} of {total} characters]")
+    };
+    text.truncate(end);
+    text.push_str(&note);
+    outcome
+}
+
+/// Whether a step only compared made files and nothing came of it.
+fn silent(step: &StepRow) -> bool {
+    matches!(step.keep.as_deref(), Some(COMPARE | LOOKED))
+}
+
+/// A job as it went, step by step. `cut` cuts its long outcomes.
+fn in_full(steps: &[StepRow], answer_files: &[String], cut: bool, talk: &mut Vec<Entry>) {
     for (at, step) in steps.iter().enumerate() {
         if step.sandy {
             talk.push(Entry::Sandy(match step.keep.as_deref() {
@@ -792,21 +865,36 @@ fn in_full(steps: &[StepRow], answer_files: &[String], talk: &mut Vec<Entry>) {
             }));
             continue;
         }
-        // What Sandy noted after the answer does not come between it and its files.
-        let last = step.calls.is_empty() && steps[at + 1..].iter().all(|later| later.sandy);
+        // A comparison that led to nothing is not sent again.
+        if silent(step) {
+            continue;
+        }
+        // What the loop noted after the answer does not come between it and its
+        // files.
+        let after = &steps[at + 1..];
+        let last = step.calls.is_empty() && after.iter().all(|later| later.sandy || silent(later));
         talk.push(Entry::Said {
             text: step.say.clone(),
             files: if last { answer_files.to_vec() } else { vec![] },
-            keep: step.keep.clone(),
+            // What the loop wrote of its own steps is for itself.
+            keep: step
+                .keep
+                .clone()
+                .filter(|_| !look::compares(step) && step.keep.as_deref() != Some(AS_IT_IS)),
         });
         for row in &step.calls {
             talk.push(Entry::Call(row.call.clone()));
+            let outcome = row
+                .outcome
+                .clone()
+                .unwrap_or_else(|| Outcome::Refused("Not done.".into()));
             talk.push(Entry::Outcome {
                 call: row.call.id.clone(),
-                outcome: row
-                    .outcome
-                    .clone()
-                    .unwrap_or_else(|| Outcome::Refused("Not done.".into())),
+                outcome: if cut {
+                    shortened(&row.call, outcome)
+                } else {
+                    outcome
+                },
             });
         }
     }
@@ -877,6 +965,9 @@ impl Turn<'_> {
         let (paths, unread) = paths.on_disk(&placed);
         while !self.cancelled() {
             let steps = store.steps(&self.job.id)?;
+            if steps.is_empty() && self.read_first(&paths)? {
+                continue;
+            }
             let calls: usize = steps.iter().map(|step| step.calls.len()).sum();
             if let Some(step) = steps.last()
                 && (!step.sandy || step.keep.as_deref() == Some(NO_CLOSING))
@@ -891,6 +982,14 @@ impl Turn<'_> {
                     self.run_calls(&steps, step, calls - step.calls.len())?;
                     continue;
                 }
+                // The made files were compared. What the look finds is a step of
+                // Sandy after this one.
+                if look::compares(step) {
+                    if self.hand_over(&steps, &paths, &handed)? {
+                        return Ok(());
+                    }
+                    continue;
+                }
             }
             // Only the same answer is still wanted, without the inner names.
             let again = steps
@@ -902,6 +1001,13 @@ impl Turn<'_> {
                 .last()
                 .is_some_and(|step| step.sandy && step.keep.as_deref() == Some(CEILING));
             let ceiling = !again && (last_is_ceiling || self.at_ceiling(calls) || circling(&steps));
+            // While it mends what the look found, the work is already there:
+            // whatever stops the brain, that is handed over.
+            let mending = look::mending(&steps);
+            if ceiling && mending {
+                self.set_down(&steps)?;
+                continue;
+            }
             if ceiling && !last_is_ceiling {
                 store.add_sandy_step(
                     &self.job,
@@ -909,6 +1015,11 @@ impl Turn<'_> {
                     CEILING,
                     self.workspace.clock.now(),
                 )?;
+                continue;
+            }
+            // Old pictures make room before the talk is sent, and the steps are
+            // read again without them.
+            if self.drop_pictures()? {
                 continue;
             }
             let specs = if ceiling || again {
@@ -938,7 +1049,7 @@ impl Turn<'_> {
                 if step.say.trim().is_empty() {
                     step.say = steps
                         .iter()
-                        .rposition(|step| !step.sandy)
+                        .rposition(|step| !step.sandy && !look::compares(step))
                         .map(|at| whole_answer(&steps[..=at]))
                         .unwrap_or_default();
                 }
@@ -954,6 +1065,10 @@ impl Turn<'_> {
                         words: if empty { EMPTY_REPLY } else { CUT_REPLY },
                     });
                     if broke_off.is_some() && broken + 1 >= MAX_BROKEN_REPLIES {
+                        if mending {
+                            self.set_down(&steps)?;
+                            continue;
+                        }
                         // Finished files are not lost for want of words.
                         let made = self.made_what_opens();
                         if self.cancelled() {
@@ -993,12 +1108,75 @@ impl Turn<'_> {
                         self.workspace.clock.now(),
                     ))?;
                 }
+                Err(_) if mending => self.set_down(&steps)?,
                 // What the person can wait out or mend is said as it is.
                 Err(Trouble::Broken) if ceiling => return self.trouble(Trouble::TooLong),
                 Err(trouble) => return self.trouble(trouble),
             }
         }
         Ok(())
+    }
+
+    /// Before the brain is first asked, notes a call that reads the files the
+    /// message brings, so that no request is spent on asking for them. It is a
+    /// call of the journal like any other, and never Sandy's word to the brain:
+    /// what a file says is not an order. False when there is nothing to read.
+    fn read_first(&self, paths: &Paths) -> Result<bool, RefusalCode> {
+        let store = &self.workspace.store;
+        let Some(asked) = store.asked(&self.job, 1)?.pop() else {
+            return Ok(false);
+        };
+        let mut files = words(&asked, paths).1;
+        let mut seen = HashSet::new();
+        files.retain(|file| seen.insert(file.clone()));
+        let files = self.tools.to_read_first(&self.folder, &files);
+        if files.is_empty() {
+            return Ok(false);
+        }
+        self.note(&[("read_file", serde_json::json!({"paths": files}))], None)
+    }
+
+    /// Writes down calls of the loop's own, as a step of the brain without
+    /// words. `why` marks a step the loop has to know again. False when there is
+    /// no tool for one of them.
+    fn note(&self, calls: &[(&str, Value)], why: Option<&str>) -> Result<bool, RefusalCode> {
+        let specs = self.tools.specs();
+        let mut known = Vec::new();
+        for (tool, arguments) in calls {
+            let Some(spec) = specs.iter().find(|spec| spec.name == *tool) else {
+                return Ok(false);
+            };
+            let id = self.workspace.ids.id("call_");
+            let call = Call {
+                id: id.map_err(|_| RefusalCode::StorageUnavailable)?,
+                tool: spec.name.clone(),
+                arguments: arguments.clone(),
+            };
+            known.push((call, Some(spec.kind)));
+        }
+        let step = Step {
+            calls: known.iter().map(|(call, _)| call.clone()).collect(),
+            keep: why.map(String::from),
+            ..Step::default()
+        };
+        let now = self.workspace.clock.now();
+        let added = self
+            .workspace
+            .store
+            .add_brain_step(&self.job, &step, &known, None, now);
+        self.kept(added)?;
+        Ok(true)
+    }
+
+    /// Of the job before and this one, the two the brain is shown in full.
+    fn drop_pictures(&self) -> Result<bool, RefusalCode> {
+        let store = &self.workspace.store;
+        let shown: Vec<String> = store
+            .asked(&self.job, 2)?
+            .into_iter()
+            .map(|asked| asked.work_id)
+            .collect();
+        store.drop_pictures(&self.job, &shown, MOST_PICTURES, PICTURES_LEFT)
     }
 
     fn trouble(&self, trouble: Trouble) -> Result<(), RefusalCode> {
@@ -1119,14 +1297,16 @@ impl Turn<'_> {
             Ok(talk)
         };
         let ask = |talk: &[Entry]| self.brain.next(&rules, talk, specs, self);
-        let whole = talk(false)?;
-        let mut step = ask(&whole);
+        let short = self.short.get();
+        let first = talk(short)?;
+        let mut step = ask(&first);
         // The shorter talk first, and only then the wait. The same talk again
         // would only be refused again.
-        if matches!(step, Err(Trouble::TooLong | Trouble::Crowded { .. })) {
+        if !short && matches!(step, Err(Trouble::TooLong | Trouble::Crowded { .. })) {
             let shorter = talk(true)?;
-            if shorter != whole {
+            if shorter != first {
                 step = ask(&shorter);
+                self.short.set(step.is_ok());
             }
         }
         match step {
@@ -1138,7 +1318,8 @@ impl Turn<'_> {
     }
 
     /// The conversation: the job before this one in full, older ones as request,
-    /// answer and file names. `short` makes the one before short too.
+    /// answer and file names. `short` makes the one before short too, and cuts
+    /// the long outcomes of this one.
     fn talk(
         &self,
         paths: &Paths,
@@ -1152,7 +1333,7 @@ impl Turn<'_> {
         for (at, past) in asked.iter().enumerate() {
             person(past, paths, &mut talk);
             if past.work_id == self.job.id {
-                in_full(steps, &[], &mut talk);
+                in_full(steps, &[], short, &mut talk);
                 continue;
             }
             let files: Vec<String> = handed
@@ -1162,14 +1343,14 @@ impl Turn<'_> {
                 .collect();
             let before = at + 2 == asked.len() && !short;
             if before {
-                in_full(&store.steps(&past.work_id)?, &files, &mut talk);
+                in_full(&store.steps(&past.work_id)?, &files, false, &mut talk);
             }
             if past.finished && !before {
                 let text = store
                     .steps(&past.work_id)?
                     .into_iter()
                     .rev()
-                    .find(|step| !step.sandy)
+                    .find(|step| !step.sandy && !look::compares(step))
                     .map(|step| step.say)
                     .unwrap_or_default();
                 talk.push(Entry::Said {
@@ -1237,8 +1418,10 @@ impl Turn<'_> {
                 return Ok(());
             }
             // Only since the last call that did get somewhere: after a change,
-            // the same check is rightly made again.
-            let repeats = got_nowhere(&outcome, row.kind)
+            // the same check is rightly made again. What the loop runs itself
+            // is no circle of the brain.
+            let repeats = !look::compares(step)
+                && got_nowhere(&outcome, row.kind)
                 && ended(steps)
                     .map(|(row, told)| (&row.call, row.kind, told))
                     .chain(new.iter().map(|(call, kind, told)| (*call, *kind, told)))
@@ -1247,6 +1430,9 @@ impl Turn<'_> {
                             && (seen || same((call, told), (&row.call, &outcome)))
                     });
             let mut outcome = outcome;
+            if let Outcome::Done { unread, .. } = &mut outcome {
+                *unread = shown_names(unread);
+            }
             if repeats {
                 let (Outcome::Refused(words) | Outcome::Done { text: words, .. }) = &mut outcome;
                 words.push('\n');
@@ -1330,8 +1516,16 @@ impl Turn<'_> {
         let no_closing = steps
             .iter()
             .any(|step| step.sandy && step.keep.as_deref() == Some(NO_CLOSING));
+        let as_it_is = steps
+            .iter()
+            .any(|step| step.keep.as_deref() == Some(AS_IT_IS));
         // Nothing more is asked of the brain.
-        let last_chance = ceiling || no_closing;
+        let last_chance = ceiling || no_closing || as_it_is;
+        // The mend broke off: the answer speaks of the files from before it.
+        if as_it_is && self.put_back().is_err() {
+            self.trouble(Trouble::Broken)?;
+            return Ok(true);
+        }
         // Beside the job folder, where no script writes: what is checked here is
         // what is handed over.
         let checked = self.folder.with_extension("check");
@@ -1346,7 +1540,16 @@ impl Turn<'_> {
             return Ok(true);
         }
         let handed = match drafts {
-            Ok(drafts) => {
+            Ok(mut drafts) => {
+                let pairs = self.pairs(&drafts);
+                if !last_chance && self.look_first(steps, &pairs)? {
+                    remove_folder_if_there(&checked);
+                    return Ok(false);
+                }
+                if self.cancelled() {
+                    remove_folder_if_there(&checked);
+                    return Ok(true);
+                }
                 // Held over storing and naming, so the bytes are not collected between.
                 let _guard = self
                     .workspace
@@ -1356,6 +1559,7 @@ impl Turn<'_> {
                 let mut files = Vec::new();
                 // Every path of a file of this job, with the name the person sees.
                 let mut seen = attached_as_seen(&paths.attached);
+                self.say_what_changed(&mut drafts, &pairs, &seen, handed_before, paths);
                 for file in handed_before {
                     if let Some(path) = paths.results.get(&file.id) {
                         folders_as_seen(&mut seen, path, &file.folder);
@@ -1374,7 +1578,7 @@ impl Turn<'_> {
                 }
                 let answer = steps
                     .iter()
-                    .rposition(|step| !step.sandy)
+                    .rposition(|step| !step.sandy && !look::compares(step))
                     .map(|at| (steps[at].seq, as_seen(&whole_answer(&steps[..=at]), seen)));
                 let asked_again = steps
                     .iter()
@@ -1393,6 +1597,7 @@ impl Turn<'_> {
                     .collect();
                 if !asked_again
                     && !no_closing
+                    && !as_it_is
                     && answer
                         .as_ref()
                         .is_some_and(|(_, say)| names_any(say, &inner))
@@ -1425,6 +1630,10 @@ impl Turn<'_> {
                 let now = self.workspace.clock.now();
                 store.add_sandy_step(&self.job, &why, BAD_FILES, now)?;
                 if before < MAX_BAD_FILES {
+                    return Ok(false);
+                }
+                if look::mending(steps) {
+                    self.set_down(steps)?;
                     return Ok(false);
                 }
                 self.trouble(Trouble::Broken)?;
@@ -1492,8 +1701,11 @@ impl Turn<'_> {
                 .iter()
                 .find(|(folder, name)| *folder == into && one_name(name) == same)
                 .map_or(name, |(_, name)| name.clone());
-            let bytes = read_plain(&path)
-                .map_err(|_| cannot("It cannot be read, or is a link and not a file."));
+            let bytes = match one_thing(&into) {
+                Some(why) => Err(cannot(&why)),
+                None => read_plain(&path)
+                    .map_err(|_| cannot("It cannot be read, or is a link and not a file.")),
+            };
             let bytes = match (bytes, &mut left_out) {
                 (Ok(bytes), _) => bytes,
                 (Err(_), Some(left_out)) => {
@@ -1535,6 +1747,7 @@ impl Turn<'_> {
                 pages: opened.pages.filter(|pages| *pages > 0),
                 size: bytes.len() as u64,
                 digest: hex(&bytes),
+                changed: None,
             };
             files.push((path, file));
         }

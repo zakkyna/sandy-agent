@@ -4,24 +4,32 @@ use crate::store::Store;
 use nix::unistd::Uid;
 #[cfg(target_os = "macos")]
 use sandy_core::ports::Cancellation;
-use sandy_core::ports::{Artifacts, Clock, IdSource, Session, UnixMillis};
+use sandy_core::ports::{Artifact, Artifacts, Clock, IdSource, Session, UnixMillis};
 use sandy_core::protocol::{
     InputState, MessagePart, PROTOCOL, PutInput, Query, RefusalCode, Reply, Request, TransferState,
     decode_request,
 };
 use sandy_core::protocol_chat::{BrainState, ChatView};
 use sha2::{Digest, Sha256};
+use std::collections::HashMap;
 use std::fs::{self, DirBuilder, File, OpenOptions};
 use std::io;
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const MAX_CHUNK_BYTES: usize = 32768;
 const MAX_PICTURE_BYTES: usize = 8 * 1024 * 1024;
 const PARTIAL_AGE: Duration = Duration::from_secs(24 * 60 * 60);
+/// The longest a card's picture is waited for and drawn. The app gives up on a
+/// request after ten seconds, and every waiting request fails with it.
+#[cfg(target_os = "macos")]
+const PICTURE_LIMIT: Duration = Duration::from_secs(6);
+/// How long a page whose picture failed is refused at once. The reason may have
+/// been a busy computer, so it is tried again later.
+const PICTURE_RETRY: Duration = Duration::from_secs(10 * 60);
 
 pub type OpenError = io::Error;
 
@@ -48,6 +56,11 @@ pub struct Workspace {
     upload_lock: Mutex<()>,
     /// The last page picture: its file's digest, the page and the PNG.
     picture: Mutex<Option<(String, u64, Vec<u8>)>>,
+    /// The last file that was given out, by its digest. It is read and checked
+    /// once for all its pieces.
+    given_out: Mutex<Option<(String, Arc<Vec<u8>>)>>,
+    /// The page pictures that did not come, by digest and page, and when.
+    no_picture: Mutex<HashMap<(String, u64), Instant>>,
     /// Counts what the work loop should look at again.
     signal: Arc<Signal>,
     connection: Connection,
@@ -58,13 +71,23 @@ pub struct Workspace {
 
 type Signal = (Mutex<u64>, Condvar);
 
-/// Ends a page picture when the program closes.
+/// Ends the program's own first reading when it closes.
 #[cfg(target_os = "macos")]
-struct Closing<'a>(&'a Workspace);
+pub(crate) struct Closing<'a>(pub(crate) &'a Workspace);
 #[cfg(target_os = "macos")]
 impl Cancellation for Closing<'_> {
     fn cancelled(&self) -> bool {
         self.0.closed()
+    }
+}
+
+/// Ends a card's picture when the program closes or its time is up.
+#[cfg(target_os = "macos")]
+struct Within<'a>(&'a Workspace, Instant);
+#[cfg(target_os = "macos")]
+impl Cancellation for Within<'_> {
+    fn cancelled(&self) -> bool {
+        self.0.closed() || Instant::now() >= self.1
     }
 }
 
@@ -225,6 +248,8 @@ fn open(
         artifact_lock: Mutex::new(()),
         upload_lock: Mutex::new(()),
         picture: Mutex::new(None),
+        given_out: Mutex::new(None),
+        no_picture: Mutex::default(),
         signal,
         connection,
         jobs,
@@ -332,37 +357,75 @@ impl Workspace {
         let Ok(artifact) = self.store.file(session, id) else {
             return refused();
         };
-        let Ok(bytes) = self.files.open(&artifact) else {
+        let Some(bytes) = self.given_out(&artifact) else {
             return refused();
         };
         let Some(page) = page else {
             return chunk(&bytes, offset, length);
         };
-        let Ok(mut last) = self.picture.lock() else {
+        // No lock is held while a page is drawn, which can take long.
+        let of = (artifact.digest, page);
+        let drawn = |last: &Option<(String, u64, Vec<u8>)>| match last {
+            Some((digest, number, png)) if (digest, *number) == (&of.0, page) => {
+                Some(chunk(png, offset, length))
+            }
+            _ => None,
+        };
+        let Ok(last) = self.picture.lock() else {
             return refused();
         };
-        let digest = artifact.digest;
-        if !matches!(&*last, Some((of, number, _)) if *of == digest && *number == page) {
-            match self.page_picture(&digest, &bytes, page) {
-                Some(png) if png.len() <= MAX_PICTURE_BYTES => {
-                    *last = Some((digest, page, png));
+        if let Some(reply) = drawn(&last) {
+            return reply;
+        }
+        drop(last);
+        let failed = self.no_picture.lock().ok().is_some_and(|failed| {
+            failed
+                .get(&of)
+                .is_some_and(|at| at.elapsed() < PICTURE_RETRY)
+        });
+        if failed {
+            return refused();
+        }
+        match self.page_picture(&of.0, &bytes, page) {
+            Ok(png) if png.len() <= MAX_PICTURE_BYTES => {
+                let reply = chunk(&png, offset, length);
+                if let Ok(mut last) = self.picture.lock() {
+                    *last = Some((of.0, page, png));
                 }
-                _ => return refused(),
+                reply
+            }
+            // It was not this page's turn: the app asks again.
+            #[cfg(target_os = "macos")]
+            Err(why) if why == crate::tools::BUSY => Reply::refused(RefusalCode::Expired),
+            _ => {
+                if let Ok(mut failed) = self.no_picture.lock() {
+                    failed.insert(of, Instant::now());
+                }
+                refused()
             }
         }
-        match &*last {
-            Some((_, _, png)) => chunk(png, offset, length),
-            None => refused(),
+    }
+    /// The bytes of a file that is given out.
+    fn given_out(&self, artifact: &Artifact) -> Option<Arc<Vec<u8>>> {
+        let mut given_out = self.given_out.lock().ok()?;
+        match &*given_out {
+            Some((of, bytes)) if *of == artifact.digest => Some(Arc::clone(bytes)),
+            _ => {
+                let bytes = Arc::new(self.files.open(artifact).ok()?);
+                *given_out = Some((artifact.digest.clone(), Arc::clone(&bytes)));
+                Some(bytes)
+            }
         }
     }
-    /// Drawn by the confined reader, which has a time limit.
+    /// Drawn by a confined helper, within the time a card is waited for.
     #[cfg(target_os = "macos")]
-    fn page_picture(&self, digest: &str, _: &[u8], page: u64) -> Option<Vec<u8>> {
-        crate::tools::page_picture(&self.files.objects.join(digest), page, &Closing(self)).ok()
+    fn page_picture(&self, digest: &str, _: &[u8], page: u64) -> Result<Vec<u8>, String> {
+        let within = Within(self, Instant::now() + PICTURE_LIMIT);
+        crate::tools::page_picture(&self.files.objects.join(digest), page, &within)
     }
     #[cfg(not(target_os = "macos"))]
-    fn page_picture(&self, _: &str, bytes: &[u8], page: u64) -> Option<Vec<u8>> {
-        crate::files::inspect_pdf::page_png(bytes, page).ok()
+    fn page_picture(&self, _: &str, bytes: &[u8], page: u64) -> Result<Vec<u8>, String> {
+        crate::files::inspect_pdf::page_png(bytes, page).map_err(|_| String::new())
     }
     pub fn submit(&self, session: &Session, bytes: &[u8]) -> Reply {
         if self.closed.load(Ordering::SeqCst) {

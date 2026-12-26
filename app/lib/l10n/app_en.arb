@@ -348,25 +348,10 @@
   "failChanged": "Changed since you added it",
   "earlyNote": "Sandy is still a trial version. Check what it gives you before you rely on it",
   "openFailed": "The file could not be opened. Try again.",
-  "andMore": "and {count} more",
-  "@andMore": {
-    "placeholders": {
-      "count": {
-        "type": "int"
-      }
-    }
-  },
   "showInFinder": "Open its folder",
   "fewerFiles": "Show fewer files",
   "noFolder": "Not in a folder",
-  "openAll": "Open {count} files in a temporary folder",
-  "@openAll": {
-    "placeholders": {
-      "count": {
-        "type": "int"
-      }
-    }
-  },
+  "lookAll": "Look without saving",
   "filesInFolders": "{files, plural, one{{files} file} other{{files} files}}, {folders, plural, one{{folders} folder} other{{folders} folders}}",
   "@filesInFolders": {
     "placeholders": {
@@ -478,7 +463,7 @@
   "seeUsage": "See your usage",
   "signOut": "Sign out",
   "doingThinking": "Sandy is thinking",
-  "doingLook": "Looking at your files",
+  "doingLook": "Looking at files",
   "doingRead": "Reading {file}",
   "doingWrite": "Making {file}",
   "doingWriteFile": "Making a file",
@@ -493,7 +478,7 @@
   "troubleBroken": "Something went wrong and Sandy could not finish",
   "didLine": "What Sandy did: {list}",
   "didOnlyAnswer": "only wrote this answer",
-  "didLook": "looked at your files",
+  "didLook": "looked at files",
   "didRead": "read {names}",
   "didWrite": "wrote {names}",
   "didWriteFile": "wrote a file",
@@ -582,5 +567,153 @@
       }
     }
   },
-  "didRunOnce": "ran a small program"
+  "didRunOnce": "ran a small program",
+  "changesFound": "Sandy compared it with {name}: {counts}",
+  "@changesFound": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      },
+      "counts": {
+        "type": "String"
+      }
+    }
+  },
+  "linesChanged": "{count, plural, one{{count} line changed} other{{count} lines changed}}",
+  "@linesChanged": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "linesGone": "{count, plural, one{{count} line gone} other{{count} lines gone}}",
+  "@linesGone": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "linesNew": "{count, plural, one{{count} line new} other{{count} lines new}}",
+  "@linesNew": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "alsoGone": "{count} gone",
+  "@alsoGone": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "alsoNew": "{count} new",
+  "@alsoNew": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "lineBefore": "Before",
+  "lineNow": "Now",
+  "lineRemoved": "Taken out",
+  "lineAdded": "Added",
+  "linesFirst": "Only the first {count} are listed",
+  "@linesFirst": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "save": "Save…",
+  "saving": "Saving…",
+  "savedGone": "It is no longer there. Save it again",
+  "openOnlyLooksSaved": "Open is only for a look. Changes made there do not reach the saved file",
+  "openOnlyLooksSavedAll": "What you see without saving is not the saved file. Changes made there do not reach the saved files",
+  "countedSinceVersion": "Sandy counted: {counts} since the version before",
+  "@countedSinceVersion": {
+    "placeholders": {
+      "counts": {
+        "type": "String"
+      }
+    }
+  },
+  "countedAgainstYours": "Sandy counted: {counts} compared with your file",
+  "@countedAgainstYours": {
+    "placeholders": {
+      "counts": {
+        "type": "String"
+      }
+    }
+  },
+  "savedIn": "Saved in {folder}",
+  "@savedIn": {
+    "placeholders": {
+      "folder": {
+        "type": "String"
+      }
+    }
+  },
+  "savedAs": "Saved in {folder} as {name}",
+  "@savedAs": {
+    "placeholders": {
+      "folder": {
+        "type": "String"
+      },
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "savedMany": "{count} files saved in {folder}",
+  "@savedMany": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      },
+      "folder": {
+        "type": "String"
+      }
+    }
+  },
+  "savedRenamed": "{count, plural, one{{count} file got another name, as its own was taken: {names}} other{{count} files got other names, as their own were taken: {names}}}",
+  "@savedRenamed": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      },
+      "names": {
+        "type": "String"
+      }
+    }
+  },
+  "showSaved": "Show in Finder",
+  "saveNoRoom": "Not saved: there is no room left there",
+  "saveNotAllowed": "Not saved: Sandy may not write there. Choose another folder",
+  "saveFailed": "Not saved. Try again",
+  "openOnlyLooks": "Open is only for a look. To keep the file, press Save…",
+  "openOnlyLooksAll": "Looking does not keep them. To keep the files, press Save…",
+  "didNotOpen": "could not open {count, plural, one{{count} file} other{{count} files}}",
+  "@didNotOpen": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "aiShort": "AI",
+  "showFiles": "Show the files",
+  "hideFiles": "Hide the files",
+  "kindTable": "table",
+  "kindPicture": "picture",
+  "kindText": "text",
+  "kindWebPage": "web page",
+  "kindVideo": "video",
+  "kindSound": "sound"
 }

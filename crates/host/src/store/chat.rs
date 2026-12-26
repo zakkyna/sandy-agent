@@ -1,7 +1,7 @@
 //! The chat as the person sees it.
 use super::*;
 use crate::names::one_name;
-use crate::store::journal::{LEFT_OUT, NO_CLOSING};
+use crate::store::journal::{COMPARE, FOUND, LEFT_OUT, LOOKED, NO_CLOSING};
 use sandy_core::agent::Trouble;
 use sandy_core::policy::gate::Kind;
 use sandy_core::ports::Artifact;
@@ -36,7 +36,7 @@ fn trouble(code: &str, go_on_at: Option<i64>) -> Option<Trouble> {
 
 fn files_of(db: &Connection, work: &str) -> Result<Vec<HandedFile>, RefusalCode> {
     let mut statement = err(db.prepare(
-        "SELECT id,name,version,media_type,size,pages,folder FROM files WHERE work_id=?1 ORDER BY ordinal",
+        "SELECT id,name,version,media_type,size,pages,folder,changed FROM files WHERE work_id=?1 ORDER BY ordinal",
     ))?;
     err(err(statement.query_map([work], |r| {
         Ok(HandedFile {
@@ -47,6 +47,9 @@ fn files_of(db: &Connection, work: &str) -> Result<Vec<HandedFile>, RefusalCode>
             size: r.get::<_, i64>(4)? as u64,
             pages: r.get(5)?,
             folder: Some(r.get::<_, String>(6)?).filter(|folder| !folder.is_empty()),
+            changed: r
+                .get::<_, Option<String>>(7)?
+                .and_then(|changed| serde_json::from_str(&changed).ok()),
         })
     }))?
     .collect())
@@ -59,10 +62,12 @@ fn did(db: &Connection, work: &str, handed: &[HandedFile]) -> Result<Vec<Did>, R
     let mut statement = err(db.prepare(
         // A read of nothing but drafts is not a read of the person's files. A
         // file of theirs that could not be read was looked at all the same.
-        "SELECT kind,files FROM calls WHERE work_id=?1 AND refused=0 AND NOT (tool='read_file' AND files='[]' AND instr(replace(arguments,'\"./','\"'),'\"attached/')=0 AND instr(replace(arguments,'\"./','\"'),'\"results/')=0) ORDER BY step,ordinal",
+        "SELECT kind,files,unread FROM calls WHERE work_id=?1 AND refused=0 AND NOT (tool IN ('read_file','compare_files') AND files='[]' AND instr(replace(arguments,'\"./','\"'),'\"attached/')=0 AND instr(replace(arguments,'\"./','\"'),'\"results/')=0) ORDER BY step,ordinal",
     ))?;
-    let calls: Vec<(String, String)> =
-        err(err(statement.query_map([work], |r| Ok((r.get(0)?, r.get(1)?))))?.collect())?;
+    let calls: Vec<(String, String, String)> = err(err(
+        statement.query_map([work], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+    )?
+    .collect())?;
     let handed: Vec<String> = handed
         .iter()
         .map(|file| match &file.folder {
@@ -77,15 +82,27 @@ fn did(db: &Connection, work: &str, handed: &[HandedFile]) -> Result<Vec<Did>, R
             kind,
             times: 0,
             files: Vec::new(),
+            unread: Vec::new(),
         };
-        for (_, files) in calls.iter().filter(|(of, _)| of == kind.as_str()) {
-            entry.times += 1;
-            for file in serde_json::from_str::<Vec<String>>(files).unwrap_or_default() {
-                if !entry.files.contains(&file) {
-                    entry.files.push(file);
+        let add = |to: &mut Vec<String>, names: &str| {
+            for name in serde_json::from_str::<Vec<String>>(names).unwrap_or_default() {
+                if !to.contains(&name) {
+                    to.push(name);
                 }
             }
+        };
+        for (_, files, unread) in calls.iter().filter(|(of, ..)| of == kind.as_str()) {
+            entry.times += 1;
+            add(&mut entry.files, files);
+            add(&mut entry.unread, unread);
         }
+        // What another call read was opened after all.
+        entry.unread.retain(|name| {
+            !entry
+                .files
+                .iter()
+                .any(|read| one_name(read) == one_name(name))
+        });
         let named: Vec<_> = entry.files.iter().map(|file| one_name(file)).collect();
         let named = |file: &String| named.contains(&one_name(file));
         match kind {
@@ -154,19 +171,19 @@ impl Store {
                 let doing = if state == WorkState::Running {
                     err(db.query_row("SELECT kind,files FROM calls WHERE work_id=?1 AND begun IS NOT NULL AND ended IS NULL ORDER BY step DESC,ordinal LIMIT 1", [&work_id], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))).optional())?
                         .and_then(|(kind, files)| {
+                            let files: Vec<String> =
+                                serde_json::from_str(&files).unwrap_or_default();
                             Some(Doing {
                                 kind: Kind::parse(&kind)?,
-                                file: serde_json::from_str::<Vec<String>>(&files)
-                                    .unwrap_or_default()
-                                    .into_iter()
-                                    .next(),
+                                count: (files.len() > 1).then_some(files.len() as u32),
+                                file: files.into_iter().next(),
                             })
                         })
                 } else {
                     None
                 };
                 if state == WorkState::Finished {
-                    let text = err(db.query_row("SELECT say FROM steps WHERE work_id=?1 AND speaker='brain' ORDER BY seq DESC LIMIT 1", [&work_id], |r| r.get(0)).optional())?;
+                    let text = err(db.query_row("SELECT say FROM steps WHERE work_id=?1 AND speaker='brain' AND COALESCE(keep,'') NOT IN (?2,?3,?4) ORDER BY seq DESC LIMIT 1", [work_id.as_str(), COMPARE, LOOKED, FOUND], |r| r.get(0)).optional())?;
                     let left_out: Option<String> = err(db.query_row("SELECT say FROM steps WHERE work_id=?1 AND speaker='sandy' AND keep=?2", [work_id.as_str(), LEFT_OUT], |r| r.get(0)).optional())?;
                     let words_missing = err(db.query_row("SELECT EXISTS(SELECT 1 FROM steps WHERE work_id=?1 AND speaker='sandy' AND keep=?2)", [work_id.as_str(), NO_CLOSING], |r| r.get(0)))?;
                     let files = files_of(&db, &work_id)?;

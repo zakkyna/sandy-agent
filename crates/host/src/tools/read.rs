@@ -8,11 +8,17 @@ use std::io::Read;
 use std::path::Path;
 
 /// Characters of text in one answer.
-const AT_ONCE: usize = 30_000;
+const AT_ONCE: usize = 100_000;
+/// The most files of one call.
+const MOST_FILES: usize = 20;
 /// The most bytes of text and pictures one call holds in memory.
 const HELD: usize = 100_000_000;
 /// The most bytes of one plain file that are read.
 const PLAIN: u64 = 20_000_000;
+/// What some program or model takes for the end of a line.
+const LINE_ENDS: [char; 7] = [
+    '\n', '\r', '\u{b}', '\u{c}', '\u{85}', '\u{2028}', '\u{2029}',
+];
 
 pub(super) fn read_file(
     job: &Job,
@@ -22,7 +28,7 @@ pub(super) fn read_file(
     offset: usize,
     stop: &dyn Cancellation,
 ) -> Result<Outcome, String> {
-    if paths.is_empty() || paths.len() > 20 {
+    if paths.is_empty() || paths.len() > MOST_FILES {
         return Err("paths takes 1 to 20 files.".into());
     }
     let files = paths
@@ -32,13 +38,15 @@ pub(super) fn read_file(
     let (mut text, mut pictures) = (String::new(), Vec::new());
     let mut unread = Vec::new();
     let (mut held, mut left_out) = (0, Vec::new());
+    // Each file with the length of its part of the text.
+    let mut lengths = Vec::new();
     for (path, file) in files {
         if stop.cancelled() {
             return Err("Stopped.".into());
         }
         let before = (text.len(), pictures.len());
         text.push_str(&format!("== {path}"));
-        if let Err(why) = one(&file, look, page, stop, &mut text, &mut pictures) {
+        if let Err(why) = one(job, &file, look, page, stop, &mut text, &mut pictures) {
             text.push_str(&format!("\nIt could not be read: {why}"));
             unread.extend(
                 file.file_name()
@@ -48,17 +56,26 @@ pub(super) fn read_file(
         if !text.ends_with('\n') {
             text.push('\n');
         }
+        // Each picture is named by its file, and by its page when it is one.
+        for picture in &mut pictures[before.1..] {
+            picture
+                .name
+                .insert_str(0, path.strip_prefix("./").unwrap_or(path));
+        }
         let more: usize = pictures[before.1..].iter().map(|p| p.bytes.len()).sum();
         if held + text.len() - before.0 + more > HELD {
             text.truncate(before.0);
             pictures.truncate(before.1);
             left_out.push(path);
+            lengths.push(format!("{path} (not read)"));
             unread.extend(
                 file.file_name()
                     .map(|name| name.to_string_lossy().into_owned()),
             );
         } else {
             held += text.len() - before.0 + more;
+            let length = text[before.0..].chars().count();
+            lengths.push(format!("{path} ({length} characters)"));
         }
     }
     // Said first, so that a cut answer still holds it.
@@ -69,6 +86,10 @@ pub(super) fn read_file(
             &format!("Not read, because one call holds at most 100 MB: {names}. Read them in another call.\n"),
         );
     }
+    // Before everything, so that a long first file hides none of the others.
+    if !look {
+        text.insert_str(0, &format!("Files: {}.\n", lengths.join(", ")));
+    }
     // Pictures come once, with the first part of the text.
     if offset > 0 {
         pictures.clear();
@@ -77,9 +98,7 @@ pub(super) fn read_file(
     let mut part: String = text.chars().skip(offset).take(AT_ONCE).collect();
     let end = offset.saturating_add(AT_ONCE);
     if end < total {
-        part.push_str(&format!(
-            "\n[cut at {end} of {total} characters; call read_file again with the same paths and offset={end}]"
-        ));
+        part.push_str(&cut_note(end, total));
     }
     Ok(Outcome::Done {
         text: part,
@@ -89,11 +108,45 @@ pub(super) fn read_file(
     })
 }
 
+/// What stands at the end of a text that was cut at `end`.
+pub(crate) fn cut_note(end: usize, total: usize) -> String {
+    format!(
+        "\n[cut at {end} of {total} characters; call read_file again with the same paths and offset={end}]"
+    )
+}
+
+/// Of the files a message brings, those read before the first question: what
+/// read_file can read, and a picture only when it is all there is.
+pub(super) fn first(job: &Job, files: &[String]) -> Vec<String> {
+    let alone = files.len() == 1;
+    files
+        .iter()
+        .filter(|path| job.file(path).is_ok_and(|file| readable(&file, alone)))
+        .take(MOST_FILES)
+        .cloned()
+        .collect()
+}
+
+fn readable(file: &Path, alone: bool) -> bool {
+    // What only the reader of macOS reads.
+    let reader = cfg!(target_os = "macos");
+    let extension = extension(file);
+    let extension = extension.as_str();
+    if PICTURES.contains(&extension) {
+        return reader && alone;
+    }
+    match extension {
+        "pdf" | "doc" | "rtf" | "odt" => reader,
+        _ => ZIPPED.contains(&extension) || matches!(plain(file), Ok(Some(_))),
+    }
+}
+
 fn picture(answer: &Value) -> Result<Picture, String> {
     answer["picture"]
         .as_str()
         .and_then(crate::workspace::decode_base64)
         .map(|bytes| Picture {
+            name: String::new(),
             media_type: "image/jpeg".into(),
             bytes,
         })
@@ -141,7 +194,62 @@ fn plain(file: &Path) -> Result<Option<String>, String> {
     Ok(Some(String::from_utf8_lossy(&bytes).into_owned()))
 }
 
+/// The text of a file that has no pages, or None when it is not text. With
+/// `names`, each sheet and slide begins with its name.
+fn text_of(
+    file: &Path,
+    extension: &str,
+    names: bool,
+    stop: &dyn Cancellation,
+) -> Result<Option<String>, String> {
+    Ok(if ZIPPED.contains(&extension) {
+        Some(office::text(file, extension, names, stop)?)
+    } else if matches!(extension, "doc" | "rtf" | "odt") {
+        Some(words(&reader::ask("text", file, None, stop)?).to_string())
+    } else {
+        plain(file)?.map(|found| match extension {
+            "html" | "htm" => office::html(&found),
+            _ => found,
+        })
+    })
+}
+
+/// Whether a page of a PDF was left out or could not be recognised.
+fn not_read(page: &Value) -> bool {
+    page["skipped"] == true || page["unreadable"] == true
+}
+
+/// The text of a file line by line, for comparing: what read_file gives, without
+/// what it says about the file. An empty line stands where a sheet or a slide
+/// begins, and nowhere else. None for what has no lines of the person, which are
+/// pictures, drawings and the pages of a PDF, for what is no text and for what
+/// was not read whole.
+pub(super) fn lines(file: &Path, stop: &dyn Cancellation) -> Option<Vec<String>> {
+    let extension = extension(file);
+    let extension = extension.as_str();
+    if PICTURES.contains(&extension)
+        || matches!(extension, "pdf" | "svg")
+        || !ZIPPED.contains(&extension) && fs::metadata(file).ok()?.len() > PLAIN
+    {
+        return None;
+    }
+    let text = text_of(file, extension, false, stop).ok()??;
+    let mut lines = Vec::new();
+    // Some programs put a mark in front that nobody sees.
+    for line in text.trim_start_matches('\u{feff}').split('\n') {
+        if line == "\u{c}" {
+            lines.push(String::new());
+            continue;
+        }
+        // Whatever else ends a line for somebody ends it here.
+        let parts = line.split(LINE_ENDS).map(str::trim_end);
+        lines.extend(parts.filter(|part| !part.is_empty()).map(String::from));
+    }
+    Some(lines)
+}
+
 fn one(
+    job: &Job,
     file: &Path,
     look: bool,
     page: u64,
@@ -164,7 +272,10 @@ fn one(
     }
     if look && matches!(extension, "pdf" | "docx" | "doc" | "rtf" | "odt") {
         let seen = reader::ask("look", file, Some(page), stop)?;
-        pictures.push(picture(&seen)?);
+        pictures.push(Picture {
+            name: format!(", page {}", seen["page"]),
+            ..picture(&seen)?
+        });
         let rough = if extension == "pdf" {
             "as it looks"
         } else {
@@ -176,6 +287,19 @@ fn one(
         ));
         return Ok(());
     }
+    #[cfg(target_os = "macos")]
+    if look && matches!(extension, "svg" | "html" | "htm") {
+        let (bytes, wrong) = super::maker::picture(file, Some(&job.root), stop)?;
+        pictures.push(Picture {
+            name: String::new(),
+            media_type: "image/png".into(),
+            bytes,
+        });
+        text.push_str(&format!(" (as it looks: see the picture){wrong}"));
+        return Ok(());
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = job;
     if look {
         text.push_str(" (there is no picture of this kind of file; this is its text)");
     }
@@ -189,7 +313,6 @@ fn one(
             read["height"]
         ));
         // Said first, so that a cut answer still holds it.
-        let not_read = |page: &Value| page["skipped"] == true || page["unreadable"] == true;
         let skipped: Vec<String> = (1..)
             .zip(&pages)
             .filter(|(_, page)| not_read(page))
@@ -201,9 +324,14 @@ fn one(
                 skipped.join(", ")
             ));
         }
+        if pages.iter().any(|page| page["columns"] == true) {
+            text.push_str("The text of a page marked \"in columns\" comes one column after the other. If that is a table, what belongs to one row stands apart here: look=true with page=N shows the page.\n");
+        }
         for (number, page) in pages.iter().enumerate() {
             let seen = if not_read(page) {
                 ", not read"
+            } else if page["columns"] == true {
+                ", in columns"
             } else if page["seen"] == true {
                 ", a picture of text: this is what was recognised"
             } else {
@@ -213,16 +341,7 @@ fn one(
         }
         return Ok(());
     }
-    let found = if ZIPPED.contains(&extension) {
-        Some(office::text(file, extension, stop)?)
-    } else if matches!(extension, "doc" | "rtf" | "odt") {
-        Some(words(&reader::ask("text", file, None, stop)?).to_string())
-    } else {
-        plain(file)?.map(|found| match extension {
-            "html" | "htm" => office::html(&found),
-            _ => found,
-        })
-    };
+    let found = text_of(file, extension, true, stop)?;
     text.push('\n');
     match found {
         Some(found) if found.trim().is_empty() => text.push_str("(no text)"),
@@ -233,8 +352,7 @@ fn one(
             if let Ok(zip) = office::archive(file) {
                 text.push_str("\nA zip container with these entries:\n");
                 for name in zip.file_names().flatten().take(200) {
-                    text.push_str(&name);
-                    text.push('\n');
+                    text.push_str(&format!("- {}\n", name.replace(LINE_ENDS, " ")));
                 }
             }
         }

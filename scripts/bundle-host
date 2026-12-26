@@ -18,10 +18,12 @@ program="$TARGET_BUILD_DIR/$EXECUTABLE_FOLDER_PATH/sandy-host"
 cp "target/$profile/sandy-host" "$program"
 codesign --force --sign "${EXPANDED_CODE_SIGN_IDENTITY:--}" "$program"
 
-# What the program reads documents and pictures with. Not beside it: in
+# What the program reads documents and pictures with, and makes them. Not beside it: in
 # Contents/MacOS macOS takes it for the app, and text recognition fails.
 helpers="$TARGET_BUILD_DIR/$CONTENTS_FOLDER_PATH/Helpers"
 mkdir -p "$helpers"
 rm -f "$TARGET_BUILD_DIR/$EXECUTABLE_FOLDER_PATH/sandy-reader"
 native/build.sh "$helpers"
-codesign --force --sign "${EXPANDED_CODE_SIGN_IDENTITY:--}" "$helpers/sandy-reader"
+for helper in sandy-reader sandy-maker; do
+  codesign --force --sign "${EXPANDED_CODE_SIGN_IDENTITY:--}" "$helpers/$helper"
+done

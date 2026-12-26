@@ -29,6 +29,9 @@ struct Doc<'a> {
     zip: Archive,
     left: u64,
     stop: &'a dyn Cancellation,
+    /// Whether each sheet and slide begins with its name. Without, it begins
+    /// with a form feed, which no text of an office file may hold.
+    names: bool,
 }
 
 /// The words found so far. It takes no more than a document may hold.
@@ -296,7 +299,10 @@ fn slides(doc: &mut Doc) -> Result<String, String> {
         .into_iter()
         .enumerate()
     {
-        out.push_str(&format!("[slide {}]\n", number + 1));
+        out.push_str(&match doc.names {
+            true => format!("[slide {}]\n", number + 1),
+            false => "\u{c}\n".into(),
+        });
         flowing(&part(doc, &name)?, doc.stop, &mut out)?;
     }
     Ok(out.all)
@@ -386,13 +392,18 @@ fn sheets(doc: &mut Doc) -> Result<String, String> {
     let dates = date_styles(doc);
     let mut out = Words::default();
     for (title, name) in listed(doc, "xl/workbook.xml", "sheet")? {
-        out.push_str(&format!("[sheet {title}]\n"));
-        let (mut at, mut kind, mut dated) = (0, String::new(), false);
+        out.push_str(&match doc.names {
+            true => format!("[sheet {title}]\n"),
+            false => "\u{c}\n".into(),
+        });
+        let (mut at, mut next, mut kind, mut dated) = (0, 1, String::new(), false);
         let (mut value, mut formula, mut inside) = (String::new(), String::new(), "");
         walk(&part(doc, &name)?, doc.stop, |node| match node {
-            Node::Start("row", _) => at = 1,
+            Node::Start("row", _) => (at, next) = (1, 1),
             Node::Start("c", a) => {
-                let here = a.get("r").map_or(at, |r| column(r));
+                // Without a place of its own a cell follows the one before it.
+                let here = a.get("r").map_or(next, |r| column(r));
+                next = here + 1;
                 while at < here && !out.over {
                     out.push('\t');
                     at += 1;
@@ -439,11 +450,12 @@ fn sheets(doc: &mut Doc) -> Result<String, String> {
     Ok(out.all)
 }
 
-fn doc<'a>(path: &Path, stop: &'a dyn Cancellation) -> Result<Doc<'a>, String> {
+fn doc<'a>(path: &Path, names: bool, stop: &'a dyn Cancellation) -> Result<Doc<'a>, String> {
     Ok(Doc {
         zip: archive(path)?,
         left: ALL,
         stop,
+        names,
     })
 }
 
@@ -455,19 +467,21 @@ fn read(doc: &mut Doc, extension: &str) -> Result<String, String> {
     }
 }
 
-/// The words of a `docx`, `xlsx` or `pptx` file.
+/// The words of a `docx`, `xlsx` or `pptx` file, with the `names` of its sheets
+/// and slides or with a form feed for each.
 pub(super) fn text(
     path: &Path,
     extension: &str,
+    names: bool,
     stop: &dyn Cancellation,
 ) -> Result<String, String> {
-    read(&mut doc(path, stop)?, extension)
+    read(&mut doc(path, names, stop)?, extension)
 }
 
 /// Whether an office file may be handed over: its parts are there and well
 /// formed, and opening it loads nothing from elsewhere.
 pub(super) fn opens(path: &Path, extension: &str, stop: &dyn Cancellation) -> Result<(), String> {
-    let mut doc = doc(path, stop)?;
+    let mut doc = doc(path, true, stop)?;
     doc.zip
         .by_name("[Content_Types].xml")
         .map_err(|_| "It has no [Content_Types].xml.".to_string())?;

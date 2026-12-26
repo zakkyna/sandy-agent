@@ -62,6 +62,8 @@ fn kept(keep: &str, way: Way) -> Option<Vec<Value>> {
 pub fn input(talk: &[Entry], way: Way) -> Vec<Value> {
     let grouped = matches!(way, Way::Chatgpt);
     let apart = matches!(way, Way::Openrouter { apart: true, .. });
+    // Who Sandy speaks as.
+    let sandy = if grouped { "developer" } else { "user" };
     let mut items = Vec::new();
     // Pictures that wait until every outcome of their step has been sent.
     let mut held: Vec<Value> = Vec::new();
@@ -74,7 +76,7 @@ pub fn input(talk: &[Entry], way: Way) -> Vec<Value> {
         match entry {
             Entry::Person { text, files } => {
                 sent.clear();
-                let text = with_files(text, "Attached files", files);
+                let text = with_files(text, files);
                 items.push(message("user", "input_text", text));
             }
             Entry::Said { text, files, keep } => {
@@ -100,9 +102,17 @@ pub fn input(talk: &[Entry], way: Way) -> Vec<Value> {
                         }
                         items.push(item);
                     }
-                } else if !text.is_empty() || !files.is_empty() {
-                    let text = with_files(text, "Files handed over", files);
-                    items.push(message("assistant", "output_text", text));
+                } else if !text.is_empty() {
+                    items.push(message("assistant", "output_text", text.clone()));
+                }
+                // A note of the program's, never words of the assistant: it
+                // would copy them into its answers.
+                if !files.is_empty() {
+                    let note = format!(
+                        "A note from Sandy, not part of any answer: the files handed over with the answer above are {}",
+                        files.join(", ")
+                    );
+                    items.push(message(sandy, "input_text", note));
                 }
             }
             Entry::Call(call) => {
@@ -129,13 +139,20 @@ pub fn input(talk: &[Entry], way: Way) -> Vec<Value> {
                         text.clone().into()
                     }
                     Outcome::Done { text, pictures, .. } => {
-                        let shown = pictures.iter().map(|picture| {
+                        // The name right before each picture, so that no model
+                        // takes one for another.
+                        let shown = pictures.iter().flat_map(|picture| {
                             let mut part = json!({"type":"input_image","image_url":format!(
                                 "data:{};base64,{}", picture.media_type, base64(&picture.bytes))});
                             if matches!(way, Way::Openrouter { .. }) {
                                 part["detail"] = "auto".into();
                             }
-                            part
+                            // One stored before pictures had names has none.
+                            let name = (!picture.name.is_empty()).then(|| {
+                                let name = format!("Picture: {}", picture.name);
+                                json!({"type":"input_text","text":name})
+                            });
+                            name.into_iter().chain([part])
                         });
                         if apart {
                             held.extend(shown);
@@ -151,8 +168,7 @@ pub fn input(talk: &[Entry], way: Way) -> Vec<Value> {
             }
             Entry::Sandy(text) => {
                 sent.clear();
-                let role = if grouped { "developer" } else { "user" };
-                items.push(message(role, "input_text", text.clone()));
+                items.push(message(sandy, "input_text", text.clone()));
             }
         }
     }
@@ -185,11 +201,11 @@ fn message(role: &str, kind: &str, text: String) -> Value {
     json!({"type":"message","role":role,"content":[{"type":kind,"text":text}]})
 }
 
-fn with_files(text: &str, label: &str, files: &[String]) -> String {
+fn with_files(text: &str, files: &[String]) -> String {
     if files.is_empty() {
         return text.to_owned();
     }
-    format!("{text}\n\n{label}: {}", files.join(", "))
+    format!("{text}\n\nAttached files: {}", files.join(", "))
 }
 
 /// Why a request came to nothing.

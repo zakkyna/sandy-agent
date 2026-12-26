@@ -153,7 +153,10 @@ case "pdf":
         let page = pdf.page(at: index)!
         let text = page.string ?? ""
         if !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            return ["text": text, "seen": false]
+            // PDFKit takes the upright lines of a table for the edges of columns of text.
+            // What goes back up the page may then be a table, column by column.
+            let lines = (page.selection(for: page.bounds(for: .mediaBox))?.selectionsByLine() ?? []).map { $0.bounds(for: page) }
+            return ["text": text, "seen": false, "columns": zip(lines, lines.dropFirst()).contains { $0.maxY < $1.midY }]
         }
         if scanned >= scannedPages { return ["text": "", "seen": false, "skipped": true] }
         scanned += 1

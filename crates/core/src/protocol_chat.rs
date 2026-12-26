@@ -49,6 +49,9 @@ pub struct Doing {
     pub kind: Kind,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub file: Option<String>,
+    /// How many files the call is about, when more than one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub count: Option<u32>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -82,6 +85,37 @@ pub struct HandedFile {
     pub size: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pages: Option<u32>,
+    /// What changed against the file it was made from. Only when the two were
+    /// compared and differ.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub changed: Option<Changed>,
+}
+
+/// What the program found, not what the brain says. The app writes the sentence.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct Changed {
+    /// The name the person knows the other file by.
+    pub against: String,
+    /// The other file is one the person gave, not one Sandy made before.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub given: bool,
+    /// Counts of all lines.
+    pub changed: u32,
+    pub added: u32,
+    pub gone: u32,
+    /// The first of them, at most 100.
+    pub lines: Vec<ChangedLine>,
+}
+
+/// A line that is only gone has no `after`, one that is only new no `before`.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ChangedLine {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub before: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub after: Option<String>,
 }
 
 /// How often a kind of tool ran, and the files it read or made.
@@ -91,6 +125,9 @@ pub struct Did {
     pub kind: Kind,
     pub times: u32,
     pub files: Vec<String>,
+    /// Of the files it was to read, those it could not open.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unread: Vec<String>,
 }
 
 /// The state of the connection, with what is true of each way to connect.

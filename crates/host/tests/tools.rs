@@ -170,7 +170,7 @@ fn office_files_are_read_as_text() {
             ("xl/sharedStrings.xml", "<sst><si><t>Rice</t></si></sst>"),
             (
                 "xl/worksheets/sheet1.xml",
-                r#"<worksheet><sheetData><row><c r="A1" t="s"><v>0</v></c><c r="C1" s="1"><v>46381</v></c><c r="D1"><f>SUM(A1:B1)</f></c></row></sheetData></worksheet>"#,
+                r#"<worksheet><sheetData><row><c r="A1" t="s"><v>0</v></c><c r="C1" s="1"><v>46381</v></c><c r="D1"><f>SUM(A1:B1)</f></c></row><row><c><v>1</v></c><c><v>2</v></c><c r="E2"><v>3</v></c><c><v>4</v></c></row></sheetData></worksheet>"#,
             ),
         ],
     );
@@ -201,6 +201,8 @@ fn office_files_are_read_as_text() {
         sheet.contains("[sheet Stock]\nRice\t\t2026-12-25\t=SUM(A1:B1)"),
         "{sheet}"
     );
+    // Some programs leave out where a cell stands: it is the next one.
+    assert!(sheet.contains("\n1\t2\t\t\t3\t4"), "{sheet}");
     assert!(
         job.read("attached/plan.pptx")
             .contains("[slide 1]\nOpening day")
@@ -211,18 +213,200 @@ fn office_files_are_read_as_text() {
 #[test]
 fn many_files_are_read_at_once_and_long_text_goes_on() {
     let job = Job::new()
-        .with("attached/a.txt", "a".repeat(29_990))
+        .with("attached/a.txt", "a".repeat(99_990))
         .with("attached/b.txt", "the end of the second file");
     let paths = json!(["attached/a.txt", "attached/b.txt"]);
     let first = job.done("read_file", json!({"paths": paths})).0;
-    assert!(first.contains("offset=30000"), "no way to go on");
+    // Every file is named at the start, so that a long first file hides none.
+    assert!(
+        first.starts_with(
+            "Files: attached/a.txt (100009 characters), attached/b.txt (45 characters).\n"
+        ),
+        "{}",
+        &first[..200]
+    );
+    assert!(first.contains("offset=100000"), "no way to go on");
     assert!(!first.contains("the end of the second file"));
     let rest = job
-        .done("read_file", json!({"paths": paths, "offset": 30_000}))
+        .done("read_file", json!({"paths": paths, "offset": 100_000}))
         .0;
     assert!(rest.ends_with("the end of the second file\n"), "{rest}");
     let many = vec!["attached/b.txt"; 21];
     job.refused("read_file", json!({"paths": many}));
+}
+
+// Use: a person asks about the files they add. What can be read is read before
+// the model is asked; a photo only when it is the one thing added, and never a
+// file that is no text.
+#[test]
+fn what_is_read_before_the_first_question() {
+    let job = Job::new()
+        .with("attached/a.txt", "apples")
+        .with("attached/photo.png", b"\x89PNG\r\n\x1a\n")
+        .with("attached/clip.mp4", b"\0\0\0\x18ftyp")
+        .with("results/b.csv", "item\n");
+    let first = |files: &[&str]| {
+        let files: Vec<String> = files.iter().map(|file| file.to_string()).collect();
+        Toolbox::new().to_read_first(job.0.path(), &files)
+    };
+    assert_eq!(
+        first(&[
+            "attached/a.txt",
+            "attached/photo.png",
+            "attached/clip.mp4",
+            "results/b.csv",
+            "attached/gone.txt"
+        ]),
+        ["attached/a.txt", "results/b.csv"]
+    );
+    // Only macOS reads pictures.
+    let alone: &[&str] = if cfg!(target_os = "macos") {
+        &["attached/photo.png"]
+    } else {
+        &[]
+    };
+    assert_eq!(first(&["attached/photo.png"]), alone);
+    let many = vec!["attached/a.txt"; 21];
+    assert_eq!(first(&many).len(), 20);
+}
+
+// Use, U21: a person has two versions of a list and asks what changed.
+#[test]
+fn two_files_are_compared_line_by_line() {
+    let job = Job::new()
+        .with(
+            "attached/old.csv",
+            "item,price\nrice,62000\nsugar,18000\neggs,30000\n",
+        )
+        .with(
+            "out/new.csv",
+            "item,price\r\nrice,65000\r\neggs,30000\r\noil,20000",
+        );
+    let compare = |new: &str| {
+        let arguments = json!({"original":"attached/old.csv","new":new});
+        job.done("compare_files", arguments).0
+    };
+    assert_eq!(
+        compare("out/new.csv"),
+        "Lines of the original that are no longer there:\n- rice,62000\n- sugar,18000\nLines that are new:\n- rice,65000\n- oil,20000\nAll other lines are the same."
+    );
+    assert_eq!(compare("attached/old.csv"), "Every line is the same.");
+    let about = call(
+        "compare_files",
+        json!({"original":"attached/old.csv","new":"out/new.csv"}),
+    );
+    assert_eq!(Toolbox::new().about(job.0.path(), &about), ["old.csv"]);
+    let word = |text: &str| {
+        format!(
+            "<w:document><w:body><w:p><w:r><w:t>Invitation</w:t></w:r></w:p><w:p><w:r><w:t>{text}</w:t></w:r></w:p></w:body></w:document>"
+        )
+    };
+    zipped(
+        &job.path("attached/a.docx"),
+        &[("word/document.xml", &word("Saturday 9 January"))],
+    );
+    zipped(
+        &job.path("out/b.docx"),
+        &[("word/document.xml", &word("Saturday 16 January"))],
+    );
+    let text = job
+        .done(
+            "compare_files",
+            json!({"original":"attached/a.docx","new":"out/b.docx"}),
+        )
+        .0;
+    assert!(
+        text.starts_with("Lines of the original that are no longer there:\n- Saturday 9 January\n"),
+        "{text}"
+    );
+}
+
+// Use, U21: a person has a list and the same list sorted, and asks what
+// changed. No line is gone, so none is said to be.
+#[test]
+fn a_sorted_list_differs_only_in_its_order() {
+    let job = Job::new()
+        .with("attached/old.csv", "b,2\nc,3\na,1\n")
+        .with("out/new.csv", "a,1\nb,2\nc,3\n")
+        .with("out/more.csv", "a,1\nb,2\nc,3\nd,4\n");
+    let compare = |new: &str| {
+        let arguments = json!({"original":"attached/old.csv","new":new});
+        job.done("compare_files", arguments).0
+    };
+    assert_eq!(
+        compare("out/new.csv"),
+        "Every line is in both files. Only their order differs."
+    );
+    assert_eq!(
+        compare("out/more.csv"),
+        "Lines that are new:\n- d,4\nAll other lines are in both files, some in another place."
+    );
+}
+
+// Fault: two files that are very long, or share almost nothing, or one that is
+// no text. Sandy says so and does not work on for minutes.
+#[test]
+fn files_that_cannot_be_compared_are_said_to_be_so() {
+    let lines = |from: usize, many: usize| -> String {
+        (from..from + many).map(|n| format!("row {n}\n")).collect()
+    };
+    let changed = lines(0, 40_000).replace("row 7\n", "row seven\n");
+    let job = Job::new()
+        .with("attached/long.txt", lines(0, 40_000))
+        .with("attached/longer.txt", lines(0, 60_000))
+        .with("attached/other.txt", lines(100_000, 40_000))
+        .with("out/long.txt", changed.replace("row 39000\n", ""))
+        .with("attached/a.zip", b"PK\0\0");
+    let compare = |original: &str, new: &str| {
+        let arguments = json!({"original":original,"new":new});
+        job.done("compare_files", arguments).0
+    };
+    assert_eq!(
+        compare("attached/long.txt", "out/long.txt"),
+        "Lines of the original that are no longer there:\n- row 7\n- row 39000\nLines that are new:\n- row seven\nAll other lines are the same."
+    );
+    let started = std::time::Instant::now();
+    for new in ["attached/other.txt", "attached/longer.txt"] {
+        let said = compare("attached/long.txt", new);
+        assert!(said.contains("too long or too different"), "{said}");
+    }
+    assert!(started.elapsed() < std::time::Duration::from_secs(30));
+    // Only the start of a very long text is read, so nothing is said of it.
+    let huge = format!("{}\n", "a word ".repeat(1_000)).repeat(2_900);
+    let job = job
+        .with("attached/huge.txt", format!("{huge}the end"))
+        .with("out/huge.txt", format!("{huge}another end"));
+    for (original, new) in [
+        ("attached/a.zip", "out/long.txt"),
+        ("attached/huge.txt", "out/huge.txt"),
+    ] {
+        let why = job.refused("compare_files", json!({"original":original,"new":new}));
+        assert!(why.contains("cannot be compared"), "{why}");
+    }
+}
+
+// Owner: a line of a PDF is how its page breaks, and a line of a drawing is code
+// that nobody sees. The brain is told so, and what it can do with both files.
+#[test]
+fn pages_and_drawings_are_read_and_not_compared() {
+    let svg = "<svg xmlns=\"http://www.w3.org/2000/svg\">\n<text>Kopi</text>\n</svg>";
+    let job = Job::new()
+        .with("attached/a.PDF", "%PDF-1.4")
+        .with("attached/a.svg", svg)
+        .with("out/b.svg", svg)
+        .with("out/b.txt", "Kopi");
+    for (original, new, file) in [
+        ("attached/a.PDF", "out/b.txt", "attached/a.PDF"),
+        ("attached/a.svg", "out/b.svg", "attached/a.svg"),
+        ("out/b.txt", "out/b.svg", "out/b.svg"),
+    ] {
+        let why = job.refused("compare_files", json!({"original":original,"new":new}));
+        assert!(
+            why.starts_with(&format!("{file} cannot be compared line by line"))
+                && why.contains("Read both with read_file, or look at them with look=true."),
+            "{why}"
+        );
+    }
 }
 
 // Use: a cheap model behind the running app sent the list of files as a text,
@@ -419,10 +603,13 @@ fn a_made_file_has_to_open_as_what_its_name_says() {
     for name in ["out/a.pdf", "out/a.docx", "out/a.png", "out/cut.docx"] {
         assert!(open(name).is_err(), "{name}");
     }
-    // These get no Open button: opening one can run something.
-    for name in ["out/a.sh", "out/a.html"] {
-        assert_eq!(open(name).unwrap().media_type, "application/octet-stream");
-    }
+    // These get no Open button: opening one can run something. The app has
+    // none for either of these two types.
+    assert_eq!(
+        open("out/a.sh").unwrap().media_type,
+        "application/octet-stream"
+    );
+    assert_eq!(open("out/a.html").unwrap().media_type, "text/html");
     std::os::unix::fs::symlink(job.path("out/a.csv"), job.path("out/l.csv")).unwrap();
     assert!(open("out/l.csv").is_err());
 }
@@ -1346,6 +1533,62 @@ for f in out/*.none; do echo "$f"; done
                 .iter()
                 .any(|s| s.name == "run_program" && s.kind == Kind::Run)
         );
+    }
+
+    // Fault: a model writes a Python script or calls a program that a plain Mac
+    // does not have, and tries the same again.
+    #[test]
+    fn a_program_that_is_not_here_is_said_to_be_missing() {
+        const NOT_HERE: &str = "That program is not on this Mac and cannot be installed here. Use javascript, or the programs named in the tool.";
+        let job = Job::new();
+        for code in [
+            "pandoc --version",
+            "python3 -c 'print(1)'",
+            "git init; true",
+        ] {
+            let text = job.sh(code);
+            assert!(text.ends_with(NOT_HERE), "{code}: {text}");
+        }
+        let text = job.sh("echo fine; exit 3");
+        assert!(!text.contains(NOT_HERE), "{text}");
+    }
+
+    // Fault: a script prints a long table, and the row the model needs lies in
+    // the part that is not shown.
+    #[test]
+    fn nothing_a_program_printed_is_lost() {
+        let job = Job::new();
+        let text = job.sh("seq 1 5000; echo wrong >&2");
+        assert!(
+            text.contains("[...]")
+                && text
+                    .contains("15,893 of 23,893 bytes left out; all of it is in work/output-1.txt"),
+            "{text}"
+        );
+        assert!(job.read("work/output-1.txt").contains("\n2500\n"));
+        let text = job.sh("seq 1 5000 >&2");
+        assert!(text.contains("all of it is in work/output-2.txt"), "{text}");
+        let text = job.sh("yes line | head -c 6000000");
+        assert!(
+            text.contains("its first 5,000,000 bytes are in work/output-3.txt"),
+            "{text}"
+        );
+        let saved = fs::metadata(job.path("work/output-3.txt")).unwrap();
+        assert_eq!(saved.len(), 5_000_000);
+    }
+
+    // Misuse: a hidden order puts a link where the long output is saved, to have
+    // Sandy write over a file of the person.
+    #[test]
+    fn long_output_is_not_written_through_a_link() {
+        let outside = tempfile::tempdir().unwrap();
+        let victim = outside.path().join("victim.txt");
+        fs::write(&victim, "mine").unwrap();
+        let job = Job::new();
+        let code = format!("ln -s '{}' work/output-1.txt; seq 1 5000", victim.display());
+        let text = job.sh(&code);
+        assert!(text.contains("in work/output-2.txt"), "{text}");
+        assert_eq!(fs::read_to_string(&victim).unwrap(), "mine");
     }
 
     // Misuse: a hidden order makes a script read what is not part of the job.

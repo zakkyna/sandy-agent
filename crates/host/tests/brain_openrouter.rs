@@ -337,6 +337,7 @@ fn looked() -> Vec<Entry> {
             outcome: Outcome::Done {
                 text: "One picture.".into(),
                 pictures: vec![Picture {
+                    name: "attached/photo.png".into(),
                     media_type: "image/png".into(),
                     bytes: vec![1, 2, 3],
                 }],
@@ -568,7 +569,7 @@ fn pictures_go_only_to_a_model_that_takes_them() {
     let outcome = &body["input"][2];
     assert_eq!(outcome["type"], "function_call_output");
     assert_eq!(
-        outcome["output"][1],
+        outcome["output"][2],
         json!({"type":"input_image","detail":"auto","image_url":"data:image/png;base64,AQID"})
     );
 }
@@ -644,7 +645,12 @@ fn a_refused_picture_goes_after_the_outcome_as_the_persons() {
         assert_eq!(body["model"], GEMMA);
         assert_eq!(body["input"][2]["output"], "One picture.");
         assert_eq!(body["input"][3]["role"], "user");
-        assert_eq!(body["input"][3]["content"][1]["type"], "input_image");
+        // The name stands right before its picture, also here.
+        assert_eq!(
+            body["input"][3]["content"][1],
+            json!({"type":"input_text","text":"Picture: attached/photo.png"})
+        );
+        assert_eq!(body["input"][3]["content"][2]["type"], "input_image");
     }
 }
 
@@ -679,7 +685,7 @@ fn what_a_model_did_with_a_picture_is_remembered() {
     next(&brain, &looked()).unwrap();
     assert_eq!(openrouter.models_asked()[before..], [GEMMA]);
     let body = openrouter.requests().pop().unwrap();
-    assert_eq!(body["input"][3]["content"][1]["type"], "input_image");
+    assert_eq!(body["input"][3]["content"][2]["type"], "input_image");
 }
 
 // Fault: one request is refused for what was in its pictures, such as too many

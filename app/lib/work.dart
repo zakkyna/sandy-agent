@@ -76,19 +76,20 @@ class WorkLine extends StatelessWidget {
           constraints: const BoxConstraints(minHeight: 40),
           child: row,
         ),
-        SizedBox(
-          height: 2,
-          child: live
-              ? ExcludeSemantics(
-                  child: LinearProgressIndicator(
-                    value: MediaQuery.disableAnimationsOf(context) ? 1 : null,
-                    minHeight: 2,
-                    color: c.accent,
-                    backgroundColor: c.line,
-                  ),
-                )
-              : ColoredBox(color: c.line),
-        ),
+        // Only while work goes on: a line that stays looks like a bar that is
+        // stuck.
+        if (live)
+          SizedBox(
+            height: 2,
+            child: ExcludeSemantics(
+              child: LinearProgressIndicator(
+                value: MediaQuery.disableAnimationsOf(context) ? 1 : null,
+                minHeight: 2,
+                color: c.accent,
+                backgroundColor: c.line,
+              ),
+            ),
+          ),
       ],
     );
   }
