@@ -635,6 +635,9 @@ void main() {
           stage.id ? 'Buat lebih pendek' : 'Make it shorter',
         );
         await tester.pump();
+        // With large letters the box stands in the talk.
+        await tester.ensureVisible(find.byKey(const Key('send')));
+        await tester.pump();
         await tester.tap(find.byKey(const Key('send')));
       },
     // Fault: Sandy is moved while a job runs. Seen in the second look on 26
