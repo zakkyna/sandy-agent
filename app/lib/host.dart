@@ -77,12 +77,14 @@ class SocketHost implements HostClient {
   Future<Socket> _connect() async {
     final Socket socket;
     try {
-      socket = await _reach(await launch());
+      socket = await _reach();
     } catch (error) {
       // So that the next news is told, even if nothing changed.
       _told = null;
       if (_updates.hasListener) {
-        _updates.add(UnreachableReply(newerChats: error is NewerChats));
+        _updates.add(
+          UnreachableReply(error is NoHelper ? error : NoHelper.failed),
+        );
       }
       rethrow;
     }
@@ -98,14 +100,19 @@ class SocketHost implements HostClient {
     return socket;
   }
 
-  /// A program that was just found may still be opening its socket.
-  Future<Socket> _reach(String path) async {
-    final address = InternetAddress(path, type: InternetAddressType.unix);
-    final until = DateTime.now().add(const Duration(seconds: 5));
+  /// A program that was just found may still be opening its socket, or end a
+  /// moment later, so it is asked for again on each try.
+  Future<Socket> _reach() async {
+    DateTime? until;
     while (true) {
+      final address = InternetAddress(
+        await launch(),
+        type: InternetAddressType.unix,
+      );
       try {
         return await Socket.connect(address, 0);
       } on SocketException {
+        until ??= DateTime.now().add(const Duration(seconds: 5));
         if (DateTime.now().isAfter(until)) rethrow;
         await Future<void>.delayed(const Duration(milliseconds: 100));
       }

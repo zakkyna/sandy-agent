@@ -42,10 +42,15 @@ class SavedRequestView extends StatelessWidget {
     required this.onRemoveFile,
     required this.node,
     required this.onMenu,
+    this.nothingArrives = false,
   });
   final Outbox outbox;
   final SavedRequest request;
   final int index;
+
+  /// No program can be reached until Sandy is opened anew, so what is not yet
+  /// known to have arrived is only kept here.
+  final bool nothingArrives;
 
   /// Words of this request are selected.
   final bool selected;
@@ -191,7 +196,14 @@ class SavedRequestView extends StatelessWidget {
     final t = AppLocalizations.of(context);
     final c = SandyColors.of(context);
     final status = outbox.statusOf(request);
-    final (words, attention) = switch (status) {
+    final kept =
+        nothingArrives &&
+        const {
+          RequestStatus.sending,
+          RequestStatus.unknown,
+          RequestStatus.behind,
+        }.contains(status);
+    var (words, attention) = switch (status) {
       RequestStatus.changing => (t.statusChanging, false),
       RequestStatus.needsYou => (
         t.statusNeedsYou(outbox.needsYouCount(request)),
@@ -210,6 +222,7 @@ class SavedRequestView extends StatelessWidget {
       RequestStatus.saved => (t.statusWaiting, false),
       RequestStatus.sent => (t.statusSent, false),
     };
+    if (kept) (words, attention) = (t.statusKept, false);
     // Nobody can change one that cannot be read, and one change at a time.
     final free =
         request.id != null && !request.sending && outbox.editing == null;

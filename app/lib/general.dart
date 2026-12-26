@@ -186,11 +186,11 @@ class GeneralScreenState extends State<GeneralScreen>
   bool _saveFailed = false;
   _Notice? _notice;
 
-  /// The program that does the work could not be started.
-  bool _helperDown = false;
+  /// Why the program that does the work is not there. Null while it is.
+  NoHelper? _noHelper;
 
-  /// It could not, because a newer Sandy wrote the chats.
-  bool _newerChats = false;
+  /// Nothing can reach that program until Sandy is opened anew.
+  bool get _nothingArrives => _noHelper != null && _noHelper != NoHelper.failed;
 
   @override
   void initState() {
@@ -727,10 +727,9 @@ class GeneralScreenState extends State<GeneralScreen>
 
   /// Takes a host update. It never touches what is being written.
   void receive(HostReply reply) {
-    if (reply is UnreachableReply) _newerChats = reply.newerChats;
     if (reply is UnreachableReply || reply is ChatReply) {
-      final down = reply is UnreachableReply;
-      if (down != _helperDown && mounted) setState(() => _helperDown = down);
+      final why = reply is UnreachableReply ? reply.why : null;
+      if (why != _noHelper && mounted) setState(() => _noHelper = why);
     }
     if (reply is ChatReply && mounted) {
       final view = _view;
@@ -2827,22 +2826,31 @@ class GeneralScreenState extends State<GeneralScreen>
 
   Widget? _noticeView(BuildContext context) {
     final notice = _notice;
-    if (notice == null && !_helperDown) return null;
+    final gone = _noHelper;
+    if (notice == null && gone == null) return null;
     final t = AppLocalizations.of(context);
     final c = SandyColors.of(context);
-    final message = _helperDown
-        ? (_newerChats ? t.newerChats : t.helperDown)
-        : switch (notice!) {
-            _Notice.preserved => t.preservedDraft,
-            _Notice.updateNeeded => t.updateNeeded,
-            _Notice.refused => t.refused,
-          };
+    final message = switch (gone) {
+      NoHelper.failed => t.helperDown,
+      NoHelper.newerChats => t.newerChats,
+      NoHelper.moved => t.helperMoved,
+      null => switch (notice!) {
+        _Notice.preserved => t.preservedDraft,
+        _Notice.updateNeeded => t.updateNeeded,
+        _Notice.refused => t.refused,
+      },
+    };
     return Semantics(
       liveRegion: true,
       container: true,
       child: Container(
         margin: const EdgeInsets.only(top: 8),
-        padding: const EdgeInsetsDirectional.fromSTEB(12, 4, 4, 4),
+        padding: EdgeInsetsDirectional.fromSTEB(
+          12,
+          4,
+          _nothingArrives ? 12 : 4,
+          4,
+        ),
         decoration: BoxDecoration(
           color: c.attentionGround,
           borderRadius: BorderRadius.circular(10),
@@ -2859,13 +2867,13 @@ class GeneralScreenState extends State<GeneralScreen>
                 ),
               ),
             ),
-            if (_helperDown)
+            if (gone == NoHelper.failed)
               TextButton(
                 style: TextButton.styleFrom(foregroundColor: c.attention),
                 onPressed: _tryHelperAgain,
                 child: Text(t.retry),
               )
-            else
+            else if (gone == null)
               IconButton(
                 tooltip: t.dismiss,
                 color: c.attention,
@@ -2906,7 +2914,7 @@ class GeneralScreenState extends State<GeneralScreen>
   /// Sandy is at work on it as far as the person can tell.
   bool _onItsWay(SavedRequest request) =>
       widget.host != null &&
-      !_helperDown &&
+      _noHelper == null &&
       const {
         RequestStatus.copying,
         RequestStatus.sending,
@@ -3252,6 +3260,7 @@ class GeneralScreenState extends State<GeneralScreen>
       key: ValueKey(request.key),
       outbox: outbox,
       request: request,
+      nothingArrives: _nothingArrives,
       index: index,
       selected: (_selected[request.key] ?? '').isNotEmpty,
       onSelected: (text) {

@@ -15,6 +15,9 @@ import 'support.dart';
 
 /// Answers General once it has been asked to try again.
 class DownHost implements HostClient {
+  /// Why a request that is sent finds no program, when set.
+  NoHelper? gone;
+
   final news = StreamController<HostReply>.broadcast();
   int asked = 0;
 
@@ -24,6 +27,10 @@ class DownHost implements HostClient {
   @override
   Future<HostReply> exchange(Map<String, Object?> request) async {
     asked++;
+    if (gone case final why? when request['operation'] == 'SubmitMessage') {
+      news.add(UnreachableReply(why));
+      throw why;
+    }
     return const ChatReply('1');
   }
 }
@@ -349,7 +356,9 @@ void main() {
     Process.killPid(running());
     // Until the program that opened them before has let go.
     final news = await app().updates
-        .firstWhere((r) => r is UnreachableReply && r.newerChats)
+        .firstWhere(
+          (r) => r is UnreachableReply && r.why == NoHelper.newerChats,
+        )
         .timeout(const Duration(seconds: 15));
     expect(news, isA<UnreachableReply>());
     // A program that could not start names nothing to stop.
@@ -375,9 +384,116 @@ void main() {
         languages: [language],
         host: host,
       );
-      host.news.add(const UnreachableReply(newerChats: true));
+      host.news.add(const UnreachableReply(NoHelper.newerChats));
       await tester.pumpAndSettle();
       expect(find.text(sentence), findsOneWidget);
     }
+  });
+
+  // Fault: the helper stops starting, and the next try finds why: a newer Sandy
+  // wrote the chats meanwhile.
+  testWidgets('the sentence changes when the reason does', (tester) async {
+    final host = DownHost();
+    await pumpApp(tester, DraftStore(tempDir()), host: host);
+    host.news.add(const UnreachableReply());
+    await tester.pumpAndSettle();
+    host.news.add(const UnreachableReply(NoHelper.newerChats));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('newer Sandy'), findsOneWidget);
+    expect(find.textContaining('could not start'), findsNothing);
+  });
+
+  // Fault: an older Sandy on newer chats, or a Sandy moved to the Bin while its
+  // window is open. Nothing can arrive, and pressing again cannot help.
+  testWidgets('what is typed where nothing can arrive is said to be kept', (
+    tester,
+  ) async {
+    for (final (why, language, sentence, kept) in [
+      (
+        NoHelper.newerChats,
+        'en-US',
+        'These chats were last used with a newer Sandy. Open the newest one.',
+        'Kept on this Mac, not sent yet',
+      ),
+      (
+        NoHelper.newerChats,
+        'id-ID',
+        'Percakapan ini terakhir dipakai dengan Sandy yang lebih baru. Buka Sandy yang terbaru.',
+        'Disimpan di Mac ini, belum terkirim',
+      ),
+      (
+        NoHelper.moved,
+        'en-US',
+        'Sandy was moved or removed while it was open. Quit Sandy and open it again.',
+        'Kept on this Mac, not sent yet',
+      ),
+      (
+        NoHelper.moved,
+        'id-ID',
+        'Sandy dipindahkan atau dihapus saat masih terbuka. Keluar dari Sandy, lalu buka lagi.',
+        'Disimpan di Mac ini, belum terkirim',
+      ),
+    ]) {
+      final host = DownHost()..gone = why;
+      await pumpApp(
+        tester,
+        DraftStore(tempDir()),
+        languages: [language],
+        host: host,
+        onSend: (frozen) => host.exchange(frozen),
+      );
+      host.news.add(UnreachableReply(why));
+      await tester.pumpAndSettle();
+      expect(find.text(sentence), findsOneWidget);
+      // The first is handed over, the second waits behind it.
+      for (final words in ['Thanks', 'Once more']) {
+        await tester.enterText(find.byKey(const Key('composer')), words);
+        await tester.pump();
+        await tester.tap(find.byKey(const Key('send')));
+        await tester.pumpAndSettle();
+      }
+      // The older one stands above the view.
+      expect(
+        find.text(kept, skipOffstage: false),
+        findsNWidgets(2),
+        reason: '$why $language',
+      );
+      for (final status in [
+        'Sending',
+        'Sedang dikirim',
+        'Goes after the request above',
+        'Terkirim setelah permintaan di atas',
+      ]) {
+        expect(find.text(status, skipOffstage: false), findsNothing);
+      }
+      expect(find.textContaining('arrived', skipOffstage: false), findsNothing);
+      expect(find.textContaining('sampai', skipOffstage: false), findsNothing);
+      expect(find.text('Try again'), findsNothing);
+      expect(find.text('Coba lagi'), findsNothing);
+    }
+  });
+
+  // Fault: the app is opened just as the helper ends by itself. The start still
+  // finds it, and gives an address that is gone a moment later.
+  test('the program is asked for again when its address is gone', () async {
+    var asked = 0;
+    final real = app();
+    final host = SocketHost(
+      () async => asked++ == 0 ? '${dir.path}/gone.sock' : await real.launch(),
+    );
+    expect(await host.exchange(getChat), answered());
+    expect(asked, 2);
+  });
+
+  // Fault: Sandy is moved while it is open.
+  test('a program that is no longer there is said to have moved', () async {
+    await expectLater(
+      launchHost(
+        Directory('${dir.path}/workspace'),
+        Directory('${dir.path}/run'),
+        '${dir.path}/sandy-host',
+      ),
+      throwsA(NoHelper.moved),
+    );
   });
 }

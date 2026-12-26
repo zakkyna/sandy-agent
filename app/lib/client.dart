@@ -561,18 +561,23 @@ class UpdateNeededReply extends HostReply {
   const UpdateNeededReply();
 }
 
-/// The program that does the work could not be started or reached.
-/// Thrown in place of a start: a newer Sandy wrote the chats.
-class NewerChats implements Exception {
-  const NewerChats();
+/// Why no program that does the work is there. The last two are thrown in place
+/// of a start, and nothing can reach the program until Sandy is opened anew.
+enum NoHelper implements Exception {
+  /// It could not be started or reached.
+  failed,
+
+  /// A newer Sandy wrote the chats.
+  newerChats,
+
+  /// The program is no longer where the app was opened from.
+  moved,
 }
 
-/// No program could be reached.
+/// The program that does the work could not be started or reached.
 class UnreachableReply extends HostReply {
-  const UnreachableReply({this.newerChats = false});
-
-  /// The program did not start because a newer Sandy wrote the chats.
-  final bool newerChats;
+  const UnreachableReply([this.why = NoHelper.failed]);
+  final NoHelper why;
 }
 
 /// Decodes a protocol 1.0 reply. Unknown informational fields are ignored.
