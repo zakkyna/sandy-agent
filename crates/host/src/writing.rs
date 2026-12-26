@@ -1,6 +1,6 @@
 //! The answer while it is written. It is held in memory alone: no store and no
 //! log ever has it.
-use crate::agent::{INNER, alone, as_seen, is_path};
+use crate::agent::{INNER, alone, as_seen, inner_but, is_path};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 #[derive(Default)]
@@ -64,15 +64,17 @@ impl Writing {
 /// Where a path begins that the person must not see: that of no file they know,
 /// for which the answer is sent back, or one that has not wholly arrived.
 fn inner_name(said: &str, seen: &[(String, String)]) -> Option<usize> {
+    let folders = seen.iter().filter_map(|(_, name)| name.rsplit_once('/'));
+    let inner = inner_but(folders.map(|(folder, _)| folder));
     INNER
         .iter()
-        .flat_map(|folder| said.match_indices(folder).map(|(at, _)| (at, folder.len())))
-        .filter(|&(at, length)| {
-            let after = &said[at + length..];
-            alone(&said[..at], "")
-                && (is_path(after)
-                    || !after.contains(char::is_whitespace)
-                    || seen.iter().any(|(path, _)| path.starts_with(&said[at..])))
+        .flat_map(|folder| said.match_indices(folder))
+        .filter(|(at, folder)| {
+            let after = &said[at + folder.len()..];
+            let is_path = is_path(after) || !after.contains(char::is_whitespace);
+            alone(&said[..*at], "")
+                && ((is_path && inner.contains(folder))
+                    || seen.iter().any(|(path, _)| path.starts_with(&said[*at..])))
         })
         .map(|(at, _)| at)
         .min()

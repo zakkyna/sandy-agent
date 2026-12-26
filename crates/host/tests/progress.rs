@@ -9,6 +9,7 @@ mod prepared;
 use desk::{Bench, Desk, TestClock, done};
 use prepared::{Prepared, call, say};
 use sandy_core::agent::{Brain, Call, Entry, Opened, Outcome, Step, ToolSpec, Tools, Trouble, Web};
+use sandy_core::policy::internet::Reach;
 use sandy_core::ports::Cancellation;
 use sandy_core::protocol::Pace;
 use sandy_host::agent::run_until_idle;
@@ -142,6 +143,57 @@ fn finished_steps_are_told_with_their_time() {
     assert_eq!(work["state"], "finished", "{work}");
     assert_eq!(work["began"], 1_060_000);
     assert_eq!(work.get("steps"), None);
+}
+
+/// Tools during whose first call the person presses Pause, or the program ends.
+struct Breaks<'a>(&'a Desk, Bench, &'a str);
+impl Tools for Breaks<'_> {
+    fn specs(&self) -> Vec<ToolSpec> {
+        self.1.specs()
+    }
+    fn about(&self, folder: &Path, call: &Call) -> Vec<String> {
+        self.1.about(folder, call)
+    }
+    fn reaches(&self, call: &Call) -> Result<Option<Reach>, String> {
+        self.1.reaches(call)
+    }
+    fn run(&self, folder: &Path, call: &Call, stop: &dyn Cancellation) -> Outcome {
+        match self.2 {
+            "pause" => assert_eq!(self.0.control(0, "pause")["status"], "ok"),
+            _ => self.0.workspace().close(),
+        }
+        self.1.run(folder, call, stop)
+    }
+    fn open(&self, file: &Path, stop: &dyn Cancellation) -> Result<Opened, String> {
+        self.1.open(file, stop)
+    }
+}
+
+// Fault: a search is cut off as the program ends, or by Pause. The person turns
+// searching off and goes on the next morning, when the search is refused. The
+// night is no part of its step.
+#[test]
+fn a_night_is_no_part_of_a_step() {
+    for how in ["pause", "the program ends"] {
+        let mut desk = Desk::new();
+        desk.search(true);
+        desk.ask("What is a dollar today?", &[]);
+        let search = call("s", "search_web", json!({"words":"kurs dolar"}));
+        let brain = Thinks::of(&desk, [search]);
+        let tools = Breaks(&desk, Bench::default(), how);
+        run_until_idle(desk.workspace(), &brain, &tools);
+        desk.reopen();
+        desk.clock.0.fetch_add(8 * 3_600_000, Ordering::SeqCst);
+        desk.search(false);
+        if how == "pause" {
+            assert_eq!(desk.control(0, "resume")["status"], "ok");
+        }
+        let brain = Thinks::of(&desk, [Err(Trouble::NeedsBrain)]);
+        run_until_idle(desk.workspace(), &brain, &Bench::default());
+        let work = desk.turn(0)["work"].clone();
+        let step = json!({"kind":"internet","words":"kurs dolar","millis":4_000,"failed":true});
+        assert_eq!(work["steps"], json!([step]), "{how}: {work}");
+    }
 }
 
 /// Tools that cannot read b.txt.
@@ -458,6 +510,35 @@ fn the_words_name_files_as_the_person_knows_them() {
             &format!("{whole} See"),
             &format!("{whole} See"),
         ]
+    );
+}
+
+// Use: a person asks for files sorted into a folder, and it is called as one of
+// the inner ones is. It is theirs, so the words that name it are seen too.
+#[test]
+fn a_folder_of_the_person_is_named_while_the_answer_is_written() {
+    let desk = Desk::new();
+    desk.ask("Put the notes in a folder work", &[]);
+    let words = ["It is in out/work/", "note.txt.", " Three lines."];
+    let whole = "It is in out/work/note.txt. Three lines.";
+    let brain = Writes::of(
+        &desk,
+        [
+            (vec![], call("a", "run_program", json!({}))),
+            (words.map(Words).into(), say(whole)),
+        ],
+    );
+    let tools = Bench::running(|folder, _, _| {
+        std::fs::create_dir(folder.join("out/work")).unwrap();
+        std::fs::write(folder.join("out/work/note.txt"), "1\n2\n3").unwrap();
+        None
+    });
+    run_until_idle(desk.workspace(), &brain, &tools);
+    let whole = "It is in work/note.txt. Three lines.";
+    assert_eq!(desk.turn(0)["reply"]["text"], whole);
+    assert_eq!(
+        brain.seen()[2..],
+        ["It is in work", "It is in work/note.txt.", whole]
     );
 }
 

@@ -295,8 +295,10 @@ fn refuse_and_drain(stream: &mut UnixStream) -> io::Result<()> {
     Ok(())
 }
 fn send(stream: &mut UnixStream, reply: &Reply) -> io::Result<()> {
-    serde_json::to_writer(&mut *stream, reply)?;
-    stream.write_all(b"\n")
+    // In one write: a long chat piece by piece would take thousands.
+    let mut line = serde_json::to_vec(reply)?;
+    line.push(b'\n');
+    stream.write_all(&line)
 }
 fn connection(
     mut stream: UnixStream,

@@ -205,6 +205,11 @@ impl Store {
                 "UPDATE work SET state='running',began=COALESCE(began,taken,?2),taken=?2 WHERE id=?1",
                 params![job.id, now.0 as i64],
             )?;
+            // A call that was cut off begins anew: the time in between is no work.
+            err(tx.execute(
+                "UPDATE calls SET begun=?2 WHERE work_id=?1 AND begun IS NOT NULL AND ended IS NULL",
+                params![job.id, now.0 as i64],
+            ))?;
         }
         err(tx.commit())?;
         Ok(job)

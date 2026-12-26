@@ -313,7 +313,8 @@ impl Turn<'_> {
             text,
             files: Vec::new(),
         }];
-        let step = self.brain.next(RULES, &talk, &[], self);
+        let pace = self.job.pace;
+        let step = self.brain.next_at(pace, RULES, &talk, &[], self, &|_| {});
         if self.cancelled() {
             return Ok(true);
         }
