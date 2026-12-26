@@ -1475,6 +1475,33 @@ $.CGPDFContextClose(ctx);
         assert!(opened.is_ok(), "{opened:?}");
     }
 
+    // Fault: found on 27 December 2026. Half an emoji in a letter, and a page of an
+    // absurd size, ended the reader, and the file could not be read at all.
+    #[test]
+    fn a_letter_with_half_an_emoji_and_a_page_of_absurd_size_are_read() {
+        reader();
+        let page = "%PDF-1.4
+1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj
+2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj
+3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 999999999999999999999999999999 792]\
+/Contents 4 0 R/Resources<</Font<</F 5 0 R>>>>>>endobj
+4 0 obj<</Length 45>>stream
+BT /F 24 Tf 72 700 Td (Meeting on Friday) Tj ET
+endstream endobj
+5 0 obj<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>endobj
+trailer<</Root 1 0 R>>
+%%EOF
+";
+        let job = Job::new()
+            .with("attached/a.rtf", r"{\rtf1\ansi Meeting \uc0\u-10179  on Friday}")
+            .with("attached/a.pdf", page);
+        let letter = job.read("attached/a.rtf");
+        assert!(letter.contains("Meeting"), "{letter}");
+        assert!(letter.contains("on Friday"), "{letter}");
+        let page = job.read("attached/a.pdf");
+        assert!(page.contains("Meeting on Friday"), "{page}");
+    }
+
     // Use: a person asks for a Word file. What the tool says textutil can read
     // is what it can read here.
     #[test]
