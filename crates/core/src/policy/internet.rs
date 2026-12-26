@@ -136,7 +136,7 @@ pub fn decide(reach: &Reach, known: &Known) -> Verdict {
     let no = |asked: &Asked| asked.answer == Some(Answer::No);
     if now().any(|asked| no(asked) && asked.question.settles(reach)) {
         return refuse(if is_search {
-            "The person said no to this search: Sandy asked about it on a card and they pressed No. This is newer than anything they typed. Do not ask for it again. Go on without it and say what you could not look up."
+            "The person said no to this search, on a card or in the menu. This is newer than anything they typed. Do not ask for it again. Go on without it and say what you could not look up."
         } else {
             "The person said no to this address: Sandy showed it to them on a card and they pressed No. This is newer than anything they typed. Do not ask for it again. Go on without it and say what you could not look up."
         });
@@ -515,8 +515,12 @@ mod tests {
         known.asked[0].answer = Some(Answer::No);
         for words in ["kurs dolar", "harga emas"] {
             let told = refusal(decide(&search(words), &known));
-            assert!(told.contains("The person said no"), "{told}");
-            assert!(told.contains("on a card and they pressed No"), "{told}");
+            // Turning searching off in the menu is a no to an open card as well.
+            assert!(
+                told.contains("The person said no to this search, on a card or in the menu"),
+                "{told}"
+            );
+            assert!(!told.contains("pressed"), "{told}");
         }
         // The next request that needs one asks again.
         next_request(&mut known);

@@ -500,6 +500,31 @@ fn a_question_waits_while_later_messages_go_on() {
     assert_eq!(desk.turn(0)["reply"]["text"], "Isinya 16.250.");
 }
 
+// Use: one of two cards is answered when the person writes something else. What
+// the brain hears of the two is true of both.
+#[test]
+fn a_job_waits_for_the_last_of_its_cards() {
+    let desk = Desk::new();
+    let tools = internet();
+    desk.ask("Buka", &[]);
+    let brain = Prepared::new([
+        several([
+            open("o1", "https://a.example/1"),
+            open("o2", "https://b.example/2"),
+        ]),
+        say("Kabar baik."),
+    ]);
+    work(&desk, &brain, &tools);
+    assert_eq!(desk.answer(0, "no")["status"], "ok");
+    desk.ask("Apa kabar?", &[]);
+    work(&desk, &brain, &tools);
+    for id in ["o1", "o2"] {
+        let words = refused(&brain, id);
+        assert!(words.contains("when all of them are answered"), "{words}");
+        assert!(!words.contains("not answered yet"), "{words}");
+    }
+}
+
 // Use: two messages wait for the same first question. One yes is enough.
 #[test]
 fn a_yes_to_searching_lets_every_waiting_search_go_on() {
