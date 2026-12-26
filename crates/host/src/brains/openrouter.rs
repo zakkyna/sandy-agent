@@ -49,8 +49,8 @@ const JOBS_A_DAY: u32 = 7;
 /// The most requests one step may cost.
 pub const AT_MOST: u32 = 3;
 
-/// The longest silence of a model that another can stand in for, and of one
-/// that none can.
+/// The longest silence of a model that has not begun and that another can stand
+/// in for, and of any other.
 pub const SILENCE: (Duration, Duration) = (Duration::from_secs(60), Duration::from_secs(300));
 
 /// What a model that cannot see is told in the place of the pictures.
@@ -333,8 +333,9 @@ pub enum No {
     Failed,
     /// The model is not to be had.
     Gone,
-    /// Nothing of its answer came for too long.
-    Silent,
+    /// Nothing of its answer came for too long. `early`: another was to stand in
+    /// for it, or it would have been waited for longer.
+    Silent { early: bool },
     /// Another model does not help.
     Trouble(Trouble),
     /// The key is not taken any more.
@@ -494,7 +495,10 @@ impl Asked<'_> {
         // A model is left early only when there is someone to ask instead.
         let (next, last) = self.silence;
         let spare = self.spare.get() && self.requests.get() < AT_MOST;
-        let silence = http::Silence::new(if spare { next } else { last });
+        let silence = http::Silence::new(if spare { next } else { last }, last);
+        let silent = || No::Silent {
+            early: silence.early(),
+        };
         let url = Url::parse(&format!("{}/api/v1/responses", self.base))
             .ok_or(No::Trouble(Trouble::Offline))?;
         let body = body.to_string();
@@ -508,7 +512,7 @@ impl Asked<'_> {
             if !http::reached(&error) {
                 No::Trouble(Trouble::Offline)
             } else if silence.over() {
-                No::Silent
+                silent()
             } else {
                 No::Failed
             }
@@ -548,7 +552,7 @@ impl Asked<'_> {
             }
             End::Refused(body) => Err(refusal(Some(status), &body["error"], retry, reset, used_up)),
             End::Failed(event) => Err(refusal(None, &event, None, None, used_up)),
-            End::Lost(Trouble::Failed) if silence.over() => Err(No::Silent),
+            End::Lost(Trouble::Failed) if silence.over() => Err(silent()),
             End::Lost(Trouble::Failed) => Err(No::Failed),
             End::Lost(trouble) => Err(No::Trouble(trouble)),
         }

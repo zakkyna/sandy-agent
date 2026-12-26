@@ -1730,23 +1730,161 @@ fn the_last_model_is_waited_for_longer() {
 }
 
 // Use: the same day, when no model begins at all. Signs of life do not make the
-// wait endless, and the job waits for the first model to have rested.
+// wait endless: each is left, then waited for longer once, and then the job
+// waits until the first of them has rested.
 #[test]
 fn models_that_never_begin_end_the_step_as_busy() {
     let openrouter = Pretend::new();
+    openrouter.world.lock().unwrap().listed = vec![GLM, FLINT];
     let brain = impatient(&openrouter);
     openrouter.answer(|_| not_begun());
     let (before, started) = (now_ms(), Instant::now());
-    let result = ask(&brain);
+    assert_eq!(ask(&brain), Err(Trouble::Busy { until: None }));
     let took = started.elapsed();
-    assert!(
-        took >= NEXT * 2 + LAST && took < NEXT * 2 + LAST * 2,
-        "{took:?}"
-    );
-    busy_for_ten_minutes(result, before + NEXT.as_millis() as u64);
-    assert_eq!(openrouter.models_asked(), [GLM, GEMMA, FLINT]);
-    busy_for_ten_minutes(ask(&brain), before + NEXT.as_millis() as u64);
+    assert!(took >= NEXT + LAST && took < LAST * 2, "{took:?}");
+    let last = before + (NEXT + LAST).as_millis() as u64;
+    busy_for_ten_minutes(ask(&brain), last);
+    assert_eq!(openrouter.models_asked(), [GLM, FLINT, GLM]);
+    busy_for_ten_minutes(ask(&brain), last);
     assert_eq!(openrouter.requests().len(), 3);
+}
+
+/// A job through the loop, going on by itself as time passes. How it ended, and
+/// the minutes it waited.
+fn in_time(brain: &Connection, minutes: u64) -> (Desk, u64) {
+    let desk = Desk::new();
+    let begun = now_ms();
+    desk.clock.0.store(begun, Ordering::SeqCst);
+    desk.ask("Hello", &[]);
+    let mut waited = 0;
+    loop {
+        run_until_idle(desk.workspace(), brain, &Bench::default());
+        if waited == minutes || desk.turn(0)["work"]["trouble"].is_null() {
+            return (desk, waited);
+        }
+        waited += 1;
+        let now = begun + waited * 60_000 + 1;
+        desk.clock.0.store(now, Ordering::SeqCst);
+    }
+}
+
+// Use: "lama sekali ya pakai openrouter free?", on a day when the first model is
+// slow and no other can do the job. The slow one is asked again a minute later
+// and waited for, as when it is the only one.
+#[test]
+fn a_slow_model_does_the_job_when_no_other_can() {
+    let others: Faults = vec![
+        ("busy", || {
+            refusal(
+                429,
+                "",
+                json!({"limit_source":"upstream_provider_shared_pool"}),
+            )
+        }),
+        ("too long", || {
+            refusal(400, "", json!({"error_type":"context_length_exceeded"}))
+        }),
+        ("blocked", || {
+            refusal(403, "", json!({"error_type":"content_policy_violation"}))
+        }),
+        ("a request it does not take", || refusal(400, "", json!({}))),
+        ("gone", || refusal(404, "", json!({}))),
+        ("a server error", || refusal(500, "", json!({}))),
+        ("an empty answer", || done("response.completed", &[], 0.0)),
+    ];
+    let through = |what: &str, no: fn() -> Reply| {
+        let openrouter = Pretend::new();
+        let brain = impatient(&openrouter);
+        openrouter.answer(move |body| match body["model"].as_str() {
+            Some(GLM) => late(Value::Null),
+            _ => no(),
+        });
+        let (desk, waited) = in_time(&brain, 40);
+        let turn = desk.turn(0);
+        assert_eq!(turn["reply"]["text"], "hi", "{what} {turn}");
+        assert!(waited <= 1, "{what}: {waited} minutes");
+        let asked = openrouter.models_asked();
+        assert!(asked.len() <= 4, "{what}: {asked:?}");
+        // It goes on with the one that did it, and is not left again.
+        let before = asked.len();
+        assert_eq!(ask(&brain).unwrap().say, "hi", "{what}");
+        assert_eq!(openrouter.models_asked()[before..], [GLM], "{what}");
+    };
+    // Side by side, as each waits most of its time.
+    std::thread::scope(|scope| {
+        for (what, no) in others {
+            scope.spawn(move || through(what, no));
+        }
+    });
+}
+
+// Use: the same day. Another model stood in for the slow one, and later in the
+// job it cannot. The slow one goes on, and does not rest for ten minutes first.
+#[test]
+fn a_slow_model_goes_on_when_the_one_that_stood_in_cannot() {
+    let openrouter = Pretend::new();
+    let brain = impatient(&openrouter);
+    let mut first = true;
+    openrouter.answer(move |body| match body["model"].as_str() {
+        Some(GLM) => late(Value::Null),
+        Some(GEMMA) if std::mem::take(&mut first) => calls("{}"),
+        _ => refusal(503, "", json!({"retry_after_seconds":3000})),
+    });
+    let (desk, waited) = in_time(&brain, 40);
+    let turn = desk.turn(0);
+    assert_eq!(
+        (&turn["reply"]["text"], waited),
+        (&json!("hi"), 1),
+        "{turn}"
+    );
+    assert_eq!(openrouter.models_asked(), [GLM, GEMMA, GEMMA, FLINT, GLM]);
+}
+
+// Use: the last free requests of a day, with a slow first model. Leaving it
+// would use up what is left without an answer.
+#[test]
+fn a_slow_model_is_not_left_with_the_last_requests_of_the_day() {
+    let openrouter = Pretend::new();
+    openrouter.world.lock().unwrap().left = 2;
+    let brain = impatient(&openrouter);
+    openrouter.answer(|_| late(Value::Null));
+    assert_eq!(ask(&brain).unwrap().say, "hi");
+    assert_eq!(openrouter.models_asked(), [GLM]);
+}
+
+// Use: a person asks for a file. The model began and writes the file as one
+// call, during which only signs of life come. It is at work and is not left.
+#[test]
+fn a_model_that_has_begun_is_waited_for_longer() {
+    let openrouter = Pretend::new();
+    let brain = impatient(&openrouter);
+    let begun = [
+        json!({"type":"response.created"}),
+        json!({"type":"response.reasoning_text.delta","delta":"a"}),
+        json!({"type":"response.output_item.added","item":{"type":"function_call"}}),
+    ];
+    let writing = begun.clone();
+    openrouter.answer(move |_| {
+        let Reply::Events(answer) = calls("{}") else {
+            panic!("events");
+        };
+        let mut events = writing.to_vec();
+        events.extend(vec![Value::Null; 10]);
+        events.extend(answer);
+        Reply::Paced(events, BEAT)
+    });
+    assert_eq!(ask(&brain).unwrap().calls.len(), 1);
+    assert_eq!(openrouter.models_asked(), [GLM]);
+
+    // One that never goes on is left all the same.
+    openrouter.answer(move |body| match body["model"].as_str() {
+        Some(GLM) => Reply::Paced([begun.to_vec(), vec![Value::Null; 100]].concat(), BEAT),
+        _ => hi(),
+    });
+    let started = Instant::now();
+    assert_eq!(ask(&brain).unwrap().say, "hi");
+    assert!(started.elapsed() >= LAST && started.elapsed() < LAST * 2);
+    assert_eq!(openrouter.models_asked(), [GLM, GLM, GEMMA]);
 }
 
 // Use: a slow day, with a photo to look at. The one model that sees it is the
