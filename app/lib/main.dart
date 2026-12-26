@@ -11,6 +11,7 @@ import 'host.dart';
 import 'l10n/app_localizations.dart';
 import 'launcher.dart';
 import 'locale.dart';
+import 'mac.dart';
 import 'ports.dart';
 import 'theme.dart';
 
@@ -24,11 +25,17 @@ Future<void> main() async {
       Directory('${Directory.systemTemp.path}/dev.sandyagent.sandy'),
     ),
   );
+  final drafts = Directory('${support.path}/drafts');
+  final mac = Platform.isMacOS;
+  if (mac) await openInbox(Directory('${support.path}/inbox'), drafts);
   runSandy(
-    Directory('${support.path}/drafts'),
+    drafts,
     host,
     Ports(
-      files: const LocalFiles(),
+      files: mac ? MacFiles() : const LocalFiles(),
+      previews: mac ? const MacPreviewer() : null,
+      clipboard: mac ? const MacClipboard() : const SystemClipboard(),
+      capture: mac ? MacCapture() : null,
       transfer: HostTransfer(host),
       open: opensIn(Directory('${support.path}/opened')),
       keep: const LocalKeeper(),

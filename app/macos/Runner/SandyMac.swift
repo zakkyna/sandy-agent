@@ -1,0 +1,582 @@
+// What this Mac does for the chat box: files dropped or pasted, previews,
+// dictation and pictures of the screen. The Dart side is lib/mac.dart.
+
+import AVFoundation
+import Cocoa
+import FlutterMacOS
+import PDFKit
+import QuickLookThumbnailing
+import Speech
+
+/// The private folder of the app for files that have no place of their own:
+/// a pasted picture, a picture of the screen, a promised file.
+final class Inbox {
+  var folder: URL?
+
+  /// A new folder of its own, so that the file in it keeps a plain name.
+  func newFolder() -> URL? {
+    guard let place = folder?.appendingPathComponent(UUID().uuidString) else { return nil }
+    do {
+      try FileManager.default.createDirectory(
+        at: place, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+    } catch {
+      return nil
+    }
+    return place
+  }
+}
+
+private func plainName(_ english: String, _ indonesian: String) -> String {
+  return Locale.preferredLanguages.first?.hasPrefix("id") == true ? indonesian : english
+}
+
+/// A file as Dart takes it over. Nil for a folder and whatever else is no file.
+private func described(_ url: URL) -> [String: Any]? {
+  // Finder can hand over a reference to a file instead of its path.
+  let file = ((url as NSURL).filePathURL ?? url).resolvingSymlinksInPath()
+  guard let values = try? file.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey]),
+    values.isRegularFile == true
+  else { return nil }
+  return ["name": url.lastPathComponent, "size": values.fileSize ?? 0, "path": file.path]
+}
+
+private func fileURLs(_ board: NSPasteboard) -> [URL] {
+  let found = board.readObjects(
+    forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true])
+  return found as? [URL] ?? []
+}
+
+/// The files of [board], else its words, else the picture on it. Words win over
+/// a picture, as Word and web pages put both there.
+func readClipboard(_ board: NSPasteboard, _ inbox: Inbox) -> [String: Any]? {
+  let files = fileURLs(board).compactMap(described)
+  if !files.isEmpty { return ["files": files] }
+  let text = board.string(forType: .string)
+  if text?.isEmpty != false, let picture = savedPicture(board, inbox) {
+    return ["files": [picture]]
+  }
+  let html = board.string(forType: .html)
+  if text == nil && html == nil { return nil }
+  var words: [String: Any] = [:]
+  words["text"] = text
+  words["html"] = html
+  return words
+}
+
+private func savedPicture(_ board: NSPasteboard, _ inbox: Inbox) -> [String: Any]? {
+  let jpeg = NSPasteboard.PasteboardType("public.jpeg")
+  guard let kind = board.availableType(from: [.png, .tiff, jpeg]),
+    var data = board.data(forType: kind)
+  else { return nil }
+  if kind != .png {
+    guard let png = NSBitmapImageRep(data: data)?.representation(using: .png, properties: [:])
+    else { return nil }
+    data = png
+  }
+  guard let file = inbox.newFolder()?.appendingPathComponent(plainName("Picture.png", "Gambar.png")),
+    (try? data.write(to: file)) != nil
+  else { return nil }
+  return described(file)
+}
+
+/// Files held over the window and dropped on it. Text is not among the types,
+/// so a drag of text never comes here.
+final class DropDesk: NSObject, NSDraggingDestination {
+  static let types: [NSPasteboard.PasteboardType] =
+    [.fileURL]
+    + NSFilePromiseReceiver.readableDraggedTypes.map { NSPasteboard.PasteboardType($0) }
+
+  var send: ([String: Any]) -> Void = { _ in }
+  private let inbox: Inbox
+  private let queue = OperationQueue()
+  private var held = 0
+
+  init(_ inbox: Inbox) {
+    self.inbox = inbox
+  }
+
+  private func promises(_ board: NSPasteboard) -> [NSFilePromiseReceiver] {
+    // A file that is there already needs no promise, and a folder stays refused.
+    if !fileURLs(board).isEmpty { return [] }
+    let found = board.readObjects(forClasses: [NSFilePromiseReceiver.self], options: nil)
+    return found as? [NSFilePromiseReceiver] ?? []
+  }
+
+  private func hold(_ count: Int) {
+    held = count
+    send(["over": count])
+  }
+
+  func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
+    let board = sender.draggingPasteboard
+    let count = fileURLs(board).compactMap(described).count + promises(board).count
+    if count == 0 { return [] }
+    hold(count)
+    return .copy
+  }
+
+  func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
+    return held == 0 ? [] : .copy
+  }
+
+  func draggingExited(_ sender: NSDraggingInfo?) {
+    if held != 0 { hold(0) }
+  }
+
+  func draggingEnded(_ sender: NSDraggingInfo) {
+    if held != 0 { hold(0) }
+  }
+
+  func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+    let board = sender.draggingPasteboard
+    let files = fileURLs(board).compactMap(described)
+    let promised = promises(board)
+    if held != 0 { hold(0) }
+    if !files.isEmpty {
+      send(["files": files])
+      return true
+    }
+    // From Photos or Mail: the other app writes the file now.
+    guard !promised.isEmpty, let folder = inbox.newFolder() else { return false }
+    for promise in promised {
+      promise.receivePromisedFiles(atDestination: folder, options: [:], operationQueue: queue) {
+        [weak self] url, error in
+        guard error == nil, let file = described(url) else { return }
+        DispatchQueue.main.async { self?.send(["files": [file]]) }
+      }
+    }
+    return true
+  }
+}
+
+/// The first page of the file at [path] as a PNG, and for a PDF how many pages
+/// it has. Nil for what cannot be pictured. [done] is called on the main thread.
+func previewFile(_ path: String, done: @escaping ([String: Any]?) -> Void) {
+  let url = URL(fileURLWithPath: path)
+  // The program takes no larger file either.
+  guard let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey]),
+    values.isRegularFile == true, let size = values.fileSize, size > 0, size <= 20 * 1024 * 1024
+  else { return done(nil) }
+
+  var answered = false
+  func answer(_ preview: [String: Any]?) {
+    DispatchQueue.main.async {
+      if answered { return }
+      answered = true
+      done(preview)
+    }
+  }
+  let request = QLThumbnailGenerator.Request(
+    fileAt: url, size: CGSize(width: 112, height: 132), scale: 2,
+    representationTypes: .thumbnail)
+  QLThumbnailGenerator.shared.generateBestRepresentation(for: request) { picture, _ in
+    guard let image = picture?.cgImage,
+      let png = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])
+    else { return answer(nil) }
+    var preview: [String: Any] = ["picture": FlutterStandardTypedData(bytes: png)]
+    if url.pathExtension.lowercased() == "pdf", let pdf = PDFDocument(url: url), !pdf.isLocked {
+      preview["pages"] = pdf.pageCount
+    }
+    answer(preview)
+  }
+  DispatchQueue.main.asyncAfter(deadline: .now() + 10) {
+    if answered { return }
+    QLThumbnailGenerator.shared.cancel(request)
+    answer(nil)
+  }
+}
+
+/// The words of one dictation. One recognition task does not last: each has a
+/// piece of its own, and no piece is ever taken back.
+struct Words {
+  private struct Piece {
+    /// Sentences the recognizer finished and may not repeat, and what it hears.
+    var kept = ""
+    var live = ""
+    var closed = false
+    var done = false
+  }
+  private var pieces: [Piece] = []
+
+  private static func join(_ words: [String]) -> String {
+    return words.filter { !$0.isEmpty }.joined(separator: " ")
+  }
+
+  mutating func begin() -> Int {
+    pieces.append(Piece())
+    return pieces.count - 1
+  }
+
+  /// [ended] says a sentence is finished. After a pause the recognizer may start
+  /// over with the next one, leaving out what was said before.
+  mutating func heard(_ piece: Int, _ text: String, ended: Bool) {
+    // An empty result takes nothing away.
+    if !text.isEmpty {
+      if pieces[piece].closed && !text.hasPrefix(pieces[piece].live) {
+        pieces[piece].kept = Words.join([pieces[piece].kept, pieces[piece].live])
+      }
+      pieces[piece].live = text
+      pieces[piece].closed = ended
+    } else if ended {
+      pieces[piece].closed = true
+    }
+  }
+
+  mutating func end(_ piece: Int) {
+    pieces[piece].done = true
+  }
+
+  var text: String {
+    return Words.join(pieces.flatMap { [$0.kept, $0.live] })
+  }
+
+  /// How much of [text] will not change, in UTF-16 as Dart counts.
+  var settled: Int {
+    var sure: [String] = []
+    for piece in pieces {
+      sure.append(piece.kept)
+      if piece.done || piece.closed { sure.append(piece.live) }
+      if !piece.done { break }
+    }
+    return Words.join(sure).utf16.count
+  }
+}
+
+/// Turns speech into words with Apple's recognizer. Nothing is written to disk.
+final class Dictation {
+  private enum Mode { case idle, asking, listening, paused, finishing }
+
+  var onState: (String, String, Int) -> Void = { _, _, _ in }
+  var onLevel: (Double) -> Void = { _ in }
+
+  private var mode = Mode.idle
+  /// Raised when a dictation is over, so that late answers change nothing.
+  private var session = 0
+  private var recognizer: SFSpeechRecognizer?
+  private var engine: AVAudioEngine?
+  private var changes: NSObjectProtocol?
+  private var words = Words()
+  private var tasks: [Int: SFSpeechRecognitionTask] = [:]
+  private var piece = 0
+  private var began = Date()
+  private var failures = 0
+  private var request: SFSpeechAudioBufferRecognitionRequest?
+  /// The microphone's thread adds to [request].
+  private let lock = NSLock()
+
+  static func recognizer(for language: String) -> SFSpeechRecognizer? {
+    let names = ["en": "en-US", "id": "id-ID"]
+    return SFSpeechRecognizer(locale: Locale(identifier: names[language] ?? language))
+  }
+
+  /// Who gets the voice. Nil when it stays on this Mac.
+  static func listener(for language: String) -> String? {
+    return recognizer(for: language)?.supportsOnDeviceRecognition == true ? nil : "Apple"
+  }
+
+  /// The only place where macOS is asked for a permission.
+  func start(_ language: String) {
+    stop()
+    words = Words()
+    failures = 0
+    mode = .asking
+    recognizer = Dictation.recognizer(for: language)
+    let session = self.session
+    SFSpeechRecognizer.requestAuthorization { status in
+      DispatchQueue.main.async {
+        guard session == self.session else { return }
+        if status != .authorized { return self.close("denied") }
+        AVCaptureDevice.requestAccess(for: .audio) { allowed in
+          DispatchQueue.main.async {
+            guard session == self.session else { return }
+            if !allowed { return self.close("denied") }
+            self.listen()
+          }
+        }
+      }
+    }
+  }
+
+  func pause() {
+    guard mode == .listening else { return }
+    mode = .paused
+    closeMicrophone()
+    tell()
+  }
+
+  func resume() {
+    if mode == .paused { listen() }
+  }
+
+  func finish() {
+    if mode == .asking { return cancel() }
+    guard mode == .listening || mode == .paused else { return }
+    mode = .finishing
+    closeMicrophone()
+    if tasks.isEmpty { return close("finished") }
+    // The last words are still on their way.
+    let session = self.session
+    DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
+      if session == self.session { self.close("finished") }
+    }
+  }
+
+  func cancel() {
+    if mode != .idle { close("cancelled") }
+  }
+
+  private func stop() {
+    session += 1
+    mode = .idle
+    closeMicrophone()
+    tasks.values.forEach { $0.cancel() }
+    tasks = [:]
+  }
+
+  private func close(_ phase: String) {
+    stop()
+    onState(phase, words.text, words.text.utf16.count)
+  }
+
+  /// What can be done when listening is not possible: keep what was heard.
+  private func giveUp() {
+    close(words.text.isEmpty ? "cancelled" : "finished")
+  }
+
+  private func tell() {
+    onState(mode == .paused ? "paused" : "recording", words.text, words.settled)
+  }
+
+  private func listen() {
+    guard let recognizer = recognizer, recognizer.isAvailable else { return giveUp() }
+    let engine = AVAudioEngine()
+    let input = engine.inputNode
+    let format = input.outputFormat(forBus: 0)
+    // No microphone.
+    guard format.sampleRate > 0, format.channelCount > 0 else { return giveUp() }
+    mode = .listening
+    newTask()
+    let session = self.session
+    input.installTap(onBus: 0, bufferSize: 4096, format: format) { [weak self] buffer, _ in
+      guard let self = self else { return }
+      self.lock.lock()
+      self.request?.append(buffer)
+      self.lock.unlock()
+      let level = Dictation.level(buffer)
+      DispatchQueue.main.async {
+        if session == self.session { self.hear(level) }
+      }
+    }
+    self.engine = engine
+    // Headphones in or out: the microphone is opened anew.
+    changes = NotificationCenter.default.addObserver(
+      forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main
+    ) { [weak self] _ in
+      guard let self = self, self.mode == .listening else { return }
+      self.closeMicrophone()
+      self.listen()
+    }
+    do {
+      try engine.start()
+    } catch {
+      return giveUp()
+    }
+    tell()
+  }
+
+  private static func level(_ buffer: AVAudioPCMBuffer) -> Double {
+    guard let samples = buffer.floatChannelData?[0], buffer.frameLength > 0 else { return 0 }
+    var sum: Float = 0
+    for i in 0..<Int(buffer.frameLength) { sum += samples[i] * samples[i] }
+    let decibels = 20 * log10(Double((sum / Float(buffer.frameLength)).squareRoot()) + 1e-7)
+    return min(1, max(0, (decibels + 50) / 50))
+  }
+
+  private func hear(_ level: Double) {
+    guard mode == .listening else { return }
+    onLevel(level)
+    // A task has a time limit. The next one starts before that, in a quiet
+    // moment when there is one, and the old one still delivers its words.
+    let age = Date().timeIntervalSince(began)
+    if age > 55 || (age > 45 && level < 0.2) {
+      let old = request
+      newTask()
+      old?.endAudio()
+    }
+  }
+
+  private func newTask() {
+    guard let recognizer = recognizer else { return }
+    let request = SFSpeechAudioBufferRecognitionRequest()
+    request.shouldReportPartialResults = true
+    request.requiresOnDeviceRecognition = recognizer.supportsOnDeviceRecognition
+    if #available(macOS 13, *) { request.addsPunctuation = true }
+    lock.lock()
+    self.request = request
+    lock.unlock()
+    let piece = words.begin()
+    self.piece = piece
+    began = Date()
+    let session = self.session
+    tasks[piece] = recognizer.recognitionTask(with: request) { [weak self] result, error in
+      DispatchQueue.main.async {
+        guard let self = self, session == self.session, self.tasks[piece] != nil else { return }
+        if let result = result {
+          self.words.heard(
+            piece, result.bestTranscription.formattedString,
+            ended: result.isFinal || result.speechRecognitionMetadata != nil)
+          self.failures = 0
+        }
+        if result?.isFinal == true || error != nil {
+          self.ended(piece, failed: error != nil)
+        } else {
+          self.tell()
+        }
+      }
+    }
+  }
+
+  /// A task is over: after a pause, at its time limit, or because it cannot run.
+  private func ended(_ piece: Int, failed: Bool) {
+    tasks[piece] = nil
+    words.end(piece)
+    if mode == .finishing {
+      if tasks.isEmpty { close("finished") }
+      return
+    }
+    if mode == .listening && piece == self.piece {
+      // One that fails at once, again and again, will not start working.
+      if failed && Date().timeIntervalSince(began) < 1 { failures += 1 }
+      if failures >= 3 { return giveUp() }
+      newTask()
+    }
+    tell()
+  }
+
+  private func closeMicrophone() {
+    if let changes = changes { NotificationCenter.default.removeObserver(changes) }
+    changes = nil
+    engine?.inputNode.removeTap(onBus: 0)
+    engine?.stop()
+    engine = nil
+    lock.lock()
+    request?.endAudio()
+    request = nil
+    lock.unlock()
+  }
+}
+
+/// One stream of events to Dart.
+private final class Events: NSObject, FlutterStreamHandler {
+  var sink: FlutterEventSink?
+
+  init(_ name: String, _ messenger: FlutterBinaryMessenger) {
+    super.init()
+    FlutterEventChannel(name: name, binaryMessenger: messenger).setStreamHandler(self)
+  }
+
+  func onListen(withArguments arguments: Any?, eventSink: @escaping FlutterEventSink) -> FlutterError? {
+    sink = eventSink
+    return nil
+  }
+
+  func onCancel(withArguments arguments: Any?) -> FlutterError? {
+    sink = nil
+    return nil
+  }
+}
+
+/// The channels of lib/mac.dart.
+final class SandyMac {
+  let drops: DropDesk
+  private let inbox = Inbox()
+  private let dictation = Dictation()
+  private let dropped: Events
+  private let captured: Events
+  private var screen: Process?
+
+  init(_ messenger: FlutterBinaryMessenger) {
+    drops = DropDesk(inbox)
+    dropped = Events("sandy/drops", messenger)
+    captured = Events("sandy/capture", messenger)
+    drops.send = { [dropped] news in dropped.sink?(news) }
+    dictation.onState = { [captured] phase, transcript, settled in
+      captured.sink?([
+        "kind": "dictation", "phase": phase, "transcript": transcript, "settled": settled,
+      ])
+    }
+    dictation.onLevel = { [captured] level in captured.sink?(["level": level]) }
+    FlutterMethodChannel(name: "sandy/mac", binaryMessenger: messenger)
+      .setMethodCallHandler { [weak self] call, result in self?.handle(call, result) }
+  }
+
+  private func handle(_ call: FlutterMethodCall, _ result: @escaping FlutterResult) {
+    let text = call.arguments as? String ?? ""
+    switch call.method {
+    case "inbox":
+      inbox.folder = URL(fileURLWithPath: text, isDirectory: true)
+    case "clipboard":
+      return result(readClipboard(.general, inbox))
+    case "preview":
+      return previewFile(text) { result($0) }
+    case "listener":
+      return result(Dictation.listener(for: text))
+    case "dictate":
+      screen?.terminate()
+      dictation.start(text)
+    case "screen":
+      dictation.cancel()
+      takeScreen()
+    case "pause":
+      dictation.pause()
+    case "resume":
+      dictation.resume()
+    case "finish":
+      dictation.finish()
+    case "cancel":
+      dictation.cancel()
+      screen?.terminate()
+    default:
+      return result(FlutterMethodNotImplemented)
+    }
+    result(nil)
+  }
+
+  private func tellScreen(_ phase: String, _ files: [[String: Any]] = []) {
+    captured.sink?(["kind": "screen", "phase": phase, "files": files])
+  }
+
+  /// One picture of a part of the screen, chosen with the mouse.
+  private func takeScreen() {
+    if screen != nil { return }
+    // Asks macOS the first time.
+    guard CGPreflightScreenCaptureAccess() || CGRequestScreenCaptureAccess() else {
+      return tellScreen("denied")
+    }
+    let name = plainName("Screenshot.png", "Tangkapan layar.png")
+    guard let file = inbox.newFolder()?.appendingPathComponent(name) else {
+      return tellScreen("cancelled")
+    }
+    let process = Process()
+    process.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
+    process.arguments = ["-i", "-x", file.path]
+    process.terminationHandler = { [weak self] _ in
+      DispatchQueue.main.async {
+        self?.screen = nil
+        // Escape leaves no file.
+        if let picture = described(file) {
+          self?.tellScreen("finished", [picture])
+        } else {
+          self?.tellScreen("cancelled")
+        }
+      }
+    }
+    do {
+      try process.run()
+    } catch {
+      return tellScreen("cancelled")
+    }
+    screen = process
+    tellScreen("recording")
+  }
+}

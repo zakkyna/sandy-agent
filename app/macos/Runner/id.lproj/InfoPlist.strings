@@ -1,0 +1,2 @@
+"NSMicrophoneUsageDescription" = "Sandy hanya mendengar saat Anda mendikte, untuk menuliskan yang Anda ucapkan.";
+"NSSpeechRecognitionUsageDescription" = "Sandy mengubah ucapan Anda menjadi tulisan. Untuk beberapa bahasa, seperti bahasa Indonesia, rekaman suara dikirim ke server Apple untuk itu.";
