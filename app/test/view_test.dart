@@ -315,6 +315,61 @@ void main() {
     }
   });
 
+  // Fault: the trial of the installed app on 26 December 2026. After an update
+  // the chat opened on an older, long answer, so the last request and what
+  // became of it looked lost.
+  testWidgets('a job that goes on by itself is seen after a long answer', (
+    tester,
+  ) async {
+    final older = [
+      turn(
+        'm0',
+        'Request 0',
+        work: work('finished'),
+        reply: answer(words('old', 40)),
+      ),
+    ];
+    List<Object?> now(String id, Map<String, Object?> work, [Object? reply]) =>
+        [
+          ...older,
+          {...turn(id, 'Twelve tips', work: work), 'reply': ?reply},
+        ];
+    Future<void> follows(Size size, String id, String why) async {
+      for (final next in [
+        now(id, work('running')),
+        now(id, work('finished'), answer(words('plan', 9))),
+      ]) {
+        host.show(turns: next);
+        await tester.pump();
+        await tester.pump(const Duration(seconds: 1));
+        expect(under(tester), inInclusiveRange(16, 48), reason: why);
+      }
+      expect(part(0).hitTestable(), findsOneWidget, reason: why);
+    }
+
+    for (final size in sizes) {
+      for (final how in const ['interrupted', 'pending']) {
+        await open(tester, size, now('m1', work(how)));
+        expect(under(tester), inInclusiveRange(16, 48), reason: '$how $size');
+        await follows(size, 'm1', '$how $size');
+      }
+      // A request that is kept goes out just after opening.
+      final store = DraftStore(tempDir());
+      host.receipt = Completer();
+      await open(tester, size, older, store: store);
+      await say(tester, 'Twelve tips');
+      host.receipt = Completer();
+      await open(tester, size, older, store: DraftStore(store.directory));
+      final request = host.asked.lastWhere(
+        (r) => r['operation'] == 'SubmitMessage',
+      );
+      host.receipt.complete(SentReply('${request['commandId']}', 'h1'));
+      await tester.pump();
+      expect(under(tester), inInclusiveRange(16, 48), reason: 'kept $size');
+      await follows(size, 'h1', 'kept $size');
+    }
+  });
+
   // Use: a letter is pasted and sent. What Sandy does with it has to be seen.
   testWidgets('of a long message the last lines are seen', (tester) async {
     for (final size in sizes) {
