@@ -268,7 +268,7 @@ fn private(words: &str, typed: &[String]) -> bool {
 }
 
 /// The long numbers in a text, also those written in groups, such as 0812 3456
-/// 7890 or 01.234.567.8-901.
+/// 7890, 0812 - 3456 - 7890 or 01.234.567.8-901.
 fn long_numbers(text: &str) -> Vec<String> {
     let mut numbers = vec![String::new()];
     // How many digits the last group had, what was written since, and whether
@@ -281,7 +281,7 @@ fn long_numbers(text: &str) -> Vec<String> {
             // A comma stands before cents. A space also stands between a date and
             // an amount, so after other signs it joins no group of one or two
             // digits.
-            let joined = since.chars().count() <= 2
+            let joined = since.chars().count() <= 3
                 && since.chars().all(|c| !c.is_alphanumeric() && c != ',')
                 && (!since.contains(char::is_whitespace) || spaced || size.min(group) >= 3);
             match numbers.last_mut().filter(|_| joined) {
@@ -547,6 +547,8 @@ mod tests {
             "npwp 01.234.567.8-901.000",
             "rekening 1234_5678:9012",
             "telepon 0813–3456–7890",
+            "telepon 0813 - 3456 - 7890",
+            "rekening 123 / 456 / 7890",
             "siapa budi@example.com",
             "siapa <Budi@Example.com>",
         ];
@@ -568,6 +570,7 @@ mod tests {
             "kurs 26 12 2026",
             "harga 12.500.000,00",
             "buka 26/12/2026 08:00-17:30",
+            "harga emas 26/12/2026 - 16.250",
             "@bankindonesia",
         ] {
             assert_eq!(decide(&search(words), &known), Verdict::Run, "{words}");
