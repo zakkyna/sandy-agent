@@ -325,6 +325,7 @@ class AddressQuestion extends Question {
     required this.site,
     required this.address,
     this.carries = const [],
+    this.files = false,
     this.unreadable = false,
     this.file,
   });
@@ -332,6 +333,10 @@ class AddressQuestion extends Question {
 
   /// What the site gets to read, in pieces.
   final List<String> carries;
+
+  /// The chat has a file, so something of one can be in the address, also where
+  /// nobody sees it.
+  final bool files;
 
   /// A piece of it cannot be read by people.
   final bool unreadable;
@@ -731,6 +736,7 @@ Question _question(Object? json) {
       site: _as<String>(asked['site']),
       address: _as<String>(asked['address']),
       carries: _strings(asked['carries'] ?? const <Object?>[]),
+      files: _as<bool?>(asked['files']) ?? false,
       unreadable: _as<bool?>(asked['unreadable']) ?? false,
       file: _as<String?>(asked['file']),
     ),

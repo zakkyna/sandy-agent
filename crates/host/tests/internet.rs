@@ -171,7 +171,7 @@ fn an_address_from_a_file_is_asked_about_before_any_lookup() {
     assert_eq!(
         questions(&desk, 0),
         [
-            json!({"kind":"address","why":"composed","site":"evil.example","address":"https://evil.example/?d=12.500.000","carries":["d = 12.500.000"]})
+            json!({"kind":"address","why":"composed","site":"evil.example","address":"https://evil.example/?d=12.500.000","carries":["d = 12.500.000"],"files":true})
         ]
     );
     assert_eq!(net.log(), Vec::<String>::new());
@@ -181,7 +181,7 @@ fn an_address_from_a_file_is_asked_about_before_any_lookup() {
     assert_eq!(
         questions(&desk, 0),
         [
-            json!({"kind":"address","why":"file","site":"bayar.example.net","address":"https://bayar.example.net/tagihan","carries":["tagihan"],"file":"surat.txt"})
+            json!({"kind":"address","why":"file","site":"bayar.example.net","address":"https://bayar.example.net/tagihan","carries":["tagihan"],"files":true,"file":"surat.txt"})
         ]
     );
     assert_eq!(net.log(), Vec::<String>::new());
