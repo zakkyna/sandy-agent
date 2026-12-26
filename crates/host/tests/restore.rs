@@ -45,7 +45,7 @@ fn add_object(root: &Path, bytes: &[u8]) -> String {
         .collect();
     let db = rusqlite::Connection::open(root.join("state/workspace.db")).unwrap();
     db.execute(
-        "INSERT INTO inputs VALUES('a','item','1',?1,?2,1)",
+        "INSERT INTO inputs VALUES('a',?2,'1',?1,?2,1)",
         rusqlite::params![bytes.len() as i64, digest],
     )
     .unwrap();
@@ -315,9 +315,11 @@ fn damaged_chat_stays_with_its_files() {
 // Fault: a file of the chat that is here could not be kept, and nobody was told.
 #[test]
 fn says_what_could_not_be_kept() {
+    use std::os::unix::fs::PermissionsExt;
     let tmp = tempfile::tempdir().unwrap();
     let src = tmp.path().join("source");
     make(&src, "hello");
+    add_object(&src, b"restored file");
     let archive = tmp.path().join("backup");
     backup(&src, &archive);
     let dst = tmp.path().join("destination");
@@ -327,6 +329,18 @@ fn says_what_could_not_be_kept() {
     let kept = tmp.path().join("kept");
     let out = command(&dst, &archive, &["--keep-as", kept.to_str().unwrap()]);
     assert_eq!(out["kept_left_out"], 1, "{out}");
+
+    // It goes wrong after the chat was saved.
+    let staging = dst.join("files/staging");
+    std::fs::set_permissions(&staging, std::fs::Permissions::from_mode(0o500)).unwrap();
+    add_object(&src, b"another file");
+    let next = tmp.path().join("next");
+    backup(&src, &next);
+    let kept = tmp.path().join("kept too");
+    let out = command(&dst, &next, &["--keep-as", kept.to_str().unwrap()]);
+    std::fs::set_permissions(&staging, std::fs::Permissions::from_mode(0o700)).unwrap();
+    assert_eq!(out["status"], "refused");
+    assert_eq!(out["kept"], true, "{out}");
 }
 // Misuse: names in a prepared backup led out of Sandy's folders, to write one file there and to
 // delete a whole folder.
