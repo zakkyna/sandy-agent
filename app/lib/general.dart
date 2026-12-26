@@ -2959,6 +2959,7 @@ class GeneralScreenState extends State<GeneralScreen>
       padding: const EdgeInsets.only(top: 4),
       child: Wrap(
         alignment: WrapAlignment.end,
+        spacing: 8,
         crossAxisAlignment: WrapCrossAlignment.center,
         children: [
           Text(
