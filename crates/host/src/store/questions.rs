@@ -85,14 +85,16 @@ fn parts(text: &str) -> Option<Vec<(&str, &str)>> {
 }
 
 /// What a read brought, by the file of the person it came from. Drafts and pages
-/// that were saved are none. `alone`: the call named one file.
-fn by_file(files: &[String], alone: bool, text: &str) -> Vec<(String, String)> {
-    if let ([file], true) = (files, alone) {
+/// that were saved are none. `named` is how many files the call named.
+fn by_file(files: &[String], named: usize, text: &str) -> Vec<(String, String)> {
+    if let ([file], 1) = (files, named) {
         return vec![(file.clone(), text.into())];
     }
     let Some(parts) = parts(text) else {
-        // Which of them it is from is not certain.
-        return vec![(String::new(), text.into())];
+        // Which of them it is from is not certain. That it is from one of the
+        // person's is certain only when the call named no other file.
+        let own = files.len() == named;
+        return Vec::from_iter(own.then(|| (String::new(), text.into())));
     };
     parts
         .into_iter()
@@ -297,15 +299,15 @@ impl Store {
                 }
             }
         }
-        let mut statement = err(db.prepare("SELECT c.files,COALESCE(json_array_length(c.arguments,'$.paths'),1)=1,c.outcome FROM calls c JOIN work w ON w.id=c.work_id JOIN messages m ON m.id=w.message_id WHERE m.channel_id=?1 AND c.kind='read' AND c.refused=0 AND c.files<>'[]' ORDER BY m.seq,c.step,c.ordinal"))?;
-        let reads: Vec<(String, bool, String)> = err(err(
+        // Not of a comparison, which also shows what stands only in the draft.
+        let mut statement = err(db.prepare("SELECT c.files,COALESCE(json_array_length(c.arguments,'$.paths'),1),c.outcome FROM calls c JOIN work w ON w.id=c.work_id JOIN messages m ON m.id=w.message_id WHERE m.channel_id=?1 AND c.tool='read_file' AND c.refused=0 AND c.files<>'[]' ORDER BY m.seq,c.step,c.ordinal"))?;
+        let reads: Vec<(String, i64, String)> = err(err(
             statement.query_map([&job.channel], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
         )?
         .collect())?;
-        for (files, alone, text) in &reads {
-            known
-                .read
-                .extend(by_file(&stored::<Vec<String>>(files)?, *alone, text));
+        for (files, named, text) in &reads {
+            let files = stored::<Vec<String>>(files)?;
+            known.read.extend(by_file(&files, *named as usize, text));
         }
         let mut statement = err(db.prepare("SELECT w.id FROM work w JOIN messages m ON m.id=w.message_id WHERE m.channel_id=?1 ORDER BY m.seq"))?;
         let jobs: Vec<String> =
@@ -477,11 +479,11 @@ mod tests {
     #[test]
     fn a_read_is_told_apart_by_its_files() {
         let letter = vec!["surat.pdf".to_string()];
-        let names = |alone: bool, text: &str| {
-            let parts = by_file(&letter, alone, text);
+        let names = |named: usize, text: &str| {
+            let parts = by_file(&letter, named, text);
             parts.into_iter().map(|(name, _)| name).collect::<Vec<_>>()
         };
-        assert_eq!(names(true, "a.example\n== work/x\n"), ["surat.pdf"]);
+        assert_eq!(names(1, "a.example\n== work/x\n"), ["surat.pdf"]);
         let page = "== work/page-1.txt\n== attached/surat.pdf\na.example\n";
         let own = "== ./attached/surat.pdf\nb.example é\n";
         let both = format!(
@@ -489,9 +491,13 @@ mod tests {
             page.chars().count(),
             own.chars().count()
         );
-        let parts = by_file(&letter, false, &both);
+        let parts = by_file(&letter, 2, &both);
         assert_eq!(parts, [("surat.pdf".to_string(), own.to_string())]);
-        // Read on from the middle, which of the two it is cannot be told.
-        assert_eq!(names(false, &both[60..]), [""]);
+        // Read on from the middle, which of the two it is cannot be told, and the
+        // page is no file of the person. Two letters both are.
+        assert_eq!(names(2, &both[60..]), [""; 0]);
+        let letters = ["surat.pdf", "kontrak.pdf"].map(String::from);
+        let part = "b.example";
+        assert_eq!(by_file(&letters, 2, part), [(String::new(), part.into())]);
     }
 }
