@@ -55,7 +55,7 @@ fn the_questions_of_the_examples_say_what_their_addresses_carry() {
             asked += 1;
         }
     }
-    assert_eq!(asked, 3);
+    assert_eq!(asked, 4);
 }
 
 // Misuse: something other than the app answers for the person, or asks for more

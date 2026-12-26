@@ -16,7 +16,8 @@ import 'theme.dart';
 /// appeared, or moved, under it.
 const _settle = Duration(milliseconds: 500);
 
-/// How much of a long address is shown before the rest is only counted.
+/// How much of a long address is shown below the buttons before the rest is only
+/// counted. What the site gets to read of it stands whole above them.
 const _shownCharacters = 300;
 
 class QuestionCard extends StatefulWidget {
@@ -155,15 +156,15 @@ class _QuestionCardState extends State<QuestionCard> {
               leaves(t.siteReads, [
                 for (final piece in question.carries)
                   Text(
-                    _cut(context, piece),
+                    piece,
                     style: text.bodyMedium!.copyWith(fontFamily: monoFamily),
                   ),
               ]),
             ),
-          if (question.unreadable)
+          if (question.files || question.unreadable)
             below(
               Text(
-                t.unreadableAddress,
+                question.files ? t.filesMayBeInIt : t.unreadableAddress,
                 style: text.bodyMedium!.copyWith(
                   color: c.attention,
                   fontWeight: FontWeight.w600,

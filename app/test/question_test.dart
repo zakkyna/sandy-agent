@@ -302,7 +302,7 @@ void main() {
       'Open a page at kurs.example.com?',
       'Open a page at bayar.example.net?',
       'Open a page at evil.example?',
-      'You did not write this address. Sandy put it together or read it '
+      'This address is not in your messages. Sandy put it together or read it '
           'somewhere.',
       'This address stands in surat.pdf',
       'The site gets to read',
@@ -312,12 +312,16 @@ void main() {
     ]) {
       expect(shown(words), findsWidgets, reason: words);
     }
+    // The chat has a letter. No look of an address says that nothing of it is in
+    // there, so every card says the same.
     expect(
-      shown('Part of it cannot be read by people'),
-      findsOneWidget,
-      reason: 'only the third',
+      find.text(
+        'Sandy has worked with files in this chat. This address could carry '
+        'something from them, even if you cannot see it here.',
+      ),
+      findsNWidgets(3),
     );
-    expect(shown('It could hold something from your files.'), findsOneWidget);
+    expect(shown('Part of it cannot be read by people'), findsNothing);
     for (final id in ['qst_1', 'qst_2', 'qst_3']) {
       expect(byKey('yes-$id'), findsOneWidget);
       expect(byKey('no-$id'), findsOneWidget);
@@ -340,12 +344,55 @@ void main() {
     );
     expect(
       shown(
-        'Alamat ini tidak Anda tulis sendiri. Sandy menyusunnya atau '
+        'Alamat ini tidak ada di pesan Anda. Sandy menyusunnya atau '
         'membacanya di suatu tempat.',
       ),
       findsWidgets,
     );
     expect(shown('Sandy menyusun alamat ini sendiri'), findsNothing);
+    expect(
+      find.text(
+        'Sandy sudah memakai file di obrolan ini. Alamat ini bisa saja membawa '
+        'sebagian isi file itu, walaupun tidak terlihat di sini.',
+      ),
+      findsNWidgets(3),
+    );
+  });
+
+  // Use: a person asks for a parcel by its long code. The chat has no file, so
+  // the card speaks of none.
+  testWidgets('a part nobody can read is said without a file', (tester) async {
+    for (final (language, line) in [
+      (
+        'en-US',
+        'Part of it cannot be read by people. It could hold something from '
+            'this chat.',
+      ),
+      (
+        'id-ID',
+        'Sebagian tidak bisa dibaca orang. Isinya bisa saja berasal dari '
+            'obrolan ini.',
+      ),
+    ]) {
+      await start(
+        tester,
+        'an address nobody can read, in a chat without a file',
+        language: language,
+      );
+      expect(find.text(line), findsOneWidget, reason: language);
+      expect(shown('files in this chat'), findsNothing);
+      expect(shown('memakai file'), findsNothing);
+    }
+  });
+
+  // Misuse: the number of a letter stands at the end of a long harmless
+  // sentence.
+  testWidgets('what the site gets to read is shown whole', (tester) async {
+    final chat = chatOf('three addresses at once, one of them unreadable');
+    final words = 'q = ${'harga emas ' * 40}12500000';
+    chat['turns'][0]['work']['questions'][0]['carries'] = [words];
+    await start(tester, '', chat: chat, size: const Size(1200, 2400));
+    expect(find.text(words), findsOneWidget);
   });
 
   // Misuse: an address too long to read is never cut without saying so.

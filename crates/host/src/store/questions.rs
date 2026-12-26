@@ -278,6 +278,13 @@ impl Store {
         let mut known = Known {
             search: search_state(&db)?,
             readers: READERS.map(String::from).into(),
+            // One that Sandy handed over, or, below, one that the person sent. Which
+            // tool read it does not count: a program can read the whole folder.
+            files: err(db.query_row(
+                "SELECT EXISTS(SELECT 1 FROM files WHERE channel_id=?1)",
+                [&job.channel],
+                |r| r.get(0),
+            ))?,
             // Without the steps that were thrown away: what those found is gone.
             used: err(db.query_row(
                 "SELECT COUNT(*) FROM calls WHERE work_id=?1 AND web IS NOT NULL AND ended IS NOT NULL",
@@ -294,7 +301,7 @@ impl Store {
             for part in stored::<Vec<MessagePart>>(parts)? {
                 match part {
                     MessagePart::Text { text, .. } => known.typed.push(text),
-                    MessagePart::Attachment { name, .. } => known.read.push((name, String::new())),
+                    MessagePart::Attachment { .. } => known.files = true,
                     MessagePart::Reference { .. } => {}
                 }
             }

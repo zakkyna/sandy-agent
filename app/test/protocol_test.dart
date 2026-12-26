@@ -219,6 +219,16 @@ void main() {
     expect(composed.carries, ['rate', 'from = USD', 'to = IDR']);
     expect((file.why, file.file), (Why.file, 'surat.pdf'));
     expect((composed.unreadable, unreadable.unreadable), (false, true));
+    final [alone] = chat('an address nobody can read, in a chat without a file')
+        .turns
+        .single
+        .work!
+        .questions
+        .cast<AddressQuestion>();
+    expect(
+      (composed.files, alone.files, alone.unreadable),
+      (true, false, true),
+    );
     final sources = chat('an answer with its sources').turns.single.reply!.web!;
     expect(sources.sources.map((s) => s.opened), [true, false]);
     expect(sources.declined, ['kurs.example.com']);
