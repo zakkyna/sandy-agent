@@ -28,6 +28,7 @@ const KEY: &str = "sk-or-v1-pretend-key";
 const GLM: &str = "z-ai/glm-5.3:free";
 const FLINT: &str = "recursive/flint-v1.1:free";
 const GEMMA: &str = "google/gemma-4-31b-it:free";
+const SMALL: &str = "google/gemma-4-26b-a4b-it:free";
 
 /// Sandy's two models that see no pictures: what is said and done when none
 /// does is tried with these.
@@ -147,7 +148,7 @@ impl Pretend {
     fn new() -> Self {
         let world = Arc::new(Mutex::new(World {
             challenge: String::new(),
-            listed: vec!["someone/else:free", GLM, GEMMA, FLINT],
+            listed: vec!["someone/else:free", SMALL, GLM, GEMMA, FLINT],
             used: 3,
             left: 47,
             answer: Arc::new(Mutex::new(Box::new(|_: &Value| hi()) as Answer)),
@@ -1912,4 +1913,65 @@ fn the_last_request_of_a_step_is_waited_for_longer() {
     });
     assert_eq!(ask(&brain).unwrap().say, "hi");
     assert_eq!(openrouter.models_asked(), [GLM, FLINT, THIRD]);
+}
+
+/// Sends a message at this pace, or without one as an older app does.
+fn send(desk: &Desk, number: u64, pace: Option<&str>) {
+    let mut request = desk::message(number, "Hello", &[]);
+    if let Some(pace) = pace {
+        request["pace"] = pace.into();
+    }
+    let reply = desk.request(&request);
+    assert_eq!(reply["status"], "ok", "{reply}");
+}
+
+fn no_room() -> Reply {
+    refusal(
+        429,
+        "",
+        json!({"limit_source":"upstream_provider_shared_pool"}),
+    )
+}
+
+// Use: "lama sekali ya pakai openrouter free?" Whoever chooses Quick is answered
+// by the quick models first. Careful, and an app that sends no pace, get the
+// order there was. No step costs more requests than before.
+#[test]
+fn a_quick_request_asks_the_quick_models_first() {
+    for (pace, order) in [
+        (Some("quick"), [SMALL, GEMMA, GLM]),
+        (Some("careful"), [GLM, GEMMA, FLINT]),
+        (None, [GLM, GEMMA, FLINT]),
+    ] {
+        let openrouter = Pretend::new();
+        let brain = openrouter.signed_in();
+        openrouter.answer(|_| no_room());
+        let desk = Desk::new();
+        send(&desk, 1, pace);
+        run_until_idle(desk.workspace(), &brain, &Bench::default());
+        assert_eq!(openrouter.models_asked(), order, "{pace:?}");
+        // The two of Google are run by the company the person was told of.
+        for body in openrouter.requests() {
+            let model = body["model"].as_str().unwrap();
+            if [SMALL, GEMMA].contains(&model) {
+                assert_eq!(body["provider"]["only"], json!(["google-ai-studio"]));
+                assert_eq!(body["provider"]["data_collection"], "deny");
+                assert_eq!(body["provider"]["max_price"]["prompt"], 0);
+            }
+        }
+    }
+}
+
+// Use: the program ends between the message and the work on it, and the next
+// message is sent at another pace. Each job has the pace of its own message.
+#[test]
+fn the_pace_is_that_of_the_message_also_after_a_restart() {
+    let openrouter = Pretend::new();
+    let brain = openrouter.signed_in();
+    let mut desk = Desk::new();
+    send(&desk, 1, Some("quick"));
+    send(&desk, 2, None);
+    desk.reopen();
+    run_until_idle(desk.workspace(), &brain, &Bench::default());
+    assert_eq!(openrouter.models_asked(), [SMALL, GLM]);
 }

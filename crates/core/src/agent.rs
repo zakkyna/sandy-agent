@@ -2,6 +2,7 @@
 use crate::policy::gate::Kind;
 use crate::policy::internet::Reach;
 use crate::ports::{Cancellation, UnixMillis};
+use crate::protocol::Pace;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::path::Path;
@@ -19,6 +20,19 @@ pub trait Brain: Send + Sync {
         tools: &[ToolSpec],
         stop: &dyn Cancellation,
     ) -> Result<Step, Trouble>;
+
+    /// The same at the pace of the request. A brain that has only one takes no
+    /// notice of it.
+    fn next_at(
+        &self,
+        _pace: Pace,
+        rules: &str,
+        talk: &[Entry],
+        tools: &[ToolSpec],
+        stop: &dyn Cancellation,
+    ) -> Result<Step, Trouble> {
+        self.next(rules, talk, tools, stop)
+    }
 
     /// Whether work that waits for a brain may go on. False after `next` said
     /// [`Trouble::SignedOut`] or [`Trouble::NeedsBrain`], until the person acts.

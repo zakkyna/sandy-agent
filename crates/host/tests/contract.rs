@@ -96,6 +96,19 @@ fn an_answer_is_one_yes_or_no_to_one_question() {
     }
 }
 
+// Misuse: a pace nobody knows is refused, and not taken for one of the two.
+#[test]
+fn a_message_has_one_of_two_paces() {
+    let split: Value =
+        serde_json::from_str(include_str!("../../../protocol/fixtures/first-split.json")).unwrap();
+    let mut request = split["frozenRequest"].clone();
+    for (pace, taken) in [("quick", true), ("careful", true), ("fast", false)] {
+        request["pace"] = pace.into();
+        let decoded = decode_request(&serde_json::to_vec(&request).unwrap());
+        assert_eq!(decoded.is_ok(), taken, "{pace} {decoded:?}");
+    }
+}
+
 /// A finished job in which every column that can hold words holds `WORD`.
 fn job(db: &Connection) {
     let digest = "0".repeat(64);
@@ -132,6 +145,8 @@ fn schema() -> Connection {
     db.execute_batch(include_str!("../src/store/migrations/005-internet.sql"))
         .unwrap();
     db.execute_batch(include_str!("../src/store/migrations/006-since.sql"))
+        .unwrap();
+    db.execute_batch(include_str!("../src/store/migrations/007-chat-box.sql"))
         .unwrap();
     job(&db);
     db

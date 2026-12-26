@@ -1341,7 +1341,7 @@ impl Turn<'_> {
             talk.splice(at..at, notes.iter().cloned());
             Ok(talk)
         };
-        let ask = |talk: &[Entry]| self.brain.next(&rules, talk, specs, self);
+        let ask = |talk: &[Entry]| self.brain.next_at(self.job.pace, &rules, talk, specs, self);
         let short = self.short.get();
         let first = talk(short)?;
         let mut step = ask(&first);

@@ -13,6 +13,7 @@ pub use openrouter::Free as FreeModel;
 use responses::{Failure, Way};
 use sandy_core::agent::{Brain, Entry, Step, ToolSpec, Trouble};
 use sandy_core::ports::{Cancellation, UnixMillis};
+use sandy_core::protocol::Pace;
 use sandy_core::protocol_chat::{
     BrainControl, BrainMaker, BrainState, BrainView, FreeSteps, Promise, SignInProblem, WayFacts,
 };
@@ -92,8 +93,9 @@ struct Free {
 #[derive(Default)]
 struct State {
     free: Free,
-    /// The free models that may be asked.
+    /// The free models that may be asked, and those for a quick request.
     models: &'static [openrouter::Free],
+    quick: &'static [openrouter::Free],
     /// The silences of them that are waited for.
     silence: (Duration, Duration),
     /// The free requests of today, as last read.
@@ -110,9 +112,9 @@ struct State {
     resting: HashMap<&'static str, Rest>,
     /// The models that were left before they began, since they were last asked.
     left: HashSet<&'static str>,
-    /// Those of them that no other could stand in for, and until when they are
-    /// waited for, in milliseconds since 1970.
-    patient: HashMap<&'static str, u64>,
+    /// Those of them that no other could stand in for at that pace, and until
+    /// when they are waited for, in milliseconds since 1970.
+    patient: HashMap<(&'static str, Pace), u64>,
     /// When each free model failed lately, in milliseconds since 1970.
     failed: HashMap<&'static str, Vec<u64>>,
     /// Moves when the person signs in or out, so that an older request does not
@@ -201,6 +203,7 @@ impl Connection {
                     account,
                     free,
                     models: openrouter::MODELS,
+                    quick: openrouter::QUICK,
                     silence: openrouter::SILENCE,
                     ..State::default()
                 }),
@@ -219,7 +222,8 @@ impl Connection {
     /// A test stands its own list of free models in the place of Sandy's.
     #[doc(hidden)]
     pub fn use_models(&self, models: &'static [FreeModel]) {
-        self.inner.lock().models = models;
+        let mut state = self.inner.lock();
+        (state.models, state.quick) = (models, models);
     }
 
     /// A test stands short silences in the place of Sandy's.
@@ -273,11 +277,12 @@ impl Connection {
 
     /// The state with what is true of each way to connect, as a device is told.
     pub fn view(&self) -> BrainView {
+        let free = {
+            let state = self.inner.lock();
+            [state.models, state.quick].concat()
+        };
         let ways = [
-            (
-                BrainMaker::Openrouter,
-                openrouter::facts(self.inner.lock().models),
-            ),
+            (BrainMaker::Openrouter, openrouter::facts(&free)),
             // OpenAI's pages do not say clearly what a plan keeps or learns.
             (
                 BrainMaker::Chatgpt,
@@ -333,6 +338,17 @@ impl Brain for Connection {
         tools: &[ToolSpec],
         stop: &dyn Cancellation,
     ) -> Result<Step, Trouble> {
+        self.next_at(Pace::Careful, rules, talk, tools, stop)
+    }
+
+    fn next_at(
+        &self,
+        pace: Pace,
+        rules: &str,
+        talk: &[Entry],
+        tools: &[ToolSpec],
+        stop: &dyn Cancellation,
+    ) -> Result<Step, Trouble> {
         // The exchange has its own thread, so that Stop is heard while it waits.
         // It goes on without us only as far as a refresh that has to be kept.
         let (inner, cut) = (self.inner.clone(), Arc::new(http::Cut::default()));
@@ -345,7 +361,7 @@ impl Brain for Connection {
                 state.free.key.is_some() || state.free.signed_out
             };
             let _ = sender.send(if free {
-                Inner::ask_free(&inner, &rules, &talk, &tools, &theirs)
+                Inner::ask_free(&inner, pace, &rules, &talk, &tools, &theirs)
             } else {
                 inner.ask(&rules, &talk, &tools, &theirs)
             });
@@ -541,12 +557,13 @@ impl Inner {
     /// the job is better than none.
     fn ask_free(
         inner: &Arc<Self>,
+        pace: Pace,
         rules: &str,
         talk: &[Entry],
         tools: &[ToolSpec],
         cut: &http::Cut,
     ) -> Result<Step, Trouble> {
-        let result = Self::ask_models(inner, rules, talk, tools, cut);
+        let result = Self::ask_models(inner, pace, rules, talk, tools, cut);
         if cut.is_cut() || result.as_ref().is_ok_and(|step| !broken(step)) {
             return result;
         }
@@ -558,7 +575,7 @@ impl Inner {
         let now = responses::now_ms();
         for model in left {
             state.resting.remove(model);
-            state.patient.insert(model, now + PATIENT);
+            state.patient.insert((model, pace), now + PATIENT);
         }
         // Whatever the others said, the job is not over and has nobody's rest to
         // wait for.
@@ -575,6 +592,7 @@ impl Inner {
 
     fn ask_models(
         inner: &Arc<Self>,
+        pace: Pace,
         rules: &str,
         talk: &[Entry],
         tools: &[ToolSpec],
@@ -589,7 +607,10 @@ impl Inner {
                 key,
                 state.epoch,
                 state.listed.clone(),
-                state.models,
+                match pace {
+                    Pace::Quick => state.quick,
+                    Pace::Careful => state.models,
+                },
                 state.silence,
                 // With the last requests of the day nobody is left: there may be
                 // none for another, or to come back.
@@ -613,7 +634,8 @@ impl Inner {
             state.resting.retain(|_, rest| rest.until > now);
             models.retain(|free| !state.resting.contains_key(free.model));
             state.patient.retain(|_, until| *until > now);
-            state.patient.keys().copied().collect()
+            let patient = state.patient.keys().filter(|(_, of)| *of == pace);
+            patient.map(|(model, _)| *model).collect()
         };
         // The model that made the job's last step goes on, among those that can
         // see what there is to see. One that no other could stand in for comes

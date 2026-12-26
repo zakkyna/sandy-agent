@@ -34,14 +34,24 @@ pub struct Free {
     pub trains: bool,
 }
 
-/// The free models Sandy asks, in this order. A person's yes covers the
-/// companies named here, and no request goes to another.
 #[rustfmt::skip]
-pub const MODELS: &[Free] = &[
-    Free { model: "z-ai/glm-5.3:free", company: "Decart", slug: "decart", pictures: false, days_kept: 0, trains: false },
-    Free { model: "google/gemma-4-31b-it:free", company: "Google", slug: "google-ai-studio", pictures: true, days_kept: 55, trains: false },
-    Free { model: "recursive/flint-v1.1:free", company: "Recursive", slug: "recursive", pictures: false, days_kept: 30, trains: false },
-];
+const GLM: Free = Free { model: "z-ai/glm-5.3:free", company: "Decart", slug: "decart", pictures: false, days_kept: 0, trains: false };
+#[rustfmt::skip]
+const GEMMA: Free = Free { model: "google/gemma-4-31b-it:free", company: "Google", slug: "google-ai-studio", pictures: true, days_kept: 55, trains: false };
+/// Quicker than the other of Google, and smaller. The same company runs it and
+/// keeps what is sent as long.
+const GEMMA_SMALL: Free = Free {
+    model: "google/gemma-4-26b-a4b-it:free",
+    ..GEMMA
+};
+#[rustfmt::skip]
+const FLINT: Free = Free { model: "recursive/flint-v1.1:free", company: "Recursive", slug: "recursive", pictures: false, days_kept: 30, trains: false };
+
+/// The free models Sandy asks, in this order. A person's yes covers the
+/// companies named here and in [`QUICK`], and no request goes to another.
+pub const MODELS: &[Free] = &[GLM, GEMMA, FLINT];
+/// The same for a quick request.
+pub const QUICK: &[Free] = &[GEMMA_SMALL, GEMMA, GLM, FLINT];
 
 /// About how many small jobs OpenRouter's free requests of a day are enough for.
 const JOBS_A_DAY: u32 = 7;
@@ -64,8 +74,14 @@ pub fn facts(models: &[Free]) -> WayFacts {
             Promise::Unstated
         }
     };
+    let mut readers: Vec<String> = Vec::new();
+    for company in models.iter().map(|m| m.company) {
+        if !readers.iter().any(|reader| reader == company) {
+            readers.push(company.to_owned());
+        }
+    }
     WayFacts {
-        readers: models.iter().map(|m| m.company.to_owned()).collect(),
+        readers,
         kept: none(models.iter().all(|m| m.days_kept == 0)),
         // Every request also refuses companies that collect what is sent.
         learned: none(models.iter().all(|m| !m.trains)),

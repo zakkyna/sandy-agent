@@ -3,6 +3,7 @@
 use super::*;
 use sandy_core::agent::{Call, Outcome, Picture, Step, Trouble, Web};
 use sandy_core::policy::gate::Kind;
+use sandy_core::protocol::Pace;
 use sandy_core::protocol_chat::Changed;
 use serde_json::Value;
 use std::collections::HashMap;
@@ -15,6 +16,7 @@ pub(crate) struct Job {
     pub channel: String,
     /// The place of its message in the order of all messages.
     pub seq: i64,
+    pub pace: Pace,
 }
 
 /// One step of the journal. The marks of tries that brought no step, and of what
@@ -171,13 +173,18 @@ impl Store {
         // A message that goes on by itself is finished first: its answer must not
         // become the newer one.
         let job = {
-            let mut statement = err(tx.prepare("SELECT w.id,w.revision,m.channel_id,m.seq FROM work w JOIN messages m ON m.id=w.message_id WHERE w.state IN ('pending','interrupted','running') AND NOT EXISTS(SELECT 1 FROM work o JOIN messages om ON om.id=o.message_id WHERE om.channel_id=m.channel_id AND om.seq<m.seq AND o.state='needs_review' AND o.go_on_at IS NOT NULL) ORDER BY m.seq"))?;
-            let mut waiting = err(statement.query_map([], |r| {
+            let mut statement = err(tx.prepare("SELECT w.id,w.revision,m.channel_id,m.seq,m.pace IS ?1 FROM work w JOIN messages m ON m.id=w.message_id WHERE w.state IN ('pending','interrupted','running') AND NOT EXISTS(SELECT 1 FROM work o JOIN messages om ON om.id=o.message_id WHERE om.channel_id=m.channel_id AND om.seq<m.seq AND o.state='needs_review' AND o.go_on_at IS NOT NULL) ORDER BY m.seq"))?;
+            let mut waiting = err(statement.query_map([Pace::Quick.as_str()], |r| {
                 Ok(Job {
                     id: r.get(0)?,
                     revision: r.get(1)?,
                     channel: r.get(2)?,
                     seq: r.get(3)?,
+                    pace: if r.get(4)? {
+                        Pace::Quick
+                    } else {
+                        Pace::Careful
+                    },
                 })
             }))?;
             err(waiting

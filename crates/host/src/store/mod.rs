@@ -7,7 +7,7 @@ mod questions;
 
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use sandy_core::ports::{Fingerprint, Session, StoreTx, UnixMillis};
-use sandy_core::protocol::{MessagePart, MessageRef, Receipt, RefusalCode, SubmitMessage};
+use sandy_core::protocol::{MessagePart, MessageRef, Pace, Receipt, RefusalCode, SubmitMessage};
 use sandy_core::use_cases::{
     get_receipt,
     submit_message::{self, Decision},
@@ -293,7 +293,7 @@ impl Store {
                 serde_json::to_string(&request.parts).map_err(|_| RefusalCode::InvalidRequest)?;
             write(
                 &tx,
-                "INSERT INTO messages(id,workspace_id,channel_id,actor,client_message_id,fingerprint,parts,output_language,reply_to,created) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",
+                "INSERT INTO messages(id,workspace_id,channel_id,actor,client_message_id,fingerprint,parts,output_language,reply_to,created,pace) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)",
                 params![
                     message_id,
                     self.workspace_id,
@@ -304,7 +304,8 @@ impl Store {
                     parts,
                     request.output_language,
                     request.reply_to,
-                    now.0 as i64
+                    now.0 as i64,
+                    request.pace.map(Pace::as_str)
                 ],
             )?;
             add_work(&tx, &work_id, &message_id)?;
