@@ -63,6 +63,31 @@ void main() {
     expect(words(tester), contains('a ** b'));
   });
 
+  // Fault: the third look, V9. Some lines between two parts came as "- - -" and
+  // were drawn as points of a list, one inside the other.
+  testWidgets('a line between two parts may have spaces in it', (tester) async {
+    for (final line in const ['---', '- - -', '* * *', '_ _ _', ' -  -  - ']) {
+      await show(tester, AnswerText('Before\n\n$line\n\nAfter'));
+      expect(find.byType(Divider), findsOneWidget, reason: line);
+      expect(words(tester), 'Before\nAfter', reason: line);
+    }
+    await show(tester, const AnswerText('- - one\n* two'));
+    expect(find.byType(Divider), findsNothing);
+  });
+
+  // Fault: the third look, V7. The words of an answer did not follow the
+  // setting for bold text, which all other words of the app do.
+  testWidgets('an answer follows the setting for bold text', (tester) async {
+    tester.platformDispatcher.accessibilityFeaturesTestValue =
+        const FakeAccessibilityFeatures(boldText: true);
+    addTearDown(tester.platformDispatcher.clearAllTestValues);
+    await show(tester, const AnswerText('Let me check'));
+    expect(
+      tester.widget<RichText>(find.byType(RichText)).text.style!.fontWeight,
+      FontWeight.bold,
+    );
+  });
+
   // Use: a list of twenty tips. From the tenth on the number touched the words.
   testWidgets('a number of two digits has room', (tester) async {
     for (final scale in [1.0, 2.0]) {
