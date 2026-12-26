@@ -1,6 +1,6 @@
 //! Searching the web, at companies that ask for no key and no account.
-use super::http::Cut;
 use super::web::{self, Halt, Network, Outgoing, one_line, seen};
+use crate::brains::http::Cut;
 use sandy_core::agent::{Outcome, Page, Web};
 use sandy_core::policy::address::{Address, invisible};
 use sandy_core::ports::Cancellation;
@@ -9,7 +9,7 @@ use std::io::Read;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-pub(super) const NAME: &str = "search_web";
+pub(crate) const NAME: &str = "search_web";
 /// The companies that get the words, in the order they are asked. The person is
 /// told exactly these names, and a yes holds for these alone.
 pub(crate) const READERS: [&str; 2] = ["Parallel", "Exa"];

@@ -1,8 +1,6 @@
 //! Just enough HTTP/1.1 for the brain and its sign-in. It is written here
 //! because Stop has to cut the connection while a read is waiting, which needs
 //! the socket. No redirects are followed and no connection is used twice.
-// The brains and the tools each build this file, and each uses a part of it.
-#![allow(dead_code)]
 use rustls::pki_types::ServerName;
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, Shutdown, SocketAddr, TcpStream, ToSocketAddrs};

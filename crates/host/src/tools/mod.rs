@@ -2,11 +2,6 @@
 mod compare;
 #[cfg(target_os = "macos")]
 mod confine;
-// The same HTTP as the brains speak. It is built here a second time, because
-// `brains` keeps it to itself.
-#[allow(clippy::duplicate_mod)]
-#[path = "../brains/http.rs"]
-mod http;
 #[cfg(target_os = "macos")]
 mod maker;
 mod office;
@@ -17,7 +12,7 @@ mod reader;
 pub(crate) mod search;
 mod web;
 
-pub use http::{Cut, Response};
+pub use crate::brains::http::{Cut, Response};
 pub use web::{Network, Outgoing};
 
 pub(crate) use compare::{Difference, NAME as COMPARE_FILES, card, difference};

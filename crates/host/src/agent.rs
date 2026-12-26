@@ -7,7 +7,7 @@ use crate::store::journal::{
     AS_IT_IS, Asked, Attached, BrokeOff, COMPARE, CUT, CallRow, Handed, Job, LEFT_OUT, LOOKED,
     NO_CLOSING, NewFile, StepRow,
 };
-use crate::tools::search::READERS;
+use crate::tools::search::{NAME as SEARCH_WEB, READERS};
 use crate::tools::{cut_note, one_thing};
 use crate::workspace::Workspace;
 use sandy_core::agent::{
@@ -51,8 +51,6 @@ const MAX_BAD_FILES: usize = 2;
 const MAX_SAME_STEPS: usize = 3;
 /// The most calls of a group whose coming back is noticed.
 const MAX_GROUP: usize = 4;
-/// The tool that is not offered while searching is turned off.
-const SEARCH: &str = "search_web";
 /// Added to a call that only repeats an earlier one.
 const SAME_AGAIN: &str = "Same call, same result as above. Repeating it will not change it. Do it another way or answer with what you have.";
 /// The replies in a row that broke off or said nothing that end a job.
@@ -1400,7 +1398,7 @@ impl Turn<'_> {
     fn offered(&self) -> Result<Vec<ToolSpec>, RefusalCode> {
         let mut specs = self.tools.specs();
         if self.workspace.store.search()? == SearchState::Off {
-            specs.retain(|spec| spec.name != SEARCH);
+            specs.retain(|spec| spec.name != SEARCH_WEB);
         }
         Ok(specs)
     }

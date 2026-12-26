@@ -4,8 +4,8 @@
 //! is looked up once, every number it gives has to be a public one, and one of
 //! exactly those is dialled. After what Hermes (`url_safety.py`) and Codex
 //! (`network-proxy/src/policy.rs`) close, written anew.
-use super::http::{self, Cut, Response, Url};
 use super::{Job, office};
+use crate::brains::http::{self, Cut, Response, Url};
 use sandy_core::agent::{Outcome, Page, Web};
 use sandy_core::policy::address::{Address, invisible};
 use sandy_core::ports::Cancellation;
@@ -441,7 +441,7 @@ pub(super) fn open_address(
     Ok(done(text, web))
 }
 
-/// What a call that sent something gives back.
+/// What a call that went to the internet gives back.
 pub(super) fn done(text: String, web: Web) -> Outcome {
     Outcome::Done {
         text,
