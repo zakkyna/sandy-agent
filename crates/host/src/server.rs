@@ -320,6 +320,8 @@ pub fn serve(
             }
         }
     }
+    // Before the connections are waited for, so that no job begins meanwhile.
+    workspace.close();
     drop(listener);
     for worker in workers {
         let _ = worker.join();
