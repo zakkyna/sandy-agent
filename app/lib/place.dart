@@ -57,3 +57,22 @@ class RenderMeasured extends RenderProxyBox {
     height = size.height;
   }
 }
+
+/// How the chat stood before a change that no frame has drawn yet.
+class Place {
+  Place({required this.rows, required this.answer, required this.height});
+
+  /// The messages below what is read, each with its height.
+  final Map<RenderMeasured, double> rows;
+
+  /// The answer that is read: how much of its message stands below its start,
+  /// and how far that is from the top of the chat.
+  final ({String id, RenderMeasured row, double below, double top})? answer;
+
+  /// Of what is seen of the chat.
+  final double height;
+  bool follow = false;
+
+  /// How far the chat was moved for this already.
+  double moved = 0;
+}

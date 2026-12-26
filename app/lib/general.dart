@@ -21,6 +21,7 @@ import 'draft.dart';
 import 'files.dart';
 import 'l10n/app_localizations.dart';
 import 'outbox.dart';
+import 'menus.dart';
 import 'pace.dart';
 import 'place.dart';
 import 'paste.dart';
@@ -45,25 +46,6 @@ typedef _Fix = (String, String, VoidCallback);
 
 /// What keeps a draft from being sent.
 typedef _Problem = ({String words, List<_Fix> steps});
-
-/// How the chat stood before a change that no frame has drawn yet.
-class _Place {
-  _Place({required this.rows, required this.answer, required this.height});
-
-  /// The messages below what is read, each with its height.
-  final Map<RenderMeasured, double> rows;
-
-  /// The answer that is read: how much of its message stands below its start,
-  /// and how far that is from the top of the chat.
-  final ({String id, RenderMeasured row, double below, double top})? answer;
-
-  /// Of what is seen of the chat.
-  final double height;
-  bool follow = false;
-
-  /// How far the chat was moved for this already.
-  double moved = 0;
-}
 
 const _wideAt = 900.0;
 
@@ -118,7 +100,7 @@ class GeneralScreenState extends State<GeneralScreen>
   bool _questionAway = false;
 
   /// What stood where before what no frame has drawn yet.
-  _Place? _undrawn;
+  Place? _undrawn;
 
   /// Stands where the words start that Sandy is writing.
   final _writing = GlobalKey();
@@ -577,11 +559,11 @@ class GeneralScreenState extends State<GeneralScreen>
 
   /// How the chat stands now, with the messages in [growing] below what is
   /// read. With [words] that is the answer of [writer], which starts there.
-  _Place? _standing(Iterable<String> growing, {String? writer, double? words}) {
+  Place? _standing(Iterable<String> growing, {String? writer, double? words}) {
     if (!_chatScroll.hasClients) return null;
     final row = writer == null ? null : _rowOf(writer);
     final below = row == null ? null : _belowWords(writer!, row);
-    return _Place(
+    return Place(
       rows: {for (final id in growing) ?_rowOf(id): ?_rowOf(id)?.height},
       answer: below == null
           ? null
@@ -593,7 +575,7 @@ class GeneralScreenState extends State<GeneralScreen>
   /// What is read stays where it stood in [before]. With [follow] the end stays
   /// in view as long as the start of the answer does. Several updates may come
   /// before a frame, so what stood before the first one counts.
-  void _keepPlace(_Place? before, {bool follow = false}) {
+  void _keepPlace(Place? before, {bool follow = false}) {
     if (_undrawn != null || before == null) return;
     _undrawn = before..follow = follow;
     WidgetsBinding.instance.addPostFrameCallback((_) => _undrawn = null);
@@ -2414,7 +2396,7 @@ class GeneralScreenState extends State<GeneralScreen>
             ),
       tools: [
         _plusButton(context, desktop),
-        _paceButton(context),
+        _paceButton(),
         if (formats) _formatButton(context),
         if (long)
           _tool(
@@ -2485,46 +2467,14 @@ class GeneralScreenState extends State<GeneralScreen>
     menu.open();
   }
 
-  /// A menu of the box below or above its button, which stays marked while it
-  /// is open.
-  Widget _boxMenu(
-    MenuController menu,
-    Widget Function(BuildContext context, VoidCallback onPressed) button,
-    Widget Function() content,
-  ) => RawMenuAnchor(
-    controller: menu,
-    onOpen: () => setState(() {}),
-    onClose: () {
-      if (!mounted) return;
-      setState(() {});
-      _focus.requestFocus();
-    },
-    overlayBuilder: (context, info) => _menuPanel(
-      context,
-      info,
-      CallbackShortcuts(
-        bindings: {
-          const SingleActivator(LogicalKeyboardKey.escape): menu.close,
-        },
-        child: content(),
-      ),
-      width: MediaQuery.textScalerOf(context).scale(336),
-      // The bar and the border of the box lie between.
-      gap: 13.5,
-    ),
-    child: TextFieldTapRegion(
-      child: Builder(
-        builder: (context) => button(context, () => _toggleMenu(menu)),
-      ),
-    ),
-  );
+  /// Before anything is asked there is room under the box.
+  bool get _menusDown => _chat.turns.isEmpty;
 
-  ButtonStyle _marked(BuildContext context, MenuController menu) {
-    final c = SandyColors.of(context);
-    return ButtonStyle(
-      backgroundColor: menu.isOpen ? WidgetStatePropertyAll(c.docket) : null,
-      foregroundColor: WidgetStatePropertyAll(menu.isOpen ? c.ink : c.ink2),
-    );
+  /// The keyboard goes back to the text with every menu of the box.
+  void _menuMoved(MenuController menu) {
+    if (!mounted) return;
+    setState(() {});
+    if (!menu.isOpen) _focus.requestFocus();
   }
 
   Widget _plusButton(BuildContext context, bool desktop) {
@@ -2532,13 +2482,20 @@ class GeneralScreenState extends State<GeneralScreen>
     Widget button(BuildContext context, VoidCallback onPressed) => IconButton(
       key: const Key('add'),
       tooltip: t.attach,
-      style: _marked(context, _plus),
+      style: markedButton(context, _plus.isOpen),
       icon: const Icon(Icons.add),
       onPressed: onPressed,
     );
     if (widget.ports.catalog != null) {
       return desktop
-          ? _boxMenu(_plus, button, () => _choiceMenu(_plus.close))
+          ? BoxMenu(
+              controller: _plus,
+              down: _menusDown,
+              onMoved: () => _menuMoved(_plus),
+              onPressed: () => _toggleMenu(_plus),
+              button: button,
+              content: (_) => _choiceMenu(_plus.close),
+            )
           : button(context, _openSheet);
     }
     VoidCallback run(VoidCallback go) => () {
@@ -2546,10 +2503,13 @@ class GeneralScreenState extends State<GeneralScreen>
       go();
     };
     final files = widget.ports.files;
-    return _boxMenu(
-      _plus,
-      button,
-      () => PlusMenu(
+    return BoxMenu(
+      controller: _plus,
+      down: _menusDown,
+      onMoved: () => _menuMoved(_plus),
+      onPressed: () => _toggleMenu(_plus),
+      button: button,
+      content: (_) => PlusMenu(
         takesFocus: _menuByKey,
         onFiles: files == null ? null : run(browse),
         onPhotos: files == null ? null : run(() => browse(pictures: true)),
@@ -2574,49 +2534,19 @@ class GeneralScreenState extends State<GeneralScreen>
     );
   }
 
-  Widget _paceButton(BuildContext context) {
-    final t = AppLocalizations.of(context);
-    final settings = widget.settings;
-    final word = settings.careful ? t.paceCareful : t.paceQuick;
-    final narrow = MediaQuery.sizeOf(context).width <= 480;
-    return _boxMenu(
-      _pace,
-      (context, onPressed) => Tooltip(
-        message: t.paceNow(word),
-        child: TextButton(
-          key: const Key('pace'),
-          style: TextButton.styleFrom(
-            minimumSize: Size(
-              40,
-              isDesktop(Theme.of(context).platform) ? 40 : 48,
-            ),
-            padding: EdgeInsets.symmetric(horizontal: narrow ? 8 : 12),
-            visualDensity: VisualDensity.standard,
-            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-          ).merge(_marked(context, _pace)),
-          onPressed: onPressed,
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            spacing: narrow ? 6 : 8,
-            children: [
-              Icon(paceIcon(settings.careful), size: 20),
-              Text(word),
-              const Icon(Icons.keyboard_arrow_down, size: 20),
-            ],
-          ),
-        ),
-      ),
-      () => PaceMenu(
-        takesFocus: _menuByKey,
-        careful: settings.careful,
-        onPace: (careful) {
-          setState(() => settings.careful = careful);
-          widget.store.saveSettings(settings);
-          _pace.close();
-        },
-      ),
-    );
-  }
+  Widget _paceButton() => PaceButton(
+    controller: _pace,
+    down: _menusDown,
+    onMoved: () => _menuMoved(_pace),
+    onPressed: () => _toggleMenu(_pace),
+    takesFocus: _menuByKey,
+    careful: widget.settings.careful,
+    onPace: (careful) {
+      setState(() => widget.settings.careful = careful);
+      widget.store.saveSettings(widget.settings);
+      _pace.close();
+    },
+  );
 
   Widget _formatButton(BuildContext context) {
     final t = AppLocalizations.of(context);
@@ -2671,10 +2601,11 @@ class GeneralScreenState extends State<GeneralScreen>
 
     return RawMenuAnchor(
       controller: _format,
-      overlayBuilder: (context, info) => _menuPanel(
-        context,
+      overlayBuilder: (context, info) => MenuPanel(
         info,
-        SingleChildScrollView(
+        down: _menusDown,
+        needs: 400,
+        child: SingleChildScrollView(
           padding: const EdgeInsets.symmetric(vertical: 4),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -2700,7 +2631,6 @@ class GeneralScreenState extends State<GeneralScreen>
             ],
           ),
         ),
-        needs: 400,
       ),
       child: TextFieldTapRegion(
         child: _tool(
@@ -2792,10 +2722,9 @@ class GeneralScreenState extends State<GeneralScreen>
     // end an active composition just to change the language of the controls.
     return RawMenuAnchor(
       controller: _menu,
-      overlayBuilder: (context, info) => _menuPanel(
-        context,
+      overlayBuilder: (context, info) => MenuPanel(
         info,
-        SingleChildScrollView(
+        child: SingleChildScrollView(
           padding: const EdgeInsets.symmetric(vertical: 4),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -2810,60 +2739,6 @@ class GeneralScreenState extends State<GeneralScreen>
           icon: const Icon(Icons.language, size: 20),
           label: Text(t.language),
           onPressed: toggle,
-        ),
-      ),
-    );
-  }
-
-  /// Opens towards the middle of the screen and stays on it. Before anything is
-  /// asked there is room under the box, so its menus open downward.
-  Widget _menuPanel(
-    BuildContext context,
-    RawMenuOverlayInfo info,
-    Widget content, {
-    double width = 300,
-    double gap = 4,
-    double needs = 250,
-  }) {
-    final c = SandyColors.of(context);
-    final anchor = info.anchorRect, all = info.overlaySize;
-    final edge = all.width <= 480 ? 16.0 : 8.0;
-    final wide = math.min(width, all.width - 2 * edge);
-    final under = all.height - anchor.bottom - gap;
-    // Under the box of an empty chat, unless what it [needs] fits only above.
-    final below =
-        anchor.center.dy < all.height / 2 ||
-        (_chat.turns.isEmpty &&
-            (under > anchor.top ||
-                under >= MediaQuery.textScalerOf(context).scale(needs)));
-    final room = below ? under : anchor.top - 4;
-    return Positioned(
-      left: math.max(edge, math.min(anchor.left, all.width - wide - edge)),
-      top: below ? anchor.bottom + gap : null,
-      bottom: below ? null : all.height - anchor.top + 4,
-      width: wide,
-      child: TapRegion(
-        groupId: info.tapRegionGroupId,
-        child: TextFieldTapRegion(
-          child: Container(
-            constraints: BoxConstraints(
-              maxHeight: math.max(48, math.min(520, room - 8)),
-            ),
-            clipBehavior: Clip.antiAlias,
-            decoration: BoxDecoration(
-              color: c.raised,
-              borderRadius: BorderRadius.circular(14),
-              border: Border.all(color: c.line),
-              boxShadow: const [
-                BoxShadow(
-                  color: Color.fromRGBO(20, 36, 31, .18),
-                  blurRadius: 32,
-                  offset: Offset(0, 12),
-                ),
-              ],
-            ),
-            child: Material(type: MaterialType.transparency, child: content),
-          ),
         ),
       ),
     );
