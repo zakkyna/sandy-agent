@@ -249,7 +249,7 @@ pub(super) fn lines(file: &Path, stop: &dyn Cancellation) -> Option<Vec<String>>
     Some(lines)
 }
 
-fn one(
+pub(super) fn one(
     job: &Job,
     file: &Path,
     look: bool,
