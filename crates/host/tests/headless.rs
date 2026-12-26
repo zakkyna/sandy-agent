@@ -582,6 +582,56 @@ fn a_program_whose_file_is_removed_ends_at_once() {
     assert!(took < std::time::Duration::from_millis(800), "{took:?}");
 }
 
+// Fault: from the third look on 27 December 2026. What was sent while Sandy was
+// being replaced was said to be not accepted, and did not go by itself any more.
+#[test]
+fn an_ending_program_refuses_nothing() {
+    for replace in [true, false] {
+        let programs = tempfile::tempdir().unwrap();
+        let program = another_build(programs.path(), "installed");
+        let workspace = tempfile::tempdir().unwrap();
+        let runtime = private_runtime();
+        let (mut host, path) = start_program(&program, workspace.path(), runtime.path());
+        let senders: Vec<_> = (0..8)
+            .map(|_| {
+                let mut stream = UnixStream::connect(&path).unwrap();
+                stream
+                    .set_read_timeout(Some(std::time::Duration::from_secs(5)))
+                    .unwrap();
+                let mut reader = BufReader::new(stream.try_clone().unwrap());
+                stream.write_all(&request("general")).unwrap();
+                assert_eq!(read_reply(&mut reader)["chat"]["channelId"], "general");
+                std::thread::spawn(move || {
+                    while stream.write_all(&request("general")).is_ok() {
+                        let mut line = String::new();
+                        if reader.read_line(&mut line).unwrap_or(0) == 0 {
+                            break;
+                        }
+                        let reply: Value = serde_json::from_str(&line).unwrap();
+                        assert_eq!(reply["chat"]["channelId"], "general", "{reply}");
+                    }
+                })
+            })
+            .collect();
+        if replace {
+            let replacement = another_build(programs.path(), "replacement");
+            std::fs::rename(replacement, &program).unwrap();
+        } else {
+            assert!(
+                Command::new("kill")
+                    .args(["-TERM", &host.0.id().to_string()])
+                    .status()
+                    .unwrap()
+                    .success()
+            );
+        }
+        ended(&mut host);
+        for sender in senders {
+            sender.join().unwrap();
+        }
+    }
+}
+
 // Use: a person quits the app and nothing is left to do.
 #[test]
 fn ends_when_the_app_is_closed_and_nothing_is_left_to_do() {

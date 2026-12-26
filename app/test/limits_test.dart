@@ -152,6 +152,7 @@ void main() {
     }
   }, variant: TargetPlatformVariant.only(TargetPlatform.android));
 
+  // Owner: the host and the app agree on every message (AGENTS.md).
   test("the limits are the host's", () {
     final protocol = File('../crates/core/src/protocol.rs').readAsStringSync();
     final body = protocol.substring(protocol.indexOf('fn valid_parts'));

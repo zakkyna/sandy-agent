@@ -558,6 +558,33 @@ void main() {
     });
   }
 
+  // Fault: from the third look on 27 December 2026. Old words went while
+  // the person was changing them, and later messages waited behind them.
+  test('an uncertain request does not go while it is being changed', () async {
+    final sent = <String>[];
+    final box = Outbox(
+      DraftStore(tempDir()),
+      onSend: (frozen) async {
+        sent.add(((frozen['parts'] as List).first as Map)['text'] as String);
+        return null;
+      },
+    );
+    addTearDown(box.dispose);
+    box.add(request, const Content('Order 100 boxes'));
+    await Future<void>.delayed(Duration.zero);
+    final first = box.requests.first;
+    expect(box.beginEdit(first.key), isTrue);
+    box.add({'clientMessageId': 'later'}, const Content('Later'));
+    box.reached();
+    await Future<void>.delayed(Duration.zero);
+    expect(sent, ['Order 100 boxes']);
+    box.replace('m', {
+      'clientMessageId': 'changed',
+    }, const Content('Order 10 boxes'));
+    await Future<void>.delayed(Duration.zero);
+    expect(sent, ['Order 100 boxes', 'Order 10 boxes']);
+  });
+
   test('a request brought back waits for Send, which frees the next', () async {
     final answer = Completer<HostReply?>();
     var asked = 0;
