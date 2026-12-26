@@ -674,7 +674,8 @@ class GeneralScreenState extends State<GeneralScreen>
       if (!mounted || _view == null) return;
       // What is looked at is not moved by what still changes: an earlier answer
       // that is being written, there or below it, or the box somebody writes in.
-      final row = _keys[(_running ?? _asking)?.messageId];
+      final going = outbox.requests.where(_onItsWay).firstOrNull;
+      final row = _keys[(_running ?? _asking)?.messageId ?? going?.key];
       final piece = row?.currentContext?.findRenderObject() as RenderBox?;
       final first = _writes && _seen(_composerKey, 1)
           ? _boxEnd
@@ -740,6 +741,8 @@ class GeneralScreenState extends State<GeneralScreen>
 
   /// Takes a host update. It never touches what is being written.
   void receive(HostReply reply) {
+    // The first news since the app opened or since there was no helper.
+    final back = _noHelper != null || _chat.brain == null;
     if (reply is UnreachableReply || reply is ChatReply) {
       final why = reply is UnreachableReply ? reply.why : null;
       if (why != _noHelper && mounted) setState(() => _noHelper = why);
@@ -761,6 +764,13 @@ class GeneralScreenState extends State<GeneralScreen>
         ..shown(reply.turns.map((turn) => turn.messageId))
         ..reached();
       _tellConnected();
+      // What was kept goes now, one after another: the view stands on the one
+      // that goes, and those not sent yet stand below it.
+      final kept = outbox.requests;
+      if (back && sees && kept.length > 1 && _onItsWay(kept.first)) {
+        _first = _key(kept.first.key);
+        _chatScroll.next = (_, _) => 0;
+      }
     }
     final notice = switch (reply) {
       UpdateNeededReply() ||

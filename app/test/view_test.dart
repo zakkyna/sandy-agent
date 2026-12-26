@@ -67,6 +67,34 @@ Map<String, Object?> running({
   Map<String, Object?>? doing,
 }) => {...work('running', doing: doing), 'steps': done, 'writing': ?writing};
 
+/// A program that is not there while [gone] says why, and then takes each
+/// request that reaches it.
+class _Later extends FakeHost {
+  NoHelper? gone;
+  final receipts = <(String, Completer<HostReply>)>[];
+
+  /// The words of the requests that reached it, in their order.
+  List<String> get got => [for (final (words, _) in receipts) words];
+
+  @override
+  Future<HostReply> exchange(Map<String, Object?> request) async {
+    if (gone case final why?) {
+      news.add(UnreachableReply(why));
+      throw why;
+    }
+    if (request['operation'] != 'SubmitMessage') return super.exchange(request);
+    final answer = Completer<HostReply>();
+    receipts.add((
+      ((request['parts']! as List).single as Map)['text']! as String,
+      answer,
+    ));
+    return answer.future;
+  }
+
+  /// The newest request that reached it is stored as [id].
+  void take(String id) => receipts.last.$2.complete(SentReply('c-$id', id));
+}
+
 /// So many finished steps, of three kinds in turn.
 List<Object?> finished(int count) => [
   for (var i = 0; i < count; i++)
@@ -980,6 +1008,91 @@ void main() {
       await tester.pump();
       expect(under(tester), inInclusiveRange(16, 48), reason: 'kept $size');
       await follows(size, 'h1', 'kept $size');
+    }
+  });
+
+  // Fault: the second look on 26 December 2026. Two messages were typed while
+  // nothing could receive them. With the helper there, the first went and was
+  // answered out of sight above the second, which waited for a press.
+  testWidgets('messages kept without a helper go one after another, and the '
+      'view stands on the one at work', (tester) async {
+    const second = 'And the dues';
+    Future<void> settle() async {
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pump();
+    }
+
+    for (final size in sizes) {
+      for (final older in [<Object?>[], talk()]) {
+        // Opened anew, or in the same window once the helper has started.
+        for (final anew in const [true, false]) {
+          final why = '$size, ${older.length} older, anew: $anew';
+          final store = DraftStore(tempDir());
+          var later = _Later()..gone = NoHelper.failed;
+          await pumpApp(tester, store, size: size, host: later);
+          later.news.add(const UnreachableReply(NoHelper.failed));
+          await tester.pumpAndSettle();
+          await say(tester, 'Twelve tips');
+          await settle();
+          await say(tester, second);
+          await settle();
+          if (anew) {
+            await tester.pumpWidget(const SizedBox());
+            later = _Later();
+            await pumpApp(
+              tester,
+              DraftStore(store.directory),
+              size: size,
+              host: later,
+            );
+          }
+          later
+            ..gone = null
+            ..show(turns: older);
+          await settle();
+          void stands(String when) {
+            expect(under(tester), inInclusiveRange(16, 48), reason: when);
+            expect(
+              top(tester, find.text(second)),
+              greaterThan(top(tester, sent)),
+              reason: when,
+            );
+            expect(
+              find.text(second).hitTestable(),
+              findsOneWidget,
+              reason: when,
+            );
+          }
+
+          expect(later.got, ['Twelve tips'], reason: why);
+          stands('on its way, $why');
+          later.take('h1');
+          await settle();
+          // The second goes by itself once the first is stored.
+          expect(later.got, ['Twelve tips', second], reason: why);
+          later.show(
+            turns: [
+              ...older,
+              turn('h1', 'Twelve tips', work: running(done: const [])),
+            ],
+          );
+          await settle();
+          stands('at work, $why');
+          later.show(
+            turns: [
+              ...older,
+              turn(
+                'h1',
+                'Twelve tips',
+                work: running(writing: words('plan', 1)),
+              ),
+            ],
+          );
+          await settle();
+          stands('being answered, $why');
+        }
+      }
     }
   });
 
