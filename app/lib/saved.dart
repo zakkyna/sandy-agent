@@ -199,6 +199,7 @@ class SavedRequestView extends StatelessWidget {
     final kept =
         nothingArrives &&
         const {
+          RequestStatus.copying,
           RequestStatus.sending,
           RequestStatus.unknown,
           RequestStatus.behind,
@@ -301,10 +302,12 @@ class SavedRequestView extends StatelessWidget {
     final name = ref.unavailable ? t.unavailableItem : ref.label;
     final size = ref.size == null ? null : formatSize(ref.size!, language);
     String sized(String state) => size == null ? state : '$size, $state';
-    // One that left for the host never says that it did not.
-    final state = copy.state == CopyState.stopped && request.handed
-        ? CopyState.ready
+    // No copy goes on where nothing can arrive.
+    var state = nothingArrives && copy.state == CopyState.copying
+        ? CopyState.stopped
         : copy.state;
+    // One that left for the host never says that it did not.
+    if (state == CopyState.stopped && request.handed) state = CopyState.ready;
     final status = switch (state) {
       CopyState.copying => sized(
         t.stateCopying(
@@ -325,7 +328,7 @@ class SavedRequestView extends StatelessWidget {
     final desktop = isDesktop(Theme.of(context).platform);
     final actions = outbox.statusOf(request) == RequestStatus.changing
         ? const <Widget>[]
-        : _actions(context, ref, copy, name);
+        : _actions(context, ref, state, copy.reason, name);
 
     final row = node(savedRow(request, ref.id));
     return Focus(
@@ -364,7 +367,7 @@ class SavedRequestView extends StatelessWidget {
               ),
             ),
             // Drawn over the row, so copying never moves anything.
-            if (copy.state == CopyState.copying)
+            if (state == CopyState.copying)
               Positioned(
                 left: 0,
                 right: 0,
@@ -385,7 +388,8 @@ class SavedRequestView extends StatelessWidget {
   List<Widget> _actions(
     BuildContext context,
     Ref ref,
-    FileCopy copy,
+    CopyState state,
+    String? reason,
     String name,
   ) {
     final t = AppLocalizations.of(context);
@@ -407,7 +411,7 @@ class SavedRequestView extends StatelessWidget {
         !request.handed &&
         (outbox.editing == null ||
             !(request.content?.without(ref.id).isEmpty ?? false));
-    switch (copy.state) {
+    switch (state) {
       case CopyState.ready || CopyState.stopped:
         return const [];
       case CopyState.unavailable:
@@ -429,7 +433,7 @@ class SavedRequestView extends StatelessWidget {
         ];
         // Trying again helps only when the copy itself stopped.
         final next = steps
-            .where((s) => s.$1 != 'retry' || copy.reason == 'interrupted')
+            .where((s) => s.$1 != 'retry' || reason == 'interrupted')
             .firstOrNull;
         if (next == null) return const [];
         return [

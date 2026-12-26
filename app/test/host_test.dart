@@ -7,10 +7,12 @@ import 'package:material_ui/material_ui.dart';
 import 'package:sandy/client.dart';
 import 'package:sandy/computer.dart';
 import 'package:sandy/draft.dart';
+import 'package:sandy/fixtures.dart';
 import 'package:sandy/host.dart';
 import 'package:sandy/launcher.dart';
 import 'package:sandy/ports.dart';
 
+import 'batch_data.dart';
 import 'support.dart';
 
 /// Answers General once it has been asked to try again.
@@ -470,6 +472,57 @@ void main() {
       expect(find.textContaining('sampai', skipOffstage: false), findsNothing);
       expect(find.text('Try again'), findsNothing);
       expect(find.text('Coba lagi'), findsNothing);
+    }
+  });
+
+  // Fault: the same with a file. Seen in the second look on 26 December 2026:
+  // the screen said that the file was being sent, for ever.
+  testWidgets('a file typed where nothing can arrive is kept too', (
+    tester,
+  ) async {
+    for (final (why, language, kept) in [
+      (NoHelper.moved, 'en-US', 'Kept on this Mac, not sent yet'),
+      (NoHelper.newerChats, 'id-ID', 'Disimpan di Mac ini, belum terkirim'),
+    ]) {
+      final host = DownHost()..gone = why;
+      await pumpApp(
+        tester,
+        DraftStore(tempDir()),
+        languages: [language],
+        host: host,
+        onSend: (frozen) => host.exchange(frozen),
+        // It never gets further, as with no program to take the file.
+        ports: Ports(
+          files: FixtureFiles(batch.take(1).toList()),
+          transfer: ManualTransfer(),
+        ),
+      );
+      host.news.add(UnreachableReply(why));
+      await tester.pumpAndSettle();
+      await chooseFiles(tester);
+      // The first has a file, the second waits behind it.
+      for (final words in ['What is in it?', 'Once more']) {
+        await tester.enterText(find.byKey(const Key('composer')), words);
+        await tester.pump();
+        await tester.tap(find.byKey(const Key('send')));
+        await tester.pumpAndSettle();
+      }
+      expect(
+        find.text(kept, skipOffstage: false),
+        findsNWidgets(2),
+        reason: '$why $language',
+      );
+      for (final status in ['Sending', 'Mengirim', '0%', 'Goes when']) {
+        expect(
+          find.textContaining(status, skipOffstage: false),
+          findsNothing,
+          reason: status,
+        );
+      }
+      expect(find.textContaining('Terkirim setelah'), findsNothing);
+      expect(find.text('Stop', skipOffstage: false), findsNothing);
+      expect(find.text('Hentikan', skipOffstage: false), findsNothing);
+      expect(find.byType(LinearProgressIndicator), findsNothing);
     }
   });
 
