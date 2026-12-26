@@ -17,7 +17,7 @@ class Progress extends StatelessWidget {
   const Progress(this.work, {super.key, this.answerKey});
   final WorkItem work;
 
-  /// Put on the start of the answer.
+  /// Put on the answer, once its first words are there.
   final Key? answerKey;
 
   @override
@@ -90,17 +90,12 @@ class Progress extends StatelessWidget {
             ),
           ),
         ),
-        SizedBox(key: answerKey),
         if (writing != null)
-          Align(
-            alignment: AlignmentDirectional.centerStart,
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 640),
-              child: Padding(
-                padding: const EdgeInsets.only(top: 6),
-                child: AnswerText.writing(writing),
-              ),
-            ),
+          Padding(
+            key: answerKey,
+            // As the finished answer stands, so that nothing moves then.
+            padding: const EdgeInsets.only(top: 16),
+            child: AnswerText.writing(writing),
           ),
       ],
     );

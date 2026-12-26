@@ -204,6 +204,10 @@ class _SheetsState extends State<Sheets> {
           padding: EdgeInsets.symmetric(horizontal: size.side),
           itemCount: sheets.length,
           onReorderItem: (from, to) => widget.onMove(sheets[from].file.id, to),
+          // Held above the app, where the buttons of a sheet have nothing to
+          // stand on. It lies there as it is, without a shadow around it.
+          proxyDecorator: (sheet, _, _) =>
+              Material(type: MaterialType.transparency, child: sheet),
           itemBuilder: (context, i) {
             final id = sheets[i].file.id;
             final view = _SheetView(
@@ -430,7 +434,8 @@ class _SheetView extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Icon(fileIcon(sheet.file.label), size: 24, color: ink.accent),
+          if (size.page >= 72)
+            Icon(fileIcon(sheet.file.label), size: 24, color: ink.accent),
           const Spacer(),
           // The sheet does not grow with the letters.
           Text(

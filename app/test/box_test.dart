@@ -1,0 +1,804 @@
+import 'dart:io';
+
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:sandy/chat.dart';
+import 'package:sandy/client.dart';
+import 'package:sandy/draft.dart';
+import 'package:sandy/fixtures.dart';
+import 'package:sandy/general.dart';
+import 'package:sandy/ports.dart';
+import 'package:sandy/progress.dart';
+import 'package:sandy/theme.dart';
+import 'package:sandy/work.dart';
+
+import 'chat_test.dart' hide main;
+import 'support.dart';
+
+final box = byKey('composer');
+
+/// Keeps what kind of files was asked for.
+class PhotoFiles extends FixtureFiles {
+  PhotoFiles(super.next);
+  final asked = <bool>[];
+
+  @override
+  Future<List<IncomingFile>> browse({bool pictures = false}) {
+    asked.add(pictures);
+    return super.browse();
+  }
+}
+
+/// A program from before the pace: it refuses a field it does not know and
+/// stores nothing.
+class OlderHost extends FakeHost {
+  @override
+  Future<HostReply> exchange(Map<String, Object?> request) async {
+    if (request['operation'] != 'SubmitMessage') return super.exchange(request);
+    asked.add(request);
+    if (request.containsKey('pace')) {
+      return const RefusedReply('invalid_request');
+    }
+    return SentReply(
+      request['commandId']! as String,
+      request['clientMessageId']! as String,
+    );
+  }
+}
+
+/// The last request that left, and the words of it.
+Map<String, Object?> lastSent(FakeHost host) =>
+    host.asked.lastWhere((r) => r['operation'] == 'SubmitMessage');
+
+Future<void> press(WidgetTester tester, String key) async {
+  await tester.ensureVisible(byKey(key));
+  await tester.tap(byKey(key));
+  await tester.pumpAndSettle();
+}
+
+void main() {
+  setUpAll(() async {
+    // The widths of the letters people see.
+    const folder = 'assets/fonts/AtkinsonHyperlegibleNext';
+    final font = FontLoader('Atkinson');
+    for (final weight in ['Regular', 'Medium', 'SemiBold']) {
+      font.addFont(
+        File('$folder-$weight.ttf').readAsBytes().then(ByteData.sublistView),
+      );
+    }
+    await font.load();
+  });
+
+  late FixtureCapture capture;
+  late FixtureFiles files;
+  late FakeHost host;
+  setUp(() {
+    capture = FixtureCapture(transcript: 'two sacks of rice');
+    files = FixtureFiles();
+    host = FakeHost();
+  });
+
+  Future<GeneralScreenState> open(
+    WidgetTester tester, {
+    DraftStore? store,
+    String language = 'en-US',
+    Size size = const Size(900, 640),
+    Previewer? previews,
+    List<Object?> turns = const [],
+  }) async {
+    final state = await pumpApp(
+      tester,
+      store ?? DraftStore(tempDir()),
+      languages: [language],
+      size: size,
+      host: host,
+      ports: Ports(files: files, capture: capture, previews: previews),
+    );
+    host.show(turns: turns);
+    // Not until all is still: a line that shows work never is.
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+    return state;
+  }
+
+  // Owner: "360 px wide without anything cut", in both languages and with
+  // large letters.
+  testWidgets('the controls of the box fit a phone', (tester) async {
+    addTearDown(tester.platformDispatcher.clearAllTestValues);
+    for (final language in ['en-US', 'id-ID']) {
+      for (final (width, scale) in [
+        (360.0, 1.0),
+        (320.0, 1.0),
+        (360.0, 1.3),
+        (390.0, 1.5),
+        (360.0, 2.0),
+      ]) {
+        tester.platformDispatcher.textScaleFactorTestValue = scale;
+        await open(tester, language: language, size: Size(width, 740));
+        final reason = '$language $width x$scale';
+        expect(tester.takeException(), isNull, reason: reason);
+        final bar = tester.getRect(byKey('toolbar'));
+        for (final key in ['add', 'pace', 'mic', 'send']) {
+          final at = tester.getRect(byKey(key));
+          expect(
+            at.left >= bar.left && at.right <= bar.right,
+            isTrue,
+            reason: '$reason $key',
+          );
+          // An ordinary phone keeps them in one line.
+          if (width == 360 && scale == 1) {
+            expect(at.center.dy, closeTo(bar.center.dy, 1), reason: key);
+          }
+        }
+      }
+    }
+  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
+  group('sheets', () {
+    // Use: a list and a photo are added. Each stands there as itself, with only
+    // what was counted under its name.
+    testWidgets('an added file shows its first page, its name and one fact', (
+      tester,
+    ) async {
+      files.next = const [
+        IncomingFile('Offer.pdf', 90000, '/a'),
+        IncomingFile('Board.jpg', 240000, '/b'),
+        IncomingFile('Members.xlsx', 14336, '/c'),
+      ];
+      final previews = FixturePreviews({
+        'Offer.pdf': Preview(onePixel, pages: 3),
+        'Board.jpg': Preview(onePixel),
+      });
+      for (final (language, facts) in const [
+        ('en-US', ['PDF, 3 pages', 'Photo', 'Excel, 14 KB']),
+        ('id-ID', ['PDF, 3 halaman', 'Foto', 'Excel, 14 KB']),
+      ]) {
+        await open(tester, language: language, previews: previews);
+        await chooseFiles(tester);
+        for (final fact in facts) {
+          expect(find.text(fact), findsOneWidget);
+        }
+        expect(find.byType(Image), findsNWidgets(2));
+        // What nothing pictures says what it is.
+        expect(find.text('Excel'), findsOneWidget);
+      }
+      // Each page was drawn once, also after the box was built many times.
+      expect(previews.asked, hasLength(6));
+    });
+
+    // Use: the wrong file is taken out and wanted back, and the order matters.
+    testWidgets('a sheet is moved by its menu, removed and brought back', (
+      tester,
+    ) async {
+      files.next = const [
+        IncomingFile('one.pdf', 10, '/1'),
+        IncomingFile('two.pdf', 10, '/2'),
+      ];
+      final state = await open(tester);
+      await chooseFiles(tester);
+      List<String> names() => [for (final f in state.composer.files) f.label];
+      final first = state.composer.files.first.id;
+      await press(tester, 'options-$first');
+      expect(
+        tester.widget<PopupMenuItem<VoidCallback>>(byKey('left')).enabled,
+        isFalse,
+      );
+      await press(tester, 'right');
+      expect(names(), ['two.pdf', 'one.pdf']);
+      await press(tester, 'remove-$first');
+      expect(names(), ['two.pdf']);
+      await press(tester, 'undo-remove');
+      expect(names(), ['two.pdf', 'one.pdf']);
+    });
+
+    // Use: files are dragged over the window while a request is half written.
+    testWidgets('the box says where to let go and keeps the words', (
+      tester,
+    ) async {
+      for (final (language, here, count) in const [
+        ('en-US', 'Drop it here', '3 files will be added to this request.'),
+        ('id-ID', 'Lepas di sini', '3 file akan ditambahkan'),
+      ]) {
+        final state = await open(tester, language: language);
+        await tester.enterText(box, 'Compare these');
+        files.hold(3);
+        await tester.pumpAndSettle();
+        expect(find.text(here), findsOneWidget);
+        expect(find.textContaining(count), findsOneWidget);
+        expect(byKey('send').hitTestable(), findsNothing);
+        // They go elsewhere.
+        files.hold(0);
+        await tester.pumpAndSettle();
+        expect(find.text(here), findsNothing);
+        expect(state.composer.text, 'Compare these');
+        // They are let go here, and nothing is sent.
+        files.hold(3);
+        await tester.pump();
+        files.drop(const [
+          IncomingFile('a.pdf', 1, '/a'),
+          IncomingFile('b.pdf', 1, '/b'),
+          IncomingFile('c.pdf', 1, '/c'),
+        ]);
+        await tester.pumpAndSettle();
+        expect(find.text(here), findsNothing);
+        expect(state.composer.files, hasLength(3));
+        expect(
+          host.asked.map((r) => r['operation']),
+          isNot(contains('Submit')),
+        );
+        // Typing goes on without a click.
+        expect(
+          tester.widget<TextField>(box).focusNode!.hasPrimaryFocus,
+          isTrue,
+        );
+      }
+    });
+  });
+
+  group('plus', () {
+    // Use: a file Sandy made is to be changed again, days later.
+    testWidgets('an earlier result goes along as the file it is', (
+      tester,
+    ) async {
+      final state = await open(
+        tester,
+        turns: [
+          turn(
+            'm1',
+            'Make a price list',
+            work: work('finished'),
+            reply: answer(
+              'Done.',
+              files: [file('Prices.pdf', 'application/pdf', pages: 2)],
+            ),
+          ),
+          turn(
+            'm2',
+            'And a rota',
+            work: work('finished'),
+            reply: answer(
+              'Done.',
+              files: [file('Rota.xlsx', 'text/csv', version: 3)],
+            ),
+          ),
+        ],
+      );
+      await press(tester, 'add');
+      await press(tester, 'menu-results');
+      final newest = tester.getRect(byKey('result-file_Rota.xlsx'));
+      final older = tester.getRect(byKey('result-file_Prices.pdf'));
+      expect(newest.top, lessThan(older.top));
+      await press(tester, 'result-file_Rota.xlsx');
+      expect(state.composer.files.single.label, 'Rota.xlsx');
+      expect(state.composer.files.single.target, 'result');
+      await say(tester, 'Swap Monday and Tuesday');
+      expect((lastSent(host)['parts']! as List).last, {
+        'kind': 'reference',
+        'target': 'result',
+        'id': 'file_Rota.xlsx',
+        'version': '3',
+      });
+    });
+
+    // Use: an empty chat has no results yet, and the menu says so.
+    testWidgets('without results the line for them only says so', (
+      tester,
+    ) async {
+      await open(tester);
+      await press(tester, 'add');
+      expect(find.text('Sandy has not made a file here yet'), findsOneWidget);
+      await tester.tap(byKey('menu-results'));
+      await tester.pumpAndSettle();
+      expect(byKey('menu-back'), findsNothing);
+    });
+
+    // Use: photos are chosen among photos, and a page on the screen is handed
+    // over as a picture.
+    testWidgets('Photo offers photos or a picture of the screen', (
+      tester,
+    ) async {
+      final photos = PhotoFiles([const IncomingFile('Shop.jpg', 9, '/s')]);
+      files = photos;
+      capture = FixtureCapture(
+        files: [const IncomingFile('Screen.png', 9, '/p')],
+      );
+      final state = await open(tester);
+      await press(tester, 'add');
+      await press(tester, 'menu-photos');
+      await press(tester, 'menu-choose-photos');
+      expect(photos.asked, [true]);
+      await press(tester, 'add');
+      await press(tester, 'menu-photos');
+      await press(tester, 'menu-screen');
+      capture.finish();
+      await tester.pumpAndSettle();
+      expect(
+        [for (final f in state.composer.files) f.label],
+        ['Shop.jpg', 'Screen.png'],
+      );
+    });
+
+    // Use: a person who does not use a mouse adds a file and writes on.
+    testWidgets('the menu is used with the keyboard and gives it back', (
+      tester,
+    ) async {
+      files.next = const [IncomingFile('one.pdf', 10, '/1')];
+      final state = await open(tester);
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+      expect(byKey('menu-files'), findsOneWidget);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(byKey('menu-files'), findsNothing);
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+      expect(state.composer.files, hasLength(1));
+      expect(tester.widget<TextField>(box).focusNode!.hasPrimaryFocus, isTrue);
+    });
+  });
+
+  group('pace', () {
+    // Use: a difficult job is asked for, and the next message about it too.
+    testWidgets('the chosen pace goes with every request, also later', (
+      tester,
+    ) async {
+      final store = DraftStore(tempDir());
+      await open(tester, store: store);
+      // Quick comes first.
+      expect(find.text('Quick'), findsOneWidget);
+      await press(tester, 'pace');
+      await press(tester, 'pace-careful');
+      await say(tester, 'Read the contract');
+      expect(lastSent(host)['pace'], 'careful');
+      expect(find.text('Careful'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox());
+
+      host = FakeHost();
+      await open(tester, store: DraftStore(store.directory));
+      expect(find.text('Careful'), findsOneWidget);
+      await say(tester, 'Compare the offers');
+      expect(
+        [
+          for (final r in host.asked)
+            if (r['operation'] == 'SubmitMessage') r['pace'],
+        ].last,
+        'careful',
+      );
+    });
+
+    // Fault: the app is newer than the program, which refuses a field it does
+    // not know. Without this no request would arrive at all.
+    testWidgets('a program that knows no pace still gets the request', (
+      tester,
+    ) async {
+      final older = OlderHost();
+      host = older;
+      final state = await open(tester);
+      await say(tester, 'Hello');
+      await tester.pump(const Duration(seconds: 1));
+      final tries = [
+        for (final r in older.asked)
+          if (r['operation'] == 'SubmitMessage') r,
+      ];
+      expect(tries, hasLength(2));
+      expect(tries.last, {...tries.first}..remove('pace'));
+      expect(state.outbox.requests.single.delivered, isTrue);
+    });
+  });
+
+  group('dictation', () {
+    // Owner: the person hears who gets the voice before the first recording,
+    // and once on this device.
+    testWidgets('who gets the voice is said before the first recording', (
+      tester,
+    ) async {
+      final store = DraftStore(tempDir());
+      capture.company = 'Apple';
+      final started = <CapturePhase>[];
+      capture.states.listen((s) => started.add(s.phase));
+      final state = await open(tester, store: store, language: 'id-ID');
+      await press(tester, 'mic');
+      expect(
+        find.text('Suara Anda dikirim ke Apple untuk diubah menjadi tulisan'),
+        findsOneWidget,
+      );
+      await press(tester, 'dictation-cancel');
+      expect(started, isEmpty, reason: 'nothing was recorded');
+      expect(byKey('dictation'), findsNothing);
+
+      await press(tester, 'mic');
+      await press(tester, 'dictation-use');
+      expect(started, [CapturePhase.recording]);
+      await press(tester, 'dictation-cancel');
+      state.composer.load(const Content());
+      await tester.pumpWidget(const SizedBox());
+
+      await open(tester, store: DraftStore(store.directory));
+      await press(tester, 'mic');
+      expect(started.last, CapturePhase.recording);
+      await press(tester, 'dictation-cancel');
+
+      // Another company is another question.
+      capture.company = 'Example';
+      await press(tester, 'mic');
+      expect(find.textContaining('Example'), findsOneWidget);
+    });
+
+    // Use: a request is half written and the rest is spoken into the middle.
+    testWidgets('spoken words go where the caret was and are never sent', (
+      tester,
+    ) async {
+      final state = await open(tester);
+      await typeValue(
+        tester,
+        const TextEditingValue(
+          text: 'Order for Friday',
+          selection: TextSelection.collapsed(offset: 5),
+        ),
+      );
+      await press(tester, 'mic');
+      capture.hear('two sacks of rise', settled: 9);
+      await tester.pump();
+      final words = find.byWidgetPredicate(
+        (w) => w is RichText && w.text.toPlainText().contains('rise'),
+      );
+      // What may still change is lighter, and stands between the written words.
+      final spans = <(String, Color?)>[];
+      tester.widget<RichText>(words).text.visitChildren((span) {
+        if (span is TextSpan && span.text != null) {
+          spans.add((span.text!, span.style?.color));
+        }
+        return true;
+      });
+      expect(spans, [
+        ('Order ', null),
+        ('two sacks', null),
+        (' of rise', SandyColors.light.muted),
+        (' for Friday', null),
+      ]);
+      await press(tester, 'dictation-use');
+      expect(state.composer.text, 'Order two sacks of rice for Friday');
+      expect(byKey('dictation'), findsNothing);
+      expect(
+        host.asked.map((r) => r['operation']),
+        isNot(contains('SubmitMessage')),
+      );
+      // The next Enter is a press of its own.
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pump();
+      expect(host.asked.map((r) => r['operation']), contains('SubmitMessage'));
+    }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+    // Use: the person changes their mind, says nothing, or once said no to the
+    // microphone.
+    testWidgets('a dictation that brings nothing leaves the text as it was', (
+      tester,
+    ) async {
+      capture = FixtureCapture();
+      final state = await open(tester);
+      await tester.enterText(box, 'Hello');
+      await press(tester, 'mic');
+      capture.hear('something');
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(byKey('dictation'), findsNothing);
+      expect(state.composer.text, 'Hello');
+
+      await press(tester, 'mic');
+      await press(tester, 'dictation-use');
+      expect(find.text('No voice was heard'), findsOneWidget);
+      await press(tester, 'dictation-cancel');
+
+      capture.deny = true;
+      await press(tester, 'mic');
+      expect(find.textContaining('Microphone access'), findsOneWidget);
+      await press(tester, 'dictation-cancel');
+      expect(state.composer.text, 'Hello');
+      expect(tester.widget<TextField>(box).focusNode!.hasPrimaryFocus, isTrue);
+    });
+
+    // Use: the language is changed while files, words and a pace are there.
+    testWidgets('a change of language loses nothing of the box', (
+      tester,
+    ) async {
+      files.next = const [IncomingFile('one.pdf', 10, '/1')];
+      final state = await open(tester);
+      await tester.enterText(box, 'Compare these');
+      await chooseFiles(tester);
+      await press(tester, 'pace');
+      await press(tester, 'pace-careful');
+      await press(tester, 'mic');
+      capture.hear('and the third');
+      await tester.pump();
+      await chooseLanguage(tester, 'id');
+      expect(find.text('Teliti', skipOffstage: false), findsOneWidget);
+      expect(find.text('Pakai tulisan ini'), findsOneWidget);
+      expect(
+        find.textContaining('and the third', findRichText: true),
+        findsOneWidget,
+      );
+      expect(state.composer.text, 'Compare these');
+      expect(state.composer.files.single.label, 'one.pdf');
+    });
+  });
+
+  group('while Sandy works', () {
+    late DateTime now;
+    setUp(() {
+      now = DateTime.fromMillisecondsSinceEpoch(1766700000000);
+      workClock = () => now;
+    });
+    tearDown(() => workClock = DateTime.now);
+
+    Map<String, Object?> running({
+      List<Object?> steps = const [],
+      Map<String, Object?>? doing,
+      String? writing,
+      bool began = true,
+    }) => {
+      ...work('running', doing: doing),
+      if (began) 'began': 1766700000000 - 16000,
+      if (steps.isNotEmpty) 'steps': steps,
+      'writing': ?writing,
+    };
+    const steps = [
+      {'kind': 'read', 'count': 3, 'millis': 1200},
+      {'kind': 'write', 'file': 'Rota.pdf', 'millis': 9100},
+      {'kind': 'run', 'millis': 61000, 'failed': true},
+    ];
+
+    // Use: "lama sekali ya pakai openrouter free?" A person who waits sees what
+    // was done, what is done now, and how long it has been.
+    testWidgets('every step has its time and the present one is bold', (
+      tester,
+    ) async {
+      for (final (language, seen, present, far, later) in const [
+        (
+          'en-US',
+          ['Reading 3 files', '1 second', 'Making Rota.pdf', '9 seconds'],
+          'Searching for opening hours',
+          'Sandy is working, 16 seconds so far',
+          'Sandy is working, 1 minute so far',
+        ),
+        (
+          'id-ID',
+          ['Membaca 3 file', '1 detik', 'Membuat Rota.pdf', '9 detik'],
+          'Mencari opening hours',
+          'Sandy bekerja, sudah 16 detik',
+          'Sandy bekerja, sudah 1 menit',
+        ),
+      ]) {
+        now = DateTime.fromMillisecondsSinceEpoch(1766700000000);
+        await open(
+          tester,
+          language: language,
+          turns: [
+            turn(
+              'm1',
+              'Make the rota',
+              work: running(
+                steps: steps,
+                doing: {'kind': 'internet', 'words': 'opening hours'},
+              ),
+            ),
+          ],
+        );
+        for (final words in seen) {
+          expect(find.text(words), findsOneWidget, reason: words);
+        }
+        final bold = find.textContaining(present).evaluate().single.widget;
+        expect((bold as Text).style!.fontWeight, FontWeight.w600);
+        expect(find.text(far), findsOneWidget);
+        // Nothing is heard from the program; the app counts by itself.
+        now = now.add(const Duration(seconds: 50));
+        await tester.pump(const Duration(seconds: 1));
+        expect(find.textContaining(later), findsOneWidget);
+      }
+      await tester.tap(byKey('stop'));
+      await tester.pump();
+      expect(host.controls, ['stop']);
+    });
+
+    // Use: the answer is there. What was done is one line, not the whole list.
+    testWidgets('no list of steps stays after the answer', (tester) async {
+      await open(
+        tester,
+        turns: [turn('m1', 'Make the rota', work: running(steps: steps))],
+      );
+      expect(find.byType(Progress), findsOneWidget);
+      host.show(
+        turns: [
+          turn(
+            'm1',
+            'Make the rota',
+            work: work('finished'),
+            reply: answer(
+              'The rota is ready.',
+              did: [
+                {
+                  'kind': 'read',
+                  'times': 1,
+                  'files': ['a.csv'],
+                },
+              ],
+            ),
+          ),
+        ],
+      );
+      await tester.pumpAndSettle();
+      expect(find.byType(Progress), findsNothing);
+      expect(find.byType(WorkingLine), findsNothing);
+      expect(find.text('9 seconds'), findsNothing);
+      expect(find.textContaining('a.csv'), findsOneWidget);
+    });
+
+    // Fault: a program that knows none of the new fields.
+    testWidgets('an older program shows the work without a time', (
+      tester,
+    ) async {
+      await open(
+        tester,
+        turns: [
+          turn(
+            'm1',
+            'Make the rota',
+            work: running(
+              began: false,
+              doing: {'kind': 'read', 'file': 'a.csv'},
+            ),
+          ),
+        ],
+      );
+      expect(find.text('Sandy is working'), findsOneWidget);
+      expect(find.text('Reading a.csv'), findsOneWidget);
+      expect(byKey('stop'), findsOneWidget);
+    });
+
+    List<Object?> talk(Map<String, Object?> last) => [
+      for (var i = 0; i < 12; i++)
+        turn('m$i', 'Request $i', work: work('finished'), reply: answer('.')),
+      last,
+    ];
+    String written(int lines) => [
+      'Start here',
+      for (var i = 1; i < lines; i++) 'Day $i of the month',
+    ].join('\n\n');
+
+    /// Shows [turns] and looks at every frame until they stand there: a place
+    /// put right one frame later is seen as a shake.
+    Future<void> steady(
+      WidgetTester tester,
+      List<Object?> turns,
+      Finder read,
+      String why,
+    ) async {
+      final at = tester.getTopLeft(read).dy;
+      host.show(turns: turns);
+      for (var frame = 0; frame < 3; frame++) {
+        await tester.pump();
+        expect(tester.getTopLeft(read).dy, closeTo(at, 1), reason: why);
+      }
+    }
+
+    List<Object?> writes(int lines, {List<Object?> after = steps}) => talk(
+      turn(
+        'm12',
+        'Plan',
+        work: running(steps: after, writing: written(lines)),
+      ),
+    );
+
+    // Use: a person reads the answer while it is still being written.
+    testWidgets('words that arrive move neither the reader nor the box', (
+      tester,
+    ) async {
+      for (final size in const [Size(900, 640), Size(360, 740)]) {
+        await open(tester, size: size, turns: writes(1));
+        final start = find.textContaining('Start here', findRichText: true);
+        final where = tester.getRect(box);
+        for (final lines in [2, 5, 20, 40]) {
+          await steady(tester, writes(lines), start, '$size $lines');
+          expect(tester.getRect(box), where);
+        }
+        // The person reads on, in the midst of the words.
+        await tester.drag(find.byType(ListView), const Offset(0, -300));
+        await tester.pumpAndSettle();
+        final day = find.textContaining('Day 14 ', findRichText: true);
+        await steady(tester, writes(60), day, '$size reading');
+        // One more step is done, above the words.
+        await steady(
+          tester,
+          writes(60, after: [...steps, steps.first]),
+          day,
+          '$size a step',
+        );
+        // The answer is finished, and the steps above it are gone.
+        await steady(
+          tester,
+          talk(
+            turn(
+              'm12',
+              'Plan',
+              work: work('finished'),
+              reply: answer(written(60)),
+            ),
+          ),
+          day,
+          '$size done',
+        );
+        expect(tester.takeException(), isNull);
+      }
+    });
+
+    // Use: a person looks something up further up while Sandy writes.
+    testWidgets('a reader who scrolled up is left there', (tester) async {
+      await open(tester, turns: writes(1));
+      // Not so far that what Sandy writes is no longer laid out.
+      await tester.drag(find.byType(ListView), const Offset(0, 450));
+      await tester.pumpAndSettle();
+      final words = tester
+          .widget<EditableText>(
+            find
+                .descendant(
+                  of: find.byType(ListView),
+                  matching: find.byType(EditableText),
+                )
+                .hitTestable()
+                .first,
+          )
+          .controller
+          .text;
+      expect(words, startsWith('Request '));
+      for (final lines in [5, 30, 60]) {
+        await steady(tester, writes(lines), find.text(words), '$lines');
+      }
+    });
+
+    // Fault: a chat with long answers is built again every second.
+    testWidgets('a second that passes builds only its own words', (
+      tester,
+    ) async {
+      await open(
+        tester,
+        turns: talk(turn('m12', 'Plan', work: running(steps: steps))),
+      );
+      final built = <Type>{};
+      debugOnRebuildDirtyWidget = (e, _) => built.add(e.widget.runtimeType);
+      addTearDown(() => debugOnRebuildDirtyWidget = null);
+      now = now.add(const Duration(seconds: 1));
+      await tester.pump(const Duration(seconds: 1));
+      expect(find.text('Sandy is working, 17 seconds so far'), findsOneWidget);
+      expect(built, contains(Elapsed));
+      expect(built, isNot(contains(ChatTurn)));
+      expect(built, isNot(contains(GeneralScreen)));
+      debugOnRebuildDirtyWidget = null;
+    });
+
+    // Use: the next message is written while Sandy works on the first.
+    testWidgets('a message sent meanwhile does not move the answer', (
+      tester,
+    ) async {
+      await open(
+        tester,
+        turns: talk(
+          turn(
+            'm12',
+            'Plan',
+            work: running(steps: steps, writing: written(3)),
+          ),
+        ),
+      );
+      expect(find.text('Write your next message'), findsOneWidget);
+      await say(tester, 'And Sunday off');
+      await tester.pump(const Duration(seconds: 1));
+      expect(find.text('And Sunday off').hitTestable(), findsOneWidget);
+      expect(byKey('stop').hitTestable(), findsOneWidget);
+    });
+  });
+}

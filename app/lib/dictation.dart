@@ -330,7 +330,8 @@ class _Words extends StatelessWidget {
     final light = TextStyle(color: c.muted);
     return Semantics(
       label: t.listening,
-      liveRegion: true,
+      // Read aloud while the person speaks, it would be heard as their words.
+      liveRegion: dictation.state == Speaking.heard,
       container: true,
       child: Text.rich(
         TextSpan(

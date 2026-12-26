@@ -6,7 +6,6 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:sandy/work.dart';
 import 'package:sandy/client.dart';
 import 'package:sandy/computer.dart';
 import 'package:sandy/chat.dart';
@@ -17,6 +16,7 @@ import 'package:sandy/markdown.dart';
 import 'package:sandy/theme.dart';
 import 'package:sandy/ports.dart';
 import 'package:sandy/result.dart';
+import 'package:sandy/sheets.dart';
 
 import 'support.dart';
 
@@ -549,8 +549,11 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(find.text('Connected to a free AI'), findsOneWidget);
+    await tester.tap(byKey('brain'));
+    await tester.pumpAndSettle();
     expect(find.text('Free AI, steps left today: 47'), findsOneWidget);
-    await tester.tap(byKey('plan'));
+    await tester.tap(byKey('usage'));
+    await tester.pumpAndSettle();
     expect(opened.pages.last, Uri.parse('https://openrouter.ai/activity'));
     await tester.tap(byKey('brain'));
     await tester.pumpAndSettle();
@@ -613,8 +616,11 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Connected to ChatGPT'), findsOneWidget);
     expect(find.textContaining('until you connect'), findsNothing);
+    await tester.tap(byKey('brain'));
+    await tester.pumpAndSettle();
     expect(find.text('Using your ChatGPT plan'), findsOneWidget);
-    await tester.tap(byKey('plan'));
+    await tester.tap(byKey('usage'));
+    await tester.pumpAndSettle();
     expect(opened.pages.last, Uri.parse('https://chatgpt.com/settings/usage'));
     await tester.tap(byKey('brain'));
     await tester.pumpAndSettle();
@@ -919,8 +925,7 @@ void main() {
         transfer: transfer,
       ),
     );
-    await tester.tap(byKey('add'));
-    await tester.pump();
+    await chooseFiles(tester);
     await say(tester, 'How much?');
     expect(find.text('bill.pdf'), findsOneWidget);
     expect(find.text('Sending to Sandy'), findsOneWidget);
@@ -1167,7 +1172,8 @@ void main() {
       expect(opening.hitTestable(), findsOneWidget, reason: '$size');
       expect(
         tester.getTopLeft(opening).dy,
-        inInclusiveRange(40, 200),
+        // The request stands above it.
+        inInclusiveRange(40, 260),
         reason: '$size',
       );
     }
@@ -1669,10 +1675,11 @@ void main() {
     expect(find.text('Show 17 more files'), findsOneWidget);
   });
 
-  testWidgets('a long list of added files is folded before sending', (
+  // Use: eighteen photos of receipts are added at once.
+  testWidgets('a long row of added files is reached to its last sheet', (
     tester,
   ) async {
-    await pumpApp(
+    final state = await pumpApp(
       tester,
       DraftStore(tempDir()),
       size: const Size(800, 600),
@@ -1682,30 +1689,23 @@ void main() {
         ]),
       ),
     );
-    await tester.tap(byKey('add'));
-    await tester.pumpAndSettle();
-    expect(find.text('IMG_1.jpg'), findsOneWidget);
-    expect(find.text('IMG_2.jpg'), findsNothing);
-    await tester.tap(find.text('Show 17 more files'));
-    await tester.pumpAndSettle();
+    await chooseFiles(tester);
+    expect(find.text('IMG_1.jpg').hitTestable(), findsOneWidget);
+    expect(byKey('send').hitTestable(), findsOneWidget);
+    final last = state.composer.files.last.id;
     await tester.scrollUntilVisible(
-      find.text('IMG_18.jpg'),
-      100,
-      // The empty screen scrolls as one.
-      scrollable: find.byType(Scrollable).first,
+      byKey('remove-$last'),
+      200,
+      scrollable: find.descendant(
+        of: find.byType(Sheets),
+        matching: find.byType(Scrollable),
+      ),
     );
-    // The last one can be removed like the first.
-    await tester.ensureVisible(find.text('Remove').last);
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Remove').last);
+    await tester.tap(byKey('remove-$last'));
     await tester.pumpAndSettle();
+    expect(state.composer.files, hasLength(17));
     expect(find.text('IMG_18.jpg'), findsNothing);
-    final fewer = find.text('Show fewer files', skipOffstage: false);
-    await tester.ensureVisible(fewer);
-    await tester.pumpAndSettle();
-    await tester.tap(fewer);
-    await tester.pumpAndSettle();
-    expect(find.text('IMG_2.jpg'), findsNothing);
   });
 
   // Use: a review of the answer found a gap below the last card.
@@ -1857,75 +1857,6 @@ void main() {
           reason: '$size $folder',
         );
       }
-    }
-  });
-
-  // Use: "lama sekali ya pakai openrouter free?" A person who waits sees how
-  // long it has been, from one minute on.
-  testWidgets('the line says how long it has been', (tester) async {
-    var now = DateTime.fromMillisecondsSinceEpoch(1800000000000);
-    workClock = () => now;
-    addTearDown(() => workClock = DateTime.now);
-    Map<String, Object?> asked({Map<String, Object?>? doing}) => turn(
-      'm1',
-      'Add these up',
-      work: work(
-        'running',
-        doing: doing,
-        since: now.millisecondsSinceEpoch - 59000,
-      ),
-    );
-    for (final (language, none, one, two, reading) in [
-      (
-        'en-US',
-        'Sandy is thinking',
-        'Sandy is thinking, 1 minute so far',
-        'Sandy is thinking, 2 minutes so far',
-        'Reading bill.pdf, 2 minutes so far',
-      ),
-      (
-        'id-ID',
-        'Sandy sedang berpikir',
-        'Sandy sedang berpikir, sudah 1 menit',
-        'Sandy sedang berpikir, sudah 2 menit',
-        'Membaca bill.pdf, sudah 2 menit',
-      ),
-    ]) {
-      final (host, _) = await start(
-        tester,
-        language: language,
-        turns: [asked()],
-      );
-      expect(find.text(none), findsOneWidget);
-      // Nothing is heard from the program; the app counts by itself.
-      for (final words in [one, two]) {
-        now = now.add(const Duration(minutes: 1));
-        await tester.pump(const Duration(seconds: 6));
-        expect(find.text(words), findsOneWidget);
-      }
-      final doing = {'kind': 'read', 'file': 'bill.pdf'};
-      host.show(
-        turns: [
-          turn(
-            'm1',
-            'Add these up',
-            work: work(
-              'running',
-              doing: doing,
-              since: now.millisecondsSinceEpoch - 130000,
-            ),
-          ),
-        ],
-      );
-      await tester.pump();
-      expect(find.text(reading), findsOneWidget);
-      // A clock behind that of the computer counts nothing.
-      now = now.subtract(const Duration(hours: 1));
-      await tester.pump(const Duration(seconds: 6));
-      expect(find.textContaining('so far'), findsNothing);
-      expect(find.textContaining('sudah'), findsNothing);
-      await tester.pumpWidget(const SizedBox());
-      now = DateTime.fromMillisecondsSinceEpoch(1800000000000);
     }
   });
 }

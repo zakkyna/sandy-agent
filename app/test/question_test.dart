@@ -185,8 +185,8 @@ void main() {
       'The words go to the search service Parallel, or to Exa if Parallel does '
           'not answer',
       'They also see your internet address. Your files are not sent.',
-      'After a yes Sandy does not ask this again. You can turn search off in '
-          'the menu at the top.',
+      'After a yes Sandy does not ask this again. You can turn search off with '
+          'the + button.',
       'Waiting for your answer',
     ]) {
       expect(shown(words), findsWidgets, reason: words);
@@ -244,7 +244,7 @@ void main() {
       'Ya, cari',
       'Tidak, jawab tanpa mencari',
       'Setelah Anda jawab ya, Sandy tidak menanyakan ini lagi. Pencarian bisa '
-          'dimatikan di menu atas.',
+          'dimatikan lewat tombol +.',
     ]) {
       expect(shown(words), findsWidgets, reason: words);
     }
@@ -820,23 +820,24 @@ void main() {
     );
   });
 
-  // Use: a person turns search off and on again in the menu at the top. A yes
+  // Use: a person turns search off and on again in the menu of the box. A yes
   // there says the same as the first question: who gets the words, and that
-  // they may keep them.
+  // they may keep them. Until then the switch says that Sandy asks.
   testWidgets('search is turned off and on in the menu', (tester) async {
     final host = await start(tester, 'the first search asks');
-    for (final allow in [false, true]) {
-      await tester.tap(byKey('brain'));
-      await settle(tester);
+    await tester.tap(byKey('add'));
+    await settle(tester);
+    for (final (allow, says) in const [
+      (false, 'Sandy asks you first'),
+      (
+        true,
+        'The words go to Parallel or Exa. They may keep the words and learn '
+            'from them',
+      ),
+    ]) {
       expect(find.text('Search the internet'), findsOneWidget);
-      expect(
-        find.text(
-          'The words go to Parallel or Exa. They may keep the words and learn '
-          'from them',
-        ),
-        findsOneWidget,
-      );
-      await tester.tap(byKey('search-switch').first);
+      expect(find.text(says), findsOneWidget);
+      await tester.tap(byKey('search-switch'));
       await settle(tester);
       expect(host.asked.lastWhere((r) => r['operation'] == 'ControlSearch'), {
         ...webExchange(allow ? 'turn search on' : 'turn search off')['request']!
@@ -850,8 +851,9 @@ void main() {
   testWidgets('without search there is no switch', (tester) async {
     final chat = chatOf('searching')..remove('search');
     await start(tester, '', chat: chat);
-    await tester.tap(byKey('brain'));
+    await tester.tap(byKey('add'));
     await settle(tester);
+    expect(byKey('menu-files'), findsOneWidget);
     expect(find.text('Search the internet'), findsNothing);
   });
 }
