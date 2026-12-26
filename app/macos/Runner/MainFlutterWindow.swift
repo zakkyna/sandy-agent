@@ -1,7 +1,9 @@
 import Cocoa
 import FlutterMacOS
 
-class MainFlutterWindow: NSWindow {
+class MainFlutterWindow: NSWindow, NSDraggingDestination {
+  private var mac: SandyMac?
+
   override func awakeFromNib() {
     let flutterViewController = FlutterViewController()
     let windowFrame = self.frame
@@ -21,6 +23,29 @@ class MainFlutterWindow: NSWindow {
       result(FileManager.default.displayName(atPath: path))
     }
 
+    mac = SandyMac(flutterViewController.engine.binaryMessenger)
+    registerForDraggedTypes(DropDesk.types)
+
     super.awakeFromNib()
+  }
+
+  func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
+    return mac?.drops.draggingEntered(sender) ?? []
+  }
+
+  func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
+    return mac?.drops.draggingUpdated(sender) ?? []
+  }
+
+  func draggingExited(_ sender: NSDraggingInfo?) {
+    mac?.drops.draggingExited(sender)
+  }
+
+  func draggingEnded(_ sender: NSDraggingInfo) {
+    mac?.drops.draggingEnded(sender)
+  }
+
+  func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+    return mac?.drops.performDragOperation(sender) ?? false
   }
 }

@@ -24,13 +24,30 @@ const _largestFile = 20 * 1024 * 1024;
 
 /// The file window of this computer.
 class LocalFiles implements FileSource {
-  const LocalFiles();
+  const LocalFiles({this.pick = openFiles});
+
+  /// The system's window for choosing files.
+  final Future<List<XFile>> Function({
+    List<XTypeGroup> acceptedTypeGroups,
+    String? initialDirectory,
+  })
+  pick;
 
   @override
-  Future<List<IncomingFile>> browse({bool pictures = false}) async => [
-    for (final file in await openFiles())
-      IncomingFile(file.name, await file.length(), file.path),
-  ];
+  Future<List<IncomingFile>> browse({bool pictures = false}) async {
+    final home = Platform.environment['HOME'];
+    final chosen = await pick(
+      acceptedTypeGroups: [
+        if (pictures)
+          const XTypeGroup(uniformTypeIdentifiers: ['public.image']),
+      ],
+      initialDirectory: pictures && home != null ? '$home/Pictures' : null,
+    );
+    return [
+      for (final file in chosen)
+        IncomingFile(file.name, await file.length(), file.path),
+    ];
+  }
 
   @override
   Stream<List<IncomingFile>> get drops => const Stream.empty();
