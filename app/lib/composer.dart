@@ -104,6 +104,15 @@ class ComposerController extends TextEditingController {
 
   List<Ref> get files => List.unmodifiable(_files);
   List<Ref> get refs => List.unmodifiable(_refs);
+
+  /// Whether the file at [handle] is in the draft, or undo or paste can still
+  /// bring it back.
+  bool holds(String handle) => [
+    ..._refs,
+    ..._files,
+    for (final step in [..._undo, ..._redo]) ...[...step.refs, ...step.files],
+    ...?_fragment?.$2.refs,
+  ].any((ref) => ref.handle == handle);
   List<Mark> get marks => _marks;
 
   _Snapshot get _snapshot => _Snapshot(value, _marks, _refs, _files);

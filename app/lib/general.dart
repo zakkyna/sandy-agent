@@ -130,6 +130,15 @@ class GeneralScreenState extends State<GeneralScreen>
 
   /// How many files are held over the window.
   int _over = 0;
+
+  /// How many of the things dropped last could not be taken.
+  int _leftOut = 0;
+
+  /// What the dictation did when it last said something.
+  var _speaking = Speaking.off;
+
+  /// When spoken words last came into the box.
+  DateTime? _spokenAt;
   final _subscriptions = <StreamSubscription<Object?>>[];
 
   /// Nodes of the controls the keyboard is moved to, by name.
@@ -195,6 +204,7 @@ class GeneralScreenState extends State<GeneralScreen>
           widget.onSend ??
           (host == null ? null : (frozen) => submitPaced(host, frozen)),
       onReply: receive,
+      onGone: _tidy,
     )..addListener(_redraw);
     final editing = widget.settings.editing['general'] as String?;
     editing == null ? _open(_usualScope('general')) : _resumeEdit(editing);
@@ -231,7 +241,17 @@ class GeneralScreenState extends State<GeneralScreen>
         setState(() => _over = 0);
         ingest(files);
       }),
-      ?ports.files?.over.listen((count) => setState(() => _over = count)),
+      ?ports.files?.over.listen(
+        (count) => setState(() {
+          _over = count;
+          // Another drag, so the line about the last one has been read.
+          if (count > 0) _leftOut = 0;
+        }),
+      ),
+      // A file another app could not write is told of one by one.
+      ?ports.files?.leftOut.listen(
+        (count) => setState(() => _leftOut += count),
+      ),
       ?ports.capture?.states.listen(_captured),
     ]);
   }
@@ -359,6 +379,7 @@ class GeneralScreenState extends State<GeneralScreen>
     // What belonged to the previous draft goes with it.
     _offer = null;
     _removedFile = null;
+    _leftOut = 0;
     _suggestionDismissed = false;
     picker.close();
     _rename();
@@ -797,7 +818,16 @@ class GeneralScreenState extends State<GeneralScreen>
           ? _chat.turns.lastOrNull?.messageId == _roomy
           : outbox.requests.last.id == _roomy);
 
-  String get _paceName => widget.settings.careful ? 'careful' : 'quick';
+  /// ChatGPT takes no pace, so none is offered and none goes with a request.
+  bool get _paced =>
+      _chat.brain?.status != BrainStatus.ready ||
+      _chat.brain?.maker != BrainMaker.chatgpt;
+
+  String? get _paceName => !_paced
+      ? null
+      : widget.settings.careful
+      ? 'careful'
+      : 'quick';
 
   bool get _canSend =>
       !composer.content.isEmpty && !_unavailable && _stale == null && _fits;
@@ -920,8 +950,28 @@ class GeneralScreenState extends State<GeneralScreen>
     );
   }
 
+  /// A request the chat holds needs its private copies no more. A file that
+  /// can still be brought back keeps its copy.
+  void _tidy(List<Ref> sent) {
+    final tidy = widget.ports.tidy;
+    if (tidy == null) return;
+    // The drafts on disk are asked, so they have to say what is on screen.
+    flush();
+    if (_dirty) return;
+    final back = [?_removedFile?.file, ...?outbox.removed?.request.files];
+    tidy([
+      for (final ref in sent)
+        if (ref.handle case final handle?
+            when !composer.holds(handle) &&
+                !back.any((f) => f.handle == handle))
+          handle,
+    ]);
+  }
+
   /// The request leaves the composer at once. Its files follow it.
   void send() {
+    // Send stands where "Use this text" was just pressed.
+    if (samePress(_spokenAt)) return;
     if (!_canSend) return _stay();
     _closePicker();
     _focus.requestFocus();
@@ -1215,7 +1265,16 @@ class GeneralScreenState extends State<GeneralScreen>
       for (final file in files)
         if (seen.add(file.handle)) _ref(file),
     ]);
+    if (seen.isEmpty) return;
+    _say(AppLocalizations.of(context).fileCount(seen.length));
   }
+
+  /// Says what a screen reader would not notice by itself.
+  void _say(String words) => SemanticsService.sendAnnouncement(
+    View.of(context),
+    words,
+    Directionality.of(context),
+  );
 
   Future<void> browse({bool pictures = false}) async {
     final files = await widget.ports.files?.browse(pictures: pictures);
@@ -1312,8 +1371,14 @@ class GeneralScreenState extends State<GeneralScreen>
   /// The dictation went on: it takes the keyboard while it is there, and gives
   /// it back.
   void _spoke() {
-    final speaking = _dictation!.state != Speaking.off;
-    if (speaking && !_node('dictation').hasFocus) _moveFocus('dictation');
+    final state = _dictation!.state, before = _speaking;
+    _speaking = state;
+    final speaking = state != Speaking.off;
+    // Only as it opens: a person who went on to Stop or a file stays there.
+    if (speaking && before == Speaking.off) _moveFocus('dictation');
+    if (state == Speaking.listening && before != state) {
+      _say(AppLocalizations.of(context).listening);
+    }
     if (!speaking && _node('dictation').hasFocus) {
       // The words were taken with a press of their own, so the next Enter is
       // meant for them.
@@ -1325,6 +1390,7 @@ class GeneralScreenState extends State<GeneralScreen>
 
   /// Puts spoken words where the caret was. Nothing is sent.
   void _takeWords(String words) {
+    _spokenAt = workClock();
     final (before, after) = _besideCaret();
     final [start, end] = joined(before, words, after);
     composer.insertText(
@@ -2345,7 +2411,11 @@ class GeneralScreenState extends State<GeneralScreen>
               before: _besideCaret().$1,
               after: _besideCaret().$2,
             ),
-      header: scope.replyId == null && scope.editId == null && problem == null
+      header:
+          scope.replyId == null &&
+              scope.editId == null &&
+              problem == null &&
+              _leftOut == 0
           ? null
           : Padding(
               padding: const EdgeInsets.fromLTRB(16, 8, 8, 0),
@@ -2391,12 +2461,17 @@ class GeneralScreenState extends State<GeneralScreen>
                       ],
                     ),
                   if (problem != null) _problemLine(context, problem),
+                  if (_leftOut > 0)
+                    Semantics(
+                      liveRegion: true,
+                      child: Text(t.notAdded(_leftOut), style: quiet),
+                    ),
                 ],
               ),
             ),
       tools: [
         _plusButton(context, desktop),
-        _paceButton(),
+        if (_paced) _paceButton(),
         if (formats) _formatButton(context),
         if (long)
           _tool(

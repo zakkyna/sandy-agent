@@ -53,6 +53,7 @@ void main() {
     }
   });
 
+  // Use: U17. Large text and a screen reader: contrast, names, target size.
   for (final mode in [ThemeMode.light, ThemeMode.dark]) {
     testWidgets('the first screen is easy to read and press, ${mode.name}', (
       tester,
@@ -71,6 +72,7 @@ void main() {
     }, variant: TargetPlatformVariant.only(TargetPlatform.android));
   }
 
+  // Use: U17. A person with only the keyboard sees where they are.
   for (final mode in [ThemeMode.light, ThemeMode.dark]) {
     testWidgets('keyboard focus on the plus is easy to see, ${mode.name}', (
       tester,

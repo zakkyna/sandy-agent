@@ -342,5 +342,8 @@
   "speakNow": "Silakan bicara",
   "useWords": "Pakai tulisan ini",
   "heardNothing": "Tidak ada suara yang terdengar",
+  "cannotListen": "Sandy tidak bisa mendengarkan sekarang",
+  "notAdded": "{count, plural, one{{count} yang ditaruh tidak bisa ditambahkan} other{{count} yang ditaruh tidak bisa ditambahkan}}",
+  "@notAdded": {"placeholders": {"count": {"type": "int"}}},
   "takingScreen": "Mengambil gambar layar"
 }

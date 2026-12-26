@@ -122,6 +122,7 @@ void main() {
     ]);
   });
 
+  // Use: U17. One control to speak with, easy to find.
   testWidgets('the box has one microphone, also beside words', (tester) async {
     for (final size in const [phone, Size(1280, 800)]) {
       await pumpApp(
@@ -385,6 +386,7 @@ void main() {
     }
   }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
 
+  // Use: U17. A button without a word still says what it does.
   testWidgets('a phone names plus and microphone on long press', (
     tester,
   ) async {

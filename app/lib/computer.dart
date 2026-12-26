@@ -54,6 +54,9 @@ class LocalFiles implements FileSource {
 
   @override
   Stream<int> get over => const Stream.empty();
+
+  @override
+  Stream<int> get leftOut => const Stream.empty();
 }
 
 /// Copies attached files to the work program.

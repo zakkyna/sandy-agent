@@ -129,11 +129,14 @@ final class DropDesk: NSObject, NSDraggingDestination {
 
   func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
     let board = sender.draggingPasteboard
-    let files = fileURLs(board).compactMap(described)
+    let urls = fileURLs(board)
+    let files = urls.compactMap(described)
     let promised = promises(board)
     if held != 0 { hold(0) }
     if !files.isEmpty {
       send(["files": files])
+      // A folder among them, say.
+      if files.count < urls.count { send(["left": urls.count - files.count]) }
       return true
     }
     // From Photos or Mail: the other app writes the file now.
@@ -141,8 +144,10 @@ final class DropDesk: NSObject, NSDraggingDestination {
     for promise in promised {
       promise.receivePromisedFiles(atDestination: folder, options: [:], operationQueue: queue) {
         [weak self] url, error in
-        guard error == nil, let file = described(url) else { return }
-        DispatchQueue.main.async { self?.send(["files": [file]]) }
+        let file = error == nil ? described(url) : nil
+        DispatchQueue.main.async {
+          self?.send(file.map { ["files": [$0]] } ?? ["left": 1])
+        }
       }
     }
     return true
@@ -207,12 +212,18 @@ struct Words {
     return pieces.count - 1
   }
 
+  /// Letters and digits only: a sentence written anew with a capital or a comma
+  /// is still the same sentence.
+  private static func bare(_ words: String) -> String {
+    return words.lowercased().filter { $0.isLetter || $0.isNumber }
+  }
+
   /// [ended] says a sentence is finished. After a pause the recognizer may start
   /// over with the next one, leaving out what was said before.
   mutating func heard(_ piece: Int, _ text: String, ended: Bool) {
     // An empty result takes nothing away.
     if !text.isEmpty {
-      if pieces[piece].closed && !text.hasPrefix(pieces[piece].live) {
+      if pieces[piece].closed && !Words.bare(text).hasPrefix(Words.bare(pieces[piece].live)) {
         pieces[piece].kept = Words.join([pieces[piece].kept, pieces[piece].live])
       }
       pieces[piece].live = text
@@ -246,7 +257,7 @@ struct Words {
 final class Dictation {
   private enum Mode { case idle, asking, listening, paused, finishing }
 
-  var onState: (String, String, Int) -> Void = { _, _, _ in }
+  var onState: (String, String, Int, Bool) -> Void = { _, _, _, _ in }
   var onLevel: (Double) -> Void = { _ in }
 
   private var mode = Mode.idle
@@ -333,18 +344,19 @@ final class Dictation {
     tasks = [:]
   }
 
-  private func close(_ phase: String) {
+  private func close(_ phase: String, failed: Bool = false) {
     stop()
-    onState(phase, words.text, words.text.utf16.count)
+    onState(phase, words.text, words.text.utf16.count, failed)
   }
 
-  /// What can be done when listening is not possible: keep what was heard.
+  /// What can be done when listening is not possible: keep what was heard, and
+  /// say so where that is nothing.
   private func giveUp() {
-    close(words.text.isEmpty ? "cancelled" : "finished")
+    close("finished", failed: true)
   }
 
   private func tell() {
-    onState(mode == .paused ? "paused" : "recording", words.text, words.settled)
+    onState(mode == .paused ? "paused" : "recording", words.text, words.settled, false)
   }
 
   private func listen() {
@@ -500,9 +512,10 @@ final class SandyMac {
     dropped = Events("sandy/drops", messenger)
     captured = Events("sandy/capture", messenger)
     drops.send = { [dropped] news in dropped.sink?(news) }
-    dictation.onState = { [captured] phase, transcript, settled in
+    dictation.onState = { [captured] phase, transcript, settled, failed in
       captured.sink?([
         "kind": "dictation", "phase": phase, "transcript": transcript, "settled": settled,
+        "failed": failed,
       ])
     }
     dictation.onLevel = { [captured] level in captured.sink?(["level": level]) }

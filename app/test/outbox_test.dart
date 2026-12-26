@@ -29,6 +29,20 @@ class FailingStore extends DraftStore {
 }
 
 void main() {
+  // Fault: the program could not be reached. Saying the request arrived would
+  // lose it.
+  test('an unreachable program has received nothing', () async {
+    final box = Outbox(
+      DraftStore(tempDir()),
+      onSend: (_) async => const UnreachableReply(),
+    );
+    addTearDown(box.dispose);
+    box.add(request, const Content('Hello'));
+    await Future<void>.delayed(Duration.zero);
+    expect(box.requests.single.delivered, isFalse);
+    expect(box.statusOf(box.requests.single), RequestStatus.unknown);
+  });
+
   test('a request is on disk before anything leaves this device', () async {
     final store = DraftStore(tempDir());
     var savedAtSend = false;

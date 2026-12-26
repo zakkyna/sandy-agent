@@ -26,7 +26,16 @@ enum Speaking {
 
   /// It ended without a word.
   silent,
+
+  /// This computer could not listen.
+  unavailable,
 }
+
+/// A press this soon after [first] is still the same press: what stands under
+/// the pointer, or has Enter, has only just changed.
+bool samePress(DateTime? first) =>
+    first != null &&
+    workClock().difference(first) < const Duration(milliseconds: 500);
 
 /// One dictation at a time. It never sends anything.
 class Dictation extends ChangeNotifier {
@@ -68,18 +77,27 @@ class Dictation extends ChangeNotifier {
   String _language = 'en';
   bool _taking = false;
 
+  /// Asked of the computer and not over, also while macOS still asks the person.
+  bool _open = false;
+
+  /// The words were asked for and the last of them are on their way.
+  bool get taking => _taking && state == Speaking.listening;
+
   Future<void> start(String language) async {
     if (state == Speaking.listening) return;
     _language = language;
     final listener = await capture.listener(language);
     if (listener != null && !agreed(listener)) {
       company = listener;
+      since = workClock();
       return _go(Speaking.asking);
     }
     _listen();
   }
 
   void agree() {
+    // The second half of a double press on the microphone is no yes.
+    if (samePress(since)) return;
     onAgreed(company!);
     _listen();
   }
@@ -90,14 +108,17 @@ class Dictation extends ChangeNotifier {
     _taking = false;
     loudness.value = const [];
     since = workClock();
+    _open = true;
     capture.start(CaptureKind.dictation, language: _language);
   }
 
   /// Takes the words. What is still being said is waited for.
   void use() {
     if (state == Speaking.listening) {
+      if (_taking) return;
       _taking = true;
-      return capture.finish();
+      capture.finish();
+      return notifyListeners();
     }
     final taken = words;
     _go(Speaking.off);
@@ -105,7 +126,8 @@ class Dictation extends ChangeNotifier {
   }
 
   void cancel() {
-    if (state == Speaking.listening) capture.cancel();
+    if (_open) capture.cancel();
+    _open = false;
     _go(Speaking.off);
   }
 
@@ -113,20 +135,31 @@ class Dictation extends ChangeNotifier {
     if (news.kind != CaptureKind.dictation) return;
     switch (news.phase) {
       case CapturePhase.recording || CapturePhase.paused:
+        // The seconds begin when listening does, not at what macOS asks first.
+        if (state != Speaking.listening) since = workClock();
         words = news.transcript;
         settled = (news.settled ?? words.length).clamp(0, words.length);
         _go(Speaking.listening);
       case CapturePhase.finished:
         // Cancelled a moment before.
-        if (state != Speaking.listening) return;
+        if (!_open) return;
+        _open = false;
         // Words that were on the screen are not lost to an empty end.
         if (news.transcript.isNotEmpty) words = news.transcript;
         settled = words.length;
-        _go(words.isEmpty ? Speaking.silent : Speaking.heard);
+        _go(
+          words.isNotEmpty
+              ? Speaking.heard
+              : news.failed
+              ? Speaking.unavailable
+              : Speaking.silent,
+        );
         if (_taking && words.isNotEmpty) use();
       case CapturePhase.denied:
+        _open = false;
         _go(Speaking.denied);
       case CapturePhase.cancelled || CapturePhase.idle:
+        _open = false;
         _go(Speaking.off);
     }
   }
@@ -194,7 +227,7 @@ class DictationView extends StatelessWidget {
             style: FilledButton.styleFrom(
               padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
             ),
-            onPressed: go,
+            onPressed: dictation.taking ? null : go,
             child: Text(word!),
           );
     final speaking = state == Speaking.listening || state == Speaking.heard;
@@ -210,6 +243,7 @@ class DictationView extends StatelessWidget {
                 child: Text(switch (state) {
                   Speaking.asking => t.voiceGoesTo(dictation.company ?? ''),
                   Speaking.denied => t.microphoneDenied,
+                  Speaking.unavailable => t.cannotListen,
                   _ => t.heardNothing,
                 }, style: text.bodyLarge),
               ),
@@ -275,7 +309,7 @@ class DictationView extends StatelessWidget {
       },
     );
 
-    return Focus(
+    final view = Focus(
       focusNode: node,
       onKeyEvent: (node, event) {
         if (event is! KeyDownEvent) return KeyEventResult.ignored;
@@ -312,6 +346,8 @@ class DictationView extends StatelessWidget {
         ],
       ),
     );
+    // A screen reader calls what has the keyboard by more than the seconds.
+    return Semantics(label: speaking ? t.listening : null, child: view);
   }
 }
 

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/services.dart';
@@ -48,6 +49,45 @@ class OlderHost extends FakeHost {
   }
 }
 
+/// Sandy on the free models, where the pace counts.
+const free = {'state': 'ready', 'with': 'openrouter'};
+
+/// A Mac that answers when the test says so, as the real one does after a
+/// permission or once the last words have come.
+class SlowCapture extends FixtureCapture {
+  final calls = <String>[];
+  final _news = StreamController<CaptureState>.broadcast(sync: true);
+
+  @override
+  Stream<CaptureState> get states => _news.stream;
+
+  @override
+  void hear(String words, {int? settled}) => _news.add(
+    CaptureState(
+      CaptureKind.dictation,
+      CapturePhase.recording,
+      transcript: words,
+      settled: settled,
+    ),
+  );
+
+  void end(String words, {bool failed = false}) => _news.add(
+    CaptureState(
+      CaptureKind.dictation,
+      CapturePhase.finished,
+      transcript: words,
+      failed: failed,
+    ),
+  );
+
+  @override
+  void start(CaptureKind kind, {String language = 'en'}) => calls.add('start');
+  @override
+  void finish() => calls.add('finish');
+  @override
+  void cancel() => calls.add('cancel');
+}
+
 /// The last request that left, and the words of it.
 Map<String, Object?> lastSent(FakeHost host) =>
     host.asked.lastWhere((r) => r['operation'] == 'SubmitMessage');
@@ -77,7 +117,7 @@ void main() {
   setUp(() {
     capture = FixtureCapture(transcript: 'two sacks of rice');
     files = FixtureFiles();
-    host = FakeHost();
+    host = FakeHost()..brain = free;
   });
 
   Future<GeneralScreenState> open(
@@ -87,6 +127,8 @@ void main() {
     Size size = const Size(900, 640),
     Previewer? previews,
     List<Object?> turns = const [],
+    void Function(List<String>)? tidy,
+    Transfer? transfer,
   }) async {
     final state = await pumpApp(
       tester,
@@ -94,7 +136,13 @@ void main() {
       languages: [language],
       size: size,
       host: host,
-      ports: Ports(files: files, capture: capture, previews: previews),
+      ports: Ports(
+        files: files,
+        capture: capture,
+        previews: previews,
+        tidy: tidy,
+        transfer: transfer,
+      ),
     );
     host.show(turns: turns);
     // Not until all is still: a line that shows work never is.
@@ -397,6 +445,74 @@ void main() {
     });
   });
 
+  // Fault: a folder among the files, or a photo another app could not write.
+  testWidgets('what could not be taken from a drop is told', (tester) async {
+    for (final (language, one, more) in const [
+      ('en-US', '1 dropped item could not be added', '2 dropped items'),
+      ('id-ID', '1 yang ditaruh tidak bisa ditambahkan', '2 yang ditaruh'),
+    ]) {
+      await open(tester, language: language);
+      files.drop(const [IncomingFile('a.pdf', 1, '/a')]);
+      files.leaveOut(1);
+      await tester.pumpAndSettle();
+      expect(find.text(one), findsOneWidget);
+      files.leaveOut(1);
+      await tester.pump();
+      expect(find.textContaining(more), findsOneWidget);
+      // The next drag begins a count of its own.
+      files.hold(1);
+      files.hold(0);
+      await tester.pump();
+      expect(find.textContaining(more), findsNothing);
+      await tester.pumpWidget(const SizedBox());
+    }
+  });
+
+  // Use: a picture is pasted, the request is sent, and the app stays open for
+  // days. Its private copy is no longer needed, unless it can come back.
+  testWidgets('copies a sent request no longer needs are tidied', (
+    tester,
+  ) async {
+    final tidied = <String>[];
+    final transfer = FixtureTransfer(computer: thisComputer);
+    addTearDown(transfer.dispose);
+    // Made here, so that the test's clock carries its answer.
+    host.receipt = Completer();
+    final state = await open(tester, tidy: tidied.addAll, transfer: transfer);
+    Future<void> arrive() async {
+      await tester.pump(const Duration(seconds: 1));
+      final sent = lastSent(host);
+      final id = sent['clientMessageId']! as String;
+      host.receipt.complete(SentReply(sent['commandId']! as String, id));
+      host.receipt = Completer();
+      await tester.pump();
+      host.show(
+        turns: [
+          {...turn('x', 'Look'), 'messageId': id},
+        ],
+      );
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+    }
+
+    files.drop(const [IncomingFile('a.png', 1, '/in/A/a.png')]);
+    await tester.pumpAndSettle();
+    await say(tester, 'Look');
+    expect(tidied, isEmpty, reason: 'it still waits for the chat');
+    await arrive();
+    expect(tidied, ['/in/A/a.png']);
+    tidied.clear();
+
+    // Cut out of a later request, so paste can bring it back.
+    files.drop(const [IncomingFile('b.png', 1, '/in/B/b.png')]);
+    await tester.pumpAndSettle();
+    await say(tester, 'Look again');
+    await tester.pump(const Duration(seconds: 1));
+    state.composer.addFiles(state.outbox.requests.single.files);
+    await arrive();
+    expect(tidied, isEmpty, reason: 'the box holds it');
+  });
+
   group('pace', () {
     // Use: a difficult job is asked for, and the next message about it too.
     testWidgets('the chosen pace goes with every request, also later', (
@@ -413,7 +529,7 @@ void main() {
       expect(find.text('Careful'), findsOneWidget);
       await tester.pumpWidget(const SizedBox());
 
-      host = FakeHost();
+      host = FakeHost()..brain = free;
       await open(tester, store: DraftStore(store.directory));
       expect(find.text('Careful'), findsOneWidget);
       await say(tester, 'Compare the offers');
@@ -431,7 +547,7 @@ void main() {
     testWidgets('a program that knows no pace still gets the request', (
       tester,
     ) async {
-      final older = OlderHost();
+      final older = OlderHost()..brain = free;
       host = older;
       final state = await open(tester);
       await say(tester, 'Hello');
@@ -444,9 +560,29 @@ void main() {
       expect(tries.last, {...tries.first}..remove('pace'));
       expect(state.outbox.requests.single.delivered, isTrue);
     });
+
+    // Fault: with ChatGPT the choice changes nothing, yet it promised care.
+    testWidgets('with ChatGPT no pace is offered or sent', (tester) async {
+      host.brain = ready;
+      await open(tester);
+      expect(byKey('pace'), findsNothing);
+      await say(tester, 'Read the contract');
+      expect(lastSent(host), isNot(contains('pace')));
+    });
   });
 
   group('dictation', () {
+    late DateTime now;
+    setUp(() {
+      now = DateTime.fromMillisecondsSinceEpoch(1766700000000);
+      workClock = () => now;
+    });
+    tearDown(() => workClock = DateTime.now);
+
+    /// Long enough that the next press is one of its own.
+    void later([Duration time = const Duration(seconds: 1)]) =>
+        now = now.add(time);
+
     // Owner: the person hears who gets the voice before the first recording,
     // and once on this device.
     testWidgets('who gets the voice is said before the first recording', (
@@ -467,6 +603,7 @@ void main() {
       expect(byKey('dictation'), findsNothing);
 
       await press(tester, 'mic');
+      later();
       await press(tester, 'dictation-use');
       expect(started, [CapturePhase.recording]);
       await press(tester, 'dictation-cancel');
@@ -524,10 +661,149 @@ void main() {
         isNot(contains('SubmitMessage')),
       );
       // The next Enter is a press of its own.
+      later();
       await tester.sendKeyEvent(LogicalKeyboardKey.enter);
       await tester.pump();
       expect(host.asked.map((r) => r['operation']), contains('SubmitMessage'));
     }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+    // Misuse: a double click on the microphone would say yes to sending the
+    // voice away before the sentence about it can be read.
+    testWidgets('the second half of a double press is no yes', (tester) async {
+      final slow = capture = SlowCapture()..company = 'Apple';
+      await open(tester);
+      await press(tester, 'mic');
+      later(const Duration(milliseconds: 120));
+      await press(tester, 'dictation-use');
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      expect(slow.calls, isEmpty);
+      later();
+      await press(tester, 'dictation-use');
+      expect(slow.calls, ['start']);
+    });
+
+    // Fault: the last words take a while, so the button is pressed again, and
+    // Send then stands where it was. Dictation never sends.
+    testWidgets('a second press on Use this text sends nothing', (
+      tester,
+    ) async {
+      final slow = capture = SlowCapture();
+      final state = await open(tester);
+      await press(tester, 'mic');
+      slow.hear('two sacks');
+      await tester.pump();
+      await tester.tap(byKey('dictation-use'));
+      await tester.pump();
+      expect(
+        tester.widget<FilledButton>(byKey('dictation-use')).onPressed,
+        isNull,
+      );
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      expect(slow.calls, ['start', 'finish']);
+      slow.end('two sacks');
+      await tester.pump();
+      later(const Duration(milliseconds: 200));
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await press(tester, 'send');
+      expect(state.composer.text, 'two sacks');
+      expect(
+        host.asked.map((r) => r['operation']),
+        isNot(contains('SubmitMessage')),
+      );
+      later();
+      await tester.tap(byKey('send'));
+      await tester.pump();
+      expect(lastSent(host)['parts'], isNotEmpty);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+    // Misuse: the person says Cancel while macOS asks for the microphone, and
+    // then allows it. Nothing may listen after a no.
+    testWidgets('a no holds while the computer still asks', (tester) async {
+      final slow = capture = SlowCapture()..company = 'Apple';
+      await open(tester);
+      await press(tester, 'mic');
+      later();
+      await press(tester, 'dictation-use');
+      await press(tester, 'dictation-cancel');
+      expect(slow.calls, ['start', 'cancel']);
+      expect(byKey('dictation'), findsNothing);
+    });
+
+    // Fault: no microphone, no connection, or a recognizer that cannot run.
+    testWidgets('a computer that cannot listen says so', (tester) async {
+      for (final (language, words) in const [
+        ('en-US', 'Sandy cannot listen right now'),
+        ('id-ID', 'Sandy tidak bisa mendengarkan sekarang'),
+      ]) {
+        final slow = capture = SlowCapture();
+        await open(tester, language: language);
+        await press(tester, 'mic');
+        slow.end('', failed: true);
+        await tester.pumpAndSettle();
+        expect(find.text(words), findsOneWidget);
+        await press(tester, 'dictation-cancel');
+      }
+    });
+
+    // Fault: macOS waits for an answer to its own questions before it records.
+    testWidgets('the seconds begin with the recording', (tester) async {
+      final slow = capture = SlowCapture();
+      await open(tester);
+      await press(tester, 'mic');
+      later(const Duration(seconds: 20));
+      slow.hear('');
+      await tester.pump();
+      expect(find.text('0 seconds'), findsOneWidget);
+    });
+
+    // Use: U17. A person who does not see the screen has to hear that Sandy
+    // listens, and that dropped files arrived.
+    testWidgets('a screen reader hears of listening and of files', (
+      tester,
+    ) async {
+      final handle = tester.ensureSemantics();
+      await open(tester, language: 'id-ID');
+      tester.takeAnnouncements();
+      files.drop(const [
+        IncomingFile('a.pdf', 1, '/a'),
+        IncomingFile('b.pdf', 1, '/b'),
+      ]);
+      await tester.pumpAndSettle();
+      expect(tester.takeAnnouncements().map((a) => a.message), ['2 file']);
+      await press(tester, 'mic');
+      capture.hear('beras');
+      await tester.pump();
+      expect(tester.takeAnnouncements().map((a) => a.message), [
+        'Sandy mendengarkan',
+      ]);
+      final focused = tester.getSemantics(
+        find.byWidgetPredicate(
+          (w) => w is Semantics && w.properties.focused == true,
+        ),
+      );
+      expect(focused.label, startsWith('Sandy mendengarkan'));
+      handle.dispose();
+    });
+
+    // Use: U17. Somebody who tabs to Stop while dictating keeps that place.
+    testWidgets('new words leave the keyboard where it was put', (
+      tester,
+    ) async {
+      final slow = capture = SlowCapture();
+      await open(
+        tester,
+        turns: [turn('m1', 'Make the rota', work: work('running'))],
+      );
+      await press(tester, 'mic');
+      slow.hear('one');
+      await tester.pump();
+      final stop = Focus.of(tester.element(find.text('Stop')));
+      stop.requestFocus();
+      await tester.pump();
+      slow.hear('one two');
+      await tester.pump();
+      expect(stop.hasPrimaryFocus, isTrue);
+    });
 
     // Use: the person changes their mind, says nothing, or once said no to the
     // microphone.

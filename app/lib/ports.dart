@@ -39,6 +39,9 @@ abstract interface class FileSource {
 
   /// How many files are held over the window, 0 when they are gone again.
   Stream<int> get over;
+
+  /// How many of the dropped things could not be taken.
+  Stream<int> get leftOut;
 }
 
 /// The first page of a file as this computer pictures it.
@@ -160,6 +163,7 @@ class CaptureState {
     this.transcript = '',
     this.settled,
     this.files = const [],
+    this.failed = false,
   });
   final CaptureKind kind;
   final CapturePhase phase;
@@ -170,6 +174,9 @@ class CaptureState {
   /// How much of [transcript] will not change any more. Null for all of it.
   final int? settled;
   final List<IncomingFile> files;
+
+  /// It finished because this computer cannot listen.
+  final bool failed;
 }
 
 /// Microphone, live voice and screen capture.
@@ -211,6 +218,7 @@ class Ports {
     this.open,
     this.keep,
     this.browse,
+    this.tidy,
   });
   final Catalog? catalog;
   final FileSource? files;
@@ -225,4 +233,8 @@ class Ports {
   /// Opens an address in the person's web browser: the sign-in and usage pages
   /// of an AI, and a source under an answer when the person presses it.
   final Future<void> Function(Uri address)? browse;
+
+  /// Removes the private copies among these [handles] that no saved draft or
+  /// waiting request speaks of.
+  final void Function(List<String> handles)? tidy;
 }

@@ -7,6 +7,7 @@ import 'package:sandy/draft.dart';
 import 'package:sandy/fixtures.dart';
 import 'package:sandy/general.dart';
 import 'package:sandy/ports.dart';
+import 'package:sandy/work.dart';
 
 import 'batch_data.dart';
 import 'catalog_data.dart';
@@ -301,6 +302,9 @@ void main() {
         await tester.pumpAndSettle();
         await tapKey(tester, 'mic');
         await tapKey(tester, 'dictation-use');
+        // A press of its own, not the second half of the one before.
+        workClock = () => DateTime.now().add(const Duration(seconds: 1));
+        addTearDown(() => workClock = DateTime.now);
         await tapKey(tester, 'send');
         for (var i = 0; i < 6; i++) {
           await tester.pump(const Duration(milliseconds: 100));

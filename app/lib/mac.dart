@@ -29,6 +29,13 @@ List<IncomingFile> _files(Object? list) => [
 Future<void> openInbox(Directory inbox, Directory drafts) async {
   inbox.createSync(recursive: true);
   Process.runSync('/bin/chmod', ['700', inbox.path]);
+  tidyInbox(inbox, drafts);
+  await _mac.invokeMethod<void>('inbox', inbox.path);
+}
+
+/// Removes the copies in [inbox] that no file in [drafts] speaks of. With
+/// [handles] only theirs: a copy just being made is named nowhere yet.
+void tidyInbox(Directory inbox, Directory drafts, [List<String>? handles]) {
   try {
     final kept = [
       if (drafts.existsSync())
@@ -38,6 +45,9 @@ Future<void> openInbox(Directory inbox, Directory drafts) async {
     for (final entry in inbox.listSync()) {
       // The name of each folder in the inbox is used once.
       final name = entry.uri.pathSegments.lastWhere((part) => part.isNotEmpty);
+      if (handles != null && !handles.any((h) => h.contains('/$name/'))) {
+        continue;
+      }
       if (!kept.any((text) => text.contains(name))) {
         entry.deleteSync(recursive: true);
       }
@@ -45,7 +55,6 @@ Future<void> openInbox(Directory inbox, Directory drafts) async {
   } on FileSystemException {
     // What cannot be checked stays.
   }
-  await _mac.invokeMethod<void>('inbox', inbox.path);
 }
 
 /// The file window, and files dropped on the app's window.
@@ -64,6 +73,11 @@ class MacFiles extends LocalFiles {
   Stream<int> get over => _news
       .where((news) => news.containsKey('over'))
       .map((news) => news['over']! as int);
+
+  @override
+  Stream<int> get leftOut => _news
+      .where((news) => news.containsKey('left'))
+      .map((news) => news['left']! as int);
 }
 
 /// Quick Look's picture of the first page.
@@ -120,6 +134,7 @@ class MacCapture implements Capture {
           transcript: news['transcript'] as String? ?? '',
           settled: news['settled'] as int?,
           files: _files(news['files']),
+          failed: news['failed'] == true,
         ),
       );
 

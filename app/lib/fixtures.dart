@@ -60,6 +60,13 @@ class FixtureFiles implements FileSource {
   @override
   Stream<int> get over => _over.stream;
 
+  final _left = StreamController<int>.broadcast(sync: true);
+
+  @override
+  Stream<int> get leftOut => _left.stream;
+
+  void leaveOut(int count) => _left.add(count);
+
   void hold(int count) => _over.add(count);
 
   void drop(List<IncomingFile> files) => _drops.add(files);

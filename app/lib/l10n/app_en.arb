@@ -790,5 +790,8 @@
   "speakNow": "Speak now",
   "useWords": "Use this text",
   "heardNothing": "No voice was heard",
+  "cannotListen": "Sandy cannot listen right now",
+  "notAdded": "{count, plural, one{{count} dropped item could not be added} other{{count} dropped items could not be added}}",
+  "@notAdded": {"placeholders": {"count": {"type": "int"}}},
   "takingScreen": "Taking a picture of the screen"
 }

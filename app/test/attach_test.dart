@@ -66,6 +66,8 @@ class SlowFiles implements FileSource {
   Stream<List<IncomingFile>> get drops => _drops.stream;
   @override
   Stream<int> get over => const Stream.empty();
+  @override
+  Stream<int> get leftOut => const Stream.empty();
   void drop(List<IncomingFile> files) => _drops.add(files);
 }
 
@@ -288,6 +290,7 @@ void main() {
     expect(transfer.started, isEmpty, reason: 'nothing leaves before Send');
   });
 
+  // Use: U33. Many files are sent at once and some cannot be copied.
   testWidgets('a sent batch moves nothing while its items fail alone', (
     tester,
   ) async {

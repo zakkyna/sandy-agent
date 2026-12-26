@@ -27,7 +27,8 @@ Future<void> main() async {
   );
   final drafts = Directory('${support.path}/drafts');
   final mac = Platform.isMacOS;
-  if (mac) await openInbox(Directory('${support.path}/inbox'), drafts);
+  final inbox = Directory('${support.path}/inbox');
+  if (mac) await openInbox(inbox, drafts);
   runSandy(
     drafts,
     host,
@@ -40,6 +41,7 @@ Future<void> main() async {
       open: opensIn(Directory('${support.path}/opened')),
       keep: const LocalKeeper(),
       browse: (address) => Process.run('/usr/bin/open', ['$address']),
+      tidy: mac ? (handles) => tidyInbox(inbox, drafts, handles) : null,
     ),
   );
 }

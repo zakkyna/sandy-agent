@@ -51,6 +51,28 @@ void main() {
     expect(asked.single.arguments, inbox.path);
   });
 
+  // Use: a request with a pasted picture arrived while the app stays open. A
+  // picture of the screen just being taken is named nowhere yet.
+  test('after a request only its own unneeded copies go', () {
+    final root = Directory.systemTemp.createTempSync('sandy-inbox');
+    addTearDown(() => root.deleteSync(recursive: true));
+    final inbox = Directory('${root.path}/inbox');
+    final drafts = Directory('${root.path}/drafts')..createSync();
+    File put(String folder) =>
+        File('${inbox.path}/$folder/Picture.png')..createSync(recursive: true);
+    final sent = put('AAAA-1');
+    final drafted = put('BBBB-2');
+    final coming = put('CCCC-3');
+    File('${drafts.path}/draft-x.json')
+        .writeAsStringSync('{"handle":"${drafted.path}"}');
+
+    tidyInbox(inbox, drafts, [sent.path, drafted.path]);
+
+    expect(sent.parent.existsSync(), isFalse);
+    expect(drafted.existsSync(), isTrue);
+    expect(coming.existsSync(), isTrue);
+  });
+
   // Use: a picture copied elsewhere and pasted, and words with formatting.
   test('the clipboard of the Mac becomes what the composer takes', () async {
     answer = {
@@ -110,6 +132,10 @@ void main() {
       'settled': 4,
     });
     report('sandy/capture', {'level': 0.5});
+    final left = <int>[];
+    files.leftOut.listen(left.add);
+    await pumpEventQueue();
+    report('sandy/drops', {'left': 1});
     await pumpEventQueue();
 
     expect(over, [2]);
@@ -120,6 +146,7 @@ void main() {
       ('beli beras', 4),
     );
     expect(levels, [0.5]);
+    expect(left, [1]);
     expect(capture.kinds, {CaptureKind.dictation, CaptureKind.screen});
   });
 

@@ -78,7 +78,10 @@ check(news.last?["over"] as? Int == 0, "0 when they leave")
 news = []
 _ = desk.draggingEntered(Drag(held))
 check(desk.performDragOperation(Drag(held)), "a drop is taken")
-check(news.count == 3 && news[1]["over"] as? Int == 0, "0 when they drop")
+check(news.count == 4 && news[1]["over"] as? Int == 0, "0 when they drop")
+// Use: the folder that came with them is not left out without a word.
+check(news.last?["left"] as? Int == 1, "the folder left out is told of")
+news.removeLast()
 check(names(news.last?["files"]) == ["Aturan ronda.txt", "Daftar.csv"], "the files arrive")
 let first = (news.last?["files"] as? [[String: Any]])?.first
 check(first?["size"] as? Int == 27, "with their size")
@@ -212,6 +215,14 @@ words.heard(one, "beli beras", ended: true)
 words.heard(one, "beli beras dan telur", ended: false)
 words.heard(one, "", ended: true)
 check(words.text == "beli beras dan telur", "nothing twice, and an empty result takes nothing")
+
+// Fault: the recognizer writes a finished sentence anew, now with a capital and
+// a comma.
+words = Words()
+one = words.begin()
+words.heard(one, "halo budi", ended: true)
+words.heard(one, "Halo, Budi. Apa kabar", ended: false)
+check(words.text == "Halo, Budi. Apa kabar", "a sentence written anew stands once")
 
 // Fault: a task ends at its time limit while the next one already listens.
 words = Words()

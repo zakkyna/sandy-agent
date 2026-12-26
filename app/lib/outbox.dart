@@ -110,7 +110,7 @@ class _Copy {
 }
 
 class Outbox extends ChangeNotifier {
-  Outbox(this.store, {this.transfer, this.onSend, this.onReply}) {
+  Outbox(this.store, {this.transfer, this.onSend, this.onReply, this.onGone}) {
     requests.addAll(store.outbox().map(SavedRequest.new));
     _subscription = transfer?.updates.listen(_news);
   }
@@ -118,6 +118,9 @@ class Outbox extends ChangeNotifier {
   final Transfer? transfer;
   final SendHandler? onSend;
   final void Function(HostReply)? onReply;
+
+  /// The files of requests that left this list for the chat.
+  final void Function(List<Ref>)? onGone;
   final requests = <SavedRequest>[];
   final _copies = <(String, String), _Copy>{};
   StreamSubscription<TransferUpdate>? _subscription;
@@ -497,9 +500,14 @@ class Outbox extends ChangeNotifier {
         if (!_shown.contains(r.messageId)) r,
     ];
     if (left.length == requests.length || !_write(left)) return false;
+    final gone = [
+      for (final r in requests)
+        if (_shown.contains(r.messageId)) ...r.files,
+    ];
     requests
       ..clear()
       ..addAll(left);
+    onGone?.call(gone);
     return true;
   }
 
@@ -563,7 +571,7 @@ class Outbox extends ChangeNotifier {
       r.answer = reply;
       r.json = _marked(r, false);
       _write(requests);
-    } else if (reply != null) {
+    } else if (reply != null && reply is! UnreachableReply) {
       final json = _marked(r, true);
       (json['local']! as Map)['delivered'] = true;
       if (reply is SentReply) {
