@@ -1,5 +1,6 @@
-//! The answer while it is written. It is held in memory alone: no store and no
-//! log ever has it.
+//! The answer while it is written. It is held in memory alone and no log ever
+//! has it. Only when the person presses Stop are the words shown so far stored,
+//! with the stopped job, and the AI is never given them.
 use crate::agent::{INNER, alone, as_seen, inner_but, is_path};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
