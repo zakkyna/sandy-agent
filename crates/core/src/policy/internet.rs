@@ -57,8 +57,9 @@ pub enum Why {
     /// The words hold a number or an e-mail address that the person did not
     /// write.
     Private,
-    /// The address is not from the person and in no file of the chat: Sandy put it
-    /// together or read it on the internet.
+    /// The person did not type the address, and it stands in nothing that was read
+    /// of their files. Sandy put it together or read it somewhere, such as on a
+    /// page or in a file that a program of its own opened.
     Composed,
     /// The address stands in a file of the chat.
     File,

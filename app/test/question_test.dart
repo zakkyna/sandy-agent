@@ -297,8 +297,8 @@ void main() {
       'Open a page at kurs.example.com?',
       'Open a page at bayar.example.net?',
       'Open a page at evil.example?',
-      'This address is not from you. Sandy put it together or read it on the '
-          'internet.',
+      'You did not write this address. Sandy put it together or read it '
+          'somewhere.',
       'This address stands in surat.pdf',
       'The site gets to read',
       'from = USD',
@@ -322,7 +322,8 @@ void main() {
     expect(find.byType(FilledButton), findsOneWidget);
   });
 
-  // Misuse: a page gave the address. The card claims only what is known.
+  // Misuse: a page gave the address, or a file that Sandy opened with a small
+  // program. The card claims only what is known.
   testWidgets('an address that is not the person\'s is said so in Indonesian', (
     tester,
   ) async {
@@ -334,8 +335,8 @@ void main() {
     );
     expect(
       shown(
-        'Alamat ini bukan dari Anda. Sandy menyusunnya sendiri atau '
-        'membacanya di internet.',
+        'Alamat ini tidak Anda tulis sendiri. Sandy menyusunnya atau '
+        'membacanya di suatu tempat.',
       ),
       findsWidgets,
     );

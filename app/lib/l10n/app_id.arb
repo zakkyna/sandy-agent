@@ -302,7 +302,7 @@
   "noSearch": "Tidak, jawab tanpa mencari",
   "askedOnce": "Setelah Anda jawab ya, Sandy tidak menanyakan ini lagi. Pencarian bisa dimatikan di menu atas.",
   "openPageAt": "Buka halaman di {site}?",
-  "composedBy": "Alamat ini bukan dari Anda. Sandy menyusunnya sendiri atau membacanya di internet.",
+  "composedBy": "Alamat ini tidak Anda tulis sendiri. Sandy menyusunnya atau membacanya di suatu tempat.",
   "standsIn": "Alamat ini ada di {file}",
   "standsInAFile": "Alamat ini ada di salah satu file Anda",
   "siteReads": "Situs itu akan membaca",

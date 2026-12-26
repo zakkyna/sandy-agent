@@ -731,7 +731,7 @@
   "askedOnce": "After a yes Sandy does not ask this again. You can turn search off in the menu at the top.",
   "openPageAt": "Open a page at {site}?",
   "@openPageAt": {"placeholders": {"site": {"type": "String"}}},
-  "composedBy": "This address is not from you. Sandy put it together or read it on the internet.",
+  "composedBy": "You did not write this address. Sandy put it together or read it somewhere.",
   "standsIn": "This address stands in {file}",
   "@standsIn": {"placeholders": {"file": {"type": "String"}}},
   "standsInAFile": "This address stands in one of your files",
