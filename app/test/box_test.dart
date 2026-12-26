@@ -1280,10 +1280,93 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Reading 3 files'), findsOneWidget);
       expect(find.text('Making Rota.pdf'), findsOneWidget);
-      expect(find.text('You stopped this'), findsOneWidget);
+      expect(find.textContaining('You stopped this'), findsOneWidget);
       // What was cut off is not said to be done, nor is an answer.
       expect(find.text('Working with a small program'), findsNothing);
       expect(find.text('Writing the answer'), findsNothing);
+    });
+
+    // Fault: the drive of 27 December 2026. A tick stood beside the file, and
+    // the person looked for it. The program throws away what a stopped job made.
+    testWidgets('a stopped job says that its files were not kept', (
+      tester,
+    ) async {
+      Object? made(String kind, {String? file, bool failed = false}) => {
+        'kind': kind,
+        'file': ?file,
+        'millis': 900,
+        if (failed) 'failed': true,
+      };
+      for (final (language, only, files) in const [
+        (
+          'en-US',
+          'You stopped this',
+          'You stopped this. Files made until then were not kept',
+        ),
+        (
+          'id-ID',
+          'Anda menghentikan ini',
+          'Anda menghentikan ini. File yang sudah dibuat tidak disimpan',
+        ),
+      ]) {
+        for (final (steps, line) in [
+          ([made('write', file: 'Rota.pdf')], files),
+          // A program makes files too, also one that ended with an error.
+          ([made('run', file: 'Rota.xlsx')], files),
+          ([made('run', file: 'Rota.xlsx', failed: true)], files),
+          // Nothing was made here.
+          (<Object?>[], only),
+          ([made('read', file: 'Names.csv'), made('run')], only),
+          ([made('write', file: 'Rota.pdf', failed: true)], only),
+        ]) {
+          // Also after closing and opening, when no steps are shown.
+          await open(
+            tester,
+            language: language,
+            turns: [
+              turn(
+                'm1',
+                'Make the rota',
+                work: {...work('stopped'), 'steps': steps},
+              ),
+            ],
+          );
+          expect(find.byType(Progress), findsNothing);
+          expect(find.text(line), findsOneWidget, reason: '$steps');
+        }
+      }
+    });
+
+    // Fault: the same drive. Three files were made and the step named only the
+    // first.
+    testWidgets('several files made in one go are said as a number', (
+      tester,
+    ) async {
+      for (final (language, three, one) in const [
+        ('en-US', 'Making 3 files', 'Making Rota.pdf'),
+        ('id-ID', 'Membuat 3 file', 'Membuat Rota.pdf'),
+      ]) {
+        const write = {'kind': 'write', 'file': 'Rota.pdf'};
+        await open(
+          tester,
+          language: language,
+          turns: [
+            turn(
+              'm1',
+              'Make the lists',
+              work: running(
+                steps: [
+                  {...write, 'count': 3, 'millis': 900},
+                  {'kind': 'run', 'millis': 900},
+                ],
+                doing: write,
+              ),
+            ),
+          ],
+        );
+        expect(find.text(three), findsOneWidget);
+        expect(find.text(one), findsOneWidget);
+      }
     });
 
     // Use: Sandy looks through many files, and the present step was far below

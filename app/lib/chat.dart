@@ -185,6 +185,9 @@ String doingWords(AppLocalizations t, Doing? doing) => switch (doing) {
   Doing(kind: ToolKind.read, :final count?) => t.doingRead(t.fileCount(count)),
   Doing(kind: ToolKind.read, :final file?) => t.doingRead(file),
   Doing(kind: ToolKind.read) => t.doingLook,
+  Doing(kind: ToolKind.write, :final count?) => t.doingWrite(
+    t.fileCount(count),
+  ),
   Doing(kind: ToolKind.write, :final file?) => t.doingWrite(file),
   Doing(kind: ToolKind.write) => t.doingWriteFile,
   Doing(kind: ToolKind.run) => t.doingRun,
@@ -511,7 +514,11 @@ class ChatTurn extends StatelessWidget {
           stop,
         ],
       ),
-      'stopped' => WorkLine(t.workStopped),
+      // The program hands files over only at the finish, and throws away what a
+      // stopped job made.
+      'stopped' => WorkLine(
+        work.steps.any(_madeFile) ? t.workStoppedFiles : t.workStopped,
+      ),
       'finished' => WorkLine(t.workFinished),
       // Where "Sandy is thinking" stands otherwise, one card a question.
       'needs_permission' => Column(
@@ -552,6 +559,14 @@ class ChatTurn extends StatelessWidget {
       ),
     };
   }
+
+  /// Whether a file came of this step. A program that ended with an error can
+  /// have made one too.
+  static bool _madeFile(DoneStep step) => switch (step.what) {
+    Doing(kind: ToolKind.write) => !step.failed,
+    Doing(kind: ToolKind.run, :final file) => file != null,
+    _ => false,
+  };
 
   String _trouble(BuildContext context, WorkItem work) {
     final t = AppLocalizations.of(context);

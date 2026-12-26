@@ -126,6 +126,7 @@
   "workInterrupted": "Sempat terhenti, akan dilanjutkan",
   "workFinished": "Selesai",
   "workStopped": "Anda menghentikan ini",
+  "workStoppedFiles": "Anda menghentikan ini. File yang sudah dibuat tidak disimpan",
   "stopWork": "Hentikan",
   "thisComputer": "komputer ini",
   "failChanged": "Berubah sejak ditambahkan",

@@ -325,6 +325,7 @@
   "workInterrupted": "Was interrupted, will continue",
   "workFinished": "Done",
   "workStopped": "You stopped this",
+  "workStoppedFiles": "You stopped this. Files made until then were not kept",
   "stopWork": "Stop",
   "thisComputer": "this computer",
   "failChanged": "Changed since you added it",
