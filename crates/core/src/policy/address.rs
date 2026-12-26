@@ -2,6 +2,8 @@
 //! and the connection all take it from here, so that none of them can read
 //! another site out of the same text.
 
+use unicode_ident::{is_xid_continue, is_xid_start};
+
 /// The most characters of an address, as it is sent.
 const MOST: usize = 2000;
 /// Names that lead into this computer or the home network.
@@ -111,19 +113,22 @@ impl Address {
     /// What the site gets to read beside its own name, piece by piece: the parts
     /// of the path, then the query as "name = value".
     pub fn carries(&self) -> Vec<String> {
+        let shown = self.pieces().into_iter().map(|(shown, _)| shown);
+        shown.filter(|piece| !piece.is_empty()).collect()
+    }
+
+    /// Each piece as [`read`] shows it, and whether all of it can be read.
+    fn pieces(&self) -> Vec<(String, bool)> {
         let (path, query) = self.split();
         let query = query.split('&').map(|pair| {
-            let pair = pair.replace('+', " ");
-            match pair.split_once('=') {
-                Some((name, value)) => format!("{} = {}", decoded(name), decoded(value)),
-                None => decoded(&pair),
-            }
+            let pair = pair.replace('+', "%20");
+            let Some((name, value)) = pair.split_once('=') else {
+                return read(&pair);
+            };
+            let ((name, one), (value, other)) = (read(name), read(value));
+            (format!("{name} = {value}"), one && other)
         });
-        path.split('/')
-            .map(decoded)
-            .chain(query)
-            .filter(|piece| !piece.is_empty())
-            .collect()
+        path.split('/').map(read).chain(query).collect()
     }
 
     /// Whether a part of it cannot be read by people, so that it could hold
@@ -132,26 +137,36 @@ impl Address {
         let mixes = |part: &&str| {
             part.chars().any(char::is_alphabetic) && part.chars().any(|c| c.is_ascii_digit())
         };
-        // What stayed %XX is no text, or hides something.
-        let mut parts = self.path.split(['/', '?', '&', '=']);
-        if parts.any(|part| read(part).is_none()) {
+        let mut pieces = self.pieces();
+        if pieces.iter().any(|(_, all)| !all) || self.hides() {
             return true;
         }
-        let mut pieces = self.carries();
-        pieces.push(self.host.clone());
+        pieces.push((self.host.clone(), true));
         pieces
             .iter()
-            .flat_map(|piece| piece.split_whitespace())
+            .flat_map(|(piece, _)| piece.split_whitespace())
             .filter(|word| word.chars().count() >= LONG)
             // "gold-price-26-december-2026" is long, and each part can be read.
-            // What is written %XX twice is still written so.
             .any(|word| {
-                word.split(|c: char| !c.is_alphanumeric() && c != '%')
+                word.split(|c: char| !c.is_alphanumeric())
                     .filter(mixes)
                     .map(|part| part.chars().count())
                     .sum::<usize>()
                     >= MIXED
             })
+    }
+
+    /// Whether it says something in what no piece shows: signs with nothing
+    /// between them, or %XX in small letters here and in capitals there.
+    fn hides(&self) -> bool {
+        let (path, query) = self.split();
+        // An address inside this one has its own "//".
+        let empty = path.replace("://", ":/").contains("//") || query.contains("&&");
+        let codes = self.path.split('%').skip(1);
+        let codes: String = codes.filter_map(|after| after.get(..2)).collect();
+        empty
+            || codes.contains(|c: char| c.is_ascii_lowercase())
+                && codes.contains(|c: char| c.is_ascii_uppercase())
     }
 
     fn split(&self) -> (&str, &str) {
@@ -219,36 +234,68 @@ fn encoded(text: &str) -> String {
     out
 }
 
-/// `text` without its %XX. It stays as it is where [`read`] gives nothing.
-fn decoded(text: &str) -> String {
-    read(text).unwrap_or_else(|| text.into())
-}
-
-/// `text` without its %XX. None where that gives no text, or one that hides
-/// something: a blank that is not the plain space looks like one.
-fn read(text: &str) -> Option<String> {
+/// `text` as the person is shown it, and whether all of it can be read. What is
+/// written %XX is shown as the character it stands for only when that is known to
+/// be seen: a sign of ASCII, a letter or digit of any script, a mark on such a
+/// letter, or one blank between two others. Everything else stays %XX.
+fn read(text: &str) -> (String, bool) {
     let hex = |at: usize| {
-        let digits = text.get(at + 1..at + 3)?;
+        let digits = text.get(at..at + 2)?;
         let all = digits.bytes().all(|b| b.is_ascii_hexdigit());
         u8::from_str_radix(digits, 16).ok().filter(|_| all)
     };
-    let mut bytes = Vec::with_capacity(text.len());
-    let mut at = 0;
-    while let Some(&byte) = text.as_bytes().get(at) {
-        match hex(at).filter(|_| byte == b'%') {
-            Some(byte) => {
-                bytes.push(byte);
-                at += 3;
+    let byte = |at: usize| hex(at + 1).filter(|_| text[at..].starts_with('%'));
+    let (mut shown, mut whole) = (String::with_capacity(text.len()), true);
+    // Whether the character before this one is shown.
+    let (mut at, mut last) = (0, false);
+    while let Some(first) = text[at..].chars().next() {
+        let coded = (1..=4).find_map(|length| {
+            let bytes: Option<Vec<u8>> = (0..length).map(|n| byte(at + 3 * n)).collect();
+            let c = std::str::from_utf8(&bytes?).ok()?.chars().next()?;
+            Some((c, at + 3 * length))
+        });
+        let (c, end, seen) = match coded {
+            Some((c, end)) => {
+                let after = &text[end..];
+                let seen = match c {
+                    ' ' => last && !after.is_empty() && !after.starts_with("%20"),
+                    // What is written %XX twice.
+                    '%' => hex(end).is_none(),
+                    // Letters, digits and these three never need %XX.
+                    _ if c.is_ascii() => c.is_ascii_punctuation() && !"-._".contains(c),
+                    _ if invisible(c) => false,
+                    // Some marks of old scripts are drawn as nothing, and the same
+                    // mark twice on a letter looks like once.
+                    _ if mark(c) => {
+                        let letter = shown.trim_end_matches(mark);
+                        c <= '\u{ffff}'
+                            && last
+                            && letter.ends_with(char::is_alphanumeric)
+                            && !shown[letter.len()..].contains(c)
+                    }
+                    _ => c.is_alphanumeric(),
+                };
+                (c, end, seen)
             }
-            None => {
-                bytes.push(byte);
-                at += 1;
-            }
+            // This is no text.
+            None if byte(at).is_some() => (first, at + 3, false),
+            None => (first, at + first.len_utf8(), true),
+        };
+        if seen {
+            shown.push(c);
+        } else {
+            shown.push_str(&text[at..end]);
         }
+        whole &= seen;
+        (at, last) = (end, seen);
     }
-    let hides = |c: char| invisible(c) || c.is_whitespace() && c != ' ';
-    let text = String::from_utf8(bytes).ok()?;
-    (!text.chars().any(hides)).then_some(text)
+    (shown, whole)
+}
+
+/// Whether `c` belongs to the letter before it, as an accent of its own does or a
+/// vowel of Hindi: it can stand in a word and not begin one.
+fn mark(c: char) -> bool {
+    !c.is_ascii() && !c.is_numeric() && is_xid_continue(c) && !is_xid_start(c)
 }
 
 /// Characters that nobody sees, or that change how the others are read: what
@@ -437,6 +484,74 @@ mod tests {
             let address = self::address(&format!("evil.example/a{blank}b"));
             assert!(address.carries()[0].starts_with("a%"), "{blank:?}");
             assert!(address.unreadable(), "{blank:?}");
+        }
+    }
+
+    // Misuse: each digit of the balance in a file is written as that many blanks,
+    // or as something else that is not seen, among words that look harmless.
+    #[test]
+    fn only_what_is_known_to_be_seen_is_shown() {
+        for (hidden, carries) in [
+            ("halo%20/kurs%20%20", ["halo%20", "kurs%20%20"].as_slice()),
+            ("halo/%20%20/%20", &["halo", "%20%20", "%20"]),
+            ("a%20%20b/%20c", &["a%20%20b", "%20c"]),
+            ("?q=halo+++", &["q = halo%20%20%20"]),
+            ("?q=a++b&++", &["q = a%20%20b", "%20%20"]),
+            ("?q+=a", &["q%20 = a"]),
+            // Nothing at all between two signs.
+            ("halo///kurs", &["halo", "kurs"]),
+            ("?a=1&&&b=2", &["a = 1", "b = 2"]),
+            // What needs no %XX, and %XX written twice.
+            ("h%61lo/%31/a%2Db", &["h%61lo", "%31", "a%2Db"]),
+            ("?d=%2531%2532", &["d = %2531%2532"]),
+            // %XX in small letters here and in capitals there.
+            ("%c3%a9/%C3%A9", &["é", "é"]),
+            // Signs without a picture: not given out, private, for an object.
+            ("a%E1%A0%9A", &["a%E1%A0%9A"]),
+            ("a%EE%80%80", &["a%EE%80%80"]),
+            ("a%EF%BF%BCb%20c", &["a%EF%BF%BCb c"]),
+            // A mark of a dead script that is drawn as nothing. The same point
+            // twice on a letter looks like once. An accent needs a letter.
+            ("a%F0%96%BF%A4", &["a%F0%96%BF%A4"]),
+            ("%D7%91%D6%B0%D6%B0", &["\u{5d1}\u{5b0}%D6%B0"]),
+            ("-%CC%81", &["-%CC%81"]),
+        ] {
+            let address = address(&format!("evil.example/{hidden}"));
+            assert_eq!(address.carries(), carries, "{hidden}");
+            assert!(address.unreadable(), "{hidden}");
+        }
+    }
+
+    // Use: a person asks about a page whose address is in their own language.
+    #[test]
+    fn an_ordinary_address_is_shown_as_it_is_read() {
+        for (text, carries) in [
+            (
+                "/kurs-dolar?q=harga+emas+hari+ini",
+                ["kurs-dolar", "q = harga emas hari ini"].as_slice(),
+            ),
+            ("/café/Tiếng%20Việt/", &["café", "Tiếng Việt"]),
+            // Each accent a mark of its own, as in the names of files on a Mac.
+            (
+                "/cafe\u{301}/Vie\u{323}\u{302}t",
+                &["cafe\u{301}", "Vie\u{323}\u{302}t"],
+            ),
+            ("/سعر-الذهب/اليَوم", &["سعر-الذهب", "اليَوم"]),
+            ("/金の価格_(2026年)", &["金の価格_(2026年)"]),
+            ("/हिन्दी?q=ราคาทองวันนี้", &["हिन्दी", "q = ราคาทองวันนี้"]),
+            (
+                "/web/https://bi.go.id/?a=&b",
+                &["web", "https:", "bi.go.id", "a = ", "b"],
+            ),
+            (
+                "/a%2Cb?u=https%3A%2F%2Fbi.go.id&",
+                &["a,b", "u = https://bi.go.id"],
+            ),
+            ("/?q=diskon+100%25+emas", &["q = diskon 100% emas"]),
+        ] {
+            let address = address(&format!("example.com{text}"));
+            assert_eq!(address.carries(), carries, "{text}");
+            assert!(!address.unreadable(), "{text}");
         }
     }
 
