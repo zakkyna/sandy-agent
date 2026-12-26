@@ -82,5 +82,24 @@
     "name": "a file that is not there any more",
     "request": {"protocol":{"major":1,"minor":0},"operation":"ReadFile","fileId":"file_9","offset":0,"length":32768},
     "reply": {"status":"refused","protocol":{"major":1,"minor":0},"code":"unavailable"}
+  },
+  {
+    "name": "a request at a quick pace",
+    "request": {"protocol":{"major":1,"minor":0},"operation":"SubmitMessage","commandId":"c9","authorityGeneration":"1","channelId":"general","clientMessageId":"m9","draft":{"draftId":"d9","revision":"1"},"parts":[{"kind":"text","text":"Buatkan jadwal ronda Januari","marks":[]}],"pace":"quick"},
+    "reply": {"status":"ok","protocol":{"major":1,"minor":0},"receipt":{"commandId":"c9","change":"chg_9","message":{"messageId":"msg_9","channelId":"general","clientMessageId":"m9"},"work":[{"workId":"wrk_9","state":"pending"}],"interpretation":"pending","draft":{"draftId":"d9","revision":"1"}}}
+  },
+  {
+    "name": "an answer while it is written, after the finished steps",
+    "request": {"protocol":{"major":1,"minor":0},"operation":"GetChat","channelId":"general"},
+    "reply": {"status":"ok","protocol":{"major":1,"minor":0},"chat":{"channelId":"general","revision":"d907","brain":{"state":"ready","with":"openrouter","free":{"used":6,"left":44}},"turns":[
+      {"messageId":"msg_9","parts":[{"kind":"text","text":"Buatkan jadwal ronda Januari","marks":[]}],
+       "work":{"workId":"wrk_9","state":"running","revision":"1","began":1798322580000,"steps":[
+         {"kind":"read","file":"Daftar warga.xlsx","count":3,"millis":1200},
+         {"kind":"internet","words":"libur nasional Januari 2027","millis":2600},
+         {"kind":"run","millis":5400,"failed":true},
+         {"kind":"run","file":"Jadwal ronda Januari.pdf","millis":9100},
+         {"kind":"read","millis":4000}],
+        "writing":"Jadwal ronda Januari sudah jadi, satu halaman A4. Setiap malam ada","since":1798322602300}}
+    ]}}
   }
 ]
