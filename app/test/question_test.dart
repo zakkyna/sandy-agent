@@ -863,6 +863,13 @@ void main() {
       ('($page), ($page)', '(bank.example), (bank.example)'),
       ('Terkecil ($planet)', 'Terkecil (ensiklopedia.example)'),
       ('($page,$planet)', '(bank.example,ensiklopedia.example)'),
+      ('(sumber: [Kurs]($page))', '(sumber: [Kurs](bank.example))'),
+      ('([bank.example]($page))', '(bank.example)'),
+      ('(menurut bank.example ($page))', '(menurut bank.example)'),
+      (
+        '(lihat ($page), $planet)',
+        '(lihat (bank.example), ensiklopedia.example)',
+      ),
       (
         '($page, $page; dan $page)',
         '(bank.example, bank.example; dan bank.example)',

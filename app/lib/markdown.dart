@@ -36,8 +36,13 @@ final _brackets = RegExp(
   multiLine: true,
 );
 
-// Without the comma or the full stop after it. Code comes first here too.
-final _address = RegExp(r'`[^`\n]+`|https?://(?:(?!,https?://)\S)*[^\s,;.]');
+// Without the comma, the full stop or the bracket after it. Code comes first here
+// too.
+final _address = RegExp(
+  r'`[^`\n]+`'
+  r'|https?://(?:(?!,https?://)(?:[^\s()]|\([^\s()]*\)))*'
+  r'(?:[^\s(),;.]|\([^\s()]*\))',
+);
 
 /// An address in brackets says where something comes from. The list of sources
 /// opens the page, so in the text its site is enough. Any other stays as it is.
@@ -54,16 +59,20 @@ String citedBySite(String text, Iterable<Source> sources) {
   final sites = {
     for (final source in sources) plain(source.address): _site(source.site),
   };
-  if (sites.isEmpty) return text;
+  return sites.isEmpty ? text : _short(text, (one) => sites[plain(one)]);
+}
+
+String _short(String text, String? Function(String address) siteOf) {
   final out = StringBuffer();
   var at = 0;
   for (final match in _brackets.allMatches(text)) {
     final inside = match[1];
     if (inside == null) continue;
-    final short = inside.replaceAllMapped(
-      _address,
-      (one) => sites[plain(one[0]!)] ?? one[0]!,
-    );
+    // There can be brackets inside, such as those of a link.
+    final short = _short(
+      inside,
+      siteOf,
+    ).replaceAllMapped(_address, (one) => siteOf(one[0]!) ?? one[0]!);
     if (short == inside) continue;
     final before = text.substring(at, match.start);
     at = match.end;

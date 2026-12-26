@@ -97,9 +97,13 @@ impl Address {
         self.any_in(text, |written| written.same(self))
     }
 
-    /// Every address that was written in `text`, for one who looks for many.
-    pub fn all_in(text: &str) -> Vec<Self> {
-        written(text).collect()
+    /// Every address that `text` names, also one with brackets or commas of its own
+    /// inside brackets. This reads more than the writer may have meant, so it never
+    /// says what may be opened: [`Self::known_from`] does.
+    pub fn named_in(text: &str) -> Vec<Self> {
+        let whole = text.split_whitespace().flat_map(whole);
+        let whole = whole.filter_map(|word| Self::parse(word).ok());
+        written(text).chain(whole).collect()
     }
 
     /// Whether both are pages of one site, with or without `www.`.
@@ -192,14 +196,28 @@ impl Address {
     }
 }
 
-/// A word from its `https://` on, without the end of a sentence and the brackets
-/// around it. Brackets and commas of the address itself stay.
-fn bare(word: &str) -> &str {
-    let word = &word[word.find("http").unwrap_or(0)..];
-    let count = |sign: char| word.matches(sign).count();
+/// Each part of a word that begins with http:// or https://, without the end of a
+/// sentence and the brackets around it. Its own brackets and commas stay.
+fn whole(word: &str) -> impl Iterator<Item = &str> {
+    word.split('|').flat_map(|word| {
+        let starts = |sign| word.match_indices(sign).map(|(at, _)| at);
+        let mut starts: Vec<_> = starts("https://").chain(starts("http://")).collect();
+        starts.sort_unstable();
+        let ends = starts.iter().skip(1).copied().chain([word.len()]);
+        let parts: Vec<_> = starts
+            .iter()
+            .zip(ends)
+            .map(|(from, to)| &word[*from..to])
+            .collect();
+        parts.into_iter().map(bare)
+    })
+}
+
+fn bare(address: &str) -> &str {
+    let count = |sign: char| address.matches(sign).count();
     let mut round = count(')').saturating_sub(count('('));
     let mut square = count(']').saturating_sub(count('['));
-    word.trim_end_matches(|c| match c {
+    address.trim_end_matches(|c| match c {
         ')' if round > 0 => {
             round -= 1;
             true
@@ -208,7 +226,7 @@ fn bare(word: &str) -> &str {
             square -= 1;
             true
         }
-        _ => ".,;:!?…*".contains(c),
+        _ => "([.,;:!?…*".contains(c),
     })
 }
 
@@ -220,7 +238,7 @@ fn written(text: &str) -> impl Iterator<Item = Address> {
     text.split(quote)
         // Such as Moore's_law.
         .chain(text.split_whitespace())
-        .flat_map(move |word| [word, bare(word)].into_iter().chain(word.split(within)))
+        .flat_map(move |word| std::iter::once(word).chain(word.split(within)))
         .flat_map(|word| [word, word.trim_matches(|c| ".,;:!?…*".contains(c))])
         // Nothing else can be an address, and a long text has many words.
         .filter(|word| word.contains('.'))
@@ -579,7 +597,7 @@ mod tests {
     // quotes, at its end, and without https://.
     #[test]
     fn an_address_is_found_in_what_was_written() {
-        let text = "Baca bi.go.id/kurs, \u{201c}https://www.example.com/a\u{201d} dan (lihat Example.org/b?x=1).\nJuga https://id.example.net/wiki/Rupiah_(mata_uang)! Terus news.example.com. Rangkum https://en.example.org/wiki/Moore's_law. Terkecil (https://id.example.net/wiki/Merkurius_(planet)). [Di sini](https://news.example.com/a,b_(c).html).";
+        let text = "Baca bi.go.id/kurs, \u{201c}https://www.example.com/a\u{201d} dan (lihat Example.org/b?x=1).\nJuga https://id.example.net/wiki/Rupiah_(mata_uang)! Terus news.example.com. Rangkum https://en.example.org/wiki/Moore's_law.";
         for there in [
             "https://bi.go.id/kurs",
             "https://example.com/a/",
@@ -587,8 +605,6 @@ mod tests {
             "https://id.example.net/wiki/Rupiah_(mata_uang)",
             "https://news.example.com/",
             "https://en.example.org/wiki/Moore's_law",
-            "https://id.example.net/wiki/Merkurius_(planet)",
-            "https://news.example.com/a,b_(c).html",
         ] {
             assert!(address(there).stands_in(text), "{there}");
         }
@@ -602,7 +618,38 @@ mod tests {
         ] {
             assert!(!address(not).stands_in(text), "{not}");
         }
+        // Who pastes a link has not written the one inside it.
+        for link in [
+            "masuk.example/a?ke=https://b.example/y",
+            "www.nohttp.example/x",
+        ] {
+            assert!(!address("https://b.example/y").known_from(link), "{link}");
+            assert!(!address("http.example/x").known_from(link), "{link}");
+        }
         // A mail address names a person and no page.
         assert!(!address("example.com").stands_in("Tulis ke ana@example.com"));
+    }
+
+    // Use: an answer cites an encyclopedia, whose addresses can have brackets, in
+    // brackets, as a link, beside another address and in a table.
+    #[test]
+    fn an_address_with_brackets_is_named_in_brackets_too() {
+        let planet = "https://id.example.net/wiki/Merkurius_(planet)";
+        let other = "https://news.example.com/a,b_(c).html";
+        for text in [
+            format!("Terkecil ({planet}). Baru ({other})."),
+            format!("([Merkurius]({planet})), **({other})**"),
+            format!("({planet},{other})"),
+            format!("[{planet}]({planet}) [{other}]({other})"),
+            format!("|({planet})|x|{other}|"),
+        ] {
+            let named = Address::named_in(&text);
+            for one in [planet, other] {
+                assert!(
+                    named.iter().any(|name| name.same(&address(one))),
+                    "{text}: {one}"
+                );
+            }
+        }
     }
 }
