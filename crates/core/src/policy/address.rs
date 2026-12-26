@@ -101,9 +101,9 @@ impl Address {
     /// inside brackets. This reads more than the writer may have meant, so it never
     /// says what may be opened: [`Self::known_from`] does.
     pub fn named_in(text: &str) -> Vec<Self> {
-        let whole = text.split_whitespace().flat_map(whole);
-        let whole = whole.filter_map(|word| Self::parse(word).ok());
-        written(text).chain(whole).collect()
+        let cited = cited(text).into_iter();
+        let cited = cited.filter_map(|one| Self::parse(one).ok());
+        written(text).chain(cited).collect()
     }
 
     /// Whether both are pages of one site, with or without `www.`.
@@ -196,38 +196,35 @@ impl Address {
     }
 }
 
-/// Each part of a word that begins with http:// or https://, without the end of a
-/// sentence and the brackets around it. Its own brackets and commas stay.
-fn whole(word: &str) -> impl Iterator<Item = &str> {
-    word.split('|').flat_map(|word| {
-        let starts = |sign| word.match_indices(sign).map(|(at, _)| at);
-        let mut starts: Vec<_> = starts("https://").chain(starts("http://")).collect();
-        starts.sort_unstable();
-        let ends = starts.iter().skip(1).copied().chain([word.len()]);
-        let parts: Vec<_> = starts
-            .iter()
-            .zip(ends)
-            .map(|(from, to)| &word[*from..to])
-            .collect();
-        parts.into_iter().map(bare)
-    })
-}
-
-fn bare(address: &str) -> &str {
-    let count = |sign: char| address.matches(sign).count();
-    let mut round = count(')').saturating_sub(count('('));
-    let mut square = count(']').saturating_sub(count('['));
-    address.trim_end_matches(|c| match c {
-        ')' if round > 0 => {
-            round -= 1;
-            true
+/// Each address in `text` that begins with http:// or https://, up to a space, a
+/// quote, the next one after a comma or a bracket that it did not open itself.
+fn cited(text: &str) -> Vec<&str> {
+    let begins = |text: &str| text.starts_with("https://") || text.starts_with("http://");
+    let mut found = Vec::new();
+    let mut rest = text;
+    while let Some(from) = rest.find("http") {
+        rest = &rest[from..];
+        if !begins(rest) {
+            rest = &rest[4..];
+            continue;
         }
-        ']' if square > 0 => {
-            square -= 1;
-            true
-        }
-        _ => "([.,;:!?…*".contains(c),
-    })
+        let (mut round, mut square) = (0, 0);
+        let end = rest.char_indices().find(|(at, c)| {
+            match c {
+                '(' => round += 1,
+                ')' => round -= 1,
+                '[' => square += 1,
+                ']' => square -= 1,
+                ',' => return begins(&rest[at + 1..]),
+                _ => return c.is_whitespace() || "|\"`<>«»“”".contains(*c),
+            }
+            round < 0 || square < 0
+        });
+        let (address, after) = rest.split_at(end.map_or(rest.len(), |(at, _)| at));
+        found.push(address.trim_end_matches(|c| ".,;:!?…*'’".contains(c)));
+        rest = after;
+    }
+    found
 }
 
 /// Every address in `text`: what stands between spaces and quotes, and the parts
@@ -642,6 +639,8 @@ mod tests {
             format!("({planet},{other})"),
             format!("[{planet}]({planet}) [{other}]({other})"),
             format!("|({planet})|x|{other}|"),
+            format!("[1]({planet})[2]({other})"),
+            format!("\u{201c}({planet})\u{201d} \"{other}\""),
         ] {
             let named = Address::named_in(&text);
             for one in [planet, other] {
@@ -651,5 +650,8 @@ mod tests {
                 );
             }
         }
+        // An archive is named here, and not the page that it keeps.
+        let kept = Address::named_in("(https://archive.example/web/https://bank.example/)");
+        assert!(!kept.iter().any(|name| name.same(&address("bank.example"))));
     }
 }
