@@ -271,7 +271,7 @@ fn private(words: &str, typed: &[String]) -> bool {
 fn long_numbers(text: &str) -> Vec<String> {
     let mut numbers = vec![String::new()];
     // How many digits the last group had, what was written since, and whether
-    // only spaces stand between the groups of the number so far.
+    // only spaces and brackets stand between the groups of the number so far.
     let (mut group, mut since, mut spaced) = (0, String::new(), true);
     for part in text.split_inclusive(|c: char| !c.is_numeric()) {
         let digits: String = part.chars().filter(|c| c.is_numeric()).collect();
@@ -285,7 +285,8 @@ fn long_numbers(text: &str) -> Vec<String> {
                 && (!since.contains(char::is_whitespace) || spaced || size.min(group) >= 3);
             match numbers.last_mut().filter(|_| joined) {
                 Some(number) => {
-                    spaced = number.is_empty() || spaced && since.trim().is_empty();
+                    let apart = |c: char| c.is_whitespace() || "()".contains(c);
+                    spaced = number.is_empty() || spaced && since.chars().all(apart);
                     number.push_str(&digits);
                 }
                 None => {
@@ -534,6 +535,10 @@ mod tests {
             "rekening (12345678 9)",
             "rekening 12 34 56 78 90 12",
             "telepon (0813) 3456-7890",
+            "telepon (0813) 34 56 78 90",
+            "telepon (021) 345 67 89",
+            "telepon +62 (21) 345 67 89",
+            "telepon +33 (0)1 23 45 67 89",
             "npwp 01.234.567.8-901.000",
             "rekening 1234_5678:9012",
             "telepon 0813–3456–7890",
