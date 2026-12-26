@@ -18,7 +18,8 @@ import 'work.dart' show TextCaret;
 final _item = RegExp(r'^(\s*)([-*+•]|\d{1,9}[.)])\s+(\S.*)?$');
 final _divider = RegExp('^\\s*(-{3,}|\\*{3,}|_{3,})\\s*$_caret?\$');
 // The mark of a quoted line. Deeper than [_deepest], marks are shown as written.
-final _quoted = RegExp(r'^\s*>[ \t]?');
+// Before a digit or '=' it compares, as in ">= 90".
+final _quoted = RegExp(r'^\s*>(?![=\d])[ \t]?');
 const _deepest = 3;
 final _heading = RegExp(r'^#{1,6}\s+(\S.*)?$');
 // A table draws a cell for every column of its head in every row, also where
@@ -213,18 +214,24 @@ class AnswerText extends StatefulWidget {
           }
           blocks.add(plain(code));
         } else if (depth < _deepest && _quoted.hasMatch(line)) {
-          flush();
           final quoted = [line.replaceFirst(_quoted, '')];
-          while (i + 1 < lines.length && _quoted.hasMatch(lines[i + 1])) {
-            quoted.add(lines[++i].replaceFirst(_quoted, ''));
+          var end = i + 1;
+          while (end < lines.length && _quoted.hasMatch(lines[end])) {
+            quoted.add(lines[end++].replaceFirst(_quoted, ''));
           }
+          final words = quoted.any((line) => line.trim().isNotEmpty);
+          // Marks without a word quote nothing, so they are shown.
+          if (!words) paragraph.addAll(lines.sublist(i, end));
+          i = end - 1;
+          if (!words) continue;
+          flush();
           blocks.add(
             Container(
               key: const ValueKey('quote'),
               padding: const EdgeInsetsDirectional.only(start: 12),
               decoration: BoxDecoration(
                 border: BorderDirectional(
-                  start: BorderSide(color: c.line, width: 2),
+                  start: BorderSide(color: c.muted, width: 2),
                 ),
               ),
               child: Column(

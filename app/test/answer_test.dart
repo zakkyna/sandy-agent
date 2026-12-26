@@ -24,6 +24,23 @@ String words(WidgetTester tester) => tester
     .join('\n');
 
 void main() {
+  // Fault: from the second look on 26 December 2026. A limit at the start of a
+  // line was taken for a quote, and its sign disappeared.
+  testWidgets('a sign that compares stays as it is written', (tester) async {
+    for (final written in [
+      '>= 90: pujian',
+      '>75: lulus',
+      '>',
+      'Nilai:\n>= 90: pujian\n>75: lulus',
+    ]) {
+      await show(tester, AnswerText(written));
+      expect(words(tester), written);
+      expect(find.byKey(const ValueKey('quote')), findsNothing);
+    }
+    await show(tester, const AnswerText('>\n>'));
+    expect(words(tester), '>\n>');
+  });
+
   // Use: words that are still being written look like the answer and can go
   // away again when a step follows. Fainter, they are seen to be unfinished.
   testWidgets('unfinished words are fainter than an answer', (tester) async {
