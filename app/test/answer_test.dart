@@ -1,4 +1,6 @@
+import 'package:flutter/gestures.dart';
 import 'package:flutter/rendering.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:sandy/markdown.dart';
@@ -21,6 +23,33 @@ String words(WidgetTester tester) => tester
     .widgetList<RichText>(find.byType(RichText))
     .map((text) => text.text.toPlainText(includePlaceholders: false))
     .join('\n');
+
+/// What the clipboard has after the mouse went from [from] to [to] and Copy was
+/// pressed.
+Future<String?> copied(WidgetTester tester, Offset from, Offset to) async {
+  String? clipboard;
+  final messages = tester.binding.defaultBinaryMessenger;
+  messages.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+    if (call.method == 'Clipboard.setData') {
+      clipboard = (call.arguments as Map)['text'] as String?;
+    }
+    return null;
+  });
+  final mouse = await tester.startGesture(from, kind: PointerDeviceKind.mouse);
+  await tester.pump();
+  await mouse.moveTo(from + const Offset(4, 0));
+  await tester.pump();
+  await mouse.moveTo(to);
+  await tester.pump();
+  await mouse.up();
+  await tester.pump();
+  await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+  await tester.sendKeyEvent(LogicalKeyboardKey.keyC);
+  await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+  await tester.pump();
+  messages.setMockMethodCallHandler(SystemChannels.platform, null);
+  return clipboard;
+}
 
 void main() {
   // Use: words that are still being written look like the answer and can go
@@ -110,5 +139,112 @@ void main() {
         text.left,
       );
     }
+  });
+
+  // Use: a message made with Sandy is pasted into a group, and a table into a
+  // sheet. Fault: every line of it ran into the next one.
+  testWidgets(
+    'a copied answer keeps its lines and its cells',
+    variant: TargetPlatformVariant.only(TargetPlatform.macOS),
+    (tester) async {
+      await show(
+        tester,
+        const AnswerText(
+          'Dear neighbours,\n\nWe meet on **Friday** at seven.\nBe on time.\n\n'
+          '# Bring\n\n1. A torch\n2. A long coat, as the nights are cold at the '
+          'gate by the river\n\n- warm clothes\n  - gloves\n\n'
+          '| Day | Who | Where |\n| --- | --- | --- |\n'
+          '| Monday | | the gate by the river, beside the old mango tree |\n'
+          '| Tuesday | **Siti** | |\n\n```\na = 1\nb = 2\n```\n\nBest wishes',
+        ),
+      );
+      final answer = tester.getRect(find.byType(AnswerText));
+      expect(
+        await copied(
+          tester,
+          answer.topLeft + const Offset(1, 8),
+          answer.bottomRight - const Offset(2, 2),
+        ),
+        'Dear neighbours,\nWe meet on Friday at seven.\nBe on time.\nBring\n'
+        '1. A torch\n2. A long coat, as the nights are cold at the gate by the '
+        'river\n• warm clothes\n• gloves\nDay\tWho\tWhere\n'
+        'Monday\t\tthe gate by the river, beside the old mango tree\n'
+        'Tuesday\tSiti\t\na = 1\nb = 2\nBest wishes',
+      );
+      // A few words are only these.
+      await show(tester, const AnswerText('We meet on **Friday** at seven'));
+      final line = tester.getRect(find.byType(RichText));
+      expect(
+        await copied(
+          tester,
+          line.centerLeft + const Offset(1, 0),
+          tester.getCenter(find.byType(RichText)),
+        ),
+        'We meet on Fr',
+      );
+    },
+  );
+
+  // Fault: the drive of 27 December 2026. A table of twelve months was cut
+  // between two columns and looked as if it ended in July.
+  testWidgets('a table that goes on has a bar under it', (tester) async {
+    String table(int columns) => [
+      for (final row in ['Month', '---', '25.000'])
+        '| ${List.filled(columns, row).join(' | ')} |',
+    ].join('\n');
+    await show(
+      tester,
+      AnswerText('${table(12)}\n\n${table(2)}\n\nThat is all'),
+    );
+    await tester.pumpAndSettle();
+    Finder bar(int which) => find.descendant(
+      of: find.byType(RawScrollbar).at(which),
+      matching: find.byType(CustomPaint),
+    );
+    const c = SandyColors.light;
+    expect(
+      bar(0).first,
+      paints
+        ..rrect(color: c.line)
+        ..rrect(color: c.muted),
+    );
+    expect(bar(1).first, isNot(paints..rrect()));
+    // Not over the last line, nor over what follows.
+    final whole = tester.getRect(find.byType(RawScrollbar).first);
+    expect(
+      tester.getRect(find.byType(Table).first).bottom,
+      lessThanOrEqualTo(whole.bottom - 6),
+    );
+    expect(
+      tester.getRect(find.byType(Table).at(1)).top,
+      greaterThanOrEqualTo(whole.bottom),
+    );
+    // The mouse takes it to the last month, and marks nothing on the way.
+    final across = tester
+        .state<ScrollableState>(
+          find.descendant(
+            of: find.byType(RawScrollbar).first,
+            matching: find.byType(Scrollable),
+          ),
+        )
+        .position;
+    final mouse = await tester.startGesture(
+      whole.bottomLeft + const Offset(20, -3),
+      kind: PointerDeviceKind.mouse,
+    );
+    for (var step = 0; step < 10; step++) {
+      await mouse.moveBy(const Offset(40, 0));
+      await tester.pump();
+    }
+    await mouse.up();
+    await tester.pumpAndSettle();
+    expect(across.pixels, across.maxScrollExtent);
+    expect(across.maxScrollExtent, greaterThan(0));
+    expect(
+      tester.allRenderObjects.whereType<RenderParagraph>().expand(
+        (paragraph) => paragraph.selections,
+      ),
+      isEmpty,
+    );
   });
 }
