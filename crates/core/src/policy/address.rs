@@ -97,9 +97,20 @@ impl Address {
         self.any_in(text, |written| written.same(self))
     }
 
-    /// Whether `text` names the site of this address and no page of it.
-    pub fn site_stands_in(&self, text: &str) -> bool {
-        self.any_in(text, |written| written.plain() == [self.plain()[0], "", ""])
+    /// Every address that was written in `text`, for one who looks for many.
+    pub fn all_in(text: &str) -> Vec<Self> {
+        written(text).collect()
+    }
+
+    /// Whether this names a site and no page of it, and `page` is one of its pages.
+    pub fn is_site_of(&self, page: &Self) -> bool {
+        let [site, path, query] = self.plain();
+        let host = page.plain()[0];
+        let within = || {
+            host.strip_suffix(site)
+                .is_some_and(|sub| sub.ends_with('.'))
+        };
+        [path, query] == ["", ""] && (host == site || within())
     }
 
     /// Whether whoever wrote `text` knows this address: it stands there, or one

@@ -845,7 +845,7 @@ void main() {
   });
 
   // Use: a person reads an answer with its sources on a phone. In brackets the
-  // site is enough, as the list below has the whole address. An address that the
+  // site is enough, as the list below opens the page. An address that the
   // person asked for stays whole, and so does one that nobody looked at.
   test('an address in brackets is shown by its site', () {
     const page = 'https://www.bank.example/kurs/hari-ini?mata=usd';
@@ -861,8 +861,21 @@ void main() {
       ('[bank.example]($page)', 'bank.example'),
       ('Ini tautannya: $page', 'Ini tautannya: $page'),
       ('Lihat (https://lain.example/x)', 'Lihat (https://lain.example/x)'),
+      ('($page), ($page)', '(bank.example), (bank.example)'),
+      (
+        '|[bank.example]($page)|[Kurs]($page)|',
+        '|bank.example|[Kurs](bank.example)|',
+      ),
     ]) {
       expect(citedBySite(text, sources), shown);
+    }
+    // Use: a person asks for links to paste into their own site.
+    for (final code in [
+      '```\n[Kurs]($page)\n```',
+      '```\n($page)',
+      '`($page)`',
+    ]) {
+      expect(citedBySite(code, sources), code);
     }
   });
 

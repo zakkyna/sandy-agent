@@ -1,26 +1,31 @@
 [
   {
     "name": "a new chat without a brain",
+    "origin": "Use: a person opens Sandy for the first time",
     "request": {"protocol":{"major":1,"minor":0},"operation":"GetChat","channelId":"general"},
     "reply": {"status":"ok","protocol":{"major":1,"minor":0},"chat":{"channelId":"general","revision":"0","brain":{"state":"missing"},"turns":[]}}
   },
   {
     "name": "start the sign-in",
+    "origin": "Use: a person connects an AI",
     "request": {"protocol":{"major":1,"minor":0},"operation":"ControlBrain","authorityGeneration":"1","control":"sign_in","with":"chatgpt"},
     "reply": {"status":"ok","protocol":{"major":1,"minor":0},"brain":{"state":"signing_in","address":"https://auth.openai.com/api/accounts/authorize?client_id=dynamic_agent_client&response_type=code&redirect_uri=http%3A%2F%2F127.0.0.1%3A1455%2Fauth%2Fcallback&state=example"}}
   },
   {
     "name": "cancel the sign-in",
+    "origin": "Use: a person changes their mind about the sign-in",
     "request": {"protocol":{"major":1,"minor":0},"operation":"ControlBrain","authorityGeneration":"1","control":"cancel"},
     "reply": {"status":"ok","protocol":{"major":1,"minor":0},"brain":{"state":"missing"}}
   },
   {
     "name": "sign out",
+    "origin": "Use: a person takes back the access",
     "request": {"protocol":{"major":1,"minor":0},"operation":"ControlBrain","authorityGeneration":"1","control":"sign_out"},
     "reply": {"status":"ok","protocol":{"major":1,"minor":0},"brain":{"state":"missing"}}
   },
   {
     "name": "the person said no in the browser and a request waits for a brain",
+    "origin": "Use: a person refuses the sign-in after writing a request",
     "request": {"protocol":{"major":1,"minor":0},"operation":"GetChat","channelId":"general"},
     "reply": {"status":"ok","protocol":{"major":1,"minor":0},"chat":{"channelId":"general","revision":"5d0c","brain":{"state":"missing","problem":"declined"},"turns":[
       {"messageId":"msg_1","parts":[{"kind":"text","text":"Make this message to my landlady more polite: the tap still leaks!","marks":[]}],"work":{"workId":"wrk_1","state":"needs_review","revision":"1","trouble":{"code":"needs_brain"}}}
@@ -28,6 +33,7 @@
   },
   {
     "name": "reading a file",
+    "origin": "Use: a person watches Sandy work on their file",
     "request": {"protocol":{"major":1,"minor":0},"operation":"GetChat","channelId":"general"},
     "reply": {"status":"ok","protocol":{"major":1,"minor":0},"chat":{"channelId":"general","revision":"71e9","brain":{"state":"ready","with":"chatgpt"},"turns":[
       {"messageId":"msg_1","parts":[{"kind":"text","text":"Berapa yang harus saya bayar, dan kapan?","marks":[]},{"kind":"attachment","itemId":"item_1","name":"tagihan.pdf","version":"1","digest":"sha256:0f2f32739a4a5b01074b1ccc7becf97f45146948d8fc2b57e9c8ad2d84e6c72d"}],"work":{"workId":"wrk_1","state":"running","revision":"1","doing":{"kind":"read","file":"tagihan.pdf"}}}
@@ -35,6 +41,7 @@
   },
   {
     "name": "an answer with two files, a correction at work and a message that waits",
+    "origin": "Use: a person corrects a result and writes on",
     "request": {"protocol":{"major":1,"minor":0},"operation":"GetChat","channelId":"general"},
     "reply": {"status":"ok","protocol":{"major":1,"minor":0},"chat":{"channelId":"general","revision":"c4aa","brain":{"state":"ready","with":"chatgpt"},"turns":[
       {"messageId":"msg_1","parts":[{"kind":"text","text":"Split the trip costs and give me a page for each of us","marks":[]},{"kind":"attachment","itemId":"item_1","name":"notes.txt","version":"1","digest":"sha256:0f2f32739a4a5b01074b1ccc7becf97f45146948d8fc2b57e9c8ad2d84e6c72d"}],"work":{"workId":"wrk_1","state":"finished","revision":"1"},"reply":{"text":"Ana owes Budi 120,000. I was not sure whether the taxi was shared, so I split it.","files":[
@@ -47,6 +54,7 @@
   },
   {
     "name": "a changed file says what changed",
+    "origin": "Use: a person asks for a change and checks it",
     "request": {"protocol":{"major":1,"minor":0},"operation":"GetChat","channelId":"general"},
     "reply": {"status":"ok","protocol":{"major":1,"minor":0},"chat":{"channelId":"general","revision":"b8d0","brain":{"state":"ready","with":"chatgpt"},"turns":[
       {"messageId":"msg_1","parts":[{"kind":"text","text":"Sugar costs 19,000 now, oil is new and we no longer sell salt","marks":[]},{"kind":"attachment","itemId":"item_1","name":"prices.csv","version":"1","digest":"sha256:0f2f32739a4a5b01074b1ccc7becf97f45146948d8fc2b57e9c8ad2d84e6c72d"}],"work":{"workId":"wrk_1","state":"finished","revision":"1"},"reply":{"text":"Here is the new list.","files":[
@@ -56,6 +64,7 @@
   },
   {
     "name": "a file could not be opened",
+    "origin": "Fault: a file is damaged",
     "request": {"protocol":{"major":1,"minor":0},"operation":"GetChat","channelId":"general"},
     "reply": {"status":"ok","protocol":{"major":1,"minor":0},"chat":{"channelId":"general","revision":"c1a4","brain":{"state":"ready","with":"chatgpt"},"turns":[
       {"messageId":"msg_1","parts":[{"kind":"text","text":"What is the total on these?","marks":[]},{"kind":"attachment","itemId":"item_1","name":"note.txt","version":"1","digest":"sha256:0f2f32739a4a5b01074b1ccc7becf97f45146948d8fc2b57e9c8ad2d84e6c72d"},{"kind":"attachment","itemId":"item_2","name":"bill.pdf","version":"1","digest":"sha256:9b2f32739a4a5b01074b1ccc7becf97f45146948d8fc2b57e9c8ad2d84e6c72d"}],"work":{"workId":"wrk_1","state":"finished","revision":"1"},"reply":{"text":"The note says 40,000. The bill would not open.","files":[],"did":[{"kind":"read","times":1,"files":["note.txt"],"unread":["bill.pdf"]}]}}
@@ -63,6 +72,7 @@
   },
   {
     "name": "the limit is reached",
+    "origin": "Fault: the free use of the day is over",
     "request": {"protocol":{"major":1,"minor":0},"operation":"GetChat","channelId":"general"},
     "reply": {"status":"ok","protocol":{"major":1,"minor":0},"chat":{"channelId":"general","revision":"e210","brain":{"state":"ready","with":"chatgpt"},"turns":[
       {"messageId":"msg_1","parts":[{"kind":"text","text":"Explain fractions to my son","marks":[]}],"work":{"workId":"wrk_1","state":"needs_review","revision":"1","trouble":{"code":"limit","until":1798322580000}}}
@@ -70,26 +80,31 @@
   },
   {
     "name": "part of a file",
+    "origin": "Use: a person opens a finished file",
     "request": {"protocol":{"major":1,"minor":0},"operation":"ReadFile","fileId":"file_2","offset":0,"length":32768},
     "reply": {"status":"ok","protocol":{"major":1,"minor":0},"data":"bmFtZSxhbW91bnQK"}
   },
   {
     "name": "part of the picture of its first page",
+    "origin": "Use: a person looks at a finished file",
     "request": {"protocol":{"major":1,"minor":0},"operation":"ReadFile","fileId":"file_1","page":1,"offset":0,"length":32768},
     "reply": {"status":"ok","protocol":{"major":1,"minor":0},"data":"iVBORw0KGgo="}
   },
   {
     "name": "a file that is not there any more",
+    "origin": "Fault: a file is gone from the disk",
     "request": {"protocol":{"major":1,"minor":0},"operation":"ReadFile","fileId":"file_9","offset":0,"length":32768},
     "reply": {"status":"refused","protocol":{"major":1,"minor":0},"code":"unavailable"}
   },
   {
     "name": "a request at a quick pace",
+    "origin": "Use: a person wants a short answer soon",
     "request": {"protocol":{"major":1,"minor":0},"operation":"SubmitMessage","commandId":"c9","authorityGeneration":"1","channelId":"general","clientMessageId":"m9","draft":{"draftId":"d9","revision":"1"},"parts":[{"kind":"text","text":"Buatkan jadwal ronda Januari","marks":[]}],"pace":"quick"},
     "reply": {"status":"ok","protocol":{"major":1,"minor":0},"receipt":{"commandId":"c9","change":"chg_9","message":{"messageId":"msg_9","channelId":"general","clientMessageId":"m9"},"work":[{"workId":"wrk_9","state":"pending"}],"interpretation":"pending","draft":{"draftId":"d9","revision":"1"}}}
   },
   {
     "name": "an answer while it is written, after the finished steps",
+    "origin": "Use: a person watches the answer being written",
     "request": {"protocol":{"major":1,"minor":0},"operation":"GetChat","channelId":"general"},
     "reply": {"status":"ok","protocol":{"major":1,"minor":0},"chat":{"channelId":"general","revision":"d907","brain":{"state":"ready","with":"openrouter","free":{"used":6,"left":44}},"turns":[
       {"messageId":"msg_9","parts":[{"kind":"text","text":"Buatkan jadwal ronda Januari","marks":[]}],

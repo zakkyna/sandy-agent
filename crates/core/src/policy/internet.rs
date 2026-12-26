@@ -283,16 +283,22 @@ fn long_numbers(text: &str) -> Vec<String> {
     // only spaces and brackets stand between the groups of the number so far.
     let (mut group, mut since, mut spaced) = (0, String::new(), true);
     let mut last = String::new();
-    for part in text.split_inclusive(|c: char| !c.is_numeric()) {
+    let mut parts = text.split_inclusive(|c: char| !c.is_numeric()).peekable();
+    while let Some(part) = parts.next() {
         let digits: String = part.chars().filter(|c| c.is_numeric()).collect();
         if !digits.is_empty() {
             let size = digits.chars().count();
             // A comma stands before thousands and before cents. A space also stands
             // between a date and an amount, so after other signs it joins no group
-            // of one or two digits. After commas a point stands before cents.
+            // of one or two digits. After commas a point stands before cents, and
+            // no more digits follow those.
             let wide = spaced || since == last;
+            let goes_on = parts
+                .peek()
+                .is_some_and(|next| next.starts_with(char::is_numeric));
+            let cents = since == "." && last == "," && size <= 2 && !goes_on;
             let joined = since == "," && size >= 3
-                || (since != "." || last != ",")
+                || !cents
                     && since.chars().count() <= if wide { 3 } else { 2 }
                     && since.chars().all(|c| !c.is_alphanumeric() && c != ',')
                     && (!since.contains(char::is_whitespace) || spaced || size.min(group) >= 3);
@@ -562,6 +568,8 @@ mod tests {
             "npwp 01.234.567.8-901.000",
             "rekening 1234_5678:9012",
             "saldo 1,234,567,890.00",
+            "NPWP 01,234,567.8-901.000",
+            "kartu 123,456.789.012",
             "telepon 0813–3456–7890",
             "telepon 0813 - 3456 - 7890",
             "rekening 123 / 456 / 7890",
@@ -586,6 +594,7 @@ mod tests {
             "kurs 26 12 2026",
             "harga 12.500.000,00",
             "harga 12,500,000.00",
+            "harga 12,500,000.00/bulan",
             "harga 500,000, 750,000",
             "buka 26/12/2026 08:00-17:30",
             "harga emas 26/12/2026 - 16.250",
