@@ -216,6 +216,35 @@ String _told(bool id) => [
               'the leader of the group before 6 pm.',
 ].join('\n\n');
 
+String _dues(bool id) {
+  final months = id
+      ? 'Jan Feb Mar Apr Mei Jun Jul Agu Sep Okt Nov Des'
+      : 'Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec';
+  String row(String name, Iterable<String> cells) =>
+      '| $name | ${cells.join(' | ')} |';
+  return [
+    id ? 'Iuran ronda tahun 2027:' : 'The dues for the watch in 2027:',
+    '',
+    row(id ? 'Nama' : 'Name', months.split(' ')),
+    row('---', List.filled(12, '---')),
+    for (final name in ['Bambang', 'Ratna', 'Yohanes', 'Dewi'])
+      row(name, List.filled(12, '25.000')),
+    '',
+    id
+        ? 'Jumlahnya sama untuk setiap warga. Ringkasnya:'
+        : 'It is the same for every neighbour. In short:',
+    '',
+    if (id) '| Warga | Setahun |' else '| Neighbour | A year |',
+    '| --- | --- |',
+    '| Bambang | 300.000 |',
+    '| Ratna | 300.000 |',
+    '',
+    id
+        ? 'Yang membayar setahun sekaligus cukup datang sekali.'
+        : 'Whoever pays for the whole year comes only once.',
+  ].join('\n');
+}
+
 const _steps = [
   {'kind': 'read', 'count': 3, 'millis': 1200},
   {'kind': 'write', 'file': 'Jadwal ronda Januari.pdf', 'millis': 9100},
@@ -512,6 +541,27 @@ void main() {
       stage.files.drop(_files);
       await settle(tester);
     },
+    // Files written one after another are one step.
+    'set': (tester, stage) async => stage.host.show(
+      turns: writes(stage, [
+        _steps.first,
+        {
+          'kind': 'write',
+          'file': 'Daftar hadir.txt',
+          'count': 3,
+          'millis': 9100,
+        },
+        _steps.last,
+      ]),
+    ),
+    // Twelve months are wider than the talk, two columns are not.
+    'table': (tester, stage) async => stage.host.show(
+      turns: _talk(
+        stage.id,
+        work('finished'),
+        answer(_dues(stage.id), did: const []),
+      ),
+    ),
     // The plus menu while nothing is searched for.
     'search': (tester, stage) async {
       stage.host

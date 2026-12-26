@@ -5,7 +5,7 @@ library;
 
 import 'dart:math' as math;
 
-import 'package:flutter/rendering.dart' show Selectable;
+import 'package:flutter/rendering.dart' show Selectable, SelectedContent;
 import 'package:material_ui/material_ui.dart';
 
 import 'client.dart';
@@ -223,9 +223,8 @@ class AnswerText extends StatefulWidget {
         }
         room -= size;
         blocks.add(
-          SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            child: Table(
+          _WideTable(
+            Table(
               defaultColumnWidth: const IntrinsicColumnWidth(),
               border: TableBorder(
                 horizontalInside: BorderSide(color: c.line),
@@ -244,7 +243,9 @@ class AnswerText extends StatefulWidget {
                             6,
                           ),
                           child: rich(
-                            n < row.length ? row[n] : '',
+                            // Nothing at all cannot be marked, and its column
+                            // would be missing where the table is copied.
+                            n < row.length && row[n] != '' ? row[n] : ' ',
                             r == 0 ? strong : style,
                           ),
                         ),
@@ -369,9 +370,57 @@ class _AnswerTextState extends State<AnswerText> {
   );
 }
 
+/// A table is as wide as its words. Where that is more than there is room for, a
+/// bar under it says that it goes on.
+class _WideTable extends StatefulWidget {
+  const _WideTable(this.table);
+  final Table table;
+
+  @override
+  State<_WideTable> createState() => _WideTableState();
+}
+
+class _WideTableState extends State<_WideTable> {
+  final _across = ScrollController();
+  final _marking = _Marking(beside: '\t');
+
+  @override
+  void dispose() {
+    _across.dispose();
+    _marking.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => RawScrollbar(
+    controller: _across,
+    thumbVisibility: true,
+    trackVisibility: true,
+    thumbColor: SandyColors.of(context).muted,
+    trackColor: SandyColors.of(context).line,
+    trackBorderColor: Colors.transparent,
+    thickness: 6,
+    radius: const Radius.circular(3),
+    trackRadius: const Radius.circular(3),
+    child: SingleChildScrollView(
+      controller: _across,
+      scrollDirection: Axis.horizontal,
+      // Where the bar is.
+      padding: const EdgeInsets.only(bottom: 10),
+      child: SelectionContainer(delegate: _marking, child: widget.table),
+    ),
+  );
+}
+
 /// Marked words stay the same ones while others are added or moved. Flutter
 /// keeps where on the screen they stood, and would mark what stands there now.
 class _Marking extends StaticSelectionContainerDelegate {
+  _Marking({this.beside = ' '});
+
+  /// Stands in the copied words between two pieces of one line: a number and
+  /// its words, or the cells of a table, which a sheet takes apart at a tab.
+  final String beside;
+
   /// The paragraphs in which the marking starts and ends, and where in them.
   final _edges = <bool, (int, Offset)>{};
 
@@ -388,6 +437,27 @@ class _Marking extends StaticSelectionContainerDelegate {
         );
       }
     }
+  }
+
+  /// What stands lower begins a line of its own.
+  @override
+  SelectedContent? getSelectedContent() {
+    final words = StringBuffer();
+    Rect? before;
+    for (final one in selectables) {
+      final marked = one.getSelectedContent()?.plainText ?? '';
+      if (marked.isEmpty) continue;
+      final place = MatrixUtils.transformRect(
+        one.getTransformTo(null),
+        one.boundingBoxes.reduce((a, b) => a.expandToInclude(b)),
+      );
+      if (before != null) {
+        words.write(place.top >= before.bottom - 1 ? '\n' : beside);
+      }
+      words.write(marked == ' ' ? '' : marked);
+      before = place;
+    }
+    return before == null ? null : SelectedContent(plainText: '$words');
   }
 
   @override
