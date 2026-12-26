@@ -21,7 +21,7 @@ use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -1675,7 +1675,11 @@ fn not_begun() -> Reply {
 /// An answer that comes after `beats` of `meanwhile`, longer than the shorter
 /// silence.
 fn late(meanwhile: Value) -> Reply {
-    let Reply::Events(answer) = hi() else {
+    after(meanwhile, hi())
+}
+
+fn after(meanwhile: Value, reply: Reply) -> Reply {
+    let Reply::Events(answer) = reply else {
         panic!("events");
     };
     let mut events = vec![meanwhile; 12];
@@ -1840,6 +1844,128 @@ fn a_slow_model_goes_on_when_the_one_that_stood_in_cannot() {
         "{turn}"
     );
     assert_eq!(openrouter.models_asked(), [GLM, GEMMA, GEMMA, FLINT, GLM]);
+}
+
+/// The one job of this desk, when no model could do it, and once more a minute
+/// later, when those that had no room have rested.
+fn a_minute_later(desk: &Desk, brain: &Connection, meanwhile: impl FnOnce()) -> Value {
+    run_until_idle(desk.workspace(), brain, &Bench::default());
+    let turn = desk.turn(0);
+    assert_eq!(turn["work"]["trouble"]["code"], "busy", "{turn}");
+    meanwhile();
+    brain.end_rests();
+    desk.clock.0.fetch_add(60_001, Ordering::SeqCst);
+    run_until_idle(desk.workspace(), brain, &Bench::default());
+    desk.turn(0)
+}
+
+// Use: the same day. The first model does not begin, and the others have no room
+// for a moment. They say at once whether they have room again, so they are asked
+// before anybody waits minutes for the silent one.
+#[test]
+fn who_had_no_room_is_asked_before_the_long_wait() {
+    for (pace, began, order) in [
+        ("careful", false, vec![GLM, GEMMA, FLINT, GEMMA]),
+        ("quick", false, vec![SMALL, GEMMA, GLM, GEMMA]),
+        // Another one stood in for a step, and then had no more room.
+        ("careful", true, vec![GLM, GEMMA, GEMMA, FLINT, GEMMA]),
+    ] {
+        let openrouter = Pretend::new();
+        let brain = impatient(&openrouter);
+        let full = Arc::new(AtomicBool::new(true));
+        let (silent, is_full, mut began) = (order[0], full.clone(), began);
+        openrouter.answer(move |body| match body["model"].as_str() {
+            Some(model) if model == silent => not_begun(),
+            _ if std::mem::take(&mut began) => calls("{}"),
+            _ if is_full.load(Ordering::SeqCst) => no_room(),
+            _ => hi(),
+        });
+        let desk = Desk::new();
+        send(&desk, 1, Some(pace));
+        let turn = a_minute_later(&desk, &brain, || full.store(false, Ordering::SeqCst));
+        assert_eq!(turn["reply"]["text"], "hi", "{turn}");
+        assert_eq!(openrouter.models_asked(), order, "{pace}");
+    }
+}
+
+// Use: the same day, and the others still have no room a minute later. The slow
+// model is asked after them, within the requests of one step, and does the job.
+// Its next step is asked of it first.
+#[test]
+fn a_slow_model_does_the_job_at_both_paces() {
+    for (pace, order) in [
+        ("careful", [GLM, GEMMA, FLINT, GEMMA, FLINT, GLM, GLM]),
+        ("quick", [SMALL, GEMMA, GLM, GEMMA, GLM, SMALL, SMALL]),
+    ] {
+        let openrouter = Pretend::new();
+        let brain = Arc::new(impatient(&openrouter));
+        let (slow, rested, mut asked) = (order[0], brain.clone(), 0);
+        openrouter.answer(move |body| {
+            if body["model"] != slow {
+                return no_room();
+            }
+            asked += 1;
+            // Its steps take longer than the others rest.
+            rested.end_rests();
+            after(Value::Null, if asked < 3 { calls("{}") } else { hi() })
+        });
+        let desk = Desk::new();
+        send(&desk, 1, Some(pace));
+        let turn = a_minute_later(&desk, &brain, || {});
+        assert_eq!(turn["reply"]["text"], "hi", "{turn}");
+        assert_eq!(openrouter.models_asked(), order, "{pace}");
+    }
+}
+
+// Use: the same day. A careful request left the silent model. A quick one finds
+// no room for a moment, and is then answered by a quick model.
+#[test]
+fn a_quick_request_does_not_wait_for_a_model_that_a_careful_one_left() {
+    let openrouter = Pretend::new();
+    let brain = impatient(&openrouter);
+    let full = Arc::new(AtomicBool::new(false));
+    let is_full = full.clone();
+    openrouter.answer(move |body| match body["model"].as_str() {
+        Some(GLM) => not_begun(),
+        _ if is_full.load(Ordering::SeqCst) => no_room(),
+        _ => hi(),
+    });
+    assert_eq!(ask(&brain).unwrap().say, "hi");
+    let desk = Desk::new();
+    send(&desk, 1, Some("quick"));
+    full.store(true, Ordering::SeqCst);
+    let turn = a_minute_later(&desk, &brain, || full.store(false, Ordering::SeqCst));
+    assert_eq!(turn["reply"]["text"], "hi", "{turn}");
+    assert_eq!(
+        openrouter.models_asked(),
+        [GLM, GEMMA, SMALL, GEMMA, FLINT, SMALL]
+    );
+}
+
+// Use: the same day. The first model stays silent for the long wait too. When it
+// has rested it is left early again, as another does the job.
+#[test]
+fn a_model_that_stayed_silent_is_not_given_the_long_wait_again() {
+    let openrouter = Pretend::new();
+    let brain = impatient(&openrouter);
+    let failing = Arc::new(AtomicBool::new(true));
+    let fails = failing.clone();
+    openrouter.answer(move |body| match body["model"].as_str() {
+        Some(GLM) => not_begun(),
+        _ if fails.load(Ordering::SeqCst) => refusal(500, "", json!({})),
+        _ => hi(),
+    });
+    assert_eq!(ask(&brain), Err(Trouble::Failed));
+    failing.store(false, Ordering::SeqCst);
+    assert_eq!(ask(&brain).unwrap().say, "hi");
+    brain.end_rests();
+    let started = Instant::now();
+    assert_eq!(ask(&brain).unwrap().say, "hi");
+    assert!(started.elapsed() < LAST, "{:?}", started.elapsed());
+    assert_eq!(
+        openrouter.models_asked(),
+        [GLM, GEMMA, FLINT, GLM, GEMMA, GLM, GEMMA]
+    );
 }
 
 // Use: the last free requests of a day, with a slow first model. Leaving it

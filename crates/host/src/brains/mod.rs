@@ -112,9 +112,10 @@ struct State {
     resting: HashMap<&'static str, Rest>,
     /// The models that were left before they began, since they were last asked.
     left: HashSet<&'static str>,
-    /// Those of them that no other could stand in for at that pace, and until
-    /// when they are waited for, in milliseconds since 1970.
-    patient: HashMap<(&'static str, Pace), u64>,
+    /// Those of them that no other could stand in for at that pace: until when
+    /// they are waited for, in milliseconds since 1970, and whether the others
+    /// only had no room.
+    patient: HashMap<(&'static str, Pace), (u64, bool)>,
     /// When each free model failed lately, in milliseconds since 1970.
     failed: HashMap<&'static str, Vec<u64>>,
     /// Moves when the person signs in or out, so that an older request does not
@@ -230,6 +231,12 @@ impl Connection {
     #[doc(hidden)]
     pub fn wait_for(&self, next: Duration, last: Duration) {
         self.inner.lock().silence = (next, last);
+    }
+
+    /// A test lets the time pass that models rest.
+    #[doc(hidden)]
+    pub fn end_rests(&self) {
+        self.inner.lock().resting.clear();
     }
 
     pub fn state(&self) -> BrainState {
@@ -600,9 +607,11 @@ impl Inner {
             return result;
         }
         let now = responses::now_ms();
+        let no_room = matches!(result, Err(Trouble::Busy { .. }));
         for model in left {
             state.resting.remove(model);
-            state.patient.insert((model, pace), now + PATIENT);
+            let patient = (now + PATIENT, no_room);
+            state.patient.insert((model, pace), patient);
         }
         // Whatever the others said, the job is not over and has nobody's rest to
         // wait for.
@@ -654,30 +663,41 @@ impl Inner {
         let named = openrouter::fit(models, talk, &listed);
         let none = named.is_empty();
         let mut models = named.clone();
-        let patient: Vec<&str> = {
+        let patient: HashMap<&str, bool> = {
             let mut state = inner.lock();
             // A list that names none of ours is read again the next time.
             state.listed = (!none).then_some(listed);
             let now = responses::now_ms();
             state.resting.retain(|_, rest| rest.until > now);
             models.retain(|free| !state.resting.contains_key(free.model));
-            state.patient.retain(|_, until| *until > now);
-            let patient = state.patient.keys().filter(|(_, of)| *of == pace);
-            patient.map(|(model, _)| *model).collect()
+            state.patient.retain(|_, (until, _)| *until > now);
+            let patient = state.patient.iter().filter(|((_, of), _)| *of == pace);
+            patient
+                .map(|((model, _), (_, no_room))| (*model, *no_room))
+                .collect()
         };
         // The model that made the job's last step goes on, among those that can
         // see what there is to see. One that no other could stand in for comes
-        // before it.
+        // before it, but after those that only had no room: they say at once
+        // whether they have it now.
         let last = last_model(talk);
         let pictures = openrouter::pictures(talk);
         models.sort_by_key(|free| {
             let other = last.as_deref() != Some(free.model);
-            (
-                pictures && !free.pictures,
-                !patient.contains(&free.model),
-                other,
-            )
+            let turn = match patient.get(free.model) {
+                Some(no_room) if *no_room && other => 2,
+                Some(_) => 0,
+                None => 1,
+            };
+            (pictures && !free.pictures, turn, other)
         });
+        // Its turn comes within the requests of a step.
+        let most = openrouter::AT_MOST as usize;
+        let mut beyond = models.iter().skip(most);
+        if let Some(at) = beyond.position(|free| patient.contains_key(free.model)) {
+            let slow = models.remove(most + at);
+            models.insert(most - 1, slow);
+        }
         let connected = || inner.lock().epoch == epoch;
         let asked = openrouter::Asked {
             connected: &connected,
@@ -712,7 +732,7 @@ impl Inner {
                 });
                 asked
                     .spare
-                    .set(other && enough && !patient.contains(&model));
+                    .set(other && enough && !patient.contains_key(model));
                 if state.refused.contains(&(model, shown)) {
                     Some(openrouter::Sight::Refused)
                 } else {
@@ -775,6 +795,9 @@ impl Inner {
                     state.rest(model, SILENT_REST, false);
                     if early {
                         state.left.insert(model);
+                    } else {
+                        // It had the longer wait.
+                        state.patient.remove(&(model, pace));
                     }
                 }
                 Err(openrouter::No::Failed) => {
