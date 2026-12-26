@@ -107,22 +107,36 @@ class SheetSize {
   /// In little [room] the pages are cut lower, so that the words and the
   /// buttons below them still fit.
   SheetSize.of(BuildContext context, this._room)
-    : _narrow = MediaQuery.sizeOf(context).width <= 480,
+    : _window = MediaQuery.sizeOf(context).width,
       _scaler = MediaQuery.textScalerOf(context);
-  final bool _narrow;
+  final double _window;
   final TextScaler _scaler;
   final double _room;
 
-  double get width => _narrow ? 96 : 112;
+  bool get _narrow => _window <= 480;
+
+  /// So that three sheets stand side by side on the smallest phones too.
+  bool get _slim => _window < 372;
+
+  double get width => _slim
+      ? 88
+      : _narrow
+      ? 96
+      : 112;
   double get page =>
       (_room - over - _words).clamp(40, _narrow ? 113.0 : 132.0).toDouble();
-  double get gap => _narrow ? 4 : 20;
+  double get gap => _slim
+      ? 6
+      : _narrow
+      ? 4
+      : 20;
   double get side => _narrow ? 14 : 20;
 
   /// The words may be a little wider than a narrow page, and larger letters get
   /// a wider column, so that a name can still be told.
   double get column =>
-      (_narrow ? 104 : width) * (_scaler.scale(10) / 10).clamp(1, 1.5);
+      (_narrow ? width + (_slim ? 10 : 8) : width) *
+      (_scaler.scale(10) / 10).clamp(1, 1.5);
 
   /// Room above the pages for the button that takes one away.
   static const over = 22.0;

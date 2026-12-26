@@ -10,6 +10,7 @@ import 'package:sandy/fixtures.dart';
 import 'package:sandy/general.dart';
 import 'package:sandy/ports.dart';
 import 'package:sandy/progress.dart';
+import 'package:sandy/saved.dart';
 import 'package:sandy/theme.dart';
 import 'package:sandy/work.dart';
 
@@ -167,6 +168,24 @@ void main() {
       expect(previews.asked, hasLength(6));
     });
 
+    // Owner: "360 px wide without anything cut".
+    testWidgets('three sheets and their buttons fit a small phone', (
+      tester,
+    ) async {
+      files.next = const [
+        IncomingFile('Offer.pdf', 90000, '/a'),
+        IncomingFile('Board.jpg', 240000, '/b'),
+        IncomingFile('Members.xlsx', 14336, '/c'),
+      ];
+      final state = await open(tester, size: const Size(360, 740));
+      await chooseFiles(tester);
+      for (final file in state.composer.files) {
+        final button = tester.getRect(byKey('remove-${file.id}'));
+        expect(button.right, lessThanOrEqualTo(360));
+        expect(byKey('remove-${file.id}').hitTestable(), findsOneWidget);
+      }
+    });
+
     // Use: the wrong file is taken out and wanted back, and the order matters.
     testWidgets('a sheet is moved by its menu, removed and brought back', (
       tester,
@@ -279,6 +298,42 @@ void main() {
         'id': 'file_Rota.xlsx',
         'version': '3',
       });
+    });
+
+    // Use: the program did not take a request. It says what goes along, and
+    // still has it when it is changed.
+    testWidgets('a request that is still here names the earlier result', (
+      tester,
+    ) async {
+      // Made here, so that its answer comes at the time of this test.
+      host = FakeHost();
+      final state = await open(
+        tester,
+        turns: [
+          turn(
+            'm1',
+            'Make a rota',
+            work: work('finished'),
+            reply: answer('Done.', files: [file('Rota.xlsx', 'text/csv')]),
+          ),
+        ],
+      );
+      await press(tester, 'add');
+      await press(tester, 'menu-results');
+      await press(tester, 'result-file_Rota.xlsx');
+      await say(tester, 'Swap Monday and Tuesday');
+      host.receipt.complete(const RefusedReply('request_too_large'));
+      await tester.pump(const Duration(seconds: 1));
+      expect(
+        find.descendant(
+          of: find.byType(SavedRequestView),
+          matching: find.text('Rota.xlsx'),
+        ),
+        findsOneWidget,
+      );
+      await tester.tap(find.text('Edit'));
+      await tester.pump(const Duration(seconds: 1));
+      expect(state.composer.files.single.target, 'result');
     });
 
     // Use: an empty chat has no results yet, and the menu says so.
