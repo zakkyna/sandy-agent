@@ -1307,7 +1307,8 @@ void main() {
           if (!newest) turn('m2', 'And one for July', work: work('pending')),
         ];
         final made = find.text('Making Rota.pdf', skipOffstage: false);
-        await open(tester, turns: turns);
+        final store = DraftStore(tempDir());
+        await open(tester, turns: turns, store: store);
         expect(made, findsOneWidget, reason: why);
         // Another message takes only what is over.
         host.receipt = Completer();
@@ -1315,6 +1316,9 @@ void main() {
         await tester.pump(const Duration(seconds: 1));
         host.show(turns: turns);
         await tester.pump(const Duration(seconds: 1));
+        expect(made, newest ? findsNothing : findsOneWidget, reason: why);
+        // Also when the app is opened again before that message has left.
+        await open(tester, turns: turns, store: DraftStore(store.directory));
         expect(made, newest ? findsNothing : findsOneWidget, reason: why);
       }
     });

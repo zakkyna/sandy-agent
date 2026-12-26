@@ -88,7 +88,8 @@ class Chat extends ChangeNotifier {
         file.fileId: file.name,
   };
 
-  void take(ChatReply next) {
+  /// [newer]: a message that is not among them yet was sent after them.
+  void take(ChatReply next, {bool newer = false}) {
     final was = {for (final turn in turns) turn.messageId: turn.work};
     for (final ChatEntry(messageId: id, :work, :reply) in next.turns) {
       final before = was[id];
@@ -111,7 +112,9 @@ class Chat extends ChangeNotifier {
       } else if (work != null &&
           work.steps.isNotEmpty &&
           (!_over(work) ||
-              id == next.turns.last.messageId && before?.state != work.state)) {
+              !newer &&
+                  id == next.turns.last.messageId &&
+                  before?.state != work.state)) {
         // This app did not see it being done.
         steps[id] = work.steps;
       }

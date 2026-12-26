@@ -790,6 +790,51 @@ void main() {
     }
   });
 
+  // Fault: a review of 27 December 2026. Send was partly below a keyboard that
+  // got higher, and once it had gone most of the view below Send was empty.
+  testWidgets('Send stands above a keyboard and at the foot without it', (
+    tester,
+  ) async {
+    Future<double> below(Size size, List<int> keyboard) async {
+      for (final height in keyboard) {
+        tester.view.viewInsets = FakeViewPadding(
+          bottom: height * tester.view.devicePixelRatio,
+        );
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+      await tester.pump(const Duration(seconds: 1));
+      return size.height - keyboard.last - tester.getRect(byKey('send')).bottom;
+    }
+
+    final turns = talk([
+      {
+        ...turn('m12', 'Twelve tips', work: work('finished')),
+        'reply': whole(words('plan', 6)),
+      },
+    ]);
+    const small = Size(360, 640), side = Size(844, 390);
+    await open(tester, small, turns);
+    await tester.tap(box);
+    await below(small, const [40, 80, 120, 160, 200]);
+    await tester.enterText(box, 'And Sunday off');
+    await tester.pump(const Duration(seconds: 1));
+    expect(
+      await below(small, const [224, 248, 272, 296, 300]),
+      greaterThanOrEqualTo(0),
+    );
+    tester.view.resetViewInsets();
+
+    await open(tester, side, turns);
+    await tester.ensureVisible(box);
+    await tester.tap(box);
+    await below(side, const [40, 80, 120, 160, 200]);
+    await tester.enterText(box, 'And Sunday off');
+    await tester.pump(const Duration(seconds: 1));
+    // Two lines may stay free for what is written next.
+    expect(await below(side, const [160, 120, 80, 40, 0]), lessThan(100));
+    tester.view.resetViewInsets();
+  });
+
   // Use: large letters leave no room to dock the box, and the next message is
   // written while Sandy goes on with the answer above it.
   testWidgets('a box that stands in the talk stays while it is written in', (

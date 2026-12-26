@@ -126,6 +126,9 @@ class GeneralScreenState extends State<GeneralScreen>
   bool _boxScrolls = false;
   final _composerKey = GlobalKey(), _boxEnd = GlobalKey();
   double _boxPlace = 0;
+
+  /// How much of the view was free below that. A higher view has no more.
+  double _boxFree = 0;
   final _menu = MenuController();
   final _plus = MenuController();
   final _pace = MenuController();
@@ -600,7 +603,7 @@ class GeneralScreenState extends State<GeneralScreen>
   /// ends above its foot.
   (double, double) _reach(double height) {
     if (_first == _boxEnd) {
-      final end = -math.min(_boxPlace, height);
+      final end = -math.max(math.min(_boxPlace, height), height - _boxFree);
       return (end, end);
     }
     final talk = _talk.currentContext!.findRenderObject()! as RenderBox;
@@ -613,6 +616,7 @@ class GeneralScreenState extends State<GeneralScreen>
   void _growFrom(GlobalKey row) {
     final view = _view!, top = _top(row, view);
     _boxPlace = top;
+    _boxFree = math.max(0, view.size.height - top);
     final place = -(row == _boxEnd ? math.min(top, view.size.height) : top);
     _chatScroll.next = (_, _) => place;
     setState(() => _first = row);
@@ -740,7 +744,7 @@ class GeneralScreenState extends State<GeneralScreen>
     if (reply is ChatReply && mounted) {
       // Only for who has the newest message in view.
       final sees = _view == null || !_writes && _seen(_newest, 1);
-      _chat.take(reply);
+      _chat.take(reply, newer: outbox.requests.isNotEmpty);
       if (_announce() && sees) {
         WidgetsBinding.instance.addPostFrameCallback((_) => _showQuestion());
       }

@@ -1174,6 +1174,13 @@ class Composer extends StatelessWidget {
         child: Semantics(
           label: label,
           child: TextField(
+            // With the cursor what stands below it is seen, where Send is.
+            scrollPadding: EdgeInsets.fromLTRB(
+              20,
+              20,
+              20,
+              MediaQuery.textScalerOf(context).scale(80),
+            ),
             key: const Key('composer'),
             controller: controller,
             focusNode: focusNode,
