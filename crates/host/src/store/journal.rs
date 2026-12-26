@@ -102,8 +102,8 @@ fn code(trouble: Trouble) -> &'static str {
 pub(crate) const COMPARE: &str = "sandy:compare";
 /// The same step once a second look at it found nothing to mend.
 pub(crate) const LOOKED: &str = "sandy:looked";
-/// The same step once the look found something, which stands in the outcome of
-/// one of its calls.
+/// The same step once the look found something, and the step of Sandy right after
+/// it that says what.
 pub(crate) const FOUND: &str = "sandy:found";
 /// Why the loop set down an answer again: mending after the look came to
 /// nothing, so what there is is handed over.
@@ -393,14 +393,14 @@ impl Store {
             )
         })
     }
-    /// Notes what the second look at the comparisons of a step came to. A
-    /// finding is put before the outcome of the call `ordinal`, in the same
-    /// write.
+    /// Notes what the second look at the comparisons of the last step came to. The
+    /// words about a finding are the next step, in the same write.
     pub(crate) fn looked(
         &self,
         job: &Job,
         step: i64,
-        finding: Option<(i64, &str)>,
+        finding: Option<&str>,
+        now: UnixMillis,
     ) -> Result<Option<()>, RefusalCode> {
         let why = if finding.is_some() { FOUND } else { LOOKED };
         let noted = self.change(job, |tx| {
@@ -409,11 +409,11 @@ impl Store {
                 "UPDATE steps SET keep=?3 WHERE work_id=?1 AND seq=?2",
                 params![job.id, step, why],
             )?;
-            if let Some((ordinal, words)) = finding {
+            if let Some(words) = finding {
                 write(
                     tx,
-                    "UPDATE calls SET outcome=?4||outcome WHERE work_id=?1 AND step=?2 AND ordinal=?3 AND ended IS NOT NULL",
-                    params![job.id, step, ordinal, words],
+                    "INSERT INTO steps(work_id,seq,speaker,say,keep,created) SELECT ?1,COALESCE(MAX(seq),0)+1,'sandy',?2,?3,?4 FROM steps WHERE work_id=?1",
+                    params![job.id, words, why, now.0 as i64],
                 )?;
             }
             Ok(())
