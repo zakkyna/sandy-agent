@@ -378,6 +378,9 @@ fn connection(
                                 Ok(session) => workspace.submit(&session, &bytes),
                                 Err(code) => Reply::refused(code),
                             };
+                            if workspace.closed() && matches!(reply, Reply::Refused { .. }) {
+                                break 'connection;
+                            }
                             send(&mut stream, &reply)?;
                             started = None;
                         }

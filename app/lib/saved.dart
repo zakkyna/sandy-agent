@@ -221,11 +221,10 @@ class SavedRequestView extends StatelessWidget {
       RequestStatus.sent => (t.statusSent, false),
     };
     if (kept) {
-      // A file that is not copied yet may wait for Continue after a restart.
-      final ready = request.files.every(
-        (f) => outbox.copyOf(request, f).state == CopyState.ready,
+      (words, attention) = (
+        outbox.goesWhenBack(request) ? t.statusKeptGoes : t.statusKept,
+        false,
       );
-      (words, attention) = (ready ? t.statusKeptGoes : t.statusKept, false);
     }
     // Nobody can change one that cannot be read, and one change at a time.
     final free =

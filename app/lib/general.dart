@@ -90,6 +90,7 @@ class GeneralScreenState extends State<GeneralScreen>
   /// message ends, and where the talk does.
   final _openQuestion = GlobalKey(), _madeFiles = GlobalKey();
   final _talk = GlobalKey(), _askedEnd = GlobalKey(), _talkEnd = GlobalKey();
+  final _firstKeptEnd = GlobalKey();
 
   /// Questions a screen reader was told of.
   final _announced = <String>{};
@@ -777,7 +778,12 @@ class GeneralScreenState extends State<GeneralScreen>
       final kept = outbox.requests;
       if (back && sees && kept.length > 1 && _onItsWay(kept.first)) {
         _first = _key(kept.first.key);
-        _chatScroll.next = (_, _) => 0;
+        _chatScroll.next = (height, _) {
+          final end = _firstKeptEnd.currentContext;
+          if (end == null) return 0;
+          final talk = _talk.currentContext!.findRenderObject()! as RenderBox;
+          return math.max(0, _top(_firstKeptEnd, talk) - height / 3);
+        };
       }
     }
     final notice = switch (reply) {
@@ -3005,7 +3011,13 @@ class GeneralScreenState extends State<GeneralScreen>
             all: _chat.unfolded.contains(('said', request.key)),
             onAll: () => _chat.toggle(('said', request.key)),
           ),
-          SizedBox(key: newest ? _askedEnd : null),
+          SizedBox(
+            key: newest
+                ? _askedEnd
+                : _first == _key(request.key)
+                ? _firstKeptEnd
+                : null,
+          ),
           if (copying.isNotEmpty)
             _Late(
               child: Padding(

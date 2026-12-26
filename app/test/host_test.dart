@@ -122,6 +122,56 @@ void main() {
     expect(told.map((r) => r.revision), ['1', '2']);
   });
 
+  // Fault: from the third look on 27 December 2026. After two lost
+  // connections an unchanged chat was not told and kept messages did not go.
+  test('an unchanged chat is told after two connections drop', () async {
+    final path = '${dir.path}/drops.sock';
+    final server = await ServerSocket.bind(
+      InternetAddress(path, type: InternetAddressType.unix),
+      0,
+    );
+    addTearDown(server.close);
+    var connections = 0;
+    server.listen((client) {
+      final number = ++connections;
+      client
+          .cast<List<int>>()
+          .transform(utf8.decoder)
+          .transform(const LineSplitter())
+          .listen((_) {
+            if (number == 2 || number == 3) {
+              client.destroy();
+            } else {
+              client.write(
+                '${jsonEncode({
+                  'protocol': {'major': 1, 'minor': 0},
+                  'status': 'ok',
+                  'chat': {
+                    'channelId': 'general',
+                    'revision': '1',
+                    'brain': {'state': 'ready', 'with': 'test'},
+                    'turns': <Object?>[],
+                  },
+                })}\n',
+              );
+              if (number == 1) {
+                Future<void>.delayed(
+                  const Duration(milliseconds: 50),
+                  client.destroy,
+                );
+              }
+            }
+          });
+    });
+    final told = await SocketHost(() async => path).updates
+        .take(2)
+        .cast<ChatReply>()
+        .toList()
+        .timeout(const Duration(seconds: 12));
+    expect(told.map((r) => r.revision), ['1', '1']);
+    expect(connections, greaterThanOrEqualTo(4));
+  });
+
   // Use: a person reads along while the answer is written.
   test('words that arrive are asked for often and told at once', () async {
     final path = '${dir.path}/words.sock';
@@ -330,12 +380,12 @@ void main() {
     for (final (language, sentence, again) in [
       (
         'en-US',
-        'Sandy could not start its helper. Press Try again.',
+        'Sandy could not start its helper. Your chats are still on this Mac. Press Try again.',
         'Try again',
       ),
       (
         'id-ID',
-        'Sandy gagal menyalakan program pembantunya. Tekan Coba lagi.',
+        'Sandy gagal menyalakan program pembantunya. Percakapan Anda tetap ada di Mac ini. Tekan Coba lagi.',
         'Coba lagi',
       ),
     ]) {
@@ -418,6 +468,8 @@ void main() {
 
   // Fault: an older Sandy on newer chats, or a Sandy moved to the Bin while its
   // window is open. Nothing can arrive, and pressing again cannot help.
+  // Fault: from the third look on 27 December 2026. Plain kept messages
+  // should still say they go when Sandy is back.
   testWidgets('what is typed where nothing can arrive is said to be kept', (
     tester,
   ) async {
@@ -486,6 +538,84 @@ void main() {
     }
   });
 
+  // Fault: from the third look on 27 December 2026. A later message promised
+  // to go although an earlier removed and restored message needed Send.
+  testWidgets('a restored request holds the promise behind it', (tester) async {
+    for (final (language, kept) in [
+      ('en-US', 'Kept on this Mac, not sent yet'),
+      ('id-ID', 'Disimpan di Mac ini, belum terkirim'),
+    ]) {
+      final host = DownHost()..gone = NoHelper.failed;
+      final state = await pumpApp(
+        tester,
+        DraftStore(tempDir()),
+        languages: [language],
+        host: host,
+        onSend: host.exchange,
+      );
+      host.news.add(const UnreachableReply(NoHelper.failed));
+      await tester.pumpAndSettle();
+      for (final words in ['First', 'Second']) {
+        await tester.enterText(find.byKey(const Key('composer')), words);
+        await tester.pump();
+        await tester.tap(find.byKey(const Key('send')));
+        await tester.pumpAndSettle();
+      }
+      final first = state.outbox.requests.first;
+      expect(state.outbox.remove(first.key), isTrue);
+      expect(state.outbox.undoRemove(), isTrue);
+      await tester.pumpAndSettle();
+      expect(find.text(kept, skipOffstage: false), findsOneWidget);
+    }
+  });
+
+  // Fault: from the third look on 27 December 2026. A message behind a
+  // file not copied before closing promised to go when Sandy returned.
+  testWidgets('an uncopied file holds the promise after reopening', (
+    tester,
+  ) async {
+    for (final (language, kept) in [
+      ('en-US', 'Kept on this Mac, not sent yet'),
+      ('id-ID', 'Disimpan di Mac ini, belum terkirim'),
+    ]) {
+      final dir = tempDir();
+      final host = DownHost()..gone = NoHelper.failed;
+      final ports = Ports(
+        files: FixtureFiles(batch.take(1).toList()),
+        transfer: ManualTransfer(),
+      );
+      await pumpApp(
+        tester,
+        DraftStore(dir),
+        languages: [language],
+        host: host,
+        onSend: host.exchange,
+        ports: ports,
+      );
+      host.news.add(const UnreachableReply(NoHelper.failed));
+      await tester.pumpAndSettle();
+      await chooseFiles(tester);
+      for (final words in ['First file', 'Second']) {
+        await tester.enterText(find.byKey(const Key('composer')), words);
+        await tester.pump();
+        await tester.tap(find.byKey(const Key('send')));
+        await tester.pumpAndSettle();
+      }
+      await tester.pumpWidget(const SizedBox());
+      await pumpApp(
+        tester,
+        DraftStore(dir),
+        languages: [language],
+        host: host,
+        onSend: host.exchange,
+        ports: ports,
+      );
+      host.news.add(const UnreachableReply(NoHelper.failed));
+      await tester.pumpAndSettle();
+      expect(find.text(kept, skipOffstage: false), findsOneWidget);
+    }
+  });
+
   // Fault: the same with a file. Seen in the second look on 26 December 2026:
   // the screen said that the file was being sent, for ever.
   testWidgets('a file typed where nothing can arrive is kept too', (
@@ -496,13 +626,13 @@ void main() {
         NoHelper.moved,
         'en-US',
         'Kept on this Mac, not sent yet',
-        'Kept on this Mac. It goes when Sandy is back',
+        'Kept on this Mac, not sent yet',
       ),
       (
         NoHelper.newerChats,
         'id-ID',
         'Disimpan di Mac ini, belum terkirim',
-        'Disimpan di Mac ini. Terkirim saat Sandy kembali',
+        'Disimpan di Mac ini, belum terkirim',
       ),
     ]) {
       final host = DownHost()..gone = why;
@@ -529,10 +659,10 @@ void main() {
         await tester.pumpAndSettle();
       }
       // A file that is not copied yet is not promised to go by itself.
-      for (final kept in [file, text]) {
+      for (final kept in {file, text}) {
         expect(
           find.text(kept, skipOffstage: false),
-          findsOneWidget,
+          findsNWidgets(2),
           reason: '$why $language',
         );
       }

@@ -139,6 +139,7 @@ class SocketHost implements HostClient {
     if (socket != _socket) return;
     _socket = null;
     _lost++;
+    _told = null;
     socket.destroy();
     if (_reply?.isCompleted == false) {
       _reply!.completeError(const SocketException('The connection was lost'));

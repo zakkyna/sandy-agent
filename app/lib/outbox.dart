@@ -546,6 +546,25 @@ class Outbox extends ChangeNotifier {
     }
   }
 
+  /// Whether this request goes without the person once a helper is there: it and
+  /// every one before it, as [_dispatch] sends them.
+  bool goesWhenBack(SavedRequest request) {
+    for (final r in requests) {
+      if (r.channel != request.channel || r.delivered || r.content == null) {
+        continue;
+      }
+      if ((!r.asked && !r.handed) ||
+          r.answer != null ||
+          _editing != null && r.id == _editing ||
+          needsYouCount(r) > 0 ||
+          r.files.any((f) => copyOf(r, f).state != CopyState.ready)) {
+        return false;
+      }
+      if (identical(r, request)) return true;
+    }
+    return false;
+  }
+
   void _dispatch() {
     if (_starting) return;
     final channels = <String>{};
@@ -553,6 +572,7 @@ class Outbox extends ChangeNotifier {
       if (r.delivered || r.content == null) continue;
       // Only the first one of a channel that nobody has received may go.
       final first = channels.add(r.channel);
+      if (_editing != null && r.id == _editing) continue;
       // One that may have arrived goes again only when [reached] asked for it.
       final again = r.handed && r.wanted;
       if (!again && statusOf(r) != RequestStatus.behind) continue;

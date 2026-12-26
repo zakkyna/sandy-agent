@@ -35,6 +35,7 @@ class MainFlutterWindow: NSWindow, NSDraggingDestination {
   private func stopOnDiskImage() {
     let volume = try? Bundle.main.bundleURL.resourceValues(forKeys: [.volumeIsReadOnlyKey])
     guard volume?.volumeIsReadOnly == true else { return }
+    NSApp.mainMenu = nil
     let alert = NSAlert()
     alert.messageText =
       speaksIndonesian(Locale.preferredLanguages)

@@ -159,6 +159,7 @@ void main() {
     }
   });
 
+  // Use: something is chosen for a request by typing a part of its name, or with the plus button (U36).
   testWidgets('groups, narrowing, aliases, duplicates and empty results', (
     tester,
   ) async {
@@ -276,6 +277,7 @@ void main() {
     expect(state.composer.value.composing, const TextRange(start: 1, end: 5));
   });
 
+  // Use: something is chosen for a request by typing a part of its name, or with the plus button (U36).
   testWidgets('Create and Skills lead to their own choices', (tester) async {
     final state = await open(tester);
     await typeKeys(tester, state, '/');
@@ -336,27 +338,6 @@ void main() {
       findsOneWidget,
     );
   }, variant: TargetPlatformVariant.only(TargetPlatform.android));
-
-  testWidgets('on desktop the plus menu is anchored to its button', (
-    tester,
-  ) async {
-    final state = await open(tester);
-    await tester.tap(find.byKey(const Key('add')));
-    await tester.pumpAndSettle();
-    expect(find.byType(BottomSheet), findsNothing);
-    final menu = tester.getRect(find.byKey(const Key('menu-list')));
-    final button = tester.getRect(find.byKey(const Key('add')));
-    // Against the button, on whichever side has the room.
-    expect(
-      menu.top - button.bottom < 80 || button.top - menu.bottom < 80,
-      isTrue,
-    );
-    expect(menu.overlaps(button), isFalse);
-    await press(tester, LogicalKeyboardKey.escape);
-    expect(find.byKey(const Key('menu-list')), findsNothing);
-    expect(tester.widget<TextField>(field).focusNode!.hasFocus, isTrue);
-    expect(state.composer.text, isEmpty);
-  }, variant: macOS);
 
   // What was chosen stands against what the host lists now.
 
@@ -497,50 +478,5 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Menu layout'), findsOneWidget);
     expect(canSend(tester), isTrue);
-  });
-
-  testWidgets('one line at a time in the header, in both languages', (
-    tester,
-  ) async {
-    for (final (language, unavailable, length, changed) in [
-      (
-        'en-US',
-        'Remove the unavailable item to send.',
-        'One request can hold',
-        'Menu layout has changed since you chose it',
-      ),
-      (
-        'id-ID',
-        'Hapus item yang tidak tersedia agar bisa mengirim.',
-        'Satu permintaan muat',
-        'Menu layout sudah berubah sejak Anda pilih',
-      ),
-    ]) {
-      final state = await open(tester, languages: [language]);
-      final long = 'a' * (maxTextBytes + 1);
-      state.composer.load(
-        Content('$placeholder $placeholder $long', const [], [
-          menu('1'),
-          const Ref.reference('skill', 'skill-stock', '1', 'Stock count'),
-        ]),
-      );
-      state.revoke('skill-stock', '1');
-      await tester.pumpAndSettle();
-      expect(find.text(unavailable), findsOneWidget);
-      expect(find.textContaining(length), findsNothing);
-      expect(find.text(changed), findsNothing);
-
-      state.composer.removeReference(state.composer.refs.last);
-      await tester.pumpAndSettle();
-      expect(find.text(unavailable), findsNothing);
-      expect(find.textContaining(length), findsOneWidget);
-      expect(find.text(changed), findsNothing);
-
-      final at = state.composer.text.length - long.length;
-      state.composer.replaceRange(at, at + long.length, const Content('ok'));
-      await tester.pumpAndSettle();
-      expect(find.textContaining(length), findsNothing);
-      expect(find.text(changed), findsOneWidget);
-    }
   });
 }

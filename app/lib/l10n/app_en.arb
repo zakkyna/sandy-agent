@@ -28,7 +28,7 @@
   "statusKept": "Kept on this Mac, not sent yet",
   "statusKeptGoes": "Kept on this Mac. It goes when Sandy is back",
   "notSaved": "Not saved yet",
-  "helperDown": "Sandy could not start its helper. Press Try again.",
+  "helperDown": "Sandy could not start its helper. Your chats are still on this Mac. Press Try again.",
   "newerChats": "These chats were last used with a newer Sandy. Open the newest one.",
   "helperMoved": "Sandy was moved or removed while it was open. Quit Sandy and open it again.",
   "updateNeeded": "Update Sandy to send this. Your request is kept on this device.",

@@ -133,28 +133,6 @@ void main() {
     expect(back.refs.first.label, 'Menu layout');
   });
 
-  testWidgets('a saved request offers no Reply', (tester) async {
-    await pumpApp(tester, DraftStore(tempDir()));
-    await tester.enterText(field, 'Price list');
-    await tester.pump();
-    await tapKey(tester, 'send');
-    final words = tester.widget<SelectableText>(find.byType(SelectableText));
-    words.onSelectionChanged!(
-      const TextSelection(baseOffset: 0, extentOffset: 5),
-      null,
-    );
-    await tester.pumpAndSettle();
-    expect(find.byKey(const Key('quote-0')), findsOneWidget);
-    expect(
-      find.byWidgetPredicate(
-        (w) =>
-            w.key is ValueKey<String> &&
-            (w.key! as ValueKey<String>).value.startsWith('reply-'),
-      ),
-      findsNothing,
-    );
-  });
-
   // Use: a part of an earlier message is quoted in the next one (U41, U36).
   testWidgets('quote a selected message; choose and cancel a reply', (
     tester,

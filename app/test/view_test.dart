@@ -1096,6 +1096,60 @@ void main() {
     }
   });
 
+  // Fault: from the third look on 27 December 2026. The first of the messages
+  // that were kept was long. When it went, the view stood on its first lines,
+  // and what Sandy did with it was cut off below.
+  testWidgets('of a long kept message the end is seen when it goes', (
+    tester,
+  ) async {
+    final long = List.filled(
+      20,
+      'A long line of the first request.',
+    ).join('\n');
+    Future<void> settle() async {
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pump();
+    }
+
+    for (final older in [<Object?>[], talk()]) {
+      final later = _Later()..gone = NoHelper.failed;
+      await pumpApp(
+        tester,
+        DraftStore(tempDir()),
+        size: const Size(800, 632),
+        host: later,
+      );
+      later.news.add(const UnreachableReply(NoHelper.failed));
+      await tester.pumpAndSettle();
+      for (final words in [long, 'Second request']) {
+        await tester.enterText(byKey('composer'), words);
+        // The view follows the box, and Send with it.
+        await tester.pumpAndSettle();
+        await tester.tap(byKey('send'));
+        await settle();
+      }
+      later
+        ..gone = null
+        ..show(turns: older);
+      await settle();
+      expect(later.got, [long]);
+      later.take('h1');
+      await settle();
+      later.show(
+        turns: [
+          ...older,
+          turn('h1', long, work: running(done: const [])),
+        ],
+      );
+      await settle();
+      final view = tester.getRect(chat);
+      final line = tester.getRect(find.textContaining('thinking').first);
+      expect(line.top, greaterThan(view.top));
+      expect(line.bottom, lessThan(view.bottom));
+    }
+  });
+
   // Fault: the second look on 26 December 2026. The first message, typed on the
   // empty start screen while nothing could receive it, landed with the top of
   // its bubble above the view and the whole talk empty below it.
