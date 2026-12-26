@@ -2,6 +2,8 @@
 /// as pictures, to be looked at. Not a test: it runs only when it is named.
 ///
 ///     RENDERS=/some/folder flutter test test/renders.dart
+///
+/// Every state names its origin as docs/real-cases.md defines it.
 library;
 
 import 'dart:io';
@@ -376,6 +378,7 @@ void main() {
   }
 
   final states = <String, Future<void> Function(WidgetTester, _Stage)>{
+    // Use: a photo, a Word and an Excel file come with a request.
     'files': (tester, stage) async {
       stage.files.drop(_files);
       await settle(tester);
@@ -388,11 +391,14 @@ void main() {
                   'Four people every night, one A4 page',
       );
     },
+    // Use: files are dragged onto the box.
     'drop': (tester, stage) async => stage.files.hold(3),
+    // Owner: the plus menu of the pictures approved on 26 December 2026.
     'menu': (tester, stage) async {
       await tester.tap(find.byKey(const Key('add')));
       await tester.pumpAndSettle();
     },
+    // Owner: a quick and a careful pace, from the same pictures.
     'pace': (tester, stage) async {
       // Only a program that can take a pace offers one.
       stage.host
@@ -409,6 +415,7 @@ void main() {
       await tester.tap(find.byKey(const Key('pace')));
       await tester.pumpAndSettle();
     },
+    // Use: a request is spoken instead of typed.
     'voice': (tester, stage) async {
       await tester.tap(find.byKey(const Key('mic')));
       await tester.pump();
@@ -433,11 +440,13 @@ void main() {
       }
       await tester.pump(const Duration(seconds: 1));
     },
+    // Use: before the first spoken words the box says who hears them.
     'company': (tester, stage) async {
       stage.capture.company = 'Apple';
       await tester.tap(find.byKey(const Key('mic')));
       await tester.pumpAndSettle();
     },
+    // Use: a request with three files is worked on.
     'work': (tester, stage) async {
       stage.host.show(
         turns: [
@@ -484,6 +493,7 @@ void main() {
       );
       await tester.pumpAndSettle();
     },
+    // Use: a request was just sent.
     'sent': (tester, stage) async {
       stage.host.show(turns: _talk(stage.id));
       await tester.pumpAndSettle();
@@ -497,11 +507,13 @@ void main() {
       await tester.pump();
       await tester.tap(find.byKey(const Key('send')));
     },
-    // A long answer while it is written, with the way down to its end.
+    // Use: a long answer while it is written, with the way down to its end.
     'writing': (tester, stage) async => stage.host.show(turns: writes(stage)),
+    // Use: a job of many steps is watched.
     'nine': (tester, stage) async =>
         stage.host.show(turns: writes(stage, _nine(stage.id))),
-    // As a person sees it who was there while Sandy worked.
+    // Use: a file is made, seen by who was there while Sandy worked: under a long
+    // answer, brought into view, and under a short one.
     'finished': (tester, stage) => finish(tester, stage, _told(stage.id), 1),
     'card': (tester, stage) async {
       await finish(tester, stage, _told(stage.id), 1);
@@ -515,12 +527,14 @@ void main() {
       stage.id ? 'Jadwalnya sudah jadi.' : 'The rota is ready.',
       1,
     ),
-    // A page that cannot be drawn, beside the name in a low window.
+    // Fault: a page that cannot be drawn, beside the name in a low window.
     'damaged': (tester, stage) async {
       stage.host.page = Uint8List(8);
       await finish(tester, stage, _told(stage.id).split('\n\n').first, 1);
     },
+    // Use: one request makes three files.
     'many': (tester, stage) => finish(tester, stage, _told(stage.id), 3),
+    // Use: Stop is pressed while the answer is written.
     'stopped': (tester, stage) async {
       stage.host.show(turns: writes(stage));
       await tester.pumpAndSettle();
@@ -532,8 +546,8 @@ void main() {
         }),
       );
     },
-    // For who reads the last words while they come: the line above the box
-    // goes, or the box grows over them.
+    // Fault: a review of 27 December 2026. For who reads the last words while they
+    // come, the line above the box goes, or the box grows over them.
     'end': (tester, stage) => ended(tester, stage, stopped: false),
     'end-stopped': (tester, stage) => ended(tester, stage, stopped: true),
     'end-files': (tester, stage) async {
@@ -541,7 +555,8 @@ void main() {
       stage.files.drop(_files);
       await settle(tester);
     },
-    // Files written one after another are one step.
+    // Fault: the drive of 27 December 2026. Files written one after another are one
+    // step.
     'set': (tester, stage) async => stage.host.show(
       turns: writes(stage, [
         _steps.first,
@@ -554,7 +569,8 @@ void main() {
         _steps.last,
       ]),
     ),
-    // Twelve months are wider than the talk, two columns are not.
+    // Fault: the same drive. Twelve months are wider than the talk, two columns are
+    // not.
     'table': (tester, stage) async => stage.host.show(
       turns: _talk(
         stage.id,
@@ -562,7 +578,7 @@ void main() {
         answer(_dues(stage.id), did: const []),
       ),
     ),
-    // The plus menu while nothing is searched for.
+    // Use: somebody turned the search off and looks for the switch.
     'search': (tester, stage) async {
       stage.host
         ..search = {..._asking, 'state': 'off'}
