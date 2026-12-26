@@ -2,6 +2,11 @@
 mod compare;
 #[cfg(target_os = "macos")]
 mod confine;
+// The same HTTP as the brains speak. It is built here a second time, because
+// `brains` keeps it to itself.
+#[allow(clippy::duplicate_mod)]
+#[path = "../brains/http.rs"]
+mod http;
 #[cfg(target_os = "macos")]
 mod maker;
 mod office;
@@ -11,6 +16,9 @@ mod read;
 mod reader;
 pub(crate) mod search;
 mod web;
+
+pub use http::{Cut, Response};
+pub use web::{Network, Outgoing};
 
 pub(crate) use compare::{Difference, NAME as COMPARE_FILES, card, difference};
 #[cfg(target_os = "macos")]
@@ -31,6 +39,7 @@ use std::fs;
 use std::io::{Read, Write};
 use std::os::unix::fs::MetadataExt;
 use std::path::{Component, Path, PathBuf};
+use std::sync::Arc;
 
 /// The folders of a job. No tool sees anything else.
 const FOLDERS: [&str; 4] = ["attached", "results", "out", "work"];
@@ -93,12 +102,31 @@ const NOT_TEXT: [&str; 16] = [
 ];
 
 /// The tools of this computer.
-#[derive(Default)]
-pub struct Toolbox {}
+pub struct Toolbox {
+    network: Arc<dyn Network>,
+    /// The search companies that just failed.
+    resting: search::Resting,
+}
+
+impl Default for Toolbox {
+    fn default() -> Self {
+        Self::with_network(Arc::new(web::Internet))
+    }
+}
 
 impl Toolbox {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// The tools with another way to the internet, for tests. What may be
+    /// dialled is checked before anything gets to it.
+    #[doc(hidden)]
+    pub fn with_network(network: Arc<dyn Network>) -> Self {
+        Self {
+            network,
+            resting: search::Resting::default(),
+        }
     }
 
     /// The call with each argument in the type its spec names, as cheap models
@@ -523,6 +551,20 @@ impl Tools for Toolbox {
             ));
         }
         specs.push(compare::tool());
+        specs.push(spec(
+            search::NAME,
+            Kind::Internet,
+            "Search the web. Gives titles, addresses and excerpts, which often hold the answer already. Use a few general words. Leave out names, numbers and anything else from the person's files unless they asked you to look that up.",
+            json!({"words": string}),
+            &["words"],
+        ));
+        specs.push(spec(
+            web::NAME,
+            Kind::Internet,
+            "Read one public web page or PDF. An address from the person's message or from a search result opens at once. For any other the person is asked first, so search before you put an address together. Never put anything from the person's files into an address.",
+            json!({"address": string}),
+            &["address"],
+        ));
         specs
     }
 
@@ -588,10 +630,11 @@ impl Tools for Toolbox {
     fn run(&self, folder: &Path, call: &Call, stop: &dyn Cancellation) -> Outcome {
         // What goes out is what `reaches` said, not the arguments read again.
         match self.reaches(call) {
-            Ok(Some(Reach::Search { words })) => search::search_web(&words, stop),
-            Ok(Some(Reach::Open(address))) => {
-                Job::new(folder).and_then(|job| web::open_address(&job, &address, stop))
+            Ok(Some(Reach::Search { words })) => {
+                search::search_web(&self.network, &self.resting, &words, stop)
             }
+            Ok(Some(Reach::Open(address))) => Job::new(folder)
+                .and_then(|job| web::open_address(&self.network, &job, &address, stop)),
             Ok(None) => self
                 .fitted(call)
                 .and_then(|call| dispatch(folder, &call, stop)),

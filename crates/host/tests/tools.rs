@@ -1215,17 +1215,22 @@ fn what_a_call_wants_from_the_internet_is_said_before_it_runs() {
     );
 }
 
-// Use: a person asks for something from today. A tool that is not there yet is
-// not offered, and says so when a brain asks for it all the same.
+// Use: a person asks for something from today.
 #[test]
-fn nothing_goes_to_the_internet_yet() {
-    let job = Job::new();
+fn the_two_internet_tools_are_offered() {
     let specs = Toolbox::new().specs();
-    assert!(specs.iter().all(|spec| spec.kind != Kind::Internet));
-    let why = job.refused("search_web", json!({"words": "kurs dolar"}));
-    assert!(why.contains("not available"), "{why}");
-    let why = job.refused("open_address", json!({"address": "https://bank.example/"}));
-    assert!(why.contains("not available"), "{why}");
+    let internet: Vec<(&str, &Value)> = specs
+        .iter()
+        .filter(|spec| spec.kind == Kind::Internet)
+        .map(|spec| (spec.name.as_str(), &spec.parameters["required"]))
+        .collect();
+    assert_eq!(
+        internet,
+        [
+            ("search_web", &json!(["words"])),
+            ("open_address", &json!(["address"]))
+        ]
+    );
 }
 
 #[cfg(not(target_os = "macos"))]
