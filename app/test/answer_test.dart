@@ -202,8 +202,36 @@ void main() {
         .firstWhere((item) => item.type == ContextMenuButtonType.copy)
         .onPressed!();
     await tester.pump();
-    expect(copied, contains('Halo tetangga!'));
-    expect(copied, isNot(contains('>')));
+    // Fault: from the second look on 26 December 2026. Pasted, the lines of a
+    // quote ran into one another. Each stands on its own, without its mark.
+    expect(
+      copied,
+      'Here it is:\nHalo tetangga!\n• Sabtu pukul 7\n• Bawa sapu\n'
+      'Tell me what to change.',
+    );
+
+    await show(
+      tester,
+      const AnswerText(
+        '> Halo tetangga!\n> Apa kabar?\n>\n> | Hari | Siapa |\n'
+        '> | --- | --- |\n> | Sabtu | Siti |\n>\n> 1. Bawa sapu\n\n'
+        'Salam, Rudi',
+      ),
+    );
+    final again = tester
+        .state<SelectionAreaState>(find.byType(SelectionArea))
+        .selectableRegion;
+    again.selectAll();
+    await tester.pump();
+    again.contextMenuButtonItems
+        .firstWhere((item) => item.type == ContextMenuButtonType.copy)
+        .onPressed!();
+    await tester.pump();
+    expect(
+      copied,
+      'Halo tetangga!\nApa kabar?\nHari\tSiapa\nSabtu\tSiti\n'
+      '1. Bawa sapu\nSalam, Rudi',
+    );
 
     // While it is still being written, and where no quote is meant.
     await show(tester, AnswerText.unfinished('> Halo tet', caret: true));
