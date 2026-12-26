@@ -10,7 +10,7 @@ mod program;
 mod read;
 mod reader;
 
-pub(crate) use compare::{Difference, NAME as COMPARE_FILES, card, difference, wrapped};
+pub(crate) use compare::{Difference, NAME as COMPARE_FILES, card, difference};
 #[cfg(target_os = "macos")]
 pub(crate) use maker::BUSY;
 pub(crate) use read::cut_note;

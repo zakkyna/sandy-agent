@@ -12,7 +12,6 @@ use sandy_core::protocol_chat::{Changed, ChangedLine};
 use serde_json::json;
 use std::cmp::Reverse;
 use std::collections::{BTreeSet, HashMap, HashSet};
-use std::ops::Range;
 use std::path::Path;
 
 pub(crate) const NAME: &str = "compare_files";
@@ -23,10 +22,6 @@ const MOST_LOOKS: usize = 5_000_000;
 /// A word or cell that at most so many of the lines left over hold is looked up
 /// first: it leads to the right line, and nearly every line has one.
 const FEW: usize = 50;
-/// The most lines that the sheets of a PDF repeat at the top or at the foot.
-const EDGE: usize = 6;
-/// The most words before and after a place that are looked at.
-const AROUND: usize = 40;
 /// The most lines of each side that are listed, and the most characters of one.
 const LISTED: usize = 100;
 const SHOWN: usize = 300;
@@ -38,7 +33,7 @@ pub(crate) struct Difference {
     /// One line that differs: as it was and as it is, by its number in each
     /// file. Both for a changed line, one of the two for a line gone or new.
     pub lines: Vec<(Option<usize>, Option<usize>)>,
-    /// The other lines do not stand in the same order, or break at other points.
+    /// The other lines do not stand in the same order.
     pub elsewhere: bool,
 }
 
@@ -75,8 +70,8 @@ fn cells(line: &str, between: char) -> Vec<String> {
     cells
 }
 
-/// The lines of a file. An empty one stands where a sheet, a slide or a page
-/// begins and is no line of the person.
+/// The lines of a file. An empty one stands where a sheet or a slide begins and
+/// is no line of the person.
 fn rows(name: &str, lines: &[String]) -> Vec<Line> {
     let holding = |between: &char| lines.iter().filter(|line| line.contains(*between)).count();
     let listed = ends(name, &["csv", "tsv"])
@@ -110,61 +105,9 @@ pub(crate) fn difference(
     if old.len().max(new.len()) > MOST_LINES {
         return None;
     }
-    let pages = names.iter().any(|name| wrapped(name));
-    let (mut a, mut b) = (rows(names[0], old), rows(names[1], new));
-    let repeated = pages.then(|| [once(old, &mut a), once(new, &mut b)]);
-    let words = if pages {
-        Some(same_words(&a, &b)?)
-    } else {
-        None
-    };
-    let (mut gone, mut added, elsewhere) = match &words {
-        None => left_over(&a, &b),
-        Some([old_words, new_words]) => {
-            let (gone, added) = (old_words.differ(), new_words.differ());
-            let same = |lines: &[Line], left: &[usize]| -> Vec<Vec<String>> {
-                let kept = (0..lines.len()).filter(|at| left.binary_search(at).is_err());
-                kept.map(|at| lines[at].cells.clone()).collect()
-            };
-            let elsewhere = same(&a, &gone) != same(&b, &added);
-            (gone, added, elsewhere)
-        }
-    };
-    if let Some(repeated) = &repeated {
-        // One file may have a sheet more, and with it one more head and foot.
-        let again = |line: &String| {
-            let (words, _) = numbers(line);
-            repeated.iter().any(|once| once.numbered.contains(&words))
-                || repeated.iter().any(|once| once.lines.contains(line))
-                    && old.contains(line)
-                    && new.contains(line)
-        };
-        gone.retain(|&x| !again(&old[a[x].at]));
-        added.retain(|&y| !again(&new[b[y].at]));
-    }
-    let mut pairs = BTreeSet::new();
-    if let Some([old_words, new_words]) = &words {
-        // A line that kept most of its words stands where they stand now.
-        for &x in &gone {
-            pairs.extend(old_words.beside(x, new_words).map(|y| (x, y)));
-        }
-        for &y in &added {
-            pairs.extend(new_words.beside(y, old_words).map(|x| (x, y)));
-        }
-        let (from, to): (HashSet<_>, HashSet<_>) = pairs.iter().copied().unzip();
-        gone.retain(|x| !from.contains(x));
-        added.retain(|y| !to.contains(y));
-    }
-    pairs.extend(partners(&a, &b, &mut gone, &mut added, stop)?);
-    if let Some(repeated) = &repeated {
-        // The head of a table that changed is one line, on however many sheets.
-        let mut seen = HashSet::new();
-        pairs.retain(|&(x, y)| {
-            let (before, after) = (&old[a[x].at], &new[b[y].at]);
-            let head = repeated.iter().any(|once| once.lines.contains(before));
-            seen.insert((before, after)) || !head
-        });
-    }
+    let (a, b) = (rows(names[0], old), rows(names[1], new));
+    let (mut gone, mut added, elsewhere) = left_over(&a, &b);
+    let pairs = partners(&a, &b, &mut gone, &mut added, stop)?;
     if gone.len().min(added.len()) > a.len() - gone.len() {
         return None;
     }
@@ -494,309 +437,11 @@ fn partners(
     Some(pairs)
 }
 
-/// The words of one file of pages in the order they are read.
-struct Words {
-    /// Where the words of each line begin, and where the last line ends.
-    start: Vec<usize>,
-    /// The line each word stands in.
-    line: Vec<usize>,
-    /// The word of the other file that is this one.
-    to: Vec<Option<usize>>,
-}
-
-impl Words {
-    fn of(&self, line: usize) -> Range<usize> {
-        self.start[line]..self.start[line + 1]
-    }
-
-    /// The lines that hold a word the other file does not have in its place.
-    fn differ(&self) -> Vec<usize> {
-        let differs = |&line: &usize| self.to[self.of(line)].contains(&None);
-        (0..self.start.len() - 1).filter(differs).collect()
-    }
-
-    /// The line of the other file that holds what became of this one, when most of
-    /// its words are still there: of the lines they stand in one that differs
-    /// too, and then the one with the most of them.
-    fn beside(&self, line: usize, other: &Self) -> Option<usize> {
-        let kept: Vec<usize> = self.to[self.of(line)].iter().flatten().copied().collect();
-        let mut lines: HashMap<usize, usize> = HashMap::new();
-        for &word in &kept {
-            *lines.entry(other.line[word]).or_default() += 1;
-        }
-        let differs = |line: usize| other.to[other.of(line)].contains(&None);
-        let most = lines
-            .into_iter()
-            .max_by_key(|&(at, many)| (differs(at), many, Reverse(at)));
-        most.filter(|_| 2 * kept.len() > self.of(line).len())
-            .map(|(at, _)| at)
-    }
-}
-
-/// Puts words of one file on the same words of the other, one for one.
-struct Seats<'a> {
-    a: Vec<&'a str>,
-    b: Vec<&'a str>,
-    /// Whether a line begins with this word.
-    begins_a: Vec<bool>,
-    begins_b: Vec<bool>,
-    /// Where each word of `b` stands.
-    places: HashMap<&'a str, Vec<usize>>,
-    to: Vec<Option<usize>>,
-    from: Vec<Option<usize>>,
-    looks: usize,
-}
-
-impl Seats<'_> {
-    fn put(&mut self, x: usize, y: usize) -> bool {
-        let free = self
-            .a
-            .get(x)
-            .is_some_and(|word| self.b.get(y) == Some(word))
-            && self.to[x].is_none()
-            && self.from[y].is_none();
-        if free {
-            (self.to[x], self.from[y]) = (Some(y), Some(x));
-        }
-        free
-    }
-
-    /// Puts these words where all of them stand together and nothing sits yet. Of
-    /// several places it takes the one with the most of the same words around it,
-    /// or none when there may be `only` one.
-    fn seat(&mut self, run: Range<usize>, only: bool) {
-        if self.to[run.clone()].iter().any(Option::is_some) {
-            return;
-        }
-        let places = |at: usize| self.places.get(self.a[at]).map_or(&[][..], |all| all);
-        let rare = run.clone().min_by_key(|&at| places(at).len());
-        let Some((rare, places)) = rare.map(|at| (at - run.start, places(at))) else {
-            return;
-        };
-        self.looks += places.len();
-        let same = |&from: &usize| self.b.get(from..from + run.len()) == Some(&self.a[run.clone()]);
-        let starts = places.iter().filter_map(|place| place.checked_sub(rare));
-        let mut found: Vec<usize> = starts.filter(same).collect();
-        if only && found.len() > 1 {
-            return;
-        }
-        found.retain(|&from| {
-            self.from[from..from + run.len()]
-                .iter()
-                .all(Option::is_none)
-        });
-        let around = |from: usize| {
-            let after = self.a[run.end..].iter().zip(&self.b[from + run.len()..]);
-            let before = self.a[..run.start].iter().rev();
-            let before = before.zip(self.b[..from].iter().rev());
-            after.take(AROUND).take_while(|(a, b)| a == b).count()
-                + before.take(AROUND).take_while(|(a, b)| a == b).count()
-        };
-        let best = found.into_iter().min_by_key(|&from| Reverse(around(from)));
-        for (x, y) in run.zip(best.into_iter().flat_map(|from| from..)) {
-            self.put(x, y);
-        }
-    }
-
-    /// Goes on from every word that has its place, as long as the next is the same
-    /// in both. Not where both begin a new line: that is another row, or the
-    /// first words of it say nothing.
-    fn spread(&mut self) {
-        for x in 1..self.a.len() {
-            if let Some(y) = self.to[x - 1].map(|y| y + 1)
-                && !(self.begins_a[x] && self.begins_b.get(y) == Some(&true))
-            {
-                self.put(x, y);
-            }
-        }
-        for x in (1..self.a.len()).rev() {
-            if let Some(y) = self.to[x].filter(|&y| y > 0)
-                && !(self.begins_a[x] && self.begins_b[y])
-            {
-                self.put(x - 1, y - 1);
-            }
-        }
-    }
-}
-
-/// A page breaks its lines wherever the letters reach the edge, so there the
-/// words are compared: which word of each file is which of the other, wherever
-/// they stand. None when that takes too long.
-fn same_words(a: &[Line], b: &[Line]) -> Option<[Words; 2]> {
-    let lines = |lines: &[Line]| -> (Vec<usize>, Vec<usize>) {
-        let mut start = vec![0];
-        let mut line = Vec::new();
-        for (at, words) in lines.iter().map(words_of).enumerate() {
-            line.extend(words.map(|_| at));
-            start.push(line.len());
-        }
-        (start, line)
-    };
-    let begins = |lines: &[Line]| {
-        let words = lines.iter().flat_map(|line| words_of(line).enumerate());
-        words.map(|(at, _)| at == 0).collect()
-    };
-    let mut seats = Seats {
-        begins_a: begins(a),
-        begins_b: begins(b),
-        a: a.iter().flat_map(words_of).map(|word| word.1).collect(),
-        b: b.iter().flat_map(words_of).map(|word| word.1).collect(),
-        places: HashMap::new(),
-        to: Vec::new(),
-        from: Vec::new(),
-        looks: 0,
-    };
-    seats.to = vec![None; seats.a.len()];
-    seats.from = vec![None; seats.b.len()];
-    for (at, word) in seats.b.iter().enumerate() {
-        seats.places.entry(word).or_default().push(at);
-    }
-    let (start, line) = lines(a);
-    let mut order: Vec<Range<usize>> = start.windows(2).map(|at| at[0]..at[1]).collect();
-    // Whole lines, the longest before those that could be a part of them, and
-    // first those that can be in one place only: they show where the others are.
-    order.sort_by_key(|run| Reverse(run.len()));
-    let (long, single) = order.split_at(order.partition_point(|run| run.len() > 1));
-    for only in [true, false] {
-        for run in long {
-            seats.seat(run.clone(), only);
-            if seats.looks > MOST_LOOKS {
-                return None;
-            }
-        }
-        seats.spread();
-    }
-    // Then what stands together of the lines that changed.
-    for run in long {
-        for from in run.start..run.end.saturating_sub(2) {
-            seats.seat(from..from + 3, false);
-        }
-        if seats.looks > MOST_LOOKS {
-            return None;
-        }
-    }
-    seats.spread();
-    for run in single {
-        seats.seat(run.clone(), false);
-    }
-    let (to, from) = (seats.to, seats.from);
-    let (new_start, new_line) = lines(b);
-    Some([
-        Words { start, line, to },
-        Words {
-            start: new_start,
-            line: new_line,
-            to: from,
-        },
-    ])
-}
-
-/// What the sheets of a PDF say again: heads, feet and page numbers.
-#[derive(Default)]
-struct Repeated {
-    lines: HashSet<String>,
-    /// Lines with the number of the page, without their numbers.
-    numbered: HashSet<String>,
-}
-
-/// A line without its numbers, and the numbers.
-fn numbers(line: &str) -> (String, Vec<u64>) {
-    let (mut words, mut numbers) = (String::new(), Vec::new());
-    for run in line
-        .as_bytes()
-        .chunk_by(|a, b| a.is_ascii_digit() == b.is_ascii_digit())
-    {
-        let run = String::from_utf8_lossy(run);
-        match run.parse() {
-            Ok(number) => {
-                words.push('#');
-                numbers.push(number);
-            }
-            Err(_) => words.push_str(&run),
-        }
-    }
-    (words, numbers)
-}
-
-/// Whether the second line is the first with the number of the next page.
-fn next_page(one: &str, next: &str) -> bool {
-    let ((words, one), (same, next)) = (numbers(one), numbers(next));
-    let mut counted = one
-        .iter()
-        .zip(&next)
-        .filter(|(one, next)| one != next)
-        .peekable();
-    words == same && counted.peek().is_some() && counted.all(|(one, next)| one + 1 == *next)
-}
-
-/// Leaves each line that the sheets of a PDF repeat at the top or at the foot
-/// once, at the end, where it parts no paragraph, and page numbers not at all.
-fn once(lines: &[String], rows: &mut Vec<Line>) -> Repeated {
-    let mut sheets: Vec<Vec<usize>> = vec![Vec::new()];
-    for (at, line) in lines.iter().enumerate() {
-        if line.is_empty() {
-            sheets.push(Vec::new());
-        } else {
-            sheets.last_mut().expect("one is there").push(at);
-        }
-    }
-    sheets.retain(|sheet| !sheet.is_empty());
-    let mut repeated = Repeated::default();
-    let mut out = BTreeSet::new();
-    for pair in sheets.windows(2) {
-        for foot in [false, true] {
-            let nth = |sheet: &[usize], at: usize| {
-                let at = if foot {
-                    sheet.len().checked_sub(at + 1)?
-                } else {
-                    at
-                };
-                sheet.get(at).copied()
-            };
-            let mut level = true;
-            for at in 0..EDGE {
-                let (Some(x), Some(y)) = (nth(&pair[0], at), nth(&pair[1], at)) else {
-                    break;
-                };
-                if level && next_page(&lines[x], &lines[y]) {
-                    out.extend([x, y]);
-                    repeated.numbered.insert(numbers(&lines[y]).0);
-                    continue;
-                }
-                level &= lines[x] == lines[y];
-                if level {
-                    out.extend([x, y]);
-                } else if foot || !pair[0].iter().any(|&at| lines[at] == lines[y]) {
-                    break;
-                }
-                // Not level, it may be the head of a table that began further
-                // down. It stays, as a line of a text can be there twice too.
-                repeated.lines.insert(lines[y].clone());
-            }
-        }
-    }
-    let (edge, body): (Vec<Line>, Vec<Line>) = std::mem::take(rows)
-        .into_iter()
-        .partition(|row| out.contains(&row.at));
-    let mut there: HashSet<&str> = body.iter().map(|row| &lines[row.at][..]).collect();
-    *rows = body;
-    rows.extend(edge.into_iter().filter(|row| {
-        !repeated.numbered.contains(&numbers(&lines[row.at]).0) && there.insert(&lines[row.at])
-    }));
-    repeated
-}
-
 /// Whether the name of a file ends in one of these.
 fn ends(file: &str, endings: &[&str]) -> bool {
     Path::new(file)
         .extension()
         .is_some_and(|end| endings.iter().any(|one| end.eq_ignore_ascii_case(one)))
-}
-
-/// Whether the lines of this file end where its letters reach the edge of a
-/// page, not where a line of it ends.
-pub(crate) fn wrapped(file: &str) -> bool {
-    ends(file, &["pdf"])
 }
 
 /// A line from its character `from` on, at most `SHOWN` long, with "…" wherever
@@ -888,23 +533,12 @@ pub(crate) fn said(old: &[String], new: &[String], found: Option<&Difference>) -
     };
     if lines.is_empty() {
         return if *elsewhere {
-            "Every line is in both files. Only their order or the places where they break differ."
-                .into()
+            "Every line is in both files. Only their order differs.".into()
         } else {
             "Every line is the same.".into()
         };
     }
-    let mut entries: Vec<_> = lines.iter().map(|line| entry(line, old, new)).collect();
-    // A line of a page that stands for two is named once.
-    let (mut before, mut after) = (HashSet::new(), HashSet::new());
-    for (line, entry) in lines.iter().zip(&mut entries) {
-        if !before.insert(line.0) {
-            entry.0 = None;
-        }
-        if !after.insert(line.1) {
-            entry.1 = None;
-        }
-    }
+    let entries: Vec<_> = lines.iter().map(|line| entry(line, old, new)).collect();
     let mut text = String::new();
     let mut list = |title: &str, lines: &mut dyn Iterator<Item = &String>| {
         let mut left = 0;
@@ -932,7 +566,7 @@ pub(crate) fn said(old: &[String], new: &[String], found: Option<&Difference>) -
         &mut entries.iter().filter_map(|(_, after)| after.as_ref()),
     );
     text.push_str(if *elsewhere {
-        "All other lines are in both files, some in another place or broken at another point."
+        "All other lines are in both files, some in another place."
     } else {
         "All other lines are the same."
     });
@@ -947,7 +581,7 @@ pub(super) fn compare_files(
 ) -> Result<Outcome, String> {
     let lines = |path: &str| {
         read::lines(&job.file(path)?, stop).ok_or_else(|| {
-            format!("{path} cannot be compared line by line: it is a picture, holds no text or could not be read whole.")
+            format!("{path} cannot be compared line by line: it is a PDF, a picture or a drawing, holds no text or could not be read whole. Read both with read_file, or look at them with look=true.")
         })
     };
     let names = [original, new];
@@ -965,7 +599,7 @@ pub(super) fn tool() -> ToolSpec {
     spec(
         NAME,
         Kind::Read,
-        "Compare two files of the job line by line, such as two contracts, or an original and your changed copy: which lines are gone and which are new. A row of a table is a line.",
+        "Compare two files of the job line by line, such as two contracts, or an original and your changed copy: which lines are gone and which are new. A row of a table is a line. Not for a PDF, a picture or an SVG drawing.",
         json!({"original": {"type": "string"}, "new": {"type": "string"}}),
         &["original", "new"],
     )

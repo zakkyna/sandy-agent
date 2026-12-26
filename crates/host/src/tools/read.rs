@@ -220,29 +220,20 @@ fn not_read(page: &Value) -> bool {
 }
 
 /// The text of a file line by line, for comparing: what read_file gives, without
-/// what it says about the file. An empty line stands where a sheet, a slide or a
-/// page begins, and nowhere else. None for a picture, for what is no text and for
-/// what was not read whole.
+/// what it says about the file. An empty line stands where a sheet or a slide
+/// begins, and nowhere else. None for what has no lines of the person, which are
+/// pictures, drawings and the pages of a PDF, for what is no text and for what
+/// was not read whole.
 pub(super) fn lines(file: &Path, stop: &dyn Cancellation) -> Option<Vec<String>> {
     let extension = extension(file);
-    let text = match extension.as_str() {
-        picture if PICTURES.contains(&picture) => return None,
-        "pdf" => {
-            let read = reader::ask("pdf", file, None, stop).ok()?;
-            let pages = read["pages"].as_array()?;
-            if pages.iter().any(not_read) {
-                return None;
-            }
-            let page = |page| format!("\u{c}\n{}\n", words(page));
-            pages.iter().map(page).collect()
-        }
-        other => {
-            if !ZIPPED.contains(&other) && fs::metadata(file).ok()?.len() > PLAIN {
-                return None;
-            }
-            text_of(file, other, false, stop).ok()??
-        }
-    };
+    let extension = extension.as_str();
+    if PICTURES.contains(&extension)
+        || matches!(extension, "pdf" | "svg")
+        || !ZIPPED.contains(&extension) && fs::metadata(file).ok()?.len() > PLAIN
+    {
+        return None;
+    }
+    let text = text_of(file, extension, false, stop).ok()??;
     let mut lines = Vec::new();
     // Some programs put a mark in front that nobody sees.
     for line in text.trim_start_matches('\u{feff}').split('\n') {
