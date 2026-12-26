@@ -148,7 +148,6 @@
   "readOpenAi": "Baca aturan privasi OpenAI",
   "connectedFreeTitle": "Terhubung ke AI gratis",
   "signedOutFreeTitle": "Masuk ke OpenRouter lagi",
-  "freeName": "AI gratis",
   "usingFreeLeft": "AI gratis, sisa langkah hari ini: {left}",
   "problemKeyRemains": "Sandy sudah melupakan kuncinya. Agar berakhir juga di OpenRouter, hapus kunci bernama Sandy di sana",
   "openKeys": "Buka kunci OpenRouter saya",

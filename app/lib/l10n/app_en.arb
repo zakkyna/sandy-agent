@@ -380,7 +380,6 @@
   "readOpenAi": "Read OpenAI's privacy rules",
   "connectedFreeTitle": "Connected to a free AI",
   "signedOutFreeTitle": "Sign in to OpenRouter again",
-  "freeName": "Free AI",
   "usingFreeLeft": "Free AI, steps left today: {left}",
   "@usingFreeLeft": {"placeholders": {"left": {"type": "int"}}},
   "problemKeyRemains": "Sandy has forgotten its key. To end it at OpenRouter too, delete the key named Sandy there",
