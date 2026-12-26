@@ -19,8 +19,9 @@ pub(crate) const NAME: &str = "compare_files";
 /// line of the other. They bound the time and the memory of a comparison.
 const MOST_LINES: usize = 50_000;
 const MOST_LOOKS: usize = 5_000_000;
-/// A word or cell that at most so many of the lines left over hold is looked up
-/// first: it leads to the right line, and nearly every line has one.
+/// What at most so many of the lines left over hold is looked up first: a cell, a
+/// word or two words side by side. It leads to the right line, and nearly every
+/// line has one.
 const FEW: usize = 50;
 /// The most lines of each side that are listed, and the most characters of one.
 const LISTED: usize = 100;
@@ -161,12 +162,15 @@ fn left_over(a: &[Line], b: &[Line]) -> (Vec<usize>, Vec<usize>, bool) {
     (gone, added, false)
 }
 
-/// A cell or a word of a line, and how much it says about which line this is.
+/// A cell or a word of a line.
 struct Part {
     text: String,
     /// The cell it is or stands in.
     cell: usize,
+    /// How much it says that a line of the other file which has it is this line.
     says: f64,
+    /// How much it tells which of several such lines it is.
+    tells: f64,
     /// Amounts change and dates move, names stay.
     number: bool,
     /// Two words side by side, which say something when both lines have them.
@@ -192,20 +196,14 @@ fn number(text: &str) -> bool {
     many(char::is_numeric) > many(char::is_alphabetic)
 }
 
-fn words_of(line: &Line) -> impl Iterator<Item = (usize, &str)> {
-    let cells = line.cells.iter().enumerate();
-    cells.flat_map(|(at, cell)| cell.split_whitespace().map(move |word| (at, word)))
-}
-
 /// The words of a line as they are looked up, each with its cell, and then every
 /// two that stand side by side: "Article 5" is a name, "5" alone is a number.
 fn small_words(line: &Line) -> Vec<(usize, String)> {
-    let small = |(at, word): (usize, &str)| (at, word.to_lowercase());
-    let mut words: Vec<_> = words_of(line).map(small).collect();
-    let named = words.windows(2).filter(|two| !number(&two[0].1));
-    let pairs: Vec<_> = named
-        .map(|two| (two[0].0, format!("{} {}", two[0].1, two[1].1)))
-        .collect();
+    let cells = line.cells.iter().enumerate();
+    let words = cells.flat_map(|(at, cell)| cell.split_whitespace().map(move |word| (at, word)));
+    let mut words: Vec<_> = words.map(|(at, word)| (at, word.to_lowercase())).collect();
+    let pair = |two: &[(usize, String)]| (two[0].0, format!("{} {}", two[0].1, two[1].1));
+    let pairs: Vec<_> = words.windows(2).map(pair).collect();
     words.extend(pairs);
     words
 }
@@ -232,10 +230,21 @@ struct Rarity {
     cells: HashMap<String, usize>,
     words: HashMap<String, usize>,
     columns: Vec<f64>,
+    /// How much of what the lines left over held in each column is still there.
+    /// Where a person raised every amount, one that is there again is chance.
+    kept: Vec<f64>,
+    most_lines: usize,
+}
+
+/// Whether this column numbers the rows, one up from each to the next.
+fn numbered(lines: &[Line], column: usize) -> bool {
+    let cells = lines.iter().filter_map(|line| line.cells.get(column));
+    let numbers: Vec<u64> = cells.filter_map(|cell| cell.parse().ok()).collect();
+    numbers.len() > 2 && numbers.windows(2).all(|two| two[0] + 1 == two[1])
 }
 
 impl Rarity {
-    fn of(files: [&[Line]; 2]) -> Self {
+    fn of(files: [&[Line]; 2], left: [&[usize]; 2]) -> Self {
         // Counted in the file that holds it more often.
         let holders = |parts: fn(&Line) -> Vec<(usize, String)>| {
             let mut most: HashMap<String, usize> = HashMap::new();
@@ -268,10 +277,26 @@ impl Rarity {
                 columns[at] = columns[at].max(different.len() as f64 / many.max(1.0));
             }
         }
+        let mut there: Vec<HashMap<&str, [usize; 2]>> = vec![HashMap::new(); columns.len()];
+        for file in 0..2 {
+            let lines = left[file].iter().map(|&at| &files[file][at]);
+            for (at, cell) in lines.flat_map(|line| line.cells.iter().enumerate()) {
+                there[at].entry(cell).or_default()[file] += 1;
+            }
+        }
+        let kept = |(at, cells): (usize, &HashMap<&str, [usize; 2]>)| {
+            let both: usize = cells.values().map(|[a, b]| a.min(b)).sum();
+            let all: usize = cells.values().map(|[a, b]| a.max(b)).sum();
+            // People number a list anew, and then the same number is another row.
+            let place = files.iter().all(|lines| numbered(lines, at));
+            both as f64 / all as f64 * if place { 0.2 } else { 1.0 }
+        };
         Self {
             cells: holders(small_cells),
             words: holders(small_words),
+            kept: there.iter().enumerate().map(kept).collect(),
             columns,
+            most_lines: files[0].len().max(files[1].len()),
         }
     }
 
@@ -280,6 +305,8 @@ impl Rarity {
             let part = |(cell, text): (usize, String)| Part {
                 cell,
                 says: self.columns[cell] / holders[&text] as f64,
+                tells: self.kept[cell]
+                    * ((self.most_lines + 1) as f64 / holders[&text] as f64).ln(),
                 number: number(&text),
                 pair: words && text.contains(' '),
                 text,
@@ -321,7 +348,10 @@ fn shared<'a>(a: Vec<&'a Part>, b: Vec<&'a Part>) -> [Vec<&'a Part>; 3] {
 /// share says at least as much as what tells them apart. A number says less than
 /// a name when it is the same and hardly anything when it differs, as amounts
 /// are what people change. The weights were tried on thousands of made lists.
-fn likeness(a: &Parts, b: &Parts) -> Option<i64> {
+///
+/// Of several such lines the closer one is that whose cells tell more together:
+/// three that many rows hold tell more than one that few do.
+fn likeness(a: &Parts, b: &Parts) -> Option<(i64, i64)> {
     type Says = fn(&Part) -> f64;
     let sum = |parts: &[&Part], says: Says, number: f64, pair: f64| -> f64 {
         let weigh = |part: &&Part| match part {
@@ -335,6 +365,7 @@ fn likeness(a: &Parts, b: &Parts) -> Option<i64> {
     let apart = |a: f64, b: f64| a.min(b) + (a - b).abs() / 4.0;
     let rare: Says = |part| part.says;
     let [both, only_a, only_b] = shared(a.cells.iter().collect(), b.cells.iter().collect());
+    let tells: f64 = both.iter().map(|part| part.tells).sum();
     let named = |part: &&Part| part.cell == 0 && !part.number && part.says > 0.8;
     let named = both.iter().any(named);
     let mut held = sum(&both, rare, 0.6, 0.5);
@@ -361,7 +392,8 @@ fn likeness(a: &Parts, b: &Parts) -> Option<i64> {
         lost -= share * lost;
     }
     let alike = held > 0.0 && (named || held + 1e-9 >= lost);
-    alike.then_some(((held - lost) * 1e6) as i64)
+    let whole = |weight: f64| (weight * 1e6) as i64;
+    alike.then(|| (whole(tells), whole(held - lost)))
 }
 
 /// Puts the lines left over together, the closest first, and takes them out of
@@ -378,7 +410,7 @@ fn partners(
     if gone.is_empty() || added.is_empty() {
         return Some(pairs);
     }
-    let rarity = Rarity::of([a, b]);
+    let rarity = Rarity::of([a, b], [gone, added]);
     let parts = |lines: &[Line], left: &[usize]| -> HashMap<usize, Parts> {
         let part = |&at: &usize| (at, rarity.parts(&lines[at]));
         left.iter().map(part).collect()

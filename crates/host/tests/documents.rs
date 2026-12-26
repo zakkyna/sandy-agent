@@ -832,9 +832,9 @@ impl Dice {
 
 type Rows = Vec<Vec<String>>;
 
-/// A list as people keep them and what became of it, with the column its names
-/// stand in and how many rows were changed, are new and are gone.
-fn a_list(dice: &mut Dice) -> (Rows, Rows, usize, [u64; 3]) {
+/// A list as people keep them and what became of it, with the columns that say
+/// which row it is and how many rows were changed, are new and are gone.
+fn a_list(dice: &mut Dice) -> (Rows, Rows, Vec<usize>, [u64; 3]) {
     const FIRST: &str = "Ana Budi Citra Dewi Eko Fajar Gita Hadi Indah Joko Kiki Lina Made Nia Oki Putu Rina Sari Tono Umar Vina Wati Yanti Zaki Agus";
     const LAST: &str = "Putri Santoso Wijaya Halim Siregar Lubis Nasution Utami Pratama Saputra Hidayat Kusuma Lestari Rahayu Susanto Gunawan Setiawan Wibowo Nugroho Permana Suryani Hartono Maulana Firmansyah Simanjuntak";
     let count = [10, 14, 20, 35, 60, 120, 500][dice.below(7)];
@@ -969,8 +969,66 @@ fn a_list(dice: &mut Dice) -> (Rows, Rows, usize, [u64; 3]) {
     (
         old,
         new,
-        name,
+        vec![name],
         [changed, added, gone].map(|many| many as u64),
+    )
+}
+
+/// The same with a list of what was sold, where no row has a name of its own:
+/// days, articles and quantities all stand there many times. What becomes of it
+/// is the first, second or third of these: every sum is raised, some rows get
+/// another article, or every sum is raised, three rows go and the rest is numbered
+/// anew.
+fn sales(dice: &mut Dice, count: usize, what: usize) -> (Rows, Rows, Vec<usize>, [u64; 3]) {
+    const ARTICLES: [&str; 10] = [
+        "Coffee", "Tea", "Cake", "Bread", "Soup", "Juice", "Water", "Salad", "Rice", "Eggs",
+    ];
+    let prices = ARTICLES.map(|_| (dice.below(70) + 20) * 100);
+    let row = |number: usize| -> Vec<String> {
+        let (article, many) = (dice.below(10), dice.below(5) + 1);
+        vec![
+            format!("{:02}.12.2026", 1 + number * 28 / count),
+            ARTICLES[article].into(),
+            many.to_string(),
+            (many * prices[article]).to_string(),
+        ]
+    };
+    let mut old: Rows = (0..count).map(row).collect();
+    let mut new = old.clone();
+    for (number, row) in new.iter_mut().enumerate() {
+        if what != 1 {
+            row[3] = (row[3].parse::<usize>().unwrap() * 11 / 10).to_string();
+        } else if number % 5 == 0 {
+            row[1] = ARTICLES[dice.below(10)].into();
+        }
+    }
+    let changed = old.iter().zip(&new).filter(|(was, is)| was != is).count();
+    let gone = if what == 2 { 3 } else { 0 };
+    for _ in 0..gone {
+        new.remove(dice.below(new.len()));
+    }
+    let mut same = if what == 1 {
+        vec![0, 2, 3]
+    } else {
+        vec![0, 1, 2]
+    };
+    for rows in [&mut old, &mut new] {
+        rows.insert(
+            0,
+            ["Date", "Article", "Qty", "Sum"].map(String::from).into(),
+        );
+        if what == 2 {
+            for (number, row) in rows.iter_mut().enumerate() {
+                row.insert(0, number.to_string());
+            }
+            same = vec![1, 2, 3];
+        }
+    }
+    (
+        old,
+        new,
+        same,
+        [changed - gone, 0, gone].map(|many| many as u64),
     )
 }
 
@@ -979,14 +1037,19 @@ fn a_list(dice: &mut Dice) -> (Rows, Rows, usize, [u64; 3]) {
 // these made lists that is known, and the card says as many rows changed, new
 // and gone as there are, and names as one row only what is one. A second look is
 // asked only when a row is really gone. Kept as text, Excel and Word.
+// Fault: a judge raised every sum of a list of sales, and the card said that rows
+// were gone and new, because a new sum was often the old one of another row.
 #[test]
 fn a_card_counts_what_was_done_to_a_list() {
     let mut dice = Dice(20_261_226);
     let mut wrong = Vec::new();
     // Lists that lost a row and lists that did not go into jobs of their own.
     let mut jobs = [Vec::new(), Vec::new()];
-    for number in 0..140 {
-        let (old, new, name, truth) = a_list(&mut dice);
+    for number in 0..160 {
+        let (old, new, same, truth) = match number {
+            0..140 => a_list(&mut dice),
+            _ => sales(&mut dice, 300 - number % 3 * 80, number % 3),
+        };
         let csv = |rows: &Rows, between: &str, quoted: bool| -> Vec<u8> {
             let cell = |cell: &String| {
                 if quoted {
@@ -1010,7 +1073,7 @@ fn a_card_counts_what_was_done_to_a_list() {
             format!("list{number}.{end}"),
             old,
             new,
-            name,
+            same,
             truth,
         ));
     }
@@ -1031,15 +1094,15 @@ fn a_card_counts_what_was_done_to_a_list() {
                     lists.iter().map(|l| &l.0).collect::<Vec<_>>()
                 ));
             }
-            for ((file, _, _, name, truth), card) in lists.iter().zip(&cards) {
+            for ((file, _, _, same, truth), card) in lists.iter().zip(&cards) {
                 let said = counts(card);
                 if said != *truth {
                     wrong.push(format!("{file}: {said:?} is said and {truth:?} is true"));
                 }
-                let named = |line: &Value| {
-                    let line = line.as_str()?.to_string();
-                    let cell = line.split([',', ';', '\t']).nth(*name)?;
-                    Some(cell.trim_matches(['"', ' ']).to_string())
+                let named = |line: &Value| -> Option<Vec<String>> {
+                    let cells: Vec<_> = line.as_str()?.split([',', ';', '\t']).collect();
+                    let cell = |&at: &usize| Some(cells.get(at)?.trim_matches(['"', ' ']).into());
+                    same.iter().map(cell).collect()
                 };
                 for line in card["lines"].as_array().into_iter().flatten() {
                     let (before, after) = (named(&line["before"]), named(&line["after"]));
@@ -1103,6 +1166,29 @@ fn a_card_says_nothing_only_when_it_cannot() {
     let given = list(0);
     let (card, requests) = card_of(&[("list.csv", given.as_bytes())], "list.csv", list(5));
     assert_eq!((counts(&card), requests), ([1_200, 0, 0], 1));
+
+    // Too many to hold each against every other, and none has a name of its own.
+    let spent = |by: usize| {
+        let mut dice = Dice(1);
+        let row = |n: usize| {
+            let kind = ["rent", "food", "travel", "office", "post", "gifts"][dice.below(6)];
+            let amount = (dice.below(400) + 5) * by;
+            [
+                format!("{:02}.12.2026", 1 + n * 28 / 3_000),
+                kind.into(),
+                amount.to_string(),
+            ]
+        };
+        workbook("Sheet1", &(0..3_000).map(row).collect::<Vec<_>>())
+    };
+    let (card, requests) = card_of(&[("spent.xlsx", &spent(50))], "spent.xlsx", spent(55));
+    // Some rows read by chance like another did before, so they are not changed.
+    let [changed, added, gone] = counts(&card);
+    assert_eq!((changed > 2_950, added, gone, requests), (true, 0, 0, 1));
+    for line in card["lines"].as_array().unwrap() {
+        let named = |side: &str| Some(line[side].as_str()?.rsplit_once('\t')?.0);
+        assert_eq!(named("before"), named("after"));
+    }
 
     let letter = |words: &str| {
         let lines = words.split(' ').map(|word| format!("{word} {word}ly"));
