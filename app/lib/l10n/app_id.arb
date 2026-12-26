@@ -220,7 +220,7 @@
   "seeUsage": "Lihat pemakaian",
   "signOut": "Keluar dari akun",
   "doingThinking": "Sandy sedang berpikir",
-  "doingFor": "{doing}, sudah {minutes} menit",
+  "doingFor": "{doing}, sudah {minutes, plural, =1{1 menit} other{{minutes} menit}}",
   "doingLook": "Melihat file",
   "doingRead": "Membaca {file}",
   "doingWrite": "Membuat {file}",
