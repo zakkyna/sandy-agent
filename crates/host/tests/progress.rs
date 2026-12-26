@@ -125,7 +125,8 @@ fn finished_steps_are_told_with_their_time() {
     let again = desk.turn(0)["work"].clone();
     assert_eq!((&again["began"], &again["steps"]), (&work["began"], &steps));
 
-    // An hour without a connection is no part of any step.
+    // An hour without a connection is no part of any step, and the time counts
+    // from when the job was taken up again.
     desk.clock.0.fetch_add(3_600_000, Ordering::SeqCst);
     let brain = Thinks::of(&desk, [run("late"), Err(Trouble::NeedsBrain)]);
     run_until_idle(desk.workspace(), &brain, &takes_three_seconds(&desk));
@@ -134,14 +135,14 @@ fn finished_steps_are_told_with_their_time() {
     steps.as_array_mut().unwrap().push(late);
     assert_eq!(
         (&work["began"], &work["steps"]),
-        (&json!(1_060_000), &steps)
+        (&json!(4_719_000), &steps)
     );
     // The answer says what was done. No list stands beside it.
     let brain = Thinks::of(&desk, [say("3")]);
     run_until_idle(desk.workspace(), &brain, &takes_three_seconds(&desk));
     let work = desk.turn(0)["work"].clone();
     assert_eq!(work["state"], "finished", "{work}");
-    assert_eq!(work["began"], 1_060_000);
+    assert_eq!(work["began"], 4_730_000);
     assert_eq!(work.get("steps"), None);
 }
 

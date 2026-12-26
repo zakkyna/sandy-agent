@@ -253,7 +253,7 @@ impl Store {
             Option<i64>,
             Option<i64>,
         );
-        let mut statement = err(db.prepare("SELECT m.id,m.parts,w.id,w.state,w.revision,w.trouble,w.go_on_at,w.began FROM messages m LEFT JOIN work w ON w.message_id=m.id WHERE m.channel_id=?1 ORDER BY m.seq"))?;
+        let mut statement = err(db.prepare("SELECT m.id,m.parts,w.id,w.state,w.revision,w.trouble,w.go_on_at,w.taken FROM messages m LEFT JOIN work w ON w.message_id=m.id WHERE m.channel_id=?1 ORDER BY m.seq"))?;
         let rows: Vec<Row> = err(err(statement.query_map([channel], |r| {
             Ok((
                 r.get(0)?,
@@ -270,7 +270,7 @@ impl Store {
         let mut turns = Vec::new();
         // What the requests before found or read on the internet.
         let mut earlier: Vec<Source> = Vec::new();
-        for (message_id, parts, work_id, state, revision, code, go_on_at, began) in rows {
+        for (message_id, parts, work_id, state, revision, code, go_on_at, taken) in rows {
             let mut turn = Turn {
                 message_id,
                 parts: serde_json::from_str(&parts).map_err(|_| RefusalCode::StorageUnavailable)?,
@@ -329,7 +329,9 @@ impl Store {
                 };
                 turn.work = Some(WorkView {
                     work_id,
-                    began: began.map(|at| UnixMillis(at as u64)),
+                    // Not from the first time: waiting for a yes, a connection or
+                    // tomorrow is no work.
+                    began: taken.map(|at| UnixMillis(at as u64)),
                     steps,
                     state,
                     revision: revision.to_string(),

@@ -47,7 +47,7 @@ pub struct WorkView {
     pub work_id: String,
     pub state: WorkState,
     pub revision: String,
-    /// When Sandy first took the job up.
+    /// When Sandy last took the job up.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub began: Option<crate::ports::UnixMillis>,
     /// What was finished so far, from the journal and in order. An answered job
