@@ -36,6 +36,7 @@ void main() {
     expect(again.content.parts(forHost: true), fixtureParts);
   });
 
+  // Fault: an update of Sandy meets a draft that the older one saved (U31).
   test('a draft saved before references had a target still opens', () {
     final parts = (fixture('message-parts.json')! as Map)['parts']! as List;
     final draft = ComposerDraft(
@@ -61,6 +62,7 @@ void main() {
     expect(tester.getSize(find.byKey(const Key('add'))).height, 40);
   }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
 
+  // Use: Send is pressed with a finger on a phone (U36).
   testWidgets('Send is 48 high on touch', (tester) async {
     await pumpApp(tester, DraftStore(tempDir()), size: const Size(360, 780));
     final visible = find.descendant(

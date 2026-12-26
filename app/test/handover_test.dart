@@ -69,6 +69,7 @@ List<Object?> ids(DraftStore store) => [
 ];
 
 void main() {
+  // Fault: Sandy is opened twice on the same data.
   test('a second copy of the app cannot erase what the first saved', () {
     final dir = tempDir();
     final first = Outbox(DraftStore(dir));
@@ -82,6 +83,7 @@ void main() {
     expect(ids(DraftStore(dir)), ['one', 'three']);
   });
 
+  // Fault: the disk is full when Stop is pressed (U34).
   test('Stop reaches the copy when nothing can be written', () async {
     final store = _Full(tempDir());
     final transfer = ManualTransfer();
@@ -107,6 +109,7 @@ void main() {
     expect(sent, 0);
   });
 
+  // Fault: the work moves to another computer after a file was copied.
   test('a copy on another computer is not taken as present', () async {
     final dir = tempDir();
     final studio = ManualTransfer();
@@ -149,6 +152,7 @@ void main() {
     expect('${sent.single}', isNot(contains('Rented server')));
   });
 
+  // Fault: the app stops while a request leaves (U04, U45).
   test('a request is marked as handed over before it leaves', () async {
     final store = DraftStore(tempDir());
     Object? marked;
@@ -167,6 +171,7 @@ void main() {
     expect((frozen as Map).containsKey('local'), isFalse);
   });
 
+  // Fault: the disk is full when a request is about to leave.
   test('a request whose mark cannot be written stays here', () {
     var sent = 0;
     final box = Outbox(
@@ -182,6 +187,8 @@ void main() {
     expect(box.statusOf(box.requests.single), RequestStatus.saved);
   });
 
+  // Fault: the app is closed while the answer to a send is still out (U04,
+  // U45).
   test('a request handed over without an answer says so after a restart, and '
       'its replacement names it', () async {
     final dir = tempDir();
@@ -208,6 +215,7 @@ void main() {
     expect(local['replaces'], ['m']);
   });
 
+  // Fault: the program turns a request down.
   test('a refusal takes the mark away', () async {
     final store = DraftStore(tempDir());
     final box = Outbox(
@@ -239,6 +247,7 @@ void main() {
     expect(box.statusOf(box.requests.single), RequestStatus.unknown);
   });
 
+  // Fault: there is no program to take a request.
   test('without a computer to take it nothing is marked', () {
     final store = DraftStore(tempDir());
     final box = Outbox(store);
@@ -248,6 +257,7 @@ void main() {
     expect(box.statusOf(box.requests.single), RequestStatus.saved);
   });
 
+  // Fault: the connection is lost, and the next message undoes the first (U04).
   test('a later request never overtakes a lost one', () async {
     final sent = <Object?>[];
     final box = Outbox(
@@ -270,6 +280,7 @@ void main() {
     expect(sent, ['a', 'b']);
   });
 
+  // Fault: the app was closed with a request still to send (U04).
   test('a new request waits for one still at rest after a restart', () async {
     final dir = tempDir();
     final first = Outbox(DraftStore(dir));
@@ -290,6 +301,7 @@ void main() {
     expect(box.statusOf(box.requests.last), RequestStatus.behind);
   });
 
+  // Use: one request is corrected while another waits (U02).
   test('while one request is changed no other is removed through its file', () {
     final box = Outbox(DraftStore(tempDir()));
     addTearDown(box.dispose);
@@ -300,6 +312,7 @@ void main() {
     expect(box.requests, hasLength(2));
   });
 
+  // Use: the next step is looked for while a message is on its way (U34).
   testWidgets('a request on its way says so and offers no change', (
     tester,
   ) async {

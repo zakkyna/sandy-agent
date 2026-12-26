@@ -58,6 +58,7 @@ Outbox _copied(SendHandler onSend) {
 }
 
 void main() {
+  // Fault: a late press on a request that is already leaving (U04).
   test('a request being handed over is left alone', () {
     final box = _copied((_) => Completer<HostReply?>().future);
     final r = box.requests.single;
@@ -69,6 +70,7 @@ void main() {
     expect(r.files.single.id, file.id);
   });
 
+  // Use: the list is pressed while one of its requests is being changed (U02).
   test('a request being changed takes no change from the list', () {
     final transfer = ManualTransfer();
     final box = Outbox(DraftStore(tempDir()), transfer: transfer);
@@ -83,6 +85,8 @@ void main() {
     expect(transfer.started, hasLength(1));
   });
 
+  // Fault: a refused request is taken back or its file replaced, then sent
+  // again.
   test('an old refusal does not survive Undo or a changed file', () async {
     var refuse = true;
     final box = _copied(
@@ -105,6 +109,7 @@ void main() {
     expect(again.statusOf(second), RequestStatus.stopped);
   });
 
+  // Fault: the disk is full when a stopped copy is started again.
   test('nothing is copied when the list cannot be written', () {
     final store = _Full(tempDir());
     final transfer = ManualTransfer();
@@ -118,6 +123,7 @@ void main() {
     expect(transfer.started, hasLength(1));
   });
 
+  // Fault: a request that fits becomes too large once its file is copied.
   test('a file still to be copied leaves room for its digest', () {
     final waiting = const Content('', [], [], [file]).measure().line;
     final copied = const Content('', [], [], [
@@ -126,6 +132,7 @@ void main() {
     expect(waiting, greaterThanOrEqualTo(copied));
   });
 
+  // Fault: a write to disk fails half way.
   test('a write that fails leaves the old file whole', () {
     final store = DraftStore(tempDir());
     expect(store.saveSettings(Settings(language: 'id')), isTrue);
@@ -135,6 +142,7 @@ void main() {
     expect(store.settings().language, 'id');
   });
 
+  // Fault: a damaged file cannot be moved out of the way.
   test('a file that could not be set aside is never written over', () {
     final store = DraftStore(tempDir());
     const scope = DraftScope();
@@ -149,6 +157,7 @@ void main() {
     expect(kept.readAsStringSync(), 'not json');
   });
 
+  // Misuse: a file that was taken back returns through the clipboard (U09).
   testWidgets('a revoked item cannot be pasted back from an earlier copy', (
     tester,
   ) async {
@@ -169,6 +178,7 @@ void main() {
     expect(composer.refs.where((r) => !r.unavailable), isEmpty);
   });
 
+  // Fault: the disk is full when a request is removed.
   testWidgets('a request is not removed while the draft cannot be saved', (
     tester,
   ) async {

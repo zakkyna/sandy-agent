@@ -63,6 +63,7 @@ void main() {
     ports: Ports(catalog: catalog),
   );
 
+  // Fault: newer results arrive while a choice is being made.
   testWidgets(
     'keeps the highlighted choice when results arrive in another order',
     (tester) async {
@@ -95,6 +96,7 @@ void main() {
     variant: macOS,
   );
 
+  // Use: an address, a path or a quote with @ or / in it is typed (U36).
   testWidgets('only deliberate typing at a token boundary opens it', (
     tester,
   ) async {
@@ -200,6 +202,7 @@ void main() {
     expect(offered(state), ['tool:review@1'], reason: 'every language');
   });
 
+  // Use: a choice is made with the keyboard (U17).
   testWidgets('arrows, Enter and Escape never send or move the caret', (
     tester,
   ) async {
@@ -230,6 +233,7 @@ void main() {
     expect(tester.widget<TextField>(field).focusNode!.hasFocus, isTrue);
   }, variant: macOS);
 
+  // Use: a choice is made with a screen reader (U17).
   testWidgets('screen readers hear the option, its group and the count', (
     tester,
   ) async {
@@ -250,6 +254,7 @@ void main() {
     semantics.dispose();
   }, variant: macOS);
 
+  // Fault: the list is slow, while an input method is still writing (U16).
   testWidgets('delayed results and results during composition', (tester) async {
     catalog = FixtureCatalog(bakerySnapshot, delay: const Duration(seconds: 2));
     final state = await open(tester);
@@ -292,6 +297,7 @@ void main() {
     expect(find.text('Create PDF'), findsOneWidget);
   }, variant: macOS);
 
+  // Use: something is added by touch with the plus button (U36).
   testWidgets('the plus menu picks the same things by touch', (tester) async {
     final state = await open(tester, size: const Size(360, 780));
     await tester.enterText(field, 'Use  today');
@@ -366,6 +372,7 @@ void main() {
     await tester.pumpAndSettle();
   }
 
+  // Fault: something that was chosen is gone before the request is sent.
   testWidgets(
     'a removed skill is marked and blocks Send, also after a restart',
     (tester) async {
@@ -396,6 +403,7 @@ void main() {
     },
   );
 
+  // Fault: something that was chosen changed before the request is sent.
   testWidgets('a changed skill is sent only in the version the person keeps', (
     tester,
   ) async {
@@ -452,6 +460,7 @@ void main() {
     );
   });
 
+  // Fault: something that was chosen is renamed before the request is sent.
   testWidgets('a renamed item keeps its identity and shows the new name', (
     tester,
   ) async {
@@ -480,6 +489,7 @@ void main() {
     expect(state.composer.refs.single.label, 'Menu design');
   });
 
+  // Fault: the list has not arrived.
   testWidgets('an empty catalog judges nothing', (tester) async {
     final state = await open(tester);
     catalog.push(const CatalogSnapshot());

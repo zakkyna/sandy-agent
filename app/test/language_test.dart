@@ -11,6 +11,7 @@ import 'package:sandy/main.dart';
 import 'support.dart';
 
 void main() {
+  // Use: the app opens in the language of the device, or the one chosen (U16).
   test('resolveLocale', () {
     const table = <(String?, List<String>, String)>[
       (null, ['id-ID'], 'id'),
@@ -58,6 +59,8 @@ void main() {
     expect(catalog('id'), catalog('en'));
   });
 
+  // Use: the language is switched in one window while a request is half written
+  // (U16).
   testWidgets('switching one of two views keeps the draft as it was', (
     tester,
   ) async {

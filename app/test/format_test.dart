@@ -87,6 +87,7 @@ Content styled() {
 }
 
 void main() {
+  // Use: a formatted message looks after Send as it did in the box (U36).
   testWidgets('a saved request keeps its formatting', (tester) async {
     final state = await pumpApp(tester, DraftStore(tempDir()));
     state.composer.load(styled());
@@ -104,6 +105,8 @@ void main() {
     expect(runs(span!), written);
   });
 
+  // Use: a sent message with files and a long paste is read and quoted (U36,
+  // U42).
   testWidgets('labels, folded pastes and unavailable items read as words in '
       'a saved request', (tester) async {
     final state = await pumpApp(tester, DraftStore(tempDir()));
@@ -172,6 +175,7 @@ void main() {
     expect(state.composer.text, 'with $long\n');
   });
 
+  // Use: a list and a quoted line are sent (U36).
   testWidgets('bullets and quote bars are painted in a saved request', (
     tester,
   ) async {
@@ -195,6 +199,8 @@ void main() {
     expect(tester.getTopLeft(card).dx - tester.getTopLeft(painted).dx, 16);
   });
 
+  // Use: words are selected while a file of the message is still being copied
+  // (U33, U41).
   testWidgets('a selection in a saved request survives its copy progress and '
       'is what Quote takes', (tester) async {
     final state = await pumpApp(
@@ -241,6 +247,7 @@ void main() {
     expect(state.composer.text, 'Price list\n');
   });
 
+  // Use: a formatted part of a message with file names in it is quoted (U41).
   test('spelled moves marks across labels of any length', () {
     const content = Content(
       'a $placeholder b $placeholder c',
@@ -272,6 +279,7 @@ void main() {
     expect(spelled.files, isEmpty);
   });
 
+  // Use: formatting is done with the keyboard (U17, U36).
   testWidgets('shortcuts format the selection or its lines', (tester) async {
     final state = await pumpApp(tester, DraftStore(tempDir()));
     await tester.enterText(field, 'one two\nthree');
@@ -292,6 +300,7 @@ void main() {
     expect(state.composer.text, 'one two\nthree', reason: 'marks only');
   }, variant: macOS);
 
+  // Use: a list is started before it is written (U36).
   testWidgets('a list chosen on an empty line applies to what is typed', (
     tester,
   ) async {
@@ -320,6 +329,8 @@ void main() {
     );
   });
 
+  // Use: a link is added to a message (U36). Misuse: a link that would run
+  // something.
   testWidgets('the format menu adds a link', (tester) async {
     final state = await pumpApp(tester, DraftStore(tempDir()));
     await tester.enterText(field, 'see menu');
@@ -350,6 +361,7 @@ void main() {
     ]);
   }, variant: macOS);
 
+  // Use: a long text is written in the large editor and back (U36).
   testWidgets('the full editor keeps the caret, there and back', (
     tester,
   ) async {
