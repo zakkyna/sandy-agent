@@ -28,14 +28,14 @@ final _inline = RegExp(
   r'|(?<![\w*])\*(?![\s*])([^*\n]+?)(?<![\s*])\*(?![\w*])',
 );
 
-// An address in brackets, with the word before them. As the address of a link
-// it follows a "]".
+// An address in brackets. What is written as code comes first and stays as it is.
 final _cited = RegExp(
-  r'(\S{0,300})( ?)\(([^()\s]{0,60} ?)(https?://[^()\s]{1,2000})\)',
+  r'```[\s\S]*?(?:```|$)|`[^`\n]+`'
+  r'|\(([^()\s]{0,60} ?)(https?://[^()\s]{1,2000})\)',
 );
 
 /// An address in brackets says where something comes from. The list of sources
-/// has it in full, so in the text its site is enough. Any other stays as it is.
+/// opens the page, so in the text its site is enough. Any other stays as it is.
 String citedBySite(String text, Iterable<Source> sources) {
   String plain(String address) {
     final uri = Uri.tryParse(address);
@@ -50,16 +50,28 @@ String citedBySite(String text, Iterable<Source> sources) {
     for (final source in sources) plain(source.address): _site(source.site),
   };
   if (sites.isEmpty) return text;
-  return text.replaceAllMapped(_cited, (match) {
-    final site = sites[plain(match[4]!)];
-    if (site == null) return match[0]!;
-    final before = match[1]!;
-    final said = before.replaceAll(RegExp(r'^[*_([]+|[*_\]]+$'), '');
-    if (match[3]!.isEmpty && _site(said) == site) {
-      return before.replaceAll(RegExp(r'[\[\]]'), '');
+  final out = StringBuffer();
+  var at = 0;
+  for (final match in _cited.allMatches(text)) {
+    final address = match[2];
+    final site = address == null ? null : sites[plain(address)];
+    if (site == null) continue;
+    final before = text.substring(at, match.start);
+    at = match.end;
+    // The word before it can be the site already.
+    final end = before.endsWith(' ') ? before.length - 1 : before.length;
+    final start = before.substring(0, end).lastIndexOf(RegExp(r'[\s|,]')) + 1;
+    final word = before.substring(start, end);
+    final said = word.replaceAll(RegExp(r'^[*_([]+|[*_\]]+$'), '');
+    if (match[1]!.isEmpty && _site(said) == site) {
+      out.write(before.substring(0, start));
+      out.write(word.replaceAll(RegExp(r'[\[\]]'), ''));
+    } else {
+      out.write('$before(${match[1]}$site)');
     }
-    return '$before${match[2]}(${match[3]}$site)';
-  });
+  }
+  out.write(text.substring(at));
+  return out.toString();
 }
 
 String _site(String host) => host.startsWith('www.') ? host.substring(4) : host;

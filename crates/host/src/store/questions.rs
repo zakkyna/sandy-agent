@@ -208,18 +208,28 @@ pub(super) fn web_view(
         .flat_map(sources)
         .chain(earlier.iter().cloned())
         .collect();
+    // Read once: the answer can be long, and the sources many.
+    let written = Address::all_in(text);
+    let stands = |source: &Source, fits: fn(&Address, &Address) -> bool| {
+        of(&source.address).is_some_and(|page| written.iter().any(|one| fits(one, &page)))
+    };
     for source in &found {
-        if of(&source.address).is_some_and(|address| address.stands_in(text)) {
+        if stands(source, Address::same) {
             add_source(&mut view.sources, source.clone());
         }
     }
-    // An answer that names only the site rests on what was found there.
+    // An answer that names only the site rests on what was found there. One page of
+    // every site comes first, so that a site with many leaves no other out.
     let listed: Vec<String> = view.sources.iter().map(|one| one.site.clone()).collect();
+    let (mut first, mut more) = (Vec::new(), Vec::new());
     for source in found {
-        let named = of(&source.address).is_some_and(|address| address.site_stands_in(text));
-        if named && !listed.contains(&source.site) {
-            add_source(&mut view.sources, source);
+        if !listed.contains(&source.site) && stands(&source, Address::is_site_of) {
+            let seen = first.iter().any(|one: &Source| one.site == source.site);
+            if seen { &mut more } else { &mut first }.push(source);
         }
+    }
+    for source in first.into_iter().chain(more) {
+        add_source(&mut view.sources, source);
     }
     view.sources.truncate(most);
     let sources = &view.sources;

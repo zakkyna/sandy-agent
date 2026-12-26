@@ -21,7 +21,7 @@ use sandy_host::tools::Toolbox;
 use serde_json::{Value, json};
 use std::path::Path;
 use std::process::{Command, Stdio};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 const RATE: &str = "https://www.bank.example/kurs";
@@ -525,6 +525,43 @@ fn the_file_of_an_address_is_the_one_it_stands_in() {
         from(&files, "https://kontrak.example/7"),
         (json!("file"), json!("isi surat, kontrak.txt"))
     );
+}
+
+// Use: a person asks for news and rates, and most pages come from one site. No site
+// that the answer names is left out for it, also when the page is on a part of it.
+#[test]
+fn a_site_with_many_pages_leaves_no_other_out_of_the_list() {
+    let desk = Desk::new();
+    desk.search(true);
+    desk.ask("Apa kabar rupiah hari ini?", &[]);
+    let many: Vec<_> = (0..9)
+        .map(|n| format!("https://ramai.example/{n}"))
+        .collect();
+    let found = Mutex::new(vec![
+        many,
+        vec!["https://bank.example/kurs".into()],
+        vec!["https://uang.berita.example/rupiah".into()],
+    ]);
+    let net = net(move |_, _| {
+        let pages = found.lock().unwrap().remove(0);
+        let page = |page| json!({"url":page,"title":"Rupiah","excerpts":["18.440"]});
+        parallel(pages.iter().map(page).collect())
+    });
+    let brain = Prepared::new([
+        search("s1", "rupiah"),
+        search("s2", "kurs"),
+        search("s3", "berita rupiah"),
+        say("Rp 18.440 (ramai.example, bank.example, berita.example)."),
+    ]);
+    work(&desk, &brain, &Toolbox::with_network(net));
+    let sources = desk.turn(0)["reply"]["web"]["sources"].clone();
+    let sites = sources.as_array().unwrap().iter().map(|one| &one["site"]);
+    let sites: Vec<_> = sites.collect();
+    assert_eq!(
+        sites[..3],
+        ["ramai.example", "bank.example", "uang.berita.example"]
+    );
+    assert_eq!(sites.len(), 8);
 }
 
 // Fault: a model writes a list of one as plain words. The file is read, and the
