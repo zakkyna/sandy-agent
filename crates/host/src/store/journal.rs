@@ -224,6 +224,10 @@ impl Store {
             err(db.prepare("SELECT id FROM work WHERE state NOT IN ('finished','stopped')"))?;
         err(err(statement.query_map([], |r| r.get(0)))?.collect())
     }
+    /// Whether a job goes on by itself, now or in time.
+    pub(crate) fn goes_on(&self) -> Result<bool, RefusalCode> {
+        err(self.db()?.query_row("SELECT EXISTS(SELECT 1 FROM work WHERE state IN ('pending','running','interrupted') OR state='needs_review' AND go_on_at IS NOT NULL)", [], |r| r.get(0)))
+    }
     /// One change of a job that this worker still holds. None when it does not.
     pub(super) fn change<T>(
         &self,
