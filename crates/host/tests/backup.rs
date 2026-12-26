@@ -320,7 +320,8 @@ fn busy_database_is_not_damaged() {
     assert_eq!(output["why"], "cannot_write");
 }
 
-// Fault: a save that was killed left a hidden copy of the chat beside the chosen file.
+// Fault: a save that was killed left a hidden copy of the chat beside the chosen file, and the
+// first mend of that also removed what the person had called nearly the same.
 #[test]
 fn removes_what_a_killed_save_left() {
     let temp = tempfile::tempdir().unwrap();
@@ -332,13 +333,19 @@ fn removes_what_a_killed_save_left() {
     for (name, old) in [
         (".sandy-backup-left01", true),
         (".sandy-backup-goeson", false),
-        ("sandy-backup-letters", true),
+        ("sandy-backup-261225", true),
     ] {
         let file = std::fs::File::create(folder.join(name)).unwrap();
         if old {
             file.set_modified(long_ago).unwrap();
         }
     }
+    let photos = folder.join("sandy-backup-201612");
+    std::fs::create_dir(&photos).unwrap();
+    std::fs::File::open(&photos)
+        .unwrap()
+        .set_modified(long_ago)
+        .unwrap();
     assert_eq!(run_backup(&root, &folder.join("chat"))["status"], "ok");
     let mut left: Vec<_> = std::fs::read_dir(folder)
         .unwrap()
@@ -347,7 +354,12 @@ fn removes_what_a_killed_save_left() {
     left.sort();
     assert_eq!(
         left,
-        [".sandy-backup-goeson", "chat", "sandy-backup-letters"]
+        [
+            ".sandy-backup-goeson",
+            "chat",
+            "sandy-backup-201612",
+            "sandy-backup-261225"
+        ]
     );
 }
 

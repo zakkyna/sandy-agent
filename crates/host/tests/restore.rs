@@ -324,11 +324,22 @@ fn says_what_could_not_be_kept() {
     backup(&src, &archive);
     let dst = tmp.path().join("destination");
     make(&dst, "old");
-    let lost = add_object(&dst, b"old file");
-    std::fs::remove_file(dst.join("files/objects").join(lost)).unwrap();
+    let objects = dst.join("files/objects");
+    let lost = add_object(&dst, b"lost file");
+    std::fs::remove_file(objects.join(lost)).unwrap();
+    let odd = add_object(&dst, b"odd file");
+    std::fs::set_permissions(objects.join(&odd), std::fs::Permissions::from_mode(0o600)).unwrap();
     let kept = tmp.path().join("kept");
     let out = command(&dst, &archive, &["--keep-as", kept.to_str().unwrap()]);
-    assert_eq!(out["kept_left_out"], 1, "{out}");
+    assert_eq!(out["kept_left_out"], 2, "{out}");
+    // Sandy removes what its database does not name, but not this one.
+    drop(sandy_host::workspace::open_workspace(&dst, TestClock).unwrap());
+    let aside = dst.join(out["set_aside"].as_str().unwrap());
+    let still: Vec<_> = std::fs::read_dir(aside.join("files"))
+        .unwrap()
+        .map(|entry| std::fs::read(entry.unwrap().path()).unwrap())
+        .collect();
+    assert_eq!(still, [b"odd file"]);
 
     // It goes wrong after the chat was saved.
     let staging = dst.join("files/staging");
@@ -435,13 +446,7 @@ fn crash_at_swap_keeps_whole_chat() {
         let new_object = add_object(&src, b"new file");
         let old_object = add_object(&dst, b"old file");
         backup(&src, &tmp.path().join("backup"));
-        let status = Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", "crash_at_swap_keeps_whole_chat", "--nocapture"])
-            .env("SANDY_RESTORE_CRASH_ROOT", tmp.path())
-            .env("SANDY_RESTORE_CRASH_POINT", point)
-            .status()
-            .unwrap();
-        assert!(!status.success());
+        killed_at(tmp.path(), point);
         let _workspace = sandy_host::workspace::open_workspace(&dst, TestClock).unwrap();
         let db = rusqlite::Connection::open(dst.join("state/workspace.db")).unwrap();
         let parts: String = db
@@ -459,6 +464,63 @@ fn crash_at_swap_keeps_whole_chat() {
         assert_eq!(
             std::fs::read(dst.join("files/objects").join(digest)).unwrap(),
             expected
+        );
+    }
+}
+
+fn killed_at(root: &Path, point: &str) {
+    let status = Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "crash_at_swap_keeps_whole_chat", "--nocapture"])
+        .env("SANDY_RESTORE_CRASH_ROOT", root)
+        .env("SANDY_RESTORE_CRASH_POINT", point)
+        .status()
+        .unwrap();
+    assert!(!status.success());
+}
+
+// Fault: killed over a damaged chat, a restore left an empty chat, or copies that nothing removed.
+#[test]
+fn killed_over_a_damaged_chat_leaves_one_chat_and_no_copies() {
+    for point in ["after_files", "after_exchange"] {
+        let tmp = tempfile::tempdir().unwrap();
+        let src = tmp.path().join("source");
+        let dst = tmp.path().join("destination");
+        make(&src, "new");
+        make(&dst, "old");
+        let old = add_object(&dst, b"old file");
+        let database = dst.join("state/workspace.db");
+        std::fs::write(&database, b"broken").unwrap();
+        let archive = tmp.path().join("backup");
+        backup(&src, &archive);
+        killed_at(tmp.path(), point);
+        if point == "after_files" {
+            assert_eq!(std::fs::read(&database).unwrap(), b"broken");
+        } else {
+            let db = rusqlite::Connection::open(&database).unwrap();
+            let parts: String = db
+                .query_row("SELECT parts FROM messages", [], |r| r.get(0))
+                .unwrap();
+            assert!(parts.contains("new"), "{parts}");
+        }
+
+        let kept = tmp.path().join("kept");
+        let out = command(&dst, &archive, &["--keep-as", kept.to_str().unwrap()]);
+        assert_eq!(out["status"], "ok", "{out}");
+        let aside: Vec<_> = std::fs::read_dir(&dst)
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .filter(|path| path.to_string_lossy().contains("d-"))
+            .collect();
+        let [aside] = &aside[..] else {
+            panic!("{point}: {aside:?}")
+        };
+        assert_eq!(
+            std::fs::read(aside.join("state/workspace.db")).unwrap(),
+            b"broken"
+        );
+        assert_eq!(
+            std::fs::read(aside.join("files").join(old)).unwrap(),
+            b"old file"
         );
     }
 }
@@ -619,11 +681,11 @@ fn nothing_restored_authorizes_an_address() {
     backup(&src, &archive);
     alter_database(
         &archive,
-        r#"INSERT INTO questions VALUES('yes','w',1,'address','https://example.com/page','{"kind":"address","why":"composed","site":"example.com","address":"https://example.com/page"}',1,'yes',1); INSERT INTO lasting VALUES('search',1,'[]',1); INSERT INTO steps(work_id,seq,speaker,say,keep,created) VALUES('w',1,'sandy','{"words":"page","asked":["exa"],"failed":false,"pages":[{"title":"Found","address":"https://example.com/found"}],"hosts":[]}','sent',1);"#,
+        r#"INSERT INTO questions VALUES('yes','w',1,'address','https://example.com/page','{"kind":"address","why":"composed","site":"example.com","address":"https://example.com/page"}',1,'yes',1); INSERT INTO lasting VALUES('search',1,'[]',1); INSERT INTO steps(work_id,seq,speaker,say,keep,created) VALUES('w',1,'sandy','{"words":"page","asked":["exa"],"failed":false,"pages":[{"title":"Found","address":"https://example.com/found"}],"hosts":[]}','sent',1),('w',2,'brain','',NULL,1); INSERT INTO calls(work_id,step,ordinal,call_id,tool,arguments,kind,files,begun,ended,outcome,refused) VALUES('w',2,0,'c','read_file','{"path":"attached/letter.pdf"}','read','["letter.pdf"]',1,1,'https://example.com/read',0);"#,
     );
     let dst = tmp.path().join("destination");
     assert_eq!(command(&dst, &archive, &[])["status"], "ok");
-    for (turn, page) in [(1, "page"), (2, "typed"), (3, "found")] {
+    for (turn, page) in [(1, "page"), (2, "typed"), (3, "found"), (4, "read")] {
         let workspace = sandy_host::workspace::open_workspace(&dst, TestClock).unwrap();
         let session = workspace.local_session().unwrap();
         let request = serde_json::json!({"protocol":{"major":1,"minor":0},"operation":"SubmitMessage","commandId":page,"authorityGeneration":session.authority_generation,"channelId":"general","clientMessageId":page,"draft":{"draftId":"draft","revision":"1"},"parts":[{"kind":"text","text":"Open that page again","marks":[]}]});
@@ -647,13 +709,10 @@ fn nothing_restored_authorizes_an_address() {
             reply["chat"]["turns"][turn]["work"]["state"], "needs_permission",
             "{reply}"
         );
-        assert_eq!(
-            reply["chat"]["turns"][turn]["work"]["questions"]
-                .as_array()
-                .unwrap()
-                .len(),
-            1
-        );
+        let questions = &reply["chat"]["turns"][turn]["work"]["questions"];
+        assert_eq!(questions.as_array().unwrap().len(), 1);
+        // Nor does it say that the address stands in a file of the person.
+        assert_eq!(questions[0]["why"], "composed", "{questions}");
         assert!(tools.ran().is_empty());
     }
 }

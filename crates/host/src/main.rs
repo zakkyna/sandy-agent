@@ -126,9 +126,9 @@ fn backup_or_restore(command: &str, args: &[OsString]) -> Result<Value, Refused>
         usage()
     };
     if command == "backup" {
-        let saved = backup::copy(workspace, file)?;
+        let saved = backup::copy(workspace, file, true)?;
         return Ok(
-            json!({"status":"ok","messages":saved.messages,"files":saved.files,"left_out":saved.left_out}),
+            json!({"status":"ok","messages":saved.messages,"files":saved.files,"left_out":saved.left_out.len()}),
         );
     }
     let about = |info: restore::Info| json!({"status":"ok","time":info.time,"messages":info.messages,"files":info.files,"left_out":info.left_out});
@@ -141,12 +141,12 @@ fn backup_or_restore(command: &str, args: &[OsString]) -> Result<Value, Refused>
         Ok(restored) => {
             let mut answer = about(restored.info);
             answer["kept"] = restored.kept.is_some().into();
-            answer["kept_left_out"] = restored.kept.map_or(0, |kept| kept.left_out).into();
+            answer["kept_left_out"] = restored.kept.map_or(0, |kept| kept.left_out.len()).into();
             answer["set_aside"] = restored.set_aside.into();
             Ok(answer)
         }
         // It went wrong after the chat that is here was saved.
-        Err(why) if new && keep.is_some_and(there) => {
+        Err(why) if new && keep.is_some_and(there) && !matches!(why, Refused::KeepExists) => {
             Ok(json!({"status":"refused","why":why,"kept":true}))
         }
         Err(why) => Err(why),

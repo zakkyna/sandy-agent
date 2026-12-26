@@ -11,11 +11,11 @@ use std::time::Duration;
 use tempfile::TempDir;
 use zip::write::SimpleFileOptions;
 
-#[derive(Serialize)]
-pub struct Counts {
+pub struct Saved {
     pub messages: u64,
     pub files: u64,
-    pub left_out: u64,
+    /// The digests of the files that are gone or not as they were.
+    pub left_out: Vec<String>,
 }
 
 /// Why nothing was saved or restored.
@@ -96,27 +96,41 @@ pub(crate) fn private_folder(inside: &Path, prefix: &str) -> io::Result<TempDir>
         .tempdir_in(inside)
 }
 
-/// Removes the unfinished copies of the chat that a killed save or restore left
-/// here. Neither takes anywhere near a day.
-pub(crate) fn clear_left_behind(folder: &Path) {
-    for entry in fs::read_dir(folder).into_iter().flatten().flatten() {
-        let name = entry.file_name().to_string_lossy().into_owned();
-        let ours = ["sandy-backup-", "sandy-restore-", ".sandy-backup-"]
-            .iter()
-            .any(|prefix| name.strip_prefix(prefix).is_some_and(|end| end.len() == 6));
-        let Ok(meta) = entry.metadata() else { continue };
-        let age = meta.modified().ok().and_then(|at| at.elapsed().ok());
-        if ours && age.is_some_and(|age| age > Duration::from_secs(24 * 60 * 60)) {
-            let _ = if meta.is_dir() {
-                fs::remove_dir_all(entry.path())
-            } else {
-                fs::remove_file(entry.path())
+/// Removes the unfinished copies of the chat that a killed save or restore left.
+/// Neither takes anywhere near a day. `beside` is a folder of the person, where
+/// only a hidden file can be one.
+pub(crate) fn clear_left_behind(beside: Option<&Path>) {
+    let temporary = std::env::temp_dir();
+    let places = [
+        (Some(&*temporary), "sandy-backup-", true),
+        (Some(&*temporary), "sandy-restore-", true),
+        (beside, ".sandy-backup-", false),
+    ];
+    for (folder, prefix, is_dir) in places {
+        for entry in folder
+            .into_iter()
+            .flat_map(fs::read_dir)
+            .flatten()
+            .flatten()
+        {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let ours = name.strip_prefix(prefix).is_some_and(|end| end.len() == 6);
+            let Ok(meta) = entry.metadata() else { continue };
+            let age = meta.modified().ok().and_then(|at| at.elapsed().ok());
+            if !ours || age.is_none_or(|age| age < Duration::from_secs(24 * 60 * 60)) {
+                continue;
+            }
+            let _ = match is_dir {
+                true if meta.is_dir() => fs::remove_dir_all(entry.path()),
+                false if meta.is_file() => fs::remove_file(entry.path()),
+                _ => continue,
             };
         }
     }
 }
 
-pub fn copy(workspace: &Path, target: &Path) -> Result<Counts, Refused> {
+/// `over`: a file that is there already is replaced.
+pub fn copy(workspace: &Path, target: &Path, over: bool) -> Result<Saved, Refused> {
     let source = workspace.join("state/workspace.db");
     if !source.is_file() {
         return Err(Refused::NoWorkspace);
@@ -128,8 +142,12 @@ pub fn copy(workspace: &Path, target: &Path) -> Result<Counts, Refused> {
     if fs::canonicalize(parent)?.starts_with(fs::canonicalize(workspace)?) {
         return Err(Refused::CannotWrite);
     }
-    clear_left_behind(parent);
-    clear_left_behind(&std::env::temp_dir());
+    let free = || match over || fs::symlink_metadata(target).is_err() {
+        true => Ok(()),
+        false => Err(Refused::KeepExists),
+    };
+    free()?;
+    clear_left_behind(Some(parent));
     let mut output = tempfile::Builder::new()
         .prefix(".sandy-backup-")
         .tempfile_in(parent)?;
@@ -163,10 +181,10 @@ pub fn copy(workspace: &Path, target: &Path) -> Result<Counts, Refused> {
     let options = SimpleFileOptions::default().unix_permissions(0o600);
     archive.start_file("workspace.db", options)?;
     io::copy(&mut File::open(&snapshot)?, &mut archive)?;
-    let mut counts = Counts {
+    let mut saved = Saved {
         messages: messages as u64,
         files: 0,
-        left_out: 0,
+        left_out: Vec::new(),
     };
     for (digest, size) in named {
         let artifact = Artifact {
@@ -181,15 +199,15 @@ pub fn copy(workspace: &Path, target: &Path) -> Result<Counts, Refused> {
                 }
                 archive.start_file(name, options)?;
                 archive.write_all(&bytes)?;
-                counts.files += 1;
+                saved.files += 1;
             }
-            Err(_) => counts.left_out += 1,
+            Err(_) => saved.left_out.push(digest),
         }
     }
     archive.start_file("sandy.json", options)?;
     serde_json::to_writer(
         &mut archive,
-        &serde_json::json!({"format":1,"time":std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs(),"messages":counts.messages,"files":counts.files,"left_out":counts.left_out}),
+        &serde_json::json!({"format":1,"time":std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs(),"messages":saved.messages,"files":saved.files,"left_out":saved.left_out.len()}),
     )?;
     archive.finish()?;
     output.as_file().sync_all()?;
@@ -237,8 +255,10 @@ pub fn copy(workspace: &Path, target: &Path) -> Result<Counts, Refused> {
         return Err(Refused::CannotWrite);
     }
     drop(zip);
+    // Another one may have come while this was written.
+    free()?;
     output.persist(target).map_err(|e| e.error)?;
     // Some removable and network drives do not support syncing folders; the file itself is already synced.
     let _ = File::open(parent).and_then(|folder| folder.sync_all());
-    Ok(counts)
+    Ok(saved)
 }

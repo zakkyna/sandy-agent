@@ -1,16 +1,19 @@
 //! Puts a backup in the place of the chat that is here now.
-use crate::backup::{self, Counts, Refused, private_folder};
+use crate::backup::{self, Refused, Saved, private_folder};
 use crate::files::artifacts::Files;
 use crate::store::{self, Store};
 use crate::workspace;
+use nix::libc;
 use rusqlite::backup::{Backup, StepResult};
 use rusqlite::{Connection, OpenFlags};
 use sandy_core::ports::{Artifact, Artifacts, UnixMillis};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use std::collections::HashSet;
+use std::ffi::{CString, OsString};
 use std::fs::{self, File};
 use std::io::{self, Read, Write};
+use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 use std::time::{Duration, Instant};
 use tempfile::TempDir;
@@ -87,7 +90,7 @@ pub fn prepare(source: &Path) -> Result<Prepared, Refused> {
     if !names.contains("workspace.db") {
         return Err(Refused::NotABackup);
     }
-    backup::clear_left_behind(&std::env::temp_dir());
+    backup::clear_left_behind(None);
     let folder = private_folder(&std::env::temp_dir(), "sandy-restore-")?;
     let disk = nix::sys::statvfs::statvfs(folder.path()).map_err(io::Error::from)?;
     if size > u64::from(disk.blocks_available()).saturating_mul(disk.fragment_size()) {
@@ -114,7 +117,7 @@ pub fn prepare(source: &Path) -> Result<Prepared, Refused> {
         .collect::<rusqlite::Result<_>>()?;
     // Each becomes the name of a file or a folder of Sandy.
     let paths: Vec<String> = db
-        .prepare("SELECT id FROM work UNION ALL SELECT name FROM files")?
+        .prepare("SELECT id FROM work UNION ALL SELECT name FROM files UNION ALL SELECT digest FROM files UNION ALL SELECT digest FROM inputs")?
         .query_map([], |r| r.get(0))?
         .collect::<rusqlite::Result<_>>()?;
     let folders: Vec<String> = db
@@ -242,9 +245,9 @@ fn take(directory: &Path) -> Result<workspace::WorkspaceLock, Refused> {
 pub struct Restored {
     pub info: Info,
     /// What went to the file named for the chat that was here.
-    pub kept: Option<Counts>,
-    /// The folder in the workspace with the chat that was here, when it was too
-    /// damaged to be kept as a backup.
+    pub kept: Option<Saved>,
+    /// The folder in the workspace with what could not go there: a chat that is
+    /// too damaged, or files that are not as they were.
     pub set_aside: Option<String>,
 }
 
@@ -267,22 +270,33 @@ pub fn restore_with_hook(
     let _lock = take(directory)?;
     let database = workspace::database(directory)?;
     let objects = Files::new(directory)?;
+    finish_cut_off(directory)?;
     let mut kept = None;
     let mut computer = None;
-    let mut broken = None;
+    let mut aside = None;
+    let mut broken = false;
     if fs::metadata(&database)?.len() > 0 {
         match current(&database) {
             Ok((messages, id)) => {
                 if messages > 0 {
                     let keep = keep.ok_or(Refused::KeepAsNeeded)?;
-                    if fs::symlink_metadata(keep).is_ok() {
-                        return Err(Refused::KeepExists);
+                    let saved = backup::copy(directory, keep, false)?;
+                    if !saved.left_out.is_empty() {
+                        let names = saved.left_out.iter().map(OsString::from).collect();
+                        aside = second_names(directory, DAMAGED, names)?;
                     }
-                    kept = Some(backup::copy(directory, keep)?);
+                    kept = Some(saved);
                 }
                 computer = Some(id);
             }
-            Err(Refused::Damaged) => broken = Some(Broken::new(directory)?),
+            // Sandy may still show it, so all of it stays.
+            Err(Refused::Damaged) => {
+                let names = fs::read_dir(directory.join(OBJECTS))?
+                    .map(|object| Ok(object?.file_name()))
+                    .collect::<io::Result<_>>()?;
+                aside = second_names(directory, UNFINISHED, names)?;
+                broken = true;
+            }
             Err(refused) => return Err(refused),
         }
     }
@@ -295,8 +309,9 @@ pub fn restore_with_hook(
     }
     hook("after_files");
     // The only moment of change: all of it, or nothing.
-    let mut live = Connection::open(match &broken {
-        Some(broken) => workspace::database(broken.new.path())?,
+    let beside = aside.as_ref().filter(|_| broken);
+    let mut live = Connection::open(match beside {
+        Some(aside) => workspace::database(aside.path())?,
         None => database,
     })?;
     live.execute_batch(
@@ -306,7 +321,13 @@ pub fn restore_with_hook(
         return Err(Refused::CannotWrite);
     }
     drop(live);
-    let set_aside = broken.map(|broken| broken.replace(directory)).transpose()?;
+    if let Some(aside) = beside {
+        exchange(&directory.join("state"), &aside.path().join("state"))?;
+        hook("after_exchange");
+    }
+    let set_aside = aside
+        .map(|aside| call_damaged(directory, &aside.keep()))
+        .transpose()?;
     hook("after_swap");
     Ok(Restored {
         info,
@@ -315,42 +336,77 @@ pub fn restore_with_hook(
     })
 }
 
-/// A chat whose database is damaged. Sandy may still show it, so it stays in the
-/// workspace with its files, beside the restored one.
-struct Broken {
-    aside: TempDir,
-    /// Where the restored database is written before it takes the place.
-    new: TempDir,
+const OBJECTS: &str = "files/objects";
+/// What such a folder of the workspace begins with. It is never removed: it can
+/// hold the only copy.
+const DAMAGED: &str = "damaged-";
+/// It holds the restored database until that one takes the place of the damaged
+/// one.
+const UNFINISHED: &str = "restored-";
+
+/// A folder of the workspace with a second name for each of these files that is
+/// there. That takes no room, and Sandy removes the first names when it starts,
+/// because the restored database does not name them.
+fn second_names(
+    directory: &Path,
+    prefix: &str,
+    names: Vec<OsString>,
+) -> io::Result<Option<TempDir>> {
+    let aside = private_folder(directory, prefix)?;
+    let files = aside.path().join("files");
+    fs::create_dir(&files)?;
+    let mut any = prefix == UNFINISHED;
+    for name in names {
+        match fs::hard_link(directory.join(OBJECTS).join(&name), files.join(&name)) {
+            Ok(()) => any = true,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(any.then_some(aside))
 }
 
-impl Broken {
-    fn new(directory: &Path) -> io::Result<Self> {
-        let aside = private_folder(directory, "damaged-")?;
-        let files = aside.path().join("files");
-        fs::create_dir(&files)?;
-        // Sandy removes the files that its database does not name. The same file
-        // under a second name takes no room.
-        for object in fs::read_dir(directory.join("files/objects"))? {
-            let object = object?;
-            fs::hard_link(object.path(), files.join(object.file_name()))?;
-        }
-        Ok(Self {
-            aside,
-            new: private_folder(directory, "restored-")?,
-        })
-    }
+/// Says what the folder is called in the end.
+fn call_damaged(directory: &Path, aside: &Path) -> io::Result<String> {
+    let name = aside.file_name().unwrap_or_default().to_string_lossy();
+    let name = name.replace(UNFINISHED, DAMAGED);
+    fs::rename(aside, directory.join(&name))?;
+    File::open(directory)?.sync_all()?;
+    Ok(name)
+}
 
-    /// Says how the folder is called that has the damaged chat.
-    fn replace(self, directory: &Path) -> io::Result<String> {
-        let state = directory.join("state");
-        fs::rename(&state, self.aside.path().join("state"))?;
-        let aside = self.aside.keep();
-        if let Err(error) = fs::rename(self.new.path().join("state"), &state) {
-            fs::rename(aside.join("state"), &state)?;
-            return Err(error);
+/// A restore over a damaged chat that was killed left its folder. Before the
+/// exchange that is a copy of the backup, after it the damaged chat.
+fn finish_cut_off(directory: &Path) -> Result<(), Refused> {
+    for entry in fs::read_dir(directory)? {
+        let entry = entry?;
+        if !entry.file_name().to_string_lossy().starts_with(UNFINISHED) {
+            continue;
         }
-        File::open(directory)?.sync_all()?;
-        let name = aside.file_name().unwrap_or_default();
-        Ok(name.to_string_lossy().into_owned())
+        let aside = entry.path();
+        match current(&aside.join("state/workspace.db")) {
+            Err(Refused::Damaged) => drop(call_damaged(directory, &aside)?),
+            _ => fs::remove_dir_all(aside)?,
+        }
+    }
+    Ok(())
+}
+
+/// Each of the two gets the name of the other in one step.
+fn exchange(a: &Path, b: &Path) -> io::Result<()> {
+    let a = CString::new(a.as_os_str().as_bytes())?;
+    let b = CString::new(b.as_os_str().as_bytes())?;
+    // SAFETY: both point to strings that end with a NUL and live until the end.
+    #[cfg(target_os = "macos")]
+    let done = unsafe { libc::renamex_np(a.as_ptr(), b.as_ptr(), libc::RENAME_SWAP) };
+    // SAFETY: as above.
+    #[cfg(target_os = "linux")]
+    let done = unsafe {
+        let here = libc::AT_FDCWD;
+        libc::renameat2(here, a.as_ptr(), here, b.as_ptr(), libc::RENAME_EXCHANGE)
+    };
+    match done {
+        0 => Ok(()),
+        _ => Err(io::Error::last_os_error()),
     }
 }
