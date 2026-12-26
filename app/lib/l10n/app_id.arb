@@ -308,7 +308,7 @@
   "unreadableAddress": "Sebagian tidak bisa dibaca orang. Isinya bisa saja berasal dari file Anda",
   "yesOpenPage": "Buka halaman ini",
   "noOpenPage": "Tidak, lanjut tanpa ini",
-  "moreCharacters": "{count, plural, one{dan {shown} karakter lagi} other{dan {shown} karakter lagi}}",
+  "moreCharacters": "dan {count, plural, one{{shown} karakter lagi} other{{shown} karakter lagi}}",
   "answerNotSaved": "Belum tersimpan. Coba lagi.",
   "hasQuestion": "Sandy punya pertanyaan",
   "showQuestion": "Lihat",

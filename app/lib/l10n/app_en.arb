@@ -738,7 +738,7 @@
   "unreadableAddress": "Part of it cannot be read by people. It could hold something from your files",
   "yesOpenPage": "Open this page",
   "noOpenPage": "No, go on without it",
-  "moreCharacters": "{count, plural, one{and {shown} more character} other{and {shown} more characters}}",
+  "moreCharacters": "and {count, plural, one{{shown} more character} other{{shown} more characters}}",
   "@moreCharacters": {"placeholders": {"count": {"type": "int"}, "shown": {"type": "String"}}},
   "answerNotSaved": "Not saved yet. Try again.",
   "hasQuestion": "Sandy has a question",
