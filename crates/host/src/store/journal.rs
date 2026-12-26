@@ -132,6 +132,10 @@ pub(crate) const LEFT_OUT: &str = "left_out";
 /// the brain's closing words, which did not come.
 pub(crate) const NO_CLOSING: &str = "no_closing";
 
+/// The last time job ?1 got further: it was taken up, a step came, or a tool
+/// began or ended.
+pub(super) const SINCE: &str = "SELECT MAX(taken,COALESCE((SELECT MAX(created) FROM steps WHERE work_id=?1),0),COALESCE((SELECT MAX(COALESCE(ended,begun)) FROM calls WHERE work_id=?1),0)) FROM work WHERE id=?1";
+
 const MINUTE: u64 = 60_000;
 /// With no connection nothing is used up, so the job asks again after this long,
 /// for as long as it lasts.
@@ -198,7 +202,7 @@ impl Store {
         if let Some(job) = &job {
             write(
                 &tx,
-                "UPDATE work SET state='running',taken=?2 WHERE id=?1",
+                "UPDATE work SET state='running',began=COALESCE(began,taken,?2),taken=?2 WHERE id=?1",
                 params![job.id, now.0 as i64],
             )?;
         }
@@ -241,7 +245,7 @@ impl Store {
         let added = self.change(job, |tx| {
             write(
                 tx,
-                "INSERT INTO steps(work_id,seq,speaker,say,keep,used_input,used_output,created) SELECT ?1,COALESCE(MAX(seq),0)+1,'brain',?2,?3,?4,?5,?6 FROM steps WHERE work_id=?1",
+                &format!("INSERT INTO steps(work_id,seq,speaker,say,keep,used_input,used_output,created,thought) SELECT ?1,COALESCE(MAX(seq),0)+1,'brain',?2,?3,?4,?5,?6,MAX(0,?6-({SINCE})) FROM steps WHERE work_id=?1"),
                 params![job.id, step.say, step.keep, step.used.input as i64, step.used.output as i64, now.0 as i64],
             )?;
             for (ordinal, (call, kind)) in calls.iter().enumerate() {
