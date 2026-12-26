@@ -131,6 +131,8 @@ fn schema() -> Connection {
         .unwrap();
     db.execute_batch(include_str!("../src/store/migrations/005-internet.sql"))
         .unwrap();
+    db.execute_batch(include_str!("../src/store/migrations/006-since.sql"))
+        .unwrap();
     job(&db);
     db
 }

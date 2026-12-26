@@ -50,6 +50,9 @@ pub struct WorkView {
     /// Missing while the brain thinks.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub doing: Option<Doing>,
+    /// Since when that has lasted, while the job is worked on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub since: Option<crate::ports::UnixMillis>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub trouble: Option<Trouble>,
     /// What waits for a yes or no, with `needs_permission`. An answered question

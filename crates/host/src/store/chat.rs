@@ -192,6 +192,14 @@ impl Store {
                 } else {
                     None
                 };
+                // The last time it got further: it was taken up, a step came, or
+                // a tool began or ended.
+                let since = if state == WorkState::Running {
+                    err(db.query_row("SELECT MAX(taken,COALESCE((SELECT MAX(created) FROM steps WHERE work_id=work.id),0),COALESCE((SELECT MAX(COALESCE(ended,begun)) FROM calls WHERE work_id=work.id),0)) FROM work WHERE id=?1", [&work_id], |r| r.get::<_, Option<i64>>(0)))?
+                        .map(|at| UnixMillis(at as u64))
+                } else {
+                    None
+                };
                 if state == WorkState::Finished {
                     let text = err(db.query_row("SELECT say FROM steps WHERE work_id=?1 AND speaker='brain' AND COALESCE(keep,'') NOT IN (?2,?3,?4) ORDER BY seq DESC LIMIT 1", [work_id.as_str(), COMPARE, LOOKED, FOUND], |r| r.get(0)).optional())?;
                     let left_out: Option<String> = err(db.query_row("SELECT say FROM steps WHERE work_id=?1 AND speaker='sandy' AND keep=?2", [work_id.as_str(), LEFT_OUT], |r| r.get(0)).optional())?;
@@ -225,6 +233,7 @@ impl Store {
                     state,
                     revision: revision.to_string(),
                     doing,
+                    since,
                     trouble: code.and_then(|code| trouble(&code, go_on_at)),
                     questions,
                 });
