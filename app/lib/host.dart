@@ -24,7 +24,10 @@ class SocketHost implements HostClient {
     onCancel: () => _timer?.cancel(),
   );
   Timer? _timer;
-  String? _revision;
+
+  /// The chat as it was last told: its revision, and the words of the answer
+  /// being written, which the program does not store.
+  (String, String)? _told;
   Socket? _socket;
   final _line = BytesBuilder();
   Completer<Uint8List>? _reply;
@@ -77,7 +80,7 @@ class SocketHost implements HostClient {
       socket = await _reach(await launch());
     } catch (_) {
       // So that the next news is told, even if nothing changed.
-      _revision = null;
+      _told = null;
       if (_updates.hasListener) _updates.add(const UnreachableReply());
       rethrow;
     }
@@ -131,15 +134,23 @@ class SocketHost implements HostClient {
   Future<void> _poll() async {
     _timer?.cancel();
     if (!_updates.hasListener) return;
-    var soon = false;
+    var wait = 2000;
     try {
       final reply = decodeReply(await _send(getChat));
       if (reply is ChatReply) {
-        if (reply.revision != _revision) {
-          _revision = reply.revision;
+        final words = reply.turns
+            .map((turn) => turn.work?.writing ?? '')
+            .join();
+        if ((reply.revision, words) != _told) {
+          _told = (reply.revision, words);
           _updates.add(reply);
         }
-        soon = _unfinished(reply);
+        // Words that arrive are read along.
+        wait = words.isNotEmpty
+            ? 200
+            : _unfinished(reply)
+            ? 400
+            : 2000;
       } else if (reply is UpdateNeededReply) {
         _updates.add(reply);
       }
@@ -148,7 +159,7 @@ class SocketHost implements HostClient {
     }
     _timer?.cancel();
     if (_updates.hasListener) {
-      _timer = Timer(Duration(milliseconds: soon ? 400 : 2000), _poll);
+      _timer = Timer(Duration(milliseconds: wait), _poll);
     }
   }
 

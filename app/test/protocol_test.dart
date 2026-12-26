@@ -173,6 +173,9 @@ void main() {
             {'questionId': 'q', 'kind': 'send', 'why': 'first'},
           ],
         (work) => work['doing'] = {'kind': 'send'},
+        (work) => work['steps'] = [
+          {'kind': 'send', 'millis': 900},
+        ],
         (work) => work['trouble'] = {'code': 'moon'},
       ]) {
         expect(decodeReply(changed(change)), isA<UpdateNeededReply>());
@@ -187,6 +190,42 @@ void main() {
       );
     },
   );
+
+  // Use: a person watches a job of several steps and reads along.
+  test('the steps, the start and the words so far are read', () {
+    final reply = jsonDecode(
+      jsonEncode(chat('reading a file')['reply']),
+    ) as Map<String, dynamic>;
+    WorkItem work() => (decodeReply(reply) as ChatReply).turns.first.work!;
+    // A program that knows none of them.
+    expect((work().began, work().writing), (null, null));
+    expect(work().steps, isEmpty);
+
+    (reply['chat']['turns'][0]['work'] as Map<String, dynamic>).addAll({
+      'began': 1766700000000,
+      'steps': [
+        {'kind': 'read', 'count': 3, 'millis': 1200},
+        {'kind': 'write', 'file': 'jadwal.pdf', 'millis': 9000},
+        {
+          'kind': 'internet',
+          'site': 'bmkg.go.id',
+          'millis': 400,
+          'failed': true,
+        },
+      ],
+      'writing': 'Jadwal ronda sudah',
+    });
+    expect(work().began!.millisecondsSinceEpoch, 1766700000000);
+    expect(work().writing, 'Jadwal ronda sudah');
+    final [read, wrote, looked] = work().steps;
+    expect((read.what.kind, read.what.count), (ToolKind.read, 3));
+    expect(
+      (read.took, read.failed),
+      (const Duration(milliseconds: 1200), false),
+    );
+    expect(wrote.what.file, 'jadwal.pdf');
+    expect((looked.what.site, looked.failed), ('bmkg.go.id', true));
+  });
 
   final web = (fixture('web-exchanges.json')! as List<Object?>)
       .cast<Map<String, Object?>>();
