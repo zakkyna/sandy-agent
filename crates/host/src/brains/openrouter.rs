@@ -449,6 +449,7 @@ pub struct Asked<'a> {
     pub spare: Cell<bool>,
     /// Whether the person is still connected with this key.
     pub connected: &'a dyn Fn() -> bool,
+    pub words: responses::Words<'a>,
 }
 
 impl Asked<'_> {
@@ -536,7 +537,7 @@ impl Asked<'_> {
         let (status, retry, reset) = (response.status, response.retry_after, response.reset);
         let used_up = || matches!(count(self.base, self.key, cut), Ok(Some(c)) if c.left == 0);
         let ends = ["response.completed", "response.done"];
-        match responses::answer(response, &ends, &|| silence.heard()) {
+        match responses::answer(response, &ends, &|| silence.heard(), self.words) {
             End::Done(items, response) => {
                 if response["usage"]["cost"].as_f64().is_some_and(|c| c > 0.0) {
                     return Err(No::Charged);

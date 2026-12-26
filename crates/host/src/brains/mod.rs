@@ -10,7 +10,7 @@ mod sign_in;
 #[doc(hidden)]
 pub use openrouter::Free as FreeModel;
 
-use responses::{Failure, Way};
+use responses::{Failure, Way, Words};
 use sandy_core::agent::{Brain, Entry, Step, ToolSpec, Trouble};
 use sandy_core::ports::{Cancellation, UnixMillis};
 use sandy_core::protocol::Pace;
@@ -25,7 +25,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, mpsc};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// Where OpenAI is. Tests stand a pretend one in its place.
 #[derive(Clone, Debug)]
@@ -330,6 +330,12 @@ impl Connection {
     }
 }
 
+/// What the thread of an exchange tells.
+enum News {
+    Words(Option<String>),
+    Step(Result<Step, Trouble>),
+}
+
 impl Brain for Connection {
     fn next(
         &self,
@@ -338,7 +344,7 @@ impl Brain for Connection {
         tools: &[ToolSpec],
         stop: &dyn Cancellation,
     ) -> Result<Step, Trouble> {
-        self.next_at(Pace::Careful, rules, talk, tools, stop)
+        self.next_at(Pace::Careful, rules, talk, tools, stop, &|_| {})
     }
 
     fn next_at(
@@ -348,6 +354,7 @@ impl Brain for Connection {
         talk: &[Entry],
         tools: &[ToolSpec],
         stop: &dyn Cancellation,
+        writing: &dyn Fn(Option<&str>),
     ) -> Result<Step, Trouble> {
         // The exchange has its own thread, so that Stop is heard while it waits.
         // It goes on without us only as far as a refresh that has to be kept.
@@ -360,22 +367,41 @@ impl Brain for Connection {
                 let state = inner.lock();
                 state.free.key.is_some() || state.free.signed_out
             };
-            let _ = sender.send(if free {
-                Inner::ask_free(&inner, pace, &rules, &talk, &tools, &theirs)
+            let words = |words: Option<&str>| {
+                let _ = sender.send(News::Words(words.map(String::from)));
+            };
+            let step = if free {
+                Inner::ask_free(&inner, pace, &rules, &talk, &tools, &theirs, &words)
             } else {
-                inner.ask(&rules, &talk, &tools, &theirs)
-            });
+                inner.ask(&rules, &talk, &tools, &theirs, &words)
+            };
+            let _ = sender.send(News::Step(step));
         });
+        const LOOK: Duration = Duration::from_millis(50);
+        let mut looked = Instant::now();
         loop {
-            match receiver.recv_timeout(Duration::from_millis(50)) {
-                Ok(result) => return result,
-                Err(mpsc::RecvTimeoutError::Timeout) if !stop.cancelled() => {}
-                Err(_) => {
-                    cut.cut();
-                    return Err(Trouble::Broken);
+            match receiver.recv_timeout(LOOK) {
+                Ok(News::Step(step)) => {
+                    if step.as_ref().map_or(true, |step| !step.calls.is_empty()) {
+                        writing(None);
+                    }
+                    return step;
                 }
+                Ok(News::Words(words)) => writing(words.as_deref()),
+                Err(mpsc::RecvTimeoutError::Timeout) => {}
+                Err(mpsc::RecvTimeoutError::Disconnected) => break,
+            }
+            // Also while words come without a pause.
+            if looked.elapsed() >= LOOK {
+                if stop.cancelled() {
+                    break;
+                }
+                looked = Instant::now();
             }
         }
+        cut.cut();
+        writing(None);
+        Err(Trouble::Broken)
     }
 
     fn ready(&self) -> bool {
@@ -562,8 +588,9 @@ impl Inner {
         talk: &[Entry],
         tools: &[ToolSpec],
         cut: &http::Cut,
+        words: Words,
     ) -> Result<Step, Trouble> {
-        let result = Self::ask_models(inner, pace, rules, talk, tools, cut);
+        let result = Self::ask_models(inner, pace, rules, talk, tools, cut, words);
         if cut.is_cut() || result.as_ref().is_ok_and(|step| !broken(step)) {
             return result;
         }
@@ -597,6 +624,7 @@ impl Inner {
         talk: &[Entry],
         tools: &[ToolSpec],
         cut: &http::Cut,
+        words: Words,
     ) -> Result<Step, Trouble> {
         let (key, epoch, listed, models, silence, enough) = {
             let state = inner.lock();
@@ -661,6 +689,7 @@ impl Inner {
             requests: Default::default(),
             silence,
             spare: Default::default(),
+            words,
         };
         // Models that refused the request with a picture in it.
         let mut refused = Vec::new();
@@ -694,6 +723,10 @@ impl Inner {
             let result = asked.step(free, seen, cut);
             if asked.requests.get() > before {
                 inner.lock().left.remove(model);
+            }
+            // The next one starts its own answer.
+            if result.as_ref().map_or(true, |(step, _)| broken(step)) {
+                words(None);
             }
             match result {
                 Ok((step, sight)) => {
@@ -1047,6 +1080,7 @@ impl Inner {
         talk: &[Entry],
         tools: &[ToolSpec],
         cut: &http::Cut,
+        words: Words,
     ) -> Result<Step, Trouble> {
         let grouped = self.test.is_none();
         let way = if grouped { Way::Chatgpt } else { Way::Local };
@@ -1060,14 +1094,14 @@ impl Inner {
             body["tools"] = sent;
         }
         if let Some(base) = &self.test {
-            return self
-                .post(base, &body, None, tools, cut)
-                .map_err(|failure| match failure {
+            return self.post(base, &body, None, tools, cut, words).map_err(
+                |failure| match failure {
                     Failure::Trouble(trouble) => trouble,
                     Failure::Unauthorized => Trouble::SignedOut,
                     Failure::NotEligible => Trouble::NeedsBrain,
                     Failure::Model => Trouble::Broken,
-                });
+                },
+            );
         }
         let epoch = {
             let state = self.lock();
@@ -1081,7 +1115,7 @@ impl Inner {
         loop {
             let result = self.model(&token, epoch, cut).and_then(|model| {
                 body["model"] = model.into();
-                self.post(&self.openai.api, &body, Some(&token), tools, cut)
+                self.post(&self.openai.api, &body, Some(&token), tools, cut, words)
             });
             return match result {
                 Ok(step) => Ok(step),
@@ -1126,6 +1160,7 @@ impl Inner {
         token: Option<&str>,
         tools: &[ToolSpec],
         cut: &http::Cut,
+        words: Words,
     ) -> Result<Step, Failure> {
         let url = http::Url::parse(&format!("{base}/v1/responses")).ok_or(Trouble::Broken)?;
         let body = body.to_string();
@@ -1145,7 +1180,7 @@ impl Inner {
                 Trouble::Offline
             }
         })?;
-        responses::step(response, tools)
+        responses::step(response, tools, words)
     }
 
     /// The chosen model. The list is read once after the program starts; the

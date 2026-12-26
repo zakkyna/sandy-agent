@@ -57,6 +57,10 @@ pub struct WorkView {
     /// Missing while the brain thinks.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub doing: Option<Doing>,
+    /// The words of the answer as far as they have come, while the job is worked
+    /// on. They may be taken back.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub writing: Option<String>,
     /// Since when that has lasted, while the job is worked on.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub since: Option<crate::ports::UnixMillis>,

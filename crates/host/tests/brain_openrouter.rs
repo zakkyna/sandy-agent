@@ -11,6 +11,7 @@ use maker::{Maker, Reply, Seen};
 use sandy_core::agent::{Brain, Call, Entry, Outcome, Picture, Step, ToolSpec, Trouble};
 use sandy_core::policy::gate::Kind;
 use sandy_core::ports::{Cancellation, UnixMillis};
+use sandy_core::protocol::Pace;
 use sandy_core::protocol_chat::{BrainControl, BrainMaker, BrainState, FreeSteps, SignInProblem};
 use sandy_host::agent::run_until_idle;
 use sandy_host::brains::{Connection, FreeModel, OpenAi};
@@ -1974,4 +1975,128 @@ fn the_pace_is_that_of_the_message_also_after_a_restart() {
     desk.reopen();
     run_until_idle(desk.workspace(), &brain, &Bench::default());
     assert_eq!(openrouter.models_asked(), [SMALL, GLM]);
+}
+
+/// A step, with what was given of its words: a null where they were taken back.
+fn written(brain: &Connection) -> (Result<Step, Trouble>, Value) {
+    let given = Mutex::new(Vec::new());
+    let note = |words: Option<&str>| {
+        let mut given = given.lock().unwrap();
+        // Taking back nothing says nothing.
+        if words.is_some() || given.last().is_some_and(|last| *last != Value::Null) {
+            given.push(json!(words));
+        }
+    };
+    let talk = [person()];
+    let step = brain.next_at(Pace::Careful, "Be Sandy.", &talk, &[tool()], &Never, &note);
+    (step, given.into_inner().unwrap().into())
+}
+
+fn delta(item: u8, text: &str) -> Value {
+    json!({"type":"response.output_text.delta","output_index":item,"delta":text})
+}
+
+// Use: "lama sekali ya pakai openrouter free?" The words of the answer are given
+// as they come, and nothing else of the reply: not what the model thinks, and
+// not what it says on the way to its answer.
+#[test]
+fn the_words_of_an_answer_are_given_as_they_come() {
+    let openrouter = Pretend::new();
+    let brain = openrouter.signed_in();
+    openrouter.answer(|_| {
+        let item = |phase: &str| {
+            json!({"type":"response.output_item.added","item":
+                {"type":"message","phase":phase}})
+        };
+        let Reply::Events(end) = done("response.completed", &[says("Rice is"), says("out")], 0.0)
+        else {
+            panic!("events");
+        };
+        let mut events = vec![
+            json!({"type":"response.created"}),
+            json!({"type":"response.reasoning_text.delta","delta":"THINKS"}),
+            json!({"type":"response.reasoning_summary_text.delta","delta":"THINKS"}),
+            item("commentary"),
+            delta(1, "LOOKING"),
+            item("final_answer"),
+            delta(2, "Rice"),
+            delta(2, " is"),
+            delta(3, "out"),
+        ];
+        events.extend(end);
+        Reply::Events(events)
+    });
+    let (step, given) = written(&brain);
+    assert_eq!(step.unwrap().say, "Rice is\n\nout");
+    assert_eq!(given, json!(["Rice", " is", "\n\n", "out"]));
+}
+
+// Fault: a model stops in the middle of its answer, or asks for a tool after
+// some words. What it said is taken back, before another one is heard.
+#[test]
+fn words_that_are_no_answer_are_taken_back() {
+    let openrouter = Pretend::new();
+    let brain = openrouter.signed_in();
+    openrouter.answer(|body| match body["model"].as_str() {
+        // The stream ends without its closing event.
+        Some(GLM) => Reply::Events(vec![delta(0, "Rice")]),
+        Some(GEMMA) => Reply::Events(vec![
+            delta(0, "Tea"),
+            json!({"type":"response.failed","response":{"error":{"code":"server_error"}}}),
+        ]),
+        _ => {
+            let call = json!({"type":"function_call","call_id":"c1","name":"list_files","arguments":"{}"});
+            let mut events = vec![
+                delta(0, "Let me look."),
+                json!({"type":"response.output_item.added","item":{"type":"function_call","name":"list_files"}}),
+                delta(2, "LATE"),
+            ];
+            let Reply::Events(end) = done("response.completed", &[call], 0.0) else {
+                panic!("events");
+            };
+            events.extend(end);
+            Reply::Events(events)
+        }
+    });
+    let (step, given) = written(&brain);
+    assert_eq!(step.unwrap().calls.len(), 1);
+    assert_eq!(
+        given,
+        json!(["Rice", null, "Tea", null, "Let me look.", null])
+    );
+    // And when none of them gives a step.
+    openrouter.answer(|_| Reply::Events(vec![delta(0, "Rice")]));
+    let (step, given) = written(&brain);
+    assert!(step.is_err());
+    assert_eq!(given.as_array().unwrap().last(), Some(&Value::Null));
+}
+
+// Use: the person presses Stop while words come without a pause.
+#[test]
+fn stop_is_heard_while_words_come() {
+    struct Pressed(Instant);
+    impl Cancellation for Pressed {
+        fn cancelled(&self) -> bool {
+            self.0.elapsed() > Duration::from_millis(500)
+        }
+    }
+    let openrouter = Pretend::new();
+    let brain = openrouter.signed_in();
+    openrouter.answer(|_| Reply::Paced(vec![delta(0, "la "); 3_000], Duration::from_millis(2)));
+    let words = AtomicUsize::new(0);
+    let note = |given: Option<&str>| {
+        words.fetch_add(given.map_or(0, str::len), Ordering::SeqCst);
+    };
+    let begun = Instant::now();
+    let step = brain.next_at(
+        Pace::Careful,
+        "Be Sandy.",
+        &[person()],
+        &[tool()],
+        &Pressed(begun),
+        &note,
+    );
+    assert!(step.is_err());
+    assert!(begun.elapsed() < Duration::from_millis(1_500));
+    assert!(words.load(Ordering::SeqCst) > 0);
 }

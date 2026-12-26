@@ -22,6 +22,7 @@ pub struct Store {
     ownership_generation: i64,
     workspace_id: String,
     hook: Box<dyn Fn(&str) + Send + Sync>,
+    last_read: Mutex<Option<chat::LastRead>>,
 }
 struct ReadTx<'a>(&'a Connection);
 
@@ -215,6 +216,7 @@ impl Store {
             ownership_generation,
             workspace_id,
             hook,
+            last_read: Mutex::default(),
         })
     }
     fn db(&self) -> Result<MutexGuard<'_, Connection>, RefusalCode> {

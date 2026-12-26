@@ -64,7 +64,7 @@ const EMPTY_REPLY: &str = "Your last reply had nothing in it. Go on and give an 
 const MAX_DEPTH: usize = 5;
 const MAX_FOLDER_BYTES: usize = 80;
 /// The folders of a job folder, which the person does not know of.
-const INNER: [&str; 4] = ["attached/", "results/", "work/", "out/"];
+pub(crate) const INNER: [&str; 4] = ["attached/", "results/", "work/", "out/"];
 
 /// What a call without an outcome came to in a job that ended, and in one that
 /// waits for the person.
@@ -161,7 +161,9 @@ fn once(
         job,
         folder,
     };
-    if let Err(code) = turn.work() {
+    let worked = turn.work();
+    workspace.writing.end();
+    if let Err(code) = worked {
         // Going on would ask the brain or run the tool again. Other failures
         // cost nothing to try again.
         if turn.lost.get() && !workspace.closed() {
@@ -542,7 +544,7 @@ fn attached_as_seen(attached: &HashMap<(String, String), String>) -> Vec<(String
 
 /// `say` with every path of a file of this job replaced by the name the person
 /// sees that file under. The brain is told paths and repeats them.
-fn as_seen(say: &str, mut files: Vec<(String, String)>) -> String {
+pub(crate) fn as_seen(say: &str, mut files: Vec<(String, String)>) -> String {
     // The longest first, as one path may be the start of another.
     files.sort_by_key(|(path, _)| std::cmp::Reverse(path.len()));
     let mut told = String::with_capacity(say.len());
@@ -577,7 +579,7 @@ fn names_any(say: &str, folders: &[&str]) -> bool {
 
 /// Whether what stands right after a folder reads as a path in it: a name with
 /// an ending, or a folder. "work/life" is two words.
-fn is_path(after: &str) -> bool {
+pub(crate) fn is_path(after: &str) -> bool {
     let name = after.split_whitespace().next().unwrap_or_default();
     let name = name.trim_end_matches(|c: char| !c.is_alphanumeric() && c != '/');
     name.contains('/')
@@ -587,7 +589,7 @@ fn is_path(after: &str) -> bool {
 }
 
 /// Whether a path found between these is not part of a longer one.
-fn alone(before: &str, after: &str) -> bool {
+pub(crate) fn alone(before: &str, after: &str) -> bool {
     let joins = |c: char| c.is_alphanumeric() || "_-./\\".contains(c);
     let mut after = after.chars();
     !before.chars().next_back().is_some_and(joins)
@@ -831,25 +833,32 @@ fn before_broken(mut steps: &[StepRow]) -> (&[StepRow], usize) {
 /// The answer that ends `steps`, with the pieces of it that came before in
 /// replies that broke off.
 fn whole_answer(steps: &[StepRow]) -> String {
-    let Some((last, mut before)) = steps.split_last() else {
+    let Some((last, before)) = steps.split_last() else {
         return String::new();
     };
     // One set down again is whole already.
     if last.keep.as_deref() == Some(AS_IT_IS) {
         return last.say.clone();
     }
-    let mut pieces = vec![last.say.as_str()];
-    while let [rest @ .., piece, told] = before
+    let mut pieces = broken_off(before);
+    pieces.push(last.say.clone());
+    pieces.retain(|piece| !piece.is_empty());
+    pieces.join("\n\n")
+}
+
+/// The pieces of an answer in the replies at the end that broke off.
+fn broken_off(mut steps: &[StepRow]) -> Vec<String> {
+    let mut pieces = Vec::new();
+    while let [rest @ .., piece, told] = steps
         && told.sandy
         && told.keep.as_deref() == Some(CUT)
         && piece.calls.is_empty()
     {
-        pieces.push(&piece.say);
-        before = rest;
+        pieces.push(piece.say.clone());
+        steps = rest;
     }
-    pieces.retain(|piece| !piece.is_empty());
     pieces.reverse();
-    pieces.join("\n\n")
+    pieces
 }
 
 /// An outcome as the shorter talk has it: a long one cut, with how to read on.
@@ -1341,7 +1350,14 @@ impl Turn<'_> {
             talk.splice(at..at, notes.iter().cloned());
             Ok(talk)
         };
-        let ask = |talk: &[Entry]| self.brain.next_at(self.job.pace, &rules, talk, specs, self);
+        let writing = &self.workspace.writing;
+        let seen = self.seen(paths, handed);
+        let ask = |talk: &[Entry]| {
+            writing.begin(&self.job.id, broken_off(steps), seen.clone());
+            let add = |words: Option<&str>| writing.add(words);
+            self.brain
+                .next_at(self.job.pace, &rules, talk, specs, self, &add)
+        };
         let short = self.short.get();
         let first = talk(short)?;
         let mut step = ask(&first);
@@ -1360,6 +1376,32 @@ impl Turn<'_> {
             }
             step => step,
         }
+    }
+
+    /// Every path of a file of this job, with the name the person sees.
+    fn seen(&self, paths: &Paths, handed: &[Handed]) -> Vec<(String, String)> {
+        let mut seen = attached_as_seen(&paths.attached);
+        let results = handed.iter().filter_map(|file| {
+            let path = paths.results.get(&file.id)?.clone();
+            Some((path, file.folder.clone(), file.name.clone()))
+        });
+        let out = self.folder.join("out");
+        let mut found = Vec::new();
+        // A program may have put a link in its place. What cannot be read is said
+        // when the files are handed over.
+        if fs::symlink_metadata(&out).is_ok_and(|meta| meta.is_dir()) {
+            let _ = drafts(&out, &mut found);
+        }
+        let made = found.iter().filter_map(|file| {
+            let path = file.strip_prefix(&self.folder).ok()?;
+            let (folder, name) = made_place(&out, file);
+            Some((path.to_string_lossy().into_owned(), folder, name))
+        });
+        for (path, folder, name) in results.chain(made) {
+            folders_as_seen(&mut seen, &path, &folder);
+            seen.push((path, within(&folder, &name)));
+        }
+        seen
     }
 
     /// The conversation: the job before this one in full, older ones as request,

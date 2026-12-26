@@ -10,9 +10,11 @@ use desk::{Bench, Desk, TestClock, done};
 use prepared::{Prepared, call, say};
 use sandy_core::agent::{Brain, Call, Entry, Opened, Outcome, Step, ToolSpec, Tools, Trouble, Web};
 use sandy_core::ports::Cancellation;
+use sandy_core::protocol::Pace;
 use sandy_host::agent::run_until_idle;
 use serde_json::{Value, json};
 use std::path::Path;
+use std::sync::Mutex;
 use std::sync::atomic::Ordering;
 
 /// A brain that thinks for four seconds.
@@ -191,5 +193,270 @@ fn a_file_that_did_not_open_is_told_apart() {
             {"kind":"read","file":"a.txt","millis":4_000},
             {"kind":"read","file":"b.txt","millis":4_000,"failed":true},
         ])
+    );
+}
+
+/// What a reply does, piece by piece, before its step is there.
+enum Bit {
+    Words(&'static str),
+    TakenBack,
+    /// The person presses Stop.
+    Stop,
+}
+use Bit::*;
+
+/// A brain that writes its replies piece by piece, and notes what the person
+/// sees after each piece. The first note of a reply is from before its words.
+struct Writes<'a> {
+    desk: &'a Desk,
+    replies: Mutex<std::collections::VecDeque<Vec<Bit>>>,
+    steps: Prepared,
+    seen: Mutex<Vec<Value>>,
+}
+impl<'a> Writes<'a> {
+    fn of(
+        desk: &'a Desk,
+        replies: impl IntoIterator<Item = (Vec<Bit>, Result<Step, Trouble>)>,
+    ) -> Self {
+        let (replies, steps): (Vec<_>, Vec<_>) = replies.into_iter().unzip();
+        Self {
+            desk,
+            replies: Mutex::new(replies.into()),
+            steps: Prepared::new(steps),
+            seen: Mutex::default(),
+        }
+    }
+    fn look(&self) {
+        let seen = self.desk.turn(0)["work"]["writing"].clone();
+        self.seen.lock().unwrap().push(seen);
+    }
+    /// What was seen, with an empty text for nothing at all.
+    fn seen(&self) -> Vec<String> {
+        let seen = self.seen.lock().unwrap();
+        seen.iter()
+            .map(|seen| seen.as_str().unwrap_or_default().into())
+            .collect()
+    }
+}
+impl Brain for Writes<'_> {
+    fn ready(&self) -> bool {
+        true
+    }
+    fn next(
+        &self,
+        rules: &str,
+        talk: &[Entry],
+        tools: &[ToolSpec],
+        stop: &dyn Cancellation,
+    ) -> Result<Step, Trouble> {
+        self.steps.next(rules, talk, tools, stop)
+    }
+    fn next_at(
+        &self,
+        _pace: Pace,
+        rules: &str,
+        talk: &[Entry],
+        tools: &[ToolSpec],
+        stop: &dyn Cancellation,
+        writing: &dyn Fn(Option<&str>),
+    ) -> Result<Step, Trouble> {
+        self.look();
+        for bit in self.replies.lock().unwrap().pop_front().unwrap() {
+            match bit {
+                Words(words) => writing(Some(words)),
+                TakenBack => writing(None),
+                Stop => assert_eq!(self.desk.control(0, "stop")["status"], "ok"),
+            }
+            self.look();
+        }
+        self.next(rules, talk, tools, stop)
+    }
+}
+
+/// Whether a file of the workspace holds these words.
+fn on_disk(folder: &Path, words: &str) -> bool {
+    std::fs::read_dir(folder)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .any(|path| {
+            if path.is_dir() {
+                return on_disk(&path, words);
+            }
+            let bytes = std::fs::read(&path).unwrap_or_default();
+            bytes.windows(words.len()).any(|at| at == words.as_bytes())
+        })
+}
+
+// Use: "lama sekali ya pakai openrouter free?" The person reads the answer while
+// it is written, and the view says that it moved. The words are held in memory
+// alone.
+#[test]
+fn the_answer_is_seen_while_it_is_written() {
+    struct Reads<'a>(&'a Desk, Mutex<Vec<Value>>);
+    impl Brain for Reads<'_> {
+        fn ready(&self) -> bool {
+            true
+        }
+        fn next(
+            &self,
+            _: &str,
+            _: &[Entry],
+            _: &[ToolSpec],
+            _: &dyn Cancellation,
+        ) -> Result<Step, Trouble> {
+            say("Rice is out of stock.")
+        }
+        fn next_at(
+            &self,
+            _: Pace,
+            rules: &str,
+            talk: &[Entry],
+            tools: &[ToolSpec],
+            stop: &dyn Cancellation,
+            writing: &dyn Fn(Option<&str>),
+        ) -> Result<Step, Trouble> {
+            self.1.lock().unwrap().push(self.0.chat());
+            for words in ["Rice is", " out of"] {
+                writing(Some(words));
+                self.1.lock().unwrap().push(self.0.chat());
+            }
+            assert!(!on_disk(&self.0.root(), "Rice is"));
+            self.next(rules, talk, tools, stop)
+        }
+    }
+    let desk = Desk::new();
+    desk.ask("What is missing?", &[]);
+    let brain = Reads(&desk, Mutex::default());
+    run_until_idle(desk.workspace(), &brain, &Bench::default());
+    let mut chats = brain.1.into_inner().unwrap();
+    chats.push(desk.chat());
+    let writing: Vec<_> = chats
+        .iter()
+        .map(|chat| chat["turns"][0]["work"]["writing"].clone())
+        .collect();
+    let nothing = Value::Null;
+    assert_eq!(
+        writing,
+        [
+            nothing.clone(),
+            json!("Rice is"),
+            json!("Rice is out of"),
+            nothing
+        ]
+    );
+    let mut revisions: Vec<_> = chats.iter().map(|chat| chat["revision"].as_str()).collect();
+    revisions.dedup();
+    assert_eq!(revisions.len(), 4);
+    assert_eq!(
+        chats[3]["turns"][0]["reply"]["text"],
+        "Rice is out of stock."
+    );
+}
+
+// Fault: a made file does not open, so the answer about it does not count. Its
+// words are gone before the next ones come, and so are those of a reply that
+// asked for a tool after all.
+#[test]
+fn what_is_taken_back_is_not_seen_any_more() {
+    let write = |id, text| {
+        let arguments = json!({"name":"list.txt","text":text});
+        call(id, "write_file", arguments)
+    };
+    let desk = Desk::new();
+    desk.ask("Make a list", &[]);
+    let brain = Writes::of(
+        &desk,
+        [
+            (vec![Words("I will"), TakenBack], write("a", "damaged")),
+            (vec![Words("Here it is.")], say("Here it is.")),
+            (vec![], write("b", "rice")),
+            (vec![Words("Now it opens.")], say("Now it opens.")),
+        ],
+    );
+    run_until_idle(desk.workspace(), &brain, &Bench::default());
+    assert_eq!(desk.turn(0)["reply"]["text"], "Now it opens.");
+    assert_eq!(
+        brain.seen(),
+        ["", "I will", "", "", "Here it is.", "", "", "Now it opens."]
+    );
+}
+
+// Use: the person presses Stop while the answer is written. Nothing of it is
+// left, whatever still comes.
+#[test]
+fn stop_takes_the_words_away() {
+    let desk = Desk::new();
+    desk.ask("What is missing?", &[]);
+    let brain = Writes::of(
+        &desk,
+        [(vec![Words("Rice"), Stop, Words(" is")], say("Rice is out."))],
+    );
+    run_until_idle(desk.workspace(), &brain, &Bench::default());
+    assert_eq!(brain.seen(), ["", "Rice", "", ""]);
+    assert_eq!(desk.turn(0)["work"]["state"], "stopped");
+    assert_eq!(desk.turn(0)["work"].get("writing"), None);
+}
+
+// Fault: a reply broke off. What it said is part of the answer, and stands before
+// the rest while that is written.
+#[test]
+fn the_words_of_a_reply_that_broke_off_stay() {
+    let desk = Desk::new();
+    desk.ask("What is missing?", &[]);
+    let cut = Step {
+        say: "Rice is out.".into(),
+        cut: true,
+        ..Step::default()
+    };
+    let brain = Writes::of(
+        &desk,
+        [
+            (vec![Words("Rice is out.")], Ok(cut)),
+            (vec![Words("So is tea.")], say("So is tea.")),
+        ],
+    );
+    run_until_idle(desk.workspace(), &brain, &Bench::default());
+    let whole = "Rice is out.\n\nSo is tea.";
+    assert_eq!(desk.turn(0)["reply"]["text"], whole);
+    assert_eq!(brain.seen(), ["", "Rice is out.", "Rice is out.", whole]);
+}
+
+// Owner: the person never sees the inner folders. A brain is told paths and
+// repeats them, so the words name each file as the answer will, also while a
+// path has only half arrived.
+#[test]
+fn the_words_name_files_as_the_person_knows_them() {
+    let desk = Desk::new();
+    desk.ask("Make a list", &[("shop rice.txt", b"1")]);
+    let made = json!({"name":"my list.txt","text":"rice"});
+    let brain = Writes::of(
+        &desk,
+        [
+            (vec![], call("a", "write_file", made)),
+            (
+                vec![
+                    Words("From attached/shop"),
+                    Words(" rice.txt I made out/"),
+                    Words("my"),
+                    Words(" list.txt for work/life. See work/notes.txt"),
+                    Words(" too."),
+                ],
+                say("From attached/shop rice.txt I made out/my list.txt for work/life."),
+            ),
+        ],
+    );
+    run_until_idle(desk.workspace(), &brain, &Bench::default());
+    let whole = "From shop rice.txt I made my list.txt for work/life.";
+    assert_eq!(desk.turn(0)["reply"]["text"], whole);
+    assert_eq!(
+        brain.seen()[2..],
+        [
+            "From",
+            "From shop rice.txt I made",
+            "From shop rice.txt I made",
+            // What names a folder of its own is sent back, so it is not shown.
+            &format!("{whole} See"),
+            &format!("{whole} See"),
+        ]
     );
 }

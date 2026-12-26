@@ -2,6 +2,7 @@ use crate::brains::Connection;
 use crate::files::artifacts::{Files, private_dir};
 use crate::store::Store;
 use crate::tools::search::READERS;
+use crate::writing::Writing;
 use nix::unistd::Uid;
 use sandy_core::policy::internet::SearchState;
 #[cfg(target_os = "macos")]
@@ -12,6 +13,7 @@ use sandy_core::protocol::{
     decode_request,
 };
 use sandy_core::protocol_chat::{BrainState, ChatView, SearchView};
+use sandy_core::work::state::WorkState;
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::fs::{self, DirBuilder, File, OpenOptions};
@@ -63,6 +65,8 @@ pub struct Workspace {
     given_out: Mutex<Option<(String, Arc<Vec<u8>>)>>,
     /// The page pictures that did not come, by digest and page, and when.
     no_picture: Mutex<HashMap<(String, u64), Instant>>,
+    /// The answer of the job that is worked on, while it is written.
+    pub(crate) writing: Writing,
     /// Counts what the work loop should look at again.
     signal: Arc<Signal>,
     connection: Connection,
@@ -252,6 +256,7 @@ fn open(
         picture: Mutex::new(None),
         given_out: Mutex::new(None),
         no_picture: Mutex::default(),
+        writing: Writing::default(),
         signal,
         connection,
         jobs,
@@ -328,7 +333,17 @@ impl Workspace {
         }
     }
     fn chat(&self, session: &Session, channel_id: String) -> Result<ChatView, RefusalCode> {
-        let turns = self.store.turns(session, &channel_id)?;
+        // Read first: the answer is in the turns before its words are gone here.
+        let writing = self.writing.shown();
+        let mut turns = self.store.turns(session, &channel_id)?;
+        if let Some((work_id, words)) = writing
+            && let Some(work) = turns
+                .iter_mut()
+                .filter_map(|turn| turn.work.as_mut())
+                .find(|work| work.work_id == work_id && work.state == WorkState::Running)
+        {
+            work.writing = Some(words);
+        }
         let brain = self.connection.view();
         let search = SearchView {
             state: self.store.search()?,

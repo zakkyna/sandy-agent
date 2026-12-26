@@ -211,6 +211,16 @@ fn finished(db: &Connection, work: &str) -> Result<Vec<FinishedStep>, RefusalCod
     Ok(steps.into_iter().map(|(step, _)| step).collect())
 }
 
+/// The turns of a chat as they were last read. While an answer is written they
+/// are asked for five times a second, and nothing in the store moves.
+pub(super) struct LastRead {
+    channel: String,
+    /// How often the store was changed by this program, and a number that moves
+    /// when another one changes it.
+    at: (u64, i64),
+    turns: Vec<Turn>,
+}
+
 impl Store {
     pub(crate) fn turns(&self, session: &Session, channel: &str) -> Result<Vec<Turn>, RefusalCode> {
         let db = self.db()?;
@@ -220,6 +230,18 @@ impl Store {
         submit_message::authorize(session, &authority)?;
         if !session.grants.iter().any(|grant| grant == channel) {
             return Err(RefusalCode::Unavailable);
+        }
+        let others = err(db.query_row("PRAGMA data_version", [], |r| r.get(0)))?;
+        let at = (db.total_changes(), others);
+        let mut last = self
+            .last_read
+            .lock()
+            .map_err(|_| RefusalCode::StorageUnavailable)?;
+        if let Some(last) = &*last
+            && last.channel == channel
+            && last.at == at
+        {
+            return Ok(last.turns.clone());
         }
         type Row = (
             String,
@@ -312,6 +334,7 @@ impl Store {
                     state,
                     revision: revision.to_string(),
                     doing,
+                    writing: None,
                     since,
                     trouble: code.and_then(|code| trouble(&code, go_on_at)),
                     questions,
@@ -319,6 +342,11 @@ impl Store {
             }
             turns.push(turn);
         }
+        *last = Some(LastRead {
+            channel: channel.into(),
+            at,
+            turns: turns.clone(),
+        });
         Ok(turns)
     }
     /// Where the bytes of a handed file lie.
