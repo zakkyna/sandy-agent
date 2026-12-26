@@ -1,0 +1,342 @@
+/// The menu of the plus: what can be added to a request.
+library;
+
+import 'package:material_ui/material_ui.dart';
+
+import 'client.dart';
+import 'files.dart';
+import 'l10n/app_localizations.dart';
+import 'question.dart' show eitherOf;
+import 'theme.dart';
+
+/// One choice: a picture of it, its word, and a line that explains it.
+class MenuRow extends StatelessWidget {
+  const MenuRow({
+    super.key,
+    this.icon,
+    this.leading,
+    required this.label,
+    this.detail,
+    this.focusNode,
+    this.selected = false,
+    this.toggled,
+    this.trailing,
+    required this.onTap,
+  });
+  final IconData? icon;
+
+  /// In the place of [icon].
+  final Widget? leading;
+  final String label;
+  final String? detail;
+  final FocusNode? focusNode;
+
+  /// The choice that is in force.
+  final bool selected;
+
+  /// For a switch, whether it is on.
+  final bool? toggled;
+  final Widget? trailing;
+
+  /// Null for something that cannot be used now.
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = SandyColors.of(context);
+    final text = Theme.of(context).textTheme;
+    final off = onTap == null;
+    return MergeSemantics(
+      child: Semantics(
+        button: toggled == null,
+        enabled: !off,
+        selected: selected,
+        toggled: toggled,
+        child: Material(
+          color: selected ? c.docket : Colors.transparent,
+          borderRadius: BorderRadius.circular(8),
+          child: InkWell(
+            focusNode: focusNode,
+            canRequestFocus: !off,
+            borderRadius: BorderRadius.circular(8),
+            hoverColor: c.docket,
+            focusColor: c.docket,
+            onTap: onTap,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  leading ??
+                      Icon(icon, size: 20, color: off ? c.muted : c.accent),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          label,
+                          style: text.labelLarge!.copyWith(
+                            color: off ? c.muted : c.ink,
+                          ),
+                        ),
+                        if (detail case final detail?)
+                          Text(
+                            detail,
+                            style: text.bodySmall!.copyWith(color: c.muted),
+                          ),
+                      ],
+                    ),
+                  ),
+                  if (trailing case final trailing?) ...[
+                    const SizedBox(width: 12),
+                    trailing,
+                  ],
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// A file Sandy made earlier in this chat.
+typedef Earlier = ({MadeFile file, ImageProvider? picture, bool added});
+
+/// What the plus offers.
+class PlusMenu extends StatefulWidget {
+  const PlusMenu({
+    super.key,
+    required this.onFiles,
+    required this.onPhotos,
+    required this.onScreen,
+    required this.results,
+    required this.onResult,
+    required this.search,
+    required this.onSearch,
+    this.takesFocus = false,
+  });
+
+  /// Null where files cannot be added.
+  final VoidCallback? onFiles, onPhotos;
+
+  /// Null on a computer that cannot picture its screen.
+  final VoidCallback? onScreen;
+
+  /// Newest first.
+  final List<Earlier> results;
+  final ValueChanged<MadeFile> onResult;
+
+  /// Null from a program that cannot search.
+  final Search? search;
+  final ValueChanged<bool> onSearch;
+
+  /// Opened from the keyboard, so the keyboard goes on in here.
+  final bool takesFocus;
+
+  @override
+  State<PlusMenu> createState() => _PlusMenuState();
+}
+
+enum _Page { all, photos, results }
+
+class _PlusMenuState extends State<PlusMenu> {
+  var _page = _Page.all;
+  final _first = FocusNode(debugLabel: 'menu');
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.takesFocus) _focusFirst();
+  }
+
+  @override
+  void dispose() {
+    _first.dispose();
+    super.dispose();
+  }
+
+  void _focusFirst() => WidgetsBinding.instance.addPostFrameCallback((_) {
+    if (mounted) _first.requestFocus();
+  });
+
+  void _show(_Page page) {
+    // The row that was pressed goes, and the keyboard with it.
+    if (widget.takesFocus) _focusFirst();
+    setState(() => _page = page);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = AppLocalizations.of(context);
+    final rows = switch (_page) {
+      _Page.all => _all(t),
+      _Page.photos => [
+        _back(t.plusPhoto),
+        MenuRow(
+          key: const Key('menu-choose-photos'),
+          icon: Icons.photo_library_outlined,
+          label: t.choosePhotos,
+          onTap: widget.onPhotos,
+        ),
+        MenuRow(
+          key: const Key('menu-screen'),
+          icon: Icons.screenshot_monitor_outlined,
+          label: t.screenCapture,
+          onTap: widget.onScreen,
+        ),
+      ],
+      _Page.results => [
+        _back(t.plusResults),
+        for (final earlier in widget.results) _result(t, earlier),
+      ],
+    };
+    return SingleChildScrollView(
+      padding: const EdgeInsets.all(8),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: rows,
+      ),
+    );
+  }
+
+  Widget _back(String title) => MenuRow(
+    key: const Key('menu-back'),
+    focusNode: _first,
+    icon: Icons.arrow_back,
+    label: title,
+    onTap: () => _show(_Page.all),
+  );
+
+  List<Widget> _all(AppLocalizations t) {
+    final files = widget.onFiles;
+    final search = widget.search;
+    final some = widget.results.isNotEmpty;
+    return [
+      MenuRow(
+        key: const Key('menu-files'),
+        focusNode: _first,
+        icon: Icons.insert_drive_file_outlined,
+        label: t.plusFile,
+        detail: files == null ? t.attachUnavailable : t.plusFileHelp,
+        onTap: files,
+      ),
+      if (widget.onPhotos != null)
+        MenuRow(
+          key: const Key('menu-photos'),
+          icon: Icons.image_outlined,
+          label: t.plusPhoto,
+          detail: widget.onScreen == null ? t.plusPhotoOnly : t.plusPhotoHelp,
+          onTap: widget.onScreen == null
+              ? widget.onPhotos
+              : () => _show(_Page.photos),
+        ),
+      MenuRow(
+        key: const Key('menu-results'),
+        icon: Icons.history,
+        label: t.plusResults,
+        detail: some ? t.plusResultsHelp : t.plusResultsNone,
+        onTap: some ? () => _show(_Page.results) : null,
+      ),
+      if (search != null) ...[
+        const Padding(
+          padding: EdgeInsets.symmetric(horizontal: 4, vertical: 8),
+          child: Divider(),
+        ),
+        MenuRow(
+          key: const Key('search-switch'),
+          icon: Icons.language,
+          label: t.searchSwitch,
+          // Where Sandy no longer asks, the switch is the yes, so it says who
+          // gets the words.
+          detail: search.state == SearchState.ask
+              ? t.searchAsks
+              : search.readers.isEmpty
+              ? null
+              : t.searchReaders(eitherOf(t, search.readers)),
+          toggled: search.state != SearchState.off,
+          trailing: _Switch(search.state != SearchState.off),
+          onTap: () => widget.onSearch(search.state == SearchState.off),
+        ),
+      ],
+    ];
+  }
+
+  Widget _result(AppLocalizations t, Earlier earlier) {
+    final file = earlier.file;
+    final c = SandyColors.of(context);
+    return MenuRow(
+      key: Key('result-${file.fileId}'),
+      leading: Container(
+        width: 32,
+        height: 40,
+        clipBehavior: Clip.antiAlias,
+        decoration: BoxDecoration(
+          color: const Color(0xFFFFFFFF),
+          borderRadius: BorderRadius.circular(2),
+          border: Border.all(color: c.line),
+        ),
+        child: switch (earlier.picture) {
+          null => Icon(
+            fileIcon(file.name),
+            size: 20,
+            color: SandyColors.light.accent,
+          ),
+          final picture => Image(
+            image: picture,
+            fit: BoxFit.cover,
+            alignment: Alignment.topCenter,
+            excludeFromSemantics: true,
+            errorBuilder: (_, _, _) => const SizedBox.shrink(),
+          ),
+        },
+      ),
+      label: file.name,
+      detail: [
+        fileFact(
+          t,
+          file.name,
+          Localizations.localeOf(context).languageCode,
+          size: file.size,
+          pages: file.pages,
+        ),
+        if (file.version > 1) t.versionNumber(file.version),
+      ].join(', '),
+      trailing: earlier.added
+          ? Icon(Icons.check, size: 20, color: c.accent)
+          : null,
+      onTap: earlier.added ? null : () => widget.onResult(file),
+    );
+  }
+}
+
+class _Switch extends StatelessWidget {
+  const _Switch(this.on);
+  final bool on;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = SandyColors.of(context);
+    final still = MediaQuery.disableAnimationsOf(context);
+    return AnimatedContainer(
+      duration: still ? Duration.zero : motionDuration,
+      curve: motionCurve,
+      width: 36,
+      height: 22,
+      padding: const EdgeInsets.all(3),
+      alignment: on ? Alignment.centerRight : Alignment.centerLeft,
+      decoration: BoxDecoration(
+        color: on ? c.accent : c.muted,
+        borderRadius: BorderRadius.circular(11),
+      ),
+      child: Container(
+        width: 16,
+        height: 16,
+        decoration: BoxDecoration(color: c.raised, shape: BoxShape.circle),
+      ),
+    );
+  }
+}

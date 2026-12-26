@@ -8,7 +8,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'client.dart';
 import 'computer.dart' show mayOpen;
-import 'files.dart' show fileIcon, formatSize;
+import 'files.dart' show fileIcon, formatSize, kindWord;
 import 'l10n/app_localizations.dart';
 import 'ports.dart';
 import 'theme.dart';
@@ -66,7 +66,7 @@ class FileCard extends StatelessWidget {
     final text = Theme.of(context).textTheme;
     final openable = mayOpen(file);
     final facts = [
-      ?_kindWord(t, file.name),
+      ?kindWord(t, file.name),
       formatSize(file.size, Localizations.localeOf(context).languageCode),
       if ((file.pages ?? 1) > 1) t.pageCount(file.pages!),
     ];
@@ -199,25 +199,6 @@ class FileCard extends StatelessWidget {
     ]);
   }
 }
-
-/// The kind of a file in a word a person knows, by the ending of its name. Null
-/// for a kind that has none, where the size says enough.
-String? _kindWord(AppLocalizations t, String name) =>
-    switch (name.substring(name.lastIndexOf('.') + 1).toLowerCase()) {
-      'pdf' => 'PDF',
-      'doc' || 'docx' => 'Word',
-      'xls' || 'xlsx' => 'Excel',
-      'ppt' || 'pptx' => 'PowerPoint',
-      'csv' => t.kindTable,
-      'png' || 'jpg' || 'jpeg' || 'gif' || 'webp' => t.kindPicture,
-      'heic' || 'tif' || 'tiff' || 'svg' => t.kindPicture,
-      'txt' => t.kindText,
-      'html' || 'htm' => t.kindWebPage,
-      'zip' => 'zip',
-      'mp4' || 'mov' => t.kindVideo,
-      'mp3' || 'm4a' || 'wav' => t.kindSound,
-      _ => null,
-    };
 
 /// A sheet that lies on the chat.
 class Paper extends StatelessWidget {

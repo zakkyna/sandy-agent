@@ -10,7 +10,6 @@ import 'l10n/app_localizations.dart';
 import 'theme.dart';
 
 /// The app's clock. A test puts its own in its place.
-@visibleForTesting
 DateTime Function() workClock = DateTime.now;
 
 /// One thing the person can do here: its key, its word and what it does.
@@ -24,12 +23,8 @@ class WorkLine extends StatelessWidget {
     this.attention = false,
     this.steps = const [],
     this.quiet = false,
-    this.since,
   });
   final String label;
-
-  /// Since when [label] has lasted. From a minute on the line says so.
-  final DateTime? since;
 
   /// Sandy is at work on it now.
   final bool live;
@@ -46,24 +41,16 @@ class WorkLine extends StatelessWidget {
     final c = SandyColors.of(context);
     final text = Theme.of(context).textTheme;
     final tone = attention ? c.attention : c.ink2;
-    Widget say(String line) => Semantics(
+    final words = Semantics(
       liveRegion: !quiet,
       child: Text(
-        line,
+        label,
         style: text.bodyMedium!.copyWith(
           color: tone,
           fontWeight: attention || live ? FontWeight.w600 : null,
         ),
       ),
     );
-    final t = AppLocalizations.of(context);
-    final words = switch (since) {
-      null => say(label),
-      final since => _Lasting(
-        since,
-        (minutes) => say(minutes < 1 ? label : t.doingFor(label, minutes)),
-      ),
-    };
     final buttons = Wrap(
       spacing: 4,
       children: [
@@ -118,23 +105,28 @@ class WorkLine extends StatelessWidget {
   }
 }
 
-/// Built again as the whole minutes since [since] go by.
-class _Lasting extends StatefulWidget {
-  const _Lasting(this.since, this.builder);
+/// How long something lasted, in seconds and from a minute on in minutes.
+String lasted(AppLocalizations t, Duration time) =>
+    time.inSeconds < 60 ? t.seconds(time.inSeconds) : t.minutes(time.inMinutes);
+
+/// Built again every second, with the time that has gone by since [since].
+/// Nothing around it is.
+class Elapsed extends StatefulWidget {
+  const Elapsed(this.since, this.builder, {super.key});
   final DateTime since;
-  final Widget Function(int minutes) builder;
+  final Widget Function(Duration time) builder;
 
   @override
-  State<_Lasting> createState() => _LastingState();
+  State<Elapsed> createState() => _ElapsedState();
 }
 
-class _LastingState extends State<_Lasting> {
+class _ElapsedState extends State<Elapsed> {
   late final Timer _timer;
 
   @override
   void initState() {
     super.initState();
-    _timer = Timer.periodic(const Duration(seconds: 5), (_) => setState(() {}));
+    _timer = Timer.periodic(const Duration(seconds: 1), (_) => setState(() {}));
   }
 
   @override
@@ -144,6 +136,21 @@ class _LastingState extends State<_Lasting> {
   }
 
   @override
-  Widget build(BuildContext context) =>
-      widget.builder(workClock().difference(widget.since).inMinutes);
+  Widget build(BuildContext context) {
+    final time = workClock().difference(widget.since);
+    return widget.builder(time.isNegative ? Duration.zero : time);
+  }
+}
+
+/// Where the next word will stand.
+class TextCaret extends StatelessWidget {
+  const TextCaret({super.key});
+
+  @override
+  Widget build(BuildContext context) => Container(
+    width: 2,
+    // Among words it grows with them by itself.
+    height: 18,
+    color: SandyColors.of(context).accent,
+  );
 }

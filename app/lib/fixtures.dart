@@ -65,6 +65,19 @@ class FixtureFiles implements FileSource {
   void drop(List<IncomingFile> files) => _drops.add(files);
 }
 
+/// Pictures the files it was given a picture for, by their name.
+class FixturePreviews implements Previewer {
+  FixturePreviews(this.pictures);
+  final Map<String, Preview> pictures;
+  final asked = <String>[];
+
+  @override
+  Future<Preview?> preview(IncomingFile file) async {
+    asked.add(file.name);
+    return pictures[file.name];
+  }
+}
+
 /// How one fixture file ends.
 class FixtureOutcome {
   const FixtureOutcome.readable([this.detail = 'all']) : state = 'readable';
@@ -173,8 +186,23 @@ class FixtureCapture implements Capture {
   @override
   Stream<CaptureState> get states => _states.stream;
 
+  final _levels = StreamController<double>.broadcast(sync: true);
+
   @override
-  Stream<double> get levels => const Stream.empty();
+  Stream<double> get levels => _levels.stream;
+
+  void loud(double level) => _levels.add(level);
+
+  /// Words that arrive while the person speaks. After [settled] letters they
+  /// may still change.
+  void hear(String words, {int? settled}) => _states.add(
+    CaptureState(
+      _kind,
+      CapturePhase.recording,
+      transcript: words,
+      settled: settled,
+    ),
+  );
 
   /// Who gets the voice.
   String? company;

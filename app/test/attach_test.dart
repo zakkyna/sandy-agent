@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:sandy/catalog.dart';
 import 'package:sandy/client.dart';
 import 'package:sandy/draft.dart';
 import 'package:sandy/fixtures.dart';
@@ -12,6 +13,7 @@ import 'package:sandy/outbox.dart';
 import 'package:sandy/ports.dart';
 
 import 'batch_data.dart';
+import 'catalog_data.dart';
 import 'support.dart';
 
 const macOS = TargetPlatformVariant({TargetPlatform.macOS});
@@ -87,7 +89,7 @@ void main() {
     WidgetTester tester, {
     Directory? dir,
     FixtureClipboard? clipboard,
-    Capture? capture,
+    Catalog? catalog,
     Size size = const Size(1280, 800),
   }) {
     addTearDown(transfer.dispose);
@@ -99,7 +101,7 @@ void main() {
         files: picker,
         transfer: transfer,
         clipboard: clipboard ?? FixtureClipboard(),
-        capture: capture,
+        catalog: catalog,
       ),
       onSend: (frozen) async {
         sent.add(frozen);
@@ -165,11 +167,11 @@ void main() {
     tester,
   ) async {
     transfer.outcomes = {'NOTES': const FixtureOutcome.stuck()};
-    // With capture there is more than files to add, so the plus opens a sheet.
+    // With a catalog there is more than files to add, so the plus opens a sheet.
     final state = await open(
       tester,
-      size: const Size(360, 780),
-      capture: FixtureCapture(),
+      size: const Size(390, 844),
+      catalog: FixtureCatalog(bakerySnapshot),
     );
     await tester.enterText(field, 'check');
     picker.drop([batch[2]]);
@@ -232,14 +234,10 @@ void main() {
     expect([for (final f in saved(state)) f.label], ['NOTES']);
   });
 
-  // Use: files added where the program runs on the same computer, and where it
-  // runs on another one.
-  testWidgets('under the files stands what happens to them at Send', (
-    tester,
-  ) async {
-    for (final (language, transfer, line) in [
-      ('en-US', OwnTransfer(), 'Sandy reads them after you press Send'),
-      ('id-ID', OwnTransfer(), 'Sandy membacanya setelah Anda menekan Kirim'),
+  // Use: files added where the program runs on another computer.
+  testWidgets('beside the files stands where they go at Send', (tester) async {
+    for (final (language, transfer, there) in [
+      ('en-US', OwnTransfer(), null),
       ('en-US', ManualTransfer(), 'These go to Test computer when you send'),
       (
         'id-ID',
@@ -256,45 +254,13 @@ void main() {
           transfer: transfer,
         ),
       );
-      await press(tester, 'add');
-      expect(find.textContaining(line), findsOneWidget, reason: line);
+      await chooseFiles(tester);
+      expect(
+        find.textContaining('Test computer'),
+        there == null ? findsNothing : findsOneWidget,
+      );
+      if (there != null) expect(find.textContaining(there), findsOneWidget);
     }
-  });
-
-  // Use: one price list attached to a request.
-  testWidgets('one attached file is its name and a button to remove it', (
-    tester,
-  ) async {
-    const list = IncomingFile('warung.csv', 300, '/warung.csv');
-    const other = IncomingFile('laundry.csv', 2 * 1024 * 1024, '/laundry.csv');
-    final files = FixtureFiles([list]);
-    final state = await pumpApp(
-      tester,
-      DraftStore(tempDir()),
-      languages: ['id-ID'],
-      ports: Ports(files: files, transfer: ManualTransfer()),
-    );
-    // With nothing else to add, the press opens the file window itself.
-    await press(tester, 'add');
-    expect(find.text('warung.csv'), findsOneWidget);
-    for (final gone in ['1', 'Geser', 'Terlampir di sini']) {
-      expect(find.text(gone), findsNothing, reason: gone);
-    }
-    expect(find.textContaining('300 B'), findsNothing);
-    expect(find.textContaining('Dikirim ke'), findsNothing);
-    expect(find.byType(ReorderableDragStartListener), findsNothing);
-    expect(find.text('Hapus'), findsOneWidget);
-
-    // From two files on they are numbered and can be put in order.
-    files.drop([other]);
-    await tester.pumpAndSettle();
-    expect(find.text('1'), findsOneWidget);
-    expect(find.text('2'), findsOneWidget);
-    expect(find.byType(ReorderableDragStartListener), findsNWidgets(2));
-    expect(find.text('2,0 MB'), findsOneWidget);
-
-    await press(tester, 'remove-${state.composer.files.first.id}');
-    expect(names(state), ['laundry.csv']);
   });
 
   testWidgets('drop, paste and browse each add an item once, in order', (
@@ -306,8 +272,7 @@ void main() {
     final state = await open(tester, clipboard: clipboard);
     picker.drop(batch.sublist(2, 4));
     await state.composer.paste();
-    await tester.tap(find.byKey(const Key('add')));
-    await tester.pumpAndSettle();
+    await chooseFiles(tester);
 
     expect(names(state), [
       'NOTES',
@@ -319,27 +284,20 @@ void main() {
     expect(state.composer.text, 'caption');
     // Two files of one name stay two.
     expect({for (final f in state.composer.files) f.id}, hasLength(5));
-    // A small size and being attached are not told.
-    expect(find.textContaining('KB'), findsNothing);
     expect(find.textContaining('Attached'), findsNothing);
     expect(transfer.started, isEmpty, reason: 'nothing leaves before Send');
   });
 
-  testWidgets('a mixed batch moves nothing while its items fail alone', (
+  testWidgets('a sent batch moves nothing while its items fail alone', (
     tester,
   ) async {
     final state = await open(tester);
     await tester.enterText(field, 'Check these prices');
     state.composer.selection = const TextSelection.collapsed(offset: 5);
     await tester.pumpAndSettle();
-    final editorAt = tester.getRect(field);
-    final sendAt = tester.getRect(sendButton);
-
     picker.drop(batch);
     await tester.pumpAndSettle();
     expect(state.composer.files, hasLength(12));
-    expect(tester.getRect(field), editorAt, reason: 'adding files');
-    expect(tester.getRect(sendButton), sendAt);
     expect(find.textContaining('Studio Mac (example)'), findsWidgets);
 
     await tester.tap(sendButton);
@@ -697,11 +655,13 @@ void main() {
     final state = await open(tester);
     picker.drop(batch.sublist(2, 5));
     await tester.pumpAndSettle();
-    final handles = find.byIcon(Icons.drag_handle);
-    final drag = await tester.startGesture(tester.getCenter(handles.first));
+    // A sheet is picked up anywhere.
+    final drag = await tester.startGesture(
+      tester.getCenter(find.text('NOTES')) - const Offset(0, 60),
+    );
     await tester.pump(const Duration(milliseconds: 100));
-    for (var i = 0; i < 5; i++) {
-      await drag.moveBy(const Offset(0, 24));
+    for (var i = 0; i < 7; i++) {
+      await drag.moveBy(const Offset(40, 0));
       await tester.pump(const Duration(milliseconds: 50));
     }
     await drag.up();

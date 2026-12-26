@@ -11,7 +11,7 @@ import 'package:sandy/computer.dart';
 import 'package:sandy/draft.dart';
 import 'package:sandy/l10n/app_localizations.dart';
 import 'package:sandy/ports.dart';
-import 'package:sandy/work.dart';
+import 'package:sandy/progress.dart';
 
 import 'chat_test.dart' hide main;
 import 'support.dart';
@@ -960,27 +960,24 @@ void main() {
   testWidgets('no line stays where work has stopped', (tester) async {
     for (final state in const ['stopped', 'paused', 'running']) {
       await start(tester, turns: [turn('m1', 'Sort these', work: work(state))]);
-      final line = find.descendant(
-        of: find.byType(WorkLine),
-        matching: find.byWidgetPredicate((w) => w is SizedBox && w.height == 2),
+      expect(
+        find.byType(WorkingLine),
+        state == 'running' ? findsOneWidget : findsNothing,
       );
-      expect(line, state == 'running' ? findsOneWidget : findsNothing);
     }
   });
 
   // Use: a narrow window. The button for the AI says what it is.
-  testWidgets('the AI button has a word on a narrow window', (tester) async {
-    for (final (language, width) in const [
-      ('en-US', 390.0),
-      ('id-ID', 390.0),
-      ('en-US', 1000.0),
+  testWidgets('the AI button has words on a narrow window', (tester) async {
+    for (final (language, width, words) in const [
+      ('en-US', 360.0, 'AI connected'),
+      ('id-ID', 360.0, 'AI terhubung'),
+      ('id-ID', 320.0, 'AI'),
+      ('en-US', 1000.0, 'AI connected'),
     ]) {
       await start(tester, language: language, size: Size(width, 844));
       expect(
-        find.descendant(
-          of: byKey('brain'),
-          matching: find.text(width < 520 ? 'AI' : 'ChatGPT'),
-        ),
+        find.descendant(of: byKey('brain'), matching: find.text(words)),
         findsOneWidget,
       );
       expect(tester.takeException(), isNull);

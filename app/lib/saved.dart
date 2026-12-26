@@ -89,6 +89,11 @@ class SavedRequestView extends StatelessWidget {
       ])
         ref.id: ref,
     }.values.toList();
+    // Files Sandy made, which are where they are needed already.
+    final results = [
+      for (final ref in content.files)
+        if (ref.target == 'result' && !ref.unavailable) ref.label,
+    ];
     // A request without files has no row, so it takes the keyboard itself.
     final own = node('saved ${request.key}');
     final card = Align(
@@ -114,6 +119,19 @@ class SavedRequestView extends StatelessWidget {
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
+                  if (results.isNotEmpty)
+                    Padding(
+                      padding: EdgeInsets.fromLTRB(
+                        16,
+                        12,
+                        16,
+                        words.text.isEmpty ? 12 : 0,
+                      ),
+                      child: Text(
+                        results.join('  '),
+                        style: text.bodySmall!.copyWith(color: c.ink2),
+                      ),
+                    ),
                   if (words.text.isNotEmpty)
                     Gutter(
                       content: () => words,

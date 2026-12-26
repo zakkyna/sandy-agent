@@ -122,8 +122,7 @@ void main() {
     ]);
   });
 
-  testWidgets('the empty box has one microphone, and live voice is in the Add '
-      'menu', (tester) async {
+  testWidgets('the box has one microphone, also beside words', (tester) async {
     for (final size in const [phone, Size(1280, 800)]) {
       await pumpApp(
         tester,
@@ -134,13 +133,10 @@ void main() {
       expect(find.byIcon(Icons.mic_none), findsOneWidget, reason: '$size');
       expect(find.byIcon(Icons.graphic_eq), findsNothing, reason: '$size');
       expect(byKey('send'), findsOneWidget);
-      await tapKey(tester, 'add');
-      expect(byKey('menu-voice'), findsOneWidget);
-      await tester.tapAt(const Offset(5, 5));
-      await tester.pumpAndSettle();
+      // What is said goes where the caret stands.
       await tester.enterText(box, 'Hello');
       await tester.pumpAndSettle();
-      expect(byKey('mic'), findsNothing, reason: '$size');
+      expect(byKey('mic'), findsOneWidget, reason: '$size');
     }
   });
 
@@ -349,9 +345,8 @@ void main() {
     }
   });
 
-  testWidgets('wide layouts put a word beside every composer icon', (
-    tester,
-  ) async {
+  // Owner: the plus and the microphone are the only icons without a word.
+  testWidgets('wide layouts put a word beside the other icons', (tester) async {
     for (final languages in [
       ['en-US'],
       ['id-ID'],
@@ -362,8 +357,12 @@ void main() {
         ports: everything(),
         languages: languages,
       );
-      expect(unlabelled(tester), isEmpty);
+      expect(unlabelled(tester), ['add', 'mic']);
       await tester.enterText(find.byKey(const Key('composer')), 'a\nb');
+      state.composer.selection = const TextSelection(
+        baseOffset: 0,
+        extentOffset: 1,
+      );
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('format')), findsOneWidget);
       expect(unlabelled(tester), isNot(contains('format')));
@@ -372,13 +371,8 @@ void main() {
       (state.widget.ports.files! as FixtureFiles).drop([batch.first]);
       await tester.pumpAndSettle();
       final id = state.composer.files.single.id;
-      expect(
-        find.descendant(
-          of: find.byKey(Key('options-$id')),
-          matching: find.byType(Text),
-        ),
-        findsOneWidget,
-      );
+      expect(find.byKey(Key('options-$id')), findsOneWidget);
+      expect(find.text(batch.first.name), findsOneWidget);
       state.setReplyTarget('m1', 'Menu');
       await tester.pumpAndSettle();
       expect(
@@ -391,7 +385,7 @@ void main() {
     }
   }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
 
-  testWidgets('a phone names Add in words and the rest on long press', (
+  testWidgets('a phone names plus and microphone on long press', (
     tester,
   ) async {
     final semantics = tester.ensureSemantics();
@@ -401,13 +395,13 @@ void main() {
       ports: everything(),
       size: const Size(360, 780),
     );
-    expect(find.text('Add files'), findsOneWidget);
+    expect(find.byTooltip('Add files, photos and more'), findsOneWidget);
     expect(find.text('Language'), findsOneWidget);
     expect(find.byTooltip('Dictate'), findsOneWidget);
     expect(find.byTooltip('Live voice'), findsNothing);
     await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
     await expectLater(tester, meetsGuideline(androidTapTargetGuideline));
-    // At most three controls wait in an empty editor.
+    // At most four controls wait in an empty editor.
     expect(
       find
           .descendant(
@@ -418,35 +412,9 @@ void main() {
             ),
           )
           .evaluate(),
-      hasLength(3),
+      hasLength(4),
     );
     semantics.dispose();
-  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
-
-  testWidgets('the plus keeps its word for people who read large letters', (
-    tester,
-  ) async {
-    addTearDown(tester.platformDispatcher.clearAllTestValues);
-    for (final language in ['en-US', 'id-ID']) {
-      for (final (width, scale) in [
-        (320.0, 1.0),
-        (360.0, 1.3),
-        (390.0, 1.5),
-        (320.0, 2.0),
-      ]) {
-        tester.platformDispatcher.textScaleFactorTestValue = scale;
-        await pumpApp(
-          tester,
-          DraftStore(tempDir()),
-          ports: everything(),
-          languages: [language],
-          size: Size(width, 780),
-        );
-        final reason = '$language $width x$scale';
-        expect(tester.takeException(), isNull, reason: reason);
-        expect(unlabelled(tester), isNot(contains('add')), reason: reason);
-      }
-    }
   }, variant: TargetPlatformVariant.only(TargetPlatform.android));
 
   testWidgets('a saved request says in words what happens next', (

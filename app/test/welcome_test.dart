@@ -6,25 +6,8 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:sandy/draft.dart';
-import 'package:sandy/ports.dart';
 
 import 'support.dart';
-
-class CountingFiles implements FileSource {
-  int asked = 0;
-
-  @override
-  Future<List<IncomingFile>> browse({bool pictures = false}) async {
-    asked++;
-    return const [];
-  }
-
-  @override
-  Stream<List<IncomingFile>> get drops => const Stream.empty();
-
-  @override
-  Stream<int> get over => const Stream.empty();
-}
 
 Future<double> luminanceAt(WidgetTester tester, Offset spot) async {
   final view = tester.binding.renderViews.single;
@@ -45,67 +28,6 @@ Future<double> luminanceAt(WidgetTester tester, Offset spot) async {
 }
 
 void main() {
-  testWidgets('an example becomes an editable request, never a sent one', (
-    tester,
-  ) async {
-    final sent = <Object?>[];
-    final state = await pumpApp(
-      tester,
-      DraftStore(tempDir()),
-      languages: ['id-ID'],
-      onSend: (frozen) async {
-        sent.add(frozen);
-        return null;
-      },
-    );
-    expect(find.text('Mau dibantu apa?'), findsOneWidget);
-    await tester.tap(find.byKey(const Key('example-0')));
-    await tester.pumpAndSettle();
-    const words =
-        'Tulis pesan sopan meminta pemilik kos memperbaiki keran yang bocor';
-    expect(state.composer.text, words);
-    expect(sent, isEmpty);
-
-    // The examples give way, so a second tap cannot add to the request.
-    await tester.tap(find.byKey(const Key('example-0')), warnIfMissed: false);
-    await tester.pumpAndSettle();
-    expect(state.composer.text, words);
-  });
-
-  // Owner: before trying an example a person reads what comes out of it.
-  testWidgets('an example says what comes out, until something is written', (
-    tester,
-  ) async {
-    final handle = tester.ensureSemantics();
-    await pumpApp(tester, DraftStore(tempDir()));
-    final works = find.semantics.byLabel(
-      RegExp(
-        r'^Add up this sheet and tell me what stands out\s+From a sheet or a '
-        r'document: an answer with the figures\s+Try it$',
-      ),
-    );
-    expect(works, findsOne);
-    await tester.enterText(find.byKey(const Key('composer')), 'Hello');
-    await tester.pumpAndSettle();
-    expect(works, findsNothing);
-    handle.dispose();
-  });
-
-  // Use: a first look at Sandy.
-  testWidgets('the examples ask for a file only when they need one', (
-    tester,
-  ) async {
-    for (final (example, asks) in [(0, 0), (1, 1), (2, 1)]) {
-      final files = CountingFiles();
-      await pumpApp(tester, DraftStore(tempDir()), ports: Ports(files: files));
-      await tester.ensureVisible(find.byKey(Key('example-$example')));
-      await tester.pumpAndSettle();
-      await tester.tap(find.byKey(Key('example-$example')));
-      await tester.pumpAndSettle();
-      expect(files.asked, asks, reason: 'example $example');
-    }
-  });
-
   // Owner: the person knows this is a trial version before relying on it.
   testWidgets('the screen says that it is an early version', (tester) async {
     for (final (language, before, after) in [
@@ -132,7 +54,7 @@ void main() {
   });
 
   for (final mode in [ThemeMode.light, ThemeMode.dark]) {
-    testWidgets('examples are readable and easy to press, ${mode.name}', (
+    testWidgets('the first screen is easy to read and press, ${mode.name}', (
       tester,
     ) async {
       final handle = tester.ensureSemantics();
@@ -150,17 +72,13 @@ void main() {
   }
 
   for (final mode in [ThemeMode.light, ThemeMode.dark]) {
-    testWidgets('keyboard focus on an example is easy to see, ${mode.name}', (
+    testWidgets('keyboard focus on the plus is easy to see, ${mode.name}', (
       tester,
     ) async {
       await pumpApp(tester, DraftStore(tempDir()), themeMode: mode);
-      // Just outside the card, where the counter shows around it.
-      final card = tester.getRect(find.byKey(const Key('example-0')));
-      final spot = Offset(card.left - 1, card.center.dy);
+      final plus = tester.getRect(find.byKey(const Key('add')));
+      final spot = Offset(plus.left + 1, plus.center.dy);
       final rest = await luminanceAt(tester, spot);
-      // From the editor: Add files, Send, then the first example.
-      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
-      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
       await tester.sendKeyEvent(LogicalKeyboardKey.tab);
       await tester.pumpAndSettle();
       final focused = await luminanceAt(tester, spot);
@@ -175,9 +93,9 @@ void main() {
     testWidgets('large text can be scrolled to its last line at $size', (
       tester,
     ) async {
-      for (final (language, example) in [
-        ('en-US', 'From many photos at once: smaller ones'),
-        ('id-ID', 'Dari banyak foto sekaligus: foto yang lebih kecil'),
+      for (final (language, last) in [
+        ('en-US', 'Sandy is still a trial version'),
+        ('id-ID', 'Sandy masih versi percobaan'),
       ]) {
         tester.platformDispatcher.textScaleFactorTestValue = 2;
         addTearDown(tester.platformDispatcher.clearAllTestValues);
@@ -193,57 +111,13 @@ void main() {
             const Offset(0, -5000),
           );
           await tester.pumpAndSettle();
-          return tester.getRect(find.text(text)).bottom;
+          return tester.getRect(find.textContaining(text)).bottom;
         }
 
-        expect(await endOf(example), lessThan(size.height), reason: example);
+        expect(await endOf(last), lessThan(size.height), reason: last);
       }
     }, variant: TargetPlatformVariant.only(TargetPlatform.android));
   }
-
-  testWidgets('the plus keeps its word for people who read large letters', (
-    tester,
-  ) async {
-    addTearDown(tester.platformDispatcher.clearAllTestValues);
-    for (final (language, word) in [
-      ('en-US', 'Add files'),
-      ('id-ID', 'Tambah file'),
-    ]) {
-      for (final (width, scale) in [
-        (320.0, 1.0),
-        (320.0, 1.15),
-        (320.0, 1.3),
-        (360.0, 1.3),
-        (360.0, 1.5),
-        (375.0, 1.5),
-        (390.0, 1.5),
-        (320.0, 2.0),
-      ]) {
-        tester.platformDispatcher.textScaleFactorTestValue = scale;
-        await pumpApp(
-          tester,
-          DraftStore(tempDir()),
-          languages: [language],
-          size: Size(width, 780),
-        );
-        final reason = '$language $width x$scale';
-        expect(tester.takeException(), isNull, reason: reason);
-        expect(find.text(word), findsOneWidget, reason: reason);
-      }
-      // With room to spare, the word and Send share one line.
-      tester.platformDispatcher.textScaleFactorTestValue = 1;
-      await pumpApp(
-        tester,
-        DraftStore(tempDir()),
-        languages: [language],
-        size: const Size(480, 780),
-      );
-      expect(
-        tester.getCenter(find.byKey(const Key('add'))).dy,
-        tester.getCenter(find.byKey(const Key('send'))).dy,
-      );
-    }
-  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
 
   for (final size in const [Size(1280, 800), Size(360, 780), Size(320, 480)]) {
     testWidgets('the editor and Send fit at $size in both languages', (
@@ -291,7 +165,7 @@ void main() {
     addTearDown(tester.platformDispatcher.clearAllTestValues);
     for (final (language, heading) in [
       ('en-US', 'What do you need done?'),
-      ('id-ID', 'Mau dibantu apa?'),
+      ('id-ID', 'Apa yang perlu dikerjakan?'),
     ]) {
       for (final text in ['', long]) {
         final reason = '$language ${text.length}';
