@@ -197,7 +197,8 @@ private func topPart(_ page: CGImage, table: Bool) -> CGImage? {
     let rows = (0..<height).map { pixels[$0 * width..<($0 + 1) * width].min()! }
     let ink = (Int(rows.min()!) + 235) / 2
     let lines = rows.split { $0 >= ink }.map(\.count).sorted()
-    wide = min(wide, 60 * lines[lines.count / 2])
+    // On a pale page nothing is dark enough for one.
+    if !lines.isEmpty { wide = min(wide, 60 * lines[lines.count / 2]) }
   }
   let tall = max(1, wide * 132 / 112)
   let x = max(0, min(left - margin, width - wide))
