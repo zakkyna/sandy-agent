@@ -290,15 +290,16 @@ fn long_numbers(text: &str) -> Vec<String> {
             let size = digits.chars().count();
             // A comma stands before thousands and before cents. A space also stands
             // between a date and an amount, so after other signs it joins no group
-            // of one or two digits. After commas a point stands before cents, and
-            // no more digits follow those.
+            // of one or two digits. After commas a point stands before cents, unless
+            // the number goes on at once. A dash can also stand before the next amount.
             let wide = spaced || since == last;
-            let goes_on = parts
-                .peek()
-                .is_some_and(|next| next.starts_with(char::is_numeric));
-            let cents = since == "." && last == "," && size <= 2 && !goes_on;
+            let next = parts.peek().and_then(|next| next.chars().next());
+            let goes_on = next.is_some_and(char::is_numeric)
+                && !part.ends_with(char::is_whitespace)
+                && !(size == 2 && part.ends_with('-'));
+            let cents = size <= 2 && !goes_on;
             let joined = since == "," && size >= 3
-                || !cents
+                || (since != "." || last != "," || group >= 3 && !cents)
                     && since.chars().count() <= if wide { 3 } else { 2 }
                     && since.chars().all(|c| !c.is_alphanumeric() && c != ',')
                     && (!since.contains(char::is_whitespace) || spaced || size.min(group) >= 3);
@@ -570,6 +571,7 @@ mod tests {
             "saldo 1,234,567,890.00",
             "NPWP 01,234,567.8-901.000",
             "kartu 123,456.789.012",
+            "telepon 6,36.683 993 99 68 11",
             "telepon 0813–3456–7890",
             "telepon 0813 - 3456 - 7890",
             "rekening 123 / 456 / 7890",
@@ -595,6 +597,8 @@ mod tests {
             "harga 12.500.000,00",
             "harga 12,500,000.00",
             "harga 12,500,000.00/bulan",
+            "harga emas 12,500,000.00 5 gram",
+            "laptop 1,999.99-2,499.99",
             "harga 500,000, 750,000",
             "buka 26/12/2026 08:00-17:30",
             "harga emas 26/12/2026 - 16.250",

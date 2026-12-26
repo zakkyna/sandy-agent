@@ -863,6 +863,10 @@ void main() {
       ('Lihat (https://lain.example/x)', 'Lihat (https://lain.example/x)'),
       ('($page), ($page)', '(bank.example), (bank.example)'),
       (
+        '($page, $page; dan $page)',
+        '(bank.example, bank.example; dan bank.example)',
+      ),
+      (
         '|[bank.example]($page)|[Kurs]($page)|',
         '|bank.example|[Kurs](bank.example)|',
       ),
@@ -874,6 +878,7 @@ void main() {
       '```\n[Kurs]($page)\n```',
       '```\n($page)',
       '`($page)`',
+      "```js\nconst f = '```';\nlink($page)\n```",
     ]) {
       expect(citedBySite(code, sources), code);
     }
