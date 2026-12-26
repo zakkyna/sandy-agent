@@ -6,7 +6,7 @@ use std::io::{self, BufRead, BufReader, Read, Write};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, Shutdown, SocketAddr, TcpStream, ToSocketAddrs};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// An address. Plain http is accepted for this computer only.
 #[derive(Clone, Debug)]
@@ -117,6 +117,73 @@ impl Cut {
     }
 }
 
+/// A wait for an answer that ends after `most` without anything of it. What
+/// counts as something of it is for whoever reads it to say, so a server that
+/// only says it is there does not make the wait longer.
+pub struct Silence {
+    most: Duration,
+    since: Mutex<Instant>,
+    over: AtomicBool,
+}
+
+impl Silence {
+    pub fn new(most: Duration) -> Arc<Self> {
+        Arc::new(Self {
+            most,
+            since: Mutex::new(Instant::now()),
+            over: AtomicBool::new(false),
+        })
+    }
+
+    pub fn heard(&self) {
+        *self.since.lock().unwrap() = Instant::now();
+    }
+
+    /// Whether the wait ended because of it.
+    pub fn over(&self) -> bool {
+        self.over.load(Ordering::SeqCst)
+    }
+}
+
+/// The socket of a request that is waited for by its [`Silence`].
+struct Watched {
+    socket: TcpStream,
+    silence: Arc<Silence>,
+}
+
+impl Read for Watched {
+    fn read(&mut self, out: &mut [u8]) -> io::Result<usize> {
+        let silence = &self.silence;
+        let waited = silence.since.lock().unwrap().elapsed();
+        let left = silence.most.saturating_sub(waited);
+        let read = if left.is_zero() {
+            Err(io::ErrorKind::TimedOut.into())
+        } else {
+            self.socket.set_read_timeout(Some(left))?;
+            self.socket.read(out)
+        };
+        if let Err(error) = &read
+            && matches!(
+                error.kind(),
+                io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock
+            )
+        {
+            silence.over.store(true, Ordering::SeqCst);
+        }
+        read
+    }
+}
+
+impl Write for Watched {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.socket.write(bytes)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.socket.flush()
+    }
+}
+
 pub struct Request<'a> {
     pub url: &'a Url,
     /// With a body it is a POST, without one a GET.
@@ -214,6 +281,12 @@ pub fn send(request: Request, cut: &Cut) -> io::Result<Response> {
     send_at(request, None, None, cut)
 }
 
+/// [`send`] with the answer waited for by `silence` instead of the patience of
+/// the request.
+pub fn send_watched(request: Request, silence: &Arc<Silence>, cut: &Cut) -> io::Result<Response> {
+    exchange(request, None, None, Some(silence), cut)
+}
+
 /// [`send`] to a number that was looked up and checked before, the name of the
 /// URL still being the one TLS asks for, and saying what kinds are accepted.
 pub fn send_at(
@@ -222,18 +295,38 @@ pub fn send_at(
     accept: Option<&str>,
     cut: &Cut,
 ) -> io::Result<Response> {
+    exchange(request, number, accept, None, cut)
+}
+
+fn exchange(
+    request: Request,
+    number: Option<IpAddr>,
+    accept: Option<&str>,
+    silence: Option<&Arc<Silence>>,
+    cut: &Cut,
+) -> io::Result<Response> {
     let url = request.url;
     let socket = connect(url, number)?;
     cut.hold(&socket)?;
     socket.set_read_timeout(Some(request.patience))?;
     socket.set_write_timeout(Some(Duration::from_secs(60)))?;
+    let socket: Box<dyn Duplex> = match silence {
+        Some(silence) => {
+            silence.heard();
+            Box::new(Watched {
+                socket,
+                silence: silence.clone(),
+            })
+        }
+        None => Box::new(socket),
+    };
     let mut stream: Box<dyn Duplex> = if url.tls {
         let name = ServerName::try_from(url.host.clone()).map_err(io::Error::other)?;
         let session =
             rustls::ClientConnection::new(tls_config()?, name).map_err(io::Error::other)?;
         Box::new(rustls::StreamOwned::new(session, socket))
     } else {
-        Box::new(socket)
+        socket
     };
     let method = if request.body.is_some() {
         "POST"

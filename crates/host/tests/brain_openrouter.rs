@@ -1645,3 +1645,133 @@ fn a_talk_with_nothing_to_leave_out_is_sent_once() {
         assert_eq!(openrouter.models_asked(), [GLM, GEMMA, FLINT], "{code}");
     }
 }
+
+/// The silences that are waited for, short here: of a model another can stand
+/// in for, and of the last one.
+const NEXT: Duration = Duration::from_millis(600);
+const LAST: Duration = Duration::from_secs(3);
+const BEAT: Duration = Duration::from_millis(100);
+const REST: u64 = 10 * 60_000;
+
+fn impatient(openrouter: &Pretend) -> Connection {
+    let brain = openrouter.signed_in();
+    brain.wait_for(NEXT, LAST);
+    brain
+}
+
+/// Word that the request was taken and signs of life, and never an answer.
+fn not_begun() -> Reply {
+    let events = [
+        json!({"type":"response.created"}),
+        json!({"type":"response.queued"}),
+        json!({"type":"response.in_progress"}),
+        Value::Null,
+    ];
+    Reply::Paced(events.into_iter().cycle().take(200).collect(), BEAT)
+}
+
+/// An answer that comes after `beats` of `meanwhile`, longer than the shorter
+/// silence.
+fn late(meanwhile: Value) -> Reply {
+    let Reply::Events(answer) = hi() else {
+        panic!("events");
+    };
+    let mut events = vec![meanwhile; 12];
+    events.extend(answer);
+    Reply::Paced(events, BEAT)
+}
+
+fn busy_for_ten_minutes(result: Result<Step, Trouble>, since: u64) {
+    let Err(Trouble::Busy { until: Some(until) }) = result else {
+        panic!("busy, not {result:?}");
+    };
+    assert!(until.0.abs_diff(since + REST) < 3_000, "{until:?}");
+}
+
+// Use: "lama sekali ya pakai openrouter free?" A model that says it took the
+// request and then only that it is there is left for the next one, and is not
+// waited for again in the steps after.
+#[test]
+fn a_model_that_does_not_begin_is_left_for_the_next_one() {
+    for silent in [not_begun as fn() -> Reply, || Reply::Mute] {
+        let openrouter = Pretend::new();
+        let brain = impatient(&openrouter);
+        openrouter.answer(move |body| match body["model"].as_str() {
+            Some(GLM) => silent(),
+            _ => hi(),
+        });
+        let started = Instant::now();
+        assert_eq!(ask(&brain).unwrap().say, "hi");
+        assert!(started.elapsed() >= NEXT && started.elapsed() < LAST);
+        ask(&brain).unwrap();
+        assert_eq!(openrouter.models_asked(), [GLM, GEMMA, GEMMA]);
+    }
+}
+
+// Use: the same owner. A model that is reasoning is at work and is let go on.
+#[test]
+fn a_model_that_is_reasoning_is_waited_for() {
+    let openrouter = Pretend::new();
+    let brain = impatient(&openrouter);
+    openrouter.answer(|_| late(json!({"type":"response.reasoning_text.delta","delta":"a"})));
+    assert_eq!(ask(&brain).unwrap().say, "hi");
+    assert_eq!(openrouter.models_asked(), [GLM]);
+}
+
+// Use: a slow day with free models. The last one that can do the job is given
+// longer, so that the job can finish.
+#[test]
+fn the_last_model_is_waited_for_longer() {
+    let openrouter = Pretend::new();
+    openrouter.world.lock().unwrap().listed = vec![FLINT];
+    let brain = impatient(&openrouter);
+    openrouter.answer(|_| late(Value::Null));
+    assert_eq!(ask(&brain).unwrap().say, "hi");
+}
+
+// Use: the same day, when no model begins at all. Signs of life do not make the
+// wait endless, and the job waits for the first model to have rested.
+#[test]
+fn models_that_never_begin_end_the_step_as_busy() {
+    let openrouter = Pretend::new();
+    let brain = impatient(&openrouter);
+    openrouter.answer(|_| not_begun());
+    let (before, started) = (now_ms(), Instant::now());
+    let result = ask(&brain);
+    let took = started.elapsed();
+    assert!(
+        took >= NEXT * 2 + LAST && took < NEXT * 2 + LAST * 2,
+        "{took:?}"
+    );
+    busy_for_ten_minutes(result, before + NEXT.as_millis() as u64);
+    assert_eq!(openrouter.models_asked(), [GLM, GEMMA, FLINT]);
+    busy_for_ten_minutes(ask(&brain), before + NEXT.as_millis() as u64);
+    assert_eq!(openrouter.requests().len(), 3);
+}
+
+// Use: a slow day, with a photo to look at. The one model that sees it is the
+// last that can do the job.
+#[test]
+fn the_only_model_that_sees_the_pictures_is_waited_for_longer() {
+    let openrouter = Pretend::new();
+    let brain = impatient(&openrouter);
+    openrouter.answer(|_| late(Value::Null));
+    assert_eq!(next(&brain, &looked()).unwrap().say, "hi");
+    assert_eq!(openrouter.models_asked(), [GEMMA]);
+}
+
+// Use: a slow day. The last request a step may send is given longer, although
+// a model is left.
+#[test]
+fn the_last_request_of_a_step_is_waited_for_longer() {
+    let openrouter = Pretend::new();
+    openrouter.world.lock().unwrap().listed = vec![GLM, FLINT, THIRD, FOURTH];
+    let brain = impatient(&openrouter);
+    brain.use_models(&FOUR);
+    openrouter.answer(|body| match body["model"].as_str() {
+        Some(THIRD) => late(Value::Null),
+        _ => not_begun(),
+    });
+    assert_eq!(ask(&brain).unwrap().say, "hi");
+    assert_eq!(openrouter.models_asked(), [GLM, FLINT, THIRD]);
+}

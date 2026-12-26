@@ -76,6 +76,7 @@ const FAILURES: usize = 3;
 const WINDOW: u64 = 15 * 60_000;
 const FAILING_REST: u64 = 10 * 60_000;
 const GONE_REST: u64 = 60 * 60_000;
+const SILENT_REST: u64 = 10 * 60_000;
 
 /// What is kept of the free way, in a file of its own.
 #[derive(Clone, Default, Deserialize, Serialize)]
@@ -90,6 +91,8 @@ struct State {
     free: Free,
     /// The free models that may be asked.
     models: &'static [openrouter::Free],
+    /// The silences of them that are waited for.
+    silence: (Duration, Duration),
     /// The free requests of today, as last read.
     counted: Option<FreeSteps>,
     /// The public list of models, read once after the program starts.
@@ -190,6 +193,7 @@ impl Connection {
                     account,
                     free,
                     models: openrouter::MODELS,
+                    silence: openrouter::SILENCE,
                     ..State::default()
                 }),
                 refreshing: Mutex::new(()),
@@ -208,6 +212,12 @@ impl Connection {
     #[doc(hidden)]
     pub fn use_models(&self, models: &'static [FreeModel]) {
         self.inner.lock().models = models;
+    }
+
+    /// A test stands short silences in the place of Sandy's.
+    #[doc(hidden)]
+    pub fn wait_for(&self, next: Duration, last: Duration) {
+        self.inner.lock().silence = (next, last);
     }
 
     pub fn state(&self) -> BrainState {
@@ -520,12 +530,18 @@ impl Inner {
         tools: &[ToolSpec],
         cut: &http::Cut,
     ) -> Result<Step, Trouble> {
-        let (key, epoch, listed, models) = {
+        let (key, epoch, listed, models, silence) = {
             let state = inner.lock();
             let Some(key) = state.free.key.clone() else {
                 return Err(Trouble::SignedOut);
             };
-            (key, state.epoch, state.listed.clone(), state.models)
+            (
+                key,
+                state.epoch,
+                state.listed.clone(),
+                state.models,
+                state.silence,
+            )
         };
         let listed = match listed {
             Some(listed) => listed,
@@ -559,6 +575,8 @@ impl Inner {
             talk,
             tools,
             requests: Default::default(),
+            silence,
+            spare: Default::default(),
         };
         // Models that refused the request with a picture in it.
         let mut refused = Vec::new();
@@ -568,10 +586,17 @@ impl Inner {
         // What arrived of a reply that broke off or said nothing.
         let mut broke = None;
         let shown = openrouter::digest(talk);
-        for free in models {
+        for (at, free) in models.iter().enumerate() {
             let model = free.model;
             let seen = {
                 let state = inner.lock();
+                // One that sees no less: with pictures, a model that sees them
+                // and has not refused these, unless this one is blind itself.
+                asked.spare.set(models[at + 1..].iter().any(|next| {
+                    !pictures
+                        || !free.pictures
+                        || (next.pictures && !state.refused.contains(&(next.model, shown)))
+                }));
                 if state.refused.contains(&(model, shown)) {
                     Some(openrouter::Sight::Refused)
                 } else {
@@ -618,6 +643,9 @@ impl Inner {
                     let wait = seconds.unwrap_or(60).saturating_mul(1000);
                     inner.lock().rest(model, wait, false);
                 }
+                // Asked again only when it has rested, so that the next
+                // steps do not wait for it too.
+                Err(openrouter::No::Silent) => inner.lock().rest(model, SILENT_REST, false),
                 Err(openrouter::No::Failed) => {
                     inner.lock().note_failure(model);
                     failed = true;
