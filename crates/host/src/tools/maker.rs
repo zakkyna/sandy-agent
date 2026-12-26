@@ -251,7 +251,7 @@ fn wrong(info: &Value) -> String {
     }
     if info["rest"] == true {
         text.push_str(
-            "\nA box goes on below the last page with nothing more in it. That part was left out.",
+            "\nA box goes on below the last page with nothing more in it. That part was left out. If it is room to write in, give the box break-inside:avoid.",
         );
     }
     if info["columns"] == true {
