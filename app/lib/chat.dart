@@ -108,6 +108,12 @@ class Chat extends ChangeNotifier {
               since == null ? null : workClock().difference(since),
             ),
         ];
+      } else if (work != null &&
+          work.steps.isNotEmpty &&
+          (!_over(work) ||
+              id == next.turns.last.messageId && before?.state != work.state)) {
+        // This app did not see it being done.
+        steps[id] = work.steps;
       }
     }
     turns = next.turns;
@@ -130,11 +136,13 @@ class Chat extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// A message was sent, so what was done for those before it goes.
+  /// A message was sent, so what was done for those that are over goes.
   void forgetSteps() => steps.removeWhere(
-    (id, _) =>
-        turns.any((t) => t.messageId == id && t.work?.state != 'running'),
+    (id, _) => turns.any((t) => t.messageId == id && _over(t.work)),
   );
+
+  static bool _over(WorkItem? work) =>
+      const {'finished', 'stopped'}.contains(work?.state);
 
   /// Whether the card of this file shows a picture.
   static bool hasPicture(MadeFile file) =>

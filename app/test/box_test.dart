@@ -20,6 +20,7 @@ import 'package:sandy/work.dart';
 
 import 'chat_test.dart' hide main;
 import 'support.dart';
+import 'view_test.dart' show asking;
 
 final box = byKey('composer');
 
@@ -1248,7 +1249,11 @@ void main() {
           await say(tester, 'Now for July');
           await tester.pump(const Duration(seconds: 1));
           expect(find.byType(Progress, skipOffstage: false), findsNothing);
-          await open(tester, language: language, turns: host.turns);
+          await open(
+            tester,
+            language: language,
+            turns: [...host.turns, turn('m2', 'Now for July')],
+          );
           expect(find.byType(Progress, skipOffstage: false), findsNothing);
         }
       }
@@ -1286,6 +1291,34 @@ void main() {
       expect(find.text('Writing the answer'), findsNothing);
     });
 
+    // Fault: a review of 27 December 2026. Somebody who came back to a job that
+    // waited, or had stopped, did not see what had been done for it.
+    testWidgets('who comes back sees what was done until then', (tester) async {
+      final asks = asking('the first search asks');
+      for (final (newest, state) in [
+        (false, {...asks, 'steps': steps}),
+        (false, {...work('paused'), 'steps': steps}),
+        (false, {...work('interrupted'), 'steps': steps}),
+        (true, {...work('stopped'), 'steps': steps}),
+      ]) {
+        final why = '${state['state']}';
+        final turns = [
+          turn('m1', 'Make the rota', work: state),
+          if (!newest) turn('m2', 'And one for July', work: work('pending')),
+        ];
+        final made = find.text('Making Rota.pdf', skipOffstage: false);
+        await open(tester, turns: turns);
+        expect(made, findsOneWidget, reason: why);
+        // Another message takes only what is over.
+        host.receipt = Completer();
+        await say(tester, 'Thank you');
+        await tester.pump(const Duration(seconds: 1));
+        host.show(turns: turns);
+        await tester.pump(const Duration(seconds: 1));
+        expect(made, newest ? findsNothing : findsOneWidget, reason: why);
+      }
+    });
+
     // Fault: the drive of 27 December 2026. A tick stood beside the file, and
     // the person looked for it. The program throws away what a stopped job made.
     testWidgets('a stopped job says that its files were not kept', (
@@ -1319,7 +1352,7 @@ void main() {
           ([made('read', file: 'Names.csv'), made('run')], only),
           ([made('write', file: 'Rota.pdf', failed: true)], only),
         ]) {
-          // Also after closing and opening, when no steps are shown.
+          // Also after closing and opening.
           await open(
             tester,
             language: language,
@@ -1331,7 +1364,6 @@ void main() {
               ),
             ],
           );
-          expect(find.byType(Progress), findsNothing);
           expect(find.text(line), findsOneWidget, reason: '$steps');
         }
       }
