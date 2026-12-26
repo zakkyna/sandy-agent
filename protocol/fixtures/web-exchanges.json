@@ -42,7 +42,7 @@
   {
     "name": "reading a page",
     "request": {"protocol":{"major":1,"minor":0},"operation":"GetChat","channelId":"general"},
-    "reply": {"status":"ok","protocol":{"major":1,"minor":0},"chat":{"channelId":"general","revision":"a005","brain":{"state":"ready","with":"openrouter"},"search":{"state":"on","readers":["Parallel","Exa"]},"turns":[{"messageId":"msg_1","parts":[{"kind":"text","text":"Berapa kurs dolar hari ini?","marks":[]}],"work":{"workId":"wrk_1","state":"running","revision":"1","doing":{"kind":"internet","site":"www.bank.example"}}}]}}
+    "reply": {"status":"ok","protocol":{"major":1,"minor":0},"chat":{"channelId":"general","revision":"a005","brain":{"state":"ready","with":"openrouter"},"search":{"state":"on","readers":["Parallel","Exa"]},"turns":[{"messageId":"msg_1","parts":[{"kind":"text","text":"Berapa kurs dolar hari ini?","marks":[]}],"work":{"workId":"wrk_1","state":"running","revision":"1","doing":{"kind":"internet","site":"www.bank.example"},"since":1766700000000}}]}}
   },
   {
     "name": "an answer with its sources",

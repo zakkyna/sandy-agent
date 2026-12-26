@@ -225,7 +225,9 @@ void main() {
     final failed = chat('a failed search').turns.single.reply!.web!;
     expect(failed.searches.single.failed, isTrue);
     expect(failed.searches.single.companies, ['Parallel', 'Exa']);
-    final doing = chat('reading a page').turns.single.work!.doing!;
+    final reading = chat('reading a page').turns.single.work!;
+    expect(reading.since!.millisecondsSinceEpoch, 1766700000000);
+    final doing = reading.doing!;
     expect((doing.kind, doing.site), (ToolKind.internet, 'www.bank.example'));
   });
 

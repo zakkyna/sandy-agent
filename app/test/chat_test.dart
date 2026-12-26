@@ -6,6 +6,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:sandy/work.dart';
 import 'package:sandy/client.dart';
 import 'package:sandy/computer.dart';
 import 'package:sandy/chat.dart';
@@ -130,11 +131,13 @@ Map<String, Object?> work(
   String state, {
   Map<String, Object?>? doing,
   Map<String, Object?>? trouble,
+  int? since,
 }) => {
   'workId': 'wrk',
   'state': state,
   'revision': '1',
   'doing': ?doing,
+  'since': ?since,
   'trouble': ?trouble,
 };
 
@@ -1854,6 +1857,75 @@ void main() {
           reason: '$size $folder',
         );
       }
+    }
+  });
+
+  // Use: "lama sekali ya pakai openrouter free?" A person who waits sees how
+  // long it has been, from one minute on.
+  testWidgets('the line says how long it has been', (tester) async {
+    var now = DateTime.fromMillisecondsSinceEpoch(1800000000000);
+    workClock = () => now;
+    addTearDown(() => workClock = DateTime.now);
+    Map<String, Object?> asked({Map<String, Object?>? doing}) => turn(
+      'm1',
+      'Add these up',
+      work: work(
+        'running',
+        doing: doing,
+        since: now.millisecondsSinceEpoch - 59000,
+      ),
+    );
+    for (final (language, none, one, two, reading) in [
+      (
+        'en-US',
+        'Sandy is thinking',
+        'Sandy is thinking, 1 minute so far',
+        'Sandy is thinking, 2 minutes so far',
+        'Reading bill.pdf, 2 minutes so far',
+      ),
+      (
+        'id-ID',
+        'Sandy sedang berpikir',
+        'Sandy sedang berpikir, sudah 1 menit',
+        'Sandy sedang berpikir, sudah 2 menit',
+        'Membaca bill.pdf, sudah 2 menit',
+      ),
+    ]) {
+      final (host, _) = await start(
+        tester,
+        language: language,
+        turns: [asked()],
+      );
+      expect(find.text(none), findsOneWidget);
+      // Nothing is heard from the program; the app counts by itself.
+      for (final words in [one, two]) {
+        now = now.add(const Duration(minutes: 1));
+        await tester.pump(const Duration(seconds: 6));
+        expect(find.text(words), findsOneWidget);
+      }
+      final doing = {'kind': 'read', 'file': 'bill.pdf'};
+      host.show(
+        turns: [
+          turn(
+            'm1',
+            'Add these up',
+            work: work(
+              'running',
+              doing: doing,
+              since: now.millisecondsSinceEpoch - 130000,
+            ),
+          ),
+        ],
+      );
+      await tester.pump();
+      expect(find.text(reading), findsOneWidget);
+      // A clock behind that of the computer counts nothing.
+      now = now.subtract(const Duration(hours: 1));
+      await tester.pump(const Duration(seconds: 6));
+      expect(find.textContaining('so far'), findsNothing);
+      expect(find.textContaining('sudah'), findsNothing);
+      await tester.pumpWidget(const SizedBox());
+      now = DateTime.fromMillisecondsSinceEpoch(1800000000000);
     }
   });
 }
