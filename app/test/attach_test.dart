@@ -59,9 +59,11 @@ class SlowFiles implements FileSource {
   final answer = Completer<List<IncomingFile>>();
   final _drops = StreamController<List<IncomingFile>>.broadcast(sync: true);
   @override
-  Future<List<IncomingFile>> browse() => answer.future;
+  Future<List<IncomingFile>> browse({bool pictures = false}) => answer.future;
   @override
   Stream<List<IncomingFile>> get drops => _drops.stream;
+  @override
+  Stream<int> get over => const Stream.empty();
   void drop(List<IncomingFile> files) => _drops.add(files);
 }
 

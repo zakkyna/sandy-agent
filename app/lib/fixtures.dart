@@ -50,10 +50,17 @@ class FixtureFiles implements FileSource {
   final _drops = StreamController<List<IncomingFile>>.broadcast(sync: true);
 
   @override
-  Future<List<IncomingFile>> browse() async => next;
+  Future<List<IncomingFile>> browse({bool pictures = false}) async => next;
 
   @override
   Stream<List<IncomingFile>> get drops => _drops.stream;
+
+  final _over = StreamController<int>.broadcast(sync: true);
+
+  @override
+  Stream<int> get over => _over.stream;
+
+  void hold(int count) => _over.add(count);
 
   void drop(List<IncomingFile> files) => _drops.add(files);
 }
@@ -161,7 +168,19 @@ class FixtureCapture implements Capture {
   final _states = StreamController<CaptureState>.broadcast(sync: true);
 
   @override
+  Set<CaptureKind> get kinds => CaptureKind.values.toSet();
+
+  @override
   Stream<CaptureState> get states => _states.stream;
+
+  @override
+  Stream<double> get levels => const Stream.empty();
+
+  /// Who gets the voice.
+  String? company;
+
+  @override
+  Future<String?> listener(String language) async => company;
 
   void _emit(CapturePhase phase) => _states.add(
     CaptureState(
@@ -173,7 +192,7 @@ class FixtureCapture implements Capture {
   );
 
   @override
-  void start(CaptureKind kind) {
+  void start(CaptureKind kind, {String language = 'en'}) {
     _kind = kind;
     _emit(deny ? CapturePhase.denied : CapturePhase.recording);
   }

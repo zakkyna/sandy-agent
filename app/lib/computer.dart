@@ -27,13 +27,16 @@ class LocalFiles implements FileSource {
   const LocalFiles();
 
   @override
-  Future<List<IncomingFile>> browse() async => [
+  Future<List<IncomingFile>> browse({bool pictures = false}) async => [
     for (final file in await openFiles())
       IncomingFile(file.name, await file.length(), file.path),
   ];
 
   @override
   Stream<List<IncomingFile>> get drops => const Stream.empty();
+
+  @override
+  Stream<int> get over => const Stream.empty();
 }
 
 /// Copies attached files to the work program.

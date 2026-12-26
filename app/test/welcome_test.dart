@@ -14,13 +14,16 @@ class CountingFiles implements FileSource {
   int asked = 0;
 
   @override
-  Future<List<IncomingFile>> browse() async {
+  Future<List<IncomingFile>> browse({bool pictures = false}) async {
     asked++;
     return const [];
   }
 
   @override
   Stream<List<IncomingFile>> get drops => const Stream.empty();
+
+  @override
+  Stream<int> get over => const Stream.empty();
 }
 
 Future<double> luminanceAt(WidgetTester tester, Offset spot) async {
