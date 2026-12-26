@@ -105,6 +105,7 @@ pub(super) fn read_file(
         pictures,
         made: Vec::new(),
         unread,
+        web: None,
     })
 }
 

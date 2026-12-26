@@ -9,6 +9,8 @@ mod office;
 mod program;
 mod read;
 mod reader;
+pub(crate) mod search;
+mod web;
 
 pub(crate) use compare::{Difference, NAME as COMPARE_FILES, card, difference};
 #[cfg(target_os = "macos")]
@@ -18,7 +20,9 @@ pub(crate) use read::cut_note;
 pub(crate) use reader::warm_up;
 
 use sandy_core::agent::{Call, Opened, Outcome, ToolSpec, Tools};
+use sandy_core::policy::address::Address;
 use sandy_core::policy::gate::Kind;
+use sandy_core::policy::internet::Reach;
 use sandy_core::ports::Cancellation;
 use serde_json::{Value, json};
 #[cfg(target_os = "macos")]
@@ -330,6 +334,7 @@ fn list_files(job: &Job, stop: &dyn Cancellation) -> Outcome {
         pictures: Vec::new(),
         made: Vec::new(),
         unread: Vec::new(),
+        web: None,
     }
 }
 
@@ -384,6 +389,7 @@ fn write_file(job: &Job, name: &str, content: &str) -> Result<Outcome, String> {
         pictures: Vec::new(),
         made: vec![name.to_string()],
         unread: Vec::new(),
+        web: None,
     })
 }
 
@@ -564,10 +570,34 @@ impl Tools for Toolbox {
         Job::new(folder).map_or_else(|_| Vec::new(), |job| read::first(&job, files))
     }
 
+    fn reaches(&self, call: &Call) -> Result<Option<Reach>, String> {
+        let argument = |name: &str| {
+            let call = self.fitted(call)?;
+            let text = call.arguments[name].as_str().map(String::from);
+            text.ok_or_else(|| format!("{name} is missing."))
+        };
+        Ok(match call.tool.as_str() {
+            search::NAME => Some(Reach::Search {
+                words: search::tidied(&argument("words")?)?,
+            }),
+            web::NAME => Some(Reach::Open(Address::parse(&argument("address")?)?)),
+            _ => None,
+        })
+    }
+
     fn run(&self, folder: &Path, call: &Call, stop: &dyn Cancellation) -> Outcome {
-        self.fitted(call)
-            .and_then(|call| dispatch(folder, &call, stop))
-            .unwrap_or_else(Outcome::Refused)
+        // What goes out is what `reaches` said, not the arguments read again.
+        match self.reaches(call) {
+            Ok(Some(Reach::Search { words })) => search::search_web(&words, stop),
+            Ok(Some(Reach::Open(address))) => {
+                Job::new(folder).and_then(|job| web::open_address(&job, &address, stop))
+            }
+            Ok(None) => self
+                .fitted(call)
+                .and_then(|call| dispatch(folder, &call, stop)),
+            Err(why) => Err(why),
+        }
+        .unwrap_or_else(Outcome::Refused)
     }
 
     fn open(&self, file: &Path, stop: &dyn Cancellation) -> Result<Opened, String> {

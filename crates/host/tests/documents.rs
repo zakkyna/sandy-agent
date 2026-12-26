@@ -559,6 +559,7 @@ fn pictures() -> Bench {
                 .collect(),
             made: Vec::new(),
             unread: Vec::new(),
+            web: None,
         })
     })
 }

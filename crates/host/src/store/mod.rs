@@ -3,6 +3,7 @@ mod control;
 mod inputs;
 pub(crate) mod journal;
 mod migrate;
+mod questions;
 
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use sandy_core::ports::{Fingerprint, Session, StoreTx, UnixMillis};

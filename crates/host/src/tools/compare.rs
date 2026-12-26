@@ -624,6 +624,7 @@ pub(super) fn compare_files(
         pictures: Vec::new(),
         made: Vec::new(),
         unread: Vec::new(),
+        web: None,
     })
 }
 

@@ -58,6 +58,7 @@ fn a_real_model_calls_a_tool_and_reads_what_came_of_it() {
                 text: "Invoice 7. Total to pay: 4815 euro.".into(),
                 pictures: vec![],
                 unread: vec![],
+                web: None,
                 made: vec![],
             },
         });

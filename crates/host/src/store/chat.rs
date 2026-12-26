@@ -2,7 +2,8 @@
 use super::*;
 use crate::names::one_name;
 use crate::store::journal::{COMPARE, FOUND, LEFT_OUT, LOOKED, NO_CLOSING};
-use sandy_core::agent::Trouble;
+use crate::store::questions::{open_questions, web_view};
+use sandy_core::agent::{Trouble, Web};
 use sandy_core::policy::gate::Kind;
 use sandy_core::ports::Artifact;
 use sandy_core::protocol_chat::{ChatReply, Did, Doing, HandedFile, Turn, WorkView};
@@ -55,7 +56,8 @@ fn files_of(db: &Connection, work: &str) -> Result<Vec<HandedFile>, RefusalCode>
     .collect())
 }
 
-/// What ran, from the journal: one entry for each kind. Of the made files it
+/// What ran, from the journal: one entry for each kind, without the internet,
+/// which [`web_view`] tells of. Of the made files it
 /// names those of the answer, `handed`: others were moved or removed on the way,
 /// and the journal does not name every file of a large job.
 fn did(db: &Connection, work: &str, handed: &[HandedFile]) -> Result<Vec<Did>, RefusalCode> {
@@ -77,7 +79,7 @@ fn did(db: &Connection, work: &str, handed: &[HandedFile]) -> Result<Vec<Did>, R
         .collect();
     let mut written = Vec::new();
     let mut done = Vec::new();
-    for kind in Kind::ALL {
+    for kind in Kind::ALL.into_iter().filter(|kind| *kind != Kind::Internet) {
         let mut entry = Did {
             kind,
             times: 0,
@@ -169,14 +171,19 @@ impl Store {
             if let (Some(work_id), Some(state), Some(revision)) = (work_id, state, revision) {
                 let state = WorkState::parse(&state).ok_or(RefusalCode::StorageUnavailable)?;
                 let doing = if state == WorkState::Running {
-                    err(db.query_row("SELECT kind,files FROM calls WHERE work_id=?1 AND begun IS NOT NULL AND ended IS NULL ORDER BY step DESC,ordinal LIMIT 1", [&work_id], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))).optional())?
-                        .and_then(|(kind, files)| {
+                    err(db.query_row("SELECT kind,files,web FROM calls WHERE work_id=?1 AND begun IS NOT NULL AND ended IS NULL ORDER BY step DESC,ordinal LIMIT 1", [&work_id], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, Option<String>>(2)?))).optional())?
+                        .and_then(|(kind, files, web)| {
                             let files: Vec<String> =
                                 serde_json::from_str(&files).unwrap_or_default();
+                            let web: Web = web
+                                .and_then(|web| serde_json::from_str(&web).ok())
+                                .unwrap_or_default();
                             Some(Doing {
                                 kind: Kind::parse(&kind)?,
                                 count: (files.len() > 1).then_some(files.len() as u32),
                                 file: files.into_iter().next(),
+                                words: web.words,
+                                site: web.hosts.into_iter().next(),
                             })
                         })
                 } else {
@@ -187,8 +194,10 @@ impl Store {
                     let left_out: Option<String> = err(db.query_row("SELECT say FROM steps WHERE work_id=?1 AND speaker='sandy' AND keep=?2", [work_id.as_str(), LEFT_OUT], |r| r.get(0)).optional())?;
                     let words_missing = err(db.query_row("SELECT EXISTS(SELECT 1 FROM steps WHERE work_id=?1 AND speaker='sandy' AND keep=?2)", [work_id.as_str(), NO_CLOSING], |r| r.get(0)))?;
                     let files = files_of(&db, &work_id)?;
+                    let text: String = text.unwrap_or_default();
                     turn.reply = Some(ChatReply {
-                        text: text.unwrap_or_default(),
+                        web: web_view(&db, &work_id, &text)?,
+                        text,
                         did: did(&db, &work_id, &files)?,
                         files,
                         left_out: left_out
@@ -199,12 +208,18 @@ impl Store {
                         words_missing,
                     });
                 }
+                let questions = if state == WorkState::NeedsPermission {
+                    open_questions(&db, &work_id)?
+                } else {
+                    Vec::new()
+                };
                 turn.work = Some(WorkView {
                     work_id,
                     state,
                     revision: revision.to_string(),
                     doing,
                     trouble: code.and_then(|code| trouble(&code, go_on_at)),
+                    questions,
                 });
             }
             turns.push(turn);

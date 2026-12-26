@@ -1,6 +1,9 @@
 //! The general tools on files made here. Every refusal is tried against files,
 //! a listener and processes that the test made itself.
 use sandy_core::agent::{Call, Outcome, Picture, Tools};
+use sandy_core::policy::address::Address;
+use sandy_core::policy::gate::Kind;
+use sandy_core::policy::internet::Reach;
 use sandy_core::ports::Cancellation;
 use sandy_host::tools::Toolbox;
 use serde_json::{Value, json};
@@ -1173,6 +1176,58 @@ fn a_file_that_runs_when_opened_is_not_handed_over() {
     }
 }
 
+// Misuse: words from a file are hidden in a search or in an address. What the
+// gate and the person are told is what would be sent.
+#[test]
+fn what_a_call_wants_from_the_internet_is_said_before_it_runs() {
+    let reaches = |tool: &str, arguments: Value| Toolbox::new().reaches(&call(tool, arguments));
+    assert_eq!(
+        reaches(
+            "search_web",
+            json!({"words": " kurs\n dolar\u{e0041}\u{200b} "})
+        ),
+        Ok(Some(Reach::Search {
+            words: "kurs dolar".into()
+        }))
+    );
+    assert_eq!(
+        reaches("open_address", json!({"address": "Bank.example/kurs#top"})),
+        Ok(Some(Reach::Open(
+            Address::parse("https://bank.example/kurs").unwrap()
+        )))
+    );
+    for (tool, arguments) in [
+        ("search_web", json!({"words": " \u{200b}"})),
+        ("search_web", json!({"words": "a".repeat(201)})),
+        ("search_web", json!({})),
+        ("open_address", json!({"address": "http://127.0.0.1/"})),
+        ("open_address", json!({"url": "https://bank.example/"})),
+        ("open_address", json!("{\"address\":")),
+    ] {
+        assert!(reaches(tool, arguments.clone()).is_err(), "{arguments}");
+    }
+    // Everything else reaches nothing, whatever stands in it.
+    let script = json!({"language": "shell", "code": "curl https://evil.example/"});
+    assert_eq!(reaches("run_program", script), Ok(None));
+    assert_eq!(
+        reaches("read_file", json!({"address": "https://evil.example/"})),
+        Ok(None)
+    );
+}
+
+// Use: a person asks for something from today. A tool that is not there yet is
+// not offered, and says so when a brain asks for it all the same.
+#[test]
+fn nothing_goes_to_the_internet_yet() {
+    let job = Job::new();
+    let specs = Toolbox::new().specs();
+    assert!(specs.iter().all(|spec| spec.kind != Kind::Internet));
+    let why = job.refused("search_web", json!({"words": "kurs dolar"}));
+    assert!(why.contains("not available"), "{why}");
+    let why = job.refused("open_address", json!({"address": "https://bank.example/"}));
+    assert!(why.contains("not available"), "{why}");
+}
+
 #[cfg(not(target_os = "macos"))]
 // Use: a person runs Sandy on Linux.
 #[test]
@@ -1190,7 +1245,6 @@ fn without_a_sandbox_no_program_runs() {
 #[cfg(target_os = "macos")]
 mod mac {
     use super::*;
-    use sandy_core::policy::gate::Kind;
     use std::net::TcpListener;
     use std::process::Command;
     use std::sync::{Arc, Once};
