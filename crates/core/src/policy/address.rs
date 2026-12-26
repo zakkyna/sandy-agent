@@ -146,7 +146,11 @@ impl Address {
                 .filter(|word| word.chars().count() >= LONG)
                 // "gold-price-26-december-2026" is long, and each part can be read.
                 .any(|word| {
-                    word.split(|c: char| !c.is_ascii_alphanumeric())
+                    // The joiners of ordinary words and emoji are no code.
+                    ["%E2%80%8C", "%E2%80%8D", "%EF%B8%8F"]
+                        .iter()
+                        .fold(word.to_string(), |word, sign| word.replace(sign, ""))
+                        .split(|c: char| !c.is_ascii_alphanumeric())
                         .filter(mixes)
                         .map(str::len)
                         .sum::<usize>()
@@ -172,6 +176,8 @@ fn written(text: &str) -> impl Iterator<Item = Address> {
     let quote = |c: char| c.is_whitespace() || "\"'`<>«»‹›„“”‘’".contains(c);
     let within = |c: char| "()[]{},;|".contains(c);
     text.split(quote)
+        // Such as Moore's_law.
+        .chain(text.split_whitespace())
         .flat_map(move |word| std::iter::once(word).chain(word.split(within)))
         .flat_map(|word| [word, word.trim_matches(|c| ".,;:!?…*".contains(c))])
         // Nothing else can be an address, and a long text has many words.
@@ -446,6 +452,10 @@ mod tests {
                 &["می%E2%80%8Cخواهم_کتاب%E2%80%8Cهای_فارسی_بخوانم"],
             ),
             (
+                "/فیلم\u{200c}ها_مجموعه\u{200c}های_پرفروش\u{200c}ترین_فیلم\u{200c}های_ایران",
+                &["فیلم%E2%80%8Cها_مجموعه%E2%80%8Cهای_پرفروش%E2%80%8Cترین_فیلم%E2%80%8Cهای_ایران"],
+            ),
+            (
                 "/Liga_1_(Indonesia)_2024–25/L’Équipe",
                 &["Liga_1_(Indonesia)_2024–25", "L’Équipe"],
             ),
@@ -527,13 +537,14 @@ mod tests {
     // quotes, at its end, and without https://.
     #[test]
     fn an_address_is_found_in_what_was_written() {
-        let text = "Baca bi.go.id/kurs, \u{201c}https://www.example.com/a\u{201d} dan (lihat Example.org/b?x=1).\nJuga https://id.example.net/wiki/Rupiah_(mata_uang)! Terus news.example.com.";
+        let text = "Baca bi.go.id/kurs, \u{201c}https://www.example.com/a\u{201d} dan (lihat Example.org/b?x=1).\nJuga https://id.example.net/wiki/Rupiah_(mata_uang)! Terus news.example.com. Rangkum https://en.example.org/wiki/Moore's_law.";
         for there in [
             "https://bi.go.id/kurs",
             "https://example.com/a/",
             "https://example.org/b?x=1",
             "https://id.example.net/wiki/Rupiah_(mata_uang)",
             "https://news.example.com/",
+            "https://en.example.org/wiki/Moore's_law",
         ] {
             assert!(address(there).stands_in(text), "{there}");
         }

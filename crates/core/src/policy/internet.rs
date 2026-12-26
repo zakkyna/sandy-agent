@@ -282,6 +282,7 @@ fn long_numbers(text: &str) -> Vec<String> {
     // How many digits the last group had, what was written since, and whether
     // only spaces and brackets stand between the groups of the number so far.
     let (mut group, mut since, mut spaced) = (0, String::new(), true);
+    let mut last = String::new();
     for part in text.split_inclusive(|c: char| !c.is_numeric()) {
         let digits: String = part.chars().filter(|c| c.is_numeric()).collect();
         if !digits.is_empty() {
@@ -289,7 +290,8 @@ fn long_numbers(text: &str) -> Vec<String> {
             // A comma stands before cents. A space also stands between a date and
             // an amount, so after other signs it joins no group of one or two
             // digits.
-            let joined = since.chars().count() <= 3
+            let wide = spaced || since == last;
+            let joined = since.chars().count() <= if wide { 3 } else { 2 }
                 && since.chars().all(|c| !c.is_alphanumeric() && c != ',')
                 && (!since.contains(char::is_whitespace) || spaced || size.min(group) >= 3);
             match numbers.last_mut().filter(|_| joined) {
@@ -303,7 +305,7 @@ fn long_numbers(text: &str) -> Vec<String> {
                     numbers.push(digits);
                 }
             }
-            (group, since) = (size, String::new());
+            (group, last, since) = (size, since, String::new());
         }
         since.extend(part.chars().filter(|c| !c.is_numeric()));
     }
@@ -582,6 +584,8 @@ mod tests {
             "harga 12.500.000,00",
             "buka 26/12/2026 08:00-17:30",
             "harga emas 26/12/2026 - 16.250",
+            "sewa kos jakarta 500.000 - 750.000",
+            "harga emas 26/12/2026 - 100.000",
             "@bankindonesia",
         ] {
             assert_eq!(decide(&search(words), &known), Verdict::Run, "{words}");
