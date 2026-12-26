@@ -99,8 +99,8 @@ pub struct ChatReply {
     /// The app writes the sentence.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub words_missing: bool,
-    /// What went over the internet, from the journal. Missing when nothing did
-    /// and nothing was asked.
+    /// What went over the internet, from the journal. Missing when nothing did,
+    /// nothing was asked and the answer names no earlier source.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub web: Option<WebView>,
 }
@@ -110,21 +110,31 @@ pub struct ChatReply {
 pub struct WebView {
     pub searches: Vec<Searched>,
     /// Every page that was opened, and every search result whose address stands
-    /// in the answer.
+    /// in the answer, also one of an earlier request of the chat.
     pub sources: Vec<Source>,
     /// The sites the person said no to.
     pub declined: Vec<String>,
-    /// The person said no to a search.
+    /// The person said no to searching at all.
     #[serde(
         default,
         rename = "searchDeclined",
         skip_serializing_if = "std::ops::Not::not"
     )]
     pub search_declined: bool,
+    /// The search words the person said no to, where only those were asked about.
+    #[serde(
+        default,
+        rename = "declinedWords",
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    pub declined_words: Vec<String>,
     /// The sites that were asked for a page and gave none. Something was sent to
     /// them all the same.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub unread: Vec<String>,
+    /// Every other site that something was sent to, on the way to a page.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub passed: Vec<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -143,7 +153,8 @@ pub struct Source {
     pub address: String,
     pub site: String,
     pub title: String,
-    /// The page itself was read, not only what the search said of it.
+    /// The page itself was read for this answer. Otherwise it is known from a
+    /// search or from an earlier request.
     pub opened: bool,
 }
 

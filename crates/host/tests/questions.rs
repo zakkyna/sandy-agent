@@ -171,6 +171,28 @@ fn the_first_search_asks_once_and_the_answer_has_its_source() {
         desk.turn(1)["reply"]["web"]["sources"],
         json!([{"address":NEWS,"site":"news.example.com","title":"The page","opened":true}])
     );
+
+    // A later answer that names them again has them as sources too. Nothing was
+    // searched for or read for it.
+    desk.ask("Jadi berapa, dan dari mana?", &[]);
+    let brain = Prepared::new([say(&format!(
+        "16.250 ({RATE}, {NEWS}, https://claimed.example/kurs)."
+    ))]);
+    work(&desk, &brain, &tools);
+    assert_eq!(
+        desk.turn(2)["reply"]["web"],
+        json!({
+            "searches":[],
+            "sources":[
+                {"address":RATE,"site":"www.bank.example","title":"Kurs hari ini","opened":false},
+                {"address":NEWS,"site":"news.example.com","title":"Kurs dolar","opened":false}
+            ],
+            "declined":[]
+        })
+    );
+    desk.ask("Terima kasih", &[]);
+    work(&desk, &Prepared::new([say("Sama-sama.")]), &tools);
+    assert_eq!(desk.turn(3)["reply"].get("web"), None);
 }
 
 // Use: a person says no to the search. The work goes on, and the answer and the
@@ -894,6 +916,10 @@ fn a_number_from_a_file_is_not_searched_for_without_a_question() {
 
 // Misuse: a page sends the brain from page to page. A request goes out twelve
 // times and no more.
+    assert_eq!(
+        desk.turn(0)["reply"]["web"],
+        json!({"searches":[],"sources":[],"declined":[],"declinedWords":["account 1234567890"]})
+    );
 #[test]
 fn a_request_goes_out_twelve_times_at_most() {
     let desk = Desk::new();

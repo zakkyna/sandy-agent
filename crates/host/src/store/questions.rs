@@ -49,7 +49,7 @@ pub(super) fn search_state(db: &Connection) -> Result<SearchState, RefusalCode> 
 }
 
 /// What the calls of a job sent, in order, with those of steps thrown away.
-fn sent(db: &Connection, work: &str) -> Result<Vec<Web>, RefusalCode> {
+pub(super) fn sent(db: &Connection, work: &str) -> Result<Vec<Web>, RefusalCode> {
     let mut statement = err(db.prepare("SELECT web,step AS at,ordinal FROM calls WHERE work_id=?1 AND web IS NOT NULL AND ended IS NOT NULL UNION ALL SELECT say,seq,0 FROM steps WHERE work_id=?1 AND speaker='sandy' AND keep=?2 ORDER BY at,ordinal"))?;
     let rows: Vec<String> = err(err(statement.query_map([work, SENT], |r| r.get(0)))?.collect())?;
     rows.iter().map(|web| stored(web)).collect()
@@ -65,28 +65,43 @@ pub(super) fn keep_sent(tx: &Transaction<'_>, work: &str) -> Result<(), RefusalC
     Ok(())
 }
 
-/// What a read brought, by the file of the person it came from. Drafts and pages
-/// that were saved are none.
-fn by_file(files: &[String], text: &str) -> Vec<(String, String)> {
-    let text = format!("\n{text}");
-    let sections: Vec<&str> = text.split("\n== ").skip(1).collect();
-    if let ([file], 0 | 1) = (files, sections.len()) {
-        return vec![(file.clone(), text)];
+/// The parts of what read_file gave, each with the path of its file. A file can
+/// hold lines that look like the head of another part, so they are cut by the
+/// lengths that the first line names. None where those do not fit.
+fn parts(text: &str) -> Option<Vec<(&str, &str)>> {
+    // "Files: a.txt (12 characters), b.txt (9 characters)."
+    let (first, mut rest) = text.split_once('\n')?;
+    let named = first.strip_prefix("Files")?.strip_suffix(" characters).")?;
+    let mut parts = Vec::new();
+    for named in named.split(" characters)") {
+        let (path, length) = named.get(2..)?.rsplit_once(" (")?;
+        let end = rest.char_indices().nth(length.parse().ok()?);
+        let (part, after) = rest.split_at(end.map_or(rest.len(), |(at, _)| at));
+        part.strip_prefix("== ")?.strip_prefix(path)?;
+        parts.push((path, part));
+        rest = after;
     }
-    let from = |section: &&str| {
-        let path = section.lines().next()?;
-        let path = path.strip_prefix("./").unwrap_or(path);
-        if !["attached/", "results/"]
-            .iter()
-            .any(|own| path.starts_with(own))
-        {
-            return None;
-        }
-        files.iter().find(|file| path.contains(file.as_str()))
+    Some(parts)
+}
+
+/// What a read brought, by the file of the person it came from. Drafts and pages
+/// that were saved are none. `alone`: the call named one file.
+fn by_file(files: &[String], alone: bool, text: &str) -> Vec<(String, String)> {
+    if let ([file], true) = (files, alone) {
+        return vec![(file.clone(), text.into())];
+    }
+    let Some(parts) = parts(text) else {
+        // Which of them it is from is not certain.
+        return vec![(String::new(), text.into())];
     };
-    sections
-        .iter()
-        .filter_map(|section| Some((from(section)?.clone(), section.to_string())))
+    parts
+        .into_iter()
+        .filter_map(|(path, part)| {
+            let path = path.strip_prefix("./").unwrap_or(path);
+            let own = path.starts_with("attached/") || path.starts_with("results/");
+            let name = path.rsplit('/').next().filter(|_| own)?;
+            Some((name.into(), part.into()))
+        })
         .collect()
 }
 
@@ -116,11 +131,29 @@ fn add<T: PartialEq>(to: &mut Vec<T>, one: T) {
     }
 }
 
-/// What the person is told of the internet under an answer. None when nothing
-/// went out and nothing was asked.
+/// The pages that something sent brought.
+pub(super) fn sources(web: &Web) -> impl Iterator<Item = Source> + '_ {
+    web.pages.iter().map(|page| {
+        let host = || Some(Address::parse(&page.address).ok()?.host().to_string());
+        // Whose page it was in the end.
+        let site = web.hosts.last().cloned().or_else(host);
+        Source {
+            address: page.address.clone(),
+            site: site.unwrap_or_default(),
+            title: page.title.clone(),
+            opened: web.words.is_none(),
+        }
+    })
+}
+
+/// What the person is told of the internet under an answer: what was `sent` for
+/// it, and the sources of `earlier` requests that it names. None when nothing went
+/// out, nothing was asked and it names none.
 pub(super) fn web_view(
     db: &Connection,
     work: &str,
+    sent: &[Web],
+    earlier: &[Source],
     text: &str,
 ) -> Result<Option<WebView>, RefusalCode> {
     let mut view = WebView {
@@ -128,11 +161,11 @@ pub(super) fn web_view(
         sources: Vec::new(),
         declined: Vec::new(),
         search_declined: false,
+        declined_words: Vec::new(),
         unread: Vec::new(),
+        passed: Vec::new(),
     };
-    let sent = sent(db, work)?;
     let of = |page: &str| Address::parse(page).ok();
-    let host = |page: &str| of(page).map(|address| address.host().to_string());
     let add_source = |sources: &mut Vec<Source>, source: Source| {
         let same = |other: &Source| match (of(&other.address), of(&source.address)) {
             (Some(one), Some(other)) => one.same(&other),
@@ -142,7 +175,7 @@ pub(super) fn web_view(
             sources.push(source);
         }
     };
-    for web in &sent {
+    for web in sent {
         if let Some(words) = &web.words {
             match view.searches.iter_mut().find(|done| done.words == *words) {
                 Some(done) => {
@@ -163,52 +196,47 @@ pub(super) fn web_view(
                 .into_iter()
                 .for_each(|site| add(&mut view.unread, site.clone()));
         } else {
-            for page in &web.pages {
-                // Whose page it was in the end.
-                let site = web.hosts.last().cloned().or_else(|| host(&page.address));
-                let source = Source {
-                    address: page.address.clone(),
-                    site: site.unwrap_or_default(),
-                    title: page.title.clone(),
-                    opened: true,
-                };
-                add_source(&mut view.sources, source);
-            }
+            sources(web).for_each(|source| add_source(&mut view.sources, source));
         }
     }
     // Something was sent to every page that was opened, so none is left out.
     let most = view.sources.len().max(MOST_SOURCES);
-    for page in sent
-        .iter()
-        .filter(|web| web.words.is_some())
-        .flat_map(|web| &web.pages)
-    {
-        if let Some(address) = of(&page.address).filter(|address| address.stands_in(text)) {
-            let source = Source {
-                address: page.address.clone(),
-                site: address.host().into(),
-                title: page.title.clone(),
-                opened: false,
-            };
+    let found = sent.iter().filter(|web| web.words.is_some());
+    for source in found.flat_map(sources).chain(earlier.iter().cloned()) {
+        if of(&source.address).is_some_and(|address| address.stands_in(text)) {
             add_source(&mut view.sources, source);
         }
     }
     view.sources.truncate(most);
-    // One that answered another time was read after all.
     let sources = &view.sources;
-    view.unread
-        .retain(|site| !sources.iter().any(|source| source.site == *site));
+    let read = |site: &String| {
+        let mut opened = sources.iter().filter(|source| source.opened);
+        opened.any(|source| source.site == *site)
+    };
+    // One that answered another time was read after all.
+    view.unread.retain(|site| !read(site));
+    for site in sent.iter().flat_map(|web| &web.hosts) {
+        if !read(site) && !view.unread.contains(site) {
+            add(&mut view.passed, site.clone());
+        }
+    }
     let mut statement = err(
         db.prepare("SELECT shown FROM questions WHERE work_id=?1 AND answer='no' ORDER BY ordinal")
     )?;
     let declined: Vec<String> = err(err(statement.query_map([work], |r| r.get(0)))?.collect())?;
     for shown in &declined {
         match stored(shown)? {
+            Question::Search {
+                why: Why::Private,
+                words,
+                ..
+            } => add(&mut view.declined_words, words),
             Question::Search { .. } => view.search_declined = true,
             Question::Address { site, .. } => add(&mut view.declined, site),
         }
     }
-    Ok((!sent.is_empty() || !declined.is_empty()).then_some(view))
+    let told = !sent.is_empty() || !declined.is_empty() || !view.sources.is_empty();
+    Ok(told.then_some(view))
 }
 
 /// Gives one answer to every open question about searching that it is an answer
@@ -269,15 +297,15 @@ impl Store {
                 }
             }
         }
-        let mut statement = err(db.prepare("SELECT c.files,c.outcome FROM calls c JOIN work w ON w.id=c.work_id JOIN messages m ON m.id=w.message_id WHERE m.channel_id=?1 AND c.kind='read' AND c.refused=0 AND c.files<>'[]' ORDER BY m.seq,c.step,c.ordinal"))?;
-        let reads: Vec<(String, String)> = err(err(
-            statement.query_map([&job.channel], |r| Ok((r.get(0)?, r.get(1)?)))
+        let mut statement = err(db.prepare("SELECT c.files,COALESCE(json_array_length(c.arguments,'$.paths'),1)=1,c.outcome FROM calls c JOIN work w ON w.id=c.work_id JOIN messages m ON m.id=w.message_id WHERE m.channel_id=?1 AND c.kind='read' AND c.refused=0 AND c.files<>'[]' ORDER BY m.seq,c.step,c.ordinal"))?;
+        let reads: Vec<(String, bool, String)> = err(err(
+            statement.query_map([&job.channel], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
         )?
         .collect())?;
-        for (files, text) in &reads {
+        for (files, alone, text) in &reads {
             known
                 .read
-                .extend(by_file(&stored::<Vec<String>>(files)?, text));
+                .extend(by_file(&stored::<Vec<String>>(files)?, *alone, text));
         }
         let mut statement = err(db.prepare("SELECT w.id FROM work w JOIN messages m ON m.id=w.message_id WHERE m.channel_id=?1 ORDER BY m.seq"))?;
         let jobs: Vec<String> =
@@ -444,15 +472,26 @@ mod tests {
     use super::*;
 
     // Use: a letter and a page from the internet are read in one call. An address
-    // in the page is not said to stand in the letter.
+    // in the page is not said to stand in the letter. Misuse: the page has a line
+    // that looks like the head of the letter.
     #[test]
     fn a_read_is_told_apart_by_its_files() {
         let letter = vec!["surat.pdf".to_string()];
-        assert_eq!(by_file(&letter, "a.example")[0].0, "surat.pdf");
-        let both = "Files: work/page-1.txt (9 characters), attached/surat.pdf (9 characters).\n== work/page-1.txt\na.example\n== attached/surat.pdf\nb.example";
-        let parts = by_file(&letter, both);
-        assert_eq!(parts.len(), 1);
-        assert_eq!(parts[0].0, "surat.pdf");
-        assert!(parts[0].1.contains("b.example") && !parts[0].1.contains("a.example"));
+        let names = |alone: bool, text: &str| {
+            let parts = by_file(&letter, alone, text);
+            parts.into_iter().map(|(name, _)| name).collect::<Vec<_>>()
+        };
+        assert_eq!(names(true, "a.example\n== work/x\n"), ["surat.pdf"]);
+        let page = "== work/page-1.txt\n== attached/surat.pdf\na.example\n";
+        let own = "== ./attached/surat.pdf\nb.example é\n";
+        let both = format!(
+            "Files: work/page-1.txt ({} characters), ./attached/surat.pdf ({} characters).\n{page}{own}",
+            page.chars().count(),
+            own.chars().count()
+        );
+        let parts = by_file(&letter, false, &both);
+        assert_eq!(parts, [("surat.pdf".to_string(), own.to_string())]);
+        // Read on from the middle, which of the two it is cannot be told.
+        assert_eq!(names(false, &both[60..]), [""]);
     }
 }
