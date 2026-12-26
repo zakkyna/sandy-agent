@@ -2,6 +2,8 @@
 /// as pictures, to be looked at. Not a test: it runs only when it is named.
 ///
 ///     RENDERS=/some/folder flutter test test/renders.dart
+///
+/// Every state names its origin as docs/real-cases.md defines it.
 library;
 
 import 'dart:io';
@@ -216,10 +218,51 @@ String _told(bool id) => [
               'the leader of the group before 6 pm.',
 ].join('\n\n');
 
+String _dues(bool id) {
+  final months = id
+      ? 'Jan Feb Mar Apr Mei Jun Jul Agu Sep Okt Nov Des'
+      : 'Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec';
+  String row(String name, Iterable<String> cells) =>
+      '| $name | ${cells.join(' | ')} |';
+  return [
+    id ? 'Iuran ronda tahun 2027:' : 'The dues for the watch in 2027:',
+    '',
+    row(id ? 'Nama' : 'Name', months.split(' ')),
+    row('---', List.filled(12, '---')),
+    for (final name in ['Bambang', 'Ratna', 'Yohanes', 'Dewi'])
+      row(name, List.filled(12, '25.000')),
+    '',
+    id
+        ? 'Jumlahnya sama untuk setiap warga. Ringkasnya:'
+        : 'It is the same for every neighbour. In short:',
+    '',
+    if (id) '| Warga | Setahun |' else '| Neighbour | A year |',
+    '| --- | --- |',
+    '| Bambang | 300.000 |',
+    '| Ratna | 300.000 |',
+    '',
+    id
+        ? 'Yang membayar setahun sekaligus cukup datang sekali.'
+        : 'Whoever pays for the whole year comes only once.',
+  ].join('\n');
+}
+
 const _steps = [
   {'kind': 'read', 'count': 3, 'millis': 1200},
   {'kind': 'write', 'file': 'Jadwal ronda Januari.pdf', 'millis': 9100},
   {'kind': 'run', 'millis': 4000},
+];
+
+/// Nine steps, as when many lists are put together.
+List<Object?> _nine(bool id) => [
+  for (final month in ['Juli', 'Agustus', 'September', 'Oktober', 'November'])
+    {'kind': 'read', 'file': 'Ronda $month.xlsx', 'millis': 1100},
+  {
+    'kind': 'internet',
+    'words': id ? 'libur 2027' : 'holidays 2027',
+    'millis': 2300,
+  },
+  ..._steps,
 ];
 
 /// A program with a page of a made file to show.
@@ -270,7 +313,12 @@ void main() {
     await tester.pumpAndSettle();
     await tester.runAsync(() async {
       for (final image in find.byType(Image).evaluate()) {
-        await precacheImage((image.widget as Image).image, image);
+        await precacheImage(
+          (image.widget as Image).image,
+          image,
+          // A damaged one is drawn as words.
+          onError: (_, _) {},
+        );
       }
     });
     await tester.pumpAndSettle();
@@ -280,7 +328,64 @@ void main() {
   final now = DateTime.now();
   var passed = Duration.zero;
   workClock = () => now.add(passed);
+  List<Object?> writes(_Stage stage, [List<Object?> steps = _steps]) =>
+      _talk(stage.id, {
+        ...work('running'),
+        'began': now.millisecondsSinceEpoch - 16000,
+        'since': now.millisecondsSinceEpoch - 7000,
+        'steps': steps,
+        'writing': _told(stage.id),
+      });
+
+  Future<void> finish(
+    WidgetTester tester,
+    _Stage stage,
+    String words,
+    int files,
+  ) async {
+    stage.host.show(turns: writes(stage));
+    await tester.pumpAndSettle();
+    stage.host.show(
+      turns: _talk(
+        stage.id,
+        work('finished'),
+        answer(
+          words,
+          files: [
+            for (final month in ['Januari', 'Februari', 'Maret'].take(files))
+              file('Jadwal ronda $month.pdf', 'application/pdf', pages: 1),
+          ],
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+  }
+
+  Future<void> ended(
+    WidgetTester tester,
+    _Stage stage, {
+    required bool stopped,
+  }) async {
+    final words = _told(stage.id);
+    stage.host.show(turns: writes(stage));
+    await tester.pumpAndSettle();
+    final toEnd = find.byKey(const Key('to-end'));
+    if (toEnd.evaluate().isNotEmpty) await tester.tap(toEnd);
+    await tester.pumpAndSettle();
+    stage.host.show(
+      turns: stopped
+          ? _talk(stage.id, {
+              ...work('stopped'),
+              'steps': _steps,
+              'writing': words,
+            })
+          : _talk(stage.id, work('finished'), answer(words)),
+    );
+    await tester.pumpAndSettle();
+  }
+
   final states = <String, Future<void> Function(WidgetTester, _Stage)>{
+    // Use: a photo, a Word and an Excel file come with a request.
     'files': (tester, stage) async {
       stage.files.drop(_files);
       await settle(tester);
@@ -293,12 +398,20 @@ void main() {
                   'Four people every night, one A4 page',
       );
     },
+    // Use: files are dragged onto the box.
     'drop': (tester, stage) async => stage.files.hold(3),
+    // Owner: the plus menu of the pictures approved on 26 December 2026.
     'menu': (tester, stage) async {
       await tester.tap(find.byKey(const Key('add')));
       await tester.pumpAndSettle();
     },
+    // Owner: a quick and a careful pace, from the same pictures.
     'pace': (tester, stage) async {
+      // Only a program that can take a pace offers one.
+      stage.host
+        ..brain = {'state': 'ready', 'with': 'openrouter'}
+        ..show();
+      await tester.pumpAndSettle();
       await tester.enterText(
         find.byKey(const Key('composer')),
         stage.id
@@ -309,6 +422,7 @@ void main() {
       await tester.tap(find.byKey(const Key('pace')));
       await tester.pumpAndSettle();
     },
+    // Use: a request is spoken instead of typed.
     'voice': (tester, stage) async {
       await tester.tap(find.byKey(const Key('mic')));
       await tester.pump();
@@ -333,11 +447,13 @@ void main() {
       }
       await tester.pump(const Duration(seconds: 1));
     },
+    // Use: before the first spoken words the box says who hears them.
     'company': (tester, stage) async {
       stage.capture.company = 'Apple';
       await tester.tap(find.byKey(const Key('mic')));
       await tester.pumpAndSettle();
     },
+    // Use: a request with three files is worked on.
     'work': (tester, stage) async {
       stage.host.show(
         turns: [
@@ -384,6 +500,7 @@ void main() {
       );
       await tester.pumpAndSettle();
     },
+    // Use: a request was just sent.
     'sent': (tester, stage) async {
       stage.host.show(turns: _talk(stage.id));
       await tester.pumpAndSettle();
@@ -392,37 +509,84 @@ void main() {
         _asked(stage.id),
       );
       await tester.pump();
+      // With large letters the box stands in the talk.
+      await tester.ensureVisible(find.byKey(const Key('send')));
+      await tester.pump();
       await tester.tap(find.byKey(const Key('send')));
     },
-    // A long answer while it is written, with the way down to its end.
-    'writing': (tester, stage) async => stage.host.show(
-      turns: _talk(stage.id, {
-        ...work('running'),
-        'began': now.millisecondsSinceEpoch - 16000,
-        'steps': _steps,
-        'writing': _told(stage.id),
-      }),
+    // Use: a long answer while it is written, with the way down to its end.
+    'writing': (tester, stage) async => stage.host.show(turns: writes(stage)),
+    // Use: a job of many steps is watched.
+    'nine': (tester, stage) async =>
+        stage.host.show(turns: writes(stage, _nine(stage.id))),
+    // Use: a file is made, seen by who was there while Sandy worked: under a long
+    // answer, brought into view, and under a short one.
+    'finished': (tester, stage) => finish(tester, stage, _told(stage.id), 1),
+    'card': (tester, stage) async {
+      await finish(tester, stage, _told(stage.id), 1);
+      await tester.ensureVisible(find.byKey(const Key('show-files')));
+      await tester.pump();
+      await tester.tap(find.byKey(const Key('show-files')));
+    },
+    'short': (tester, stage) => finish(
+      tester,
+      stage,
+      stage.id ? 'Jadwalnya sudah jadi.' : 'The rota is ready.',
+      1,
     ),
-    'finished': (tester, stage) async => stage.host.show(
+    // Fault: a page that cannot be drawn, beside the name in a low window.
+    'damaged': (tester, stage) async {
+      stage.host.page = Uint8List(8);
+      await finish(tester, stage, _told(stage.id).split('\n\n').first, 1);
+    },
+    // Use: one request makes three files.
+    'many': (tester, stage) => finish(tester, stage, _told(stage.id), 3),
+    // Use: Stop is pressed while the answer is written.
+    'stopped': (tester, stage) async {
+      stage.host.show(turns: writes(stage));
+      await tester.pumpAndSettle();
+      stage.host.show(
+        turns: _talk(stage.id, {
+          ...work('stopped'),
+          'steps': _steps,
+          'writing': _told(stage.id).split('\n\n').first,
+        }),
+      );
+    },
+    // Fault: a review of 27 December 2026. For who reads the last words while they
+    // come, the line above the box goes, or the box grows over them.
+    'end': (tester, stage) => ended(tester, stage, stopped: false),
+    'end-stopped': (tester, stage) => ended(tester, stage, stopped: true),
+    'end-files': (tester, stage) async {
+      await ended(tester, stage, stopped: false);
+      stage.files.drop(_files);
+      await settle(tester);
+    },
+    // Fault: the drive of 27 December 2026. Files written one after another are one
+    // step.
+    'set': (tester, stage) async => stage.host.show(
+      turns: writes(stage, [
+        _steps.first,
+        {
+          'kind': 'write',
+          'file': 'Daftar hadir.txt',
+          'count': 3,
+          'millis': 9100,
+        },
+        _steps.last,
+      ]),
+    ),
+    // Fault: the same drive. Twelve months are wider than the talk, two columns are
+    // not.
+    'table': (tester, stage) async => stage.host.show(
       turns: _talk(
         stage.id,
         work('finished'),
-        answer(
-          _told(stage.id),
-          files: [
-            file('Jadwal ronda Januari.pdf', 'application/pdf', pages: 1),
-          ],
-        ),
+        answer(_dues(stage.id), did: const []),
       ),
     ),
-    'stopped': (tester, stage) async => stage.host.show(
-      turns: _talk(stage.id, {
-        ...work('stopped'),
-        'steps': _steps,
-        'writing': _told(stage.id),
-      }),
-    ),
-    // A message to pass on, set apart as a quote.
+    // Use: a message to pass on to the neighbours, set apart as a quote. Seen in
+    // the trial of the installed app on 26 December 2026.
     'quote': (tester, stage) async => stage.host.show(
       turns: _talk(
         stage.id,
@@ -440,7 +604,8 @@ void main() {
         ),
       ),
     ),
-    // The three reasons why there is no helper, and what is typed then.
+    // Fault: the three reasons why there is no helper, and what is typed then.
+    // It cannot be started, an older Sandy opens newer chats, or Sandy was moved.
     for (final (name, why) in const [
       ('failed', NoHelper.failed),
       ('newer', NoHelper.newerChats),
@@ -462,7 +627,8 @@ void main() {
         await tester.pump();
         await tester.tap(find.byKey(const Key('send')));
       },
-    // Sandy is moved while a job runs: what was done stands, nothing works.
+    // Fault: Sandy is moved while a job runs. Seen in the second look on 26
+    // December 2026: what was done stands, nothing works.
     'moved-working': (tester, stage) async {
       stage.host.show(
         turns: _talk(stage.id, {
@@ -474,7 +640,7 @@ void main() {
       await tester.pumpAndSettle();
       stage.host.news.add(const UnreachableReply(NoHelper.moved));
     },
-    // The plus menu while nothing is searched for.
+    // Use: somebody turned the search off and looks for the switch.
     'search': (tester, stage) async {
       stage.host
         ..search = {..._asking, 'state': 'off'}
@@ -493,6 +659,7 @@ void main() {
           (const Size(390, 844), 1.0),
           (const Size(360, 740), 1.0),
           (window, 2.0),
+          (const Size(390, 844), 2.0),
           (const Size(360, 740), 2.0),
         ])
           (id, mode, size, scale),

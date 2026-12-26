@@ -458,6 +458,39 @@ fn stop_keeps_the_words_that_were_shown() {
     assert!(!format!("{:?}", brain.1.shown.lock().unwrap()).contains("Rice"));
 }
 
+// Fault: the drive of 27 December 2026. A file was made before Stop, and the
+// person looked for it. The app says that it was not kept, by the steps of the
+// job: they name it, and nobody has it any more.
+#[test]
+fn a_file_made_before_stop_is_named_and_not_kept() {
+    let mut desk = Desk::new();
+    desk.ask("Make the rota", &[]);
+    let rota = json!({"name":"rota.txt","text":"Siti"});
+    let brain = Writes::of(
+        &desk,
+        [
+            (vec![], call("a", "write_file", rota)),
+            (vec![Words("The rota"), Stop], say("The rota is ready.")),
+        ],
+    );
+    run_until_idle(desk.workspace(), &brain, &Bench::default());
+    desk.reopen();
+    let brain = Thinks::of(&desk, [say("Nothing.")]);
+    desk.ask("And now?", &[]);
+    run_until_idle(desk.workspace(), &brain, &Bench::default());
+    let stopped = desk.turn(0);
+    assert_eq!(stopped["work"]["state"], "stopped");
+    assert_eq!(stopped["work"]["steps"][0]["kind"], "write");
+    assert_eq!(stopped["work"]["steps"][0]["file"], "rota.txt");
+    assert_eq!(stopped.get("reply"), None);
+    assert_eq!(desk.folders(), 0);
+    let handed: i64 = desk
+        .db()
+        .query_row("SELECT count(*) FROM files", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(handed, 0);
+}
+
 // Fault: a reply broke off. What it said is part of the answer, and stands before
 // the rest while that is written.
 #[test]

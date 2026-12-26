@@ -20,6 +20,7 @@ import 'package:sandy/work.dart';
 
 import 'chat_test.dart' hide main;
 import 'support.dart';
+import 'view_test.dart' show asking;
 
 final box = byKey('composer');
 
@@ -1234,37 +1235,256 @@ void main() {
       }
     });
 
-    // Use: the answer is there. What was done is one line, not the whole list.
-    testWidgets('no list of steps stays after the answer', (tester) async {
+    // Fault: the drive of 26 December 2026. The steps went when the answer was
+    // there, and what was read moved up by their height.
+    testWidgets('the steps stay with the answer until the next message', (
+      tester,
+    ) async {
+      for (final (language, wrote) in const [
+        ('en-US', 'Writing the answer'),
+        ('id-ID', 'Menulis jawaban'),
+      ]) {
+        for (final (last, reply) in [
+          (work('finished'), answer('The rota is ready.')),
+          (
+            {...work('stopped'), 'steps': steps, 'writing': 'The rota is'},
+            null,
+          ),
+        ]) {
+          await open(
+            tester,
+            language: language,
+            turns: [
+              turn(
+                'm1',
+                'Make the rota',
+                work: {
+                  ...running(steps: steps, writing: 'The rota'),
+                  'since': 1766700000000,
+                },
+              ),
+            ],
+          );
+          final all = tester.getSize(find.byType(Progress));
+          expect(find.text(wrote), findsOneWidget);
+          now = DateTime.fromMillisecondsSinceEpoch(1766700000000 + 23000);
+          host.show(
+            turns: [
+              {...turn('m1', 'Make the rota', work: last), 'reply': ?reply},
+            ],
+          );
+          await tester.pumpAndSettle();
+          expect(find.byType(WorkingLine), findsNothing);
+          // It is a step like the others now, with its seconds.
+          expect(tester.getSize(find.byType(Progress)), all);
+          expect(find.text(wrote), findsOneWidget);
+          expect(find.textContaining('Rota.pdf'), findsOneWidget);
+          expect(find.textContaining('23 '), findsOneWidget);
+          expect(
+            find.byIcon(Icons.stop_rounded),
+            reply == null ? findsOneWidget : findsNothing,
+          );
+          host.receipt = Completer();
+          await say(tester, 'Now for July');
+          await tester.pump(const Duration(seconds: 1));
+          expect(find.byType(Progress, skipOffstage: false), findsNothing);
+          await open(
+            tester,
+            language: language,
+            turns: [...host.turns, turn('m2', 'Now for July')],
+          );
+          expect(find.byType(Progress, skipOffstage: false), findsNothing);
+        }
+      }
+    });
+
+    // Fault: the same drive. After Stop the chat did not say what had been done
+    // until then.
+    testWidgets('after Stop the steps say what was done', (tester) async {
       await open(
         tester,
-        turns: [turn('m1', 'Make the rota', work: running(steps: steps))],
+        turns: [
+          turn(
+            'm1',
+            'Make the rota',
+            work: running(steps: steps, doing: {'kind': 'run'}),
+          ),
+        ],
       );
-      expect(find.byType(Progress), findsOneWidget);
+      expect(find.text('Working with a small program'), findsOneWidget);
       host.show(
         turns: [
           turn(
             'm1',
             'Make the rota',
-            work: work('finished'),
-            reply: answer(
-              'The rota is ready.',
-              did: [
-                {
-                  'kind': 'read',
-                  'times': 1,
-                  'files': ['a.csv'],
-                },
-              ],
-            ),
+            work: {...work('stopped'), 'steps': steps},
           ),
         ],
       );
       await tester.pumpAndSettle();
-      expect(find.byType(Progress), findsNothing);
-      expect(find.byType(WorkingLine), findsNothing);
-      expect(find.text('9 seconds'), findsNothing);
-      expect(find.textContaining('a.csv'), findsOneWidget);
+      expect(find.text('Reading 3 files'), findsOneWidget);
+      expect(find.text('Making Rota.pdf'), findsOneWidget);
+      expect(find.textContaining('You stopped this'), findsOneWidget);
+      // What was cut off is not said to be done, nor is an answer.
+      expect(find.text('Working with a small program'), findsNothing);
+      expect(find.text('Writing the answer'), findsNothing);
+    });
+
+    // Fault: a review of 27 December 2026. Somebody who came back to a job that
+    // waited, or had stopped, did not see what had been done for it.
+    testWidgets('who comes back sees what was done until then', (tester) async {
+      final asks = asking('the first search asks');
+      for (final (newest, state) in [
+        (false, {...asks, 'steps': steps}),
+        (false, {...work('paused'), 'steps': steps}),
+        (false, {...work('interrupted'), 'steps': steps}),
+        (true, {...work('stopped'), 'steps': steps}),
+      ]) {
+        final why = '${state['state']}';
+        final turns = [
+          turn('m1', 'Make the rota', work: state),
+          if (!newest) turn('m2', 'And one for July', work: work('pending')),
+        ];
+        final made = find.text('Making Rota.pdf', skipOffstage: false);
+        final store = DraftStore(tempDir());
+        await open(tester, turns: turns, store: store);
+        expect(made, findsOneWidget, reason: why);
+        // Another message takes only what is over.
+        host.receipt = Completer();
+        await say(tester, 'Thank you');
+        await tester.pump(const Duration(seconds: 1));
+        host.show(turns: turns);
+        await tester.pump(const Duration(seconds: 1));
+        expect(made, newest ? findsNothing : findsOneWidget, reason: why);
+        // Also when the app is opened again before that message has left.
+        await open(tester, turns: turns, store: DraftStore(store.directory));
+        expect(made, newest ? findsNothing : findsOneWidget, reason: why);
+      }
+    });
+
+    // Fault: the drive of 27 December 2026. A tick stood beside the file, and
+    // the person looked for it. The program throws away what a stopped job made.
+    testWidgets('a stopped job says that its files were not kept', (
+      tester,
+    ) async {
+      Object? made(String kind, {String? file, bool failed = false}) => {
+        'kind': kind,
+        'file': ?file,
+        'millis': 900,
+        if (failed) 'failed': true,
+      };
+      for (final (language, only, files) in const [
+        (
+          'en-US',
+          'You stopped this',
+          'You stopped this. Files made until then were not kept',
+        ),
+        (
+          'id-ID',
+          'Anda menghentikan ini',
+          'Anda menghentikan ini. File yang sudah dibuat tidak disimpan',
+        ),
+      ]) {
+        for (final (steps, line) in [
+          ([made('write', file: 'Rota.pdf')], files),
+          // A program makes files too, also one that ended with an error.
+          ([made('run', file: 'Rota.xlsx')], files),
+          ([made('run', file: 'Rota.xlsx', failed: true)], files),
+          // Nothing was made here.
+          (<Object?>[], only),
+          ([made('read', file: 'Names.csv'), made('run')], only),
+          ([made('write', file: 'Rota.pdf', failed: true)], only),
+        ]) {
+          // Also after closing and opening.
+          await open(
+            tester,
+            language: language,
+            turns: [
+              turn(
+                'm1',
+                'Make the rota',
+                work: {...work('stopped'), 'steps': steps},
+              ),
+            ],
+          );
+          expect(find.text(line), findsOneWidget, reason: '$steps');
+        }
+      }
+    });
+
+    // Fault: the same drive. Three files were made and the step named only the
+    // first.
+    testWidgets('several files made in one go are said as a number', (
+      tester,
+    ) async {
+      for (final (language, three, one) in const [
+        ('en-US', 'Making 3 files', 'Making Rota.pdf'),
+        ('id-ID', 'Membuat 3 file', 'Membuat Rota.pdf'),
+      ]) {
+        const write = {'kind': 'write', 'file': 'Rota.pdf'};
+        await open(
+          tester,
+          language: language,
+          turns: [
+            turn(
+              'm1',
+              'Make the lists',
+              work: running(
+                steps: [
+                  {...write, 'count': 3, 'millis': 900},
+                  {'kind': 'run', 'millis': 900},
+                ],
+                doing: write,
+              ),
+            ),
+          ],
+        );
+        expect(find.text(three), findsOneWidget);
+        expect(find.text(one), findsOneWidget);
+      }
+    });
+
+    // Use: Sandy looks through many files, and the present step was far below
+    // the edge.
+    testWidgets('of many steps the last four are shown', (tester) async {
+      for (final (language, one, five) in const [
+        ('en-US', '1 earlier step', '5 earlier steps'),
+        ('id-ID', '1 langkah sebelumnya', '5 langkah sebelumnya'),
+      ]) {
+        List<Object?> now(int done) => [
+          turn(
+            'm1',
+            'Add them up',
+            work: running(
+              steps: [
+                for (var i = 0; i < done; i++)
+                  {'kind': 'read', 'file': '$i.csv', 'millis': 900},
+              ],
+              doing: {'kind': 'run'},
+            ),
+          ),
+        ];
+        await open(tester, language: language, turns: now(4));
+        expect(byKey('older-steps'), findsNothing);
+        host.show(turns: now(5));
+        await tester.pump();
+        await tester.pump();
+        expect(find.text(one), findsOneWidget);
+        host.show(turns: now(9));
+        await tester.pump();
+        await tester.pump();
+        expect(find.textContaining('.csv'), findsNWidgets(4));
+        expect(find.textContaining('4.csv'), findsNothing);
+        final line = tester.getTopLeft(find.text(five));
+        await tester.tap(find.text(five));
+        await tester.pump();
+        await tester.pump();
+        expect(find.textContaining('.csv'), findsNWidgets(9));
+        expect(tester.getTopLeft(find.text(five)), line);
+        await tester.tap(find.text(five));
+        await tester.pump();
+        expect(find.textContaining('.csv'), findsNWidgets(4));
+      }
     });
 
     // Fault: a program that knows none of the new fields.

@@ -268,6 +268,93 @@ for width in [382, 960] as [CGFloat] {
     "in the shape of a sheet")
 }
 
+/// How high the first line of letters is, as a part of the picture's width.
+func letters(_ url: URL) -> Double {
+  guard let data = (preview(url)?["picture"] as? FlutterStandardTypedData)?.data,
+    let bitmap = NSBitmapImageRep(data: data)
+  else { return 0 }
+  let inked = (0..<bitmap.pixelsHigh).map { y in
+    (0..<bitmap.pixelsWide / 2).contains {
+      (bitmap.colorAt(x: $0, y: y)?.usingColorSpace(.deviceRGB)?.redComponent ?? 1) < 0.5
+    }
+  }
+  let first = inked.firstIndex(of: true) ?? 0
+  return Double(inked[first...].prefix { $0 }.count) / Double(bitmap.pixelsWide)
+}
+
+// Fault: a sheet of thirty columns was a grey smear.
+for columns in [3, 30] {
+  let rows = (1...40).map { row in
+    (1...columns).map { "Warga \($0) baris \(row)" }.joined(separator: ",")
+  }
+  let sheet = made("kolom\(columns).csv", Data(rows.joined(separator: "\n").utf8))
+  let part = letters(sheet)
+  check(
+    part > 1.0 / 75, "the letters of \(columns) columns are as large as on an A4 page (\(part))")
+}
+
+/// A sheet of empty cells in one pale colour, without lines between them.
+func paleSheet(_ name: String, _ colour: String) -> URL {
+  let base = "http://schemas.openxmlformats.org"
+  let main = "xmlns=\"\(base)/spreadsheetml/2006/main\""
+  let of = "\(base)/officeDocument/2006/relationships"
+  let kind = "application/vnd.openxmlformats-officedocument.spreadsheetml"
+  let rows = (1...30).map { row in
+    "<row r=\"\(row)\">" + "ABCDEFGH".map { "<c r=\"\($0)\(row)\" s=\"1\"/>" }.joined() + "</row>"
+  }
+  let parts = [
+    "[Content_Types].xml": """
+      <Types xmlns="\(base)/package/2006/content-types">\
+      <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>\
+      <Default Extension="xml" ContentType="\(kind).sheet.main+xml"/>\
+      <Override PartName="/sheet.xml" ContentType="\(kind).worksheet+xml"/>\
+      <Override PartName="/styles.xml" ContentType="\(kind).styles+xml"/></Types>
+      """,
+    "_rels/.rels": """
+      <Relationships xmlns="\(base)/package/2006/relationships">\
+      <Relationship Id="r1" Type="\(of)/officeDocument" Target="workbook.xml"/></Relationships>
+      """,
+    "workbook.xml": """
+      <workbook \(main) xmlns:r="\(of)"><sheets><sheet name="A" sheetId="1" r:id="r1"/></sheets></workbook>
+      """,
+    "_rels/workbook.xml.rels": """
+      <Relationships xmlns="\(base)/package/2006/relationships">\
+      <Relationship Id="r1" Type="\(of)/worksheet" Target="sheet.xml"/>\
+      <Relationship Id="r2" Type="\(of)/styles" Target="styles.xml"/></Relationships>
+      """,
+    "styles.xml": """
+      <styleSheet \(main)><fonts count="1"><font><sz val="11"/><name val="Calibri"/></font></fonts>\
+      <fills count="3"><fill><patternFill patternType="none"/></fill>\
+      <fill><patternFill patternType="gray125"/></fill>\
+      <fill><patternFill patternType="solid"><fgColor rgb="FF\(colour)"/></patternFill></fill></fills>\
+      <borders count="1"><border/></borders><cellStyleXfs count="1"><xf/></cellStyleXfs>\
+      <cellXfs count="2"><xf/><xf fillId="2" applyFill="1"/></cellXfs></styleSheet>
+      """,
+    "sheet.xml": """
+      <worksheet \(main)><sheetViews><sheetView workbookViewId="0" showGridLines="0"/></sheetViews>\
+      <sheetData>\(rows.joined())</sheetData></worksheet>
+      """,
+  ]
+  let folder = work.appendingPathComponent(name + " parts")
+  for (part, words) in parts {
+    let file = folder.appendingPathComponent(part)
+    try! files.createDirectory(
+      at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+    try! Data(("<?xml version=\"1.0\" encoding=\"UTF-8\"?>" + words).utf8).write(to: file)
+  }
+  let sheet = work.appendingPathComponent(name)
+  let zip = Process()
+  zip.executableURL = URL(fileURLWithPath: "/usr/bin/zip")
+  zip.arguments = ["-qr", sheet.path, "."]
+  zip.currentDirectoryURL = folder
+  try! zip.run()
+  zip.waitUntilExit()
+  return sheet
+}
+
+// Fault: an empty form in one pale colour ended the whole app.
+check(preview(paleSheet("formulir.xlsx", "DAEEF3"))?["picture"] != nil, "a pale sheet is pictured")
+
 // Fault: of a film only the left part was left.
 let moving = work.appendingPathComponent("ronda.mov")
 film(moving)

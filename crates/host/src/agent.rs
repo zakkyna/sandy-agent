@@ -70,8 +70,9 @@ pub(crate) const INNER: [&str; 4] = ["attached/", "results/", "work/", "out/"];
 /// waits for the person.
 const NOT_DONE: &str = "Not done.";
 const WAITS: &str = "Not done yet: the person is being asked on cards, and this goes on when all of them are answered. Nothing failed. Do not offer to try again.";
-/// Said once for a request while searching is off.
-const SEARCH_OFF: &str = "The person turned web search off, so you cannot search. They can turn it on again with the switch Search the internet in the + menu at the message box. When that keeps you from answering, tell them both.";
+/// Said once for a request while searching is off. The program does not know the
+/// language of the app, so the switch has all of its names.
+const SEARCH_OFF: &str = "The person turned web search off, so you cannot search. They can turn it on again with a switch in the + menu at the message box: \"Search the internet\" when the app is in English, \"Cari di internet\" when it is in Indonesian. When that keeps you from answering, tell them both, with the name in the language you answer in.";
 
 /// Why Sandy wrote a step.
 const BAD_FILES: &str = "files";

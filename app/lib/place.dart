@@ -1,21 +1,34 @@
-/// Where the talk stands in its window. The message sent last begins at 0:
-/// what comes below it is added below, and older messages stand above it.
+/// Where the talk stands in its window. It grows downwards from one message, at
+/// 0, and older ones stand above it, so that what is added moves nothing.
 library;
 
 import 'dart:math' as math;
+import 'dart:ui' show clampDouble;
 
-import 'package:flutter/foundation.dart';
-import 'package:flutter/rendering.dart';
 import 'package:material_ui/material_ui.dart';
 
 class TalkScroll extends ScrollController {
-  /// How far the view is from what it has to show, asked while the talk is laid
-  /// out, so that nothing is seen to shake. When that is gone it answers null,
-  /// and the view goes to the end.
-  double? Function()? off;
+  TalkScroll(this.reach);
 
-  /// Where the view stood when the talk was drawn last.
-  double drawn = 0;
+  /// Where a view of this height has the end of the talk at its foot, and the
+  /// furthest it may go.
+  final (double end, double max) Function(double height) reach;
+
+  /// A line of the talk. No more of it is below a view that stands at the end.
+  double line = 24;
+
+  /// Where the view goes when the talk is laid out next, given its height and
+  /// the furthest it may go. It holds until the rows above are laid out too.
+  double Function(double height, double max)? next;
+
+  /// Where the view stood when the talk was last on the screen.
+  double _left = 0;
+
+  @override
+  void detach(ScrollPosition position) {
+    _left = position.pixels;
+    super.detach(position);
+  }
 
   @override
   ScrollPosition createScrollPosition(
@@ -26,7 +39,7 @@ class TalkScroll extends ScrollController {
     this,
     physics: physics,
     context: context,
-    initialPixels: drawn,
+    initialPixels: _left,
     oldPosition: oldPosition,
   );
 }
@@ -41,68 +54,58 @@ class _TalkPosition extends ScrollPositionWithSingleContext {
   });
   final TalkScroll talk;
 
-  /// The view may stand here, though the talk begins below or ends above.
-  late double _kept = talk.drawn;
+  /// Where the view goes once what stands above 0 is laid out anew.
+  double? _then;
+
+  /// A row above 0 has changed while nobody saw it. What is below 0 is not moved
+  /// by that, and from further away the row would ask again without end.
+  @override
+  void correctBy(double correction) {
+    if (pixels <= 0) return super.correctBy(correction);
+    _then ??= pixels;
+    correctPixels(0);
+  }
+
+  /// Where the view stands at the end of the talk, and how much the box has just
+  /// taken from one that stood there.
+  double _end = 0, _taken = 0;
+
+  @override
+  bool applyViewportDimension(double viewportDimension) {
+    _taken = haveDimensions && pixels > _end - talk.line
+        ? math.max(0, this.viewportDimension - viewportDimension)
+        : 0;
+    return super.applyViewportDimension(viewportDimension);
+  }
 
   @override
   bool applyContentDimensions(double minScrollExtent, double maxScrollExtent) {
-    final off = talk.off;
-    final by = off == null ? 0 : off() ?? maxScrollExtent - pixels;
-    if (by.abs() > precisionErrorTolerance) {
-      correctPixels(_kept = pixels + by);
+    if (_then case final place?) {
+      _then = null;
+      correctPixels(place);
       return false;
     }
-    if (off == null) {
-      // Room the person has scrolled away does not come back.
-      _kept = _kept.clamp(
-        math.min(pixels, minScrollExtent),
-        math.max(pixels, maxScrollExtent),
-      );
-    } else if (hasContentDimensions && !outOfRange) {
-      _kept = pixels;
+    final (end, furthest) = talk.reach(viewportDimension);
+    // A text that was taken out of the box can leave less above it than that.
+    var max = math.max(minScrollExtent, furthest);
+    var to = talk.next?.call(viewportDimension, max) ?? pixels;
+    if (!activity!.isScrolling) {
+      // The end stays in view when the box takes room, and the words stay where
+      // they are when it gives some back: up to two lines are left free then.
+      if (_taken > 0) to = math.max(to, math.min(end, to + _taken));
+      _taken = 0;
+      // Flutter does this itself only until the talk grows from another row.
+      // In a low view that is less, or nothing would be left in it.
+      final free = math.min(2 * talk.line, viewportDimension / 3);
+      to = clampDouble(to, minScrollExtent, math.max(max, end + free));
+      max = math.max(max, to);
     }
-    final fits = super.applyContentDimensions(
-      math.min(minScrollExtent, _kept),
-      math.max(maxScrollExtent, _kept),
-    );
-    if (fits) talk.drawn = pixels;
-    return fits;
+    if (to != pixels) {
+      correctPixels(to);
+      return false;
+    }
+    talk.next = null;
+    _end = end;
+    return super.applyContentDimensions(minScrollExtent, max);
   }
-}
-
-/// A piece of the talk whose place can be asked for while the talk around it is
-/// still laid out, when no other box may be asked for its size.
-class Measured extends SingleChildRenderObjectWidget {
-  const Measured({super.key, super.child});
-
-  @override
-  RenderMeasured createRenderObject(BuildContext context) => RenderMeasured();
-}
-
-class RenderMeasured extends RenderProxyBox {
-  Size? _known;
-
-  /// To scroll does not paint it again.
-  @override
-  bool get isRepaintBoundary => true;
-
-  @override
-  Size get size => _known ?? super.size;
-
-  @override
-  void performLayout() {
-    _known = null;
-    super.performLayout();
-    _known = Size.copy(super.size);
-  }
-}
-
-/// The pieces in [within], without those that stand inside another.
-List<RenderMeasured> piecesOf(RenderObject within) {
-  final pieces = <RenderMeasured>[];
-  void look(RenderObject at) => at is RenderMeasured
-      ? pieces.add(at)
-      : at.visitChildrenForSemantics(look);
-  within.visitChildrenForSemantics(look);
-  return pieces;
 }

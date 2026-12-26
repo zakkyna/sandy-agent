@@ -1,5 +1,5 @@
-/// What stands in the chat while Sandy works on a message: every finished step
-/// with its time, the present one, and the answer while it is written.
+/// What stands in the chat between a message and its answer: every finished step
+/// with its time and, while Sandy works, the present one.
 library;
 
 import 'dart:math' as math;
@@ -9,27 +9,54 @@ import 'package:material_ui/material_ui.dart';
 import 'chat.dart' show doingWords;
 import 'client.dart';
 import 'l10n/app_localizations.dart';
-import 'markdown.dart';
 import 'theme.dart';
 import 'work.dart';
 
 class Progress extends StatelessWidget {
-  const Progress(this.work, {super.key, this.idle = false, this.wordsKey});
-  final WorkItem work;
+  const Progress(
+    this.steps, {
+    super.key,
+    this.work,
+    this.idle = false,
+    required this.all,
+    required this.onAll,
+  });
+  final List<DoneStep> steps;
+  final WorkItem? work;
 
   /// Nothing goes on: only what was done until now stands.
   final bool idle;
 
-  /// Put on the answer, once its first words are there.
-  final Key? wordsKey;
+  /// Whether the older steps are shown too, and how that is asked for.
+  final bool all;
+  final VoidCallback onAll;
+
+  /// So many finished steps are shown. The older ones are one line above them,
+  /// so that the present one stays in view. It goes by the lines a window has
+  /// for the talk, without its header and an empty box: what is written there
+  /// and a keyboard that comes do not change it.
+  static int _shown(BuildContext context) {
+    final window = MediaQuery.sizeOf(context);
+    final scale = MediaQuery.textScalerOf(context);
+    var lines = (window.height - 145) / scale.scale(21) - 6;
+    // Most steps take two lines there.
+    if (window.width < scale.scale(320)) lines *= .6;
+    return lines >= 12
+        ? 4
+        : lines >= 9
+        ? 2
+        : 1;
+  }
 
   @override
   Widget build(BuildContext context) {
     final t = AppLocalizations.of(context);
     final c = SandyColors.of(context);
     final text = Theme.of(context).textTheme;
-    final writing = work.writing;
-    Widget row(Widget mark, Widget words, [Duration? took]) => Padding(
+    final work = this.work;
+    final older =
+        steps.where((step) => step.what != null).length - _shown(context);
+    Widget row(Widget mark, Widget words, [Widget? time]) => Padding(
       padding: const EdgeInsets.only(bottom: 10),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -42,42 +69,65 @@ class Progress extends StatelessWidget {
           ),
           const SizedBox(width: 10),
           Expanded(child: words),
-          if (took != null) ...[
-            const SizedBox(width: 12),
-            Text(
-              // What took no time to speak of still took some.
-              lasted(
-                t,
-                Duration(
-                  seconds: math.max(1, (took.inMilliseconds / 1000).round()),
-                ),
-              ),
-              style: text.bodySmall!.copyWith(color: c.muted, height: 21 / 13),
-            ),
-          ],
+          if (time != null) ...[const SizedBox(width: 12), time],
         ],
       ),
+    );
+    Widget time(Duration took) => Text(
+      // What took no time to speak of still took some.
+      lasted(
+        t,
+        Duration(seconds: math.max(1, (took.inMilliseconds / 1000).round())),
+      ),
+      style: text.bodySmall!.copyWith(color: c.muted, height: 21 / 13),
     );
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        for (final step in work.steps)
+        if (older > 0)
+          Semantics(
+            button: true,
+            expanded: all,
+            child: InkWell(
+              key: const Key('older-steps'),
+              onTap: onAll,
+              child: row(
+                Icon(
+                  all ? Icons.expand_less : Icons.expand_more,
+                  size: 20,
+                  color: c.ink2,
+                ),
+                Text(
+                  t.olderSteps(older),
+                  style: text.bodyLarge!.copyWith(color: c.ink2),
+                ),
+              ),
+            ),
+          ),
+        for (final step in steps.skip(all ? 0 : math.max(0, older)))
           row(
             Icon(
-              step.failed ? Icons.close : Icons.check,
+              step.failed
+                  ? Icons.close
+                  // The answer that was being written when it was stopped.
+                  : step.what == null && work?.state == 'stopped'
+                  ? Icons.stop_rounded
+                  : Icons.check,
               size: 20,
               color: step.failed ? c.muted : c.accent,
             ),
             Text(
-              step.failed
+              step.what == null
+                  ? t.doingAnswer
+                  : step.failed
                   ? t.stepFailed(doingWords(t, step.what))
                   : doingWords(t, step.what),
               style: text.bodyLarge!.copyWith(color: c.ink2),
             ),
-            step.took,
+            step.took == null ? null : time(step.took!),
           ),
-        if (!idle)
+        if (work?.state == 'running' && !idle)
           row(
             Container(
               width: 9,
@@ -90,18 +140,12 @@ class Progress extends StatelessWidget {
             Semantics(
               liveRegion: true,
               child: Text(
-                writing != null && work.doing == null
+                work!.writing != null && work.doing == null
                     ? t.doingAnswer
                     : doingWords(t, work.doing),
                 style: text.bodyLarge!.copyWith(fontWeight: FontWeight.w600),
               ),
             ),
-          ),
-        if (writing != null)
-          Padding(
-            // As the finished answer stands, so that nothing moves then.
-            padding: const EdgeInsets.only(top: 16),
-            child: AnswerText.unfinished(writing, caret: !idle, key: wordsKey),
           ),
       ],
     );
@@ -152,6 +196,44 @@ class WorkingLine extends StatelessWidget {
           ),
         ],
       ),
+    );
+  }
+}
+
+/// Stands in the same place when files are ready that were not seen yet.
+class ReadyLine extends StatelessWidget {
+  const ReadyLine(this.files, {super.key, required this.onShow});
+  final List<MadeFile> files;
+  final VoidCallback onShow;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = AppLocalizations.of(context);
+    final c = SandyColors.of(context);
+    return Row(
+      children: [
+        Expanded(
+          child: Semantics(
+            liveRegion: true,
+            child: Text(
+              files.length == 1
+                  ? t.fileReady(files.single.name)
+                  : t.filesReady(files.length),
+              // A name can be long, and the button stays beside it.
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: Theme.of(context).textTheme.labelLarge!
+                  .copyWith(color: c.accent),
+            ),
+          ),
+        ),
+        const SizedBox(width: 12),
+        TextButton(
+          key: const Key('show-files'),
+          onPressed: onShow,
+          child: Text(t.showQuestion),
+        ),
+      ],
     );
   }
 }

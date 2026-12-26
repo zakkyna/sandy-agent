@@ -285,8 +285,12 @@ class Doing {
 /// One finished step of a job at work.
 class DoneStep {
   const DoneStep(this.what, this.took, {this.failed = false});
-  final Doing what;
-  final Duration took;
+
+  /// Null for the writing of the answer, which only the app counts as a step.
+  final Doing? what;
+
+  /// Null when nobody said when it began.
+  final Duration? took;
   final bool failed;
 }
 

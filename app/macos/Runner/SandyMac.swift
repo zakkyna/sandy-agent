@@ -162,8 +162,10 @@ final class DropDesk: NSObject, NSDraggingDestination {
 }
 
 /// The top of [page] at the shape of a sheet: as wide as what is on the page,
-/// so that only the bottom is cut. Below a page that is lower stays paper.
-private func topPart(_ page: CGImage) -> CGImage? {
+/// so that only the bottom is cut. Below a page that is lower stays paper. A wide
+/// [table] is cut at its right too, before its letters get smaller than those of
+/// an A4 page on the same sheet: the first columns are known again, a smear is not.
+private func topPart(_ page: CGImage, table: Bool) -> CGImage? {
   let width = page.width
   let height = page.height
   var pixels = [UInt8](repeating: 255, count: width * height)
@@ -194,7 +196,16 @@ private func topPart(_ page: CGImage) -> CGImage? {
   if top == height { return page }
   let margin = width / 40
   // Not under a third of the page, or a single word would fill the sheet.
-  let wide = max(1, min(width, max(width / 3, right - left + 1 + 2 * margin)))
+  var wide = max(1, min(width, max(width / 3, right - left + 1 + 2 * margin)))
+  if table {
+    // The lines of a table are its darkest rows, and paler ones part them. On an
+    // A4 page a line of letters is about a sixtieth of the width high.
+    let rows = (0..<height).map { pixels[$0 * width..<($0 + 1) * width].min()! }
+    let ink = (Int(rows.min()!) + 235) / 2
+    let lines = rows.split { $0 >= ink }.map(\.count).sorted()
+    // On a pale page nothing is dark enough for one.
+    if !lines.isEmpty { wide = min(wide, 60 * lines[lines.count / 2]) }
+  }
   let tall = max(1, wide * 132 / 112)
   let x = max(0, min(left - margin, width - wide))
   let y = max(0, min(top - margin, height - tall))
@@ -227,15 +238,17 @@ func previewFile(_ path: String, done: @escaping ([String: Any]?) -> Void) {
     }
   }
   // A photo and a film fill the sheet. A page of words or figures is unreadable so
-  // small, so it is made larger and its top part is shown.
+  // small, so it is made larger and its top part is shown, of a wide table less
+  // than its width.
   let type = UTType(filenameExtension: url.pathExtension)
   let photo = type?.conforms(to: .image) == true || type?.conforms(to: .movie) == true
+  let table = type?.conforms(to: .spreadsheet) == true || type?.conforms(to: .delimitedText) == true
   let request = QLThumbnailGenerator.Request(
-    fileAt: url, size: CGSize(width: 112, height: 132), scale: photo ? 2 : 6,
+    fileAt: url, size: CGSize(width: 112, height: 132), scale: photo ? 2 : table ? 12 : 6,
     representationTypes: .thumbnail)
   QLThumbnailGenerator.shared.generateBestRepresentation(for: request) { picture, _ in
     guard let whole = picture?.cgImage,
-      let image = photo ? whole : topPart(whole),
+      let image = photo ? whole : topPart(whole, table: table),
       let png = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])
     else { return answer(nil) }
     var preview: [String: Any] = ["picture": FlutterStandardTypedData(bytes: png)]

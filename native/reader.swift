@@ -34,6 +34,10 @@ func words(in image: CGImage) -> String? {
     return nil
 }
 
+// Text as JSON can carry it: half a character becomes the mark for one that cannot
+// be read.
+func sound(_ text: String) -> String { String(decoding: text.utf16, as: UTF16.self) }
+
 // What was recognised in a picture, or the mark that nothing could be. Where
 // macOS is refused a part it needs, it finds nothing and calls that a success. So
 // an empty answer counts only when a word drawn here is found the same way.
@@ -151,7 +155,7 @@ case "pdf":
     var scanned = 0
     let pages: [[String: Any]] = (0..<pdf.pageCount).map { index in
         let page = pdf.page(at: index)!
-        let text = page.string ?? ""
+        let text = sound(page.string ?? "")
         if !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             // PDFKit takes the upright lines of a table for the edges of columns of text.
             // What goes back up the page may then be a table, column by column.
@@ -165,7 +169,9 @@ case "pdf":
         return read
     }
     let size = pdf.page(at: 0)!.bounds(for: .cropBox).size
-    answer = ["pages": pages, "width": Int(size.width), "height": Int(size.height)]
+    // A file can say a size that is no number of points.
+    let points = [size.width, size.height].map { Int(exactly: $0.rounded(.down)) ?? 0 }
+    answer = ["pages": pages, "width": points[0], "height": points[1]]
 case "page":
     // One page of a PDF for the person, whatever the file is called.
     let pdf = document(url)
@@ -176,7 +182,7 @@ case "page":
     else { fail("no picture could be made") }
     answer = ["pages": pdf.pageCount, "picture": data.base64EncodedString()]
 case "text":
-    answer = ["text": written(url).string]
+    answer = ["text": sound(written(url).string)]
 case "picture", "size":
     // As a viewer shows it: turned the way the camera held it. "size" still
     // decodes a small one, to know that the file opens.
