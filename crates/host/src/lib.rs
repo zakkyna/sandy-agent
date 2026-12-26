@@ -10,5 +10,6 @@ mod frames;
 pub mod server;
 
 pub mod backup;
+pub mod restore;
 mod store;
 pub use store::{Newer, QUIET_CHECKED_MIGRATION, quiet};

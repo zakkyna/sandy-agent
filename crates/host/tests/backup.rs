@@ -8,6 +8,20 @@ impl Clock for TestClock {
     }
 }
 
+// Fault, U04: a local session follows the workspace authority after it changes.
+#[test]
+fn local_session_uses_current_authority() {
+    let temp = tempfile::tempdir().unwrap();
+    let workspace = sandy_host::workspace::open_workspace(temp.path(), TestClock).unwrap();
+    let db = rusqlite::Connection::open(temp.path().join("state/workspace.db")).unwrap();
+    db.execute("UPDATE workspace SET authority_generation='new'", [])
+        .unwrap();
+    assert_eq!(
+        workspace.local_session().unwrap().authority_generation,
+        "new"
+    );
+}
+
 // Fault, U18: a saved workspace opens as one zip file.
 #[test]
 fn saves_a_workspace() {

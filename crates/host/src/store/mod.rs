@@ -241,6 +241,19 @@ impl Store {
         let mut statement = err(db.prepare("SELECT id FROM channels"))?;
         err(err(statement.query_map([], |r| r.get(0)))?.collect())
     }
+    /// The owner at this computer, with what the workspace allows now.
+    pub fn session(&self) -> Result<Session, RefusalCode> {
+        let grants = self.channels()?;
+        let db = self.db()?;
+        let authority_generation = ReadTx(&db)
+            .authority()
+            .map_err(|_| RefusalCode::StorageUnavailable)?;
+        Ok(Session {
+            grants,
+            authority_generation,
+            ..Session::owner()
+        })
+    }
     /// The channels of the owner, when the session is still good.
     pub fn authorize(&self, session: &Session, authority: &str) -> Result<(), RefusalCode> {
         let db = self.db()?;

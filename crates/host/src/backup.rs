@@ -16,12 +16,19 @@ pub struct Counts {
     pub left_out: u64,
 }
 
-#[derive(Debug)]
+/// Why nothing was saved or restored.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Refused {
     NoWorkspace,
+    NotABackup,
     Damaged,
     Newer,
     CannotWrite,
+    /// The program that has the workspace does not end.
+    Busy,
+    /// There are messages here, and no file was named to keep them in.
+    KeepAsNeeded,
 }
 impl From<io::Error> for Refused {
     fn from(_: io::Error) -> Self {
@@ -51,12 +58,19 @@ impl From<rusqlite::Error> for Refused {
         sqlite(&error)
     }
 }
-fn schema(error: io::Error) -> Refused {
+pub(crate) fn schema(error: io::Error) -> Refused {
     match error.get_ref() {
         Some(e) if e.is::<crate::store::Newer>() => Refused::Newer,
         Some(e) => e.downcast_ref().map_or(Refused::Damaged, sqlite),
         None => Refused::Damaged,
     }
+}
+
+/// One that no request from before was made for.
+pub(crate) fn new_authority() -> io::Result<String> {
+    let mut random = [0u8; 16];
+    getrandom::fill(&mut random).map_err(io::Error::other)?;
+    Ok(random.iter().map(|b| format!("{b:02x}")).collect())
 }
 
 pub fn copy(workspace: &Path, target: &Path) -> Result<Counts, Refused> {
@@ -90,10 +104,7 @@ pub fn copy(workspace: &Path, target: &Path) -> Result<Counts, Refused> {
     crate::store::migrate::validate(&db).map_err(schema)?;
     crate::store::migrate::migrate(&mut db, 0, Err(io::Error::other("missing first schema")))
         .map_err(schema)?;
-    let mut random = [0u8; 16];
-    getrandom::fill(&mut random).map_err(io::Error::other)?;
-    let authority: String = random.iter().map(|b| format!("{b:02x}")).collect();
-    crate::store::quiet(&mut db, &authority)?;
+    crate::store::quiet(&mut db, &new_authority()?)?;
     let messages: i64 = db.query_row("SELECT count(*) FROM messages", [], |r| r.get(0))?;
     let named: Vec<(String, i64)> = {
         let mut stmt =

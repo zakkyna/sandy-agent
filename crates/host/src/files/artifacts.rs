@@ -68,6 +68,17 @@ impl Files {
         Ok(())
     }
 }
+impl Files {
+    /// Stores a file of a backup, also over one that was damaged here.
+    pub(crate) fn put_back(&self, staged: Staged) -> io::Result<()> {
+        if self.open(&staged.artifact).is_err() {
+            let target = self.objects.join(&staged.artifact.digest);
+            staged.file.persist(target).map_err(|e| e.error)?;
+            self.flush(&File::open(&self.objects)?)?;
+        }
+        Ok(())
+    }
+}
 impl Artifacts for Files {
     type Staged = Staged;
     fn stage(&self, bytes: &[u8]) -> io::Result<Staged> {

@@ -1,6 +1,11 @@
 use sandy_core::ports::{Clock, Session, UnixMillis};
 use sandy_core::protocol::Reply;
+use sandy_host::backup::{self, Refused};
+use sandy_host::restore;
 use sandy_host::workspace::open_workspace;
+use serde_json::{Value, json};
+use std::ffi::OsString;
+use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 struct SystemClock;
@@ -46,42 +51,14 @@ fn main() {
         }
         return;
     }
-    if args.first().is_some_and(|arg| arg == "backup") {
-        let mut workspace = None;
-        let mut target = None;
-        let mut iter = args[1..].iter();
-        while let Some(arg) = iter.next() {
-            if arg == "--workspace" && workspace.is_none() {
-                workspace = iter.next();
-            } else if arg == "--to" && target.is_none() {
-                target = iter.next();
-            } else {
-                usage();
-            }
-        }
-        let (Some(workspace), Some(target)) = (workspace, target) else {
-            usage()
-        };
-        match sandy_host::backup::copy(
-            std::path::Path::new(workspace),
-            std::path::Path::new(target),
-        ) {
-            Ok(counts) => println!(
-                "{}",
-                serde_json::json!({"status":"ok","messages":counts.messages,"files":counts.files,"left_out":counts.left_out})
-            ),
-            Err(error) => {
-                let why = match error {
-                    sandy_host::backup::Refused::NoWorkspace => "no_workspace",
-                    sandy_host::backup::Refused::Damaged => "damaged",
-                    sandy_host::backup::Refused::Newer => "newer",
-                    sandy_host::backup::Refused::CannotWrite => "cannot_write",
-                };
-                println!("{}", serde_json::json!({"status":"refused","why":why}));
-                std::process::exit(1);
-            }
-        }
-        return;
+    if let Some(command @ ("backup" | "restore")) = args.first().and_then(|arg| arg.to_str()) {
+        let result = backup_or_restore(command, &args[1..]);
+        let refused = result.is_err();
+        println!(
+            "{}",
+            result.unwrap_or_else(|why| json!({"status":"refused","why":why}))
+        );
+        std::process::exit(refused.into());
     }
     let mut workspace = None;
     let mut runtime = None;
@@ -126,9 +103,49 @@ fn main() {
         }
     }
 }
+/// Saves the chat in one file, or puts such a file in its place.
+fn backup_or_restore(command: &str, args: &[OsString]) -> Result<Value, Refused> {
+    let (mut workspace, mut file, mut keep, mut check) = (None, None, None, false);
+    let mut args = args.iter();
+    while let Some(arg) = args.next() {
+        let value = match (command, arg.to_str()) {
+            (_, Some("--workspace")) => &mut workspace,
+            ("backup", Some("--to")) | ("restore", Some("--from")) => &mut file,
+            ("restore", Some("--keep-as")) => &mut keep,
+            ("restore", Some("--check")) if !check => {
+                check = true;
+                continue;
+            }
+            _ => usage(),
+        };
+        if value
+            .replace(Path::new(args.next().unwrap_or_else(|| usage())))
+            .is_some()
+        {
+            usage();
+        }
+    }
+    let (Some(workspace), Some(file)) = (workspace, file) else {
+        usage()
+    };
+    if command == "backup" {
+        let saved = backup::copy(workspace, file)?;
+        return Ok(
+            json!({"status":"ok","messages":saved.messages,"files":saved.files,"left_out":saved.left_out}),
+        );
+    }
+    let (info, kept) = if check {
+        (restore::prepare(file)?.info, false)
+    } else {
+        restore::restore(workspace, file, keep)?
+    };
+    Ok(
+        json!({"status":"ok","time":info.time,"messages":info.messages,"files":info.files,"left_out":info.left_out,"kept":kept}),
+    )
+}
 fn usage() -> ! {
     eprintln!(
-        "usage: sandy-host serve --workspace <dir> [--runtime-dir <dir>] | backup --workspace <dir> --to <file> | --smoke"
+        "usage: sandy-host serve --workspace <dir> [--runtime-dir <dir>] | backup --workspace <dir> --to <file> | restore --workspace <dir> --from <file> [--check] [--keep-as <file>] | --smoke"
     );
     std::process::exit(2);
 }
