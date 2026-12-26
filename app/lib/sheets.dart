@@ -45,7 +45,8 @@ BoxDecoration _paperSheet(BuildContext context) => BoxDecoration(
         ],
 );
 
-/// The first pages of attached files, each asked for once.
+/// The first pages of attached files, each asked for once. A file that is chosen
+/// again is another one, as it may have changed meanwhile.
 class Previews extends ChangeNotifier {
   Previews(this.port);
   final Previewer? port;
@@ -55,11 +56,11 @@ class Previews extends ChangeNotifier {
   Preview? of(Ref file) {
     final handle = file.handle;
     if (port == null || handle == null) return null;
-    if (!_made.containsKey(handle)) {
-      _made[handle] = null;
+    if (!_made.containsKey(file.id)) {
+      _made[file.id] = null;
       _ask(file, handle);
     }
-    return _made[handle];
+    return _made[file.id];
   }
 
   Future<void> _ask(Ref file, String handle) async {
@@ -74,7 +75,7 @@ class Previews extends ChangeNotifier {
         ),
       );
       if (_disposed || made == null) return;
-      _made[handle] = made;
+      _made[file.id] = made;
       notifyListeners();
     } on Exception {
       // The sheet says the kind of file in words.

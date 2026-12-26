@@ -220,6 +220,23 @@ void main() {
       expect(previews.asked, hasLength(6));
     });
 
+    // Fault: found by a review of 27 December 2026. A file was changed in another
+    // program and chosen again, and its sheet still showed the old page.
+    testWidgets('a file that is chosen again shows its page as it is now', (
+      tester,
+    ) async {
+      files.next = const [IncomingFile('Offer.pdf', 90000, '/a')];
+      final pages = {'Offer.pdf': Preview(onePixel, pages: 3)};
+      final state = await open(tester, previews: FixturePreviews(pages));
+      await chooseFiles(tester);
+      expect(find.text('PDF, 3 pages'), findsOneWidget);
+      pages['Offer.pdf'] = Preview(onePixel, pages: 4);
+      final file = state.composer.files.single.id;
+      await press(tester, 'options-$file');
+      await press(tester, 'replace');
+      expect(find.text('PDF, 4 pages'), findsOneWidget);
+    });
+
     // Use: a person adds files on the same small phone.
     testWidgets('three sheets and their buttons fit a small phone', (
       tester,
