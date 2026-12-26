@@ -908,22 +908,29 @@ class GeneralScreenState extends State<GeneralScreen>
     );
   }
 
-  /// A request the chat holds needs its private copies no more. A file that
-  /// can still be brought back keeps its copy.
+  /// What was taken out of the box before its request was sent.
+  final _takenOut = <String>{};
+
+  /// A request the chat holds needs its private copies no more, nor those of
+  /// what was taken out of it. A file that can still be brought back keeps its
+  /// copy.
   void _tidy(List<Ref> sent) {
     final tidy = widget.ports.tidy;
     if (tidy == null) return;
     // The drafts on disk are asked, so they have to say what is on screen.
     flush();
     if (_dirty) return;
-    final back = [?_removedFile?.file, ...?outbox.removed?.request.files];
+    final back = [
+      ?_removedFile?.file,
+      for (final request in [...outbox.requests, ?outbox.removed?.request])
+        ...request.files,
+    ];
     tidy([
-      for (final ref in sent)
-        if (ref.handle case final handle?
-            when !composer.holds(handle) &&
-                !back.any((f) => f.handle == handle))
+      for (final handle in {for (final ref in sent) ?ref.handle, ..._takenOut})
+        if (!composer.holds(handle) && !back.any((f) => f.handle == handle))
           handle,
     ]);
+    _takenOut.clear();
   }
 
   /// The request leaves the composer at once. Its files follow it.
@@ -932,6 +939,9 @@ class GeneralScreenState extends State<GeneralScreen>
     if (samePress(_spokenAt)) return;
     if (!_canSend) return _stay();
     _closePicker();
+    for (final menu in [_plus, _pace, _format, _menu]) {
+      if (menu.isOpen) menu.close();
+    }
     _focus.requestFocus();
     final messageId = newId();
     final frozen = snapshot().freeze(
@@ -952,6 +962,7 @@ class GeneralScreenState extends State<GeneralScreen>
       setState(() => _saveFailed = true);
       return;
     }
+    _takenOut.addAll([for (final ref in composer.held) ?ref.handle]);
     if (editId != null) return _finishEdit();
     // The view goes to what was just sent.
     _first = null;

@@ -921,14 +921,15 @@ void main() {
 
   // Use: a person turns search off and on again in the menu of the box. A yes
   // there says the same as the first question: who gets the words, and that
-  // they may keep them. Until then the switch says that Sandy asks.
+  // they may keep them and learn from them. Until then the switch says that
+  // Sandy asks, or that nothing is searched for.
   testWidgets('search is turned off and on in the menu', (tester) async {
     final host = await start(tester, 'the first search asks');
     await tester.tap(byKey('add'));
     await settle(tester);
     for (final (allow, says) in const [
       (false, 'Sandy asks you first'),
-      (true, 'The words go to Parallel or Exa, who may keep them'),
+      (true, 'Sandy does not search the internet'),
     ]) {
       expect(find.text('Search the internet'), findsOneWidget);
       expect(find.text(says), findsOneWidget);
@@ -948,12 +949,12 @@ void main() {
       (
         'en-US',
         'Sandy searches without asking again. The words go to Parallel or Exa, '
-            'who may keep them',
+            'who may keep and learn from them',
       ),
       (
         'id-ID',
         'Sandy mencari tanpa bertanya lagi. Kata-kata dikirim ke Parallel atau '
-            'Exa, yang boleh menyimpannya',
+            'Exa, yang boleh menyimpan dan mempelajarinya',
       ),
     ]) {
       final chat = chatOf('searching');

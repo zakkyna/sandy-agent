@@ -16,6 +16,7 @@ import 'work.dart' show TextCaret;
 // The words start at the first letter after the space, so that a long run of
 // spaces can be split in one way only. The same holds for the link below.
 final _item = RegExp(r'^(\s*)([-*+•]|\d{1,9}[.)])\s+(\S.*)?$');
+final _divider = RegExp('^\\s*(-{3,}|\\*{3,}|_{3,})\\s*$_caret?\$');
 final _heading = RegExp(r'^#{1,6}\s+(\S.*)?$');
 // A table draws a cell for every column of its head in every row, also where
 // the row is empty, so the cells of one answer are counted together. What is
@@ -275,6 +276,14 @@ class AnswerText extends StatefulWidget {
                 Expanded(child: rich(match[3] ?? '', style)),
               ],
             ),
+          ),
+        );
+      } else if (_divider.hasMatch(line)) {
+        flush();
+        blocks.add(
+          const Padding(
+            padding: EdgeInsets.symmetric(vertical: 8),
+            child: Divider(),
           ),
         );
       } else if (_heading.firstMatch(line) case final match?) {

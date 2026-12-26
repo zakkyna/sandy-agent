@@ -775,6 +775,41 @@ void main() {
     expect(find.text('Open its folder'), findsNWidgets(3));
   });
 
+  // Fault: an answer parts its sections with a line, and three hyphens were
+  // shown.
+  testWidgets('a line that parts an answer is drawn as one', (tester) async {
+    for (final mark in const ['---', '***', '___']) {
+      for (final (words, answered) in [
+        ('Notes\n\n$mark\n\nNames', true),
+        ('Notes\n$mark\nNames', true),
+        ('Notes\n\n$mark', false),
+        ('Notes\n\n$mark\n\nNam', false),
+      ]) {
+        await start(
+          tester,
+          turns: [
+            turn(
+              'm1',
+              'Read it',
+              work: answered
+                  ? work('finished')
+                  : {...work('running'), 'writing': words},
+              reply: answered ? answer(words) : null,
+            ),
+          ],
+        );
+        final said = find.byType(AnswerText);
+        expect(
+          find.descendant(of: said, matching: find.byType(Divider)),
+          findsOneWidget,
+          reason: words,
+        );
+        expect(find.textContaining(mark, findRichText: true), findsNothing);
+        expect(find.textContaining('Notes', findRichText: true), findsOne);
+      }
+    }
+  });
+
   // Misuse: an answer that would carry a file's words out in an address.
   testWidgets('nothing in an answer is loaded or pressable', (tester) async {
     await start(

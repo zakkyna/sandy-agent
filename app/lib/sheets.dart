@@ -502,8 +502,10 @@ class _Name extends StatelessWidget {
       if (!fits(name)) {
         final letters = name.characters;
         final dot = name.lastIndexOf('.');
-        // The type, and two letters before it where the name has a type.
-        final kind = dot < 0 ? 0 : name.substring(dot).characters.length;
+        // The type, and two letters before it where the name has a type. A
+        // type has no space in it.
+        final type = dot < 0 ? '' : name.substring(dot);
+        final kind = type.contains(' ') ? 0 : type.characters.length;
         final tail = letters
             .takeLast(math.min(kind + 2, letters.length ~/ 2))
             .string;

@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/gestures.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -153,8 +154,8 @@ void main() {
     return state;
   }
 
-  // Owner: "360 px wide without anything cut", in both languages and with
-  // large letters.
+  // Use: a person writes on a small phone (docs/chat-composer.md, "At a 360 CSS
+  // pixel width"), in both languages and with large letters.
   testWidgets('the controls of the box fit a phone', (tester) async {
     addTearDown(tester.platformDispatcher.clearAllTestValues);
     for (final language in ['en-US', 'id-ID']) {
@@ -218,7 +219,7 @@ void main() {
       expect(previews.asked, hasLength(6));
     });
 
-    // Owner: "360 px wide without anything cut".
+    // Use: a person adds files on the same small phone.
     testWidgets('three sheets and their buttons fit a small phone', (
       tester,
     ) async {
@@ -520,6 +521,26 @@ void main() {
     }
   }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
 
+  // Use: the plus menu is open and the person sends with Enter all the same.
+  testWidgets('sending closes the menus of the box', (tester) async {
+    for (final (button, inside) in const [
+      ('add', 'menu-files'),
+      ('pace', 'pace-careful'),
+    ]) {
+      final state = await open(tester);
+      await tester.enterText(box, 'Hello');
+      await tester.pump();
+      await tester.tap(byKey(button));
+      await tester.pumpAndSettle();
+      expect(byKey(inside), findsOneWidget);
+      host.receipt = Completer();
+      state.send();
+      await tester.pump(const Duration(seconds: 1));
+      expect(lastSent(host)['parts'], isNotEmpty);
+      expect(byKey(inside), findsNothing, reason: button);
+    }
+  });
+
   // Use: a file is taken out by mistake, brought back, and the person types on.
   testWidgets('after Undo the keyboard is in the box', (tester) async {
     files.next = const [IncomingFile('one.jpg', 10, '/1')];
@@ -530,7 +551,8 @@ void main() {
     expect(tester.widget<TextField>(box).focusNode!.hasPrimaryFocus, isTrue);
   }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
 
-  // Owner: "the whole explanation can be read without scrolling at 900x640".
+  // Fault: the first drive of the new box at 900x640. The sentence about who
+  // gets the words ended in its middle, and nothing said that there was more.
   testWidgets('who gets the search words can be read at once', (tester) async {
     for (final language in ['en-US', 'id-ID']) {
       for (final search in ['off', 'on', 'ask']) {
@@ -582,6 +604,29 @@ void main() {
     final shown = tester.widget<Text>(find.textContaining('\u2026'));
     expect(shown.data, allOf(startsWith('Iuran'), endsWith('05.xlsx')));
     expect(shown.semanticsLabel, name);
+  });
+
+  // Fault: a name with a full stop and no type. All that follows the stop was
+  // taken for its type, so the beginning was lost.
+  testWidgets('a full stop in a name does not make a type', (tester) async {
+    for (final (name, start) in const [
+      ('Surat No. 12 tentang iuran warga', 'Surat No. 12'),
+      ('Rekap.tar.gz iuran warga lama', 'Rekap.tar.gz'),
+    ]) {
+      files.next = [IncomingFile(name, 10, '/1')];
+      await open(tester);
+      await chooseFiles(tester);
+      final shown = find.textContaining('\u2026');
+      expect(tester.widget<Text>(shown).data, startsWith(start));
+      expect(
+        tester
+            .renderObject<RenderParagraph>(
+              find.descendant(of: shown, matching: find.byType(RichText)),
+            )
+            .didExceedMaxLines,
+        isFalse,
+      );
+    }
   });
 
   // Use: files are dragged onto an empty chat. The sheets drawn for them must
@@ -667,6 +712,19 @@ void main() {
     expect(tidied, isEmpty, reason: 'it still waits for the chat');
     await arrive();
     expect(tidied, ['/in/A/a.png']);
+    tidied.clear();
+
+    // One of two is taken out again before the request leaves.
+    files.drop(const [
+      IncomingFile('c.png', 1, '/in/C/c.png'),
+      IncomingFile('d.png', 1, '/in/D/d.png'),
+    ]);
+    await tester.pumpAndSettle();
+    await press(tester, 'remove-${state.composer.files.last.id}');
+    await say(tester, 'Look at one');
+    expect(tidied, isEmpty, reason: 'the request has not arrived');
+    await arrive();
+    expect(tidied, unorderedEquals(['/in/C/c.png', '/in/D/d.png']));
     tidied.clear();
 
     // Cut out of a later request, so paste can bring it back.
@@ -819,6 +877,7 @@ void main() {
         (' of rise', SandyColors.light.muted),
         (' for Friday', null),
       ]);
+      later();
       await press(tester, 'dictation-use');
       expect(state.composer.text, 'Order two sacks of rice for Friday');
       expect(byKey('dictation'), findsNothing);
@@ -848,6 +907,38 @@ void main() {
       expect(slow.calls, ['start']);
     });
 
+    // Fault: a double click on the microphone where nothing has to be asked.
+    // "Use this text" then stands under the pointer.
+    testWidgets('the second half of a double press ends no recording', (
+      tester,
+    ) async {
+      final slow = capture = SlowCapture();
+      await open(tester);
+      await press(tester, 'mic');
+      slow.hear('');
+      await tester.pump();
+      later(const Duration(milliseconds: 120));
+      await press(tester, 'dictation-use');
+      expect(slow.calls, ['start']);
+      later();
+      await press(tester, 'dictation-use');
+      expect(slow.calls, ['start', 'finish']);
+    });
+
+    // Fault: the clock of the computer is set back after a dictation.
+    testWidgets('a clock that was set back does not hold a request', (
+      tester,
+    ) async {
+      await open(tester);
+      await press(tester, 'mic');
+      later();
+      await press(tester, 'dictation-use');
+      later(const Duration(hours: -1));
+      await tester.tap(byKey('send'));
+      await tester.pump();
+      expect(lastSent(host)['parts'], isNotEmpty);
+    });
+
     // Fault: the last words take a while, so the button is pressed again, and
     // Send then stands where it was. Dictation never sends.
     testWidgets('a second press on Use this text sends nothing', (
@@ -858,6 +949,7 @@ void main() {
       await press(tester, 'mic');
       slow.hear('two sacks');
       await tester.pump();
+      later();
       await tester.tap(byKey('dictation-use'));
       await tester.pump();
       expect(
@@ -988,6 +1080,7 @@ void main() {
       expect(state.composer.text, 'Hello');
 
       await press(tester, 'mic');
+      later();
       await press(tester, 'dictation-use');
       expect(find.text('No voice was heard'), findsOneWidget);
       await press(tester, 'dictation-cancel');

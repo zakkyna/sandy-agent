@@ -98,10 +98,7 @@ class FileCard extends StatelessWidget {
             fontWeight: FontWeight.w600,
           ),
         ),
-      Text(
-        facts.join(', '),
-        style: text.bodySmall!.copyWith(color: c.muted, fontFamily: monoFamily),
-      ),
+      Text(facts.join(', '), style: text.bodySmall!.copyWith(color: c.muted)),
     ];
     // The buttons stand above the changes, which can be a long list.
     final below = <Widget>[
