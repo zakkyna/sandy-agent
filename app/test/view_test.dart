@@ -1096,6 +1096,39 @@ void main() {
     }
   });
 
+  // Fault: the second look on 26 December 2026. The first message, typed on the
+  // empty start screen while nothing could receive it, landed with the top of
+  // its bubble above the view and the whole talk empty below it.
+  testWidgets('the first message stands whole when nothing can receive it', (
+    tester,
+  ) async {
+    final asked = List.filled(4, 'Make the second heading shorter.').join('\n');
+    for (final why in NoHelper.values) {
+      for (final size in [...sizes, const Size(360, 640)]) {
+        for (final language in const ['en-US', 'id-ID']) {
+          final later = _Later()..gone = why;
+          await pumpApp(
+            tester,
+            DraftStore(tempDir()),
+            size: size,
+            host: later,
+            languages: [language],
+          );
+          later.news.add(UnreachableReply(why));
+          await tester.pumpAndSettle();
+          await say(tester, asked);
+          await tester.pump(const Duration(seconds: 1));
+          await tester.pump();
+          expect(
+            top(tester, find.text(asked)),
+            greaterThan(top(tester, chat) + 16),
+            reason: '$why $size $language',
+          );
+        }
+      }
+    }
+  });
+
   // Use: a letter is pasted and sent. What becomes of it has to be seen, also
   // when it has to wait for another one.
   testWidgets('of a long message the last lines are seen', (tester) async {

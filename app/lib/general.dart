@@ -598,7 +598,15 @@ class GeneralScreenState extends State<GeneralScreen>
   double _newestTop(double height) {
     if (_newest == null) return 0;
     final talk = _talk.currentContext!.findRenderObject()! as RenderBox;
-    return math.max(_top(_newest!, talk), _top(_askedEnd, talk) - height / 3);
+    final top = _top(_newest!, talk), asked = _top(_askedEnd, talk);
+    // Where nothing can arrive nothing comes after it, so it needs no room
+    // below: one that fits stands whole.
+    if (_noHelper != null &&
+        outbox.requests.isNotEmpty &&
+        asked - top <= height) {
+      return top;
+    }
+    return math.max(top, asked - height / 3);
   }
 
   /// Where a view of this [height] has the end of the talk at its foot, and the
