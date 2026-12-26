@@ -5,6 +5,7 @@ class MainFlutterWindow: NSWindow, NSDraggingDestination {
   private var mac: SandyMac?
 
   override func awakeFromNib() {
+    stopOnDiskImage()
     let flutterViewController = FlutterViewController()
     let windowFrame = self.frame
     self.contentViewController = flutterViewController
@@ -27,6 +28,21 @@ class MainFlutterWindow: NSWindow, NSDraggingDestination {
     registerForDraggedTypes(DropDesk.types)
 
     super.awakeFromNib()
+  }
+
+  /// Opened from the disk image, Sandy would keep the image from being ejected
+  /// and be gone with it. It says what to do and ends before anything starts.
+  private func stopOnDiskImage() {
+    let volume = try? Bundle.main.bundleURL.resourceValues(forKeys: [.volumeIsReadOnlyKey])
+    guard volume?.volumeIsReadOnly == true else { return }
+    let alert = NSAlert()
+    alert.messageText =
+      Locale.preferredLanguages.first?.hasPrefix("id") == true
+      ? "Tarik Sandy ke folder Aplikasi, lalu buka dari sana."
+      : "Drag Sandy to the Applications folder, then open it there."
+    NSApp.activate(ignoringOtherApps: true)
+    alert.runModal()
+    exit(0)
   }
 
   func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
