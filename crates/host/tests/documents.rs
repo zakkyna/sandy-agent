@@ -1076,7 +1076,8 @@ fn sales(dice: &mut Dice, count: usize, what: usize) -> (Rows, Rows, Vec<usize>,
 // and gone as there are, and names as one row only what is one. A second look is
 // asked only when a row is really gone. Kept as text, Excel and Word.
 // Fault: a judge raised every sum of a list of sales, and the card said that rows
-// were gone and new, because a new sum was often the old one of another row.
+// were gone and new, because a new sum was often the old one of another row. The
+// article decides as little by itself: in some of these lists it is what changes.
 #[test]
 fn a_card_counts_what_was_done_to_a_list() {
     let mut dice = Dice(20_261_226);
