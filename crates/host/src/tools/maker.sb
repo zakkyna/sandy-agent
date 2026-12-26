@@ -14,6 +14,8 @@
 (allow sysctl-read)
 (allow file-read* file-write* (subpath (param "CACHE")) (subpath (param "OUT")))
 ; WebKit: its three helper processes, each in Apple's own sandbox.
+; On macOS 15 and 26 the one for the network can reach it even so. There only the
+; helper's own rules (native/maker.swift) keep a page from it.
 (allow mach-lookup (xpc-service-name "com.apple.WebKit.WebContent") (xpc-service-name "com.apple.WebKit.Networking") (xpc-service-name "com.apple.WebKit.GPU"))
 ; WebKit will not start its helpers without this one (found by trying). Through
 ; it a helper that was taken over could ask for a download in the background.
@@ -21,3 +23,13 @@
 ; Without this a picture comes out blank, with no error: WebKit hands the drawn
 ; page over as shared graphics memory.
 (allow iokit-open-user-client (iokit-user-client-class "IOSurfaceRootUserClient"))
+; What WebKit's page process may use only when the program that started it hands
+; it the permission, each by its name. The helper can hand these on, but uses none
+; of them itself. macOS 15 ends the page process at its start when it cannot
+; register with the system as a running program:
+(allow mach-issue-extension (require-all (extension-class "com.apple.webkit.extension.mach") (global-name "com.apple.coreservices.launchservicesd")))
+; and macOS 26 ends it at the first page when it cannot reach the compiler for the
+; graphics card. It needs both of these for that: the second lets it ask for
+; services also after its start, and Apple's sandbox for it still says which.
+(allow mach-issue-extension (require-all (extension-class "com.apple.webkit.extension.mach") (global-name "com.apple.MTLCompilerService")))
+(allow generic-issue-extension (extension-class "com.apple.webkit.mach-bootstrap"))

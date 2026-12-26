@@ -447,25 +447,43 @@ impl Turn<'_> {
 #[cfg(test)]
 mod tests {
     use super::held;
-    use std::time::{Duration, Instant};
+    use nix::libc;
+    use std::time::Duration;
+
+    /// The processor time of this thread: what else runs does not count.
+    fn worked() -> Duration {
+        let mut at = libc::timespec {
+            tv_sec: 0,
+            tv_nsec: 0,
+        };
+        // SAFETY: `at` is writable and outlives the call.
+        let read = unsafe { libc::clock_gettime(libc::CLOCK_THREAD_CPUTIME_ID, &mut at) };
+        assert_eq!(read, 0);
+        Duration::new(at.tv_sec as u64, at.tv_nsec as u32)
+    }
 
     // Use: a person has a page taken out of a book. To find out that the new PDF
     // was made from it, every line of each was searched for in the whole of the
-    // other, which took minutes for a thousand pages.
+    // other, which took minutes for a thousand pages. How long it takes depends on
+    // the computer, but four times the lines may take about four times as long,
+    // where such a search takes sixteen times.
     #[test]
     fn a_long_book_is_recognized_in_time() {
-        let words = |n: usize| (0..8).map(move |at| format!("w{}", n * 31 % 4_001 + at * 7));
+        // No word stands twice, so that nothing is found early.
         let line = |n: usize| {
-            words(n)
-                .chain([n.to_string()])
-                .collect::<Vec<_>>()
-                .join(" ")
+            let words: Vec<_> = (0..9).map(|at| format!("w{}", n * 9 + at)).collect();
+            words.join(" ")
         };
         let book: Vec<String> = (0..60_000).map(line).collect();
-        let shorter = [&book[..80], &book[120..]].concat();
-        let start = Instant::now();
-        assert_eq!(held(&shorter, &book, true), (59_959, 0));
-        assert_eq!(held(&book, &shorter, true).1, 40);
-        assert!(start.elapsed() < Duration::from_secs(20));
+        let time = |lines: usize| {
+            let book = &book[..lines];
+            let shorter = [&book[..80], &book[120..]].concat();
+            let start = worked();
+            assert_eq!(held(&shorter, book, true), (lines - 41, 0));
+            assert_eq!(held(book, &shorter, true).1, 40);
+            worked() - start
+        };
+        let (quarter, whole) = (time(15_000), time(60_000));
+        assert!(whole < quarter * 10, "{quarter:?}, then {whole:?}");
     }
 }

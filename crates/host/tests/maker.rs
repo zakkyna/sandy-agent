@@ -715,14 +715,13 @@ mod mac {
         );
     }
 
-    /// Boxes in boxes, which WebKit never finishes laying out, though it takes
-    /// little memory for it.
+    /// Columns in columns, which WebKit never finishes laying out, though it takes
+    /// little memory for it: it lays each one out again and again to make its two
+    /// sides even. Flex and grid boxes in each other hold up only macOS 27.
     fn endless() -> String {
         let mut page = String::from("x");
-        for _ in 0..26 {
-            page = format!(
-                "<div style='display:flex;flex-direction:column'><div style='display:grid'>{page}</div></div>"
-            );
+        for _ in 0..40 {
+            page = format!("<div style='columns:2'>a{page}b</div>");
         }
         page
     }
