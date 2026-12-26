@@ -89,8 +89,7 @@ void main() {
     expect(state.outbox.requests, hasLength(1));
   });
 
-  // Misuse: a taken back file stays on disk because the disk was full. Fault
-  // too.
+  // Fault: the disk is full when a file is taken back, so it could stay (U09).
   for (final restarted in [false, true]) {
     test('a revocation the list could not take is kept'
         '${restarted ? ' after a restart' : ''}', () {

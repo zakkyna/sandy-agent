@@ -516,6 +516,16 @@ void main() {
     },
     // Use: a long answer while it is written, with the way down to its end.
     'writing': (tester, stage) async => stage.host.show(turns: writes(stage)),
+    // Fault: a first-time reader on 27 December 2026. A step is done and Sandy
+    // thinks about the next one.
+    'still': (tester, stage) async => stage.host.show(
+      turns: _talk(stage.id, {
+        ...work('running'),
+        'began': now.millisecondsSinceEpoch - 16000,
+        'since': now.millisecondsSinceEpoch - 7000,
+        'steps': _steps,
+      }),
+    ),
     // Use: a job of many steps is watched.
     'nine': (tester, stage) async =>
         stage.host.show(turns: writes(stage, _nine(stage.id))),
