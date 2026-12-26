@@ -423,6 +423,7 @@ class ChatTurn extends StatelessWidget {
     return switch (work.state) {
       'running' => WorkLine(
         doingWords(t, work.doing),
+        since: work.since,
         live: true,
         steps: [stop],
       ),

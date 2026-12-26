@@ -164,6 +164,7 @@ impl Store {
     pub(crate) fn take(
         &self,
         aside: &HashMap<(String, i64), Job>,
+        now: UnixMillis,
     ) -> Result<Option<Job>, RefusalCode> {
         let mut db = self.db()?;
         let tx = self.write_tx(&mut db)?;
@@ -190,8 +191,8 @@ impl Store {
         if let Some(job) = &job {
             write(
                 &tx,
-                "UPDATE work SET state='running' WHERE id=?1",
-                [&job.id],
+                "UPDATE work SET state='running',taken=?2 WHERE id=?1",
+                params![job.id, now.0 as i64],
             )?;
         }
         err(tx.commit())?;

@@ -24,6 +24,7 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
         "005-internet.sql",
         include_str!("migrations/005-internet.sql"),
     ),
+    (6, "006-since.sql", include_str!("migrations/006-since.sql")),
 ];
 
 fn digest(text: &str) -> String {

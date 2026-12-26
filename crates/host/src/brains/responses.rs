@@ -284,8 +284,9 @@ pub enum End {
 }
 
 /// Reads an answer. It is whole only once one of the events named in `ends` has
-/// arrived.
-pub fn answer(response: http::Response, ends: &[&str]) -> End {
+/// arrived. `heard` is called for every event that brings something of the
+/// answer.
+pub fn answer(response: http::Response, ends: &[&str], heard: &dyn Fn()) -> End {
     if response.status != 200 {
         return End::Refused(response.json().unwrap_or_default());
     }
@@ -310,7 +311,15 @@ pub fn answer(response: http::Response, ends: &[&str]) -> End {
         }
         let mut event: Value = serde_json::from_str(&data).unwrap_or_default();
         data.clear();
-        match event["type"].as_str().unwrap_or_default() {
+        let kind = event["type"].as_str().unwrap_or_default();
+        // These only say that the request was taken.
+        if !matches!(
+            kind,
+            "" | "response.created" | "response.in_progress" | "response.queued"
+        ) {
+            heard();
+        }
+        match kind {
             "response.output_item.done" => items.push(event["item"].take()),
             kind if ends.contains(&kind) => {
                 let response = event["response"].take();
@@ -338,7 +347,7 @@ pub fn answer(response: http::Response, ends: &[&str]) -> End {
 /// The answer of ChatGPT, or of a program on this computer.
 pub fn step(response: http::Response, tools: &[ToolSpec]) -> Result<Step, Failure> {
     let (status, retry) = (response.status, response.retry_after);
-    match answer(response, &["response.completed"]) {
+    match answer(response, &["response.completed"], &|| {}) {
         End::Done(items, response) => whole(items, &response, tools),
         End::Refused(body) => Err(failure(Some(status), &body["error"], retry)),
         End::Failed(event) => {

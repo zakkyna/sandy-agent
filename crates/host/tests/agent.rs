@@ -2488,3 +2488,68 @@ fn what_sandy_is_reading_says_how_many_files() {
         assert_eq!(doing, json!({"kind":"read","file":"a.txt","count":5}));
     });
 }
+
+// Use: "lama sekali ya pakai openrouter free?" The line that says what Sandy
+// does says since when: since it last got further, and not counting the time the
+// job waited.
+#[test]
+fn what_sandy_does_says_since_when() {
+    struct Looking<'a> {
+        desk: &'a Desk,
+        steps: Prepared,
+        seen: std::sync::Mutex<Vec<Value>>,
+    }
+    impl Brain for Looking<'_> {
+        fn ready(&self) -> bool {
+            true
+        }
+        fn next(
+            &self,
+            rules: &str,
+            talk: &[Entry],
+            tools: &[ToolSpec],
+            stop: &dyn Cancellation,
+        ) -> Result<Step, Trouble> {
+            let since = self.desk.turn(0)["work"]["since"].clone();
+            self.seen.lock().unwrap().push(since);
+            self.desk.clock.0.fetch_add(10_000, Ordering::SeqCst);
+            self.steps.next(rules, talk, tools, stop)
+        }
+    }
+    let desk = Desk::new();
+    desk.ask("Add these up", &[]);
+    // It waited for its turn before it was begun.
+    desk.clock.0.store(1_060_000, Ordering::SeqCst);
+    let brain = Looking {
+        desk: &desk,
+        steps: Prepared::new([run("r"), Err(Trouble::Offline), say("5")]),
+        seen: Default::default(),
+    };
+    // The program takes half a minute.
+    let clock = desk.clock.clone();
+    let (begun, begins) = std::sync::mpsc::channel();
+    let (go, gone) = std::sync::mpsc::channel::<()>();
+    let gone = std::sync::Mutex::new(gone);
+    let tools = Bench::running(move |_, _, _| {
+        begun.send(()).unwrap();
+        gone.lock().unwrap().recv().unwrap();
+        clock.0.fetch_add(30_000, Ordering::SeqCst);
+        None
+    });
+    std::thread::scope(|scope| {
+        scope.spawn(|| run_until_idle(desk.workspace(), &brain, &tools));
+        begins.recv().unwrap();
+        let running = desk.turn(0)["work"]["since"].clone();
+        go.send(()).unwrap();
+        assert_eq!(running, json!(1_070_000));
+    });
+    assert_eq!(desk.turn(0)["work"]["since"], Value::Null);
+    // With no connection the job waits, and begins anew when it goes on.
+    desk.clock.0.store(2_000_000, Ordering::SeqCst);
+    run_until_idle(desk.workspace(), &brain, &tools);
+    assert_eq!(state(&desk.turn(0)).0, "finished");
+    assert_eq!(
+        *brain.seen.lock().unwrap(),
+        [json!(1_060_000), json!(1_100_000), json!(2_000_000)]
+    );
+}

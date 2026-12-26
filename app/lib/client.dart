@@ -402,6 +402,7 @@ class WorkItem {
     this.state,
     this.revision, {
     this.doing,
+    this.since,
     this.trouble,
     this.until,
     this.questions = const [],
@@ -411,6 +412,9 @@ class WorkItem {
   /// What waits for a yes or no. Answered ones are not among them.
   final List<Question> questions;
   final Doing? doing;
+
+  /// Since when that has lasted, while the job is worked on.
+  final DateTime? since;
   final Trouble? trouble;
 
   /// When a limit ends, if the maker says.
@@ -785,6 +789,7 @@ WorkItem _workItem(Map<Object?, Object?> item) {
   final doing = _as<Map<Object?, Object?>?>(item['doing']);
   final trouble = _as<Map<Object?, Object?>?>(item['trouble']);
   final until = _as<int?>(trouble?['until']);
+  final since = _as<int?>(item['since']);
   final questions = [
     for (final asked in _as<List<Object?>?>(item['questions']) ?? const [])
       _question(asked),
@@ -806,6 +811,7 @@ WorkItem _workItem(Map<Object?, Object?> item) {
             _as<String?>(doing['words']),
             _as<String?>(doing['site']),
           ),
+    since: since == null ? null : DateTime.fromMillisecondsSinceEpoch(since),
     trouble: trouble == null ? null : _as<Trouble>(_trouble[trouble['code']]),
     until: until == null ? null : DateTime.fromMillisecondsSinceEpoch(until),
     questions: questions,

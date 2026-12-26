@@ -2,9 +2,16 @@
 /// person can take.
 library;
 
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 
+import 'l10n/app_localizations.dart';
 import 'theme.dart';
+
+/// The app's clock. A test puts its own in its place.
+@visibleForTesting
+DateTime Function() workClock = DateTime.now;
 
 /// One thing the person can do here: its key, its word and what it does.
 typedef WorkStep = (String, String, VoidCallback);
@@ -17,8 +24,12 @@ class WorkLine extends StatelessWidget {
     this.attention = false,
     this.steps = const [],
     this.quiet = false,
+    this.since,
   });
   final String label;
+
+  /// Since when [label] has lasted. From a minute on the line says so.
+  final DateTime? since;
 
   /// Sandy is at work on it now.
   final bool live;
@@ -35,16 +46,24 @@ class WorkLine extends StatelessWidget {
     final c = SandyColors.of(context);
     final text = Theme.of(context).textTheme;
     final tone = attention ? c.attention : c.ink2;
-    final words = Semantics(
+    Widget say(String line) => Semantics(
       liveRegion: !quiet,
       child: Text(
-        label,
+        line,
         style: text.bodyMedium!.copyWith(
           color: tone,
           fontWeight: attention || live ? FontWeight.w600 : null,
         ),
       ),
     );
+    final t = AppLocalizations.of(context);
+    final words = switch (since) {
+      null => say(label),
+      final since => _Lasting(
+        since,
+        (minutes) => say(minutes < 1 ? label : t.doingFor(label, minutes)),
+      ),
+    };
     final buttons = Wrap(
       spacing: 4,
       children: [
@@ -97,4 +116,34 @@ class WorkLine extends StatelessWidget {
       ],
     );
   }
+}
+
+/// Built again as the whole minutes since [since] go by.
+class _Lasting extends StatefulWidget {
+  const _Lasting(this.since, this.builder);
+  final DateTime since;
+  final Widget Function(int minutes) builder;
+
+  @override
+  State<_Lasting> createState() => _LastingState();
+}
+
+class _LastingState extends State<_Lasting> {
+  late final Timer _timer;
+
+  @override
+  void initState() {
+    super.initState();
+    _timer = Timer.periodic(const Duration(seconds: 5), (_) => setState(() {}));
+  }
+
+  @override
+  void dispose() {
+    _timer.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) =>
+      widget.builder(workClock().difference(widget.since).inMinutes);
 }

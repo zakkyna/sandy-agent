@@ -7,6 +7,7 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:sandy/work.dart';
 import 'package:sandy/client.dart';
 import 'package:sandy/draft.dart';
 import 'package:sandy/ports.dart';
@@ -181,7 +182,8 @@ void main() {
     for (final words in [
       'Look this up on the internet?',
       'kurs dolar hari ini',
-      'The words go to Parallel, or to Exa if Parallel does not answer',
+      'The words go to the search service Parallel, or to Exa if Parallel does '
+          'not answer',
       'They also see your internet address. Your files are not sent.',
       'After a yes Sandy does not ask this again. You can turn search off in '
           'the menu at the top.',
@@ -236,8 +238,8 @@ void main() {
     for (final words in [
       'Cari ini di internet?',
       'Kata pencarian',
-      'Kata-kata ini dikirim ke Parallel, atau ke Exa bila Parallel tidak '
-          'menjawab',
+      'Kata-kata ini dikirim ke layanan pencari Parallel, atau ke Exa bila '
+          'Parallel tidak menjawab',
       'Mereka juga melihat alamat internet Anda. File Anda tidak dikirim.',
       'Ya, cari',
       'Tidak, jawab tanpa mencari',
@@ -259,7 +261,10 @@ void main() {
       shown('a number or an e-mail address that you did not write yourself'),
       findsOneWidget,
     );
-    expect(shown('The words go to Parallel'), findsOneWidget);
+    expect(
+      shown('The words go to the search service Parallel'),
+      findsOneWidget,
+    );
     expect(shown('does not ask this again'), findsNothing);
     // The number may be from a file, so the card cannot say that files stay.
     expect(shown('It may come from one of your files.'), findsOneWidget);
@@ -551,6 +556,9 @@ void main() {
 
   // Use: a person sees what Sandy is doing.
   testWidgets('the line says what is searched and read', (tester) async {
+    // The moment the example was made.
+    workClock = () => DateTime.fromMillisecondsSinceEpoch(1766700000000);
+    addTearDown(() => workClock = DateTime.now);
     final host = await start(tester, 'searching');
     expect(find.text('Searching for kurs dolar hari ini'), findsOneWidget);
     host.show(chatOf('reading a page'));

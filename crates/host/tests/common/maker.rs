@@ -31,6 +31,11 @@ pub enum Reply {
     /// The events, then silence until the other side leaves. `left` is told.
     Hold(Vec<Value>, std::sync::mpsc::Sender<()>),
     Raw(String),
+    /// The events one by one, this long apart. A null is a sign of life, a line
+    /// with no event in it. Ends early when the other side leaves.
+    Paced(Vec<Value>, std::time::Duration),
+    /// Not even the head of an answer, until the other side leaves.
+    Mute,
 }
 
 pub struct Maker {
@@ -219,5 +224,23 @@ fn write(mut stream: TcpStream, reply: Reply) {
             Ok(())
         }
         Reply::Raw(text) => stream.write_all(text.as_bytes()),
+        Reply::Paced(events, gap) => (|| {
+            stream.write_all(chunked("").as_bytes())?;
+            for event in events {
+                std::thread::sleep(gap);
+                let line = match event {
+                    Value::Null => ": OPENROUTER PROCESSING\n\n".to_owned(),
+                    event => data(&[event]),
+                };
+                write!(stream, "{:x}\r\n{line}\r\n", line.len())?;
+            }
+            stream.write_all(b"0\r\n\r\n")
+        })(),
+        Reply::Mute => {
+            // Not for ever, so that a test that fails ends.
+            let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(20)));
+            let _ = stream.read(&mut [0; 1]);
+            Ok(())
+        }
     };
 }

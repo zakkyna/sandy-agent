@@ -49,6 +49,10 @@ const JOBS_A_DAY: u32 = 7;
 /// The most requests one step may cost.
 pub const AT_MOST: u32 = 3;
 
+/// The longest silence of a model that another can stand in for, and of one
+/// that none can.
+pub const SILENCE: (Duration, Duration) = (Duration::from_secs(60), Duration::from_secs(300));
+
 /// What a model that cannot see is told in the place of the pictures.
 const NOT_SHOWN: &str = "(The picture could not be shown to you: no model that sees pictures answered. Go on with the text above, and tell the person what you could not check.)";
 
@@ -329,6 +333,8 @@ pub enum No {
     Failed,
     /// The model is not to be had.
     Gone,
+    /// Nothing of its answer came for too long.
+    Silent,
     /// Another model does not help.
     Trouble(Trouble),
     /// The key is not taken any more.
@@ -420,6 +426,10 @@ pub struct Asked<'a> {
     pub tools: &'a [ToolSpec],
     /// The requests this step has cost so far.
     pub requests: Cell<u32>,
+    /// [`SILENCE`], or what a test put in its place.
+    pub silence: (Duration, Duration),
+    /// Whether another model can do the job when the one asked now is left.
+    pub spare: Cell<bool>,
     /// Whether the person is still connected with this key.
     pub connected: &'a dyn Fn() -> bool,
 }
@@ -481,24 +491,32 @@ impl Asked<'_> {
         if let Some(tools) = responses::tools(self.tools, false) {
             body["tools"] = tools;
         }
-        let response = send(
-            self.base,
-            "/api/v1/responses",
-            Some(&body),
-            Some(self.key),
-            300,
-            cut,
-        )
-        .map_err(|error| {
-            if http::reached(&error) {
-                No::Failed
-            } else {
+        // A model is left early only when there is someone to ask instead.
+        let (next, last) = self.silence;
+        let spare = self.spare.get() && self.requests.get() < AT_MOST;
+        let silence = http::Silence::new(if spare { next } else { last });
+        let url = Url::parse(&format!("{}/api/v1/responses", self.base))
+            .ok_or(No::Trouble(Trouble::Offline))?;
+        let body = body.to_string();
+        let request = Request {
+            url: &url,
+            body: Some(("application/json", body.as_bytes())),
+            bearer: Some(self.key),
+            patience: last,
+        };
+        let response = http::send_watched(request, &silence, cut).map_err(|error| {
+            if !http::reached(&error) {
                 No::Trouble(Trouble::Offline)
+            } else if silence.over() {
+                No::Silent
+            } else {
+                No::Failed
             }
         })?;
         let (status, retry, reset) = (response.status, response.retry_after, response.reset);
         let used_up = || matches!(count(self.base, self.key, cut), Ok(Some(c)) if c.left == 0);
-        match responses::answer(response, &["response.completed", "response.done"]) {
+        let ends = ["response.completed", "response.done"];
+        match responses::answer(response, &ends, &|| silence.heard()) {
             End::Done(items, response) => {
                 if response["usage"]["cost"].as_f64().is_some_and(|c| c > 0.0) {
                     return Err(No::Charged);
@@ -530,6 +548,7 @@ impl Asked<'_> {
             }
             End::Refused(body) => Err(refusal(Some(status), &body["error"], retry, reset, used_up)),
             End::Failed(event) => Err(refusal(None, &event, None, None, used_up)),
+            End::Lost(Trouble::Failed) if silence.over() => Err(No::Silent),
             End::Lost(Trouble::Failed) => Err(No::Failed),
             End::Lost(trouble) => Err(No::Trouble(trouble)),
         }
