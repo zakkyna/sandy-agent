@@ -1493,7 +1493,10 @@ trailer<</Root 1 0 R>>
 %%EOF
 ";
         let job = Job::new()
-            .with("attached/a.rtf", r"{\rtf1\ansi Meeting \uc0\u-10179  on Friday}")
+            .with(
+                "attached/a.rtf",
+                r"{\rtf1\ansi Meeting \uc0\u-10179  on Friday}",
+            )
             .with("attached/a.pdf", page);
         let letter = job.read("attached/a.rtf");
         assert!(letter.contains("Meeting"), "{letter}");
