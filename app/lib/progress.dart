@@ -28,8 +28,21 @@ class Progress extends StatelessWidget {
   final VoidCallback onAll;
 
   /// So many finished steps are shown. The older ones are one line above them,
-  /// so that the present one stays in view.
-  static const _shown = 4;
+  /// so that the present one stays in view. It goes by the lines a window has
+  /// for the talk, without its header and an empty box: what is written there
+  /// and a keyboard that comes do not change it.
+  static int _shown(BuildContext context) {
+    final window = MediaQuery.sizeOf(context);
+    final scale = MediaQuery.textScalerOf(context);
+    var lines = (window.height - 145) / scale.scale(21) - 6;
+    // Most steps take two lines there.
+    if (window.width < scale.scale(300)) lines *= .6;
+    return lines >= 12
+        ? 4
+        : lines >= 9
+        ? 2
+        : 1;
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -37,7 +50,8 @@ class Progress extends StatelessWidget {
     final c = SandyColors.of(context);
     final text = Theme.of(context).textTheme;
     final work = this.work;
-    final older = steps.where((step) => step.what != null).length - _shown;
+    final older =
+        steps.where((step) => step.what != null).length - _shown(context);
     Widget row(Widget mark, Widget words, [Widget? time]) => Padding(
       padding: const EdgeInsets.only(bottom: 10),
       child: Row(

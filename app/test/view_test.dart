@@ -15,7 +15,9 @@ import 'package:material_ui/material_ui.dart';
 import 'package:sandy/client.dart';
 import 'package:sandy/composer.dart';
 import 'package:sandy/draft.dart';
+import 'package:sandy/fixtures.dart';
 import 'package:sandy/general.dart';
+import 'package:sandy/ports.dart';
 import 'package:sandy/progress.dart';
 
 import 'chat_test.dart' hide main;
@@ -169,7 +171,7 @@ Map<String, Rect> texts(WidgetTester tester) {
     }
     // Icons are letters of a font of their own.
     if (words.isEmpty || words.runes.first >= 0xE000 || !box.hasSize) continue;
-    var name = words.characters.take(16).toString();
+    var name = words.characters.take(20).toString();
     while (found.containsKey(name)) {
       name = '$name+';
     }
@@ -200,6 +202,7 @@ void main() {
     DraftStore? store,
     String language = 'en-US',
     double scale = 1,
+    Ports ports = const Ports(),
   }) async {
     host.turns = turns;
     tester.platformDispatcher.textScaleFactorTestValue = scale;
@@ -210,6 +213,7 @@ void main() {
       size: size,
       host: host,
       languages: [language],
+      ports: ports,
     );
     host.show();
     await tester.pump();
@@ -277,16 +281,21 @@ void main() {
   }
 
   // Fault: the drives of 26 December 2026. The view followed an end that grew,
-  // or stayed at an older message.
+  // or stayed at an older message. The look of 27 December 2026, R2: sent from
+  // far up in a long answer, the message was not shown.
   for (final size in sizes) {
     testWidgets('a sent message stands at the top and stays there at '
         '${size.width.round()}', (tester) async {
       double? place;
-      for (final up in const [0.0, 100.0, 700.0, 2500.0]) {
+      for (final up in const [0.0, 100.0, 700.0, 1500.0, 2500.0]) {
         for (final parts in const [2, 9, 40]) {
           final why = '$size, $up px up, $parts parts';
+          final long = {
+            ...turn('m12', 'Request 12', work: work('finished')),
+            'reply': whole(words('m12', 30)),
+          };
           host.receipt = Completer();
-          await open(tester, size, talk());
+          await open(tester, size, talk([long]));
           await drag(tester, -up);
           await say(tester, 'Twelve tips');
           place ??= under(tester);
@@ -300,6 +309,7 @@ void main() {
           await tester.pump();
           List<Object?> now(Map<String, Object?> work, [Object? reply]) =>
               talk([
+                long,
                 {...turn('h1', 'Twelve tips', work: work), 'reply': ?reply},
               ]);
           for (final next in [
@@ -326,7 +336,9 @@ void main() {
   }
 
   // Fault: the drive of 26 December 2026, D1 and D2. The steps that went and
-  // the file that came between moved what was read at the end of the work.
+  // the file that came between moved what was read at the end of the work. The
+  // look of 27 December, R7: for who read the last words, so did the line above
+  // the box when it went.
   for (final (size, scale) in [
     for (final size in sizes) (size, 1.0),
     (const Size(900, 640), 2.0),
@@ -342,6 +354,7 @@ void main() {
             for (final down in [
               0.0,
               60.0,
+              9000.0,
               // Where there is something further up to look at.
               if (before > 0) ...[700.0, -900.0],
             ]) {
@@ -380,6 +393,8 @@ void main() {
                 if (i == 1) await drag(tester, down);
               }
               await still(tester, now(written(plan.length)), why);
+              // To the last word there is.
+              if (down == 9000) await drag(tester, down);
               await still(
                 tester,
                 outcome == 'stopped'
@@ -403,16 +418,24 @@ void main() {
   }
 
   // Fault: the third look, V1. The words of an answer were taken back while
-  // they were read, and the talk went blank and then away.
+  // they were read, and the talk went blank and then away. The look of
+  // 27 December 2026, R4: so it did for a moment while a later message waited.
   testWidgets('words that are taken back never leave a blank talk', (
     tester,
   ) async {
     for (final size in sizes) {
       for (final parts in const [2, 14, 40]) {
-        for (final down in const [0.0, 250.0, 9000.0]) {
-          final why = '$size, $parts parts, $down px down';
-          List<Object?> now(Map<String, Object?> work) =>
-              talk([turn('m12', 'Twelve tips', work: work)]);
+        for (final (down, waits) in const [
+          (0.0, false),
+          (250.0, false),
+          (9000.0, false),
+          (-250.0, true),
+        ]) {
+          final why = '$size, $parts parts, $down px down, waits: $waits';
+          List<Object?> now(Map<String, Object?> work) => talk([
+            turn('m12', 'Twelve tips', work: work),
+            if (waits) turn('m13', 'And then'),
+          ], waits ? 0 : 12);
           await open(tester, size, now(running(writing: words('plan', parts))));
           await drag(tester, down);
           for (final next in [
@@ -434,11 +457,13 @@ void main() {
   });
 
   // Use: two things are asked in a row, and the first answer is read while it
-  // is still written.
+  // is still written, or an older one further up (R5 of 27 December 2026).
   testWidgets('an answer is read in peace while a later message waits', (
     tester,
   ) async {
-    for (final size in sizes) {
+    for (final (size, up) in [
+      for (final size in sizes) ...[(size, 300.0), (size, 1100.0)],
+    ]) {
       List<Object?> now(
         Map<String, Object?> work, [
         Object? reply,
@@ -454,7 +479,7 @@ void main() {
       host.show(turns: now(running(writing: words('plan', 12))));
       await tester.pump();
       expect(top(tester, find.text('And then')), closeTo(waits, .01));
-      await drag(tester, -300);
+      await drag(tester, -up);
       for (final next in [
         now(running(writing: words('plan', 14))),
         now(running(writing: words('plan', 20))),
@@ -464,7 +489,7 @@ void main() {
           running(done: const []),
         ),
       ]) {
-        await still(tester, next, '$size', below: 'And then');
+        await still(tester, next, '$size, $up px up', below: 'And then');
       }
     }
   });
@@ -502,7 +527,8 @@ void main() {
     }
   });
 
-  // Use: the answer is long and the file stands below its words.
+  // Use: the answer is long and the file stands below its words. In a low
+  // window the line stayed for good (R6 of 27 December 2026).
   testWidgets('one line leads to a file that nobody has seen yet', (
     tester,
   ) async {
@@ -510,7 +536,7 @@ void main() {
       ('en-US', 'Your file is ready: Rota.pdf', '3 files are ready'),
       ('id-ID', 'File sudah jadi: Rota.pdf', '3 file sudah jadi'),
     ]) {
-      for (final size in sizes) {
+      for (final size in [...sizes, const Size(900, 420)]) {
         for (final count in const [1, 3]) {
           final line = find.text(count == 1 ? one : three);
           List<Object?> now(Map<String, Object?> work, [Object? reply]) =>
@@ -558,7 +584,8 @@ void main() {
           await tester.pump();
           expect(byKey('show-files'), findsNothing);
           expect(byKey('show-question'), findsOneWidget);
-          // A card that is in view needs no line.
+          // A card that is in view needs no line. In a low window it is not.
+          if (size.height < 640) continue;
           await open(
             tester,
             size,
@@ -602,47 +629,65 @@ void main() {
     }
   });
 
-  // Fault: whatever comes, in whatever order, wherever the person has gone.
+  // Fault: whatever comes, in whatever order, wherever the person has gone, for
+  // one message and for two of which the first gets a long answer.
   testWidgets('no news and no scrolling ever leave a blank talk', (
     tester,
   ) async {
-    for (final (size, scale) in [
-      (const Size(900, 640), 1.0),
-      (const Size(1280, 800), 1.0),
-      (const Size(390, 844), 1.0),
-      (const Size(360, 640), 1.0),
-      (const Size(390, 844), 2.0),
-      (const Size(900, 640), 2.0),
+    for (final (size, scale, two) in [
+      for (final two in const [false, true]) ...[
+        (const Size(900, 640), 1.0, two),
+        (const Size(1280, 800), 1.0, two),
+        (const Size(390, 844), 1.0, two),
+        (const Size(360, 640), 1.0, two),
+        (const Size(390, 844), 2.0, two),
+        (const Size(900, 640), 2.0, two),
+      ],
     ]) {
       for (var seed = 0; seed < 6; seed++) {
         final chance = math.Random(seed);
         final short = chance.nextBool();
+        // Of two, the second waits until there is a long answer to the first,
+        // with little or much of a talk above them.
+        final older = two ? const [0, 1, 3, 12][chance.nextInt(4)] : 12;
+        Object? first;
         List<Object?> now(Map<String, Object?> work, [Object? reply]) => [
-          for (var i = 0; i < 12; i++)
+          for (var i = 0; i < older; i++)
             turn(
               'm$i',
               'Request $i',
               work: {...work, 'state': 'finished'}..remove('writing'),
               reply: answer(short ? 'Yes, on Friday' : words('m$i', 6)),
             ),
+          ?first,
           {
             ...turn(
-              'm12',
+              first == null ? 'm12' : 'm13',
               seed % 5 == 0 ? words('letter', 6) : 'Twelve tips',
               work: work,
             ),
             'reply': ?reply,
           },
+          if (two && first == null) turn('m13', 'And then'),
         ];
         await open(tester, size, now(running(done: const [])), scale: scale);
         for (var step = 0; step < 14; step++) {
-          final why = '$size x$scale, seed $seed, step $step';
+          final why = '$size x$scale, two: $two, seed $seed, step $step';
+          if (two && step == 7) {
+            first = turn(
+              'm12',
+              'Twelve tips',
+              work: work('finished'),
+              reply: whole(words('first', 10 + chance.nextInt(30))),
+            );
+          }
           final text = words('plan', 1 + chance.nextInt(30));
           final done = finished(chance.nextInt(9));
           if (chance.nextInt(3) > 0) {
             await tester.sendEventToBinding(
               PointerScrollEvent(
-                position: tester.getRect(chat).centerRight,
+                // At the very edge it is not over the talk.
+                position: tester.getRect(chat).centerRight - const Offset(3, 0),
                 scrollDelta: Offset(0, chance.nextInt(2400) - 1000),
               ),
             );
@@ -667,10 +712,19 @@ void main() {
               _ => now(running(done: done, writing: text)),
             },
           );
-          for (final wait in const [0, 16, 700]) {
-            await tester.pump(Duration(milliseconds: wait));
-            expect(tester.takeException(), isNull, reason: why);
-            expect(inView(tester), isNotEmpty, reason: why);
+          Future<void> look() async {
+            for (final wait in const [0, 16, 700]) {
+              await tester.pump(Duration(milliseconds: wait));
+              expect(tester.takeException(), isNull, reason: why);
+              expect(inView(tester), isNotEmpty, reason: why);
+            }
+          }
+
+          await look();
+          final toEnd = byKey('to-end');
+          if (chance.nextInt(3) == 0 && toEnd.evaluate().isNotEmpty) {
+            await tester.tap(toEnd);
+            await look();
           }
         }
       }
@@ -735,6 +789,19 @@ void main() {
     await tester.enterText(box, 'And Sunday off\nand Monday\nand Tuesday');
     await tester.pump(const Duration(seconds: 1));
     expect(tester.getRect(byKey('send')), send);
+    expect(byKey('send').hitTestable(), findsOneWidget);
+    // Fault: a random walk of 27 December 2026. A long text was taken out again
+    // under a short talk, which then ended above the place that was held.
+    await open(tester, const Size(900, 640), [
+      turn('m12', 'Twelve tips', work: work('pending')),
+    ], scale: 2);
+    for (final text in [words('letter', 3), 'Friday']) {
+      await tester.enterText(box, text);
+      for (final wait in const [0, 0, 16, 1000]) {
+        await tester.pump(Duration(milliseconds: wait));
+        expect(tester.takeException(), isNull);
+      }
+    }
     expect(byKey('send').hitTestable(), findsOneWidget);
   });
 
@@ -900,6 +967,166 @@ void main() {
         // The box keeps the keyboard, and what comes next is not followed.
         await still(tester, now(60), '$size');
         expect(byKey('to-end'), findsOneWidget);
+      }
+    }
+  });
+
+  // Fault: the look of 27 December 2026, R3. The first of two messages was
+  // finished out of sight, and the way down ended in an empty talk.
+  testWidgets('the way down goes past an answer that nobody saw', (
+    tester,
+  ) async {
+    for (final size in sizes) {
+      List<Object?> now(
+        Map<String, Object?> work, [
+        Object? reply,
+        Map<String, Object?>? next,
+      ]) => talk([
+        {...turn('m12', 'Twelve tips', work: work), 'reply': ?reply},
+        turn('m13', 'And then', work: next),
+      ]);
+      final first = words('plan', 6);
+      await open(tester, size, now(running(writing: first)));
+      await drag(tester, -2700);
+      for (final next in [
+        running(done: const []),
+        running(writing: words('other', 45)),
+      ]) {
+        host.show(turns: now(work('finished'), answer(first), next));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 200));
+      }
+      await tester.tap(byKey('to-end'));
+      for (final wait in const [0, 16, 1000]) {
+        await tester.pump(Duration(milliseconds: wait));
+        expect(tester.takeException(), isNull, reason: '$size');
+        expect(inView(tester), isNotEmpty, reason: '$size');
+      }
+      expect(part(44, 'other').hitTestable(), findsOneWidget, reason: '$size');
+    }
+  });
+
+  // Fault: the drive of 27 December 2026, F5. Files were put into the box, and
+  // it stood over the end of the answer that was just being read.
+  testWidgets('the last words stay in view while the box grows', (
+    tester,
+  ) async {
+    for (final (size, scale) in [
+      for (final size in sizes) (size, 1.0),
+      (const Size(390, 844), 2.0),
+    ]) {
+      // An answer that fits, and one that is scrolled.
+      for (final parts in const [2, 12]) {
+        final why = '$size x$scale, $parts parts';
+        final files = FixtureFiles();
+        final turns = talk([
+          turn(
+            'm12',
+            'Twelve tips',
+            work: work('finished'),
+            reply: whole(words('plan', parts), made: false, sources: false),
+          ),
+        ]);
+        await open(
+          tester,
+          size,
+          turns,
+          scale: scale,
+          ports: Ports(files: files),
+        );
+        await drag(tester, 9000);
+        final last = byKey('did').last;
+        double room() =>
+            tester.getRect(chat).bottom - tester.getRect(last).bottom;
+        final height = tester.getRect(chat).height, before = room();
+        Future<void> look(String what) async {
+          for (final wait in const [0, 0, 16, 1000]) {
+            await tester.pump(Duration(milliseconds: wait));
+            expect(room(), greaterThan(-.01), reason: '$why, $what');
+          }
+        }
+
+        await look('opened');
+        // An older request is tried again, and the line that says so comes.
+        host.show(
+          turns: [
+            ...turns.take(3),
+            turn('m3', 'Request 3', work: running(done: const [])),
+            ...turns.skip(4),
+          ],
+        );
+        await look('works');
+        expect(tester.getRect(chat).height, lessThan(height - 40), reason: why);
+        host.show(turns: turns);
+        await look('has worked');
+        files.drop(const [
+          IncomingFile('Neighbours.xlsx', 14336, '/a'),
+          IncomingFile('Rules.docx', 9000, '/b'),
+        ]);
+        await look('files');
+        await tester.enterText(box, 'One\nTwo\nThree\nFour\nFive\nSix');
+        await look('a long text');
+        expect(tester.getRect(chat).height, lessThan(height - 60), reason: why);
+        // What stood there stands there again, but for a line at most.
+        await tester.enterText(box, '');
+        await look('no text');
+        expect(room(), lessThan(before + 48 * scale + .01), reason: why);
+      }
+    }
+  });
+
+  // Fault: the drive of 27 December 2026, F4. On a phone with large letters four
+  // finished steps filled the view, and the present one was under its edge.
+  testWidgets('the present step is in view while Sandy works long', (
+    tester,
+  ) async {
+    for (final language in const ['en-US', 'id-ID']) {
+      for (final (size, scale, shown) in [
+        for (final size in sizes) (size, 1.0, 4),
+        (const Size(390, 844), 2.0, 1),
+        (const Size(900, 500), 1.0, 2),
+        (const Size(900, 450), 1.0, 1),
+      ]) {
+        for (final (done, asked) in [
+          for (final done in const [1, 3, 9]) ...[
+            (done, 'Twelve tips'),
+            (done, words('letter', 1)),
+          ],
+        ]) {
+          await open(
+            tester,
+            size,
+            talk([
+              turn(
+                'm12',
+                asked,
+                work: running(done: finished(done), doing: {'kind': 'run'}),
+              ),
+            ]),
+            language: language,
+            scale: scale,
+          );
+          final why = '$size x$scale, $language, $done steps, $asked';
+          final present = find.descendant(
+            of: find.byType(Progress),
+            matching: find.byWidgetPredicate(
+              (w) => w is Text && w.style?.fontWeight == FontWeight.w600,
+            ),
+          );
+          expect(
+            tester.getRect(present).bottom,
+            lessThanOrEqualTo(tester.getRect(chat).bottom),
+            reason: why,
+          );
+          expect(
+            find.descendant(
+              of: find.byType(Progress),
+              matching: find.byIcon(Icons.check),
+            ),
+            findsNWidgets(math.min(done, shown)),
+            reason: why,
+          );
+        }
       }
     }
   });

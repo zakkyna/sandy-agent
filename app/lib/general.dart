@@ -83,7 +83,7 @@ class GeneralScreenState extends State<GeneralScreen>
   final composer = ComposerController();
   final _focus = FocusNode(debugLabel: 'composer');
   final _scroll = ScrollController();
-  late final _chatScroll = TalkScroll(_furthest);
+  late final _chatScroll = TalkScroll(_reach);
 
   /// Stands on the question that has waited longest, on the files made for the
   /// newest message, on what the talk has from [_first] on, where the newest
@@ -595,10 +595,15 @@ class GeneralScreenState extends State<GeneralScreen>
     return math.max(_top(_newest!, talk), _top(_askedEnd, talk) - height / 3);
   }
 
-  /// The view may stand with the newest message at its top though the talk ends
-  /// above its foot, but nowhere below that.
-  double _furthest(double height, double full) =>
-      _first == _boxEnd ? _boxPlace : math.max(full, _newestTop(height));
+  /// Where a view of this [height] has the end of the talk at its foot, and the
+  /// furthest it may go: the newest message may stand at its top though the talk
+  /// ends above its foot.
+  (double, double) _reach(double height) {
+    if (_first == _boxEnd) return (_boxPlace, _boxPlace);
+    final talk = _talk.currentContext!.findRenderObject()! as RenderBox;
+    final end = _top(_boxScrolls ? _boxEnd : _talkEnd, talk) - height;
+    return (end, math.max(end, _newestTop(height)));
+  }
 
   /// From now on the talk grows from [row], which stays where it is. Of a box
   /// that is written in the end is seen, where Send is.
@@ -650,12 +655,13 @@ class GeneralScreenState extends State<GeneralScreen>
   void _lookAround() {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || _view == null) return;
-      // What still changes and is looked at is not moved by it: an earlier answer
-      // that is being written, or the box somebody writes in.
-      final running = _running, row = _keys[running?.messageId];
+      // What is looked at is not moved by what still changes: an earlier answer
+      // that is being written, there or below it, or the box somebody writes in.
+      final row = _keys[(_running ?? _asking)?.messageId];
+      final piece = row?.currentContext?.findRenderObject() as RenderBox?;
       final first = _writes && _seen(_composerKey, 1)
           ? _boxEnd
-          : _seen(row, 1)
+          : piece != null && _top(row!, _view!) + piece.size.height > 0
           ? row
           : _newest;
       if (first != null &&
@@ -665,12 +671,14 @@ class GeneralScreenState extends State<GeneralScreen>
         _growFrom(first);
       }
       final question = _asking != null && !_seen(_openQuestion);
-      // Its name stands under its page.
-      if (_seen(_madeFiles, 240)) _filesSeen = _chat.turns.last.messageId;
+      // Its name stands under its page. A low window has less room than that.
+      if (_seen(_madeFiles, math.min(240, _view!.size.height * .8))) {
+        _filesSeen = _chat.turns.last.messageId;
+      }
       final files =
           _madeFiles.currentContext != null &&
           _filesSeen != _chat.turns.last.messageId;
-      final endAway = _below > MediaQuery.textScalerOf(context).scale(24);
+      final endAway = _below > _chatScroll.line;
       if (endAway != _endAway ||
           question != _questionAway ||
           files != _filesAway) {
@@ -1713,6 +1721,7 @@ class GeneralScreenState extends State<GeneralScreen>
     final notice = _noticeView(context);
 
     final scale = MediaQuery.textScalerOf(context);
+    _chatScroll.line = scale.scale(24);
     final composerBox = _composerBox(context, constraints);
     final extras = _extras(context);
     Widget scrolling(List<Widget> children) => ListView(
