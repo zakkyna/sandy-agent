@@ -527,7 +527,8 @@ let paginate = #"""
     const below = boxes.filter(([top, bottom]) => Math.abs(top - at) < 1.5 && bottom > at + 1.5).map(([top, bottom]) => bottom - top);
     const above = shown.filter(([, bottom]) => bottom > from + 1 && bottom <= at + 1), near = Math.max(...above.map(strip => strip[1]));
     const top = Math.min(...above.filter(strip => strip[1] > near - 1).map(strip => strip[0])), before = Math.max(from, ...above.map(strip => strip[1]).filter(bottom => bottom <= top + 1));
-    if (!below.length || !above.length || at - top > edge || top - before < at - near - 1) return at;
+    // With nothing above it on its page, it would go to the next page for ever.
+    if (!below.length || !above.length || before === from || at - top > edge || top - before < at - near - 1) return at;
     if (boxes.some(([, bottom]) => Math.abs(bottom - near) < 1) && Math.max(...below) < (at - top) * 4) return at;
     return Math.abs(lowest(from, top) - top) < 1.5 && holding(from, top) ? top : at;
   };

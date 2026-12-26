@@ -350,6 +350,7 @@ mod mac {
             ("iframe", "src"),
             ("frame", "src"),
             ("object", "data"),
+            ("object type=application/pdf", "data"),
             ("embed", "src"),
             ("video autoplay preload=auto", "src"),
             ("video", "poster"),
@@ -1917,6 +1918,11 @@ mod mac {
             }
             assert!(read.contains("[page 2"), "{read}");
         }
+        // Use: phone pictures in frames, each under its title. Fault: a title that stood
+        // first on its page was to go to the next one, again and again.
+        let phone = "<div>Screen</div><div style='border:1px solid'><svg width=300 height=1000 style='display:block'><rect width=300 height=1000 fill=teal /></svg></div>".repeat(3);
+        let said = job.make(json!({"name": "a.pdf", "html": format!("<!doctype html><style>body{{margin:0;line-height:20px}}</style><div style='background:#eee'>{phone}</div>")}));
+        assert!(said.contains(": 6 pages,"), "{said}");
         // A part as tall as a screen that shows most of itself begins where it is.
         let said = job.make(json!({"name": "a.pdf", "html": "<div style='background:#246;height:360px'>Summer camp</div><div style='background:#eee;min-height:100vh'>We swim.</div>"}));
         assert!(said.contains(": 1 page,"), "{said}");
