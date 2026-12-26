@@ -719,7 +719,8 @@ mod mac {
     /// little memory for it.
     fn endless() -> String {
         let mut page = String::from("x");
-        for _ in 0..26 {
+        // Every level doubles the time. At 26 a fast Mac was done in 30 seconds.
+        for _ in 0..40 {
             page = format!(
                 "<div style='display:flex;flex-direction:column'><div style='display:grid'>{page}</div></div>"
             );
