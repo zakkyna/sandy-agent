@@ -572,7 +572,10 @@ impl Tools for Toolbox {
                 let Ok(job) = Job::new(folder) else {
                     return Vec::new();
                 };
-                let compared = ["original", "new"].map(|name| &call.arguments[name]);
+                let compared = ["original", "new"]
+                    .iter()
+                    .filter(|_| call.tool == compare::NAME)
+                    .map(|name| &call.arguments[name]);
                 call.arguments["paths"]
                     .as_array()
                     .into_iter()

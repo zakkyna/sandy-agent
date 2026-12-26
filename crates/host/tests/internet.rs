@@ -523,6 +523,15 @@ fn an_address_of_a_page_or_a_draft_is_not_said_to_stand_in_a_file() {
         ("r1", vec![both(json!({}))]),
         ("r1", vec![both(json!({"offset":5}))]),
         ("r1", vec![both(json!({"look":true}))]),
+        // A name that read_file does not take brings no file.
+        (
+            "r1",
+            vec![call(
+                "r1",
+                "read_file",
+                json!({"paths":["work/page-1.txt"],"original":"attached/surat.txt"}),
+            )],
+        ),
         ("c1", compared.into()),
     ] {
         let desk = Desk::new();
