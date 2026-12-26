@@ -9,7 +9,6 @@ import 'package:flutter/rendering.dart' show Selectable;
 import 'package:material_ui/material_ui.dart';
 
 import 'client.dart';
-import 'place.dart';
 import 'theme.dart';
 import 'work.dart' show TextCaret;
 
@@ -24,8 +23,6 @@ final _heading = RegExp(r'^#{1,6}\s+(\S.*)?$');
 const _maxCells = 2000;
 // The line under a table's head holds a dash and only these.
 final _rule = RegExp(r'^[\s:|-]*$');
-// Also when the last words are bold.
-final _colon = RegExp(r':[*_`\s]*$');
 final _inline = RegExp(
   // Lengths are bounded, or a long run of brackets is searched again and again.
   r'!?\[([^\]\n]{0,500})\]\(([^)\s]{0,2000})(?:\s[^)\n]{0,500})?\)'
@@ -59,7 +56,13 @@ final _address = RegExp(
 
 /// An address in brackets says where something comes from. The list of sources
 /// opens the page, so in the text its site is enough. Any other stays as it is.
-String citedBySite(String text, Iterable<Source> sources) {
+///
+/// Without [sources] the words are still being written and nobody can say yet
+/// what is one. Each is taken for one then, so that no line moves at the end.
+String citedBySite(String text, Iterable<Source>? sources) {
+  if (sources == null) {
+    return _short(text, (one) => _site(Uri.tryParse(one)?.host ?? one));
+  }
   String plain(String address) {
     final uri = Uri.tryParse(address);
     if (uri == null) return address;
@@ -108,30 +111,20 @@ String _short(String text, String? Function(String address) siteOf) {
 String _site(String host) => host.startsWith('www.') ? host.substring(4) : host;
 
 class AnswerText extends StatefulWidget {
-  const AnswerText(this.source, {this.files = const [], super.key})
-    : finished = true,
-      caret = false;
+  const AnswerText(this.source, {super.key}) : finished = true, caret = false;
 
   /// Words that are no answer yet, drawn fainter than one: with [caret] they
   /// are still coming, without it the person stopped them.
   AnswerText.unfinished(String words, {this.caret = false, super.key})
     : source = '${words.trimRight()}$_caret',
-      files = const [],
       finished = false;
   final String source;
   final bool finished, caret;
 
-  /// Stand where a person looks first: after the first paragraph. A text that
-  /// starts with something else, or whose first paragraph ends in a colon and so
-  /// belongs to what comes next, stays whole below them.
-  final List<Widget> files;
-
   @override
   State<AnswerText> createState() => _AnswerTextState();
 
-  /// The blocks, and how many stand above the files: a first paragraph, when
-  /// it stands by itself, or none.
-  (List<Widget>, int) _blocks(BuildContext context) {
+  List<Widget> _blocks(BuildContext context) {
     final c = SandyColors.of(context);
     var style = Theme.of(context).textTheme.bodyLarge!;
     if (!finished) style = style.copyWith(color: c.muted);
@@ -159,14 +152,19 @@ class AnswerText extends StatefulWidget {
       column = math.max(column, painter.width + 6);
       painter.dispose();
     }
-    var opening = 0;
 
     // Not a Text, which would keep a marking of its own beside [_Marking].
-    Widget rich(String words, TextStyle base) => Builder(
+    final base = MediaQuery.boldTextOf(context)
+        ? const TextStyle(fontWeight: FontWeight.bold)
+        : null;
+    Widget rich(String words, TextStyle style) => Builder(
       builder: (context) => MouseRegion(
         cursor: SystemMouseCursors.text,
         child: RichText(
-          text: TextSpan(style: base, children: _spans(words, mono, caret)),
+          text: TextSpan(
+            style: style.merge(base),
+            children: _spans(words, mono, caret),
+          ),
           textScaler: MediaQuery.textScalerOf(context),
           selectionRegistrar: SelectionContainer.maybeOf(context),
           selectionColor: DefaultSelectionStyle.of(context).selectionColor,
@@ -175,7 +173,6 @@ class AnswerText extends StatefulWidget {
     );
     void flush() {
       if (paragraph.isEmpty) return;
-      if (blocks.isEmpty && !paragraph.last.contains(_colon)) opening = 1;
       blocks.add(rich(paragraph.join('\n'), style));
       paragraph.clear();
     }
@@ -296,7 +293,7 @@ class AnswerText extends StatefulWidget {
       }
     }
     flush();
-    return (blocks, opening);
+    return blocks;
   }
 
   static List<InlineSpan> _spans(String words, TextStyle mono, bool caret) {
@@ -355,58 +352,21 @@ class _AnswerTextState extends State<AnswerText> {
   }
 
   @override
-  Widget build(BuildContext context) {
-    final files = widget.files;
-    final (blocks, at) = widget._blocks(context);
-    final children = <Widget>[
-      for (final (i, block) in blocks.indexed)
-        // Each stays what it is when a file comes to stand between them.
-        Measured(
-          key: ValueKey(i),
-          child: Padding(
-            padding: EdgeInsets.only(top: i == 0 ? 0 : 8),
-            child: block,
-          ),
-        ),
-    ];
-    if (files.isNotEmpty) {
-      children.insert(
-        at,
-        // A card is not part of the words a person selects and copies.
-        SelectionContainer.disabled(
-          child: Padding(
-            // Nothing below them, no space below them.
-            padding: EdgeInsets.only(
-              bottom: at == children.length
-                  ? 0
-                  : at == 0
-                  ? 16
-                  : 8,
+  Widget build(BuildContext context) => SelectionArea(
+    child: SelectionContainer(
+      delegate: _marking,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          for (final (i, block) in widget._blocks(context).indexed)
+            Padding(
+              padding: EdgeInsets.only(top: i == 0 ? 0 : 8),
+              child: block,
             ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                for (final (i, file) in files.indexed)
-                  Padding(
-                    padding: EdgeInsets.only(top: at + i == 0 ? 0 : 16),
-                    child: file,
-                  ),
-              ],
-            ),
-          ),
-        ),
-      );
-    }
-    return SelectionArea(
-      child: SelectionContainer(
-        delegate: _marking,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: children,
-        ),
+        ],
       ),
-    );
-  }
+    ),
+  );
 }
 
 /// Marked words stay the same ones while others are added or moved. Flutter

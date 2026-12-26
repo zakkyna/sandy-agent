@@ -1195,37 +1195,106 @@ void main() {
       expect(host.controls, ['stop']);
     });
 
-    // Use: the answer is there. What was done is one line, not the whole list.
-    testWidgets('no list of steps stays after the answer', (tester) async {
-      await open(
-        tester,
-        turns: [turn('m1', 'Make the rota', work: running(steps: steps))],
-      );
-      expect(find.byType(Progress), findsOneWidget);
-      host.show(
-        turns: [
+    // Fault: the drive of 26 December 2026. The steps went when the answer was
+    // there, and what was read moved up by their height.
+    testWidgets('the steps stay with the answer until the next message', (
+      tester,
+    ) async {
+      for (final (language, wrote) in const [
+        ('en-US', 'Writing the answer'),
+        ('id-ID', 'Menulis jawaban'),
+      ]) {
+        for (final (last, reply) in [
+          (work('finished'), answer('The rota is ready.')),
+          (
+            {...work('stopped'), 'steps': steps, 'writing': 'The rota is'},
+            null,
+          ),
+        ]) {
+          await open(
+            tester,
+            language: language,
+            turns: [
+              turn(
+                'm1',
+                'Make the rota',
+                work: {
+                  ...running(steps: steps, writing: 'The rota'),
+                  'since': 1766700000000,
+                },
+              ),
+            ],
+          );
+          final all = tester.getSize(find.byType(Progress));
+          expect(find.text(wrote), findsOneWidget);
+          now = DateTime.fromMillisecondsSinceEpoch(1766700000000 + 23000);
+          host.show(
+            turns: [
+              {...turn('m1', 'Make the rota', work: last), 'reply': ?reply},
+            ],
+          );
+          await tester.pumpAndSettle();
+          expect(find.byType(WorkingLine), findsNothing);
+          // It is a step like the others now, with its seconds.
+          expect(tester.getSize(find.byType(Progress)), all);
+          expect(find.text(wrote), findsOneWidget);
+          expect(find.textContaining('Rota.pdf'), findsOneWidget);
+          expect(find.textContaining('23 '), findsOneWidget);
+          expect(
+            find.byIcon(Icons.stop_rounded),
+            reply == null ? findsOneWidget : findsNothing,
+          );
+          host.receipt = Completer();
+          await say(tester, 'Now for July');
+          await tester.pump(const Duration(seconds: 1));
+          expect(find.byType(Progress, skipOffstage: false), findsNothing);
+          await open(tester, language: language, turns: host.turns);
+          expect(find.byType(Progress, skipOffstage: false), findsNothing);
+        }
+      }
+    });
+
+    // Use: Sandy looks through many files, and the present step was far below
+    // the edge.
+    testWidgets('of many steps the last four are shown', (tester) async {
+      for (final (language, one, five) in const [
+        ('en-US', '1 earlier step', '5 earlier steps'),
+        ('id-ID', '1 langkah sebelumnya', '5 langkah sebelumnya'),
+      ]) {
+        List<Object?> now(int done) => [
           turn(
             'm1',
-            'Make the rota',
-            work: work('finished'),
-            reply: answer(
-              'The rota is ready.',
-              did: [
-                {
-                  'kind': 'read',
-                  'times': 1,
-                  'files': ['a.csv'],
-                },
+            'Add them up',
+            work: running(
+              steps: [
+                for (var i = 0; i < done; i++)
+                  {'kind': 'read', 'file': '$i.csv', 'millis': 900},
               ],
+              doing: {'kind': 'run'},
             ),
           ),
-        ],
-      );
-      await tester.pumpAndSettle();
-      expect(find.byType(Progress), findsNothing);
-      expect(find.byType(WorkingLine), findsNothing);
-      expect(find.text('9 seconds'), findsNothing);
-      expect(find.textContaining('a.csv'), findsOneWidget);
+        ];
+        await open(tester, language: language, turns: now(4));
+        expect(byKey('older-steps'), findsNothing);
+        host.show(turns: now(5));
+        await tester.pump();
+        await tester.pump();
+        expect(find.text(one), findsOneWidget);
+        host.show(turns: now(9));
+        await tester.pump();
+        await tester.pump();
+        expect(find.textContaining('.csv'), findsNWidgets(4));
+        expect(find.textContaining('4.csv'), findsNothing);
+        final line = tester.getTopLeft(find.text(five));
+        await tester.tap(find.text(five));
+        await tester.pump();
+        await tester.pump();
+        expect(find.textContaining('.csv'), findsNWidgets(9));
+        expect(tester.getTopLeft(find.text(five)), line);
+        await tester.tap(find.text(five));
+        await tester.pump();
+        expect(find.textContaining('.csv'), findsNWidgets(4));
+      }
     });
 
     // Fault: a program that knows none of the new fields.

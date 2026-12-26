@@ -14,7 +14,6 @@ import 'computer.dart';
 import 'draft.dart';
 import 'l10n/app_localizations.dart';
 import 'markdown.dart';
-import 'place.dart';
 import 'ports.dart';
 import 'progress.dart';
 import 'question.dart';
@@ -45,6 +44,10 @@ class Chat extends ChangeNotifier {
   /// The questions whose answer is on its way or stored, and those whose answer
   /// was not stored.
   final answering = <String>{}, lost = <String>{};
+
+  /// What was done for a message, as far as the app saw it being worked on. It
+  /// stays above the answer until the next message is sent.
+  final steps = <String, List<DoneStep>>{};
 
   /// By file. An empty one reads as a picture that is not available.
   final pictures = <String, ImageProvider>{};
@@ -86,6 +89,27 @@ class Chat extends ChangeNotifier {
   };
 
   void take(ChatReply next) {
+    final was = {for (final turn in turns) turn.messageId: turn.work};
+    for (final ChatEntry(messageId: id, :work, :reply) in next.turns) {
+      final before = was[id];
+      if (work?.state == 'running') {
+        steps[id] = work!.steps;
+      } else if (steps[id] case final seen? when before?.state != work?.state) {
+        // What Sandy thinks belongs to the step it leads to, here the answer.
+        final since = before?.doing == null ? before?.since : null;
+        steps[id] = [
+          // An answered job no longer says them.
+          ...work == null || work.steps.isEmpty
+              ? seen.where((step) => step.what != null)
+              : work.steps,
+          if (reply != null || work?.writing != null)
+            DoneStep(
+              null,
+              since == null ? null : workClock().difference(since),
+            ),
+        ];
+      }
+    }
     turns = next.turns;
     brain = next.brain;
     search = next.search;
@@ -105,6 +129,12 @@ class Chat extends ChangeNotifier {
     }
     notifyListeners();
   }
+
+  /// A message was sent, so what was done for those before it goes.
+  void forgetSteps() => steps.removeWhere(
+    (id, _) =>
+        turns.any((t) => t.messageId == id && t.work?.state != 'running'),
+  );
 
   /// Whether the card of this file shows a picture.
   static bool hasPicture(MadeFile file) =>
@@ -245,7 +275,8 @@ class ChatTurn extends StatelessWidget {
     required this.onAnswer,
     this.onSource,
     this.free = false,
-    this.wordsKey,
+    this.askedEnd,
+    this.filesKey,
     this.questionKey,
   });
   final void Function(WorkItem work, Question question, bool yes) onAnswer;
@@ -253,8 +284,12 @@ class ChatTurn extends StatelessWidget {
   /// Opens a source in the browser. Null where no page can be opened.
   final ValueChanged<Uri>? onSource;
 
-  /// Put on the first open question, to lead the person there.
-  final Key? questionKey;
+  /// Put on the first open question and on the made files, to lead the person
+  /// there.
+  final Key? questionKey, filesKey;
+
+  /// Put where the message ends and what Sandy does begins.
+  final Key? askedEnd;
   final ChatEntry turn;
   final Chat chat;
 
@@ -277,28 +312,36 @@ class ChatTurn extends StatelessWidget {
   /// Asked for where all files of the answer go onto this computer.
   final VoidCallback onAll;
 
-  /// Put on the words of the answer, from the first that are written on, so
-  /// that they stay the same ones: what is marked in them stays marked.
-  final Key? wordsKey;
-
   /// Null where no page can be opened.
   final VoidCallback? onUsage;
 
   /// The free models are the way in use, so the words are theirs.
   final bool free;
 
+  /// Everything stands in the order in which it came, so that nothing is ever
+  /// put between what is being read: the message, what was done for it, the
+  /// words, the files, the sources and the closing line.
   @override
   Widget build(BuildContext context) {
-    final reply = turn.reply;
+    final reply = turn.reply, work = turn.work;
     final c = SandyColors.of(context);
     final text = Theme.of(context).textTheme;
     final t = AppLocalizations.of(context);
     final files = reply?.files ?? const <MadeFile>[];
     final id = turn.messageId;
-    final inFolders = files.any((file) => file.folder.isNotEmpty);
-    final folded = files.length > _filesShown && !chat.unfolded.contains(id);
-    final save = onSave;
-    Widget below(Widget child, [double gap = 12]) => Padding(
+    final running = work?.state == 'running';
+    final steps = chat.steps[id];
+    final looked = steps?.any((one) => one.what?.kind == ToolKind.internet);
+    // Until they are an answer nobody can say which address is a source, only
+    // whether there can be one.
+    final words = citedBySite(
+      reply?.text ?? work?.writing ?? '',
+      reply == null && (looked ?? false)
+          ? null
+          : reply?.web?.sources ?? const [],
+    );
+    Widget below(Widget child, {double gap = 12, Key? key}) => Padding(
+      key: key,
       padding: EdgeInsets.only(top: gap),
       child: child,
     );
@@ -313,88 +356,42 @@ class ChatTurn extends StatelessWidget {
             all: chat.unfolded.contains(('said', id)),
             onAll: () => onUnfold(('said', id)),
           ),
-          if (reply != null) ...[
-            if (reply.text.trim().isNotEmpty || reply.files.isNotEmpty)
-              below(
-                AnswerText(
-                  key: wordsKey,
-                  citedBySite(reply.text, reply.web?.sources ?? const []),
-                  files: [
-                    if (inFolders)
-                      FolderSet(
-                        files: files,
-                        isOpen: (folder) =>
-                            chat.unfolded.contains(('folder', id, folder)),
-                        onFolder: (folder) => onUnfold(('folder', id, folder)),
-                        onOpen: onOpen,
-                        onReveal: onReveal,
-                        onAll: onAll,
-                        changesOpen: (file) =>
-                            chat.unfolded.contains(('changes', file.fileId)),
-                        onChanges: (file) => onUnfold(('changes', file.fileId)),
-                        onSave: save,
-                        onShow: onShow,
-                        kept: (file) => chat.kept[file?.fileId ?? id],
-                        saving: (file) =>
-                            chat.saving.contains(file?.fileId ?? id),
-                        // What the chat shows, above the box.
-                        room: room - 150,
-                        listOpen: chat.unfolded.contains(('list', id)),
-                        onList: () => onUnfold(('list', id)),
-                      )
-                    else ...[
-                      if (files.length > 1)
-                        AllFiles(
-                          count: files.length,
-                          onOpen: onAll,
-                          onSave: save == null ? null : () => save(null),
-                          onShow: onShow,
-                          kept: chat.kept[id],
-                          saving: chat.saving.contains(id),
-                        ),
-                      for (final file in folded ? files.take(1) : files)
-                        FileCard(
-                          key: ValueKey(file.fileId),
-                          file: file,
-                          hasPicture: Chat.hasPicture(file),
-                          // In a low window the page gives way, so that the
-                          // name and Open are seen with the first sentence.
-                          // What is taken off is the box and that sentence
-                          // and the slip.
-                          pageHeight: (room - 420).clamp(104, 360),
-                          picture: chat.pictures[file.fileId],
-                          onOpen: () => onOpen(file),
-                          onReveal: () => onReveal(file),
-                          changesOpen: chat.unfolded.contains((
-                            'changes',
-                            file.fileId,
-                          )),
-                          onChanges: () => onUnfold(('changes', file.fileId)),
-                          onSave: save == null ? null : () => save(file),
-                          onShow: onShow,
-                          kept: chat.kept[file.fileId],
-                          saving: chat.saving.contains(file.fileId),
-                          // Said once for a set, above its cards.
-                          saysOpenOnlyLooks: files.length == 1,
-                        ),
-                      if (files.length > _filesShown)
-                        Align(
-                          alignment: AlignmentDirectional.centerStart,
-                          child: TextButton(
-                            key: Key('all-files-$id'),
-                            onPressed: () => onUnfold(id),
-                            child: Text(
-                              folded
-                                  ? t.moreFiles(files.length - 1)
-                                  : t.fewerFiles,
-                            ),
-                          ),
-                        ),
-                    ],
-                  ],
-                ),
-                16,
+          SizedBox(key: askedEnd),
+          if (steps != null)
+            below(
+              Progress(
+                steps,
+                work: work,
+                all: chat.unfolded.contains(('steps', id)),
+                onAll: () => onUnfold(('steps', id)),
               ),
+              gap: 20,
+            ),
+          if (words.trim().isNotEmpty)
+            below(
+              reply != null
+                  ? AnswerText(words)
+                  : AnswerText.unfinished(words, caret: running),
+              // They stay the same ones: what is marked in them stays marked.
+              key: const ValueKey('words'),
+              gap: 16,
+            ),
+          if (files.isNotEmpty)
+            below(
+              Column(
+                key: filesKey,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  for (final (i, card) in _cards(context, files).indexed)
+                    Padding(
+                      padding: EdgeInsets.only(top: i == 0 ? 0 : 16),
+                      child: card,
+                    ),
+                ],
+              ),
+              gap: 16,
+            ),
+          if (reply != null) ...[
             if (reply.wordsMissing)
               below(Text(t.wordsMissing, style: text.bodyMedium)),
             if (reply.leftOut.isNotEmpty)
@@ -405,7 +402,7 @@ class ChatTurn extends StatelessWidget {
                 ),
               ),
             if (reply.web case WebUse(:final sources) when sources.isNotEmpty)
-              below(_Sources(sources, onSource), 16),
+              below(_Sources(sources, onSource), gap: 16),
             below(
               Text(
                 didWords(t, reply.did, reply.web),
@@ -413,14 +410,85 @@ class ChatTurn extends StatelessWidget {
                 style: text.bodySmall!.copyWith(color: c.muted),
               ),
             ),
-          ] else
+          ] else if (!running)
             below(_standing(context)),
         ],
       ),
     );
   }
 
-  /// Where a job without an answer stands.
+  /// The files Sandy made: each as a card, or sorted as one set.
+  List<Widget> _cards(BuildContext context, List<MadeFile> files) {
+    final t = AppLocalizations.of(context);
+    final id = turn.messageId;
+    final folded = files.length > _filesShown && !chat.unfolded.contains(id);
+    final save = onSave;
+    if (files.any((file) => file.folder.isNotEmpty)) {
+      return [
+        FolderSet(
+          files: files,
+          isOpen: (folder) => chat.unfolded.contains(('folder', id, folder)),
+          onFolder: (folder) => onUnfold(('folder', id, folder)),
+          onOpen: onOpen,
+          onReveal: onReveal,
+          onAll: onAll,
+          changesOpen: (file) =>
+              chat.unfolded.contains(('changes', file.fileId)),
+          onChanges: (file) => onUnfold(('changes', file.fileId)),
+          onSave: save,
+          onShow: onShow,
+          kept: (file) => chat.kept[file?.fileId ?? id],
+          saving: (file) => chat.saving.contains(file?.fileId ?? id),
+          // What the chat shows, above the box.
+          room: room - 150,
+          listOpen: chat.unfolded.contains(('list', id)),
+          onList: () => onUnfold(('list', id)),
+        ),
+      ];
+    }
+    return [
+      if (files.length > 1)
+        AllFiles(
+          count: files.length,
+          onOpen: onAll,
+          onSave: save == null ? null : () => save(null),
+          onShow: onShow,
+          kept: chat.kept[id],
+          saving: chat.saving.contains(id),
+        ),
+      for (final file in folded ? files.take(1) : files)
+        FileCard(
+          key: ValueKey(file.fileId),
+          file: file,
+          hasPicture: Chat.hasPicture(file),
+          // In a low window the page gives way, so that the name and Open are
+          // seen with it. What is taken off is the box and the slip.
+          pageHeight: (room - 420).clamp(104, 360),
+          picture: chat.pictures[file.fileId],
+          onOpen: () => onOpen(file),
+          onReveal: () => onReveal(file),
+          changesOpen: chat.unfolded.contains(('changes', file.fileId)),
+          onChanges: () => onUnfold(('changes', file.fileId)),
+          onSave: save == null ? null : () => save(file),
+          onShow: onShow,
+          kept: chat.kept[file.fileId],
+          saving: chat.saving.contains(file.fileId),
+          // Said once for a set, above its cards.
+          saysOpenOnlyLooks: files.length == 1,
+        ),
+      if (files.length > _filesShown)
+        Align(
+          alignment: AlignmentDirectional.centerStart,
+          child: TextButton(
+            key: Key('all-files-$id'),
+            onPressed: () => onUnfold(id),
+            child: Text(folded ? t.moreFiles(files.length - 1) : t.fewerFiles),
+          ),
+        ),
+    ];
+  }
+
+  /// Where a job stands that has no answer and is not being worked on.
   Widget _standing(BuildContext context) {
     final t = AppLocalizations.of(context);
     final work = turn.work;
@@ -433,11 +501,6 @@ class ChatTurn extends StatelessWidget {
     WorkStep retry() =>
         ('retry', t.retry, () => onControl(work, WorkControl.resume));
     return switch (work.state) {
-      // How long, and the way to stop it, stand above the box.
-      'running' => Padding(
-        padding: const EdgeInsets.only(top: 8),
-        child: Progress(work, wordsKey: wordsKey),
-      ),
       'pending' => WorkLine(t.workPending, steps: [cancel]),
       'pending_inputs' => WorkLine(t.workPendingInputs, steps: [cancel]),
       'interrupted' => WorkLine(t.workInterrupted, steps: [stop]),
@@ -448,20 +511,7 @@ class ChatTurn extends StatelessWidget {
           stop,
         ],
       ),
-      'stopped' => switch (work.writing) {
-        null => WorkLine(t.workStopped),
-        // What the person was reading when they stopped it.
-        final words => Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Padding(
-              padding: const EdgeInsets.symmetric(vertical: 8),
-              child: AnswerText.unfinished(words, key: wordsKey),
-            ),
-            WorkLine(t.workStopped),
-          ],
-        ),
-      },
+      'stopped' => WorkLine(t.workStopped),
       'finished' => WorkLine(t.workFinished),
       // Where "Sandy is thinking" stands otherwise, one card a question.
       'needs_permission' => Column(
@@ -666,53 +716,51 @@ class RequestBubble extends StatelessWidget {
           ?names[ref.id],
     ];
     final folded = files.length > _filesShown && !all;
-    return Measured(
-      child: LayoutBuilder(
-        builder: (context, room) => Align(
-          alignment: AlignmentDirectional.centerEnd,
-          child: Container(
-            constraints: BoxConstraints(maxWidth: room.maxWidth * .76),
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-            decoration: BoxDecoration(
-              color: c.docket,
-              borderRadius: BorderRadius.circular(16),
-            ),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                if (files.isNotEmpty)
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 6),
-                    child: Wrap(
-                      spacing: 8,
-                      runSpacing: 4,
-                      children: [
-                        for (final name in folded ? files.take(1) : files)
-                          Text(
-                            name,
-                            style: text.bodySmall!.copyWith(color: c.ink2),
-                          ),
-                      ],
-                    ),
+    return LayoutBuilder(
+      builder: (context, room) => Align(
+        alignment: AlignmentDirectional.centerEnd,
+        child: Container(
+          constraints: BoxConstraints(maxWidth: room.maxWidth * .76),
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+          decoration: BoxDecoration(
+            color: c.docket,
+            borderRadius: BorderRadius.circular(16),
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              if (files.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 6),
+                  child: Wrap(
+                    spacing: 8,
+                    runSpacing: 4,
+                    children: [
+                      for (final name in folded ? files.take(1) : files)
+                        Text(
+                          name,
+                          style: text.bodySmall!.copyWith(color: c.ink2),
+                        ),
+                    ],
                   ),
-                if (files.length > _filesShown)
-                  TextButton(
-                    onPressed: onAll,
-                    child: Text(
-                      folded
-                          ? AppLocalizations.of(context)
-                                .moreFiles(files.length - 1)
-                          : AppLocalizations.of(context).fewerFiles,
-                    ),
+                ),
+              if (files.length > _filesShown)
+                TextButton(
+                  onPressed: onAll,
+                  child: Text(
+                    folded
+                        ? AppLocalizations.of(context)
+                              .moreFiles(files.length - 1)
+                        : AppLocalizations.of(context).fewerFiles,
                   ),
-                if (words.text.trim().isNotEmpty)
-                  SelectableText.rich(
-                    markedText(words.text, words.marks, c),
-                    style: text.bodyLarge,
-                  ),
-              ],
-            ),
+                ),
+              if (words.text.trim().isNotEmpty)
+                SelectableText.rich(
+                  markedText(words.text, words.marks, c),
+                  style: text.bodyLarge,
+                ),
+            ],
           ),
         ),
       ),

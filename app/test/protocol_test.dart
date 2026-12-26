@@ -228,13 +228,13 @@ void main() {
     expect(work().began!.millisecondsSinceEpoch, 1766700000000);
     expect(work().writing, 'Jadwal ronda sudah');
     final [read, wrote, looked] = work().steps;
-    expect((read.what.kind, read.what.count), (ToolKind.read, 3));
+    expect((read.what!.kind, read.what!.count), (ToolKind.read, 3));
     expect(
       (read.took, read.failed),
       (const Duration(milliseconds: 1200), false),
     );
-    expect(wrote.what.file, 'jadwal.pdf');
-    expect((looked.what.site, looked.failed), ('bmkg.go.id', true));
+    expect(wrote.what!.file, 'jadwal.pdf');
+    expect((looked.what!.site, looked.failed), ('bmkg.go.id', true));
   });
 
   final web = (fixture('web-exchanges.json')! as List<Object?>)

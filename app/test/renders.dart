@@ -222,6 +222,18 @@ const _steps = [
   {'kind': 'run', 'millis': 4000},
 ];
 
+/// Nine steps, as when many lists are put together.
+List<Object?> _nine(bool id) => [
+  for (final month in ['Juli', 'Agustus', 'September', 'Oktober', 'November'])
+    {'kind': 'read', 'file': 'Ronda $month.xlsx', 'millis': 1100},
+  {
+    'kind': 'internet',
+    'words': id ? 'libur 2027' : 'holidays 2027',
+    'millis': 2300,
+  },
+  ..._steps,
+];
+
 /// A program with a page of a made file to show.
 class _Program extends FakeHost {
   late Uint8List page;
@@ -273,6 +285,39 @@ void main() {
   final now = DateTime.now();
   var passed = Duration.zero;
   workClock = () => now.add(passed);
+  List<Object?> writes(_Stage stage, [List<Object?> steps = _steps]) =>
+      _talk(stage.id, {
+        ...work('running'),
+        'began': now.millisecondsSinceEpoch - 16000,
+        'since': now.millisecondsSinceEpoch - 7000,
+        'steps': steps,
+        'writing': _told(stage.id),
+      });
+
+  Future<void> finish(
+    WidgetTester tester,
+    _Stage stage,
+    String words,
+    int files,
+  ) async {
+    stage.host.show(turns: writes(stage));
+    await tester.pumpAndSettle();
+    stage.host.show(
+      turns: _talk(
+        stage.id,
+        work('finished'),
+        answer(
+          words,
+          files: [
+            for (final month in ['Januari', 'Februari', 'Maret'].take(files))
+              file('Jadwal ronda $month.pdf', 'application/pdf', pages: 1),
+          ],
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+  }
+
   final states = <String, Future<void> Function(WidgetTester, _Stage)>{
     'files': (tester, stage) async {
       stage.files.drop(_files);
@@ -292,6 +337,11 @@ void main() {
       await tester.pumpAndSettle();
     },
     'pace': (tester, stage) async {
+      // Only a program that can take a pace offers one.
+      stage.host
+        ..brain = {'state': 'ready', 'with': 'openrouter'}
+        ..show();
+      await tester.pumpAndSettle();
       await tester.enterText(
         find.byKey(const Key('composer')),
         stage.id
@@ -385,36 +435,41 @@ void main() {
         _asked(stage.id),
       );
       await tester.pump();
+      // With large letters the box stands in the talk.
+      await tester.ensureVisible(find.byKey(const Key('send')));
+      await tester.pump();
       await tester.tap(find.byKey(const Key('send')));
     },
     // A long answer while it is written, with the way down to its end.
-    'writing': (tester, stage) async => stage.host.show(
-      turns: _talk(stage.id, {
-        ...work('running'),
-        'began': now.millisecondsSinceEpoch - 16000,
-        'steps': _steps,
-        'writing': _told(stage.id),
-      }),
+    'writing': (tester, stage) async => stage.host.show(turns: writes(stage)),
+    'nine': (tester, stage) async =>
+        stage.host.show(turns: writes(stage, _nine(stage.id))),
+    // As a person sees it who was there while Sandy worked.
+    'finished': (tester, stage) => finish(tester, stage, _told(stage.id), 1),
+    'card': (tester, stage) async {
+      await finish(tester, stage, _told(stage.id), 1);
+      await tester.ensureVisible(find.byKey(const Key('show-files')));
+      await tester.pump();
+      await tester.tap(find.byKey(const Key('show-files')));
+    },
+    'short': (tester, stage) => finish(
+      tester,
+      stage,
+      stage.id ? 'Jadwalnya sudah jadi.' : 'The rota is ready.',
+      1,
     ),
-    'finished': (tester, stage) async => stage.host.show(
-      turns: _talk(
-        stage.id,
-        work('finished'),
-        answer(
-          _told(stage.id),
-          files: [
-            file('Jadwal ronda Januari.pdf', 'application/pdf', pages: 1),
-          ],
-        ),
-      ),
-    ),
-    'stopped': (tester, stage) async => stage.host.show(
-      turns: _talk(stage.id, {
-        ...work('stopped'),
-        'steps': _steps,
-        'writing': _told(stage.id),
-      }),
-    ),
+    'many': (tester, stage) => finish(tester, stage, _told(stage.id), 3),
+    'stopped': (tester, stage) async {
+      stage.host.show(turns: writes(stage));
+      await tester.pumpAndSettle();
+      stage.host.show(
+        turns: _talk(stage.id, {
+          ...work('stopped'),
+          'steps': _steps,
+          'writing': _told(stage.id).split('\n\n').first,
+        }),
+      );
+    },
     // The plus menu while nothing is searched for.
     'search': (tester, stage) async {
       stage.host

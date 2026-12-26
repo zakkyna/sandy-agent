@@ -1267,129 +1267,50 @@ void main() {
     }
   });
 
-  // Use: the app is opened again after a file was made. The person saw only the
-  // long text, and the file stood below the edge.
-  testWidgets('a made file stands after the first paragraph', (tester) async {
-    for (final size in const [Size(800, 600), Size(390, 844)]) {
-      await start(
-        tester,
-        size: size,
-        turns: [
-          turn(
-            'm1',
-            'Plan the week',
-            work: work('finished'),
-            reply: longAnswer(),
-          ),
-        ],
-      );
-      await tester.pump();
-      final card = byKey('open-file_plan.pdf');
-      expect(opening.hitTestable(), findsOneWidget, reason: '$size');
-      expect(
-        tester.getTopLeft(card).dy,
-        inExclusiveRange(
-          tester.getTopLeft(opening).dy,
-          tester.getTopLeft(find.text('Day 1', findRichText: true)).dy,
-        ),
-        reason: '$size',
-      );
-    }
-  });
-
-  // Use: an answer that begins with its heading, a list or a table. None of
-  // them is taken apart to make room for a file.
-  testWidgets('a text without an opening paragraph stays whole', (
-    tester,
-  ) async {
+  // Fault: the drive of 26 December 2026. The file came between the words that
+  // were being read, and stands after them since then, in older answers too.
+  testWidgets('a made file stands after the words', (tester) async {
     for (final words in const [
+      'Ready.',
+      'Ready.\n\n# Costs\n\nLast words',
       '# Costs\n\nLast words',
-      '- Costs\n\nLast words',
-      '| Costs |\n| --- |\n\nLast words',
+      'Only these changed:\n\n- the date\n- Last words',
+      'The totals:\n\n| Totals |\n| --- |\n| Last words |',
       '```\nCosts\n```\nLast words',
     ]) {
       await start(
         tester,
         turns: [
-          turn(
-            'm1',
-            'Add it up',
-            work: work('finished'),
-            reply: answer(words, files: [file('costs.csv', 'text/csv')]),
-          ),
+          for (final name in const ['old', 'new'])
+            turn(
+              name,
+              'Add it up',
+              work: work('finished'),
+              reply: answer(words, files: [file('$name.csv', 'text/csv')]),
+            ),
         ],
       );
-      expect(
-        tester.getTopLeft(byKey('open-file_costs.csv')).dy,
-        lessThan(
+      final last = words == 'Ready.' ? words : 'Last words';
+      for (final (i, name) in const ['old', 'new'].indexed) {
+        expect(
           tester
               .getTopLeft(
-                find.textContaining('Costs', findRichText: true).first,
+                find.byKey(Key('open-file_$name.csv'), skipOffstage: false),
               )
               .dy,
-        ),
-        reason: words,
-      );
-    }
-  });
-
-  // Use: an answer says that three things were changed and lists them, or names
-  // the totals and shows them in a table. A file in between cuts them apart.
-  testWidgets('a made file does not part a sentence from what it opens', (
-    tester,
-  ) async {
-    for (final words in const [
-      'Only these changed:\n\n- the date\n- Last words',
-      'Only these changed:\n1. the date\n\n   in both places\n2. Last words',
-      'The totals:\n\n| Totals |\n| --- |\n| Last words |',
-      'Run this:\n\n```\nLast words\n```',
-      '**Two steps:**\n1. **Open it**\nPress the date\n2. **Send it**\nLast words',
-    ]) {
-      await start(
-        tester,
-        turns: [
-          turn(
-            'm1',
-            'Change the invitation',
-            work: work('finished'),
-            reply: answer(
-              '$words\n\nAnything else?',
-              files: [file('invite.csv', 'text/csv')],
-            ),
+          greaterThan(
+            tester
+                .getBottomLeft(
+                  find
+                      .text(last, findRichText: true, skipOffstage: false)
+                      .at(i),
+                )
+                .dy,
           ),
-        ],
-      );
-      final card = tester.getTopLeft(byKey('open-file_invite.csv')).dy;
-      double top(String text) =>
-          tester.getTopLeft(find.text(text, findRichText: true)).dy;
-      // Below the text it was off the first screen.
-      expect(
-        card,
-        lessThan(top(words.split('\n').first.replaceAll('*', ''))),
-        reason: words,
-      );
+          reason: '$name, $words',
+        );
+      }
     }
-    // A sentence that is complete does not send the file below a long list.
-    await start(
-      tester,
-      turns: [
-        turn(
-          'm1',
-          'Tidy the stock list',
-          work: work('finished'),
-          reply: answer(
-            '**The list is ready.**\n\n- 75 rows\n- Last words',
-            files: [file('stock.csv', 'text/csv')],
-          ),
-        ),
-      ],
-    );
-    expect(
-      tester.getTopLeft(byKey('open-file_stock.csv')).dy,
-      lessThan(
-        tester.getTopLeft(find.text('Last words', findRichText: true)).dy,
-      ),
-    );
   });
 
   // Use: many photos are made smaller at once, and each comes back as a file.
@@ -1751,36 +1672,6 @@ void main() {
     await tester.pumpAndSettle();
     expect(state.composer.files, hasLength(17));
     expect(find.text('IMG_18.jpg'), findsNothing);
-  });
-
-  // Use: a review of the answer found a gap below the last card.
-  testWidgets('no space is left below a card that nothing follows', (
-    tester,
-  ) async {
-    for (final words in ['', 'Done.']) {
-      await tester.pumpWidget(
-        MaterialApp(
-          theme: sandyTheme(Brightness.light),
-          home: Align(
-            alignment: Alignment.topLeft,
-            child: SizedBox(
-              width: 400,
-              child: SingleChildScrollView(
-                child: AnswerText(
-                  words,
-                  files: const [SizedBox(key: Key('card'), height: 40)],
-                ),
-              ),
-            ),
-          ),
-        ),
-      );
-      expect(
-        tester.getBottomLeft(find.byType(AnswerText)).dy,
-        tester.getBottomLeft(byKey('card')).dy,
-        reason: words,
-      );
-    }
   });
 
   // Use: a program ran once and made a file.
