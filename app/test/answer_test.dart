@@ -1,4 +1,5 @@
 import 'package:flutter/rendering.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:sandy/markdown.dart';
@@ -85,5 +86,60 @@ void main() {
         text.left,
       );
     }
+  });
+
+  // Use: a message to pass on to the neighbours, which the AI set apart as a
+  // quote. Seen in the trial of the installed app on 26 December 2026: its
+  // marks stood in the text and would be copied into the group.
+  testWidgets('a quote is drawn as one, without its marks', (tester) async {
+    String? copied;
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      SystemChannels.platform,
+      (call) async {
+        if (call.method == 'Clipboard.setData') {
+          copied = (call.arguments as Map)['text'] as String;
+        }
+        return null;
+      },
+    );
+    await show(
+      tester,
+      const AnswerText(
+        'Here it is:\n\n> Halo tetangga!\n>\n> - Sabtu pukul 7\n'
+        '> - Bawa **sapu**\n\nTell me what to change.',
+      ),
+    );
+    expect(words(tester), isNot(contains('>')));
+    // Both paragraphs and the list stand beside one rule.
+    final quote = find.byKey(const ValueKey('quote'));
+    expect(quote, findsOneWidget);
+    for (final inside in ['Halo tetangga!', 'Sabtu pukul 7', 'Bawa sapu']) {
+      expect(
+        find.descendant(
+          of: quote,
+          matching: find.text(inside, findRichText: true),
+        ),
+        findsOneWidget,
+      );
+      expect(find.bySemanticsLabel(inside), findsOneWidget);
+    }
+    final region = tester
+        .state<SelectionAreaState>(find.byType(SelectionArea))
+        .selectableRegion;
+    region.selectAll();
+    await tester.pump();
+    region.contextMenuButtonItems
+        .firstWhere((item) => item.type == ContextMenuButtonType.copy)
+        .onPressed!();
+    await tester.pump();
+    expect(copied, contains('Halo tetangga!'));
+    expect(copied, isNot(contains('>')));
+
+    // While it is still being written, and where no quote is meant.
+    await show(tester, AnswerText.unfinished('> Halo tet', caret: true));
+    expect(words(tester), 'Halo tet');
+    await show(tester, const AnswerText('5 > 3'));
+    expect(words(tester), '5 > 3');
+    expect(quote, findsNothing);
   });
 }
