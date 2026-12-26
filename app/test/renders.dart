@@ -323,6 +323,29 @@ void main() {
     await tester.pumpAndSettle();
   }
 
+  Future<void> ended(
+    WidgetTester tester,
+    _Stage stage, {
+    required bool stopped,
+  }) async {
+    final words = _told(stage.id);
+    stage.host.show(turns: writes(stage));
+    await tester.pumpAndSettle();
+    final toEnd = find.byKey(const Key('to-end'));
+    if (toEnd.evaluate().isNotEmpty) await tester.tap(toEnd);
+    await tester.pumpAndSettle();
+    stage.host.show(
+      turns: stopped
+          ? _talk(stage.id, {
+              ...work('stopped'),
+              'steps': _steps,
+              'writing': words,
+            })
+          : _talk(stage.id, work('finished'), answer(words)),
+    );
+    await tester.pumpAndSettle();
+  }
+
   final states = <String, Future<void> Function(WidgetTester, _Stage)>{
     'files': (tester, stage) async {
       stage.files.drop(_files);
@@ -480,6 +503,15 @@ void main() {
         }),
       );
     },
+    // For who reads the last words while they come: the line above the box
+    // goes, or the box grows over them.
+    'end': (tester, stage) => ended(tester, stage, stopped: false),
+    'end-stopped': (tester, stage) => ended(tester, stage, stopped: true),
+    'end-files': (tester, stage) async {
+      await ended(tester, stage, stopped: false);
+      stage.files.drop(_files);
+      await settle(tester);
+    },
     // The plus menu while nothing is searched for.
     'search': (tester, stage) async {
       stage.host
@@ -499,6 +531,7 @@ void main() {
           (const Size(390, 844), 1.0),
           (const Size(360, 740), 1.0),
           (window, 2.0),
+          (const Size(390, 844), 2.0),
           (const Size(360, 740), 2.0),
         ])
           (id, mode, size, scale),
