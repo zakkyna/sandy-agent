@@ -209,6 +209,8 @@ pub(super) fn web_view(
     let earlier: Vec<_> = earlier.iter().cloned().filter_map(read).collect();
     let named = Address::all_in(text);
     let mut listed: Vec<Address> = view.sources.iter().filter_map(|s| of(&s.address)).collect();
+    // A page that was opened can have led to another site.
+    let ends: Vec<_> = view.sources.iter().filter_map(|s| of(&s.site)).collect();
     let mut list = |listed: &mut Vec<Address>, (page, source): &(Address, Source)| {
         if !listed.iter().any(|other| other.same(page)) {
             listed.push(page.clone());
@@ -220,11 +222,12 @@ pub(super) fn web_view(
             list(&mut listed, one);
         }
     }
+    let settled: Vec<_> = ends.into_iter().chain(listed.iter().cloned()).collect();
     // Of a site that is named without a page nobody knows which one was meant. So
     // one is listed, its own before one of a part of it, and more while there is room.
     let mut more = Vec::new();
     for name in &named {
-        if listed.iter().any(|page| name.is_site_of(page)) {
+        if settled.iter().any(|page| name.is_site_of(page)) {
             continue;
         }
         let there = |one: &&(Address, Source)| name.is_site_of(&one.0);

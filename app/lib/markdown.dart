@@ -32,12 +32,12 @@ final _inline = RegExp(
 // it is.
 final _brackets = RegExp(
   r'^[ \t]*```[\s\S]*?(?:^[ \t]*```|(?![\s\S]))|`[^`\n]+`'
-  r'|\(([^()\n]{1,4000})\)',
+  r'|\(((?:[^()\n]|\([^()\n]*\)){1,4000})\)',
   multiLine: true,
 );
 
-// Without the comma or the full stop after it.
-final _address = RegExp(r'https?://[^\s]*[^\s,;.]');
+// Without the comma or the full stop after it. Code comes first here too.
+final _address = RegExp(r'`[^`\n]+`|https?://(?:(?!,https?://)\S)*[^\s,;.]');
 
 /// An address in brackets says where something comes from. The list of sources
 /// opens the page, so in the text its site is enough. Any other stays as it is.

@@ -594,6 +594,11 @@ fn only_what_an_answer_names_is_in_its_list() {
             vec![part("money")],
         ),
         (
+            vec![part("www"), part("money")],
+            "Rp 18.440 (money.kompas.example, kompas.example).".into(),
+            vec![part("money"), part("www")],
+        ),
+        (
             with_bank(&parts),
             "Rp 18.440 (ramai.example, bank.example).".into(),
             [&parts[..1], std::slice::from_ref(&bank), &parts[1..7]].concat(),
@@ -622,6 +627,32 @@ fn only_what_an_answer_names_is_in_its_list() {
         let addresses: Vec<_> = sources.iter().map(|one| &one["address"]).collect();
         assert_eq!(addresses, listed.iter().collect::<Vec<_>>(), "{answer}");
     }
+}
+
+// Use: a person gives a short link, and a search finds another page of the site it
+// leads to. The answer names that site: its source is the page that was read.
+#[test]
+fn a_short_link_counts_for_the_site_it_leads_to() {
+    let desk = Desk::new();
+    desk.search(true);
+    desk.ask("Apa isi pendek.example/x?", &[]);
+    let net = net(|host, _| match host {
+        "pendek.example" => moved("https://koran.example/kurs"),
+        "koran.example" => html("<title>Kurs</title><p>18.440</p>"),
+        _ => parallel(
+            json!([{"url":"https://koran.example/bola","title":"Bola","excerpts":["2-0"]}]),
+        ),
+    });
+    let brain = Prepared::new([
+        open("o1", "https://pendek.example/x"),
+        search("s1", "kurs"),
+        say("Rp 18.440, menurut koran.example."),
+    ]);
+    work(&desk, &brain, &Toolbox::with_network(net));
+    let sources = desk.turn(0)["reply"]["web"]["sources"].clone();
+    let sources = sources.as_array().unwrap();
+    assert_eq!(sources.len(), 1);
+    assert_eq!(sources[0]["opened"], true);
 }
 
 // Fault: a model writes a list of one as plain words. The file is read, and the

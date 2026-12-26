@@ -192,6 +192,26 @@ impl Address {
     }
 }
 
+/// A word from its `https://` on, without the end of a sentence and the brackets
+/// around it. Brackets and commas of the address itself stay.
+fn bare(word: &str) -> &str {
+    let word = &word[word.find("http").unwrap_or(0)..];
+    let count = |sign: char| word.matches(sign).count();
+    let mut round = count(')').saturating_sub(count('('));
+    let mut square = count(']').saturating_sub(count('['));
+    word.trim_end_matches(|c| match c {
+        ')' if round > 0 => {
+            round -= 1;
+            true
+        }
+        ']' if square > 0 => {
+            square -= 1;
+            true
+        }
+        _ => ".,;:!?…*".contains(c),
+    })
+}
+
 /// Every address in `text`: what stands between spaces and quotes, and the parts
 /// of it between brackets and commas, each also without the end of a sentence.
 fn written(text: &str) -> impl Iterator<Item = Address> {
@@ -200,7 +220,7 @@ fn written(text: &str) -> impl Iterator<Item = Address> {
     text.split(quote)
         // Such as Moore's_law.
         .chain(text.split_whitespace())
-        .flat_map(move |word| std::iter::once(word).chain(word.split(within)))
+        .flat_map(move |word| [word, bare(word)].into_iter().chain(word.split(within)))
         .flat_map(|word| [word, word.trim_matches(|c| ".,;:!?…*".contains(c))])
         // Nothing else can be an address, and a long text has many words.
         .filter(|word| word.contains('.'))
@@ -559,7 +579,7 @@ mod tests {
     // quotes, at its end, and without https://.
     #[test]
     fn an_address_is_found_in_what_was_written() {
-        let text = "Baca bi.go.id/kurs, \u{201c}https://www.example.com/a\u{201d} dan (lihat Example.org/b?x=1).\nJuga https://id.example.net/wiki/Rupiah_(mata_uang)! Terus news.example.com. Rangkum https://en.example.org/wiki/Moore's_law.";
+        let text = "Baca bi.go.id/kurs, \u{201c}https://www.example.com/a\u{201d} dan (lihat Example.org/b?x=1).\nJuga https://id.example.net/wiki/Rupiah_(mata_uang)! Terus news.example.com. Rangkum https://en.example.org/wiki/Moore's_law. Terkecil (https://id.example.net/wiki/Merkurius_(planet)). [Di sini](https://news.example.com/a,b_(c).html).";
         for there in [
             "https://bi.go.id/kurs",
             "https://example.com/a/",
@@ -567,6 +587,8 @@ mod tests {
             "https://id.example.net/wiki/Rupiah_(mata_uang)",
             "https://news.example.com/",
             "https://en.example.org/wiki/Moore's_law",
+            "https://id.example.net/wiki/Merkurius_(planet)",
+            "https://news.example.com/a,b_(c).html",
         ] {
             assert!(address(there).stands_in(text), "{there}");
         }

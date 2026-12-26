@@ -290,14 +290,13 @@ fn long_numbers(text: &str) -> Vec<String> {
             let size = digits.chars().count();
             // A comma stands before thousands and before cents. A space also stands
             // between a date and an amount, so after other signs it joins no group
-            // of one or two digits. After commas a point stands before cents, unless
-            // the number goes on at once. A dash can also stand before the next amount.
+            // of one or two digits. After commas a point stands before cents, but not
+            // before one digit that a group follows at once, as in 01,234,567.8-901.
             let wide = spaced || since == last;
-            let next = parts.peek().and_then(|next| next.chars().next());
-            let goes_on = next.is_some_and(char::is_numeric)
-                && !part.ends_with(char::is_whitespace)
-                && !(size == 2 && part.ends_with('-'));
-            let cents = size <= 2 && !goes_on;
+            let next = parts.peek().unwrap_or(&"");
+            let next = next.chars().filter(|c| c.is_numeric()).count();
+            let goes_on = next >= 3 && !part.ends_with(char::is_whitespace);
+            let cents = size == 2 || size == 1 && !goes_on;
             let joined = since == "," && size >= 3
                 || (since != "." || last != "," || group >= 3 && !cents)
                     && since.chars().count() <= if wide { 3 } else { 2 }
@@ -599,6 +598,9 @@ mod tests {
             "harga 12,500,000.00/bulan",
             "harga emas 12,500,000.00 5 gram",
             "laptop 1,999.99-2,499.99",
+            "laptop 1,999.99–2,499.99",
+            "laptop 1,999.9-2,499.9",
+            "sewa 12,500,000.00/12 bulan",
             "harga 500,000, 750,000",
             "buka 26/12/2026 08:00-17:30",
             "harga emas 26/12/2026 - 16.250",

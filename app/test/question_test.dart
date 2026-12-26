@@ -844,7 +844,11 @@ void main() {
   // person asked for stays whole, and so does one that nobody looked at.
   test('an address in brackets is shown by its site', () {
     const page = 'https://www.bank.example/kurs/hari-ini?mata=usd';
-    const sources = [Source(page, 'www.bank.example', 'Kurs', opened: true)];
+    const planet = 'https://ensiklopedia.example/wiki/Merkurius_(planet)';
+    const sources = [
+      Source(page, 'www.bank.example', 'Kurs', opened: true),
+      Source(planet, 'ensiklopedia.example', 'Merkurius', opened: false),
+    ];
     for (final (text, shown) in const [
       ('Rp 16.250 ($page).', 'Rp 16.250 (bank.example).'),
       ('Rp 16.250 (sumber: $page).', 'Rp 16.250 (sumber: bank.example).'),
@@ -857,6 +861,8 @@ void main() {
       ('Ini tautannya: $page', 'Ini tautannya: $page'),
       ('Lihat (https://lain.example/x)', 'Lihat (https://lain.example/x)'),
       ('($page), ($page)', '(bank.example), (bank.example)'),
+      ('Terkecil ($planet)', 'Terkecil (ensiklopedia.example)'),
+      ('($page,$planet)', '(bank.example,ensiklopedia.example)'),
       (
         '($page, $page; dan $page)',
         '(bank.example, bank.example; dan bank.example)',
@@ -873,6 +879,7 @@ void main() {
       '```\n[Kurs]($page)\n```',
       '```\n($page)',
       '`($page)`',
+      '(jalankan `curl $page | jq` di terminal)',
       "```js\nconst f = '```';\nlink($page)\n```",
     ]) {
       expect(citedBySite(code, sources), code);
