@@ -48,7 +48,13 @@ final plan = [
       '$i. Neighbour $i comes on day $i and brings a torch, a raincoat and a '
           'flask of tea',
   ].join('\n'),
-  '| Day | Who |\n| --- | --- |\n| Monday | Siti and Made |\n| Friday | Agus |',
+  // Wider than every window here, so that it has its bar.
+  [
+    '| Day | Who |${' Dues |' * 14}',
+    '| --- | --- |${' --- |' * 14}',
+    '| Monday | Siti and Made |${' 25.000 |' * 14}',
+    '| Friday | Agus |${' 25.000 |' * 14}',
+  ].join('\n'),
   '---',
   '- Bring *warm* clothes\n- Leave the key at the shop',
   '```\n22:00 start\n04:00 end\n```',
