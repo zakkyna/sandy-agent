@@ -577,7 +577,9 @@ fn a_program_whose_file_is_removed_ends_at_once() {
     std::fs::remove_file(&program).unwrap();
     ended(&mut host);
     let took = removed.elapsed();
-    assert!(took < std::time::Duration::from_millis(500), "{took:?}");
+    // Looked for once a second it takes about 950 ms. A busy computer has
+    // taken more than 500 ms for the look at once.
+    assert!(took < std::time::Duration::from_millis(800), "{took:?}");
 }
 
 // Use: a person quits the app and nothing is left to do.
