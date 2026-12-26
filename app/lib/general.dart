@@ -80,14 +80,11 @@ class GeneralScreenState extends State<GeneralScreen>
   final composer = ComposerController();
   final _focus = FocusNode(debugLabel: 'composer');
   final _scroll = ScrollController();
-  final _chatScroll = ScrollController();
+  final _chatScroll = TalkScroll();
 
-  /// Stands where the newest answer starts, which is under [_answered].
-  final _newestAnswer = GlobalKey();
-  String? _answered;
-
-  /// Stands on the question that has waited longest, and on the chat's list.
-  final _openQuestion = GlobalKey(), _chatArea = GlobalKey();
+  /// Stands on the question that has waited longest, and on what the talk has
+  /// from [_first] on.
+  final _openQuestion = GlobalKey(), _talk = GlobalKey();
 
   /// Questions a screen reader was told of.
   final _announced = <String>{};
@@ -99,25 +96,19 @@ class GeneralScreenState extends State<GeneralScreen>
   /// The open question cannot be seen where the chat stands.
   bool _questionAway = false;
 
-  /// What stood where before what no frame has drawn yet.
-  Place? _undrawn;
+  /// More than a line of the talk stands below the view.
+  bool _endAway = false;
 
-  /// Stands where the words start that Sandy is writing.
-  final _writing = GlobalKey();
+  /// The message the view was brought to. Null brings it to the newest one.
+  GlobalKey? _first;
 
-  /// The message that has the whole height of the chat to itself, so that what
-  /// Sandy writes under it moves nothing.
-  String? _roomy;
+  /// The message in which something was opened up or folded, and whether its end
+  /// is what stays in its place then.
+  (GlobalKey, {bool end})? _pressed;
 
-  /// The request [_roomy] was made for. Once it arrived, the chat knows the
-  /// message by a name of the program's own.
-  SavedRequest? _roomyRequest;
-
-  /// The message whose words Sandy wrote last.
-  String? _wrote;
-
-  /// By message, to measure how much one grows.
-  final _turnKeys = <String, GlobalKey>{};
+  /// By message, and for the words of its answer, which stay the same ones when
+  /// they are finished.
+  final _keys = <String, GlobalKey>{};
 
   /// The box scrolls with the chat, in a window too short to hold it still.
   bool _boxScrolls = false;
@@ -552,95 +543,90 @@ class GeneralScreenState extends State<GeneralScreen>
     WidgetsBinding.instance.scheduleFrame();
   }
 
-  /// The person looks at the end of the chat, and is not writing in a box
-  /// that would leave with it.
-  bool get _atEnd =>
-      _chatScroll.hasClients &&
-      _chatScroll.position.pixels <= 24 &&
-      !(_boxScrolls && _focus.hasFocus);
+  GlobalKey _key(String id) => _keys.putIfAbsent(id, GlobalKey.new);
 
-  RenderMeasured? _rowOf(String messageId) =>
-      _turnKeys[messageId]?.currentContext?.findRenderObject()
-          as RenderMeasured?;
-
-  double? _topOf(GlobalKey key, [RenderObject? within]) =>
-      (key.currentContext?.findRenderObject() as RenderBox?)
-          ?.localToGlobal(Offset.zero, ancestor: within)
-          .dy;
-
-  /// How much of the message [id] in [row] stands below the start of its
-  /// answer. Null when that is not there now.
-  double? _belowWords(String id, RenderMeasured row) {
-    if (!row.attached) return null;
-    final turn = _chat.turns.where((turn) => turn.messageId == id).firstOrNull;
-    final start = id == _wrote && turn?.work?.writing != null
-        ? _writing
-        : turn?.reply != null && id == _answered
-        ? _newestAnswer
-        : null;
-    final top = start == null ? null : _topOf(start, row);
-    return top == null ? null : row.height - top;
-  }
-
-  /// Where the chat stands in the window.
-  Rect get _shown => switch (_chatArea.currentContext?.findRenderObject()) {
-    final RenderBox area => area.localToGlobal(Offset.zero) & area.size,
-    _ => Rect.zero,
+  /// What the talk is seen through. Null before it was drawn.
+  RenderBox? get _view => switch (_talk.currentContext?.findRenderObject()) {
+    final talk? when talk.attached =>
+      RenderAbstractViewport.of(talk) as RenderBox,
+    _ => null,
   };
 
-  /// How the chat stands now, with the messages in [growing] below what is
-  /// read. With [words] that is the answer of [writer], which starts there.
-  Place? _standing(Iterable<String> growing, {String? writer, double? words}) {
-    if (!_chatScroll.hasClients) return null;
-    final row = writer == null ? null : _rowOf(writer);
-    final below = row == null ? null : _belowWords(writer!, row);
-    return Place(
-      rows: {for (final id in growing) ?_rowOf(id): ?_rowOf(id)?.height},
-      answer: below == null
-          ? null
-          : (id: writer!, row: row!, below: below, top: words! - _shown.top),
-      height: _chatScroll.position.viewportDimension,
-    );
+  static double _top(RenderBox piece, RenderBox view) =>
+      piece.localToGlobal(Offset.zero, ancestor: view).dy;
+
+  static double _end(RenderBox piece, RenderBox view) =>
+      _top(piece, view) + piece.size.height;
+
+  static bool _seen(RenderBox piece, RenderBox view) =>
+      _top(piece, view) < view.size.height && _end(piece, view) > 0;
+
+  /// The person writes in a box that would leave with the talk.
+  bool get _writes =>
+      _boxScrolls && _focus.hasFocus && composer.text.isNotEmpty;
+
+  /// What the person reads stays where it stands, whatever is added, replaced
+  /// or taken away around it. Asked before the change is laid out. With
+  /// [short] the box goes with the talk from now on.
+  void _keepPlace(bool short) {
+    final view = _view;
+    if (view == null) return;
+    RenderBox at(GlobalKey key) =>
+        key.currentContext!.findRenderObject()! as RenderBox;
+    final scrolled = _chatScroll.offset - _chatScroll.drawn;
+    final box = at(_composerKey);
+    if (short &&
+        _focus.hasFocus &&
+        (!_boxScrolls || _writes && _seen(box, view))) {
+      final end = _boxScrolls ? _end(box, view) - scrolled : double.infinity;
+      _chatScroll.off = () => _end(box, view) - math.min(end, view.size.height);
+      return;
+    }
+    var side = _top;
+    final kept = <RenderBox>[];
+    if (_pressed case (final row, :final end)) {
+      kept.add(at(row));
+      if (end) side = _end;
+    } else {
+      // The message that reaches into the upper third is the one that is read:
+      // its answer from the first words in view, or else what was asked.
+      final rows = piecesOf(view)
+        ..remove(box)
+        ..sort((a, b) => _top(a, view).compareTo(_top(b, view)));
+      final read = rows.lastWhere(
+        (row) => _top(row, view) <= view.size.height / 3,
+        orElse: () => rows.first,
+      );
+      final pieces = piecesOf(read);
+      kept.addAll(
+        [
+          ...pieces.skip(1),
+          ...pieces.take(1),
+        ].where((piece) => _seen(piece, view)),
+      );
+      kept.add(read);
+    }
+    final places = [for (final one in kept) (one, side(one, view) - scrolled)];
+    _chatScroll.off = () {
+      for (final (one, place) in places) {
+        if (one.attached) return side(one, view) - place;
+      }
+      return null;
+    };
   }
 
-  /// What is read stays where it stood in [before]. With [follow] the end stays
-  /// in view. Several updates may come
-  /// before a frame, so what stood before the first one counts.
-  void _keepPlace(Place? before, {bool follow = false}) {
-    if (_undrawn != null || before == null) return;
-    _undrawn = before..follow = follow;
-    WidgetsBinding.instance.addPostFrameCallback((_) => _undrawn = null);
-  }
-
-  /// Asked while the chat is laid out, maybe more than once for a frame.
-  double _shift(ScrollMetrics now) {
-    final place = _undrawn;
-    if (place == null) return 0;
-    final answer = place.answer;
-    // The line above the box comes and goes with the work.
-    var grown = place.height - now.viewportDimension;
-    for (final MapEntry(key: row, value: height) in place.rows.entries) {
-      grown += row.height - height;
-    }
-    if (answer != null) {
-      grown +=
-          (_belowWords(answer.id, answer.row) ?? answer.below) - answer.below;
-    }
-    if (place.follow) {
-      grown = 0;
-    }
-    final by = grown - place.moved;
-    place.moved = grown;
-    return by;
-  }
-
-  /// A long answer is read from its start, not from where it ends.
-  void _showAnswer() {
-    final answer = _newestAnswer.currentContext;
-    if (mounted && answer != null) {
-      Scrollable.ensureVisible(answer, alignment: 1);
-    }
-  }
+  /// The newest message stands at the top, with room below it. Of a long one
+  /// only the last lines are seen, so that what follows is in view.
+  void _showNewest() => _chatScroll.off = () {
+    final view = _view!;
+    final talk = _talk.currentContext!.findRenderObject()!;
+    final row = piecesOf(talk).firstOrNull;
+    if (row == null) return null;
+    final top = _top(row, view);
+    final asked = piecesOf(row).firstOrNull;
+    if (asked == null) return top;
+    return math.max(top, _end(asked, view) - view.size.height / 3);
+  };
 
   /// The oldest message that waits for a yes or no.
   ChatEntry? get _asking => _chat.turns
@@ -665,46 +651,48 @@ class GeneralScreenState extends State<GeneralScreen>
     return arrived;
   }
 
-  /// Brings the start of the open question into view. What is far from view is
-  /// not built yet, so the chat moves up until it is.
-  Future<void> _showQuestion() async {
-    while (mounted && _chatScroll.hasClients) {
-      final question = _openQuestion.currentContext;
-      if (question != null && question.mounted) {
-        await Scrollable.ensureVisible(question, alignment: 1);
-        return;
-      }
-      final position = _chatScroll.position;
-      if (position.pixels >= position.maxScrollExtent) return;
-      position.jumpTo(
-        math.min(
-          position.pixels + position.viewportDimension,
-          position.maxScrollExtent,
-        ),
-      );
-      await WidgetsBinding.instance.endOfFrame;
+  void _showQuestion() => _reveal(_openQuestion.currentContext);
+
+  /// Brings something of the talk into view, from its start when it is tall.
+  static void _reveal(BuildContext? what) {
+    for (final edge in const [
+      ScrollPositionAlignmentPolicy.keepVisibleAtEnd,
+      ScrollPositionAlignmentPolicy.keepVisibleAtStart,
+    ]) {
+      if (what != null) Scrollable.ensureVisible(what, alignmentPolicy: edge);
     }
   }
 
-  /// Measured against the chat's list after a frame, as only then it is known.
-  void _lookForQuestion() {
+  /// What is out of sight below, and whether the question is. Measured after a
+  /// frame, as only then it is known.
+  void _lookAround() {
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) return;
+      _chatScroll.off = null;
+      _pressed = null;
+      final view = _view;
+      if (!mounted || view == null) return;
+      final talk = _talk.currentContext!.findRenderObject()! as RenderBox;
+      final below = _top(talk, view) + talk.size.height - view.size.height;
+      final endAway = below > MediaQuery.textScalerOf(context).scale(24);
       final question =
           _openQuestion.currentContext?.findRenderObject() as RenderBox?;
-      final area = _chatArea.currentContext?.findRenderObject() as RenderBox?;
-      var away = false;
-      if (_asking != null && area != null) {
-        away = true;
-        if (question != null && question.attached) {
-          final seen = (area.localToGlobal(Offset.zero) & area.size).intersect(
-            question.localToGlobal(Offset.zero) & question.size,
-          );
-          // Its title and first words at the least.
-          away = seen.height < math.min(96, question.size.height);
-        }
+      // Its title and first words at the least.
+      final away =
+          _asking != null &&
+          (question == null ||
+              (Offset.zero & view.size)
+                      .intersect(
+                        question.localToGlobal(Offset.zero, ancestor: view) &
+                            question.size,
+                      )
+                      .height <
+                  math.min(96, question.size.height));
+      if (endAway != _endAway || away != _questionAway) {
+        setState(() {
+          _endAway = endAway;
+          _questionAway = away;
+        });
       }
-      if (away != _questionAway) setState(() => _questionAway = away);
     });
   }
 
@@ -745,60 +733,24 @@ class GeneralScreenState extends State<GeneralScreen>
       if (down != _helperDown && mounted) setState(() => _helperDown = down);
     }
     if (reply is ChatReply && mounted) {
-      final opening = _chat.turns.isEmpty;
-      final watching = _atEnd;
-      // The words Sandy writes are the place of a person who follows them, or
-      // who reads in their midst. Someone further up reads something else.
-      final shown = _shown;
-      final words = switch (_topOf(_writing)) {
-        final top? when top < (watching ? shown.bottom : shown.top) => top,
-        _ => null,
-      };
-      final answered = {
-        for (final turn in _chat.turns)
-          if (turn.reply != null) turn.messageId,
-      };
-      final writer = words == null ? null : _running?.messageId;
-      final before = _standing(
-        [
-          // What an answer can still grow. What stands above the words that are
-          // read does not count.
-          for (final turn
-              in writer == null
-                  ? _chat.turns
-                  : _chat.turns.skipWhile((t) => t.messageId != writer).skip(1))
-            if (turn.reply == null) turn.messageId,
-        ],
-        writer: writer,
-        words: words,
-      );
+      final view = _view;
+      // Only for who has the newest message in view.
+      final sees =
+          view == null ||
+          !_writes &&
+              _seen(
+                piecesOf(_talk.currentContext!.findRenderObject()!).last,
+                view,
+              );
       _chat.take(reply);
-      final busy = _running;
-      if (busy?.work?.writing != null) _wrote = busy!.messageId;
-      if (opening && busy != null && busy == _chat.turns.last) {
-        _roomy = busy.messageId;
-        _roomyRequest = null;
-      }
-      final asks = _announce();
-      final arrived = reply.turns
-          .where((t) => t.reply != null && !answered.contains(t.messageId))
-          .lastOrNull;
-      _answered = arrived?.messageId ?? _answered;
-      if (_asking != null && (opening || (watching && asks))) {
-        // Before the newest answer: it waits for the person.
+      if (_announce() && sees) {
         WidgetsBinding.instance.addPostFrameCallback((_) => _showQuestion());
-      } else if (opening
-          // What Sandy works on stands at the end.
-          ? busy == null
-          : watching && arrived != null && words == null && !_hasRoom) {
-        WidgetsBinding.instance.addPostFrameCallback((_) => _showAnswer());
-      } else {
-        // Who is at the end sees what comes. Who followed the words stays with
-        // them when they become the answer.
-        _keepPlace(
-          before,
-          follow: watching && (arrived == null || words != null),
-        );
+      }
+      // In the chat it is still the same message.
+      for (final request in outbox.requests) {
+        if (request.messageId case final id?) {
+          _keys.putIfAbsent(id, () => _key(request.key));
+        }
       }
       outbox
         ..shown(reply.turns.map((turn) => turn.messageId))
@@ -827,15 +779,6 @@ class GeneralScreenState extends State<GeneralScreen>
   /// The message Sandy works on.
   ChatEntry? get _running =>
       _chat.turns.where((turn) => turn.work?.state == 'running').firstOrNull;
-
-  /// Nothing follows the message that has the height of the chat to itself.
-  bool get _hasRoom =>
-      _roomy != null &&
-      !_boxScrolls &&
-      (outbox.requests.isEmpty
-          ? _chat.turns.lastOrNull?.messageId ==
-                (_roomyRequest?.messageId ?? _roomy)
-          : outbox.requests.last.id == _roomy);
 
   /// ChatGPT takes no pace, so none is offered and none goes with a request.
   bool get _paced =>
@@ -969,22 +912,29 @@ class GeneralScreenState extends State<GeneralScreen>
     );
   }
 
-  /// A request the chat holds needs its private copies no more. A file that
-  /// can still be brought back keeps its copy.
+  /// What was taken out of the box before its request was sent.
+  final _takenOut = <String>{};
+
+  /// A request the chat holds needs its private copies no more, nor those of
+  /// what was taken out of it. A file that can still be brought back keeps its
+  /// copy.
   void _tidy(List<Ref> sent) {
     final tidy = widget.ports.tidy;
     if (tidy == null) return;
     // The drafts on disk are asked, so they have to say what is on screen.
     flush();
     if (_dirty) return;
-    final back = [?_removedFile?.file, ...?outbox.removed?.request.files];
+    final back = [
+      ?_removedFile?.file,
+      for (final request in [...outbox.requests, ?outbox.removed?.request])
+        ...request.files,
+    ];
     tidy([
-      for (final ref in sent)
-        if (ref.handle case final handle?
-            when !composer.holds(handle) &&
-                !back.any((f) => f.handle == handle))
+      for (final handle in {for (final ref in sent) ?ref.handle, ..._takenOut})
+        if (!composer.holds(handle) && !back.any((f) => f.handle == handle))
           handle,
     ]);
+    _takenOut.clear();
   }
 
   /// The request leaves the composer at once. Its files follow it.
@@ -993,6 +943,9 @@ class GeneralScreenState extends State<GeneralScreen>
     if (samePress(_spokenAt)) return;
     if (!_canSend) return _stay();
     _closePicker();
+    for (final menu in [_plus, _pace, _format, _menu]) {
+      if (menu.isOpen) menu.close();
+    }
     _focus.requestFocus();
     final messageId = newId();
     final frozen = snapshot().freeze(
@@ -1013,15 +966,10 @@ class GeneralScreenState extends State<GeneralScreen>
       setState(() => _saveFailed = true);
       return;
     }
+    _takenOut.addAll([for (final ref in composer.held) ?ref.handle]);
     if (editId != null) return _finishEdit();
-    // What was just sent stands above the box, also after reading further up.
-    if (_chatScroll.hasClients) _chatScroll.jumpTo(0);
-    // Not while an answer is read that Sandy still writes, and not when none
-    // will come now.
-    if (_running == null && widget.host != null && !_helperDown) {
-      _roomy = messageId;
-      _roomyRequest = outbox.requests.last;
-    }
+    // The view goes to what was just sent.
+    _first = null;
     setState(() {
       _draft = _newDraft();
       _load(const Content());
@@ -1660,45 +1608,55 @@ class GeneralScreenState extends State<GeneralScreen>
         );
       };
 
-    return Scaffold(
-      body: SafeArea(
-        child: LayoutBuilder(
-          builder: (context, constraints) {
-            final wide = constraints.maxWidth >= _wideAt;
-            final main =
-                outbox.requests.isEmpty &&
-                    outbox.removed == null &&
-                    _chat.turns.isEmpty &&
-                    !_expanded
-                ? LayoutBuilder(builder: _welcome)
-                : Padding(
-                    padding: EdgeInsets.fromLTRB(
-                      wide ? 32 : 16,
-                      0,
-                      wide ? 32 : 16,
-                      wide ? 24 : 16,
-                    ),
-                    child: Align(
-                      alignment: Alignment.topCenter,
-                      child: ConstrainedBox(
-                        constraints: const BoxConstraints(maxWidth: 720),
-                        child: LayoutBuilder(builder: _conversation),
+    return FocusTraversalGroup(
+      // What Tab comes to is brought into view, from above as from below.
+      policy: ReadingOrderTraversalPolicy(
+        requestFocusCallback:
+            (node, {alignment, alignmentPolicy, curve, duration}) {
+              node.requestFocus();
+              _reveal(node.context);
+            },
+      ),
+      child: Scaffold(
+        body: SafeArea(
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              final wide = constraints.maxWidth >= _wideAt;
+              final main =
+                  outbox.requests.isEmpty &&
+                      outbox.removed == null &&
+                      _chat.turns.isEmpty &&
+                      !_expanded
+                  ? LayoutBuilder(builder: _welcome)
+                  : Padding(
+                      padding: EdgeInsets.fromLTRB(
+                        wide ? 32 : 16,
+                        0,
+                        wide ? 32 : 16,
+                        wide ? 24 : 16,
                       ),
-                    ),
-                  );
-            // One chat needs no list of places beside it.
-            return Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                // Capped so large text cannot push the editor off screen.
-                MediaQuery.withClampedTextScaling(
-                  maxScaleFactor: 1.4,
-                  child: _header(context),
-                ),
-                Expanded(child: main),
-              ],
-            );
-          },
+                      child: Align(
+                        alignment: Alignment.topCenter,
+                        child: ConstrainedBox(
+                          constraints: const BoxConstraints(maxWidth: 720),
+                          child: LayoutBuilder(builder: _conversation),
+                        ),
+                      ),
+                    );
+              // One chat needs no list of places beside it.
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  // Capped so large text cannot push the editor off screen.
+                  MediaQuery.withClampedTextScaling(
+                    maxScaleFactor: 1.4,
+                    child: _header(context),
+                  ),
+                  Expanded(child: main),
+                ],
+              );
+            },
+          ),
         ),
       ),
     );
@@ -1782,8 +1740,6 @@ class GeneralScreenState extends State<GeneralScreen>
           slivers: slivers,
         );
     Widget box(Widget child) => SliverToBoxAdapter(child: child);
-    _boxScrolls = false;
-
     if (_expanded) {
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1802,26 +1758,32 @@ class GeneralScreenState extends State<GeneralScreen>
       );
     }
 
-    final history = [
-      ?notice,
-      if (outbox.removed != null) _removedLine(context),
-    ];
-    // Newest first, as both lists below are built from the composer upwards.
-    final waiting = [
-      for (var i = outbox.requests.length - 1; i >= 0; i--)
-        if (_onItsWay(outbox.requests[i]))
-          _workingView(outbox.requests[i])
-        else
-          _savedView(i),
-    ];
-    final chat = [
-      // Nearest the box, where the person looks.
+    final turns = _chat.turns;
+    final rows = <(GlobalKey?, Widget)>[
+      for (final turn in turns)
+        (_key(turn.messageId), _turnView(turn, constraints.maxHeight)),
       if (_connectCard() case final card?)
-        Padding(padding: const EdgeInsets.only(top: 16), child: card),
-      for (final turn in _chat.turns.reversed)
-        _turnView(turn, constraints.maxHeight),
+        (null, Padding(padding: const EdgeInsets.only(top: 16), child: card)),
+      for (final (i, request) in outbox.requests.indexed)
+        (
+          _key(request.key),
+          _onItsWay(request) ? _workingView(request) : _savedView(i),
+        ),
+      if (outbox.removed != null) (null, _removedLine(context)),
+      if (notice != null) (null, notice),
     ];
-    _lookForQuestion();
+    Widget row((GlobalKey?, Widget) row) =>
+        Measured(key: row.$1, child: row.$2);
+    // Too short to dock: everything scrolls.
+    final short = constraints.maxHeight < scale.scale(320);
+    _first == null ? _showNewest() : _keepPlace(short);
+    _boxScrolls = short;
+    var from = rows.indexWhere((row) => row.$1 != null && row.$1 == _first);
+    if (from < 0) {
+      from = math.max(0, rows.lastIndexWhere((row) => row.$1 != null));
+      _first = rows[from].$1;
+    }
+    _lookAround();
     // The way back to a question that is out of sight, or under an older
     // message.
     final asking = _asking;
@@ -1851,24 +1813,65 @@ class GeneralScreenState extends State<GeneralScreen>
             key: ValueKey(running.messageId),
             onStop: () => _control(running.work!, WorkControl.stop),
           );
-    if (constraints.maxHeight < scale.scale(320)) {
-      // Too short to dock: everything scrolls, starting at the editor.
-      _boxScrolls = true;
-      return CustomScrollView(
-        controller: _chatScroll,
-        physics: KeepsPlace(_shift),
-        reverse: true,
-        slivers: [
-          box(composerBox),
-          const SliverToBoxAdapter(child: SizedBox(height: 12)),
-          if (working != null) box(working),
-          if (leadBack != null) box(leadBack),
-          ...extras.reversed,
-          for (final line in [...history, ...waiting, ...chat]) box(line),
-        ],
-      );
-    }
-
+    final talk = Stack(
+      fit: StackFit.expand,
+      children: [
+        ClipRect(
+          clipper: const _RoomBeside(),
+          child: NotificationListener<ScrollNotification>(
+            onNotification: (_) {
+              _lookAround();
+              return false;
+            },
+            // Tab goes through the chat as one, top to bottom. What is scrolled
+            // out of sight does not mix with what stands outside.
+            child: FocusTraversalGroup(
+              child: CustomScrollView(
+                key: const Key('extras-chat'),
+                controller: _chatScroll,
+                center: const Key('first'),
+                clipBehavior: Clip.none,
+                // While a question is open every row is built, so that the
+                // keyboard finds its cards however far up they are.
+                scrollCacheExtent: asking == null
+                    ? null
+                    : const ScrollCacheExtent.pixels(1e7),
+                slivers: [
+                  // Upwards from the first one below.
+                  SliverList.list(
+                    addRepaintBoundaries: false,
+                    addSemanticIndexes: false,
+                    children: rows
+                        .take(from)
+                        .map(row)
+                        .toList()
+                        .reversed
+                        .toList(),
+                  ),
+                  SliverToBoxAdapter(
+                    key: const Key('first'),
+                    child: Column(
+                      key: _talk,
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: rows.skip(from).map(row).toList(),
+                    ),
+                  ),
+                  if (short) ...[
+                    ...extras,
+                    if (leadBack != null) box(leadBack),
+                    if (working != null) box(working),
+                    const SliverToBoxAdapter(child: SizedBox(height: 12)),
+                    box(composerBox),
+                  ],
+                ],
+              ),
+            ),
+          ),
+        ),
+        if (_endAway)
+          PositionedDirectional(end: 0, bottom: 8, child: _toEnd(context)),
+      ],
+    );
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -1876,78 +1879,47 @@ class GeneralScreenState extends State<GeneralScreen>
         // into the frame of the box.
         Expanded(
           child: Padding(
-            padding: const EdgeInsets.only(bottom: 12),
-            child: ClipRect(
-              clipper: const _RoomBeside(),
-              child: NotificationListener<ScrollEndNotification>(
-                onNotification: (_) {
-                  _lookForQuestion();
-                  return false;
-                },
-                child: KeyedSubtree(
-                  key: _chatArea,
-                  // Tab goes through the chat as one, top to bottom. What is
-                  // scrolled out of sight does not mix with what stands outside.
-                  child: FocusTraversalGroup(
-                    child: LayoutBuilder(
-                      // A short talk begins at the top and grows down, so that
-                      // nothing in it moves.
-                      builder: (context, area) => Align(
-                        alignment: Alignment.topCenter,
-                        child: ListView(
-                          key: const Key('extras-chat'),
-                          controller: _chatScroll,
-                          physics: KeepsPlace(_shift),
-                          // Reversed: the first child sits nearest the composer.
-                          reverse: true,
-                          shrinkWrap: true,
-                          clipBehavior: Clip.none,
-                          padding: const EdgeInsets.only(top: 12),
-                          // While a question is open every row is built, so that
-                          // the keyboard finds its cards however far up they are.
-                          scrollCacheExtent: asking == null
-                              ? null
-                              : const ScrollCacheExtent.pixels(1e7),
-                          children: [
-                            ...history,
-                            for (final (i, row) in [
-                              ...waiting,
-                              ...chat,
-                            ].indexed)
-                              i == 0 && _hasRoom
-                                  ? ConstrainedBox(
-                                      constraints: BoxConstraints(
-                                        minHeight: math.max(
-                                          0,
-                                          area.maxHeight - 12,
-                                        ),
-                                      ),
-                                      child: row,
-                                    )
-                                  : row,
-                          ],
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            ),
+            padding: EdgeInsets.only(bottom: short ? 0 : 12),
+            child: talk,
           ),
         ),
-        if (extras.isNotEmpty || _suggestion != null)
-          ConstrainedBox(
-            constraints: BoxConstraints(maxHeight: constraints.maxHeight * .4),
-            child: scrolling([
-              ...extras,
-              if (_suggestion case final suggestion?)
-                box(_suggestionView(context, suggestion)),
-            ], shrink: true),
-          ),
-        ?leadBack,
-        ?working,
-        composerBox,
+        if (!short) ...[
+          if (extras.isNotEmpty || _suggestion != null)
+            ConstrainedBox(
+              constraints: BoxConstraints(
+                maxHeight: constraints.maxHeight * .4,
+              ),
+              child: scrolling([
+                ...extras,
+                if (_suggestion case final suggestion?)
+                  box(_suggestionView(context, suggestion)),
+              ], shrink: true),
+            ),
+          ?leadBack,
+          ?working,
+          composerBox,
+        ],
       ],
+    );
+  }
+
+  /// The way down to what stands out of sight. It goes there once.
+  Widget _toEnd(BuildContext context) {
+    final c = SandyColors.of(context);
+    // The box keeps the keyboard.
+    return TextFieldTapRegion(
+      child: IconButton(
+        key: const Key('to-end'),
+        tooltip: AppLocalizations.of(context).toEnd,
+        style: IconButton.styleFrom(
+          backgroundColor: c.raised,
+          shape: CircleBorder(side: BorderSide(color: c.line)),
+          fixedSize: const Size.square(40),
+        ),
+        icon: const Icon(Icons.arrow_downward),
+        onPressed: () =>
+            _chatScroll.jumpTo(_chatScroll.position.maxScrollExtent),
+      ),
     );
   }
 
@@ -2294,50 +2266,52 @@ class GeneralScreenState extends State<GeneralScreen>
             math.max(constraints.maxHeight * share, scale.scale(220)),
             math.max(0.0, constraints.maxHeight - margin),
           );
-    return Column(
+    return Measured(
       key: _composerKey,
-      mainAxisSize: _expanded ? MainAxisSize.max : MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        // One tree in every mode, so growing keeps an active composition.
-        Flexible(
-          fit: _expanded ? FlexFit.tight : FlexFit.loose,
-          child: ConstrainedBox(
-            constraints: BoxConstraints(maxHeight: height),
-            child: OverlayPortal(
-              controller: _portal,
-              overlayChildBuilder: _suggestionList,
-              child: Stack(
-                fit: StackFit.passthrough,
-                children: [
-                  Offstage(
-                    offstage: _over > 0,
-                    child: _composerView(context, height),
-                  ),
-                  if (_over > 0) DropHere(_over),
-                ],
+      child: Column(
+        mainAxisSize: _expanded ? MainAxisSize.max : MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          // One tree in every mode, so growing keeps an active composition.
+          Flexible(
+            fit: _expanded ? FlexFit.tight : FlexFit.loose,
+            child: ConstrainedBox(
+              constraints: BoxConstraints(maxHeight: height),
+              child: OverlayPortal(
+                controller: _portal,
+                overlayChildBuilder: _suggestionList,
+                child: Stack(
+                  fit: StackFit.passthrough,
+                  children: [
+                    Offstage(
+                      offstage: _over > 0,
+                      child: _composerView(context, height),
+                    ),
+                    if (_over > 0) DropHere(_over),
+                  ],
+                ),
               ),
             ),
           ),
-        ),
-        if (_saveFailed)
-          Container(
-            margin: const EdgeInsets.only(top: 4),
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-            decoration: BoxDecoration(
-              color: c.attentionGround,
-              borderRadius: BorderRadius.circular(10),
-            ),
-            child: Semantics(
-              liveRegion: true,
-              child: Text(
-                t.notSaved,
-                style: Theme.of(context).textTheme.bodySmall!
-                    .copyWith(color: c.attention),
+          if (_saveFailed)
+            Container(
+              margin: const EdgeInsets.only(top: 4),
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+              decoration: BoxDecoration(
+                color: c.attentionGround,
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: Semantics(
+                liveRegion: true,
+                child: Text(
+                  t.notSaved,
+                  style: Theme.of(context).textTheme.bodySmall!
+                      .copyWith(color: c.attention),
+                ),
               ),
             ),
-          ),
-      ],
+        ],
+      ),
     );
   }
 
@@ -2953,7 +2927,7 @@ class GeneralScreenState extends State<GeneralScreen>
     };
     return Padding(
       key: ValueKey(request.key),
-      padding: const EdgeInsets.only(top: 16),
+      padding: const EdgeInsets.only(top: 24),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -3005,43 +2979,37 @@ class GeneralScreenState extends State<GeneralScreen>
 
   /// [room] is the height the chat and the box share. It does not move while the
   /// person writes, so neither do the cards.
-  Widget _turnView(ChatEntry turn, double room) => Measured(
-    key: _turnKeys.putIfAbsent(turn.messageId, GlobalKey.new),
-    child: ChatTurn(
-      turn: turn,
-      chat: _chat,
-      room: room,
-      onOpen: (file) => _openFiles(turn, file: file),
-      onReveal: (file) => _openFiles(turn, file: file, reveal: true),
-      onSave: widget.ports.keep == null ? null : (file) => _keep(turn, file),
-      onShow: _showSaved,
-      onControl: _control,
-      onUnfold: (what) {
-        // What comes in goes below what was pressed, which stays put. A long
-        // list has its button below it, so folding one already leaves it there.
-        final buttonBelow =
-            what is String || (what is (String, String) && what.$1 == 'said');
-        if (!(buttonBelow && _chat.unfolded.contains(what))) {
-          _keepPlace(_standing([turn.messageId]));
-        }
-        _chat.toggle(what);
-      },
-      onAll: () => _openFiles(turn),
-      answerKey: turn.reply == null
-          ? (turn.messageId == _wrote ? _writing : null)
-          : turn.messageId == _answered
-          ? _newestAnswer
-          : null,
-      onAnswer: _answer,
-      onSource: widget.ports.browse,
-      questionKey: turn.messageId == _asking?.messageId ? _openQuestion : null,
-      free: _chat.brain?.free ?? false,
-      onUsage: widget.ports.browse == null
-          ? null
-          : () => widget.ports.browse!(
-              _chat.brain?.free ?? false ? freeUsagePage : usagePage,
-            ),
-    ),
+  Widget _turnView(ChatEntry turn, double room) => ChatTurn(
+    turn: turn,
+    chat: _chat,
+    room: room,
+    onOpen: (file) => _openFiles(turn, file: file),
+    onReveal: (file) => _openFiles(turn, file: file, reveal: true),
+    onSave: widget.ports.keep == null ? null : (file) => _keep(turn, file),
+    onShow: _showSaved,
+    onControl: _control,
+    onUnfold: (what) {
+      // What comes in goes below what was pressed, which stays put. A long
+      // list has its button below it.
+      final buttonBelow =
+          what is String || (what is (String, String) && what.$1 == 'said');
+      _pressed = (
+        _key(turn.messageId),
+        end: buttonBelow && _chat.unfolded.contains(what),
+      );
+      _chat.toggle(what);
+    },
+    onAll: () => _openFiles(turn),
+    wordsKey: _key('words ${turn.messageId}'),
+    onAnswer: _answer,
+    onSource: widget.ports.browse,
+    questionKey: turn.messageId == _asking?.messageId ? _openQuestion : null,
+    free: _chat.brain?.free ?? false,
+    onUsage: widget.ports.browse == null
+        ? null
+        : () => widget.ports.browse!(
+            _chat.brain?.free ?? false ? freeUsagePage : usagePage,
+          ),
   );
 
   /// The word that the sign-in worked is said once, until it is closed.

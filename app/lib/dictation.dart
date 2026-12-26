@@ -32,10 +32,11 @@ enum Speaking {
 }
 
 /// A press this soon after [first] is still the same press: what stands under
-/// the pointer, or has Enter, has only just changed.
+/// the pointer, or has Enter, has only just changed. A clock that was set back
+/// does not make it one.
 bool samePress(DateTime? first) =>
     first != null &&
-    workClock().difference(first) < const Duration(milliseconds: 500);
+    workClock().difference(first).abs() < const Duration(milliseconds: 500);
 
 /// One dictation at a time. It never sends anything.
 class Dictation extends ChangeNotifier {
@@ -115,7 +116,8 @@ class Dictation extends ChangeNotifier {
   /// Takes the words. What is still being said is waited for.
   void use() {
     if (state == Speaking.listening) {
-      if (_taking) return;
+      // "Use this text" stands where the microphone was pressed.
+      if (_taking || samePress(since)) return;
       _taking = true;
       capture.finish();
       return notifyListeners();

@@ -40,7 +40,7 @@ final box = find.byKey(const Key('composer'));
 Finder byKey(String key) => find.byKey(Key(key));
 
 Future<void> tapKey(WidgetTester tester, String key) async {
-  await tester.ensureVisible(byKey(key));
+  await tester.ensureVisible(find.byKey(Key(key), skipOffstage: false));
   await tester.pumpAndSettle();
   await tester.tap(byKey(key));
   await tester.pumpAndSettle();
@@ -483,7 +483,10 @@ void main() {
       await send('Check this', batch[5]);
       expect(find.text(needs), findsOneWidget);
       final file = SavedRequest(state.widget.store.outbox()[1]).files.single;
-      await tester.ensureVisible(find.byKey(Key('stop-${file.id}')));
+      await tester.ensureVisible(
+        find.byKey(Key('stop-${file.id}'), skipOffstage: false),
+      );
+      await tester.pump();
       await tester.tap(find.byKey(Key('stop-${file.id}')));
       await tester.pumpAndSettle();
       expect(find.text(stopped), findsOneWidget);
@@ -518,7 +521,10 @@ void main() {
       await tester.pumpAndSettle();
     }
     final first = SavedRequest(state.widget.store.outbox().first).files.single;
-    await tester.ensureVisible(find.byKey(Key('stop-${first.id}')));
+    await tester.ensureVisible(
+      find.byKey(Key('stop-${first.id}'), skipOffstage: false),
+    );
+    await tester.pump();
     await tester.tap(find.byKey(Key('stop-${first.id}')));
     await tester.pumpAndSettle();
     await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));

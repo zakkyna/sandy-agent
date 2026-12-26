@@ -12,6 +12,7 @@ import 'package:sandy/draft.dart';
 import 'package:sandy/l10n/app_localizations.dart';
 import 'package:sandy/ports.dart';
 import 'package:sandy/progress.dart';
+import 'package:sandy/theme.dart';
 
 import 'chat_test.dart' hide main;
 import 'support.dart';
@@ -116,6 +117,20 @@ List<String> _below(Directory root) => [
 
 void main() {
   setUpAll(_letters);
+
+  // Fault: kind and size stood in letters of one width and read like a typing
+  // mistake.
+  testWidgets('kind and size are set like the lines around them', (
+    tester,
+  ) async {
+    await _keeping(
+      tester,
+      answered('Done.', [file('Invoice.pdf', 'application/pdf')]),
+    );
+    final facts = tester.widget<Text>(find.textContaining('PDF, '));
+    expect(facts.style!.fontFamily, sansFamily);
+    expect(facts.style!.fontFeatures, contains(FontFeature.tabularFigures()));
+  });
 
   // Use: a person keeps the invoice Sandy made, then looks where it went.
   testWidgets('Save asks for a place and the card says where the file is', (
@@ -830,9 +845,9 @@ void main() {
         ]),
       );
       await tester.pumpAndSettle();
-      final chat = tester.getRect(find.byType(ListView));
+      final chat = tester.getRect(byKey('extras-chat'));
       for (final seen in [
-        find.text(first),
+        find.text(first, findRichText: true),
         find.text('Invoice.pdf'),
         find.text(open),
       ]) {
@@ -1024,9 +1039,9 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('2026-01'), findsNothing);
       expect(find.text('totals.csv'), findsNothing);
-      final chat = tester.getRect(find.byType(ListView));
+      final chat = tester.getRect(byKey('extras-chat'));
       expect(
-        tester.getRect(find.text(total)).bottom,
+        tester.getRect(find.text(total, findRichText: true)).bottom,
         lessThanOrEqualTo(chat.bottom),
       );
       final at = tester.getTopLeft(find.text(show)).dy;

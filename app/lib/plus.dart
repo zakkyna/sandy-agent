@@ -252,14 +252,16 @@ class _PlusMenuState extends State<PlusMenu> {
           label: t.searchSwitch,
           // Where Sandy no longer asks, the switch is the yes, so it says who
           // gets the words.
-          detail: search.state == SearchState.ask
-              ? t.searchAsks
-              : [
-                  // A yes for good is said, not only shown by the switch.
-                  if (search.state == SearchState.on) t.searchUnasked,
-                  if (search.readers.isNotEmpty)
-                    t.searchReaders(eitherOf(t, search.readers)),
-                ].join('. '),
+          detail: switch (search.state) {
+            SearchState.off => t.searchOff,
+            SearchState.ask => t.searchAsks,
+            // A yes for good is said, not only shown by the switch.
+            SearchState.on => [
+              t.searchUnasked,
+              if (search.readers.isNotEmpty)
+                t.searchReaders(eitherOf(t, search.readers)),
+            ].join('. '),
+          },
           toggled: search.state != SearchState.off,
           trailing: _Switch(search.state != SearchState.off),
           onTap: () => widget.onSearch(search.state == SearchState.off),

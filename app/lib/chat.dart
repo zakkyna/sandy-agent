@@ -14,6 +14,7 @@ import 'computer.dart';
 import 'draft.dart';
 import 'l10n/app_localizations.dart';
 import 'markdown.dart';
+import 'place.dart';
 import 'ports.dart';
 import 'progress.dart';
 import 'question.dart';
@@ -244,7 +245,7 @@ class ChatTurn extends StatelessWidget {
     required this.onAnswer,
     this.onSource,
     this.free = false,
-    this.answerKey,
+    this.wordsKey,
     this.questionKey,
   });
   final void Function(WorkItem work, Question question, bool yes) onAnswer;
@@ -276,8 +277,9 @@ class ChatTurn extends StatelessWidget {
   /// Asked for where all files of the answer go onto this computer.
   final VoidCallback onAll;
 
-  /// Put on the start of the answer, to open the chat there.
-  final Key? answerKey;
+  /// Put on the words of the answer, from the first that are written on, so
+  /// that they stay the same ones: what is marked in them stays marked.
+  final Key? wordsKey;
 
   /// Null where no page can be opened.
   final VoidCallback? onUsage;
@@ -312,10 +314,10 @@ class ChatTurn extends StatelessWidget {
             onAll: () => onUnfold(('said', id)),
           ),
           if (reply != null) ...[
-            SizedBox(key: answerKey),
             if (reply.text.trim().isNotEmpty || reply.files.isNotEmpty)
               below(
                 AnswerText(
+                  key: wordsKey,
                   citedBySite(reply.text, reply.web?.sources ?? const []),
                   files: [
                     if (inFolders)
@@ -434,7 +436,7 @@ class ChatTurn extends StatelessWidget {
       // How long, and the way to stop it, stand above the box.
       'running' => Padding(
         padding: const EdgeInsets.only(top: 8),
-        child: Progress(work, answerKey: answerKey),
+        child: Progress(work, wordsKey: wordsKey),
       ),
       'pending' => WorkLine(t.workPending, steps: [cancel]),
       'pending_inputs' => WorkLine(t.workPendingInputs, steps: [cancel]),
@@ -453,9 +455,8 @@ class ChatTurn extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Padding(
-              key: answerKey,
               padding: const EdgeInsets.symmetric(vertical: 8),
-              child: AnswerText.unfinished(words),
+              child: AnswerText.unfinished(words, key: wordsKey),
             ),
             WorkLine(t.workStopped),
           ],
@@ -665,51 +666,53 @@ class RequestBubble extends StatelessWidget {
           ?names[ref.id],
     ];
     final folded = files.length > _filesShown && !all;
-    return LayoutBuilder(
-      builder: (context, room) => Align(
-        alignment: AlignmentDirectional.centerEnd,
-        child: Container(
-          constraints: BoxConstraints(maxWidth: room.maxWidth * .76),
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-          decoration: BoxDecoration(
-            color: c.docket,
-            borderRadius: BorderRadius.circular(16),
-          ),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              if (files.isNotEmpty)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 6),
-                  child: Wrap(
-                    spacing: 8,
-                    runSpacing: 4,
-                    children: [
-                      for (final name in folded ? files.take(1) : files)
-                        Text(
-                          name,
-                          style: text.bodySmall!.copyWith(color: c.ink2),
-                        ),
-                    ],
+    return Measured(
+      child: LayoutBuilder(
+        builder: (context, room) => Align(
+          alignment: AlignmentDirectional.centerEnd,
+          child: Container(
+            constraints: BoxConstraints(maxWidth: room.maxWidth * .76),
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+            decoration: BoxDecoration(
+              color: c.docket,
+              borderRadius: BorderRadius.circular(16),
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (files.isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 6),
+                    child: Wrap(
+                      spacing: 8,
+                      runSpacing: 4,
+                      children: [
+                        for (final name in folded ? files.take(1) : files)
+                          Text(
+                            name,
+                            style: text.bodySmall!.copyWith(color: c.ink2),
+                          ),
+                      ],
+                    ),
                   ),
-                ),
-              if (files.length > _filesShown)
-                TextButton(
-                  onPressed: onAll,
-                  child: Text(
-                    folded
-                        ? AppLocalizations.of(context)
-                              .moreFiles(files.length - 1)
-                        : AppLocalizations.of(context).fewerFiles,
+                if (files.length > _filesShown)
+                  TextButton(
+                    onPressed: onAll,
+                    child: Text(
+                      folded
+                          ? AppLocalizations.of(context)
+                                .moreFiles(files.length - 1)
+                          : AppLocalizations.of(context).fewerFiles,
+                    ),
                   ),
-                ),
-              if (words.text.trim().isNotEmpty)
-                SelectableText.rich(
-                  markedText(words.text, words.marks, c),
-                  style: text.bodyLarge,
-                ),
-            ],
+                if (words.text.trim().isNotEmpty)
+                  SelectableText.rich(
+                    markedText(words.text, words.marks, c),
+                    style: text.bodyLarge,
+                  ),
+              ],
+            ),
           ),
         ),
       ),

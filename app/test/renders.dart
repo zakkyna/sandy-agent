@@ -4,7 +4,6 @@
 ///     RENDERS=/some/folder flutter test test/renders.dart
 library;
 
-import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
@@ -20,6 +19,7 @@ import 'package:sandy/fixtures.dart';
 import 'package:sandy/ports.dart';
 import 'package:sandy/work.dart';
 
+import 'chat_test.dart' hide main;
 import 'support.dart';
 
 final _out = Platform.environment['RENDERS'];
@@ -166,6 +166,73 @@ void _rules(Canvas canvas) {
   );
 }
 
+/// A program that can search and asks first.
+const _asking = {
+  'state': 'ask',
+  'readers': ['Exa', 'Parallel'],
+};
+
+/// An earlier talk, a request and what has become of it.
+List<Object?> _talk(bool id, [Map<String, Object?>? work, Object? reply]) => [
+  turn(
+    'm1',
+    id
+        ? 'Apa saja yang perlu dibawa untuk ronda malam?'
+        : 'What should we bring for the night watch?',
+    work: {'workId': 'w1', 'state': 'finished', 'revision': '2'},
+    reply: answer(
+      id
+          ? 'Yang paling berguna untuk satu malam:\n\n- Senter dan baterai '
+                'cadangan\n- Peluit\n- Jas hujan\n- Buku tamu dan pulpen'
+                '\n\n---\n\nTermos dan gelas bisa disimpan di pos, jadi '
+                'tidak perlu dibawa pulang setiap pagi.'
+          : 'Most useful for one night:\n\n- A torch and spare batteries\n'
+                '- A whistle\n- A raincoat\n- The guest book and a pen'
+                '\n\n---\n\nThe flask and the cups can stay in the hut, so '
+                'nobody has to carry them home every morning.',
+    ),
+  ),
+  if (work != null)
+    turn('m2', _asked(id), work: work, reply: reply as Map<String, Object?>?),
+];
+
+String _asked(bool id) => id
+    ? 'Buatkan jadwal ronda Januari dan jelaskan cara membaginya'
+    : 'Make the January watch rota and explain how the turns are shared';
+
+String _told(bool id) => [
+  id
+      ? 'Jadwal ronda Januari sudah jadi, **satu halaman A4**. Setiap malam '
+            'ada 4 orang, dan 24 warga mendapat giliran yang hampir sama.'
+      : 'The January rota is ready, **one A4 page**. There are 4 people '
+            'every night, and 24 neighbours get nearly the same number of turns.',
+  for (var week = 1; week <= 5; week++)
+    id
+        ? 'Minggu $week dimulai dengan warga blok A, lalu blok B dan C. Yang '
+              'berhalangan bisa bertukar dengan orang di baris yang sama, '
+              'asal memberi tahu ketua regu sebelum pukul 18.00.'
+        : 'Week $week begins with block A, then come blocks B and C. Whoever '
+              'cannot come swaps with somebody in the same row, and tells '
+              'the leader of the group before 6 pm.',
+].join('\n\n');
+
+const _steps = [
+  {'kind': 'read', 'count': 3, 'millis': 1200},
+  {'kind': 'write', 'file': 'Jadwal ronda Januari.pdf', 'millis': 9100},
+  {'kind': 'run', 'millis': 4000},
+];
+
+/// A program with a page of a made file to show.
+class _Program extends FakeHost {
+  late Uint8List page;
+
+  @override
+  Future<HostReply> exchange(Map<String, Object?> request) async =>
+      request['operation'] == 'ReadFile' && request['page'] != null
+      ? ArtifactReply(Uint8List.sublistView(page, request['offset']! as int))
+      : super.exchange(request);
+}
+
 Future<void> _load(String family, List<String> files) async {
   final loader = FontLoader(family);
   for (final file in files) {
@@ -265,56 +332,96 @@ void main() {
       await tester.pumpAndSettle();
     },
     'work': (tester, stage) async {
-      stage.host.show([
-        {
-          'messageId': 'm1',
-          'work': {
-            'workId': 'w',
-            'state': 'running',
-            'revision': '4',
-            'began': now.millisecondsSinceEpoch - 16000,
-            'steps': [
-              {'kind': 'read', 'count': 3, 'millis': 1200},
-              {
-                'kind': 'write',
-                'file': 'Jadwal ronda Januari.pdf',
-                'millis': 9100,
-              },
-              {'kind': 'run', 'millis': 4000},
-            ],
-            'writing': stage.id
-                ? 'Jadwal ronda Januari sudah jadi, satu halaman A4. '
-                      'Setiap malam ada 4 orang, dan 24 warga mendapat '
-                      'giliran yang hampir sama: 5 atau 6 kali sebulan.'
-                      '\n\nDi foto papan, nama untuk tanggal 14 tidak'
-                : 'The January rota is ready, one A4 page. There are 4 '
-                      'people every night, and 24 neighbours get nearly '
-                      'the same number of turns: 5 or 6 a month.'
-                      '\n\nIn the photo of the board, the name for the '
-                      '14th cannot',
-          },
-          'parts': [
-            {
-              'kind': 'text',
-              'text': stage.id
-                  ? 'Buatkan jadwal ronda Januari dari daftar ini. '
-                        'Empat orang setiap malam, satu halaman A4'
-                  : 'Make the January watch rota from this list. '
-                        'Four people every night, one A4 page',
-              'marks': <Object?>[],
+      stage.host.show(
+        turns: [
+          {
+            'messageId': 'm1',
+            'work': {
+              'workId': 'w',
+              'state': 'running',
+              'revision': '4',
+              'began': now.millisecondsSinceEpoch - 16000,
+              'steps': _steps,
+              'writing': stage.id
+                  ? 'Jadwal ronda Januari sudah jadi, satu halaman A4. '
+                        'Setiap malam ada 4 orang, dan 24 warga mendapat '
+                        'giliran yang hampir sama: 5 atau 6 kali sebulan.'
+                        '\n\nDi foto papan, nama untuk tanggal 14 tidak'
+                  : 'The January rota is ready, one A4 page. There are 4 '
+                        'people every night, and 24 neighbours get nearly '
+                        'the same number of turns: 5 or 6 a month.'
+                        '\n\nIn the photo of the board, the name for the '
+                        '14th cannot',
             },
-            for (final (i, file) in _files.indexed)
+            'parts': [
               {
-                'kind': 'attachment',
-                'itemId': 'f$i',
-                'name': file.name,
-                'version': '1',
-                'digest': digestA,
+                'kind': 'text',
+                'text': stage.id
+                    ? 'Buatkan jadwal ronda Januari dari daftar ini. '
+                          'Empat orang setiap malam, satu halaman A4'
+                    : 'Make the January watch rota from this list. '
+                          'Four people every night, one A4 page',
+                'marks': <Object?>[],
               },
-          ],
-        },
-      ]);
+              for (final (i, file) in _files.indexed)
+                {
+                  'kind': 'attachment',
+                  'itemId': 'f$i',
+                  'name': file.name,
+                  'version': '1',
+                  'digest': digestA,
+                },
+            ],
+          },
+        ],
+      );
       await tester.pumpAndSettle();
+    },
+    'sent': (tester, stage) async {
+      stage.host.show(turns: _talk(stage.id));
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.byKey(const Key('composer')),
+        _asked(stage.id),
+      );
+      await tester.pump();
+      await tester.tap(find.byKey(const Key('send')));
+    },
+    // A long answer while it is written, with the way down to its end.
+    'writing': (tester, stage) async => stage.host.show(
+      turns: _talk(stage.id, {
+        ...work('running'),
+        'began': now.millisecondsSinceEpoch - 16000,
+        'steps': _steps,
+        'writing': _told(stage.id),
+      }),
+    ),
+    'finished': (tester, stage) async => stage.host.show(
+      turns: _talk(
+        stage.id,
+        work('finished'),
+        answer(
+          _told(stage.id),
+          files: [
+            file('Jadwal ronda Januari.pdf', 'application/pdf', pages: 1),
+          ],
+        ),
+      ),
+    ),
+    'stopped': (tester, stage) async => stage.host.show(
+      turns: _talk(stage.id, {
+        ...work('stopped'),
+        'steps': _steps,
+        'writing': _told(stage.id),
+      }),
+    ),
+    // The plus menu while nothing is searched for.
+    'search': (tester, stage) async {
+      stage.host
+        ..search = {..._asking, 'state': 'off'}
+        ..show();
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('add')));
     },
   };
 
@@ -324,6 +431,7 @@ void main() {
         for (final (size, scale) in [
           (window, 1.0),
           (const Size(1200, 800), 1.0),
+          (const Size(390, 844), 1.0),
           (const Size(360, 740), 1.0),
           (window, 2.0),
           (const Size(360, 740), 2.0),
@@ -360,7 +468,9 @@ void main() {
               : TargetPlatform.macOS;
           tester.platformDispatcher.textScaleFactorTestValue = scale;
           addTearDown(tester.platformDispatcher.clearAllTestValues);
-          final host = _Program();
+          final host = _Program()
+            ..search = _asking
+            ..page = pages[_files[2].name]!.picture;
           final stage = _Stage(host, FixtureFiles(), FixtureCapture(), id);
           await pumpApp(
             tester,
@@ -380,7 +490,12 @@ void main() {
           debugDisableShadows = false;
           passed = Duration.zero;
           await show(tester, stage);
-          if (name != 'voice') await settle(tester);
+          // What moves on its own never settles.
+          if (const ['voice', 'sent'].contains(name)) {
+            await tester.pump(const Duration(seconds: 1));
+          } else {
+            await settle(tester);
+          }
           await tester.pump();
           await save(tester, file);
           debugDisableShadows = true;
@@ -401,33 +516,4 @@ class _Stage {
 
   /// In Indonesian.
   final bool id;
-}
-
-/// A program that can search and asks first.
-class _Program implements HostClient {
-  final _news = StreamController<HostReply>.broadcast();
-
-  void show([List<Object?> turns = const []]) => _news.add(
-    decodeReply({
-      'protocol': {'major': 1, 'minor': 0},
-      'status': 'ok',
-      'chat': {
-        'channelId': 'general',
-        'revision': '1',
-        'brain': {'state': 'ready', 'with': 'openrouter'},
-        'search': {
-          'state': 'ask',
-          'readers': ['Exa', 'Parallel'],
-        },
-        'turns': turns,
-      },
-    }),
-  );
-
-  @override
-  Stream<HostReply> get updates => _news.stream;
-
-  @override
-  Future<HostReply> exchange(Map<String, Object?> request) async =>
-      const RefusedReply('unavailable');
 }

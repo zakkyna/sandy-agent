@@ -311,7 +311,7 @@ fn with_searching_turned_off_nothing_is_sent() {
     assert!(words.contains("open_address") && !words.contains("search_web"));
     assert_eq!(net.log(), Vec::<String>::new());
     // It knows why it cannot search and where the person changes that, once.
-    let off = |entry: &&Entry| matches!(entry, Entry::Sandy(words) if words.contains("turned web search off") && words.contains("in the menu at the top"));
+    let off = |entry: &&Entry| matches!(entry, Entry::Sandy(words) if words.contains("turned web search off") && words.contains("in the + menu at the message box"));
     let shown = brain.shown.lock().unwrap();
     let told: Vec<_> = shown
         .iter()

@@ -155,9 +155,8 @@ final class DropDesk: NSObject, NSDraggingDestination {
   }
 }
 
-/// The top of [page] at the shape of a sheet: from where something is written,
-/// a little under half as wide as the page, and narrower for what is narrower
-/// than that.
+/// The top of [page] at the shape of a sheet: as wide as what is on the page,
+/// so that only the bottom is cut. Below a page that is lower stays paper.
 private func topPart(_ page: CGImage) -> CGImage? {
   let width = page.width
   let height = page.height
@@ -189,11 +188,19 @@ private func topPart(_ page: CGImage) -> CGImage? {
   if top == height { return page }
   let margin = width / 40
   // Not under a third of the page, or a single word would fill the sheet.
-  let wide = max(1, min(width * 9 / 20, max(width / 3, right - left + 2 * margin)))
+  let wide = max(1, min(width, max(width / 3, right - left + 1 + 2 * margin)))
+  let tall = max(1, wide * 132 / 112)
   let x = max(0, min(left - margin, width - wide))
-  let tall = min(height, wide * 132 / 112)
   let y = max(0, min(top - margin, height - tall))
-  return page.cropping(to: CGRect(x: x, y: y, width: wide, height: tall))
+  guard
+    let sheet = CGContext(
+      data: nil, width: wide, height: tall, bitsPerComponent: 8, bytesPerRow: 0,
+      space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)
+  else { return page }
+  sheet.setFillColor(gray: 1, alpha: 1)
+  sheet.fill(CGRect(x: 0, y: 0, width: wide, height: tall))
+  sheet.draw(page, in: CGRect(x: -x, y: tall + y - height, width: width, height: height))
+  return sheet.makeImage()
 }
 
 /// The first page of the file at [path] as a PNG, and for a PDF how many pages
@@ -213,9 +220,10 @@ func previewFile(_ path: String, done: @escaping ([String: Any]?) -> Void) {
       done(preview)
     }
   }
-  // A photo stays whole. A page of words or figures is unreadable so small, so
-  // it is made larger and its top part is shown.
-  let photo = UTType(filenameExtension: url.pathExtension)?.conforms(to: .image) == true
+  // A photo and a film fill the sheet. A page of words or figures is unreadable so
+  // small, so it is made larger and its top part is shown.
+  let type = UTType(filenameExtension: url.pathExtension)
+  let photo = type?.conforms(to: .image) == true || type?.conforms(to: .movie) == true
   let request = QLThumbnailGenerator.Request(
     fileAt: url, size: CGSize(width: 112, height: 132), scale: photo ? 2 : 6,
     representationTypes: .thumbnail)
@@ -258,10 +266,10 @@ struct Words {
     return pieces.count - 1
   }
 
-  /// Letters and digits only: a sentence written anew with a capital or a comma
-  /// is still the same sentence.
-  private static func bare(_ words: String) -> String {
-    return words.lowercased().filter { $0.isLetter || $0.isNumber }
+  /// The words alone: a sentence written anew with a capital or a comma is still
+  /// the same sentence.
+  private static func bare(_ words: String) -> [String] {
+    return words.lowercased().split { !$0.isLetter && !$0.isNumber }.map(String.init)
   }
 
   /// [ended] says a sentence is finished. After a pause the recognizer may start
@@ -269,7 +277,7 @@ struct Words {
   mutating func heard(_ piece: Int, _ text: String, ended: Bool) {
     // An empty result takes nothing away.
     if !text.isEmpty {
-      if pieces[piece].closed && !Words.bare(text).hasPrefix(Words.bare(pieces[piece].live)) {
+      if pieces[piece].closed && !Words.bare(text).starts(with: Words.bare(pieces[piece].live)) {
         pieces[piece].kept = Words.join([pieces[piece].kept, pieces[piece].live])
       }
       pieces[piece].live = text

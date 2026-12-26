@@ -1,46 +1,77 @@
-/// Keeps what a person reads in its place while something below it grows.
+/// Where the talk stands in its window. The message sent last begins at 0:
+/// what comes below it is added below, and older messages stand above it.
 library;
 
+import 'dart:math' as math;
+
+import 'package:flutter/foundation.dart';
 import 'package:flutter/rendering.dart';
 import 'package:material_ui/material_ui.dart';
 
-/// The chat is built from its end, so a line more at the end pushes all of it
-/// up. Put right a frame later, that is seen as a shake. This moves the chat
-/// back while it is laid out, before it is seen.
-class KeepsPlace extends ScrollPhysics {
-  const KeepsPlace(this.shift, {super.parent});
+class TalkScroll extends ScrollController {
+  /// How far the view is from what it has to show, asked while the talk is laid
+  /// out, so that nothing is seen to shake. When that is gone it answers null,
+  /// and the view goes to the end.
+  double? Function()? off;
 
-  /// How far the chat has to move now, asked while it is laid out.
-  final double Function(ScrollMetrics now) shift;
-
-  @override
-  KeepsPlace applyTo(ScrollPhysics? ancestor) =>
-      KeepsPlace(shift, parent: buildParent(ancestor));
+  /// Where the view stood when the talk was drawn last.
+  double drawn = 0;
 
   @override
-  double adjustPositionForNewDimensions({
-    required ScrollMetrics oldPosition,
-    required ScrollMetrics newPosition,
-    required bool isScrolling,
-    required double velocity,
-  }) {
-    final kept = super.adjustPositionForNewDimensions(
-      oldPosition: oldPosition,
-      newPosition: newPosition,
-      isScrolling: isScrolling,
-      velocity: velocity,
+  ScrollPosition createScrollPosition(
+    ScrollPhysics physics,
+    ScrollContext context,
+    ScrollPosition? oldPosition,
+  ) => _TalkPosition(
+    this,
+    physics: physics,
+    context: context,
+    initialPixels: drawn,
+    oldPosition: oldPosition,
+  );
+}
+
+class _TalkPosition extends ScrollPositionWithSingleContext {
+  _TalkPosition(
+    this.talk, {
+    required super.physics,
+    required super.context,
+    super.initialPixels,
+    super.oldPosition,
+  });
+  final TalkScroll talk;
+
+  /// The view may stand here, though the talk begins below or ends above.
+  late double _kept = talk.drawn;
+
+  @override
+  bool applyContentDimensions(double minScrollExtent, double maxScrollExtent) {
+    final off = talk.off;
+    final by = off == null ? 0 : off() ?? maxScrollExtent - pixels;
+    if (by.abs() > precisionErrorTolerance) {
+      correctPixels(_kept = pixels + by);
+      return false;
+    }
+    if (off == null) {
+      // Room the person has scrolled away does not come back.
+      _kept = _kept.clamp(
+        math.min(pixels, minScrollExtent),
+        math.max(pixels, maxScrollExtent),
+      );
+    } else if (hasContentDimensions && !outOfRange) {
+      _kept = pixels;
+    }
+    final fits = super.applyContentDimensions(
+      math.min(minScrollExtent, _kept),
+      math.max(maxScrollExtent, _kept),
     );
-    final by = shift(newPosition);
-    if (by == 0) return kept;
-    return (newPosition.pixels + by).clamp(
-      newPosition.minScrollExtent,
-      newPosition.maxScrollExtent,
-    );
+    if (fits) talk.drawn = pixels;
+    return fits;
   }
 }
 
-/// Tells its height while the chat around it is still laid out, when no other
-/// box may be asked for its size.
+/// A piece of the talk whose place can be asked for while the talk around it is
+/// still laid out, when no other box may be asked for its size.
 class Measured extends SingleChildRenderObjectWidget {
   const Measured({super.key, super.child});
 
@@ -49,30 +80,29 @@ class Measured extends SingleChildRenderObjectWidget {
 }
 
 class RenderMeasured extends RenderProxyBox {
-  double height = 0;
+  Size? _known;
+
+  /// To scroll does not paint it again.
+  @override
+  bool get isRepaintBoundary => true;
+
+  @override
+  Size get size => _known ?? super.size;
 
   @override
   void performLayout() {
+    _known = null;
     super.performLayout();
-    height = size.height;
+    _known = Size.copy(super.size);
   }
 }
 
-/// How the chat stood before a change that no frame has drawn yet.
-class Place {
-  Place({required this.rows, required this.answer, required this.height});
-
-  /// The messages below what is read, each with its height.
-  final Map<RenderMeasured, double> rows;
-
-  /// The answer that is read: how much of its message stands below its start,
-  /// and how far that is from the top of the chat.
-  final ({String id, RenderMeasured row, double below, double top})? answer;
-
-  /// Of what is seen of the chat.
-  final double height;
-  bool follow = false;
-
-  /// How far the chat was moved for this already.
-  double moved = 0;
+/// The pieces in [within], without those that stand inside another.
+List<RenderMeasured> piecesOf(RenderObject within) {
+  final pieces = <RenderMeasured>[];
+  void look(RenderObject at) => at is RenderMeasured
+      ? pieces.add(at)
+      : at.visitChildrenForSemantics(look);
+  within.visitChildrenForSemantics(look);
+  return pieces;
 }

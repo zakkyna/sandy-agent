@@ -106,6 +106,13 @@ void main() {
     final both = ids();
     expect(both, hasLength(2));
 
+    // The first one stands above the one that was sent last.
+    Future<void> up(String key) async {
+      await tester.ensureVisible(find.byKey(Key(key), skipOffstage: false));
+      await tester.pump();
+    }
+
+    await up('remove-0');
     await tapKey(tester, 'remove-0');
     expect(ids(), [both[1]]);
     expect(find.text('Request removed'), findsOneWidget);
@@ -113,6 +120,7 @@ void main() {
     expect(ids(), both);
 
     state = await restart(tester, dir);
+    await up('edit-0');
     await tapKey(tester, 'edit-0');
     expect(ids(), both);
     final back = state.composer.content;
@@ -301,10 +309,13 @@ void main() {
         await tester.sendKeyEvent(LogicalKeyboardKey.enter);
         await tester.pumpAndSettle();
         await tapKey(tester, 'mic');
-        await tapKey(tester, 'dictation-use');
-        // A press of its own, not the second half of the one before.
-        workClock = () => DateTime.now().add(const Duration(seconds: 1));
+        // Each press is one of its own, not the second half of another.
+        var presses = 0;
+        workClock = () => DateTime.now().add(Duration(seconds: presses));
         addTearDown(() => workClock = DateTime.now);
+        presses++;
+        await tapKey(tester, 'dictation-use');
+        presses++;
         await tapKey(tester, 'send');
         for (var i = 0; i < 6; i++) {
           await tester.pump(const Duration(milliseconds: 100));
