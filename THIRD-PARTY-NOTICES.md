@@ -17,7 +17,6 @@
 | sha2 | 0.11.3 | MIT OR Apache-2.0 | https://github.com/RustCrypto/hashes |
 | signal-hook | 0.4.6 | MIT OR Apache-2.0 | https://github.com/vorner/signal-hook |
 | tempfile | 3.27.0 | MIT OR Apache-2.0 | https://github.com/Stebalien/tempfile |
-| unicode-ident | 1.0.27 | (MIT OR Apache-2.0) AND Unicode-3.0 | https://github.com/dtolnay/unicode-ident |
 | zip | 9.10.1 | MIT | https://github.com/zip-rs/zip2 |
 
 **App.** Flutter 3.50.3 (BSD-3-Clause), `material_ui`, `path_provider`, `file_selector`, `crypto` and `intl` (BSD-3-Clause), all from the Flutter and Dart teams. `app/pubspec.lock` records the exact versions.
