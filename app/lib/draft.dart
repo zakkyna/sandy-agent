@@ -561,6 +561,7 @@ class ComposerDraft {
     required String commandId,
     required String authorityGeneration,
     required String clientMessageId,
+    String? pace,
   }) => {
     'protocol': {'major': 1, 'minor': 0},
     'operation': 'SubmitMessage',
@@ -571,6 +572,7 @@ class ComposerDraft {
     'draft': {'draftId': draftId, 'revision': revision},
     'replyTo': ?replyTo?['id'],
     'outputLanguage': ?outputLanguage,
+    'pace': ?pace,
     'parts': content.parts(forHost: true),
   };
 }
@@ -611,12 +613,15 @@ class Settings {
     this.language,
     this.enterAddsLine = false,
     this.suggestions = true,
+    this.careful = false,
     String? deviceId,
     Map<String, Object?>? replies,
     Map<String, Object?>? editing,
+    Set<String>? voiceTo,
   }) : deviceId = deviceId ?? newId(),
        replies = replies ?? {},
-       editing = editing ?? {};
+       editing = editing ?? {},
+       voiceTo = voiceTo ?? {};
 
   /// Channel to the message ID of the request being changed.
   final Map<String, Object?> editing;
@@ -625,7 +630,13 @@ class Settings {
   String? language;
   bool enterAddsLine;
   bool suggestions;
+
+  /// Sandy takes its time for the next request.
+  bool careful;
   final String deviceId;
+
+  /// The companies the person lets have their voice, to turn it into text.
+  final Set<String> voiceTo;
 
   /// Channel to the reply target being written: `{id, excerpt}`.
   final Map<String, Object?> replies;
@@ -733,9 +744,11 @@ class DraftStore {
           language: map['language'] as String?,
           enterAddsLine: map['enterAddsLine'] as bool? ?? false,
           suggestions: map['suggestions'] as bool? ?? true,
+          careful: map['careful'] as bool? ?? false,
           deviceId: map['deviceId'] as String?,
           replies: (map['replies'] as Map?)?.cast(),
           editing: (map['editing'] as Map?)?.cast(),
+          voiceTo: (map['voiceTo'] as List?)?.cast<String>().toSet(),
         );
       }).$1 ??
       Settings();
@@ -744,9 +757,11 @@ class DraftStore {
     'language': settings.language,
     'enterAddsLine': settings.enterAddsLine,
     'suggestions': settings.suggestions,
+    'careful': settings.careful,
     'deviceId': settings.deviceId,
     'replies': settings.replies,
     'editing': settings.editing,
+    'voiceTo': [...settings.voiceTo],
   });
 
   /// A revocation is not on disk everywhere yet.

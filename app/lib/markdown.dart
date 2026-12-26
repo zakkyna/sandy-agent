@@ -6,6 +6,7 @@ library;
 import 'package:material_ui/material_ui.dart';
 
 import 'theme.dart';
+import 'work.dart' show TextCaret;
 
 // The words start at the first letter after the space, so that a long run of
 // spaces can be split in one way only. The same holds for the link below.
@@ -27,8 +28,16 @@ final _inline = RegExp(
   r'|(?<![\w*])\*(?![\s*])([^*\n]+?)(?<![\s*])\*(?![\w*])',
 );
 
+/// Stands for the caret in a text that is still being written.
+const _caret = '\u{E000}';
+
 class AnswerText extends StatelessWidget {
   const AnswerText(this.source, {this.files = const [], super.key});
+
+  /// Words that are still coming, with a caret after the last one.
+  AnswerText.writing(String words, {super.key})
+    : source = '${words.trimRight()}$_caret',
+      files = const [];
   final String source;
 
   /// Stand where a person looks first: after the first paragraph. A text that
@@ -117,7 +126,7 @@ class AnswerText extends StatelessWidget {
         color: c.docket,
         borderRadius: BorderRadius.circular(8),
       ),
-      child: Text(code.join('\n'), style: mono),
+      child: Text(code.join('\n').replaceAll(_caret, ''), style: mono),
     );
 
     for (var i = 0; i < lines.length; i++) {
@@ -237,7 +246,17 @@ class AnswerText extends StatelessWidget {
         ),
       });
     }
-    spans.add(TextSpan(text: words.substring(at)));
+    final writing = words.endsWith(_caret);
+    final end = writing ? words.length - _caret.length : words.length;
+    spans.add(TextSpan(text: words.substring(at, end)));
+    if (writing) {
+      spans.add(
+        const WidgetSpan(
+          alignment: PlaceholderAlignment.middle,
+          child: TextCaret(),
+        ),
+      );
+    }
     return spans;
   }
 }

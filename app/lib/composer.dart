@@ -994,7 +994,11 @@ class Composer extends StatelessWidget {
     required this.onSend,
     required this.enterAddsLine,
     this.header,
+    this.sheets,
+    this.rise = 0,
+    this.cover,
     this.tools = const [],
+    this.end = const [],
     this.expanded = false,
     this.intercept,
     this.onLink,
@@ -1026,7 +1030,20 @@ class Composer extends StatelessWidget {
   final VoidCallback onSend;
   final bool enterAddsLine;
   final Widget? header;
-  final List<Widget> tools;
+
+  /// Stands in the upper edge of the box and reaches [rise] above it.
+  final Widget? sheets;
+  final double rise;
+
+  /// Takes the place of the text and its buttons. Both are kept behind it.
+  final Widget? cover;
+
+  /// At the start of the bar, and at its end before Send.
+  final List<Widget> tools, end;
+
+  /// Large letters on a phone leave no [room] for the tools beside Send.
+  static bool twoRows(BuildContext context, double room) =>
+      room < MediaQuery.textScalerOf(context).scale(300);
 
   KeyEventResult _onKey(BuildContext context, KeyEvent event) {
     final keys = HardwareKeyboard.instance;
@@ -1182,91 +1199,158 @@ class Composer extends StatelessWidget {
       child: field,
     );
 
-    // Its own buttons are part of the editor: tapping one keeps focus.
-    final box = ListenableBuilder(
-      listenable: focusNode,
-      builder: (context, child) => AnimatedContainer(
-        duration: MediaQuery.disableAnimationsOf(context)
-            ? Duration.zero
-            : motionDuration,
-        curve: motionCurve,
-        decoration: BoxDecoration(
-          color: c.raised,
-          borderRadius: BorderRadius.circular(16),
-          border: Border.all(
-            color: focusNode.hasFocus ? c.accent : c.line,
-            width: 1.5,
+    final editor = Column(
+      mainAxisSize: expanded ? MainAxisSize.max : MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        // The buttons are laid out first, on one line or two. What explains
+        // then gives way before the text does.
+        Flexible(
+          fit: expanded ? FlexFit.tight : FlexFit.loose,
+          child: LayoutBuilder(
+            builder: (context, room) => Column(
+              mainAxisSize: expanded ? MainAxisSize.max : MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (header case final header?)
+                  ConstrainedBox(
+                    constraints: BoxConstraints(
+                      maxHeight: math.max(
+                        0,
+                        room.maxHeight -
+                            MediaQuery.textScalerOf(context).scale(48),
+                      ),
+                    ),
+                    child: SingleChildScrollView(child: header),
+                  ),
+                Flexible(
+                  fit: expanded ? FlexFit.tight : FlexFit.loose,
+                  child: decorated,
+                ),
+              ],
+            ),
           ),
         ),
-        child: child,
-      ),
-      child: Column(
-        mainAxisSize: expanded ? MainAxisSize.max : MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          // The buttons are laid out first, on one line or two. What explains
-          // then gives way before the text does.
-          Flexible(
-            fit: expanded ? FlexFit.tight : FlexFit.loose,
+        Padding(
+          padding: const EdgeInsets.all(8),
+          child: IconButtonTheme(
+            data: IconButtonThemeData(
+              style: theme.iconButtonTheme.style!.copyWith(
+                minimumSize: WidgetStatePropertyAll(Size.square(target)),
+                visualDensity: VisualDensity.standard,
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              ),
+            ),
             child: LayoutBuilder(
-              builder: (context, room) => Column(
-                mainAxisSize: expanded ? MainAxisSize.max : MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  if (header case final header?)
-                    ConstrainedBox(
-                      constraints: BoxConstraints(
-                        maxHeight: math.max(
-                          0,
-                          room.maxHeight -
-                              MediaQuery.textScalerOf(context).scale(48),
+              key: const Key('toolbar'),
+              builder: (context, room) {
+                final start = Wrap(spacing: 4, runSpacing: 4, children: tools);
+                final last = Row(
+                  mainAxisSize: MainAxisSize.min,
+                  spacing: 8,
+                  children: [
+                    ...end,
+                    FilledButton(
+                      key: const Key('send'),
+                      style: FilledButton.styleFrom(
+                        minimumSize: Size(64, target),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 20,
+                          vertical: 8,
                         ),
+                        visualDensity: VisualDensity.standard,
+                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                       ),
-                      child: SingleChildScrollView(child: header),
+                      onPressed: onSend,
+                      child: Text(sendLabel),
                     ),
-                  Flexible(
-                    fit: expanded ? FlexFit.tight : FlexFit.loose,
-                    child: decorated,
+                  ],
+                );
+                if (twoRows(context, room.maxWidth)) {
+                  return Column(
+                    spacing: 4,
+                    children: [
+                      Align(
+                        alignment: AlignmentDirectional.centerStart,
+                        child: start,
+                      ),
+                      Align(
+                        alignment: AlignmentDirectional.centerEnd,
+                        child: last,
+                      ),
+                    ],
+                  );
+                }
+                return Row(
+                  children: [
+                    Expanded(child: start),
+                    const SizedBox(width: 4),
+                    last,
+                  ],
+                );
+              },
+            ),
+          ),
+        ),
+      ],
+    );
+
+    // Its own buttons are part of the editor: tapping one keeps focus.
+    return TextFieldTapRegion(
+      child: Stack(
+        children: [
+          Positioned.fill(
+            top: rise,
+            child: ListenableBuilder(
+              listenable: focusNode,
+              builder: (context, _) => AnimatedContainer(
+                duration: MediaQuery.disableAnimationsOf(context)
+                    ? Duration.zero
+                    : motionDuration,
+                curve: motionCurve,
+                decoration: BoxDecoration(
+                  color: c.raised,
+                  borderRadius: BorderRadius.circular(16),
+                  border: Border.all(
+                    color: focusNode.hasFocus || cover != null
+                        ? c.accent
+                        : c.line,
+                    width: 1.5,
                   ),
-                ],
+                ),
               ),
             ),
           ),
           Padding(
-            padding: const EdgeInsets.all(8),
-            child: IconButtonTheme(
-              data: IconButtonThemeData(
-                style: theme.iconButtonTheme.style!.copyWith(
-                  minimumSize: WidgetStatePropertyAll(Size.square(target)),
-                  visualDensity: VisualDensity.standard,
-                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                ),
-              ),
-              // Send takes its own line when the tools leave it no room.
-              child: OverflowBar(
-                key: const Key('toolbar'),
-                alignment: MainAxisAlignment.spaceBetween,
-                overflowAlignment: OverflowBarAlignment.end,
-                spacing: 8,
-                children: [
-                  Wrap(spacing: 4, children: tools),
-                  FilledButton(
-                    key: const Key('send'),
-                    style: FilledButton.styleFrom(
-                      minimumSize: Size(64, target),
-                      visualDensity: VisualDensity.standard,
-                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                    ),
-                    onPressed: onSend,
-                    child: Text(sendLabel),
+            // Inside the border.
+            padding: const EdgeInsets.all(1.5),
+            child: Column(
+              mainAxisSize: expanded ? MainAxisSize.max : MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                // Always one child, so that the editor stays the same one.
+                sheets ?? const SizedBox.shrink(),
+                Flexible(
+                  fit: expanded ? FlexFit.tight : FlexFit.loose,
+                  child: Stack(
+                    fit: StackFit.passthrough,
+                    children: [
+                      Offstage(
+                        offstage: cover != null,
+                        child: ExcludeFocus(
+                          excluding: cover != null,
+                          child: editor,
+                        ),
+                      ),
+                      ?cover,
+                    ],
                   ),
-                ],
-              ),
+                ),
+              ],
             ),
           ),
         ],
       ),
     );
-    return TextFieldTapRegion(child: box);
   }
 }

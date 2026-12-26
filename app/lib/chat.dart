@@ -12,10 +12,10 @@ import 'client.dart';
 import 'composer.dart' show markedText;
 import 'computer.dart';
 import 'draft.dart';
-import 'files.dart' show fileIcon;
 import 'l10n/app_localizations.dart';
 import 'markdown.dart';
 import 'ports.dart';
+import 'progress.dart';
 import 'question.dart';
 import 'result.dart';
 import 'theme.dart';
@@ -76,6 +76,13 @@ class Chat extends ChangeNotifier {
     saving.remove(key);
     if (!_disposed) notifyListeners();
   }
+
+  /// What the files Sandy made are called, by their id.
+  Map<String, String> get names => {
+    for (final turn in turns)
+      for (final file in turn.reply?.files ?? const <MadeFile>[])
+        file.fileId: file.name,
+  };
 
   void take(ChatReply next) {
     turns = next.turns;
@@ -300,6 +307,7 @@ class ChatTurn extends StatelessWidget {
         children: [
           RequestBubble(
             _said(turn),
+            names: chat.names,
             all: chat.unfolded.contains(('said', id)),
             onAll: () => onUnfold(('said', id)),
           ),
@@ -421,11 +429,10 @@ class ChatTurn extends StatelessWidget {
     WorkStep retry() =>
         ('retry', t.retry, () => onControl(work, WorkControl.resume));
     return switch (work.state) {
-      'running' => WorkLine(
-        doingWords(t, work.doing),
-        since: work.since,
-        live: true,
-        steps: [stop],
+      // How long, and the way to stop it, stand above the box.
+      'running' => Padding(
+        padding: const EdgeInsets.only(top: 8),
+        child: Progress(work, answerKey: answerKey),
       ),
       'pending' => WorkLine(t.workPending, steps: [stop]),
       'pending_inputs' => WorkLine(t.workPendingInputs, steps: [stop]),
@@ -616,10 +623,14 @@ class RequestBubble extends StatelessWidget {
   const RequestBubble(
     this.content, {
     super.key,
+    required this.names,
     required this.all,
     required this.onAll,
   });
   final Content content;
+
+  /// What the files are called that Sandy made and that went along.
+  final Map<String, String> names;
 
   /// Whether a long list of files is shown whole, and how it is asked to be.
   final bool all;
@@ -632,50 +643,58 @@ class RequestBubble extends StatelessWidget {
     final words = content.spelled((_) => '');
     final files = [
       for (final ref in [...content.refs, ...content.files])
-        if (ref.kind == 'attachment') ref,
+        if (ref.kind == 'attachment')
+          ref.label
+        else if (ref.target == 'result')
+          ?names[ref.id],
     ];
     final folded = files.length > _filesShown && !all;
-    Widget item(IconData icon, String name) => Padding(
-      padding: const EdgeInsets.only(bottom: 4),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(icon, size: 20, color: c.ink2),
-          const SizedBox(width: 8),
-          Flexible(child: Text(name, style: text.bodyMedium)),
-        ],
-      ),
-    );
-    return Align(
-      alignment: AlignmentDirectional.centerEnd,
-      child: Container(
-        constraints: const BoxConstraints(maxWidth: 480),
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-        decoration: BoxDecoration(
-          color: c.docket,
-          borderRadius: BorderRadius.circular(16),
-        ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            for (final ref in folded ? files.take(1) : files)
-              item(fileIcon(ref.label), ref.label),
-            if (files.length > _filesShown)
-              TextButton(
-                onPressed: onAll,
-                child: Text(
-                  folded
-                      ? AppLocalizations.of(context).moreFiles(files.length - 1)
-                      : AppLocalizations.of(context).fewerFiles,
+    return LayoutBuilder(
+      builder: (context, room) => Align(
+        alignment: AlignmentDirectional.centerEnd,
+        child: Container(
+          constraints: BoxConstraints(maxWidth: room.maxWidth * .76),
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+          decoration: BoxDecoration(
+            color: c.docket,
+            borderRadius: BorderRadius.circular(16),
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              if (files.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 6),
+                  child: Wrap(
+                    spacing: 8,
+                    runSpacing: 4,
+                    children: [
+                      for (final name in folded ? files.take(1) : files)
+                        Text(
+                          name,
+                          style: text.bodySmall!.copyWith(color: c.ink2),
+                        ),
+                    ],
+                  ),
                 ),
-              ),
-            if (words.text.trim().isNotEmpty)
-              SelectableText.rich(
-                markedText(words.text, words.marks, c),
-                style: text.bodyLarge,
-              ),
-          ],
+              if (files.length > _filesShown)
+                TextButton(
+                  onPressed: onAll,
+                  child: Text(
+                    folded
+                        ? AppLocalizations.of(context)
+                              .moreFiles(files.length - 1)
+                        : AppLocalizations.of(context).fewerFiles,
+                  ),
+                ),
+              if (words.text.trim().isNotEmpty)
+                SelectableText.rich(
+                  markedText(words.text, words.marks, c),
+                  style: text.bodyLarge,
+                ),
+            ],
+          ),
         ),
       ),
     );
