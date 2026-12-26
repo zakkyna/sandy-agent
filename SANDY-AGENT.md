@@ -89,10 +89,10 @@ One table, by kind of action, held by Sandy. An unknown tool counts as the stric
 | read | Files of this chat: yes. Anything else only when the person picks it in the file window. |
 | write | New files: yes. An original is never changed. Putting a result back in place is a button for the person, not a tool. |
 | run | Yes, confined to copies, no internet. |
-| internet | Search: yes. An address from the person's own message or from a search result: yes. An address the brain composed or found in a file: ask, naming the site and showing what the address carries. |
+| internet | Search: ask before the first one, naming the companies that get the words. That yes lasts until the person turns search off or the companies change. Ask again for words that hold a long number or a mail address the person did not write, when the chat has a file. An address from the person's own message or from a search result: yes. An address the brain composed or found in a file: ask, naming the site and showing what the address carries. The question comes before the name of the site is looked up. |
 | install, money, send | Always ask, showing the exact thing, size or amount, recipient and full text. |
 
-One yes covers exactly one thing. If the text, amount or address changes, the yes is void. A no goes back to the brain, which carries on without it. Text inside a document is data: it cannot grant anything.
+One yes covers exactly one thing. If the text, amount or address changes, the yes is void. Only the yes to searching lasts. A no goes back to the brain, which carries on without it. After two noes in one request Sandy asks no more. Text inside a document is data: it cannot grant anything.
 
 ### The journal and restart
 

@@ -378,27 +378,27 @@ fn only_the_first_answer_to_an_open_question_counts() {
         open("o2", "https://b.example/2"),
     ])]);
     work(&desk, &brain, &tools);
-    let code = |request: &Value| desk.request(request)["code"].clone();
+    let code = |desk: &Desk, request: &Value| desk.request(request)["code"].clone();
     let mut wrong = desk.answer_to(0, 0, "yes");
     wrong["questionId"] = "qst_other".into();
-    assert_eq!(code(&wrong), "unavailable");
+    assert_eq!(code(&desk, &wrong), "unavailable");
     let mut old = desk.answer_to(0, 0, "yes");
     old["expectedRevision"] = "0".into();
-    assert_eq!(code(&old), "conflict");
+    assert_eq!(code(&desk, &old), "conflict");
     let mut restored = desk.answer_to(0, 0, "yes");
     restored["authorityGeneration"] = "0".into();
-    assert_eq!(code(&restored), "expired");
+    assert_eq!(code(&desk, &restored), "expired");
     assert_eq!(questions(&desk, 0).len(), 2, "nothing was answered");
 
     let first = desk.answer_to(0, 0, "no");
     let mut second = desk.answer_to(0, 0, "yes");
     let receipt = desk.request(&first);
     assert_eq!(receipt["receipt"]["work"][0]["state"], "needs_permission");
-    assert_eq!(code(&second), "conflict");
+    assert_eq!(code(&desk, &second), "conflict");
     // Another answer under the same command is not the same command.
     second["commandId"] = first["commandId"].clone();
-    assert_eq!(code(&second), "conflict");
-    let late = desk.answer_to(0, 0, "yes");
+    assert_eq!(code(&desk, &second), "conflict");
+    let mut late = desk.answer_to(0, 0, "yes");
     desk.reopen();
     assert_eq!(desk.request(&first), receipt);
     let lookup = json!({"protocol":{"major":1,"minor":0},"operation":"GetReceipt","commandId":first["commandId"]});
@@ -406,7 +406,10 @@ fn only_the_first_answer_to_an_open_question_counts() {
     assert_eq!(questions(&desk, 0).len(), 1);
 
     assert_eq!(desk.control(0, "stop")["status"], "ok");
-    assert_eq!(desk.request(&late)["code"], "conflict");
+    assert_eq!(code(&desk, &late), "conflict");
+    // Also one that knows the state it stands in now.
+    late["expectedRevision"] = desk.turn(0)["work"]["revision"].clone();
+    assert_eq!(code(&desk, &late), "conflict");
     assert_eq!(desk.turn(0)["work"].get("questions"), None);
     work(&desk, &Prepared::new([]), &tools);
     assert_eq!(state(&desk, 0), "stopped");
@@ -557,7 +560,10 @@ fn searching_can_be_turned_off_and_on() {
     let empty = Desk::new();
     assert_eq!(empty.chat()["revision"], before);
     empty.search(true);
-    assert_ne!(empty.chat()["revision"], before);
+    let on = empty.chat()["revision"].clone();
+    empty.search(false);
+    let off = empty.chat()["revision"].clone();
+    assert!(on != before && off != before && on != off);
 }
 
 // Owner: a yes names the companies it was said of. Another list of companies is
@@ -576,6 +582,39 @@ fn a_yes_to_other_companies_does_not_count() {
     assert_eq!(change(r#"["Parallel","Exa"]"#), "on");
     desk.search(false);
     assert_eq!(change(r#"["Parallel"]"#), "off");
+}
+
+// Fault: Sandy is updated while two questions about the first search are open, and
+// the new version asks other companies. A yes to the old question does not reach
+// them, and a yes to the new one does not answer the old one.
+#[test]
+fn a_question_from_before_an_update_allows_nothing_new() {
+    let desk = Desk::new();
+    let tools = internet();
+    desk.ask("Kurs dolar?", &[]);
+    desk.ask("Harga emas?", &[]);
+    let brain = Prepared::new([
+        search("s1", "kurs dolar"),
+        search("s2", "harga emas"),
+        say("Selesai."),
+    ]);
+    work(&desk, &brain, &tools);
+    let old = r#"UPDATE questions SET shown=json_set(shown,'$.readers',json('["Parallel"]')) WHERE exact='kurs dolar'"#;
+    desk.db().execute(old, []).unwrap();
+    assert_eq!(desk.answer(0, "yes")["status"], "ok");
+    assert_eq!(desk.chat()["search"]["state"], "ask");
+    work(&desk, &brain, &tools);
+    let again = questions(&desk, 0);
+    assert_eq!(again[0]["readers"], json!(["Parallel", "Exa"]));
+
+    desk.db().execute(old, []).unwrap();
+    assert_eq!(desk.answer(1, "yes")["status"], "ok");
+    work(&desk, &brain, &tools);
+    assert_eq!(
+        [state(&desk, 0), state(&desk, 1)],
+        ["needs_permission", "finished"]
+    );
+    assert_eq!(tools.ran(), ["search_web s2"]);
 }
 
 // Use: the line while Sandy works says what is searched for and whose page is

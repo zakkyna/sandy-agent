@@ -53,8 +53,10 @@ These three pieces take the place of T06, T08a, T08b and T12c as the next work. 
 ### Piece 3: the internet and the first question
 
 - **Adds.** `search_web`, `open_address` and the question for a yes or no.
+- **Search.** Parallel is asked first, and Exa when Parallel does not answer. Neither needs a key, an account or a card. Only the search words are sent. The first search asks once and names both companies.
+- **Rules.** The program decides from the address and the words, before the name of a site is looked up. At most three questions stand at a time. After two noes or five addresses in one request nothing more is asked, and a request goes out at most twelve times. The sources under an answer come from the journal and not from the brain.
 - **Shown in the app.** Ask for something from today and get its source. See one plain question when an address was composed. Say no and still get an answer.
-- **Not proven:** which search is used and what it costs.
+- **Not proven:** how long the two searches stay free and whether an app that many people install may use them, how well they find Indonesian pages, whether ordinary people understand the question, and the free brains with these tools.
 
 **Not proven for all three:** that the free brain passes the exam, the ChatGPT sign-in, a Mac without developer tools, Linux, and confinement of the reader and renderer.
 
