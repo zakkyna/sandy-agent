@@ -130,7 +130,7 @@ Treat IDs, revisions and cursors as opaque strings. Carry ordered text and refer
 
 | Interaction | Request | Reply or durable effect |
 |---|---|---|
-| `GetChat` | Channel | The chat's messages, job states, open questions, answers, files, what was done, what went over the internet, and the state of the brain and of searching. Reading never starts a send. |
+| `GetChat` | Channel | The chat's messages, job states, open questions, answers, files, what was done, what went over the internet, what the person said no to, and the state of the brain and of searching. Reading never starts a send. |
 | `SubmitMessage` | Stable command and message IDs, channel, draft ID and revision, ordered text, formatting marks and reference parts, optional reply target and output language | Revalidate the frozen snapshot. Store one message and its job. Return their references. |
 | `PutInput` | Item ID, version, name, size, digest, offset and data | Bounded, resumable pieces of one file, verified before the job starts. |
 | `ReadFile` | File ID, optional page, offset and length | A piece of a made file or of the picture of a page. A file in the chat has a plain name and, when it was sorted, a `folder` with "/" between levels. The same name in another folder is another file with its own versions; a file handed over again as it was keeps its version. The app checks both again, writes copies only below its own folder and never over a copy somebody changed. |
@@ -146,6 +146,8 @@ Treat IDs, revisions and cursors as opaque strings. Carry ordered text and refer
 | `GetChanges` (later) | Device-bound opaque cursor and negotiated protocol version | Authorized changes and a new cursor, or a fresh scoped snapshot when stale. |
 
 Every write includes the protocol major and the current authority generation. `SubmitMessage`, `ControlWork` and `AnswerQuestion` carry a command ID generated before submission, and the last two the expected revision. `PutInput`, `ControlBrain` and `ControlSearch` need no command ID, because repeating them is harmless. The host establishes the actor and device from the authenticated session. Reject attempts to assert a role in a payload. A preview is issued by Core and names the real scope and version. A restricted view cannot approve a broader hidden change.
+
+**The way to the internet.** Besides the brain only two tools take it, `search_web` and `open_address`, inside the program and never in a script. Each says beforehand what it wants, the gate in `sandy-core` decides, and what is about to be sent is written down before it leaves. Only then is the name of a site looked up. Every number the name gives must be a public one, and one of exactly those is dialled. A redirect passes the same address and number checks without a new question; the person is told only the last site. A search sends its words to one company, and to the second only when the first fails. Tests put a pretend `Network` in the place of the real one and read from it what was looked up, dialled and sent. Not proven: Linux, and Exa's reply through this code outside a test.
 
 **Processing order**
 

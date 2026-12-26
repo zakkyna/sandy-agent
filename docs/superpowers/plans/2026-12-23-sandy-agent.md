@@ -33,7 +33,7 @@ The exam harness ([T08c](2026-12-23-sandy-agent-m2.md#t08c-grade-the-installed-e
 
 ## Next work: the new core
 
-These three pieces take the place of T06, T08a, T08b and T12c as the next work. Piece 1 was built on `feat/ask-anything`, which also carries the joined app and program from `feat/t06-path`. Pieces 2 and 3 are open. See the handoff for their state.
+These three pieces take the place of T06, T08a, T08b and T12c as the next work. Piece 1 was built on `feat/ask-anything`, which also carries the joined app and program from `feat/t06-path`. Piece 2 is on `main`. Piece 3 is built on `feat/internet-join` and not merged. See the handoff for their state.
 
 ### Piece 1: ask anything
 
@@ -56,7 +56,8 @@ These three pieces take the place of T06, T08a, T08b and T12c as the next work. 
 - **Search.** Parallel is asked first, and Exa when Parallel does not answer. Neither needs a key, an account or a card. Only the search words are sent. The first search asks once and names both companies.
 - **Rules.** The program decides from the address and the words, before the name of a site is looked up. At most three questions stand at a time. After two noes or five addresses in one request nothing more is asked, and a request goes out at most twelve times. The sources under an answer come from the journal and not from the brain.
 - **Shown in the app.** Ask for something from today and get its source. See one plain question when an address was composed. Say no and still get an answer.
-- **Not proven:** how long the two searches stay free and whether an app that many people install may use them, how well they find Indonesian pages, whether ordinary people understand the question, and the free brains with these tools.
+- **Proof.** `host/tests/internet.rs` takes a request the whole way through the loop, the gate, the journal and the real tools, with a pretend brain and a pretend internet: one question before the first search, an address from a file asked about before any lookup, nothing sent after a no, a kill while a question waits, searching turned off, and both companies failing.
+- **Not proven:** the piece in the running app and with any real brain, Exa through Sandy's own code, how long the two searches stay free and whether an app that many people install may use them, how well they find Indonesian pages, whether ordinary people understand the question, and Linux.
 
 **Not proven for all three:** that the free brain passes the exam, the ChatGPT sign-in, a Mac without developer tools, Linux, and confinement of the reader and renderer.
 
