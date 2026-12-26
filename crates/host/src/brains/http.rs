@@ -159,7 +159,9 @@ impl Read for Watched {
         let read = if left.is_zero() {
             Err(io::ErrorKind::TimedOut.into())
         } else {
-            self.socket.set_read_timeout(Some(left))?;
+            // A Mac refuses this once the other side has reset the connection.
+            // What came before that is still there to be read.
+            let _ = self.socket.set_read_timeout(Some(left));
             self.socket.read(out)
         };
         if let Err(error) = &read
@@ -494,6 +496,38 @@ mod tests {
         };
         assert!(failed(&there));
         assert!(!failed("http://127.0.0.1:1"));
+    }
+
+    // Fault: the other side sends its whole answer and resets the connection,
+    // because it left a part of the request unread. What arrived still counts.
+    // Linux throws it away with the connection.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn an_answer_that_arrived_before_a_reset_is_read() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let there = format!("http://{}", listener.local_addr().unwrap());
+        let whole = "a".repeat(60_000);
+        let sent = whole.clone();
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            stream.read_exact(&mut [0; 20]).unwrap();
+            write!(stream, "HTTP/1.1 200 OK\r\n\r\n{sent}").unwrap();
+        });
+        let url = Url::parse(&there).unwrap();
+        let request = Request {
+            url: &url,
+            body: Some(("text/plain", b"not read")),
+            bearer: None,
+            patience: Duration::from_secs(5),
+        };
+        let silence = Silence::new(Duration::from_secs(5));
+        let mut answer = send_watched(request, &silence, &Cut::default()).unwrap();
+        server.join().unwrap();
+        std::thread::sleep(Duration::from_millis(100));
+        let mut read = String::new();
+        // How the connection ended is told after what came.
+        let _ = answer.body.read_to_string(&mut read);
+        assert_eq!(read.len(), whole.len());
     }
 
     // Misuse: a name gives another number after it was checked. What was checked
