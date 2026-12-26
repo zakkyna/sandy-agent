@@ -647,6 +647,13 @@ void main() {
               ),
             );
           }
+          // A window that is pulled, or a phone that is turned.
+          if (chance.nextInt(4) == 0) {
+            tester.view.physicalSize = Size(
+              360.0 + chance.nextInt(900),
+              600.0 + chance.nextInt(300),
+            );
+          }
           host.show(
             turns: switch (chance.nextInt(8)) {
               0 || 1 => now(running(done: done, doing: {'kind': 'run'})),

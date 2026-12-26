@@ -275,7 +275,12 @@ void main() {
     await tester.pumpAndSettle();
     await tester.runAsync(() async {
       for (final image in find.byType(Image).evaluate()) {
-        await precacheImage((image.widget as Image).image, image);
+        await precacheImage(
+          (image.widget as Image).image,
+          image,
+          // A damaged one is drawn as words.
+          onError: (_, _) {},
+        );
       }
     });
     await tester.pumpAndSettle();
@@ -458,6 +463,11 @@ void main() {
       stage.id ? 'Jadwalnya sudah jadi.' : 'The rota is ready.',
       1,
     ),
+    // A page that cannot be drawn, beside the name in a low window.
+    'damaged': (tester, stage) async {
+      stage.host.page = Uint8List(8);
+      await finish(tester, stage, _told(stage.id).split('\n\n').first, 1);
+    },
     'many': (tester, stage) => finish(tester, stage, _told(stage.id), 3),
     'stopped': (tester, stage) async {
       stage.host.show(turns: writes(stage));

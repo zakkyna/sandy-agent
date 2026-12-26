@@ -1254,6 +1254,38 @@ void main() {
       }
     });
 
+    // Fault: the same drive. After Stop the chat did not say what had been done
+    // until then.
+    testWidgets('after Stop the steps say what was done', (tester) async {
+      await open(
+        tester,
+        turns: [
+          turn(
+            'm1',
+            'Make the rota',
+            work: running(steps: steps, doing: {'kind': 'run'}),
+          ),
+        ],
+      );
+      expect(find.text('Working with a small program'), findsOneWidget);
+      host.show(
+        turns: [
+          turn(
+            'm1',
+            'Make the rota',
+            work: {...work('stopped'), 'steps': steps},
+          ),
+        ],
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Reading 3 files'), findsOneWidget);
+      expect(find.text('Making Rota.pdf'), findsOneWidget);
+      expect(find.text('You stopped this'), findsOneWidget);
+      // What was cut off is not said to be done, nor is an answer.
+      expect(find.text('Working with a small program'), findsNothing);
+      expect(find.text('Writing the answer'), findsNothing);
+    });
+
     // Use: Sandy looks through many files, and the present step was far below
     // the edge.
     testWidgets('of many steps the last four are shown', (tester) async {
