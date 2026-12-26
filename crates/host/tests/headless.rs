@@ -561,6 +561,25 @@ fn a_program_whose_file_is_removed_ends_and_the_job_goes_on_later() {
     assert_eq!(ai.requests().len(), 2);
 }
 
+// Fault: the same. The reader and the maker go with the app, so work done in the
+// meantime would be stored as a failure.
+#[test]
+fn a_program_whose_file_is_removed_ends_at_once() {
+    let programs = tempfile::tempdir().unwrap();
+    let program = another_build(programs.path(), "installed");
+    let workspace = tempfile::tempdir().unwrap();
+    let runtime = private_runtime();
+    let ai = maker::Maker::serve(|_| answer());
+    let (mut host, _path) = start_asking(&program, workspace.path(), runtime.path(), &ai, "600000");
+    // Just past a second, so that a look made once a second is a long way off.
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    let removed = std::time::Instant::now();
+    std::fs::remove_file(&program).unwrap();
+    ended(&mut host);
+    let took = removed.elapsed();
+    assert!(took < std::time::Duration::from_millis(500), "{took:?}");
+}
+
 // Use: a person quits the app and nothing is left to do.
 #[test]
 fn ends_when_the_app_is_closed_and_nothing_is_left_to_do() {

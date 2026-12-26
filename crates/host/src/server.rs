@@ -308,9 +308,14 @@ pub fn serve(
         if active.load(Ordering::SeqCst) > 0 {
             used = Instant::now();
         }
+        // At once: the reader and the maker went with it, and work done without
+        // them would be stored as a failure.
+        if file_is_gone(&program) {
+            stop.store(true, Ordering::SeqCst);
+        }
         if looked.elapsed() >= Duration::from_secs(1) {
             looked = Instant::now();
-            if file_is_gone(&program) || used.elapsed() >= idle && !busy(&workspace) {
+            if used.elapsed() >= idle && !busy(&workspace) {
                 stop.store(true, Ordering::SeqCst);
             }
         }
