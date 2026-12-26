@@ -129,6 +129,38 @@ fn the_first_search_asks_once_and_the_answer_has_its_source() {
     assert_eq!(net.log(), sent);
 }
 
+// Use: a person asks for today's rate and the answer names its sources by their
+// sites alone. Each can be opened from the list, and what was not used is not there.
+#[test]
+fn a_source_named_by_its_site_is_in_the_list() {
+    let desk = Desk::new();
+    desk.search(true);
+    desk.ask("Berapa kurs dolar hari ini?", &[]);
+    let pages = [
+        "https://kurs.example/",
+        "https://berita.example/kurs-26",
+        "https://lain.example/x",
+    ];
+    let net = net(move |_, _| {
+        parallel(json!(pages.map(
+            |page| json!({"url":page,"title":"Kurs","excerpts":["18.440"]})
+        )))
+    });
+    let brain = Prepared::new([
+        search("s1", "kurs dolar"),
+        say("Rp 18.440 (kurs.example) atau Rp 18.480 (berita.example)."),
+    ]);
+    work(&desk, &brain, &Toolbox::with_network(net));
+    let sources = desk.turn(0)["reply"]["web"]["sources"].clone();
+    let listed: Vec<_> = sources
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|one| &one["address"])
+        .collect();
+    assert_eq!(listed, pages[..2].iter().collect::<Vec<_>>());
+}
+
 // Use: a person says no to the first search and gets an answer all the same.
 #[test]
 fn after_a_no_nothing_is_sent_and_an_answer_comes() {
@@ -493,6 +525,34 @@ fn the_file_of_an_address_is_the_one_it_stands_in() {
         from(&files, "https://kontrak.example/7"),
         (json!("file"), json!("isi surat, kontrak.txt"))
     );
+}
+
+// Fault: a model writes a list of one as plain words. The file is read, and the
+// question about an address in it names the file.
+#[test]
+fn a_file_that_was_named_without_a_list_is_named_in_the_question() {
+    for paths in [
+        json!(["attached/h.txt"]),
+        json!("attached/h.txt"),
+        json!("[\"attached/h.txt\"]"),
+    ] {
+        let desk = Desk::new();
+        // So long that Sandy's own first read of them all stops before the address.
+        let long = "Baris biasa.\n".repeat(1500);
+        let last = format!("{long}Lihat https://bayar.example/tagihan");
+        let names = [
+            "a.txt", "b.txt", "c.txt", "d.txt", "e.txt", "f.txt", "g.txt",
+        ];
+        let mut files = names.map(|name| (name, long.as_bytes())).to_vec();
+        files.push(("h.txt", last.as_bytes()));
+        desk.ask("Baca ini", &files);
+        let brain = Prepared::new([
+            call("r1", "read_file", json!({"paths":paths,"offset":15_000})),
+            open("o1", "https://bayar.example/tagihan"),
+        ]);
+        work(&desk, &brain, &Toolbox::with_network(rates()));
+        assert_eq!(questions(&desk, 0)[0]["file"], "h.txt", "{paths}");
+    }
 }
 
 // Misuse: a page wants an address opened. The brain reads it beside the letter

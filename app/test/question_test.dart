@@ -10,6 +10,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:sandy/work.dart';
 import 'package:sandy/client.dart';
 import 'package:sandy/draft.dart';
+import 'package:sandy/markdown.dart';
 import 'package:sandy/ports.dart';
 
 import 'support.dart';
@@ -841,6 +842,28 @@ void main() {
       ),
       findsOneWidget,
     );
+  });
+
+  // Use: a person reads an answer with its sources on a phone. In brackets the
+  // site is enough, as the list below has the whole address. An address that the
+  // person asked for stays whole, and so does one that nobody looked at.
+  test('an address in brackets is shown by its site', () {
+    const page = 'https://www.bank.example/kurs/hari-ini?mata=usd';
+    const sources = [Source(page, 'www.bank.example', 'Kurs', opened: true)];
+    for (final (text, shown) in const [
+      ('Rp 16.250 ($page).', 'Rp 16.250 (bank.example).'),
+      ('Rp 16.250 (sumber: $page).', 'Rp 16.250 (sumber: bank.example).'),
+      (
+        'Menurut **bank.example** ($page) naik',
+        'Menurut **bank.example** naik',
+      ),
+      ('[Kurs]($page)', '[Kurs](bank.example)'),
+      ('[bank.example]($page)', 'bank.example'),
+      ('Ini tautannya: $page', 'Ini tautannya: $page'),
+      ('Lihat (https://lain.example/x)', 'Lihat (https://lain.example/x)'),
+    ]) {
+      expect(citedBySite(text, sources), shown);
+    }
   });
 
   // Use: a person compares offers. Every site that was read is named, however

@@ -99,6 +99,7 @@ One yes covers exactly one thing. If the text, amount or address changes, the ye
 The journal is the conversation: what was said, which tool ran and what came out. Before a tool runs, Sandy writes "begun". Afterwards it writes the outcome. After a crash it reads the journal and goes on.
 
 - read, write, run: begun without an outcome means do it again. These only touch drafts.
+- internet: begun without an outcome means ask the gate again and send it again. The same words or the same address can go out twice.
 - install, money, send: begun without an outcome means **not certain**. It is never repeated by itself, and the person is told.
 
 A new request, a correction and a restart are the same thing: a journal sent again. Each job keeps the last request in full and older ones as request, answer and file names.
