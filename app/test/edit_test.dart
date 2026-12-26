@@ -61,7 +61,7 @@ class _Stopping extends DraftStore {
 }
 
 Future<void> press(WidgetTester tester, String key) async {
-  await tester.ensureVisible(find.byKey(Key(key)));
+  await tester.ensureVisible(find.byKey(Key(key), skipOffstage: false));
   await tester.pumpAndSettle();
   await tester.tap(find.byKey(Key(key)));
   await tester.pumpAndSettle();

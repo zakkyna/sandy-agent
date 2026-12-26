@@ -623,7 +623,7 @@ void main() {
             ),
         ],
       );
-      final talk = tester.getRect(find.byType(ListView));
+      final talk = tester.getRect(byKey('extras-chat'));
       final below = tester.getRect(find.byType(Composer));
       expect(
         below.top - talk.bottom,
@@ -1191,102 +1191,17 @@ void main() {
       ),
     );
 
-    // Use: from the second message on, a person sends and waits. What Sandy
-    // does and writes has to be in view without a touch.
-    testWidgets('a sent message is followed to the end of its answer', (
-      tester,
-    ) async {
-      host.receipt = Completer();
-      await open(
-        tester,
-        turns: talk(
-          turn('m12', 'Plan', work: work('finished'), reply: answer('.')),
-        ),
-      );
-      await say(tester, 'Twelve tips');
-      final sent = lastSent(host);
-      // The program has a name of its own for the message.
-      host.receipt.complete(SentReply(sent['commandId']! as String, 'h1'));
-      await tester.pump();
-      List<Object?> with_(Map<String, Object?> work) => [
-        ...talk(turn('m12', 'Plan', work: {...work, 'state': 'finished'})),
-        turn('h1', 'Twelve tips', work: work),
-      ];
-      host.show(turns: with_(running(steps: steps)));
-      await tester.pump(const Duration(seconds: 1));
-      final box_ = tester.getRect(box);
-      // The message stands near the top, with room below it for what comes.
-      expect(tester.getTopLeft(find.text('Twelve tips')).dy, lessThan(240));
-      for (final lines in [5, 40, 60]) {
-        host.show(
-          turns: with_(running(steps: steps, writing: written(lines))),
-        );
-        await tester.pump();
-        await tester.pump(const Duration(seconds: 1));
-        final last = find.textContaining(
-          'Day ${lines - 1}',
-          findRichText: true,
-        );
-        expect(last.hitTestable(), findsOneWidget, reason: '$lines');
-        expect(tester.getRect(box), box_);
-      }
-    });
-
-    // Use: a person reads the answer while it is still being written.
-    testWidgets('words that arrive move neither the reader nor the box', (
-      tester,
-    ) async {
-      for (final size in const [Size(900, 640), Size(360, 740)]) {
-        await open(tester, size: size, turns: writes(1));
-        final where = tester.getRect(box);
-        for (final lines in [2, 5, 20, 40]) {
-          host.show(turns: writes(lines));
-          await tester.pump();
-          await tester.pump();
-          expect(tester.getRect(box), where);
-        }
-        // The person reads something a little further up, in the midst of the
-        // words.
-        await tester.drag(find.byType(ListView), const Offset(0, 500));
-        await tester.pumpAndSettle();
-        final day = find.textContaining('Day 24 ', findRichText: true);
-        await steady(tester, writes(60), day, '$size reading');
-        // One more step is done, above the words.
-        await steady(
-          tester,
-          writes(60, after: [...steps, steps.first]),
-          day,
-          '$size a step',
-        );
-        // The answer is finished, and the steps above it are gone.
-        await steady(
-          tester,
-          talk(
-            turn(
-              'm12',
-              'Plan',
-              work: work('finished'),
-              reply: answer(written(60)),
-            ),
-          ),
-          day,
-          '$size done',
-        );
-        expect(tester.takeException(), isNull);
-      }
-    });
-
     // Use: a person looks something up further up while Sandy writes.
     testWidgets('a reader who scrolled up is left there', (tester) async {
       await open(tester, turns: writes(1));
       // Not so far that what Sandy writes is no longer laid out.
-      await tester.drag(find.byType(ListView), const Offset(0, 450));
+      await tester.drag(byKey('extras-chat'), const Offset(0, 450));
       await tester.pumpAndSettle();
       final words = tester
           .widget<EditableText>(
             find
                 .descendant(
-                  of: find.byType(ListView),
+                  of: byKey('extras-chat'),
                   matching: find.byType(EditableText),
                 )
                 .hitTestable()

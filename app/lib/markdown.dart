@@ -5,9 +5,11 @@ library;
 
 import 'dart:math' as math;
 
+import 'package:flutter/rendering.dart' show Selectable;
 import 'package:material_ui/material_ui.dart';
 
 import 'client.dart';
+import 'place.dart';
 import 'theme.dart';
 import 'work.dart' show TextCaret;
 
@@ -104,7 +106,7 @@ String _short(String text, String? Function(String address) siteOf) {
 
 String _site(String host) => host.startsWith('www.') ? host.substring(4) : host;
 
-class AnswerText extends StatelessWidget {
+class AnswerText extends StatefulWidget {
   const AnswerText(this.source, {this.files = const [], super.key})
     : finished = true,
       caret = false;
@@ -124,50 +126,7 @@ class AnswerText extends StatelessWidget {
   final List<Widget> files;
 
   @override
-  Widget build(BuildContext context) {
-    final (blocks, at) = _blocks(context);
-    final children = <Widget>[
-      for (final (i, block) in blocks.indexed)
-        Padding(
-          padding: EdgeInsets.only(top: i == 0 ? 0 : 8),
-          child: block,
-        ),
-    ];
-    if (files.isNotEmpty) {
-      children.insert(
-        at,
-        // A card is not part of the words a person selects and copies.
-        SelectionContainer.disabled(
-          child: Padding(
-            // Nothing below them, no space below them.
-            padding: EdgeInsets.only(
-              bottom: at == children.length
-                  ? 0
-                  : at == 0
-                  ? 16
-                  : 8,
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                for (final (i, file) in files.indexed)
-                  Padding(
-                    padding: EdgeInsets.only(top: at + i == 0 ? 0 : 16),
-                    child: file,
-                  ),
-              ],
-            ),
-          ),
-        ),
-      );
-    }
-    return SelectionArea(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: children,
-      ),
-    );
-  }
+  State<AnswerText> createState() => _AnswerTextState();
 
   /// The blocks, and how many stand above the files: a first paragraph, when
   /// it stands by itself, or none.
@@ -201,8 +160,18 @@ class AnswerText extends StatelessWidget {
     }
     var opening = 0;
 
-    Widget rich(String words, TextStyle base) =>
-        Text.rich(TextSpan(children: _spans(words, mono, caret)), style: base);
+    // Not a Text, which would keep a marking of its own beside [_Marking].
+    Widget rich(String words, TextStyle base) => Builder(
+      builder: (context) => MouseRegion(
+        cursor: SystemMouseCursors.text,
+        child: RichText(
+          text: TextSpan(style: base, children: _spans(words, mono, caret)),
+          textScaler: MediaQuery.textScalerOf(context),
+          selectionRegistrar: SelectionContainer.maybeOf(context),
+          selectionColor: DefaultSelectionStyle.of(context).selectionColor,
+        ),
+      ),
+    );
     void flush() {
       if (paragraph.isEmpty) return;
       if (blocks.isEmpty && !paragraph.last.contains(_colon)) opening = 1;
@@ -364,5 +333,114 @@ class AnswerText extends StatelessWidget {
       );
     }
     return spans;
+  }
+}
+
+class _AnswerTextState extends State<AnswerText> {
+  final _marking = _Marking();
+
+  @override
+  void dispose() {
+    _marking.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final files = widget.files;
+    final (blocks, at) = widget._blocks(context);
+    final children = <Widget>[
+      for (final (i, block) in blocks.indexed)
+        // Each stays what it is when a file comes to stand between them.
+        Measured(
+          key: ValueKey(i),
+          child: Padding(
+            padding: EdgeInsets.only(top: i == 0 ? 0 : 8),
+            child: block,
+          ),
+        ),
+    ];
+    if (files.isNotEmpty) {
+      children.insert(
+        at,
+        // A card is not part of the words a person selects and copies.
+        SelectionContainer.disabled(
+          child: Padding(
+            // Nothing below them, no space below them.
+            padding: EdgeInsets.only(
+              bottom: at == children.length
+                  ? 0
+                  : at == 0
+                  ? 16
+                  : 8,
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                for (final (i, file) in files.indexed)
+                  Padding(
+                    padding: EdgeInsets.only(top: at + i == 0 ? 0 : 16),
+                    child: file,
+                  ),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
+    return SelectionArea(
+      child: SelectionContainer(
+        delegate: _marking,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: children,
+        ),
+      ),
+    );
+  }
+}
+
+/// Marked words stay the same ones while others are added or moved. Flutter
+/// keeps where on the screen they stood, and would mark what stands there now.
+class _Marking extends StaticSelectionContainerDelegate {
+  /// The paragraphs in which the marking starts and ends, and where in them.
+  final _edges = <bool, (int, Offset)>{};
+
+  void _note() {
+    for (final end in const [false, true]) {
+      final at = end ? currentSelectionEndIndex : currentSelectionStartIndex;
+      if (at < 0 || _edges.containsKey(end)) continue;
+      final marked = selectables[at].value;
+      if ((end ? marked.endSelectionPoint : marked.startSelectionPoint)
+          case final point?) {
+        _edges[end] = (
+          at,
+          point.localPosition - Offset(0, point.lineHeight / 2),
+        );
+      }
+    }
+  }
+
+  @override
+  void remove(Selectable selectable) {
+    _note();
+    super.remove(selectable);
+  }
+
+  @override
+  void didChangeSelectables() {
+    _note();
+    for (final MapEntry(key: end, value: (at, place)) in _edges.entries) {
+      if (at >= selectables.length) continue;
+      updateLastSelectionEdgeLocation(
+        globalSelectionEdgeLocation: MatrixUtils.transformPoint(
+          selectables[at].getTransformTo(null),
+          place,
+        ),
+        forEnd: end,
+      );
+    }
+    _edges.clear();
+    super.didChangeSelectables();
   }
 }

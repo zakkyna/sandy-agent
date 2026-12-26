@@ -106,6 +106,13 @@ void main() {
     final both = ids();
     expect(both, hasLength(2));
 
+    // The first one stands above the one that was sent last.
+    Future<void> up(String key) async {
+      await tester.ensureVisible(find.byKey(Key(key), skipOffstage: false));
+      await tester.pump();
+    }
+
+    await up('remove-0');
     await tapKey(tester, 'remove-0');
     expect(ids(), [both[1]]);
     expect(find.text('Request removed'), findsOneWidget);
@@ -113,6 +120,7 @@ void main() {
     expect(ids(), both);
 
     state = await restart(tester, dir);
+    await up('edit-0');
     await tapKey(tester, 'edit-0');
     expect(ids(), both);
     final back = state.composer.content;

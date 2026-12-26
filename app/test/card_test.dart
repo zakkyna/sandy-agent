@@ -830,9 +830,9 @@ void main() {
         ]),
       );
       await tester.pumpAndSettle();
-      final chat = tester.getRect(find.byType(ListView));
+      final chat = tester.getRect(byKey('extras-chat'));
       for (final seen in [
-        find.text(first),
+        find.text(first, findRichText: true),
         find.text('Invoice.pdf'),
         find.text(open),
       ]) {
@@ -1024,9 +1024,9 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('2026-01'), findsNothing);
       expect(find.text('totals.csv'), findsNothing);
-      final chat = tester.getRect(find.byType(ListView));
+      final chat = tester.getRect(byKey('extras-chat'));
       expect(
-        tester.getRect(find.text(total)).bottom,
+        tester.getRect(find.text(total, findRichText: true)).bottom,
         lessThanOrEqualTo(chat.bottom),
       );
       final at = tester.getTopLeft(find.text(show)).dy;

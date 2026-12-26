@@ -751,10 +751,7 @@ void main() {
       await start(tester, '', chat: chat, size: Size(800, height));
       if (later > 0) {
         // The chat, which in a short window holds the place to write too.
-        await tester.drag(
-          find.byWidgetPredicate((w) => w is ScrollView && w.reverse),
-          const Offset(0, -3000),
-        );
+        await tester.drag(byKey('extras-chat'), const Offset(0, -3000));
         await settle(tester);
       }
       await tester.ensureVisible(

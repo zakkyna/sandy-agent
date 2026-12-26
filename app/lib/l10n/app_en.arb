@@ -6,6 +6,7 @@
   "composerLabel": "Your request",
   "composerHint": "Write your request",
   "composerHintNext": "Write your next message",
+  "toEnd": "To the end",
   "attach": "Add files, photos and more",
   "attachUnavailable": "Adding files is not available yet.",
   "language": "Language",

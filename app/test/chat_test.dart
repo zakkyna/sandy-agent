@@ -733,8 +733,8 @@ void main() {
           ),
         ],
       );
-      expect(find.text('Ana owes Budi:'), findsOneWidget);
-      expect(find.text('lunch'), findsOneWidget);
+      expect(find.text('Ana owes Budi:', findRichText: true), findsOneWidget);
+      expect(find.text('lunch', findRichText: true), findsOneWidget);
       expect(find.byType(Table), findsOneWidget);
       expect(find.text('Ana.pdf'), findsOneWidget);
       expect(find.text(version), findsOneWidget);
@@ -793,10 +793,7 @@ void main() {
     );
     expect(find.byType(Image), findsNothing);
     final shown = tester.widget<RichText>(
-      find.descendant(
-        of: find.textContaining('https://example.net/p.png'),
-        matching: find.byType(RichText),
-      ),
+      find.textContaining('https://example.net/p.png', findRichText: true),
     );
     var pressable = false;
     shown.text.visitChildren((span) {
@@ -821,8 +818,13 @@ void main() {
         turn('m2', 'And when?', work: work('pending')),
       ],
     );
-    expect(find.text('Reading bill.pdf'), findsOneWidget);
     expect(find.text('Waiting for its turn'), findsOneWidget);
+    // The one that is worked on stands above the newest.
+    await tester.ensureVisible(
+      find.text('Reading bill.pdf', skipOffstage: false),
+    );
+    await tester.pump();
+    expect(find.text('Reading bill.pdf'), findsOneWidget);
     host.show(turns: [turn('m1', 'How much?', work: work('running'))]);
     await tester.pump();
     expect(find.text('Sandy is thinking'), findsOneWidget);
@@ -892,7 +894,7 @@ void main() {
     );
     await tester.pump();
     once('answered');
-    expect(find.text('Neat.'), findsOneWidget);
+    expect(find.text('Neat.', findRichText: true), findsOneWidget);
   });
 
   // Use: reading an earlier answer, then writing the next request.
@@ -1121,6 +1123,10 @@ void main() {
           turn('m2', 'Hello', work: work('finished'), reply: answer('Hi.')),
         ],
       );
+      await tester.ensureVisible(
+        find.textContaining(expected, skipOffstage: false),
+      );
+      await tester.pump();
       expect(find.textContaining(expected), findsOneWidget);
       expect(find.text('list.pdf'), findsOneWidget);
     }
@@ -1194,7 +1200,7 @@ void main() {
         size: const Size(800, 600),
         turns: asked(),
       );
-      await tester.drag(find.byType(ListView), Offset(0, up));
+      await tester.drag(byKey('extras-chat'), Offset(0, up));
       await tester.pump(const Duration(seconds: 1));
       // The first request in view.
       final seen = find.textContaining('Request').hitTestable();
