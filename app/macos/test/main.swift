@@ -268,6 +268,31 @@ for width in [382, 960] as [CGFloat] {
     "in the shape of a sheet")
 }
 
+/// How high the first line of letters is, as a part of the picture's width.
+func letters(_ url: URL) -> Double {
+  guard let data = (preview(url)?["picture"] as? FlutterStandardTypedData)?.data,
+    let bitmap = NSBitmapImageRep(data: data)
+  else { return 0 }
+  let inked = (0..<bitmap.pixelsHigh).map { y in
+    (0..<bitmap.pixelsWide / 2).contains {
+      (bitmap.colorAt(x: $0, y: y)?.usingColorSpace(.deviceRGB)?.redComponent ?? 1) < 0.5
+    }
+  }
+  let first = inked.firstIndex(of: true) ?? 0
+  return Double(inked[first...].prefix { $0 }.count) / Double(bitmap.pixelsWide)
+}
+
+// Fault: a sheet of thirty columns was a grey smear.
+for columns in [3, 30] {
+  let rows = (1...40).map { row in
+    (1...columns).map { "Warga \($0) baris \(row)" }.joined(separator: ",")
+  }
+  let sheet = made("kolom\(columns).csv", Data(rows.joined(separator: "\n").utf8))
+  let part = letters(sheet)
+  check(
+    part > 1.0 / 75, "the letters of \(columns) columns are as large as on an A4 page (\(part))")
+}
+
 // Fault: of a film only the left part was left.
 let moving = work.appendingPathComponent("ronda.mov")
 film(moving)
