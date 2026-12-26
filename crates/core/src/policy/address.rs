@@ -102,7 +102,13 @@ impl Address {
         written(text).collect()
     }
 
-    /// Whether this names a site and no page of it, and `page` is one of its pages.
+    /// Whether both are pages of one site, with or without `www.`.
+    pub fn same_site(&self, other: &Self) -> bool {
+        self.plain()[0] == other.plain()[0]
+    }
+
+    /// Whether this names a site and no page of it, and `page` is one of its pages
+    /// or of a part of it, such as money.example.com of example.com.
     pub fn is_site_of(&self, page: &Self) -> bool {
         let [site, path, query] = self.plain();
         let host = page.plain()[0];

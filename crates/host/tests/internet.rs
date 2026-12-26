@@ -564,6 +564,66 @@ fn a_site_with_many_pages_leaves_no_other_out_of_the_list() {
     assert_eq!(sites.len(), 8);
 }
 
+// Use: a person asks about two things after one another. The brand of a big site is
+// written like its address, and it has many parts. Under each answer stand the pages
+// that it names and none that belong to the other question.
+#[test]
+fn only_what_an_answer_names_is_in_its_list() {
+    let part = |name: &str| format!("https://{name}.kompas.example/a");
+    let all = |of: &dyn Fn(usize) -> String| (0..9).map(of).collect::<Vec<_>>();
+    let parts = all(&|n| format!("https://bagian{n}.ramai.example/a"));
+    let pages = all(&|n| format!("https://ramai.example/{n}"));
+    let bank = String::from("https://bank.example/kurs");
+    let with_bank = |pages: &[String]| [pages, std::slice::from_ref(&bank)].concat();
+    let desk = Desk::new();
+    desk.search(true);
+    for (found, answer, listed) in [
+        (
+            vec![part("bola"), part("otomotif")],
+            "Menang 2-0 (bola.kompas.example).".into(),
+            vec![part("bola")],
+        ),
+        (
+            vec![part("nasional"), part("money"), part("www")],
+            format!("Rp 18.440, menurut Kompas.example ({}).", part("money")),
+            vec![part("money")],
+        ),
+        (
+            vec![part("nasional")],
+            "Seperti tadi, Rp 18.440 (money.kompas.example).".into(),
+            vec![part("money")],
+        ),
+        (
+            with_bank(&parts),
+            "Rp 18.440 (ramai.example, bank.example).".into(),
+            [&parts[..1], std::slice::from_ref(&bank), &parts[1..7]].concat(),
+        ),
+        (
+            with_bank(&pages),
+            format!("Rp 18.440 ({}, {bank}).", pages.join(", ")),
+            with_bank(&pages),
+        ),
+    ] {
+        desk.ask("Kurs?", &[]);
+        // One search gives a few of them.
+        let searches = found.chunks(5).enumerate();
+        let mut steps: Vec<_> = searches
+            .map(|(n, _)| search(&format!("s{n}"), &format!("kurs {n}")))
+            .collect();
+        steps.push(say(&answer));
+        let left = Mutex::new(found.into_iter());
+        let net = net(move |_, _| {
+            let page = |page| json!({"url":page,"title":"Judul","excerpts":["18.440"]});
+            parallel(left.lock().unwrap().by_ref().take(5).map(page).collect())
+        });
+        work(&desk, &Prepared::new(steps), &Toolbox::with_network(net));
+        let last = desk.turns().pop().unwrap();
+        let sources = last["reply"]["web"]["sources"].as_array().unwrap();
+        let addresses: Vec<_> = sources.iter().map(|one| &one["address"]).collect();
+        assert_eq!(addresses, listed.iter().collect::<Vec<_>>(), "{answer}");
+    }
+}
+
 // Fault: a model writes a list of one as plain words. The file is read, and the
 // question about an address in it names the file.
 #[test]

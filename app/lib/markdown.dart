@@ -28,11 +28,16 @@ final _inline = RegExp(
   r'|(?<![\w*])\*(?![\s*])([^*\n]+?)(?<![\s*])\*(?![\w*])',
 );
 
-// An address in brackets. What is written as code comes first and stays as it is.
-final _cited = RegExp(
-  r'```[\s\S]*?(?:```|$)|`[^`\n]+`'
-  r'|\(([^()\s]{0,60} ?)(https?://[^()\s]{1,2000})\)',
+// What stands in brackets. Code, as it is drawn below, comes first and stays as
+// it is.
+final _brackets = RegExp(
+  r'^[ \t]*```[\s\S]*?(?:^[ \t]*```|(?![\s\S]))|`[^`\n]+`'
+  r'|\(([^()\n]{1,4000})\)',
+  multiLine: true,
 );
+
+// Without the comma or the full stop after it.
+final _address = RegExp(r'https?://[^\s]*[^\s,;.]');
 
 /// An address in brackets says where something comes from. The list of sources
 /// opens the page, so in the text its site is enough. Any other stays as it is.
@@ -52,10 +57,14 @@ String citedBySite(String text, Iterable<Source> sources) {
   if (sites.isEmpty) return text;
   final out = StringBuffer();
   var at = 0;
-  for (final match in _cited.allMatches(text)) {
-    final address = match[2];
-    final site = address == null ? null : sites[plain(address)];
-    if (site == null) continue;
+  for (final match in _brackets.allMatches(text)) {
+    final inside = match[1];
+    if (inside == null) continue;
+    final short = inside.replaceAllMapped(
+      _address,
+      (one) => sites[plain(one[0]!)] ?? one[0]!,
+    );
+    if (short == inside) continue;
     final before = text.substring(at, match.start);
     at = match.end;
     // The word before it can be the site already.
@@ -63,11 +72,11 @@ String citedBySite(String text, Iterable<Source> sources) {
     final start = before.substring(0, end).lastIndexOf(RegExp(r'[\s|,]')) + 1;
     final word = before.substring(start, end);
     final said = word.replaceAll(RegExp(r'^[*_([]+|[*_\]]+$'), '');
-    if (match[1]!.isEmpty && _site(said) == site) {
+    if (_site(said) == short) {
       out.write(before.substring(0, start));
       out.write(word.replaceAll(RegExp(r'[\[\]]'), ''));
     } else {
-      out.write('$before(${match[1]}$site)');
+      out.write('$before($short)');
     }
   }
   out.write(text.substring(at));

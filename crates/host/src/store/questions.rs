@@ -9,7 +9,7 @@ use sandy_core::policy::internet::{Answer, Asked, Known, Question, SearchState, 
 use sandy_core::protocol_chat::{QuestionView, Searched, Source, WebView};
 use sandy_core::protocol_control::{AnswerQuestion, ControlSearch};
 
-/// The most sources of an answer, unless more pages were opened.
+/// The most sources of an answer, unless it opened or names more.
 const MOST_SOURCES: usize = 8;
 
 fn stored<T: serde::de::DeserializeOwned>(text: &str) -> Result<T, RefusalCode> {
@@ -201,37 +201,47 @@ pub(super) fn web_view(
             sources(web).for_each(|source| add_source(&mut view.sources, source));
         }
     }
-    // Something was sent to every page that was opened, so none is left out.
-    let most = view.sources.len().max(MOST_SOURCES);
-    let found = sent.iter().filter(|web| web.words.is_some());
-    let found: Vec<Source> = found
-        .flat_map(sources)
-        .chain(earlier.iter().cloned())
-        .collect();
-    // Read once: the answer can be long, and the sources many.
-    let written = Address::all_in(text);
-    let stands = |source: &Source, fits: fn(&Address, &Address) -> bool| {
-        of(&source.address).is_some_and(|page| written.iter().any(|one| fits(one, &page)))
+    // Then what the answer names, however much it is. Each address is read once: the
+    // answer can be long, and the pages many.
+    let read = |source: Source| Some((of(&source.address)?, source));
+    let searches = sent.iter().filter(|web| web.words.is_some());
+    let found: Vec<_> = searches.flat_map(sources).filter_map(read).collect();
+    let earlier: Vec<_> = earlier.iter().cloned().filter_map(read).collect();
+    let named = Address::all_in(text);
+    let mut listed: Vec<Address> = view.sources.iter().filter_map(|s| of(&s.address)).collect();
+    let mut list = |listed: &mut Vec<Address>, (page, source): &(Address, Source)| {
+        if !listed.iter().any(|other| other.same(page)) {
+            listed.push(page.clone());
+            view.sources.push(source.clone());
+        }
     };
-    for source in &found {
-        if stands(source, Address::same) {
-            add_source(&mut view.sources, source.clone());
+    for one in found.iter().chain(&earlier) {
+        if named.iter().any(|name| name.same(&one.0)) {
+            list(&mut listed, one);
         }
     }
-    // An answer that names only the site rests on what was found there. One page of
-    // every site comes first, so that a site with many leaves no other out.
-    let listed: Vec<String> = view.sources.iter().map(|one| one.site.clone()).collect();
-    let (mut first, mut more) = (Vec::new(), Vec::new());
-    for source in found {
-        if !listed.contains(&source.site) && stands(&source, Address::is_site_of) {
-            let seen = first.iter().any(|one: &Source| one.site == source.site);
-            if seen { &mut more } else { &mut first }.push(source);
+    // Of a site that is named without a page nobody knows which one was meant. So
+    // one is listed, its own before one of a part of it, and more while there is room.
+    let mut more = Vec::new();
+    for name in &named {
+        if listed.iter().any(|page| name.is_site_of(page)) {
+            continue;
+        }
+        let there = |one: &&(Address, Source)| name.is_site_of(&one.0);
+        let of_a_part = |one: &&(Address, Source)| !one.0.same_site(name);
+        let mut pages: Vec<_> = found.iter().filter(there).collect();
+        pages.sort_by_key(of_a_part);
+        let before = || earlier.iter().rev().filter(there).min_by_key(of_a_part);
+        if let Some(one) = pages.first().copied().or_else(before) {
+            list(&mut listed, one);
+        }
+        more.extend(pages.into_iter().skip(1));
+    }
+    for one in more {
+        if listed.len() < MOST_SOURCES {
+            list(&mut listed, one);
         }
     }
-    for source in first.into_iter().chain(more) {
-        add_source(&mut view.sources, source);
-    }
-    view.sources.truncate(most);
     let sources = &view.sources;
     let read = |site: &String| {
         let mut opened = sources.iter().filter(|source| source.opened);
