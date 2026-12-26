@@ -270,7 +270,12 @@ pub fn restore_with_hook(
     let _lock = take(directory)?;
     let database = workspace::database(directory)?;
     let objects = Files::new(directory)?;
-    finish_cut_off(directory)?;
+    for entry in fs::read_dir(directory)? {
+        let entry = entry?;
+        if entry.file_name().to_string_lossy().starts_with(UNFINISHED) {
+            fs::remove_dir_all(entry.path())?;
+        }
+    }
     let mut kept = None;
     let mut computer = None;
     let mut aside = None;
@@ -321,13 +326,19 @@ pub fn restore_with_hook(
         return Err(Refused::CannotWrite);
     }
     drop(live);
-    if let Some(aside) = beside {
-        exchange(&directory.join("state"), &aside.path().join("state"))?;
-        hook("after_exchange");
+    let mut set_aside = None;
+    if let Some(aside) = aside {
+        let name = aside.path().file_name().unwrap_or_default();
+        let name = name.to_string_lossy().replace(UNFINISHED, DAMAGED);
+        let lasting = directory.join(&name);
+        // Before the exchange, because after it this is the only copy.
+        fs::rename(aside.keep(), &lasting)?;
+        if broken {
+            exchange(&directory.join("state"), &lasting.join("state"))?;
+        }
+        File::open(directory)?.sync_all()?;
+        set_aside = Some(name);
     }
-    let set_aside = aside
-        .map(|aside| call_damaged(directory, &aside.keep()))
-        .transpose()?;
     hook("after_swap");
     Ok(Restored {
         info,
@@ -340,8 +351,8 @@ const OBJECTS: &str = "files/objects";
 /// What such a folder of the workspace begins with. It is never removed: it can
 /// hold the only copy.
 const DAMAGED: &str = "damaged-";
-/// It holds the restored database until that one takes the place of the damaged
-/// one.
+/// While the restored database is written into it. One that a killed restore left
+/// holds nothing that is not elsewhere too.
 const UNFINISHED: &str = "restored-";
 
 /// A folder of the workspace with a second name for each of these files that is
@@ -359,6 +370,8 @@ fn second_names(
     for name in names {
         match fs::hard_link(directory.join(OBJECTS).join(&name), files.join(&name)) {
             Ok(()) => any = true,
+            // One digest can be named with several sizes.
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
             Err(error) if error.kind() == io::ErrorKind::NotFound => {}
             Err(error) => return Err(error),
         }
@@ -366,47 +379,33 @@ fn second_names(
     Ok(any.then_some(aside))
 }
 
-/// Says what the folder is called in the end.
-fn call_damaged(directory: &Path, aside: &Path) -> io::Result<String> {
-    let name = aside.file_name().unwrap_or_default().to_string_lossy();
-    let name = name.replace(UNFINISHED, DAMAGED);
-    fs::rename(aside, directory.join(&name))?;
-    File::open(directory)?.sync_all()?;
-    Ok(name)
-}
-
-/// A restore over a damaged chat that was killed left its folder. Before the
-/// exchange that is a copy of the backup, after it the damaged chat.
-fn finish_cut_off(directory: &Path) -> Result<(), Refused> {
-    for entry in fs::read_dir(directory)? {
-        let entry = entry?;
-        if !entry.file_name().to_string_lossy().starts_with(UNFINISHED) {
-            continue;
-        }
-        let aside = entry.path();
-        match current(&aside.join("state/workspace.db")) {
-            Err(Refused::Damaged) => drop(call_damaged(directory, &aside)?),
-            _ => fs::remove_dir_all(aside)?,
-        }
-    }
-    Ok(())
-}
-
-/// Each of the two gets the name of the other in one step.
-fn exchange(a: &Path, b: &Path) -> io::Result<()> {
-    let a = CString::new(a.as_os_str().as_bytes())?;
-    let b = CString::new(b.as_os_str().as_bytes())?;
+/// Each of the two folders gets the name of the other, in one step where the
+/// disk can do that.
+fn exchange(here: &Path, there: &Path) -> io::Result<()> {
+    let a = CString::new(here.as_os_str().as_bytes())?;
+    let b = CString::new(there.as_os_str().as_bytes())?;
     // SAFETY: both point to strings that end with a NUL and live until the end.
     #[cfg(target_os = "macos")]
     let done = unsafe { libc::renamex_np(a.as_ptr(), b.as_ptr(), libc::RENAME_SWAP) };
     // SAFETY: as above.
     #[cfg(target_os = "linux")]
     let done = unsafe {
-        let here = libc::AT_FDCWD;
-        libc::renameat2(here, a.as_ptr(), here, b.as_ptr(), libc::RENAME_EXCHANGE)
+        let cwd = libc::AT_FDCWD;
+        libc::renameat2(cwd, a.as_ptr(), cwd, b.as_ptr(), libc::RENAME_EXCHANGE)
     };
-    match done {
-        0 => Ok(()),
-        _ => Err(io::Error::last_os_error()),
+    if done == 0 {
+        return Ok(());
     }
+    let error = io::Error::last_os_error();
+    // Mac OS Extended, for one, does not know it.
+    if !matches!(error.raw_os_error(), Some(libc::ENOTSUP | libc::EINVAL)) {
+        return Err(error);
+    }
+    let between = there.with_extension("old");
+    fs::rename(here, &between)?;
+    if let Err(error) = fs::rename(there, here) {
+        fs::rename(&between, here)?;
+        return Err(error);
+    }
+    fs::rename(between, there)
 }
