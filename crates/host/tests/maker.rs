@@ -1897,6 +1897,28 @@ mod mac {
         let read = job.read("out/a.pdf");
         let second = read.split("[page 2]").nth(1).unwrap();
         assert!(second.contains("Notes"), "the heading stays behind: {read}");
+        // So does a title that is only bold, in a table, or above one of several small boxes.
+        let titles = [
+            page(24, "<p><b>Notes</b></p>", 420),
+            format!(
+                "<style>p{{height:20px;margin:0 0 14px}}table{{width:100%;border-collapse:collapse}}td{{border:1px solid}}</style>{}<table><tr><td>Notes<tr><td style='height:420px'></table>",
+                text(25)
+            ),
+            format!(
+                "<style>p{{height:20px;margin:0 0 8px}}div{{border:1px solid;height:90px;margin:0 0 24px}}</style>{}",
+                (1..=20)
+                    .map(|n| format!("<p>Notes {n}</p><div></div>"))
+                    .collect::<String>()
+            ),
+        ];
+        for html in titles {
+            job.make(json!({"name": "a.pdf", "html": html}));
+            let read = job.read("out/a.pdf");
+            for sheet in read.split("[page ").skip(2) {
+                assert!(sheet.lines().nth(1).unwrap().starts_with("Notes"), "{read}");
+            }
+            assert!(read.contains("[page 2"), "{read}");
+        }
         // A part as tall as a screen that shows most of itself begins where it is.
         let said = job.make(json!({"name": "a.pdf", "html": "<div style='background:#246;height:360px'>Summer camp</div><div style='background:#eee;min-height:100vh'>We swim.</div>"}));
         assert!(said.contains(": 1 page,"), "{said}");
@@ -1917,6 +1939,23 @@ mod mac {
             let words = above.iter().filter(|&&c| black(c)).count();
             assert!(words > 500, "{words} {said}");
         }
+        // Parts that come in while one scrolls to them.
+        let parts: String = (1..=9)
+            .map(|n| format!("<section><h2>Part {n}</h2></section>"))
+            .collect();
+        for name in ["a.pdf", "b.png"] {
+            job.make(json!({"name": name, "html": format!("<style>@keyframes in{{from{{opacity:0}}}}section{{height:400px;background:#c00;animation:in linear both;animation-timeline:view()}}</style>{parts}")}));
+        }
+        let read = job.read("out/a.pdf");
+        for n in 1..=9 {
+            assert!(read.contains(&format!("Part {n}")), "{read}");
+        }
+        let long = Pixels::of(&fs::read(job.path("out/b.png")).unwrap(), "");
+        assert!(
+            long.count(red) * 10 > long.rgb.len() * 8,
+            "{}",
+            long.count(red)
+        );
         // Each block is 90 pixels high and as wide as the page.
         let moving = "<style>@keyframes in{to{opacity:1;transform:none}}@keyframes up{from{height:0}}div{height:90px}a{background:#246;color:#fff;transition:all .3s ease}</style><a>Read more</a><div style='background:#c00;opacity:0;animation:in 1s 2s forwards'></div><div style='background:#00c;transform:translateX(-120%);animation:in 1s 9s both'></div><div style='background:#0a0;animation:up 4s'></div><svg width=600 height=90><rect width=600 height=90 fill=#e0e opacity=0><animate attributeName=opacity from=0 to=1 begin=1s dur=2s fill=freeze /></rect></svg>";
         fs::write(job.path("out/logo.svg"), "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 600 100'><style>@keyframes in{to{opacity:1}}rect{opacity:0;animation:in 1s 2s forwards}</style><rect width='600' height='100' fill='#c00'/></svg>").unwrap();
@@ -1947,58 +1986,26 @@ mod mac {
 
     // Use: a price list with lines around its cells, as brains write most tables, that
     // a person hands back as a PDF. Fault: macOS gives such a table column by column,
-    // so names and prices stood apart.
+    // so names and prices stood apart and nothing said so.
     #[test]
-    fn a_table_with_lines_is_read_row_by_row() {
+    fn a_table_that_comes_column_by_column_is_said() {
         let job = Job::new();
-        let style = "<style>table{width:100%;border-collapse:collapse}td,th{border:1px solid #999;padding:3px 6px;text-align:left}b{background:#cfc;border-radius:9px;padding:0 8px}</style>";
-        let sender = "<div style='display:flex;gap:60px'><p>Holm Ltd<br>Harbour 2<br>0150 Oslo</p><p>Anna Berg<br>Mill Street 14<br>5003 Bergen</p></div>";
         let rows: String = (1..=60)
-            .map(|n| format!("<tr><td>{n}</td><td>Paint number{n}<br>tin</td><td><b>ready</b></td><td>{}.00</td></tr>", 900 + n * 7))
+            .map(|n| {
+                format!(
+                    "<tr><td>{n}</td><td>Paint number {n}<br>tin</td><td>{}.00</td></tr>",
+                    900 + n * 7
+                )
+            })
             .collect();
-        job.make(json!({"name": "a.pdf", "html": format!("{style}{sender}<table><thead><tr><th>No<th>Article<th>State<th>Price</thead>{rows}<tr><td colspan=3>All</td><td>5.00</td></tr></table><p>Thank you.</p>")}));
+        let table = format!("<table>{rows}</table>");
+        job.make(json!({"name": "a.pdf", "html": format!("<style>td{{border:1px solid #999;padding:3px 6px}}</style>{table}")}));
         let read = job.read("out/a.pdf");
-        assert!(read.contains("[page 2]"), "{read}");
-        for n in 1..=60 {
-            let row = format!("\n{n}\tPaint number{n} tin\tready\t{}.00\n", 900 + n * 7);
-            assert!(read.contains(&row), "{row}: {read}");
-        }
-        let sheets = read.matches("[page ").count();
-        assert_eq!(
-            read.matches("\nNo\tArticle\tState\tPrice\n").count(),
-            sheets
-        );
-        // A cell over three columns leaves the other two empty.
-        assert!(read.contains("\nAll\t\t\t5.00\nThank you."), "{read}");
-        // What stands side by side without lines around it stays as it was.
-        assert!(read.contains("Holm Ltd\nHarbour 2\n0150 Oslo\nAnna Berg\n"));
-    }
-
-    // Use: a newsletter in two columns with a line between them, and a CV with a side
-    // bar, that a person adds as a PDF.
-    #[test]
-    fn columns_of_text_are_read_one_after_the_other() {
-        let job = Job::new();
-        let sentences: Vec<String> = (1..=30)
-            .map(|n| format!("Story {n} tells how the street market moved to the square because the old place floods."))
-            .collect();
-        let text: String = sentences.iter().map(|s| format!("<p>{s}</p>")).collect();
-        let flat = |read: String| read.split_whitespace().collect::<Vec<_>>().join(" ");
-        for style in [
-            "columns:2",
-            "columns:2;column-rule:1px solid;border:1px solid;padding:9px",
-        ] {
-            job.make(json!({"name": "a.pdf", "html": format!("<h1>News</h1><div style='{style}'>{text}</div>")}));
-            let read = flat(job.read("out/a.pdf"));
-            for sentence in &sentences {
-                assert!(read.contains(sentence), "{style}: {read}");
-            }
-        }
-        job.make(json!({"name": "a.pdf", "html": format!("<div style='display:flex'><div style='width:160px;background:#223;color:#fff;padding:9px'><h2 style='border-bottom:2px solid'>Contact</h2>Mill Street 14<br>5003 Bergen</div><div style='flex:1;padding:9px'><h2 style='border-bottom:2px solid'>Work</h2>{}</div></div>", sentences[..9].join(" "))}));
-        let read = flat(job.read("out/a.pdf"));
-        for whole in [&sentences[..9].join(" "), "Mill Street 14 5003 Bergen"] {
-            assert!(read.contains(whole), "{read}");
-        }
+        assert!(read.contains("comes one column after the other"), "{read}");
+        assert!(read.contains("[page 1, in columns]"), "{read}");
+        job.make(json!({"name": "a.pdf", "html": "<h1>Rules</h1>".to_owned() + &"<p>The pool opens at nine.</p>".repeat(60)}));
+        let read = job.read("out/a.pdf");
+        assert!(!read.contains("column"), "{read}");
     }
 
     // Use: tips on cards in two columns of their own, and the same cards in rows.

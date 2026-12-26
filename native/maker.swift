@@ -88,8 +88,9 @@ func unloadable(_ text: String, drawing: Bool) {
 
 // A page and a drawing are taken as they look once nothing in them moves any more: a
 // colour that fades would else still show what was there before, and what an
-// animation brings in would be missing. One without an end does not count.
-let still = ["", "::before", "::after"].map { "*:not(#sandy#sandy)" + $0 }.joined(separator: ", ") + " { transition: none !important; animation-duration: 0s !important; animation-delay: 0s !important }"
+// animation brings in would be missing. One without an end does not count, and one that
+// follows scrolling runs by itself, as a sheet is never scrolled.
+let still = ["", "::before", "::after"].map { "*:not(#sandy#sandy)" + $0 }.joined(separator: ", ") + " { transition: none !important; animation-duration: 0s !important; animation-delay: 0s !important; animation-timeline: auto !important }"
 
 // Without a doctype WebKit lays a page out as browsers did long ago: the page is
 // then always as tall as the window, and tables take their own size of text.
@@ -519,6 +520,17 @@ let paginate = #"""
     const on = Math.min(...ends) - Math.max(...looks.map(s => Math.max(px(s.borderBottomWidth), px(s.borderBottomLeftRadius)))), off = on - (Math.max(...ends) - goal);
     if (!shown.some(([, bottom]) => bottom <= goal && bottom > off)) return [off, on, Math.max(...ends)];
   };
+  // What stands just above a box is its title, unless it is nearer to what is above
+  // it, or is a box itself and not much lower, as the rows of a list are. Where a page
+  // would end between the two, it ends above the title.
+  const titled = (from, at) => {
+    const below = boxes.filter(([top, bottom]) => Math.abs(top - at) < 1.5 && bottom > at + 1.5).map(([top, bottom]) => bottom - top);
+    const above = shown.filter(([, bottom]) => bottom > from + 1 && bottom <= at + 1), near = Math.max(...above.map(strip => strip[1]));
+    const top = Math.min(...above.filter(strip => strip[1] > near - 1).map(strip => strip[0])), before = Math.max(from, ...above.map(strip => strip[1]).filter(bottom => bottom <= top + 1));
+    if (!below.length || !above.length || at - top > edge || top - before < at - near - 1) return at;
+    if (boxes.some(([, bottom]) => Math.abs(bottom - near) < 1) && Math.max(...below) < (at - top) * 4) return at;
+    return Math.abs(lowest(from, top) - top) < 1.5 && holding(from, top) ? top : at;
+  };
   // Half of a table's outer lines lies outside the table, so in the margin.
   const spill = 3;
   const pages = [];
@@ -561,6 +573,7 @@ let paginate = #"""
         const tops = boxes.filter(box => limit - low - box[0] < least(box)).map(([top]) => top);
         to = (tops.length ? lowest(y, Math.min(...tops)) : null) ?? to;
       }
+      to = titled(y, to);
       if (ink.some(l => l.from < to - 1 && l.to > to + 1)) notes.cut = true;
       if (kept.some(([top, bottom]) => bottom - top <= room && top < to - 1 && bottom > to + 1)) notes.torn = true;
       line = rows.find(row => row[2] && Math.abs(row[1] - to) < 1);

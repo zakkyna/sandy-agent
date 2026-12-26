@@ -324,9 +324,14 @@ fn one(
                 skipped.join(", ")
             ));
         }
+        if pages.iter().any(|page| page["columns"] == true) {
+            text.push_str("The text of a page marked \"in columns\" comes one column after the other. If that is a table, what belongs to one row stands apart here: look=true with page=N shows the page.\n");
+        }
         for (number, page) in pages.iter().enumerate() {
             let seen = if not_read(page) {
                 ", not read"
+            } else if page["columns"] == true {
+                ", in columns"
             } else if page["seen"] == true {
                 ", a picture of text: this is what was recognised"
             } else {
