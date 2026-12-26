@@ -138,6 +138,27 @@ Map<String, dynamic> without(String name, List<String> gone) {
   return chat;
 }
 
+/// A later message with a long answer under it.
+Map<String, dynamic> answeredTurn(int i) => {
+  'messageId': 'later_$i',
+  'parts': [
+    {'kind': 'text', 'text': 'Another $i', 'marks': <Object?>[]},
+  ],
+  'work': {'workId': 'wrk_later_$i', 'state': 'finished', 'revision': '1'},
+  'reply': {
+    'text': 'An answer\n\n' * 6,
+    'files': <Object?>[],
+    'did': <Object?>[],
+  },
+};
+
+/// An answered chat whose answer took [web] from the internet.
+Map<String, dynamic> withWeb(Map<String, Object?> web) {
+  final chat = chatOf('an answer with its sources');
+  chat['turns'][0]['reply']['web'] = web;
+  return chat;
+}
+
 void main() {
   // Use: a person asks for something from today. Sandy asks once before the
   // words leave, and a yes says which question and which work it saw.
@@ -149,8 +170,9 @@ void main() {
       'Look this up on the internet?',
       'kurs dolar hari ini',
       'The words go to Parallel, or to Exa if Parallel does not answer',
-      'They also see your internet address. Your files are not sent',
-      'Sandy asks this only once',
+      'They also see your internet address. Your files are not sent.',
+      'After a yes Sandy does not ask this again. You can turn search off in '
+          'the menu at the top.',
       'Waiting for your answer',
     ]) {
       expect(shown(words), findsWidgets, reason: words);
@@ -204,10 +226,11 @@ void main() {
       'Kata pencarian',
       'Kata-kata ini dikirim ke Parallel, atau ke Exa bila Parallel tidak '
           'menjawab',
-      'File Anda tidak dikirim',
+      'Mereka juga melihat alamat internet Anda. File Anda tidak dikirim.',
       'Ya, cari',
       'Tidak, jawab tanpa mencari',
-      'Sandy hanya menanyakan ini sekali',
+      'Setelah Anda jawab ya, Sandy tidak menanyakan ini lagi. Pencarian bisa '
+          'dimatikan di menu atas.',
     ]) {
       expect(shown(words), findsWidgets, reason: words);
     }
@@ -225,7 +248,29 @@ void main() {
       findsOneWidget,
     );
     expect(shown('The words go to Parallel'), findsOneWidget);
-    expect(shown('only once'), findsNothing);
+    expect(shown('does not ask this again'), findsNothing);
+    // The number may be from a file, so the card cannot say that files stay.
+    expect(shown('It may come from one of your files.'), findsOneWidget);
+    expect(shown('files are not sent'), findsNothing);
+  });
+
+  // Misuse: the same in Indonesian.
+  testWidgets('private words may come from a file, in Indonesian', (
+    tester,
+  ) async {
+    await start(
+      tester,
+      'the words hold a number the person did not write',
+      language: 'id-ID',
+    );
+    expect(
+      shown(
+        'Ada nomor atau alamat email yang tidak Anda tulis sendiri. Bisa jadi '
+        'itu berasal dari salah satu file Anda.',
+      ),
+      findsOneWidget,
+    );
+    expect(shown('File Anda tidak dikirim'), findsNothing);
   });
 
   // Misuse: a letter asks Sandy to open addresses that carry words out. Each
@@ -240,7 +285,8 @@ void main() {
       'Open a page at kurs.example.com?',
       'Open a page at bayar.example.net?',
       'Open a page at evil.example?',
-      'Sandy put this address together itself',
+      'This address is not from you. Sandy put it together or read it on the '
+          'internet.',
       'This address stands in surat.pdf',
       'The site gets to read',
       'from = USD',
@@ -254,6 +300,7 @@ void main() {
       findsOneWidget,
       reason: 'only the third',
     );
+    expect(shown('It could hold something from your files.'), findsOneWidget);
     for (final id in ['qst_1', 'qst_2', 'qst_3']) {
       expect(byKey('yes-$id'), findsOneWidget);
       expect(byKey('no-$id'), findsOneWidget);
@@ -261,6 +308,26 @@ void main() {
     }
     // Send stays the one main button of the screen.
     expect(find.byType(FilledButton), findsOneWidget);
+  });
+
+  // Misuse: a page gave the address. The card claims only what is known.
+  testWidgets('an address that is not the person\'s is said so in Indonesian', (
+    tester,
+  ) async {
+    await start(
+      tester,
+      'three addresses at once, one of them unreadable',
+      language: 'id-ID',
+      size: const Size(1200, 2400),
+    );
+    expect(
+      shown(
+        'Alamat ini bukan dari Anda. Sandy menyusunnya sendiri atau '
+        'membacanya di internet.',
+      ),
+      findsWidgets,
+    );
+    expect(shown('Sandy menyusun alamat ini sendiri'), findsNothing);
   });
 
   // Misuse: an address too long to read is never cut without saying so.
@@ -449,18 +516,7 @@ void main() {
     final chat = chatOf('the first search asks');
     final turns = chat['turns'] as List;
     for (var i = 2; i < 8; i++) {
-      turns.add({
-        'messageId': 'msg_$i',
-        'parts': [
-          {'kind': 'text', 'text': 'Another $i', 'marks': <Object?>[]},
-        ],
-        'work': {'workId': 'wrk_$i', 'state': 'finished', 'revision': '1'},
-        'reply': {
-          'text': 'An answer\n\n' * 6,
-          'files': <Object?>[],
-          'did': <Object?>[],
-        },
-      });
+      turns.add(answeredTurn(i));
     }
     await start(tester, '', chat: chat, size: const Size(800, 700));
     Finder title() => shown('Look this up on the internet?').hitTestable();
@@ -512,6 +568,97 @@ void main() {
       findsOneWidget,
     );
     expect(shown('Nothing was sent'), findsNothing);
+  });
+
+  // Fault: a page sends Sandy on through other sites. Each was sent something,
+  // so each is named before the promise that nothing else was sent.
+  testWidgets('a site passed through on the way is named', (tester) async {
+    for (final (language, line) in [
+      (
+        'en-US',
+        'What Sandy did: read shop.example and passed through bit.example and '
+            'tracker.example. Nothing else was sent to anyone except the AI you '
+            'connected',
+      ),
+      (
+        'id-ID',
+        'Yang Sandy lakukan: membaca shop.example dan melewati bit.example dan '
+            'tracker.example. Tidak ada lagi yang dikirim ke siapa pun selain '
+            'AI yang Anda hubungkan',
+      ),
+    ]) {
+      await start(
+        tester,
+        '',
+        language: language,
+        chat: withWeb({
+          'searches': <Object?>[],
+          'sources': [
+            {
+              'address': 'https://shop.example/',
+              'site': 'shop.example',
+              'title': 'Shop',
+              'opened': true,
+            },
+          ],
+          'declined': <Object?>[],
+          'passed': ['bit.example', 'tracker.example'],
+        }),
+      );
+      expect(shown(line), findsOneWidget, reason: language);
+    }
+  });
+
+  // Fault: only the way there is known. Something left this computer all the
+  // same.
+  testWidgets('a way through alone counts as sent', (tester) async {
+    await start(
+      tester,
+      '',
+      chat: withWeb({
+        'searches': <Object?>[],
+        'sources': <Object?>[],
+        'declined': <Object?>[],
+        'passed': ['bit.example'],
+      }),
+    );
+    expect(shown('passed through bit.example. Nothing else'), findsOneWidget);
+    expect(shown('Nothing was sent'), findsNothing);
+  });
+
+  // Misuse: a no to words with a number is not a no to searching, so a search
+  // for other words can stand beside it.
+  testWidgets('declined words are named as declined', (tester) async {
+    for (final (language, line) in [
+      (
+        'en-US',
+        'searched for “cara cek rekening” with Parallel. You said no to '
+            'searching for “rekening 1234567890”.',
+      ),
+      (
+        'id-ID',
+        'mencari “cara cek rekening” lewat Parallel. Anda menolak pencarian '
+            '“rekening 1234567890”.',
+      ),
+    ]) {
+      await start(
+        tester,
+        '',
+        language: language,
+        chat: withWeb({
+          'searches': [
+            {
+              'words': 'cara cek rekening',
+              'with': ['Parallel'],
+            },
+          ],
+          'sources': <Object?>[],
+          'declined': <Object?>[],
+          'declinedWords': ['rekening 1234567890'],
+        }),
+      );
+      expect(shown(line), findsOneWidget, reason: language);
+    }
   });
 
   // Fault: both companies fail. The line says so and claims nothing false.
