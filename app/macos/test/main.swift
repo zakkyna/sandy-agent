@@ -2,6 +2,7 @@
 // and pastes on pasteboards of their own names, never the general one.
 // Run: app/macos/test/run.sh. Each check names its origin (docs/real-cases.md).
 
+import AVFoundation
 import Cocoa
 import FlutterMacOS
 
@@ -188,6 +189,91 @@ check(
   "the top of its first page, large (\(shown?.pixelsWide ?? 0)x\(shown?.pixelsHigh ?? 0))")
 let corner = shown.flatMap { $0.colorAt(x: $0.pixelsWide / 8, y: $0.pixelsWide / 12) }
 check((corner?.redComponent ?? 1) < 0.5, "beginning where it is written")
+
+/// A page of [width] by 540 points with a blue bar at 50 points from the left
+/// and a red one at 50 from the right.
+func slide(_ width: CGFloat) -> Data {
+  let data = NSMutableData()
+  var box = CGRect(x: 0, y: 0, width: width, height: 540)
+  let context = CGContext(consumer: CGDataConsumer(data: data)!, mediaBox: &box, nil)!
+  context.beginPDFPage(nil)
+  context.setFillColor(CGColor(red: 0, green: 0, blue: 1, alpha: 1))
+  context.fill(CGRect(x: 50, y: 440, width: 60, height: 60))
+  context.setFillColor(CGColor(red: 1, green: 0, blue: 0, alpha: 1))
+  context.fill(CGRect(x: width - 110, y: 440, width: 60, height: 60))
+  context.endPDFPage()
+  context.closePDF()
+  return data as Data
+}
+
+/// A film of one frame, blue on its left half and red on its right.
+func film(_ url: URL) {
+  let writer = try! AVAssetWriter(outputURL: url, fileType: .mov)
+  let input = AVAssetWriterInput(
+    mediaType: .video,
+    outputSettings: [
+      AVVideoCodecKey: AVVideoCodecType.jpeg, AVVideoWidthKey: 320, AVVideoHeightKey: 180,
+    ])
+  let frames = AVAssetWriterInputPixelBufferAdaptor(
+    assetWriterInput: input, sourcePixelBufferAttributes: nil)
+  writer.add(input)
+  writer.startWriting()
+  writer.startSession(atSourceTime: .zero)
+  var frame: CVPixelBuffer?
+  CVPixelBufferCreate(nil, 320, 180, kCVPixelFormatType_32BGRA, nil, &frame)
+  CVPixelBufferLockBaseAddress(frame!, [])
+  let row = CVPixelBufferGetBytesPerRow(frame!)
+  let bytes = CVPixelBufferGetBaseAddress(frame!)!.assumingMemoryBound(to: UInt8.self)
+  for y in 0..<180 {
+    for x in 0..<320 {
+      let pixel: [UInt8] = x < 160 ? [255, 0, 0, 255] : [0, 0, 255, 255]
+      for i in 0..<4 { bytes[y * row + x * 4 + i] = pixel[i] }
+    }
+  }
+  CVPixelBufferUnlockBaseAddress(frame!, [])
+  frames.append(frame!, withPresentationTime: .zero)
+  input.markAsFinished()
+  var done = false
+  writer.finishWriting { done = true }
+  while !done { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
+}
+
+/// Where the first blue and the last red stand, as parts of the width.
+func ends(_ preview: [String: Any]?) -> (blue: Double, red: Double)? {
+  guard let data = (preview?["picture"] as? FlutterStandardTypedData)?.data,
+    let bitmap = NSBitmapImageRep(data: data)
+  else { return nil }
+  var found: (blue: Double, red: Double) = (2, 2)
+  for x in 0..<bitmap.pixelsWide {
+    for y in stride(from: 0, to: bitmap.pixelsHigh, by: 4) {
+      guard let color = bitmap.colorAt(x: x, y: y)?.usingColorSpace(.deviceRGB) else { continue }
+      let part = Double(x) / Double(bitmap.pixelsWide)
+      if color.blueComponent > 0.7 && color.redComponent < 0.4 { found.blue = min(found.blue, part) }
+      if color.redComponent > 0.7 && color.blueComponent < 0.4 { found.red = part }
+    }
+  }
+  return found
+}
+
+// Fault: of a letter, a table and a slide only the left part was shown.
+for width in [382, 960] as [CGFloat] {
+  let page = preview(made("lebar\(Int(width)).pdf", slide(width)))
+  let size = (page?["picture"] as? FlutterStandardTypedData).map { NSBitmapImageRep(data: $0.data)! }
+  let sides = ends(page) ?? (2, 2)
+  check(
+    sides.blue < 0.06 && sides.red > 0.94 && sides.red < 1,
+    "a page \(Int(width)) wide is shown from the first to the last of it (\(sides))")
+  check(
+    size != nil && abs(size!.pixelsHigh * 112 - size!.pixelsWide * 132) <= 132,
+    "in the shape of a sheet")
+}
+
+// Fault: of a film only the left part was left.
+let moving = work.appendingPathComponent("ronda.mov")
+film(moving)
+let scene = ends(preview(moving)) ?? (2, 2)
+check(scene.blue < 0.06 && scene.red > 0.94 && scene.red < 1, "a film keeps both its sides (\(scene))")
+
 let photo = preview(made("foto.png", picture(.png)))
 check(photo?["picture"] != nil && photo?["pages"] == nil, "a photo is pictured")
 check(preview(letter)?["picture"] != nil, "a text is pictured")
@@ -228,6 +314,15 @@ one = words.begin()
 words.heard(one, "halo budi", ended: true)
 words.heard(one, "Halo, Budi. Apa kabar", ended: false)
 check(words.text == "Halo, Budi. Apa kabar", "a sentence written anew stands once")
+
+// Fault: a short sentence is the beginning of the first word of the next one.
+for (first, next) in [("Ya.", "yang merah dua"), ("No.", "Not the red one.")] {
+  words = Words()
+  one = words.begin()
+  words.heard(one, first, ended: true)
+  words.heard(one, next, ended: false)
+  check(words.text == "\(first) \(next)", "\"\(first)\" stays before \"\(next)\"")
+}
 
 // Fault: a task ends at its time limit while the next one already listens.
 words = Words()
