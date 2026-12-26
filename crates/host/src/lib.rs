@@ -4,6 +4,7 @@ pub mod files;
 mod names;
 pub mod tools;
 pub mod workspace;
+mod writing;
 
 mod frames;
 pub mod server;

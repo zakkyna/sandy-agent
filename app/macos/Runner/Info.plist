@@ -26,6 +26,10 @@
 	<string>$(PRODUCT_COPYRIGHT)</string>
 	<key>NSMainNibFile</key>
 	<string>MainMenu</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Sandy listens only while you dictate, to write down what you say.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>Sandy turns your speech into text. For some languages, such as Indonesian, Apple's servers receive the recording to do this.</string>
 	<key>NSPrincipalClass</key>
 	<string>NSApplication</string>
 </dict>

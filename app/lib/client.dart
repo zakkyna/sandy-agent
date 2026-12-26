@@ -282,6 +282,18 @@ class Doing {
   final int? count;
 }
 
+/// One finished step of a job at work.
+class DoneStep {
+  const DoneStep(this.what, this.took, {this.failed = false});
+
+  /// Null for the writing of the answer, which only the app counts as a step.
+  final Doing? what;
+
+  /// Null when nobody said when it began.
+  final Duration? took;
+  final bool failed;
+}
+
 /// Why a job stands still.
 enum Trouble {
   needsBrain,
@@ -407,15 +419,29 @@ class WorkItem {
     this.state,
     this.revision, {
     this.doing,
+    this.since,
+    this.began,
+    this.steps = const [],
+    this.writing,
     this.trouble,
     this.until,
     this.questions = const [],
   });
   final String workId, state, revision;
 
+  /// When the job started, and what it has finished since.
+  final DateTime? began;
+  final List<DoneStep> steps;
+
+  /// The words of the answer so far. Not the answer yet.
+  final String? writing;
+
   /// What waits for a yes or no. Answered ones are not among them.
   final List<Question> questions;
   final Doing? doing;
+
+  /// Since when that has lasted, while the job is worked on.
+  final DateTime? since;
   final Trouble? trouble;
 
   /// When a limit ends, if the maker says.
@@ -791,6 +817,8 @@ WorkItem _workItem(Map<Object?, Object?> item) {
   final doing = _as<Map<Object?, Object?>?>(item['doing']);
   final trouble = _as<Map<Object?, Object?>?>(item['trouble']);
   final until = _as<int?>(trouble?['until']);
+  final since = _as<int?>(item['since']);
+  final began = _as<int?>(item['began']);
   final questions = [
     for (final asked in _as<List<Object?>?>(item['questions']) ?? const [])
       _question(asked),
@@ -803,20 +831,33 @@ WorkItem _workItem(Map<Object?, Object?> item) {
     _as<String>(item['workId']),
     state,
     _as<String>(item['revision']),
-    doing: doing == null
-        ? null
-        : Doing(
-            _kind(doing['kind']),
-            _as<String?>(doing['file']),
-            _as<int?>(doing['count']),
-            _as<String?>(doing['words']),
-            _as<String?>(doing['site']),
-          ),
+    doing: doing == null ? null : _doing(doing),
+    since: since == null ? null : DateTime.fromMillisecondsSinceEpoch(since),
+    began: began == null ? null : DateTime.fromMillisecondsSinceEpoch(began),
+    steps: [
+      for (final step in _as<List<Object?>?>(item['steps']) ?? const [])
+        _step(_as<Map<Object?, Object?>>(step)),
+    ],
+    writing: _as<String?>(item['writing']),
     trouble: trouble == null ? null : _as<Trouble>(_trouble[trouble['code']]),
     until: until == null ? null : DateTime.fromMillisecondsSinceEpoch(until),
     questions: questions,
   );
 }
+
+Doing _doing(Map<Object?, Object?> doing) => Doing(
+  _kind(doing['kind']),
+  _as<String?>(doing['file']),
+  _as<int?>(doing['count']),
+  _as<String?>(doing['words']),
+  _as<String?>(doing['site']),
+);
+
+DoneStep _step(Map<Object?, Object?> step) => DoneStep(
+  _doing(step),
+  Duration(milliseconds: _as<int>(step['millis'])),
+  failed: _as<bool?>(step['failed']) ?? false,
+);
 
 Answer _answer(Map<Object?, Object?> reply) => Answer(
   _as<String>(reply['text']),

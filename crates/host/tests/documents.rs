@@ -17,6 +17,7 @@ use sandy_core::agent::{
     Brain, Call, Entry, Opened, Outcome, Picture, Step, ToolSpec, Tools, Trouble,
 };
 use sandy_core::ports::{Cancellation, IdSource};
+use sandy_core::protocol::Pace;
 use sandy_host::agent::run_until_idle;
 use sandy_host::tools::Toolbox;
 use serde_json::{Value, json};
@@ -209,11 +210,12 @@ fn asked_to_raise(desk: &Desk) {
     desk.ask("Raise the sugar to 19000", &[("list.csv", LIST)]);
 }
 
-/// A brain that plays prepared steps and notes the rules and tools of each.
-struct Seeing(Prepared, Mutex<Vec<(String, usize)>>);
+/// A brain that plays prepared steps and notes the rules, tools and pace of
+/// each.
+struct Seeing(Prepared, Mutex<Vec<(String, usize)>>, Mutex<Vec<Pace>>);
 impl Seeing {
     fn new(steps: impl IntoIterator<Item = Result<Step, Trouble>>) -> Self {
-        Self(Prepared::new(steps), Mutex::default())
+        Self(Prepared::new(steps), Mutex::default(), Mutex::default())
     }
     fn requests(&self) -> usize {
         self.1.lock().unwrap().len()
@@ -229,6 +231,18 @@ impl Brain for Seeing {
     ) -> Result<Step, Trouble> {
         self.1.lock().unwrap().push((rules.into(), tools.len()));
         self.0.next(rules, talk, tools, stop)
+    }
+    fn next_at(
+        &self,
+        pace: Pace,
+        rules: &str,
+        talk: &[Entry],
+        tools: &[ToolSpec],
+        stop: &dyn Cancellation,
+        _: &dyn Fn(Option<&str>),
+    ) -> Result<Step, Trouble> {
+        self.2.lock().unwrap().push(pace);
+        self.next(rules, talk, tools, stop)
     }
     fn ready(&self) -> bool {
         true
@@ -309,6 +323,25 @@ fn a_lost_line_gets_a_fresh_look_and_ok_keeps_the_answer() {
     ] {
         assert!(text.contains(part), "{part} is not in {text}");
     }
+}
+
+// Use: "lama sekali ya pakai openrouter free?" Whoever chooses Quick does not
+// wait for a careful model at the end, when the finished answer already stands
+// there and a lost line gets its fresh look.
+#[test]
+fn the_fresh_look_keeps_the_pace_of_the_request() {
+    let desk = Desk::new();
+    let mut file = desk::put("list.csv", LIST);
+    file["itemId"] = "item1-0".into();
+    assert_eq!(desk.request(&file)["status"], "ok");
+    let mut request = desk::message(1, "Raise the sugar to 19000", &[("list.csv", LIST)]);
+    request["pace"] = "quick".into();
+    assert_eq!(desk.request(&request)["status"], "ok");
+    let brain = Seeing::new([write("a", "list.csv", LOST), say("Changed."), say("OK")]);
+    let turn = work(&desk, 0, &brain);
+    assert_eq!(turn["reply"]["text"], "Changed.");
+    assert!(brain.1.lock().unwrap()[2].0.contains(LOOK));
+    assert_eq!(*brain.2.lock().unwrap(), [Pace::Quick; 3]);
 }
 
 /// The note of Sandy that ends a talk, right after the comparison it is about.

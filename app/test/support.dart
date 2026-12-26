@@ -129,3 +129,11 @@ class ManualTransfer implements Transfer {
   void cancel(String attempt) => cancelled.add(attempt);
   void tell(TransferUpdate update) => _updates.add(update);
 }
+
+/// Chooses the files of [Ports.files] in the plus menu.
+Future<void> chooseFiles(WidgetTester tester) async {
+  await tester.tap(find.byKey(const Key('add')));
+  await tester.pumpAndSettle();
+  await tester.tap(find.byKey(const Key('menu-files')));
+  await tester.pumpAndSettle();
+}

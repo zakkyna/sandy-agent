@@ -7,6 +7,7 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:sandy/work.dart';
 import 'package:sandy/client.dart';
 import 'package:sandy/draft.dart';
 import 'package:sandy/markdown.dart';
@@ -182,10 +183,11 @@ void main() {
     for (final words in [
       'Look this up on the internet?',
       'kurs dolar hari ini',
-      'The words go to the search service Parallel, or to Exa if Parallel does not answer',
+      'The words go to the search service Parallel, or to Exa if Parallel does '
+          'not answer',
       'They also see your internet address. Your files are not sent.',
-      'After a yes Sandy does not ask this again. You can turn search off in '
-          'the menu at the top.',
+      'After a yes Sandy does not ask this again. You can turn search off with '
+          'the + button.',
       'Waiting for your answer',
     ]) {
       expect(shown(words), findsWidgets, reason: words);
@@ -237,13 +239,13 @@ void main() {
     for (final words in [
       'Cari ini di internet?',
       'Kata pencarian',
-      'Kata-kata ini dikirim ke layanan pencari Parallel, atau ke Exa bila Parallel tidak '
-          'menjawab',
+      'Kata-kata ini dikirim ke layanan pencari Parallel, atau ke Exa bila '
+          'Parallel tidak menjawab',
       'Mereka juga melihat alamat internet Anda. File Anda tidak dikirim.',
       'Ya, cari',
       'Tidak, jawab tanpa mencari',
       'Setelah Anda jawab ya, Sandy tidak menanyakan ini lagi. Pencarian bisa '
-          'dimatikan di menu atas.',
+          'dimatikan lewat tombol +.',
     ]) {
       expect(shown(words), findsWidgets, reason: words);
     }
@@ -602,6 +604,9 @@ void main() {
 
   // Use: a person sees what Sandy is doing.
   testWidgets('the line says what is searched and read', (tester) async {
+    // The moment the example was made.
+    workClock = () => DateTime.fromMillisecondsSinceEpoch(1766700000000);
+    addTearDown(() => workClock = DateTime.now);
     final host = await start(tester, 'searching');
     expect(find.text('Searching for kurs dolar hari ini'), findsOneWidget);
     host.show(chatOf('reading a page'));
@@ -746,10 +751,7 @@ void main() {
       await start(tester, '', chat: chat, size: Size(800, height));
       if (later > 0) {
         // The chat, which in a short window holds the place to write too.
-        await tester.drag(
-          find.byWidgetPredicate((w) => w is ScrollView && w.reverse),
-          const Offset(0, -3000),
-        );
+        await tester.drag(byKey('extras-chat'), const Offset(0, -3000));
         await settle(tester);
       }
       await tester.ensureVisible(
@@ -917,24 +919,21 @@ void main() {
     );
   });
 
-  // Use: a person turns search off and on again in the menu at the top. A yes
+  // Use: a person turns search off and on again in the menu of the box. A yes
   // there says the same as the first question: who gets the words, and that
-  // they may keep them.
+  // they may keep them and learn from them. Until then the switch says that
+  // Sandy asks, or that nothing is searched for.
   testWidgets('search is turned off and on in the menu', (tester) async {
     final host = await start(tester, 'the first search asks');
-    for (final allow in [false, true]) {
-      await tester.tap(byKey('brain'));
-      await settle(tester);
+    await tester.tap(byKey('add'));
+    await settle(tester);
+    for (final (allow, says) in const [
+      (false, 'Sandy asks you first'),
+      (true, 'Sandy does not search the internet'),
+    ]) {
       expect(find.text('Search the internet'), findsOneWidget);
-      expect(
-        find.text(
-          'The words go to a search service, Parallel or Exa. They may keep the '
-          'words and learn '
-          'from them',
-        ),
-        findsOneWidget,
-      );
-      await tester.tap(byKey('search-switch').first);
+      expect(find.text(says), findsOneWidget);
+      await tester.tap(byKey('search-switch'));
       await settle(tester);
       expect(host.asked.lastWhere((r) => r['operation'] == 'ControlSearch'), {
         ...webExchange(allow ? 'turn search on' : 'turn search off')['request']!
@@ -943,13 +942,39 @@ void main() {
     }
   });
 
+  // Use: a person only tries the switch, off and on again. That is a yes for
+  // good, so the line says that Sandy no longer asks.
+  testWidgets('search that no longer asks says so', (tester) async {
+    for (final (language, says) in const [
+      (
+        'en-US',
+        'Sandy searches without asking again. The words go to Parallel or Exa, '
+            'who may keep and learn from them',
+      ),
+      (
+        'id-ID',
+        'Sandy mencari tanpa bertanya lagi. Kata-kata dikirim ke Parallel atau '
+            'Exa, yang boleh menyimpan dan mempelajarinya',
+      ),
+    ]) {
+      final chat = chatOf('searching');
+      chat['search']['state'] = 'on';
+      await start(tester, '', chat: chat, language: language);
+      await tester.tap(byKey('add'));
+      await settle(tester);
+      expect(find.text(says), findsOneWidget);
+      await tester.pumpWidget(const SizedBox());
+    }
+  });
+
   // Fault: a program that cannot search says nothing of it, so there is no
   // switch.
   testWidgets('without search there is no switch', (tester) async {
     final chat = chatOf('searching')..remove('search');
     await start(tester, '', chat: chat);
-    await tester.tap(byKey('brain'));
+    await tester.tap(byKey('add'));
     await settle(tester);
+    expect(byKey('menu-files'), findsOneWidget);
     expect(find.text('Search the internet'), findsNothing);
   });
 }

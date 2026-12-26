@@ -310,8 +310,18 @@ fn with_searching_turned_off_nothing_is_sent() {
     assert!(words.starts_with("There is no such tool"), "{words}");
     assert!(words.contains("open_address") && !words.contains("search_web"));
     assert_eq!(net.log(), Vec::<String>::new());
-    // It knows why it cannot search and where the person changes that, once.
-    let off = |entry: &&Entry| matches!(entry, Entry::Sandy(words) if words.contains("turned web search off") && words.contains("in the menu at the top"));
+    // It knows why it cannot search and where the person changes that, once, by
+    // the name the switch has in each language of the app.
+    let names = [
+        include_str!("../../../app/lib/l10n/app_en.arb"),
+        include_str!("../../../app/lib/l10n/app_id.arb"),
+    ]
+    .map(|catalog| serde_json::from_str::<Value>(catalog).unwrap()["searchSwitch"].clone());
+    let off = |entry: &&Entry| {
+        matches!(entry, Entry::Sandy(words) if words.contains("turned web search off")
+            && words.contains("in the + menu at the message box")
+            && names.iter().all(|name| words.contains(name.as_str().unwrap())))
+    };
     let shown = brain.shown.lock().unwrap();
     let told: Vec<_> = shown
         .iter()

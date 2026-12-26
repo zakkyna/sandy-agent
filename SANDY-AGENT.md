@@ -106,7 +106,7 @@ A new request, a correction and a restart are the same thing: a journal sent aga
 
 ### Seeing and stopping
 
-One line says what is happening, such as "Reading bill.pdf", with **Stop**. The words come from Sandy, not the brain. Stop cuts the brain off, ends the running program and keeps unfinished drafts out of the results. A job ends after 60 tool calls or 15 minutes, and Sandy says how far it got.
+One line says what is happening, such as "Reading bill.pdf", with **Stop**. The finished steps stand above it, each with the time it took, and one that failed says so. These words come from Sandy, not the brain. The answer is seen while the brain writes it, and disappears again when it fails a check. Everything is added at the end, in the order in which it happens: the message, its steps, the words, the files, the sources, the closing line. Nothing above goes away while it is read, so the steps stay until the next message is sent. Stop cuts the brain off, ends the running program and keeps unfinished drafts out of the results. A job ends after 60 tool calls or 15 minutes, and Sandy says how far it got.
 
 ### Honest results
 

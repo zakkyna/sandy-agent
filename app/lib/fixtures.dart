@@ -50,12 +50,39 @@ class FixtureFiles implements FileSource {
   final _drops = StreamController<List<IncomingFile>>.broadcast(sync: true);
 
   @override
-  Future<List<IncomingFile>> browse() async => next;
+  Future<List<IncomingFile>> browse({bool pictures = false}) async => next;
 
   @override
   Stream<List<IncomingFile>> get drops => _drops.stream;
 
+  final _over = StreamController<int>.broadcast(sync: true);
+
+  @override
+  Stream<int> get over => _over.stream;
+
+  final _left = StreamController<int>.broadcast(sync: true);
+
+  @override
+  Stream<int> get leftOut => _left.stream;
+
+  void leaveOut(int count) => _left.add(count);
+
+  void hold(int count) => _over.add(count);
+
   void drop(List<IncomingFile> files) => _drops.add(files);
+}
+
+/// Pictures the files it was given a picture for, by their name.
+class FixturePreviews implements Previewer {
+  FixturePreviews(this.pictures);
+  final Map<String, Preview> pictures;
+  final asked = <String>[];
+
+  @override
+  Future<Preview?> preview(IncomingFile file) async {
+    asked.add(file.name);
+    return pictures[file.name];
+  }
 }
 
 /// How one fixture file ends.
@@ -161,7 +188,34 @@ class FixtureCapture implements Capture {
   final _states = StreamController<CaptureState>.broadcast(sync: true);
 
   @override
+  Set<CaptureKind> get kinds => CaptureKind.values.toSet();
+
+  @override
   Stream<CaptureState> get states => _states.stream;
+
+  final _levels = StreamController<double>.broadcast(sync: true);
+
+  @override
+  Stream<double> get levels => _levels.stream;
+
+  void loud(double level) => _levels.add(level);
+
+  /// Words that arrive while the person speaks. After [settled] letters they
+  /// may still change.
+  void hear(String words, {int? settled}) => _states.add(
+    CaptureState(
+      _kind,
+      CapturePhase.recording,
+      transcript: words,
+      settled: settled,
+    ),
+  );
+
+  /// Who gets the voice.
+  String? company;
+
+  @override
+  Future<String?> listener(String language) async => company;
 
   void _emit(CapturePhase phase) => _states.add(
     CaptureState(
@@ -173,7 +227,7 @@ class FixtureCapture implements Capture {
   );
 
   @override
-  void start(CaptureKind kind) {
+  void start(CaptureKind kind, {String language = 'en'}) {
     _kind = kind;
     _emit(deny ? CapturePhase.denied : CapturePhase.recording);
   }

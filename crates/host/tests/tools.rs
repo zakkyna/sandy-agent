@@ -1475,6 +1475,36 @@ $.CGPDFContextClose(ctx);
         assert!(opened.is_ok(), "{opened:?}");
     }
 
+    // Fault: found on 27 December 2026. Half an emoji in a letter, and a page of an
+    // absurd size, ended the reader, and the file could not be read at all.
+    #[test]
+    fn a_letter_with_half_an_emoji_and_a_page_of_absurd_size_are_read() {
+        reader();
+        let page = "%PDF-1.4
+1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj
+2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj
+3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 999999999999999999999999999999 792]\
+/Contents 4 0 R/Resources<</Font<</F 5 0 R>>>>>>endobj
+4 0 obj<</Length 45>>stream
+BT /F 24 Tf 72 700 Td (Meeting on Friday) Tj ET
+endstream endobj
+5 0 obj<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>endobj
+trailer<</Root 1 0 R>>
+%%EOF
+";
+        let job = Job::new()
+            .with(
+                "attached/a.rtf",
+                r"{\rtf1\ansi Meeting \uc0\u-10179  on Friday}",
+            )
+            .with("attached/a.pdf", page);
+        let letter = job.read("attached/a.rtf");
+        assert!(letter.contains("Meeting"), "{letter}");
+        assert!(letter.contains("on Friday"), "{letter}");
+        let page = job.read("attached/a.pdf");
+        assert!(page.contains("Meeting on Friday"), "{page}");
+    }
+
     // Use: a person asks for a Word file. What the tool says textutil can read
     // is what it can read here.
     #[test]
@@ -2027,6 +2057,30 @@ for f in out/*.none; do echo "$f"; done
              sips -s format heic work/a.png --out work/a.heic",
         );
         assert!(!text.contains("sysctlbyname"), "{text}");
+    }
+
+    // Use: a person sends photos their phone held upright. Programs give the size
+    // from before the turn, and a model spent four requests on why the two differ.
+    #[test]
+    fn a_photo_turned_by_its_tag_says_how_it_is_stored() {
+        reader();
+        let job = Job::new().with("attached/a.ppm", "P3 2 1 255 0 0 0 0 0 0");
+        job.sh("sips -s format jpeg -z 40 80 attached/a.ppm --out work/flat.jpg >/dev/null");
+        let flat = fs::read(job.path("work/flat.jpg")).unwrap();
+        // Orientation 6: a viewer turns it to the right.
+        let tag = b"\xff\xe1\0\x22Exif\0\0II*\0\x08\0\0\0\x01\0\x12\x01\x03\0\x01\0\0\0\x06\0\0\0\0\0\0\0";
+        let turned = [&flat[..2], tag, &flat[2..]].concat();
+        let job = job.with("attached/turned.jpg", turned);
+        let seen = job.read("attached/turned.jpg");
+        assert!(
+            seen.contains("(picture 40 x 80, shown as a viewer shows it; stored as 80 x 40 with an orientation tag)"),
+            "{seen}"
+        );
+        let seen = job.read("work/flat.jpg");
+        assert!(
+            seen.contains("(picture 80 x 40, shown as a viewer shows it)"),
+            "{seen}"
+        );
     }
 
     /// A PDF whose page draws a form that draws the next one twice, `deep` times.

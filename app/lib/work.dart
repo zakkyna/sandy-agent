@@ -2,9 +2,15 @@
 /// person can take.
 library;
 
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 
+import 'l10n/app_localizations.dart';
 import 'theme.dart';
+
+/// The app's clock. A test puts its own in its place.
+DateTime Function() workClock = DateTime.now;
 
 /// One thing the person can do here: its key, its word and what it does.
 typedef WorkStep = (String, String, VoidCallback);
@@ -97,4 +103,54 @@ class WorkLine extends StatelessWidget {
       ],
     );
   }
+}
+
+/// How long something lasted, in seconds and from a minute on in minutes.
+String lasted(AppLocalizations t, Duration time) =>
+    time.inSeconds < 60 ? t.seconds(time.inSeconds) : t.minutes(time.inMinutes);
+
+/// Built again every second, with the time that has gone by since [since].
+/// Nothing around it is.
+class Elapsed extends StatefulWidget {
+  const Elapsed(this.since, this.builder, {super.key});
+  final DateTime since;
+  final Widget Function(Duration time) builder;
+
+  @override
+  State<Elapsed> createState() => _ElapsedState();
+}
+
+class _ElapsedState extends State<Elapsed> {
+  late final Timer _timer;
+
+  @override
+  void initState() {
+    super.initState();
+    _timer = Timer.periodic(const Duration(seconds: 1), (_) => setState(() {}));
+  }
+
+  @override
+  void dispose() {
+    _timer.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final time = workClock().difference(widget.since);
+    return widget.builder(time.isNegative ? Duration.zero : time);
+  }
+}
+
+/// Where the next word will stand.
+class TextCaret extends StatelessWidget {
+  const TextCaret({super.key});
+
+  @override
+  Widget build(BuildContext context) => Container(
+    width: 2,
+    // Among words it grows with them by itself.
+    height: 18,
+    color: SandyColors.of(context).accent,
+  );
 }

@@ -6,7 +6,7 @@ use std::io::{self, BufRead, BufReader, Read, Write};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, Shutdown, SocketAddr, TcpStream, ToSocketAddrs};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// An address. Plain http is accepted for this computer only.
 #[derive(Clone, Debug)]
@@ -117,6 +117,83 @@ impl Cut {
     }
 }
 
+/// A wait for an answer that ends after some time without anything of it. What
+/// counts as something of it is for whoever reads it to say, so a server that
+/// only says it is there does not make the wait longer.
+pub struct Silence {
+    /// Since when nothing was heard, and how long that is waited for.
+    wait: Mutex<(Instant, Duration)>,
+    /// How long it is waited for once the answer has begun.
+    begun: Duration,
+    over: AtomicBool,
+}
+
+impl Silence {
+    pub fn new(first: Duration, begun: Duration) -> Arc<Self> {
+        Arc::new(Self {
+            wait: Mutex::new((Instant::now(), first)),
+            begun,
+            over: AtomicBool::new(false),
+        })
+    }
+
+    /// Something of the answer came. Whoever makes it is at work from then on.
+    pub fn heard(&self) {
+        *self.wait.lock().unwrap() = (Instant::now(), self.begun);
+    }
+
+    /// Whether the wait ended because of it.
+    pub fn over(&self) -> bool {
+        self.over.load(Ordering::SeqCst)
+    }
+
+    /// Whether it ended so before the answer began, sooner than it does after.
+    pub fn early(&self) -> bool {
+        self.over() && self.wait.lock().unwrap().1 < self.begun
+    }
+}
+
+/// The socket of a request that is waited for by its [`Silence`].
+struct Watched {
+    socket: TcpStream,
+    silence: Arc<Silence>,
+}
+
+impl Read for Watched {
+    fn read(&mut self, out: &mut [u8]) -> io::Result<usize> {
+        let silence = &self.silence;
+        let (since, most) = *silence.wait.lock().unwrap();
+        let left = most.saturating_sub(since.elapsed());
+        let read = if left.is_zero() {
+            Err(io::ErrorKind::TimedOut.into())
+        } else {
+            // A Mac refuses this once the other side has reset the connection.
+            // What came before that is still there to be read.
+            let _ = self.socket.set_read_timeout(Some(left));
+            self.socket.read(out)
+        };
+        if let Err(error) = &read
+            && matches!(
+                error.kind(),
+                io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock
+            )
+        {
+            silence.over.store(true, Ordering::SeqCst);
+        }
+        read
+    }
+}
+
+impl Write for Watched {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.socket.write(bytes)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.socket.flush()
+    }
+}
+
 pub struct Request<'a> {
     pub url: &'a Url,
     /// With a body it is a POST, without one a GET.
@@ -214,6 +291,12 @@ pub fn send(request: Request, cut: &Cut) -> io::Result<Response> {
     send_at(request, None, None, cut)
 }
 
+/// [`send`] with the answer waited for by `silence` instead of the patience of
+/// the request.
+pub fn send_watched(request: Request, silence: &Arc<Silence>, cut: &Cut) -> io::Result<Response> {
+    exchange(request, None, None, Some(silence), cut)
+}
+
 /// [`send`] to a number that was looked up and checked before, the name of the
 /// URL still being the one TLS asks for, and saying what kinds are accepted.
 pub fn send_at(
@@ -222,18 +305,38 @@ pub fn send_at(
     accept: Option<&str>,
     cut: &Cut,
 ) -> io::Result<Response> {
+    exchange(request, number, accept, None, cut)
+}
+
+fn exchange(
+    request: Request,
+    number: Option<IpAddr>,
+    accept: Option<&str>,
+    silence: Option<&Arc<Silence>>,
+    cut: &Cut,
+) -> io::Result<Response> {
     let url = request.url;
     let socket = connect(url, number)?;
     cut.hold(&socket)?;
     socket.set_read_timeout(Some(request.patience))?;
     socket.set_write_timeout(Some(Duration::from_secs(60)))?;
+    let socket: Box<dyn Duplex> = match silence {
+        Some(silence) => {
+            silence.wait.lock().unwrap().0 = Instant::now();
+            Box::new(Watched {
+                socket,
+                silence: silence.clone(),
+            })
+        }
+        None => Box::new(socket),
+    };
     let mut stream: Box<dyn Duplex> = if url.tls {
         let name = ServerName::try_from(url.host.clone()).map_err(io::Error::other)?;
         let session =
             rustls::ClientConnection::new(tls_config()?, name).map_err(io::Error::other)?;
         Box::new(rustls::StreamOwned::new(session, socket))
     } else {
-        Box::new(socket)
+        socket
     };
     let method = if request.body.is_some() {
         "POST"
@@ -401,6 +504,38 @@ mod tests {
         };
         assert!(failed(&there));
         assert!(!failed("http://127.0.0.1:1"));
+    }
+
+    // Fault: the other side sends its whole answer and resets the connection,
+    // because it left a part of the request unread. What arrived still counts.
+    // Linux throws it away with the connection.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn an_answer_that_arrived_before_a_reset_is_read() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let there = format!("http://{}", listener.local_addr().unwrap());
+        let whole = "a".repeat(60_000);
+        let sent = whole.clone();
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            stream.read_exact(&mut [0; 20]).unwrap();
+            write!(stream, "HTTP/1.1 200 OK\r\n\r\n{sent}").unwrap();
+        });
+        let url = Url::parse(&there).unwrap();
+        let request = Request {
+            url: &url,
+            body: Some(("text/plain", b"not read")),
+            bearer: None,
+            patience: Duration::from_secs(5),
+        };
+        let silence = Silence::new(Duration::from_secs(5), Duration::from_secs(5));
+        let mut answer = send_watched(request, &silence, &Cut::default()).unwrap();
+        server.join().unwrap();
+        std::thread::sleep(Duration::from_millis(100));
+        let mut read = String::new();
+        // How the connection ended is told after what came.
+        let _ = answer.body.read_to_string(&mut read);
+        assert_eq!(read.len(), whole.len());
     }
 
     // Misuse: a name gives another number after it was checked. What was checked

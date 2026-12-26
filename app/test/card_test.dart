@@ -1,7 +1,9 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
 
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -11,7 +13,8 @@ import 'package:sandy/computer.dart';
 import 'package:sandy/draft.dart';
 import 'package:sandy/l10n/app_localizations.dart';
 import 'package:sandy/ports.dart';
-import 'package:sandy/work.dart';
+import 'package:sandy/progress.dart';
+import 'package:sandy/theme.dart';
 
 import 'chat_test.dart' hide main;
 import 'support.dart';
@@ -114,8 +117,36 @@ List<String> _below(Directory root) => [
     if (entry is File) entry.path.substring(root.path.length + 1),
 ]..sort();
 
+/// A program whose pictures of pages are damaged.
+class _Damaged extends FakeHost {
+  @override
+  Future<HostReply> exchange(Map<String, Object?> request) async =>
+      request['page'] == null
+      ? super.exchange(request)
+      : ArtifactReply(
+          Uint8List.sublistView(
+            utf8.encode('no picture'),
+            math.min(request['offset']! as int, 10),
+          ),
+        );
+}
+
 void main() {
   setUpAll(_letters);
+
+  // Fault: kind and size stood in letters of one width and read like a typing
+  // mistake.
+  testWidgets('kind and size are set like the lines around them', (
+    tester,
+  ) async {
+    await _keeping(
+      tester,
+      answered('Done.', [file('Invoice.pdf', 'application/pdf')]),
+    );
+    final facts = tester.widget<Text>(find.textContaining('PDF, '));
+    expect(facts.style!.fontFamily, sansFamily);
+    expect(facts.style!.fontFeatures, contains(FontFeature.tabularFigures()));
+  });
 
   // Use: a person keeps the invoice Sandy made, then looks where it went.
   testWidgets('Save asks for a place and the card says where the file is', (
@@ -830,9 +861,9 @@ void main() {
         ]),
       );
       await tester.pumpAndSettle();
-      final chat = tester.getRect(find.byType(ListView));
+      final chat = tester.getRect(byKey('extras-chat'));
       for (final seen in [
-        find.text(first),
+        find.text(first, findRichText: true),
         find.text('Invoice.pdf'),
         find.text(open),
       ]) {
@@ -850,6 +881,62 @@ void main() {
         matching: find.byType(Container),
       );
       expect(tester.getSize(page.first).height, greaterThan(100));
+    }
+  });
+
+  // Fault: the third look. In the small card beside the name the notice was cut
+  // off after "Gambar halaman ini tidak".
+  testWidgets('a page that cannot be drawn says so in full', (tester) async {
+    for (final scale in const [1.0, 2.0]) {
+      for (final size in const [Size(900, 640), Size(390, 844)]) {
+        for (final (language, said) in const [
+          ('en-US', 'No picture here'),
+          ('id-ID', 'Gambar tidak ada'),
+        ]) {
+          tester.platformDispatcher.textScaleFactorTestValue = scale;
+          addTearDown(tester.platformDispatcher.clearAllTestValues);
+          final host = _Damaged()
+            ..turns = answered('Done.', [
+              file('Invoice.pdf', 'application/pdf', pages: 1),
+            ]);
+          await pumpApp(
+            tester,
+            DraftStore(tempDir()),
+            languages: [language],
+            host: host,
+            size: size,
+          );
+          host.show();
+          await tester.pumpAndSettle();
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 50)),
+          );
+          await tester.pumpAndSettle();
+          final notice = find.text(said, skipOffstage: false);
+          final sheet = find
+              .ancestor(
+                of: notice,
+                matching: find.byType(Container, skipOffstage: false),
+              )
+              .first;
+          final words = tester.renderObject<RenderParagraph>(
+            find.descendant(
+              of: notice,
+              matching: find.byType(RichText, skipOffstage: false),
+            ),
+          );
+          expect(
+            words.size.height,
+            greaterThanOrEqualTo(words.getMinIntrinsicHeight(words.size.width)),
+            reason: '$language $size x$scale',
+          );
+          expect(
+            tester.getRect(sheet).contains(tester.getRect(notice).bottomRight),
+            isTrue,
+            reason: '$language $size x$scale',
+          );
+        }
+      }
     }
   });
 
@@ -960,27 +1047,24 @@ void main() {
   testWidgets('no line stays where work has stopped', (tester) async {
     for (final state in const ['stopped', 'paused', 'running']) {
       await start(tester, turns: [turn('m1', 'Sort these', work: work(state))]);
-      final line = find.descendant(
-        of: find.byType(WorkLine),
-        matching: find.byWidgetPredicate((w) => w is SizedBox && w.height == 2),
+      expect(
+        find.byType(WorkingLine),
+        state == 'running' ? findsOneWidget : findsNothing,
       );
-      expect(line, state == 'running' ? findsOneWidget : findsNothing);
     }
   });
 
   // Use: a narrow window. The button for the AI says what it is.
-  testWidgets('the AI button has a word on a narrow window', (tester) async {
-    for (final (language, width) in const [
-      ('en-US', 390.0),
-      ('id-ID', 390.0),
-      ('en-US', 1000.0),
+  testWidgets('the AI button has words on a narrow window', (tester) async {
+    for (final (language, width, words) in const [
+      ('en-US', 360.0, 'AI connected'),
+      ('id-ID', 360.0, 'AI terhubung'),
+      ('id-ID', 320.0, 'AI'),
+      ('en-US', 1000.0, 'AI connected'),
     ]) {
       await start(tester, language: language, size: Size(width, 844));
       expect(
-        find.descendant(
-          of: byKey('brain'),
-          matching: find.text(width < 520 ? 'AI' : 'ChatGPT'),
-        ),
+        find.descendant(of: byKey('brain'), matching: find.text(words)),
         findsOneWidget,
       );
       expect(tester.takeException(), isNull);
@@ -1027,9 +1111,9 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('2026-01'), findsNothing);
       expect(find.text('totals.csv'), findsNothing);
-      final chat = tester.getRect(find.byType(ListView));
+      final chat = tester.getRect(byKey('extras-chat'));
       expect(
-        tester.getRect(find.text(total)).bottom,
+        tester.getRect(find.text(total, findRichText: true)).bottom,
         lessThanOrEqualTo(chat.bottom),
       );
       final at = tester.getTopLeft(find.text(show)).dy;
@@ -1067,11 +1151,11 @@ void main() {
           'a.pdf': 'PDF, 13.7 KB',
           'a.docx': 'Word, 13.7 KB',
           'a.xlsx': 'Excel, 13.7 KB',
-          'a.csv': 'table, 13.7 KB',
-          'a.png': 'picture, 13.7 KB',
-          'a.txt': 'text, 13.7 KB',
-          'a.html': 'web page, 13.7 KB',
-          'a.zip': 'zip, 13.7 KB',
+          'a.csv': 'Table, 13.7 KB',
+          'a.png': 'Picture, 13.7 KB',
+          'a.txt': 'Text, 13.7 KB',
+          'a.html': 'Web page, 13.7 KB',
+          'a.zip': 'Zip, 13.7 KB',
           'a.md': '13.7 KB',
           'a.json': '13.7 KB',
         },
@@ -1079,9 +1163,9 @@ void main() {
       (
         'id-ID',
         {
-          'a.csv': 'tabel, 13,7 KB',
-          'a.png': 'gambar, 13,7 KB',
-          'a.html': 'halaman web, 13,7 KB',
+          'a.csv': 'Tabel, 13,7 KB',
+          'a.png': 'Gambar, 13,7 KB',
+          'a.html': 'Halaman web, 13,7 KB',
           'a.md': '13,7 KB',
         },
       ),

@@ -16,6 +16,7 @@ import 'package:sandy/markdown.dart';
 import 'package:sandy/theme.dart';
 import 'package:sandy/ports.dart';
 import 'package:sandy/result.dart';
+import 'package:sandy/sheets.dart';
 
 import 'support.dart';
 
@@ -29,6 +30,9 @@ class FakeHost implements HostClient {
   final asked = <Map<String, Object?>>[];
   Completer<HostReply> receipt = Completer();
   Map<String, Object?> brain = ready;
+
+  /// Null from a program that cannot search.
+  Map<String, Object?>? search;
   List<Object?> turns = const [];
   int _revision = 0;
 
@@ -48,6 +52,7 @@ class FakeHost implements HostClient {
       'channelId': 'general',
       'revision': '$_revision',
       'brain': brain,
+      'search': ?search,
       'turns': turns,
     },
   });
@@ -130,11 +135,13 @@ Map<String, Object?> work(
   String state, {
   Map<String, Object?>? doing,
   Map<String, Object?>? trouble,
+  int? since,
 }) => {
   'workId': 'wrk',
   'state': state,
   'revision': '1',
   'doing': ?doing,
+  'since': ?since,
   'trouble': ?trouble,
 };
 
@@ -546,8 +553,11 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(find.text('Connected to a free AI'), findsOneWidget);
+    await tester.tap(byKey('brain'));
+    await tester.pumpAndSettle();
     expect(find.text('Free AI, steps left today: 47'), findsOneWidget);
-    await tester.tap(byKey('plan'));
+    await tester.tap(byKey('usage'));
+    await tester.pumpAndSettle();
     expect(opened.pages.last, Uri.parse('https://openrouter.ai/activity'));
     await tester.tap(byKey('brain'));
     await tester.pumpAndSettle();
@@ -610,8 +620,11 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Connected to ChatGPT'), findsOneWidget);
     expect(find.textContaining('until you connect'), findsNothing);
+    await tester.tap(byKey('brain'));
+    await tester.pumpAndSettle();
     expect(find.text('Using your ChatGPT plan'), findsOneWidget);
-    await tester.tap(byKey('plan'));
+    await tester.tap(byKey('usage'));
+    await tester.pumpAndSettle();
     expect(opened.pages.last, Uri.parse('https://chatgpt.com/settings/usage'));
     await tester.tap(byKey('brain'));
     await tester.pumpAndSettle();
@@ -720,8 +733,8 @@ void main() {
           ),
         ],
       );
-      expect(find.text('Ana owes Budi:'), findsOneWidget);
-      expect(find.text('lunch'), findsOneWidget);
+      expect(find.text('Ana owes Budi:', findRichText: true), findsOneWidget);
+      expect(find.text('lunch', findRichText: true), findsOneWidget);
       expect(find.byType(Table), findsOneWidget);
       expect(find.text('Ana.pdf'), findsOneWidget);
       expect(find.text(version), findsOneWidget);
@@ -762,6 +775,41 @@ void main() {
     expect(find.text('Open its folder'), findsNWidgets(3));
   });
 
+  // Fault: an answer parts its sections with a line, and three hyphens were
+  // shown.
+  testWidgets('a line that parts an answer is drawn as one', (tester) async {
+    for (final mark in const ['---', '***', '___']) {
+      for (final (words, answered) in [
+        ('Notes\n\n$mark\n\nNames', true),
+        ('Notes\n$mark\nNames', true),
+        ('Notes\n\n$mark', false),
+        ('Notes\n\n$mark\n\nNam', false),
+      ]) {
+        await start(
+          tester,
+          turns: [
+            turn(
+              'm1',
+              'Read it',
+              work: answered
+                  ? work('finished')
+                  : {...work('running'), 'writing': words},
+              reply: answered ? answer(words) : null,
+            ),
+          ],
+        );
+        final said = find.byType(AnswerText);
+        expect(
+          find.descendant(of: said, matching: find.byType(Divider)),
+          findsOneWidget,
+          reason: words,
+        );
+        expect(find.textContaining(mark, findRichText: true), findsNothing);
+        expect(find.textContaining('Notes', findRichText: true), findsOne);
+      }
+    }
+  });
+
   // Misuse: an answer that would carry a file's words out in an address.
   testWidgets('nothing in an answer is loaded or pressable', (tester) async {
     await start(
@@ -780,10 +828,7 @@ void main() {
     );
     expect(find.byType(Image), findsNothing);
     final shown = tester.widget<RichText>(
-      find.descendant(
-        of: find.textContaining('https://example.net/p.png'),
-        matching: find.byType(RichText),
-      ),
+      find.textContaining('https://example.net/p.png', findRichText: true),
     );
     var pressable = false;
     shown.text.visitChildren((span) {
@@ -808,8 +853,13 @@ void main() {
         turn('m2', 'And when?', work: work('pending')),
       ],
     );
-    expect(find.text('Reading bill.pdf'), findsOneWidget);
     expect(find.text('Waiting for its turn'), findsOneWidget);
+    // The one that is worked on stands above the newest.
+    await tester.ensureVisible(
+      find.text('Reading bill.pdf', skipOffstage: false),
+    );
+    await tester.pump();
+    expect(find.text('Reading bill.pdf'), findsOneWidget);
     host.show(turns: [turn('m1', 'How much?', work: work('running'))]);
     await tester.pump();
     expect(find.text('Sandy is thinking'), findsOneWidget);
@@ -879,7 +929,7 @@ void main() {
     );
     await tester.pump();
     once('answered');
-    expect(find.text('Neat.'), findsOneWidget);
+    expect(find.text('Neat.', findRichText: true), findsOneWidget);
   });
 
   // Use: reading an earlier answer, then writing the next request.
@@ -916,8 +966,7 @@ void main() {
         transfer: transfer,
       ),
     );
-    await tester.tap(byKey('add'));
-    await tester.pump();
+    await chooseFiles(tester);
     await say(tester, 'How much?');
     expect(find.text('bill.pdf'), findsOneWidget);
     expect(find.text('Sending to Sandy'), findsOneWidget);
@@ -1109,6 +1158,10 @@ void main() {
           turn('m2', 'Hello', work: work('finished'), reply: answer('Hi.')),
         ],
       );
+      await tester.ensureVisible(
+        find.textContaining(expected, skipOffstage: false),
+      );
+      await tester.pump();
       expect(find.textContaining(expected), findsOneWidget);
       expect(find.text('list.pdf'), findsOneWidget);
     }
@@ -1164,7 +1217,8 @@ void main() {
       expect(opening.hitTestable(), findsOneWidget, reason: '$size');
       expect(
         tester.getTopLeft(opening).dy,
-        inInclusiveRange(40, 200),
+        // The request stands above it.
+        inInclusiveRange(40, 260),
         reason: '$size',
       );
     }
@@ -1181,7 +1235,7 @@ void main() {
         size: const Size(800, 600),
         turns: asked(),
       );
-      await tester.drag(find.byType(ListView), Offset(0, up));
+      await tester.drag(byKey('extras-chat'), Offset(0, up));
       await tester.pump(const Duration(seconds: 1));
       // The first request in view.
       final seen = find.textContaining('Request').hitTestable();
@@ -1213,129 +1267,50 @@ void main() {
     }
   });
 
-  // Use: the app is opened again after a file was made. The person saw only the
-  // long text, and the file stood below the edge.
-  testWidgets('a made file stands after the first paragraph', (tester) async {
-    for (final size in const [Size(800, 600), Size(390, 844)]) {
-      await start(
-        tester,
-        size: size,
-        turns: [
-          turn(
-            'm1',
-            'Plan the week',
-            work: work('finished'),
-            reply: longAnswer(),
-          ),
-        ],
-      );
-      await tester.pump();
-      final card = byKey('open-file_plan.pdf');
-      expect(opening.hitTestable(), findsOneWidget, reason: '$size');
-      expect(
-        tester.getTopLeft(card).dy,
-        inExclusiveRange(
-          tester.getTopLeft(opening).dy,
-          tester.getTopLeft(find.text('Day 1', findRichText: true)).dy,
-        ),
-        reason: '$size',
-      );
-    }
-  });
-
-  // Use: an answer that begins with its heading, a list or a table. None of
-  // them is taken apart to make room for a file.
-  testWidgets('a text without an opening paragraph stays whole', (
-    tester,
-  ) async {
+  // Fault: the drive of 26 December 2026. The file came between the words that
+  // were being read, and stands after them since then, in older answers too.
+  testWidgets('a made file stands after the words', (tester) async {
     for (final words in const [
+      'Ready.',
+      'Ready.\n\n# Costs\n\nLast words',
       '# Costs\n\nLast words',
-      '- Costs\n\nLast words',
-      '| Costs |\n| --- |\n\nLast words',
+      'Only these changed:\n\n- the date\n- Last words',
+      'The totals:\n\n| Totals |\n| --- |\n| Last words |',
       '```\nCosts\n```\nLast words',
     ]) {
       await start(
         tester,
         turns: [
-          turn(
-            'm1',
-            'Add it up',
-            work: work('finished'),
-            reply: answer(words, files: [file('costs.csv', 'text/csv')]),
-          ),
+          for (final name in const ['old', 'new'])
+            turn(
+              name,
+              'Add it up',
+              work: work('finished'),
+              reply: answer(words, files: [file('$name.csv', 'text/csv')]),
+            ),
         ],
       );
-      expect(
-        tester.getTopLeft(byKey('open-file_costs.csv')).dy,
-        lessThan(
+      final last = words == 'Ready.' ? words : 'Last words';
+      for (final (i, name) in const ['old', 'new'].indexed) {
+        expect(
           tester
               .getTopLeft(
-                find.textContaining('Costs', findRichText: true).first,
+                find.byKey(Key('open-file_$name.csv'), skipOffstage: false),
               )
               .dy,
-        ),
-        reason: words,
-      );
-    }
-  });
-
-  // Use: an answer says that three things were changed and lists them, or names
-  // the totals and shows them in a table. A file in between cuts them apart.
-  testWidgets('a made file does not part a sentence from what it opens', (
-    tester,
-  ) async {
-    for (final words in const [
-      'Only these changed:\n\n- the date\n- Last words',
-      'Only these changed:\n1. the date\n\n   in both places\n2. Last words',
-      'The totals:\n\n| Totals |\n| --- |\n| Last words |',
-      'Run this:\n\n```\nLast words\n```',
-      '**Two steps:**\n1. **Open it**\nPress the date\n2. **Send it**\nLast words',
-    ]) {
-      await start(
-        tester,
-        turns: [
-          turn(
-            'm1',
-            'Change the invitation',
-            work: work('finished'),
-            reply: answer(
-              '$words\n\nAnything else?',
-              files: [file('invite.csv', 'text/csv')],
-            ),
+          greaterThan(
+            tester
+                .getBottomLeft(
+                  find
+                      .text(last, findRichText: true, skipOffstage: false)
+                      .at(i),
+                )
+                .dy,
           ),
-        ],
-      );
-      final card = tester.getTopLeft(byKey('open-file_invite.csv')).dy;
-      double top(String text) =>
-          tester.getTopLeft(find.text(text, findRichText: true)).dy;
-      // Below the text it was off the first screen.
-      expect(
-        card,
-        lessThan(top(words.split('\n').first.replaceAll('*', ''))),
-        reason: words,
-      );
+          reason: '$name, $words',
+        );
+      }
     }
-    // A sentence that is complete does not send the file below a long list.
-    await start(
-      tester,
-      turns: [
-        turn(
-          'm1',
-          'Tidy the stock list',
-          work: work('finished'),
-          reply: answer(
-            '**The list is ready.**\n\n- 75 rows\n- Last words',
-            files: [file('stock.csv', 'text/csv')],
-          ),
-        ),
-      ],
-    );
-    expect(
-      tester.getTopLeft(byKey('open-file_stock.csv')).dy,
-      lessThan(
-        tester.getTopLeft(find.text('Last words', findRichText: true)).dy,
-      ),
-    );
   });
 
   // Use: many photos are made smaller at once, and each comes back as a file.
@@ -1666,10 +1641,11 @@ void main() {
     expect(find.text('Show 17 more files'), findsOneWidget);
   });
 
-  testWidgets('a long list of added files is folded before sending', (
+  // Use: eighteen photos of receipts are added at once.
+  testWidgets('a long row of added files is reached to its last sheet', (
     tester,
   ) async {
-    await pumpApp(
+    final state = await pumpApp(
       tester,
       DraftStore(tempDir()),
       size: const Size(800, 600),
@@ -1679,60 +1655,23 @@ void main() {
         ]),
       ),
     );
-    await tester.tap(byKey('add'));
-    await tester.pumpAndSettle();
-    expect(find.text('IMG_1.jpg'), findsOneWidget);
-    expect(find.text('IMG_2.jpg'), findsNothing);
-    await tester.tap(find.text('Show 17 more files'));
-    await tester.pumpAndSettle();
+    await chooseFiles(tester);
+    expect(find.text('IMG_1.jpg').hitTestable(), findsOneWidget);
+    expect(byKey('send').hitTestable(), findsOneWidget);
+    final last = state.composer.files.last.id;
     await tester.scrollUntilVisible(
-      find.text('IMG_18.jpg'),
-      100,
-      // The empty screen scrolls as one.
-      scrollable: find.byType(Scrollable).first,
+      byKey('remove-$last'),
+      200,
+      scrollable: find.descendant(
+        of: find.byType(Sheets),
+        matching: find.byType(Scrollable),
+      ),
     );
-    // The last one can be removed like the first.
-    await tester.ensureVisible(find.text('Remove').last);
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Remove').last);
+    await tester.tap(byKey('remove-$last'));
     await tester.pumpAndSettle();
+    expect(state.composer.files, hasLength(17));
     expect(find.text('IMG_18.jpg'), findsNothing);
-    final fewer = find.text('Show fewer files', skipOffstage: false);
-    await tester.ensureVisible(fewer);
-    await tester.pumpAndSettle();
-    await tester.tap(fewer);
-    await tester.pumpAndSettle();
-    expect(find.text('IMG_2.jpg'), findsNothing);
-  });
-
-  // Use: a review of the answer found a gap below the last card.
-  testWidgets('no space is left below a card that nothing follows', (
-    tester,
-  ) async {
-    for (final words in ['', 'Done.']) {
-      await tester.pumpWidget(
-        MaterialApp(
-          theme: sandyTheme(Brightness.light),
-          home: Align(
-            alignment: Alignment.topLeft,
-            child: SizedBox(
-              width: 400,
-              child: SingleChildScrollView(
-                child: AnswerText(
-                  words,
-                  files: const [SizedBox(key: Key('card'), height: 40)],
-                ),
-              ),
-            ),
-          ),
-        ),
-      );
-      expect(
-        tester.getBottomLeft(find.byType(AnswerText)).dy,
-        tester.getBottomLeft(byKey('card')).dy,
-        reason: words,
-      );
-    }
   });
 
   // Use: a program ran once and made a file.

@@ -1,8 +1,8 @@
 //! The tool `make_document`, and the pictures of web pages and SVG drawings:
 //! the Swift helper `sandy-maker`, which lies beside the program that runs.
 use super::confine::{End, Run, private_folder, run};
-use super::{Job, draft_name, extension};
-use sandy_core::agent::Outcome;
+use super::{Job, draft_name, extension, read};
+use sandy_core::agent::{Outcome, Picture};
 use sandy_core::ports::Cancellation;
 use serde_json::Value;
 use std::ffi::OsStr;
@@ -17,6 +17,8 @@ const PROFILE: &str = include_str!("maker.sb");
 const LIMIT: Duration = Duration::from_secs(45);
 /// The largest file that is taken from the helper.
 const LARGEST: u64 = 100_000_000;
+/// The pages of a made PDF that come back as pictures.
+const SHOWN: u64 = 3;
 /// One render at a time: each takes much memory.
 static ONE: Mutex<()> = Mutex::new(());
 /// Said when it was stopped after it had to wait for another page: with the
@@ -363,10 +365,10 @@ pub(super) fn make_document(
     fs::File::create_new(&path)
         .and_then(|mut file| file.write_all(&bytes))
         .map_err(|e| format!("{name} could not be saved: {e}"))?;
+    let pages = info["pages"].as_u64().unwrap_or(1);
     let what = if kind == "png" {
         format!("a picture of {} x {} pixels", info["width"], info["height"])
     } else {
-        let pages = info["pages"].as_u64().unwrap_or(0);
         // The page may have asked for a paper of its own.
         format!(
             "{pages} page{}, {} ({} x {} points)",
@@ -376,13 +378,45 @@ pub(super) fn make_document(
             info["height"]
         )
     };
+    let mut text = format!("Saved out/{name}: {what}.{}", wrong(&info));
+    let pictures = looks(job, name, &path, pages.min(SHOWN), stop);
+    if !pictures.is_empty() {
+        text.push_str("\nHow it looks comes with this. Check it against what was asked.");
+    }
+    if pages > SHOWN {
+        text.push_str(&format!(
+            "\nPages {} to {pages} are not shown: read_file with look=true and page=N shows one.",
+            SHOWN + 1
+        ));
+    }
     Ok(Outcome::Done {
-        text: format!("Saved out/{name}: {what}.{}", wrong(&info)),
-        pictures: Vec::new(),
+        text,
+        pictures,
         made: vec![name.to_string()],
         unread: Vec::new(),
         web: None,
     })
+}
+
+/// How the first pages of a made file look, so that the brain need not ask. The
+/// file is made also when it cannot be pictured.
+fn looks(job: &Job, name: &str, file: &Path, pages: u64, stop: &dyn Cancellation) -> Vec<Picture> {
+    let mut pictures = Vec::new();
+    for page in 1..=pages {
+        let _ = read::one(
+            job,
+            file,
+            true,
+            page,
+            stop,
+            &mut String::new(),
+            &mut pictures,
+        );
+    }
+    for picture in &mut pictures {
+        picture.name.insert_str(0, &format!("out/{name}"));
+    }
+    pictures
 }
 
 /// A web page or an SVG drawing as a PNG picture, and what was wrong with it.

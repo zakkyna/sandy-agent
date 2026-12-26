@@ -102,6 +102,99 @@ void main() {
     expect(told.map((r) => r.revision), ['1', '2']);
   });
 
+  // Use: a person reads along while the answer is written.
+  test('words that arrive are asked for often and told at once', () async {
+    final path = '${dir.path}/words.sock';
+    final server = await ServerSocket.bind(
+      InternetAddress(path, type: InternetAddressType.unix),
+      0,
+    );
+    addTearDown(server.close);
+    const words = ['Jadwal', 'Jadwal ronda', 'Jadwal ronda sudah jadi'];
+    final asked = <DateTime>[];
+    server.listen(
+      (client) => client
+          .cast<List<int>>()
+          .transform(utf8.decoder)
+          .transform(const LineSplitter())
+          .listen((_) {
+            asked.add(DateTime.now());
+            // The words alone move on: nothing of them is stored.
+            client.write(
+              '${jsonEncode({
+                'protocol': {'major': 1, 'minor': 0},
+                'status': 'ok',
+                'chat': {
+                  'channelId': 'general',
+                  'revision': '1',
+                  'brain': {'state': 'ready', 'with': 'test'},
+                  'turns': [
+                    {
+                      'messageId': 'm1',
+                      'parts': <Object?>[],
+                      'work': {'workId': 'w', 'state': 'running', 'revision': '1', 'writing': words[asked.length.clamp(1, 3) - 1]},
+                    },
+                  ],
+                },
+              })}\n',
+            );
+          }),
+    );
+    final told = await SocketHost(() async => path).updates
+        .take(3)
+        .cast<ChatReply>()
+        .toList()
+        .timeout(const Duration(seconds: 5));
+    expect([for (final chat in told) chat.turns.single.work!.writing], words);
+    expect(
+      asked[2].difference(asked[0]),
+      lessThan(const Duration(milliseconds: 700)),
+    );
+  });
+
+  // Use: an answer was stopped yesterday. Its words are still shown, and they
+  // must not keep the program asked five times a second.
+  test('words of a stopped job are not asked for again soon', () async {
+    final path = '${dir.path}/stopped.sock';
+    final server = await ServerSocket.bind(
+      InternetAddress(path, type: InternetAddressType.unix),
+      0,
+    );
+    addTearDown(server.close);
+    var asked = 0;
+    server.listen(
+      (client) => client
+          .cast<List<int>>()
+          .transform(utf8.decoder)
+          .transform(const LineSplitter())
+          .listen((_) {
+            asked++;
+            client.write(
+              '${jsonEncode({
+                'protocol': {'major': 1, 'minor': 0},
+                'status': 'ok',
+                'chat': {
+                  'channelId': 'general',
+                  'revision': '1',
+                  'brain': {'state': 'ready', 'with': 'test'},
+                  'turns': [
+                    {
+                      'messageId': 'm1',
+                      'parts': <Object?>[],
+                      'work': {'workId': 'w', 'state': 'stopped', 'revision': '2', 'writing': 'Jadwal'},
+                    },
+                  ],
+                },
+              })}\n',
+            );
+          }),
+    );
+    final heard = SocketHost(() async => path).updates.listen((_) {});
+    addTearDown(heard.cancel);
+    await Future<void>.delayed(const Duration(seconds: 1));
+    expect(asked, 1);
+  });
+
   // Use: the app is opened while its program is already running.
   test('a second app uses the same program', () async {
     expect(await app().exchange(getChat), answered());

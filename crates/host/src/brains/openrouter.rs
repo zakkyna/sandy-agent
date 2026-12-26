@@ -34,20 +34,34 @@ pub struct Free {
     pub trains: bool,
 }
 
-/// The free models Sandy asks, in this order. A person's yes covers the
-/// companies named here, and no request goes to another.
 #[rustfmt::skip]
-pub const MODELS: &[Free] = &[
-    Free { model: "z-ai/glm-5.3:free", company: "Decart", slug: "decart", pictures: false, days_kept: 0, trains: false },
-    Free { model: "google/gemma-4-31b-it:free", company: "Google", slug: "google-ai-studio", pictures: true, days_kept: 55, trains: false },
-    Free { model: "recursive/flint-v1.1:free", company: "Recursive", slug: "recursive", pictures: false, days_kept: 30, trains: false },
-];
+const GLM: Free = Free { model: "z-ai/glm-5.3:free", company: "Decart", slug: "decart", pictures: false, days_kept: 0, trains: false };
+#[rustfmt::skip]
+const GEMMA: Free = Free { model: "google/gemma-4-31b-it:free", company: "Google", slug: "google-ai-studio", pictures: true, days_kept: 55, trains: false };
+/// Quicker than the other of Google, and smaller. The same company runs it and
+/// keeps what is sent as long.
+const GEMMA_SMALL: Free = Free {
+    model: "google/gemma-4-26b-a4b-it:free",
+    ..GEMMA
+};
+#[rustfmt::skip]
+const FLINT: Free = Free { model: "recursive/flint-v1.1:free", company: "Recursive", slug: "recursive", pictures: false, days_kept: 30, trains: false };
+
+/// The free models Sandy asks, in this order. A person's yes covers the
+/// companies named here and in [`QUICK`], and no request goes to another.
+pub const MODELS: &[Free] = &[GLM, GEMMA, FLINT];
+/// The same for a quick request.
+pub const QUICK: &[Free] = &[GEMMA_SMALL, GEMMA, GLM, FLINT];
 
 /// About how many small jobs OpenRouter's free requests of a day are enough for.
 const JOBS_A_DAY: u32 = 7;
 
 /// The most requests one step may cost.
 pub const AT_MOST: u32 = 3;
+
+/// The longest silence of a model that has not begun and that another can stand
+/// in for, and of any other.
+pub const SILENCE: (Duration, Duration) = (Duration::from_secs(60), Duration::from_secs(300));
 
 /// What a model that cannot see is told in the place of the pictures.
 const NOT_SHOWN: &str = "(The picture could not be shown to you: no model that sees pictures answered. Go on with the text above, and tell the person what you could not check.)";
@@ -60,8 +74,14 @@ pub fn facts(models: &[Free]) -> WayFacts {
             Promise::Unstated
         }
     };
+    let mut readers: Vec<String> = Vec::new();
+    for company in models.iter().map(|m| m.company) {
+        if !readers.iter().any(|reader| reader == company) {
+            readers.push(company.to_owned());
+        }
+    }
     WayFacts {
-        readers: models.iter().map(|m| m.company.to_owned()).collect(),
+        readers,
         kept: none(models.iter().all(|m| m.days_kept == 0)),
         // Every request also refuses companies that collect what is sent.
         learned: none(models.iter().all(|m| !m.trains)),
@@ -329,6 +349,9 @@ pub enum No {
     Failed,
     /// The model is not to be had.
     Gone,
+    /// Nothing of its answer came for too long. `early`: another was to stand in
+    /// for it, or it would have been waited for longer.
+    Silent { early: bool },
     /// Another model does not help.
     Trouble(Trouble),
     /// The key is not taken any more.
@@ -420,8 +443,13 @@ pub struct Asked<'a> {
     pub tools: &'a [ToolSpec],
     /// The requests this step has cost so far.
     pub requests: Cell<u32>,
+    /// [`SILENCE`], or what a test put in its place.
+    pub silence: (Duration, Duration),
+    /// Whether another model can do the job when the one asked now is left.
+    pub spare: Cell<bool>,
     /// Whether the person is still connected with this key.
     pub connected: &'a dyn Fn() -> bool,
+    pub words: responses::Words<'a>,
 }
 
 impl Asked<'_> {
@@ -481,24 +509,35 @@ impl Asked<'_> {
         if let Some(tools) = responses::tools(self.tools, false) {
             body["tools"] = tools;
         }
-        let response = send(
-            self.base,
-            "/api/v1/responses",
-            Some(&body),
-            Some(self.key),
-            300,
-            cut,
-        )
-        .map_err(|error| {
-            if http::reached(&error) {
-                No::Failed
-            } else {
+        // A model is left early only when there is someone to ask instead.
+        let (next, last) = self.silence;
+        let spare = self.spare.get() && self.requests.get() < AT_MOST;
+        let silence = http::Silence::new(if spare { next } else { last }, last);
+        let silent = || No::Silent {
+            early: silence.early(),
+        };
+        let url = Url::parse(&format!("{}/api/v1/responses", self.base))
+            .ok_or(No::Trouble(Trouble::Offline))?;
+        let body = body.to_string();
+        let request = Request {
+            url: &url,
+            body: Some(("application/json", body.as_bytes())),
+            bearer: Some(self.key),
+            patience: last,
+        };
+        let response = http::send_watched(request, &silence, cut).map_err(|error| {
+            if !http::reached(&error) {
                 No::Trouble(Trouble::Offline)
+            } else if silence.over() {
+                silent()
+            } else {
+                No::Failed
             }
         })?;
         let (status, retry, reset) = (response.status, response.retry_after, response.reset);
         let used_up = || matches!(count(self.base, self.key, cut), Ok(Some(c)) if c.left == 0);
-        match responses::answer(response, &["response.completed", "response.done"]) {
+        let ends = ["response.completed", "response.done"];
+        match responses::answer(response, &ends, &|| silence.heard(), self.words) {
             End::Done(items, response) => {
                 if response["usage"]["cost"].as_f64().is_some_and(|c| c > 0.0) {
                     return Err(No::Charged);
@@ -530,6 +569,7 @@ impl Asked<'_> {
             }
             End::Refused(body) => Err(refusal(Some(status), &body["error"], retry, reset, used_up)),
             End::Failed(event) => Err(refusal(None, &event, None, None, used_up)),
+            End::Lost(Trouble::Failed) if silence.over() => Err(silent()),
             End::Lost(Trouble::Failed) => Err(No::Failed),
             End::Lost(trouble) => Err(No::Trouble(trouble)),
         }

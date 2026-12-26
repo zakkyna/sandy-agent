@@ -7,6 +7,7 @@ import 'package:sandy/draft.dart';
 import 'package:sandy/fixtures.dart';
 import 'package:sandy/general.dart';
 import 'package:sandy/ports.dart';
+import 'package:sandy/work.dart';
 
 import 'batch_data.dart';
 import 'catalog_data.dart';
@@ -105,6 +106,13 @@ void main() {
     final both = ids();
     expect(both, hasLength(2));
 
+    // The first one stands above the one that was sent last.
+    Future<void> up(String key) async {
+      await tester.ensureVisible(find.byKey(Key(key), skipOffstage: false));
+      await tester.pump();
+    }
+
+    await up('remove-0');
     await tapKey(tester, 'remove-0');
     expect(ids(), [both[1]]);
     expect(find.text('Request removed'), findsOneWidget);
@@ -112,6 +120,7 @@ void main() {
     expect(ids(), both);
 
     state = await restart(tester, dir);
+    await up('edit-0');
     await tapKey(tester, 'edit-0');
     expect(ids(), both);
     final back = state.composer.content;
@@ -177,50 +186,6 @@ void main() {
     await tapKey(tester, 'cancel-reply');
     expect(state.snapshot().replyTo, isNull);
     expect(state.composer.text, 'Price list\nok');
-  });
-
-  testWidgets('capture states, from fixtures only', (tester) async {
-    final capture = FixtureCapture(
-      transcript: 'two loaves',
-      files: [const IncomingFile('shot.png', 2048, '/shot.png')],
-    );
-    final state = await pumpApp(
-      tester,
-      DraftStore(tempDir()),
-      ports: Ports(capture: capture),
-    );
-    await tapKey(tester, 'mic');
-    expect(find.text('Dictate: Recording'), findsOneWidget);
-    await tapKey(tester, 'capture-pause');
-    expect(find.text('Dictate: Paused'), findsOneWidget);
-    await tapKey(tester, 'capture-resume');
-    await tapKey(tester, 'capture-finish');
-    expect(state.composer.text, isEmpty, reason: 'edit it first');
-    await tester.enterText(find.byKey(const Key('transcript')), 'three');
-    await tapKey(tester, 'capture-insert');
-    expect(state.composer.text, 'three');
-    expect(find.byKey(const Key('capture')), findsNothing);
-
-    state.composer.load(const Content());
-    await tester.pumpAndSettle();
-    await tapKey(tester, 'add');
-    await tapKey(tester, 'menu-voice');
-    expect(find.text('Live voice: Recording'), findsOneWidget);
-    await tapKey(tester, 'capture-cancel');
-    expect(find.text('Cancelled. Nothing was kept'), findsOneWidget);
-    expect(state.composer.text, isEmpty);
-    await tapKey(tester, 'capture-dismiss');
-
-    capture.deny = true;
-    await tapKey(tester, 'mic');
-    expect(find.textContaining('Microphone access'), findsOneWidget);
-    await tapKey(tester, 'capture-dismiss');
-    capture.deny = false;
-
-    await tapKey(tester, 'add');
-    await tapKey(tester, 'menu-screen');
-    await tapKey(tester, 'capture-finish');
-    expect(state.composer.files.single.label, 'shot.png');
   });
 
   testWidgets('attach, mention, reorder and send with the keyboard alone', (
@@ -343,10 +308,14 @@ void main() {
         await tester.pumpAndSettle();
         await tester.sendKeyEvent(LogicalKeyboardKey.enter);
         await tester.pumpAndSettle();
-        await tapKey(tester, 'add');
-        await tapKey(tester, 'menu-dictate');
-        await tapKey(tester, 'capture-finish');
-        await tapKey(tester, 'capture-insert');
+        await tapKey(tester, 'mic');
+        // Each press is one of its own, not the second half of another.
+        var presses = 0;
+        workClock = () => DateTime.now().add(Duration(seconds: presses));
+        addTearDown(() => workClock = DateTime.now);
+        presses++;
+        await tapKey(tester, 'dictation-use');
+        presses++;
         await tapKey(tester, 'send');
         for (var i = 0; i < 6; i++) {
           await tester.pump(const Duration(milliseconds: 100));

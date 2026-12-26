@@ -8,6 +8,8 @@ impl Store {
         &self,
         session: &Session,
         request: &ControlWork,
+        // What the person could read of an answer being written.
+        shown: Option<&str>,
         change: io::Result<String>,
         now: UnixMillis,
     ) -> Result<Receipt, RefusalCode> {
@@ -56,6 +58,13 @@ impl Store {
                 &tx,
                 "UPDATE work SET state=?2,revision=revision+1,trouble=NULL,go_on_at=NULL WHERE id=?1",
                 params![request.work_id, next.as_str()],
+            )?;
+        }
+        if next == WorkState::Stopped && next != state {
+            write(
+                &tx,
+                "UPDATE work SET stopped_writing=?2 WHERE id=?1",
+                params![request.work_id, shown],
             )?;
         }
         let receipt = Receipt {

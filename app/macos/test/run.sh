@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+# Tries SandyMac.swift on this Mac: no app, no window, no permission asked.
+# Flutter has to have built for macOS once, for its framework.
+set -euo pipefail
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+sdk="$(dirname "$(dirname "$(command -v flutter)")")"
+frameworks="$sdk/bin/cache/artifacts/engine/darwin-x64/FlutterMacOS.xcframework/macos-arm64_x86_64"
+out="$(mktemp -d)"
+trap 'rm -rf "$out"' EXIT
+swiftc -o "$out/mac_test" -F "$frameworks" -framework FlutterMacOS \
+  -Xlinker -rpath -Xlinker "$frameworks" \
+  "$here/../Runner/SandyMac.swift" "$here/main.swift"
+"$out/mac_test"

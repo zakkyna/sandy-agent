@@ -33,8 +33,30 @@ class IncomingFile {
 
 /// The system file picker and files dropped on the window.
 abstract interface class FileSource {
-  Future<List<IncomingFile>> browse();
+  /// With [pictures] the window offers pictures only.
+  Future<List<IncomingFile>> browse({bool pictures = false});
   Stream<List<IncomingFile>> get drops;
+
+  /// How many files are held over the window, 0 when they are gone again.
+  Stream<int> get over;
+
+  /// How many of the dropped things could not be taken.
+  Stream<int> get leftOut;
+}
+
+/// The first page of a file as this computer pictures it.
+class Preview {
+  const Preview(this.picture, {this.pages});
+  final Uint8List picture;
+
+  /// Only when it was counted.
+  final int? pages;
+}
+
+/// Pictures attached files on this computer. Nothing leaves it.
+abstract interface class Previewer {
+  /// Null when this computer cannot picture the file.
+  Future<Preview?> preview(IncomingFile file);
 }
 
 /// News about one file on its way to the computer.
@@ -139,18 +161,39 @@ class CaptureState {
     this.kind,
     this.phase, {
     this.transcript = '',
+    this.settled,
     this.files = const [],
+    this.failed = false,
   });
   final CaptureKind kind;
   final CapturePhase phase;
+
+  /// While recording, what was understood so far.
   final String transcript;
+
+  /// How much of [transcript] will not change any more. Null for all of it.
+  final int? settled;
   final List<IncomingFile> files;
+
+  /// It finished because this computer cannot listen.
+  final bool failed;
 }
 
 /// Microphone, live voice and screen capture.
 abstract interface class Capture {
+  /// What this computer can do. The rest is not offered.
+  Set<CaptureKind> get kinds;
   Stream<CaptureState> get states;
-  void start(CaptureKind kind);
+
+  /// How loud it is while recording, from 0 to 1.
+  Stream<double> get levels;
+
+  /// The company that gets the voice to turn it into text in [language], null
+  /// when it stays on this computer. The person is told before recording.
+  Future<String?> listener(String language);
+
+  /// [language] is what the person speaks.
+  void start(CaptureKind kind, {String language = 'en'});
   void pause();
   void resume();
   void finish();
@@ -167,6 +210,7 @@ class Ports {
   const Ports({
     this.catalog,
     this.files,
+    this.previews,
     this.transfer,
     this.clipboard = const SystemClipboard(),
     this.capture,
@@ -174,9 +218,11 @@ class Ports {
     this.open,
     this.keep,
     this.browse,
+    this.tidy,
   });
   final Catalog? catalog;
   final FileSource? files;
+  final Previewer? previews;
   final Transfer? transfer;
   final ClipboardPort clipboard;
   final Capture? capture;
@@ -187,4 +233,8 @@ class Ports {
   /// Opens an address in the person's web browser: the sign-in and usage pages
   /// of an AI, and a source under an answer when the person presses it.
   final Future<void> Function(Uri address)? browse;
+
+  /// Removes the private copies among these [handles] that no saved draft or
+  /// waiting request speaks of.
+  final void Function(List<String> handles)? tidy;
 }
