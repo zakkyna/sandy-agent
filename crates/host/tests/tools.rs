@@ -335,11 +335,11 @@ fn a_sorted_list_differs_only_in_its_order() {
     };
     assert_eq!(
         compare("out/new.csv"),
-        "Every line is in both files. Only their order or the places where they break differ."
+        "Every line is in both files. Only their order differs."
     );
     assert_eq!(
         compare("out/more.csv"),
-        "Lines that are new:\n- d,4\nAll other lines are in both files, some in another place or broken at another point."
+        "Lines that are new:\n- d,4\nAll other lines are in both files, some in another place."
     );
 }
 
@@ -382,6 +382,30 @@ fn files_that_cannot_be_compared_are_said_to_be_so() {
     ] {
         let why = job.refused("compare_files", json!({"original":original,"new":new}));
         assert!(why.contains("cannot be compared"), "{why}");
+    }
+}
+
+// Owner: a line of a PDF is how its page breaks, and a line of a drawing is code
+// that nobody sees. The brain is told so, and what it can do with both files.
+#[test]
+fn pages_and_drawings_are_read_and_not_compared() {
+    let svg = "<svg xmlns=\"http://www.w3.org/2000/svg\">\n<text>Kopi</text>\n</svg>";
+    let job = Job::new()
+        .with("attached/a.PDF", "%PDF-1.4")
+        .with("attached/a.svg", svg)
+        .with("out/b.svg", svg)
+        .with("out/b.txt", "Kopi");
+    for (original, new, file) in [
+        ("attached/a.PDF", "out/b.txt", "attached/a.PDF"),
+        ("attached/a.svg", "out/b.svg", "attached/a.svg"),
+        ("out/b.txt", "out/b.svg", "out/b.svg"),
+    ] {
+        let why = job.refused("compare_files", json!({"original":original,"new":new}));
+        assert!(
+            why.starts_with(&format!("{file} cannot be compared line by line"))
+                && why.contains("Read both with read_file, or look at them with look=true."),
+            "{why}"
+        );
     }
 }
 

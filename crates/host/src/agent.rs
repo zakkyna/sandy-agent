@@ -4,8 +4,8 @@ mod look;
 
 use crate::names::one_name;
 use crate::store::journal::{
-    AS_IT_IS, Asked, Attached, BrokeOff, COMPARE, CUT, CallRow, FOUND, Handed, Job, LEFT_OUT,
-    LOOKED, NO_CLOSING, NewFile, StepRow,
+    AS_IT_IS, Asked, Attached, BrokeOff, COMPARE, CUT, CallRow, Handed, Job, LEFT_OUT, LOOKED,
+    NO_CLOSING, NewFile, StepRow,
 };
 use crate::tools::{cut_note, one_thing};
 use crate::workspace::Workspace;
@@ -982,9 +982,9 @@ impl Turn<'_> {
                     self.run_calls(&steps, step, calls - step.calls.len())?;
                     continue;
                 }
-                // The made files were compared; only what the look found goes
-                // to the brain.
-                if look::compares(step) && step.keep.as_deref() != Some(FOUND) {
+                // The made files were compared. What the look finds is a step of
+                // Sandy after this one.
+                if look::compares(step) {
                     if self.hand_over(&steps, &paths, &handed)? {
                         return Ok(());
                     }
