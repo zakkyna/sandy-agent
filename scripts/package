@@ -15,13 +15,21 @@ case "${1:-}" in
   *) echo 'usage: scripts/package [--trial]' >&2; exit 2 ;;
 esac
 
-(cd app && flutter build macos --release --build-number="$(git rev-list --count HEAD)")
+# What is handed out names the folder it was built in, so it is built from what
+# is committed, in a folder whose name says nothing.
+work="$(mktemp -d /tmp/sandy.XXXXXXXX)"
+trap 'rm -rf "$work"' EXIT
+src="$work/src"
+staging="$work/image"
+mkdir -p "$src" "$staging" target app/build
+# Dated now, so that cargo takes nothing built from other files for these.
+git archive HEAD | tar -xm -C "$src"
+ln -s "$root/target" "$src/target"
+(cd "$src/app" && flutter build macos --release --build-number="$(git -C "$root" rev-list --count HEAD)")
 
-staging="$(mktemp -d)"
-trap 'rm -rf "$staging"' EXIT
 app="$staging/$name.app"
 # ditto keeps the file dates, by which a newer program takes over an older one.
-ditto app/build/macos/Build/Products/Release/Sandy.app "$app"
+ditto "$src/app/build/macos/Build/Products/Release/Sandy.app" "$app"
 if [[ "${1:-}" == --trial ]]; then
   plutil -replace CFBundleIdentifier -string dev.sandyagent.trial "$app/Contents/Info.plist"
   plutil -replace CFBundleName -string "$name" "$app/Contents/Info.plist"
@@ -29,7 +37,7 @@ fi
 # The app's own executable lists the source files it was built from.
 strip -S "$app/Contents/MacOS/Sandy"
 # Again, with what a release may do: Xcode also allows a debugger in.
-codesign --force --sign - --entitlements app/macos/Runner/Release.entitlements "$app"
+codesign --force --sign - --entitlements "$src/app/macos/Runner/Release.entitlements" "$app"
 codesign --verify --deep --strict "$app"
 
 refuse() {
@@ -43,8 +51,8 @@ while IFS= read -r -d '' program; do
   if grep -qvE '^[[:space:]](/System/|/usr/lib/|@rpath/)' <<<"$links"; then
     refuse "needs what a Mac does not have: $program"
   fi
-  if LC_ALL=C grep -qF "$HOME" "$program"; then
-    refuse "names this Mac's user folder: $program"
+  if LC_ALL=C grep -qF -e "$HOME" -e "$root" "$program"; then
+    refuse "names this Mac's user folder or the repository's: $program"
   fi
 done < <(find "$app" -type f -print0)
 
