@@ -19,6 +19,7 @@
   "statusSent": "Terkirim",
   "statusWaiting": "Belum terkirim",
   "statusKept": "Disimpan di Mac ini, belum terkirim",
+  "statusKeptGoes": "Disimpan di Mac ini. Terkirim saat Sandy kembali",
   "notSaved": "Belum tersimpan",
   "helperDown": "Sandy gagal menyalakan program pembantunya. Tekan Coba lagi.",
   "newerChats": "Percakapan ini terakhir dipakai dengan Sandy yang lebih baru. Buka Sandy yang terbaru.",

@@ -42,18 +42,13 @@ class SavedRequestView extends StatelessWidget {
     required this.onRemoveFile,
     required this.node,
     required this.onMenu,
-    this.nothingArrives = false,
     this.noHelper = false,
   });
   final Outbox outbox;
   final SavedRequest request;
   final int index;
 
-  /// No program can be reached until Sandy is opened anew, so what is not yet
-  /// known to have arrived is only kept here.
-  final bool nothingArrives;
-
-  /// There is no helper to take a file, so no copy goes on for now.
+  /// There is no helper to take a request or a file, so nothing goes for now.
   final bool noHelper;
 
   /// Words of this request are selected.
@@ -200,14 +195,12 @@ class SavedRequestView extends StatelessWidget {
     final t = AppLocalizations.of(context);
     final c = SandyColors.of(context);
     final status = outbox.statusOf(request);
+    // Without a helper, what the person sent and what certainly never left.
     final kept =
-        nothingArrives &&
-        const {
-          RequestStatus.copying,
-          RequestStatus.sending,
-          RequestStatus.unknown,
-          RequestStatus.behind,
-        }.contains(status);
+        noHelper &&
+        (status == RequestStatus.copying ||
+            status == RequestStatus.behind ||
+            status == RequestStatus.saved && request.asked);
     var (words, attention) = switch (status) {
       RequestStatus.changing => (t.statusChanging, false),
       RequestStatus.needsYou => (
@@ -227,13 +220,20 @@ class SavedRequestView extends StatelessWidget {
       RequestStatus.saved => (t.statusWaiting, false),
       RequestStatus.sent => (t.statusSent, false),
     };
-    if (kept) (words, attention) = (t.statusKept, false);
+    if (kept) {
+      // A file that is not copied yet may wait for Continue after a restart.
+      final ready = request.files.every(
+        (f) => outbox.copyOf(request, f).state == CopyState.ready,
+      );
+      (words, attention) = (ready ? t.statusKeptGoes : t.statusKept, false);
+    }
     // Nobody can change one that cannot be read, and one change at a time.
     final free =
         request.id != null && !request.sending && outbox.editing == null;
     final stopped = status == RequestStatus.stopped && outbox.editing == null;
     // It goes only when the person says so.
     final waiting =
+        !kept &&
         status == RequestStatus.saved &&
         outbox.onSend != null &&
         outbox.editing == null;

@@ -153,15 +153,34 @@ class HostTransfer implements Transfer {
 }
 
 /// Hands a frozen request to the program. After a lost reply it asks for the
-/// receipt, and sends the same request again only when there is none.
+/// receipt, and sends the same request again only when there is none. It throws
+/// [NotSent] only when no try wrote a byte of the request.
 Future<HostReply> submit(HostClient host, Map<String, Object?> frozen) async {
+  var left = false;
+  Future<HostReply> hand() async {
+    try {
+      return await host.exchange(frozen);
+    } on NotSent {
+      rethrow;
+    } catch (_) {
+      left = true;
+      rethrow;
+    }
+  }
+
   try {
-    return await host.exchange(frozen);
+    return await hand();
   } on Exception {
-    final receipt = await host.exchange(
-      getReceipt(frozen['commandId']! as String),
-    );
-    return receipt is SentReply ? receipt : await host.exchange(frozen);
+    try {
+      final receipt = await host.exchange(
+        getReceipt(frozen['commandId']! as String),
+      );
+      return receipt is SentReply ? receipt : await hand();
+    } on Exception {
+      // Of the receipt and of a later try nothing says what the first did.
+      if (left) throw const SocketException('No answer');
+      throw const NotSent();
+    }
   }
 }
 

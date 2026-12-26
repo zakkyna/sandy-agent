@@ -54,7 +54,8 @@ class SocketHost implements HostClient {
   Future<Object?> _send(Map<String, Object?> request) {
     final lost = _lost;
     final answer = _turn.then((_) {
-      if (lost != _lost) throw const SocketException('The connection was lost');
+      // It waited behind one that lost the connection, and was never written.
+      if (lost != _lost) throw const NotSent();
       return _roundTrip(request);
     });
     _turn = answer.then((_) {}, onError: (_) {});
@@ -62,7 +63,12 @@ class SocketHost implements HostClient {
   }
 
   Future<Object?> _roundTrip(Map<String, Object?> request) async {
-    final socket = _socket ?? await _connect();
+    final Socket socket;
+    try {
+      socket = _socket ?? await _connect();
+    } catch (_) {
+      throw const NotSent();
+    }
     final reply = _reply = Completer<Uint8List>();
     socket.add(utf8.encode('${jsonEncode(request)}\n'));
     try {

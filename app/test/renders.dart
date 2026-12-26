@@ -274,8 +274,8 @@ class _Program extends FakeHost {
 
   @override
   Future<HostReply> exchange(Map<String, Object?> request) async {
-    if (gone case final why? when request['operation'] == 'SubmitMessage') {
-      throw why;
+    if (gone != null && request['operation'] == 'SubmitMessage') {
+      throw const NotSent();
     }
     return request['operation'] == 'ReadFile' && request['page'] != null
         ? ArtifactReply(Uint8List.sublistView(page, request['offset']! as int))

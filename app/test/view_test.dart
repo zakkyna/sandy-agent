@@ -80,7 +80,7 @@ class _Later extends FakeHost {
   Future<HostReply> exchange(Map<String, Object?> request) async {
     if (gone case final why?) {
       news.add(UnreachableReply(why));
-      throw why;
+      throw const NotSent();
     }
     if (request['operation'] != 'SubmitMessage') return super.exchange(request);
     final answer = Completer<HostReply>();

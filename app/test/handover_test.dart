@@ -2,10 +2,12 @@
 library;
 
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:sandy/client.dart';
+import 'package:sandy/computer.dart';
 import 'package:sandy/draft.dart';
 import 'package:sandy/outbox.dart';
 import 'package:sandy/ports.dart';
@@ -29,6 +31,19 @@ class _NoMark extends DraftStore {
   bool saveOutbox(List<Map<String, Object?>> all) =>
       all.every((r) => (r['local'] as Map?)?['handed'] != true) &&
       super.saveOutbox(all);
+}
+
+/// The first request is written and its connection lost. No program is there
+/// after that.
+class _Lost implements HostClient {
+  int asked = 0;
+
+  @override
+  Stream<HostReply> get updates => const Stream.empty();
+
+  @override
+  Future<HostReply> exchange(Map<String, Object?> request) async =>
+      throw asked++ == 0 ? const SocketException('lost') : const NotSent();
 }
 
 class _Elsewhere extends ManualTransfer {
@@ -203,6 +218,25 @@ void main() {
     box.add(request('m'), const Content('words'));
     await Future<void>.delayed(Duration.zero);
     expect((store.outbox().single['local'] as Map)['handed'], isNull);
+  });
+
+  // Fault: the connection is lost after the request was written, and there is
+  // no program any more to ask what became of it.
+  test('a request that may have left is never taken for unsent', () async {
+    final store = DraftStore(tempDir());
+    final host = _Lost();
+    final box = Outbox(store, onSend: (frozen) => submit(host, frozen));
+    addTearDown(box.dispose);
+    box.add({'commandId': 'c', 'clientMessageId': 'm'}, const Content('words'));
+    await Future<void>.delayed(Duration.zero);
+    expect((store.outbox().single['local'] as Map)['handed'], isTrue);
+    expect(box.statusOf(box.requests.single), RequestStatus.unknown);
+    // Nothing leaves on the next try either, which says nothing of the first.
+    box.reached();
+    await Future<void>.delayed(Duration.zero);
+    expect(host.asked, greaterThan(2));
+    expect((store.outbox().single['local'] as Map)['handed'], isTrue);
+    expect(box.statusOf(box.requests.single), RequestStatus.unknown);
   });
 
   test('without a computer to take it nothing is marked', () {

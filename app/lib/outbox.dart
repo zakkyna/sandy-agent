@@ -566,24 +566,33 @@ class Outbox extends ChangeNotifier {
 
   void _handOver(SavedRequest r) {
     r.wanted = false;
+    // One that left once may have arrived, whatever becomes of this try.
+    final before = r.handed;
     // On disk before it leaves, so a lost answer is never read as not sent.
     final json = _marked(r, true);
     if (!_write(requests, changed: r, json: json)) return;
     r.json = json;
     r.sending = true;
-    _send(r);
+    _send(r, before);
   }
 
-  Future<void> _send(SavedRequest r) async {
+  Future<void> _send(SavedRequest r, bool before) async {
     HostReply? reply;
+    var unsent = false;
     try {
       reply = await onSend!(r.frozen);
+    } on NotSent {
+      unsent = !before;
     } catch (_) {
       reply = null;
     }
     if (_disposed) return;
     r.sending = false;
-    if (reply is RefusedReply || reply is UpdateNeededReply) {
+    if (unsent) {
+      // Not one byte left, so it waits like one that was never handed over.
+      r.json = _marked(r, false);
+      _write(requests);
+    } else if (reply is RefusedReply || reply is UpdateNeededReply) {
       r.answer = reply;
       r.json = _marked(r, false);
       // Turned down, it does not go again by itself.

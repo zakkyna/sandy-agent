@@ -26,6 +26,7 @@
   "statusSent": "Sent",
   "statusWaiting": "Not sent yet",
   "statusKept": "Kept on this Mac, not sent yet",
+  "statusKeptGoes": "Kept on this Mac. It goes when Sandy is back",
   "notSaved": "Not saved yet",
   "helperDown": "Sandy could not start its helper. Press Try again.",
   "newerChats": "These chats were last used with a newer Sandy. Open the newest one.",

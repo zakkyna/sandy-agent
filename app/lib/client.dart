@@ -578,6 +578,12 @@ enum NoHelper implements Exception {
   moved,
 }
 
+/// Thrown in place of a reply when it is certain that not one byte of the
+/// request left: there was no program or no connection to write it to.
+class NotSent implements Exception {
+  const NotSent();
+}
+
 /// The program that does the work could not be started or reached.
 class UnreachableReply extends HostReply {
   const UnreachableReply([this.why = NoHelper.failed]);

@@ -10,6 +10,7 @@ import 'package:sandy/draft.dart';
 import 'package:sandy/fixtures.dart';
 import 'package:sandy/host.dart';
 import 'package:sandy/launcher.dart';
+import 'package:sandy/outbox.dart';
 import 'package:sandy/ports.dart';
 
 import 'batch_data.dart';
@@ -23,15 +24,25 @@ class DownHost implements HostClient {
   final news = StreamController<HostReply>.broadcast();
   int asked = 0;
 
+  /// The words of what arrived, in the order it did.
+  final got = <Object?>[];
+
   @override
   Stream<HostReply> get updates => news.stream;
 
   @override
   Future<HostReply> exchange(Map<String, Object?> request) async {
     asked++;
-    if (gone case final why? when request['operation'] == 'SubmitMessage') {
+    final operation = request['operation'];
+    if (gone case final why?
+        when operation == 'SubmitMessage' || operation == 'GetReceipt') {
       news.add(UnreachableReply(why));
-      throw why;
+      throw const NotSent();
+    }
+    if (operation == 'SubmitMessage') {
+      final part = (request['parts']! as List).single as Map;
+      got.add(part['text']);
+      return SentReply(request['commandId']! as String, 'm${got.length}');
     }
     return const ChatReply('1');
   }
@@ -415,25 +426,25 @@ void main() {
         NoHelper.newerChats,
         'en-US',
         'These chats were last used with a newer Sandy. Open the newest one.',
-        'Kept on this Mac, not sent yet',
+        'Kept on this Mac. It goes when Sandy is back',
       ),
       (
         NoHelper.newerChats,
         'id-ID',
         'Percakapan ini terakhir dipakai dengan Sandy yang lebih baru. Buka Sandy yang terbaru.',
-        'Disimpan di Mac ini, belum terkirim',
+        'Disimpan di Mac ini. Terkirim saat Sandy kembali',
       ),
       (
         NoHelper.moved,
         'en-US',
         'Sandy was moved or removed while it was open. Quit Sandy and open it again.',
-        'Kept on this Mac, not sent yet',
+        'Kept on this Mac. It goes when Sandy is back',
       ),
       (
         NoHelper.moved,
         'id-ID',
         'Sandy dipindahkan atau dihapus saat masih terbuka. Keluar dari Sandy, lalu buka lagi.',
-        'Disimpan di Mac ini, belum terkirim',
+        'Disimpan di Mac ini. Terkirim saat Sandy kembali',
       ),
     ]) {
       final host = DownHost()..gone = why;
@@ -480,9 +491,19 @@ void main() {
   testWidgets('a file typed where nothing can arrive is kept too', (
     tester,
   ) async {
-    for (final (why, language, kept) in [
-      (NoHelper.moved, 'en-US', 'Kept on this Mac, not sent yet'),
-      (NoHelper.newerChats, 'id-ID', 'Disimpan di Mac ini, belum terkirim'),
+    for (final (why, language, file, text) in [
+      (
+        NoHelper.moved,
+        'en-US',
+        'Kept on this Mac, not sent yet',
+        'Kept on this Mac. It goes when Sandy is back',
+      ),
+      (
+        NoHelper.newerChats,
+        'id-ID',
+        'Disimpan di Mac ini, belum terkirim',
+        'Disimpan di Mac ini. Terkirim saat Sandy kembali',
+      ),
     ]) {
       final host = DownHost()..gone = why;
       await pumpApp(
@@ -507,11 +528,14 @@ void main() {
         await tester.tap(find.byKey(const Key('send')));
         await tester.pumpAndSettle();
       }
-      expect(
-        find.text(kept, skipOffstage: false),
-        findsNWidgets(2),
-        reason: '$why $language',
-      );
+      // A file that is not copied yet is not promised to go by itself.
+      for (final kept in [file, text]) {
+        expect(
+          find.text(kept, skipOffstage: false),
+          findsOneWidget,
+          reason: '$why $language',
+        );
+      }
       for (final status in ['Sending', 'Mengirim', '0%', 'Goes when']) {
         expect(
           find.textContaining(status, skipOffstage: false),
@@ -567,6 +591,70 @@ void main() {
       expect(one, findsNothing);
     }
   });
+
+  // Fault: the program cannot be started, so nothing typed can leave.
+  test('a request that never left is not marked as handed over', () async {
+    final host = SocketHost(
+      () async => throw const ProcessException('sandy-host', []),
+    );
+    final store = DraftStore(tempDir());
+    final box = Outbox(store, onSend: (frozen) => submit(host, frozen));
+    addTearDown(box.dispose);
+    box.add({'commandId': 'c', 'clientMessageId': 'm'}, const Content('words'));
+    await Future<void>.delayed(const Duration(milliseconds: 100));
+    expect((store.outbox().single['local'] as Map)['handed'], isNull);
+    expect(box.statusOf(box.requests.single), RequestStatus.saved);
+  });
+
+  // Fault: the program cannot be started when something is typed, and can again
+  // later.
+  testWidgets(
+    'what is typed without a helper is kept and goes when it is back',
+    (tester) async {
+      for (final (language, kept) in [
+        ('en-US', 'Kept on this Mac. It goes when Sandy is back'),
+        ('id-ID', 'Disimpan di Mac ini. Terkirim saat Sandy kembali'),
+      ]) {
+        final host = DownHost()..gone = NoHelper.failed;
+        await pumpApp(
+          tester,
+          DraftStore(tempDir()),
+          languages: [language],
+          host: host,
+        );
+        host.news.add(const UnreachableReply());
+        await tester.pumpAndSettle();
+        for (final words in ['Thanks', 'Once more']) {
+          await tester.enterText(find.byKey(const Key('composer')), words);
+          await tester.pump();
+          await tester.tap(find.byKey(const Key('send')));
+          await tester.pumpAndSettle();
+        }
+        expect(
+          find.text(kept, skipOffstage: false),
+          findsNWidgets(2),
+          reason: language,
+        );
+        // It goes by itself, so there is nothing to press for it.
+        expect(find.byKey(const Key('submit-0')), findsNothing);
+        expect(
+          find.textContaining('arrived', skipOffstage: false),
+          findsNothing,
+        );
+        expect(
+          find.textContaining('sampai', skipOffstage: false),
+          findsNothing,
+        );
+        host.gone = null;
+        host.news.add(const ChatReply('2'));
+        // Sandy's mark for work moves on, so the screen never settles.
+        for (var i = 0; i < 5; i++) {
+          await tester.pump(const Duration(milliseconds: 100));
+        }
+        expect(host.got, ['Thanks', 'Once more']);
+      }
+    },
+  );
 
   // Fault: the app is opened just as the helper ends by itself. The start still
   // finds it, and gives an address that is gone a moment later.
