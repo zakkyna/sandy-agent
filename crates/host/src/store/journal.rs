@@ -175,9 +175,10 @@ impl Store {
         let mut db = self.db()?;
         let tx = self.write_tx(&mut db)?;
         // A message that goes on by itself is finished first: its answer must not
-        // become the newer one.
+        // become the newer one. CROSS JOIN looks at the jobs first: beginning with
+        // the messages took seconds in a long chat.
         let job = {
-            let mut statement = err(tx.prepare("SELECT w.id,w.revision,m.channel_id,m.seq,m.pace IS ?1 FROM work w JOIN messages m ON m.id=w.message_id WHERE w.state IN ('pending','interrupted','running') AND NOT EXISTS(SELECT 1 FROM work o JOIN messages om ON om.id=o.message_id WHERE om.channel_id=m.channel_id AND om.seq<m.seq AND o.state='needs_review' AND o.go_on_at IS NOT NULL) ORDER BY m.seq"))?;
+            let mut statement = err(tx.prepare("SELECT w.id,w.revision,m.channel_id,m.seq,m.pace IS ?1 FROM work w CROSS JOIN messages m ON m.id=w.message_id WHERE w.state IN ('pending','interrupted','running') AND NOT EXISTS(SELECT 1 FROM work o CROSS JOIN messages om ON om.id=o.message_id WHERE om.channel_id=m.channel_id AND om.seq<m.seq AND o.state='needs_review' AND o.go_on_at IS NOT NULL) ORDER BY m.seq"))?;
             let mut waiting = err(statement.query_map([Pace::Quick.as_str()], |r| {
                 Ok(Job {
                     id: r.get(0)?,

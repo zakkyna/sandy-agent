@@ -65,6 +65,31 @@ fn an_answer_stands_in_the_chat_after_a_restart() {
     );
 }
 
+// Fault: each look for the next request went through every message for every other one, so with
+// 5,000 of them the program was busy without end and answered nobody.
+#[test]
+fn a_long_chat_does_not_hold_up_the_next_request() {
+    let desk = Desk::new();
+    desk.db()
+        .execute_batch(
+            r#"WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<5000)
+            INSERT INTO messages(id,workspace_id,channel_id,actor,client_message_id,fingerprint,parts,created)
+            SELECT 'm'||i,(SELECT id FROM workspace),'general','owner','m'||i,'f','[{"kind":"text","text":"Thanks","marks":[]}]',1 FROM n;
+            INSERT INTO work(id,message_id,state) SELECT 'w'||seq,id,'finished' FROM messages;"#,
+        )
+        .unwrap();
+    desk.ask("And now?", &[]);
+    let started = std::time::Instant::now();
+    let turn = work(
+        &desk,
+        5000,
+        &Prepared::new([say("Now we rest.")]),
+        &Bench::default(),
+    );
+    assert_eq!(state(&turn).0, "finished");
+    assert!(started.elapsed() < std::time::Duration::from_secs(5));
+}
+
 // Use: a file comes in, is read, and a new file is handed back.
 #[test]
 fn a_made_file_is_handed_over_with_what_was_done() {
