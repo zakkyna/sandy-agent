@@ -1609,14 +1609,23 @@ class GeneralScreenState extends State<GeneralScreen>
               },
               child: KeyedSubtree(
                 key: _chatArea,
-                child: ListView(
-                  key: const Key('extras-chat'),
-                  controller: _chatScroll,
-                  // Reversed: the first child sits nearest the composer.
-                  reverse: true,
-                  clipBehavior: Clip.none,
-                  padding: const EdgeInsets.symmetric(vertical: 12),
-                  children: [...history, ...waiting, ...chat],
+                // Tab goes through the chat as one, top to bottom. What is
+                // scrolled out of sight does not mix with what stands outside.
+                child: FocusTraversalGroup(
+                  child: ListView(
+                    key: const Key('extras-chat'),
+                    controller: _chatScroll,
+                    // Reversed: the first child sits nearest the composer.
+                    reverse: true,
+                    clipBehavior: Clip.none,
+                    padding: const EdgeInsets.symmetric(vertical: 12),
+                    // While a question is open every row is built, so that
+                    // the keyboard finds its cards however far up they are.
+                    scrollCacheExtent: asking == null
+                        ? null
+                        : const ScrollCacheExtent.pixels(1e7),
+                    children: [...history, ...waiting, ...chat],
+                  ),
                 ),
               ),
             ),

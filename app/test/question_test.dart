@@ -159,6 +159,18 @@ Map<String, dynamic> withWeb(Map<String, Object?> web) {
   return chat;
 }
 
+/// The key of what has the keyboard, or of the nearest widget around it.
+String focusedKey() {
+  var name = '';
+  FocusManager.instance.primaryFocus?.context?.visitAncestorElements((e) {
+    final key = e.widget.key;
+    if (key is! ValueKey<String>) return true;
+    name = key.value;
+    return false;
+  });
+  return name;
+}
+
 void main() {
   // Use: a person asks for something from today. Sandy asks once before the
   // words leave, and a yes says which question and which work it saw.
@@ -658,6 +670,63 @@ void main() {
         }),
       );
       expect(shown(line), findsOneWidget, reason: language);
+    }
+  });
+
+  // Misuse: a letter asks for three addresses. Tab goes through the cards from
+  // the first to the last and then to the place to write, also when the cards
+  // are out of sight above a later message, and in a window too short to keep
+  // the place to write docked.
+  testWidgets('Tab goes through the open questions in their order', (
+    tester,
+  ) async {
+    const name = 'three addresses at once, one of them unreadable';
+    for (final (later, height) in [
+      (0, 600.0),
+      (6, 600.0),
+      (0, 340.0),
+      (6, 340.0),
+    ]) {
+      final chat = chatOf(name);
+      for (var i = 0; i < later; i++) {
+        (chat['turns'] as List).add(answeredTurn(i));
+      }
+      await start(tester, '', chat: chat, size: Size(800, height));
+      if (later > 0) {
+        // The chat, which in a short window holds the place to write too.
+        await tester.drag(
+          find.byWidgetPredicate((w) => w is ScrollView && w.reverse),
+          const Offset(0, -3000),
+        );
+        await settle(tester);
+      }
+      await tester.ensureVisible(
+        find.byKey(const Key('composer'), skipOffstage: false),
+      );
+      await tester.pump();
+      await tester.tap(byKey('composer'));
+      await tester.pump();
+      final reached = <String>[];
+      for (var i = 0; i < 40; i++) {
+        await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+        await settle(tester);
+        final at = focusedKey();
+        reached.add(at);
+        if (at == 'composer') break;
+      }
+      expect(
+        reached.where((key) => RegExp('^(yes|no)-|^composer').hasMatch(key)),
+        [
+          'yes-qst_1',
+          'no-qst_1',
+          'yes-qst_2',
+          'no-qst_2',
+          'yes-qst_3',
+          'no-qst_3',
+          'composer',
+        ],
+        reason: '$later later messages at $height: $reached',
+      );
     }
   });
 
