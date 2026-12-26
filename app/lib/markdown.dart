@@ -19,6 +19,12 @@ final _divider = RegExp('^\\s*([-*_])(\\s*\\1){2,}\\s*$_caret?\$');
 // The mark of a quoted line. Deeper than [_deepest], marks are shown as written.
 // Before a digit or '=' it compares, as in ">= 90".
 final _quoted = RegExp(r'^\s*>(?![=\d])[ \t]?');
+// With a space before the amount it can be either, as in "> 75" or "> Rp 500".
+// The number of a list is no amount.
+final _amount = RegExp(
+  r'^\s*>[ \t]+(?:\*\*)?[-+−]?(?:(?:\p{Sc}|Rp\.?)[ \t]?)?(?!\d{1,9}[.)]\s)\d',
+  unicode: true,
+);
 const _deepest = 3;
 final _heading = RegExp(r'^#{1,6}\s+(\S.*)?$');
 // A table draws a cell for every column of its head in every row, also where
@@ -214,9 +220,15 @@ class AnswerText extends StatefulWidget {
           while (end < lines.length && _quoted.hasMatch(lines[end])) {
             quoted.add(lines[end++].replaceFirst(_quoted, ''));
           }
-          final words = quoted.any((line) => line.trim().isNotEmpty);
-          // Marks without a word quote nothing, so they are shown.
-          if (!words) paragraph.addAll(lines.sublist(i, end));
+          final written = lines.sublist(i, end);
+          // Marks without a word quote nothing, and before amounts alone they
+          // may compare, so they are shown.
+          final words = written.any(
+            (line) =>
+                line.replaceFirst(_quoted, '').trim().isNotEmpty &&
+                !_amount.hasMatch(line),
+          );
+          if (!words) paragraph.addAll(written);
           i = end - 1;
           if (!words) continue;
           flush();

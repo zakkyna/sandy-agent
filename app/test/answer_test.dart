@@ -69,6 +69,38 @@ void main() {
     expect(words(tester), '>\n>');
   });
 
+  // Fault: from the review of the installable app on 27 December 2026. With a
+  // space after it, the sign disappeared again.
+  testWidgets('a sign before a space and an amount stays too', (tester) async {
+    final quote = find.byKey(const ValueKey('quote'));
+    for (final written in [
+      '> 0',
+      '> 75: lulus',
+      '> -5 derajat: aman',
+      '> Rp 500.000: gratis ongkir',
+      r'> $20: free delivery',
+      'Nilai:\n> 90: pujian\n> 75: lulus',
+    ]) {
+      await show(tester, AnswerText(written));
+      expect(words(tester), written);
+      expect(quote, findsNothing);
+    }
+    await show(tester, const AnswerText('> **75**: lulus'));
+    expect(words(tester), '> 75: lulus');
+    // A quote can hold amounts and numbered lines.
+    for (final (written, read) in [
+      ('> Kita kumpul pukul\n> 7 pagi', 'Kita kumpul pukul\n7 pagi'),
+      ('> 7 orang ikut.\n> Bawa sapu', '7 orang ikut.\nBawa sapu'),
+    ]) {
+      await show(tester, AnswerText(written));
+      expect(words(tester), read);
+      expect(quote, findsOneWidget);
+    }
+    await show(tester, const AnswerText('> 1. Bawa sapu\n> 2. Bawa air'));
+    expect(words(tester), isNot(contains('>')));
+    expect(quote, findsOneWidget);
+  });
+
   // Use: words that are still being written look like the answer and can go
   // away again when a step follows. Fainter, they are seen to be unfinished.
   testWidgets('unfinished words are fainter than an answer', (tester) async {
