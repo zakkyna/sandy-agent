@@ -86,6 +86,11 @@ func unloadable(_ text: String, drawing: Bool) {
     }
 }
 
+// A page and a drawing are taken as they look once nothing in them moves any more: a
+// colour that fades would else still show what was there before, and what an
+// animation brings in would be missing. One without an end does not count.
+let still = ["", "::before", "::after"].map { "*:not(#sandy#sandy)" + $0 }.joined(separator: ", ") + " { transition: none !important; animation-duration: 0s !important; animation-delay: 0s !important }"
+
 // Without a doctype WebKit lays a page out as browsers did long ago: the page is
 // then always as tall as the window, and tables take their own size of text.
 func standard(_ page: Data) -> Data {
@@ -142,6 +147,9 @@ final class Files: NSObject, WKURLSchemeHandler {
             type = "image/svg+xml"
         } else {
             (body, type, why) = load(url)
+        }
+        if type == "image/svg+xml", let end = body?.range(of: Data("</svg>".utf8), options: .backwards) {
+            body?.insert(contentsOf: Data("<style>\(still)</style>".utf8), at: end.lowerBound)
         }
         guard let data = body else {
             refuse(url.absoluteString, why)
@@ -300,7 +308,7 @@ const patterned = (root, all) => {
 };
 patterned(document, false);
 // WebKit goes on painting the gradient it knew until the drawing is put in anew.
-if (document.querySelector('pattern[data-sandy]')) for (const e of document.querySelectorAll('svg')) if (!e.ownerSVGElement) e.replaceWith(e.cloneNode(true));
+if (document.querySelector('pattern[data-sandy]')) for (const e of document.querySelectorAll('svg')) if (!e.ownerSVGElement) { const drawn = e.cloneNode(true); e.replaceWith(drawn); drawn.setCurrentTime(86400); }
 for (const i of document.images) if (fading[i.currentSrc]) {
   const d = patterned(new DOMParser().parseFromString(fading[i.currentSrc], 'image/svg+xml'), true);
   i.removeAttribute('srcset');
@@ -545,12 +553,20 @@ let paginate = #"""
         const through = pictures.find(p => p.from < limit - low && p.to > limit - low && p.to <= limit);
         to = lowest(y, limit - low) ?? (through ? through.to : limit - low);
       }
+      const rest = () => !solid.some(([, bottom]) => bottom > to + 1) && !boxes.some(([, bottom, , e]) => bottom > to + 1 && pseudo(e));
+      if (rest()) {
+        // Only the empty ends of boxes are left. A box of which neither two thirds nor
+        // half a sheet would show begins the next one: its room may be there to write in.
+        const least = ([top, bottom]) => Math.min((bottom - top) * 2 / 3, (limit - low - y) / 2);
+        const tops = boxes.filter(box => limit - low - box[0] < least(box)).map(([top]) => top);
+        to = (tops.length ? lowest(y, Math.min(...tops)) : null) ?? to;
+      }
       if (ink.some(l => l.from < to - 1 && l.to > to + 1)) notes.cut = true;
       if (kept.some(([top, bottom]) => bottom - top <= room && top < to - 1 && bottom > to + 1)) notes.torn = true;
       line = rows.find(row => row[2] && Math.abs(row[1] - to) < 1);
       if (line) to += Math.max(line[2], dot);
       // The empty end of a box needs no sheet of its own.
-      if (!solid.some(([, bottom]) => bottom > to + 1) && !boxes.some(([, bottom, , e]) => bottom > to + 1 && pseudo(e))) { last = notes.rest = true; to = limit; shut = shorter(limit - foot); }
+      if (rest()) { last = notes.rest = true; to = limit; shut = shorter(limit - foot); }
     }
     const strips = again.map(h => {
       // With what lies behind it, unless something else stands beside it.
@@ -807,6 +823,8 @@ final class Maker: NSObject, WKNavigationDelegate, WKUIDelegate {
     func webView(_ w: WKWebView, didFailProvisionalNavigation n: WKNavigation!, withError e: Error) { fail("load: " + e.localizedDescription) }
     func webView(_ w: WKWebView, didFinish n: WKNavigation!) {
         if finished { return }; finished = true
+        // What moves inside a drawing has its own clock: after a day it is over.
+        web.evaluateJavaScript("{ const s = document.createElement('style'); s.textContent = '\(still)'; document.head.prepend(s); for (const e of document.querySelectorAll('svg')) if (!e.ownerSVGElement) e.setCurrentTime(86400); }", in: nil, in: .defaultClient) { _ in }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
             self.web.evaluateJavaScript(outside, in: nil, in: .defaultClient) { r in
                 if case .success(let v) = r, let found = v as? [String] { found.forEach { refuse($0, $0.lowercased().hasPrefix("file:") ? elsewhere : offline) } }

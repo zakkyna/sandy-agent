@@ -1852,6 +1852,98 @@ mod mac {
         );
     }
 
+    // Use: a report of a visit that ends with a box to write in, by itself, on a white
+    // card and below a heading. Fault: a box that began near the foot of the last
+    // sheet was as high as its first line, and its room was left out.
+    #[test]
+    fn a_box_to_write_in_keeps_its_room() {
+        let job = Job::new();
+        let text = |lines: usize| "<p>Who was there and what was asked.</p>".repeat(lines);
+        let page = |lines: usize, head: &str, height: u32| {
+            let text = text(lines);
+            format!(
+                "<style>p{{height:20px;margin:0 0 14px}}.box{{border:4px solid #c00;height:{height}px}}</style><h1>Visit</h1>{text}{head}<div class=box><b>What was seen</b></div>"
+            )
+        };
+        let card = |page: String| {
+            format!(
+                "<body style='background:#ddd'><div style='background:#fff;padding:0 0 40px'>{page}</div>"
+            )
+        };
+        for (html, height) in [
+            (page(24, "", 420), 420),
+            (page(23, "<h2>Notes</h2>", 420), 420),
+            (page(20, "", 420), 420),
+            // Most of it shows by itself, and the outcome says how to keep all of it.
+            (
+                page(18, "", 420).replace(".box{", ".box{break-inside:avoid;"),
+                420,
+            ),
+            (card(page(24, "", 420)), 420),
+            // Taller than a sheet: as much of it as one sheet holds.
+            (page(24, "", 1200), 960),
+        ] {
+            let said = job.make(json!({"name": "a.pdf", "html": html}));
+            assert!(said.contains(": 2 pages,"), "{said}");
+            let pages = job.pages("out/a.pdf");
+            let runs = |page: &Pixels| page.runs(40 * page.height / 842 + 2, red);
+            // The left line of the box, in the pixels of the web.
+            let seen = runs(&pages[1])[0] * 1123 / pages[1].height;
+            assert!(seen >= height, "{seen} of {height}: {said}");
+            assert_eq!(runs(&pages[0]), [0; 0], "{said}");
+        }
+        job.make(json!({"name": "a.pdf", "html": page(23, "<h2>Notes</h2>", 420)}));
+        let read = job.read("out/a.pdf");
+        let second = read.split("[page 2]").nth(1).unwrap();
+        assert!(second.contains("Notes"), "the heading stays behind: {read}");
+        // A part as tall as a screen that shows most of itself begins where it is.
+        let said = job.make(json!({"name": "a.pdf", "html": "<div style='background:#246;height:360px'>Summer camp</div><div style='background:#eee;min-height:100vh'>We swim.</div>"}));
+        assert!(said.contains(": 1 page,"), "{said}");
+    }
+
+    // Use: a web page a person has, or a drawing Sandy made, whose colours fade and
+    // whose parts come in one after the other. Fault: a sheet was taken while the page
+    // colour still faded and lay over every word, words on a button were called
+    // hidden, and what an animation brings in was missing.
+    #[test]
+    fn a_page_is_taken_once_nothing_in_it_moves() {
+        let job = Job::new();
+        let text = "<p>Soup of the day, with bread from the oven.</p>".repeat(50);
+        let said = job.make(json!({"name": "a.pdf", "html": format!("<style>body{{background:white;transition:background .3s ease,color .3s ease}}footer{{position:fixed;bottom:0}}footer::after{{content:'Page ' counter(page)}}</style><footer></footer><h1>Menu</h1>{text}")}));
+        assert!(!said.contains("do not show"), "{said}");
+        for page in job.pages("out/a.pdf") {
+            let above = &page.rgb[..page.rgb.len() * 3 / 10];
+            let words = above.iter().filter(|&&c| black(c)).count();
+            assert!(words > 500, "{words} {said}");
+        }
+        // Each block is 90 pixels high and as wide as the page.
+        let moving = "<style>@keyframes in{to{opacity:1;transform:none}}@keyframes up{from{height:0}}div{height:90px}a{background:#246;color:#fff;transition:all .3s ease}</style><a>Read more</a><div style='background:#c00;opacity:0;animation:in 1s 2s forwards'></div><div style='background:#00c;transform:translateX(-120%);animation:in 1s 9s both'></div><div style='background:#0a0;animation:up 4s'></div><svg width=600 height=90><rect width=600 height=90 fill=#e0e opacity=0><animate attributeName=opacity from=0 to=1 begin=1s dur=2s fill=freeze /></rect></svg>";
+        fs::write(job.path("out/logo.svg"), "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 600 100'><style>@keyframes in{to{opacity:1}}rect{opacity:0;animation:in 1s 2s forwards}</style><rect width='600' height='100' fill='#c00'/></svg>").unwrap();
+        for name in ["a.pdf", "a.png"] {
+            let seen = |arguments: Value| {
+                let said = job.make(arguments);
+                assert!(!said.contains("do not show"), "{name}: {said}");
+                let bytes = fs::read(job.path("out/a.png"));
+                match name {
+                    "a.pdf" => job.pages("out/a.pdf").remove(0),
+                    _ => Pixels::of(&bytes.unwrap(), &said),
+                }
+            };
+            let page = seen(json!({"name": name, "width": 600, "html": moving}));
+            for (colour, is) in [
+                ("red", red as fn([u8; 3]) -> bool),
+                ("blue", blue),
+                ("green", green),
+                ("pink", |[r, g, b]| r > 200 && g < 60 && b > 200),
+            ] {
+                let dots = page.count(is);
+                assert!(dots > 45_000, "{name}: {dots} {colour}");
+            }
+            let logo = seen(json!({"name": name, "width": 600, "source": "out/logo.svg"}));
+            assert!(logo.count(red) > 45_000, "{name}: {}", logo.said);
+        }
+    }
+
     // Use: a price list with lines around its cells, as brains write most tables, that
     // a person hands back as a PDF. Fault: macOS gives such a table column by column,
     // so names and prices stood apart.
