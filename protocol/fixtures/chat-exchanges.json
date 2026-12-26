@@ -116,5 +116,13 @@
          {"kind":"read","millis":4000}],
         "writing":"Jadwal ronda Januari sudah jadi, satu halaman A4. Setiap malam ada","since":1798322602300}}
     ]}}
+  },
+  {
+    "name": "a stopped job keeps the words that were shown",
+    "origin": "Use: a person stops an answer while reading it",
+    "request": {"protocol":{"major":1,"minor":0},"operation":"GetChat","channelId":"general"},
+    "reply": {"status":"ok","protocol":{"major":1,"minor":0},"chat":{"channelId":"general","revision":"9a41","brain":{"state":"ready","with":"chatgpt"},"turns":[
+      {"messageId":"msg_1","parts":[{"kind":"text","text":"Give me six ways to save water at home","marks":[]}],"work":{"workId":"wrk_1","state":"stopped","revision":"2","writing":"1. Fix the leaking tap first."}}
+    ]}}
   }
 ]

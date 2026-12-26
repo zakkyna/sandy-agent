@@ -506,18 +506,25 @@ impl Workspace {
                     Err(code) => Reply::refused(code),
                 }
             }
-            Ok(Request::ControlWork(request)) => match self.store.control_work(
-                session,
-                &request,
-                self.ids.id("chg_"),
-                self.clock.now(),
-            ) {
-                Ok(receipt) => Reply::Accepted {
-                    protocol: PROTOCOL,
-                    receipt,
-                },
-                Err(code) => Reply::refused(code),
-            },
+            Ok(Request::ControlWork(request)) => {
+                let shown = self.writing.shown();
+                match self.store.control_work(
+                    session,
+                    &request,
+                    shown
+                        .as_ref()
+                        .filter(|(work, _)| *work == request.work_id)
+                        .map(|(_, words)| words.as_str()),
+                    self.ids.id("chg_"),
+                    self.clock.now(),
+                ) {
+                    Ok(receipt) => Reply::Accepted {
+                        protocol: PROTOCOL,
+                        receipt,
+                    },
+                    Err(code) => Reply::refused(code),
+                }
+            }
             Ok(Request::AnswerQuestion(request)) => match self.store.answer_question(
                 session,
                 &request,

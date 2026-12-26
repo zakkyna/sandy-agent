@@ -252,8 +252,9 @@ impl Store {
             Option<String>,
             Option<i64>,
             Option<i64>,
+            Option<String>,
         );
-        let mut statement = err(db.prepare("SELECT m.id,m.parts,w.id,w.state,w.revision,w.trouble,w.go_on_at,w.taken FROM messages m LEFT JOIN work w ON w.message_id=m.id WHERE m.channel_id=?1 ORDER BY m.seq"))?;
+        let mut statement = err(db.prepare("SELECT m.id,m.parts,w.id,w.state,w.revision,w.trouble,w.go_on_at,w.taken,w.stopped_writing FROM messages m LEFT JOIN work w ON w.message_id=m.id WHERE m.channel_id=?1 ORDER BY m.seq"))?;
         let rows: Vec<Row> = err(err(statement.query_map([channel], |r| {
             Ok((
                 r.get(0)?,
@@ -264,13 +265,14 @@ impl Store {
                 r.get(5)?,
                 r.get(6)?,
                 r.get(7)?,
+                r.get(8)?,
             ))
         }))?
         .collect())?;
         let mut turns = Vec::new();
         // What the requests before found or read on the internet.
         let mut earlier: Vec<Source> = Vec::new();
-        for (message_id, parts, work_id, state, revision, code, go_on_at, taken) in rows {
+        for (message_id, parts, work_id, state, revision, code, go_on_at, taken, stopped_writing) in rows {
             let mut turn = Turn {
                 message_id,
                 parts: serde_json::from_str(&parts).map_err(|_| RefusalCode::StorageUnavailable)?,
@@ -336,7 +338,8 @@ impl Store {
                     state,
                     revision: revision.to_string(),
                     doing,
-                    writing: None,
+                    // The workspace adds what is written now, which no store has.
+                    writing: stopped_writing,
                     since,
                     trouble: code.and_then(|code| trouble(&code, go_on_at)),
                     questions,

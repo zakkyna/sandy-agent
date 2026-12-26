@@ -434,20 +434,28 @@ fn what_is_taken_back_is_not_seen_any_more() {
     );
 }
 
-// Use: the person presses Stop while the answer is written. Nothing of it is
-// left, whatever still comes.
+// Use: the person presses Stop while the answer is written and may be reading
+// it. What they could read stays, also after the app was closed. It is no
+// answer, and nothing that still comes is added.
 #[test]
-fn stop_takes_the_words_away() {
-    let desk = Desk::new();
+fn stop_keeps_the_words_that_were_shown() {
+    let mut desk = Desk::new();
     desk.ask("What is missing?", &[]);
     let brain = Writes::of(
         &desk,
         [(vec![Words("Rice"), Stop, Words(" is")], say("Rice is out."))],
     );
     run_until_idle(desk.workspace(), &brain, &Bench::default());
-    assert_eq!(brain.seen(), ["", "Rice", "", ""]);
+    assert_eq!(brain.seen(), ["", "Rice", "Rice", "Rice"]);
+    desk.reopen();
     assert_eq!(desk.turn(0)["work"]["state"], "stopped");
-    assert_eq!(desk.turn(0)["work"].get("writing"), None);
+    assert_eq!(desk.turn(0)["work"]["writing"], "Rice");
+    assert_eq!(desk.turn(0).get("reply"), None);
+    // The next request is not told of them.
+    desk.ask("And now?", &[]);
+    let brain = Thinks::of(&desk, [say("Nothing.")]);
+    run_until_idle(desk.workspace(), &brain, &Bench::default());
+    assert!(!format!("{:?}", brain.1.shown.lock().unwrap()).contains("Rice"));
 }
 
 // Fault: a reply broke off. What it said is part of the answer, and stands before

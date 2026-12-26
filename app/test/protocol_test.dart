@@ -96,6 +96,16 @@ void main() {
   Map<String, Object?> chat(String name) =>
       chats.firstWhere((e) => e['name'] == name);
 
+  // Use: a person stops an answer and can still read what was there.
+  test('a stopped job brings the words that were shown', () {
+    final reply = decodeReply(
+      chat('a stopped job keeps the words that were shown')['reply']!,
+    ) as ChatReply;
+    final turn = reply.turns.single;
+    expect(turn.work!.writing, '1. Fix the leaking tap first.');
+    expect(turn.reply, isNull);
+  });
+
   // Use: a person connects an AI, cancels, signs out and opens a result.
   test('the app builds the chat requests of the contract', () {
     expect(getChat, chat('a new chat without a brain')['request']);
