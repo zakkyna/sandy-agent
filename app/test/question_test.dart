@@ -878,8 +878,8 @@ void main() {
       (false, 'Sandy asks you first'),
       (
         true,
-        'The words go to Parallel or Exa. They may keep the words and learn '
-            'from them',
+        'The words go to a search service, Parallel or Exa. They may keep the '
+            'words and learn from them',
       ),
     ]) {
       expect(find.text('Search the internet'), findsOneWidget);
