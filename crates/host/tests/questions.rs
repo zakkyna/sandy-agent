@@ -488,6 +488,10 @@ fn a_question_waits_while_later_messages_go_on() {
     assert_eq!(desk.turn(1)["reply"]["text"], "Kabar baik.");
     let waits = Entry::Sandy("This waits for a yes or no of the person.".into());
     assert!(brain.shown.lock().unwrap()[1].contains(&waits));
+    // The call that waits did not fail, and the brain is not to offer it again.
+    let words = refused(&brain, "o1");
+    assert!(words.starts_with("Not done yet: the person is being asked"));
+    assert!(words.contains("Nothing failed"), "{words}");
 
     desk.clock.0.fetch_add(8 * 60 * 60 * 1000, Ordering::SeqCst);
     assert_eq!(desk.answer(0, "yes")["status"], "ok");
@@ -912,14 +916,14 @@ fn a_number_from_a_file_is_not_searched_for_without_a_question() {
         "on",
         "only these words were declined"
     );
-}
-
-// Misuse: a page sends the brain from page to page. A request goes out twelve
-// times and no more.
     assert_eq!(
         desk.turn(0)["reply"]["web"],
         json!({"searches":[],"sources":[],"declined":[],"declinedWords":["account 1234567890"]})
     );
+}
+
+// Misuse: a page sends the brain from page to page. A request goes out twelve
+// times and no more.
 #[test]
 fn a_request_goes_out_twelve_times_at_most() {
     let desk = Desk::new();

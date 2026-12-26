@@ -21,6 +21,7 @@ use sandy_host::tools::Toolbox;
 use serde_json::{Value, json};
 use std::path::Path;
 use std::process::{Command, Stdio};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 const RATE: &str = "https://www.bank.example/kurs";
@@ -277,6 +278,37 @@ fn with_searching_turned_off_nothing_is_sent() {
     assert!(words.starts_with("There is no such tool"), "{words}");
     assert!(words.contains("open_address") && !words.contains("search_web"));
     assert_eq!(net.log(), Vec::<String>::new());
+    // It knows why it cannot search and where the person changes that, once.
+    let off = |entry: &&Entry| matches!(entry, Entry::Sandy(words) if words.contains("turned web search off") && words.contains("in the menu at the top"));
+    let shown = brain.shown.lock().unwrap();
+    let told: Vec<_> = shown
+        .iter()
+        .map(|talk| talk.iter().filter(off).count())
+        .collect();
+    assert_eq!(told, [0, 1, 1, 1]);
+}
+
+// Use: a person turns searching off while a search runs, because they do not want
+// the words to go out. The company that has them has them, and the other one does
+// not get them any more.
+#[test]
+fn searching_turned_off_during_a_search_ends_it() {
+    let desk = Arc::new(Desk::new());
+    desk.search(true);
+    let menu = desk.clone();
+    let net = net(move |_, _| {
+        menu.search(false);
+        reply(503, "text/plain", "")
+    });
+    let tools = Toolbox::with_network(net.clone());
+    desk.ask("Berapa kurs dolar hari ini?", &[]);
+    let brain = Prepared::new([search("s1", "kurs dolar"), say("Pencarian dimatikan.")]);
+    work(&desk, &brain, &tools);
+    assert_eq!(net.log(), [asked_for("kurs dolar")]);
+    assert_eq!(
+        desk.turn(0)["reply"]["web"]["searches"],
+        json!([{"words":"kurs dolar","with":["Parallel"],"failed":true}])
+    );
 }
 
 // Fault: the network is cut, or both companies have closed. The line under the

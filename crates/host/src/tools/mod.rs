@@ -556,7 +556,7 @@ impl Tools for Toolbox {
         specs.push(spec(
             web::NAME,
             Kind::Internet,
-            "Read one public web page or PDF. An address from the person's message or from a search result opens at once. For any other the person is asked first, so search before you put an address together. Never put anything from the person's files into an address.",
+            "Read one public web page or PDF. An address from the person's message or from a search result opens at once, unless the search says otherwise. For any other Sandy asks the person first on a card, so search before you put an address together. An address that is written in a file can be asked for as it stands: do not refuse it, the person decides. Put nothing else from the person's files into an address.",
             json!({"address": string}),
             &["address"],
         ));
