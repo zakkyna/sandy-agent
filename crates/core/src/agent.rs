@@ -222,9 +222,10 @@ pub struct Web {
     pub asked: Vec<String>,
     /// No result or page came of it.
     pub failed: bool,
-    /// The results of a search, or the page that was opened.
+    /// The results of a search, or the page that was opened. Without those of a
+    /// company whose results cannot be told from what a page wrote into them.
     pub pages: Vec<Page>,
-    /// Every host that answered for a page, the last one being whose it is.
+    /// Every host that was dialled for a page, the last one being whose it is.
     pub hosts: Vec<String>,
 }
 

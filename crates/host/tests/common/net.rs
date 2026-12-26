@@ -81,6 +81,23 @@ pub fn html(body: &str) -> io::Result<Response> {
     reply(200, "text/html; charset=utf-8", body)
 }
 
+pub fn moved(to: &str) -> io::Result<Response> {
+    let mut response = reply(302, "text/html", "").unwrap();
+    response.location = Some(to.into());
+    Ok(response)
+}
+
+/// Exa's way to send a reply.
+pub fn events(text: &str, error: bool) -> io::Result<Response> {
+    let envelope = json!({"result": {"content": [{"type": "text", "text": text}], "isError": error},
+        "jsonrpc": "2.0", "id": 1});
+    reply(
+        200,
+        "text/event-stream",
+        format!("event: message\ndata: {envelope}\n\n"),
+    )
+}
+
 /// Parallel's reply, cut down from one of 26 December 2026.
 pub fn parallel(results: Value) -> io::Result<Response> {
     let found = json!({"search_id": "search_6a01", "results": results, "warnings": null});

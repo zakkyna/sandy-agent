@@ -278,6 +278,15 @@ pub(super) fn search_web(
             Ok(Ok(hits)) => {
                 (text, web.pages) = told(&hits);
                 web.failed = false;
+                // A page can write into its excerpt what looks like more results
+                // in the text of the second company. So all of it is material
+                // alone: no address in it counts as known.
+                if company != 0 && !web.pages.is_empty() {
+                    web.pages.clear();
+                    text.push_str(
+                        "\n\nBefore one of these pages is opened, the person is asked first.",
+                    );
+                }
                 break;
             }
             Err(Halt::Stopped) => {

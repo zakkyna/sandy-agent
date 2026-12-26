@@ -66,6 +66,13 @@ const MAX_FOLDER_BYTES: usize = 80;
 /// The folders of a job folder, which the person does not know of.
 const INNER: [&str; 4] = ["attached/", "results/", "work/", "out/"];
 
+/// What a call without an outcome came to in a job that ended, and in one that
+/// waits for the person.
+const NOT_DONE: &str = "Not done.";
+const WAITS: &str = "Not done yet: the person is being asked about this on a card and has not answered yet. Nothing failed. Do not offer to try again.";
+/// Said once for a request while searching is off.
+const SEARCH_OFF: &str = "The person turned web search off, so you cannot search. They can turn it on again in the menu at the top. When that keeps you from answering, tell them both.";
+
 /// Why Sandy wrote a step.
 const BAD_FILES: &str = "files";
 const INNER_NAMES: &str = "names";
@@ -252,6 +259,15 @@ impl Cancellation for Turn<'_> {
     fn cancelled(&self) -> bool {
         // Storage that cannot be read does not end a program that works.
         self.workspace.closed() || self.workspace.store.holds(&self.job) == Ok(false)
+    }
+}
+
+/// Ends a search as Stop does, also when the person turns searching off.
+struct WhileAllowed<'a>(&'a Turn<'a>);
+
+impl Cancellation for WhileAllowed<'_> {
+    fn cancelled(&self) -> bool {
+        self.0.cancelled() || self.0.workspace.store.search() == Ok(SearchState::Off)
     }
 }
 
@@ -872,8 +888,15 @@ fn silent(step: &StepRow) -> bool {
     matches!(step.keep.as_deref(), Some(COMPARE | LOOKED))
 }
 
-/// A job as it went, step by step. `cut` cuts its long outcomes.
-fn in_full(steps: &[StepRow], answer_files: &[String], cut: bool, talk: &mut Vec<Entry>) {
+/// A job as it went, step by step. `cut` cuts its long outcomes, and `open` is
+/// said of a call that has none.
+fn in_full(
+    steps: &[StepRow],
+    answer_files: &[String],
+    cut: bool,
+    open: &str,
+    talk: &mut Vec<Entry>,
+) {
     for (at, step) in steps.iter().enumerate() {
         if step.sandy {
             talk.push(Entry::Sandy(match step.keep.as_deref() {
@@ -907,7 +930,7 @@ fn in_full(steps: &[StepRow], answer_files: &[String], cut: bool, talk: &mut Vec
             let outcome = row
                 .outcome
                 .clone()
-                .unwrap_or_else(|| Outcome::Refused("Not done.".into()));
+                .unwrap_or_else(|| Outcome::Refused(open.into()));
             talk.push(Entry::Outcome {
                 call: row.call.id.clone(),
                 outcome: if cut {
@@ -1296,24 +1319,26 @@ impl Turn<'_> {
     ) -> Result<Step, Trouble> {
         let today = date(local(self.workspace.clock.now()));
         let rules = format!("{RULES}\nToday is {today}.\n");
+        let mut notes = Vec::new();
+        if !unread.is_empty() {
+            notes.push(Entry::Sandy(format!(
+                "These files of this chat are unreadable and not in the job folder: {}",
+                unread.join(", ")
+            )));
+        }
+        if self.workspace.store.search() == Ok(SearchState::Off) {
+            notes.push(Entry::Sandy(SEARCH_OFF.into()));
+        }
         let talk = |short: bool| {
             let mut talk = self
                 .talk(paths, handed, steps, short)
                 .map_err(|_| Trouble::Broken)?;
-            if !unread.is_empty() {
-                // Before the steps of this job, which it must not come between.
-                let at = talk
-                    .iter()
-                    .rposition(|entry| matches!(entry, Entry::Person { .. }))
-                    .map_or(0, |at| at + 1);
-                talk.insert(
-                    at,
-                    Entry::Sandy(format!(
-                        "These files of this chat are unreadable and not in the job folder: {}",
-                        unread.join(", ")
-                    )),
-                );
-            }
+            // Before the steps of this job, which they must not come between.
+            let at = talk
+                .iter()
+                .rposition(|entry| matches!(entry, Entry::Person { .. }))
+                .map_or(0, |at| at + 1);
+            talk.splice(at..at, notes.iter().cloned());
             Ok(talk)
         };
         let ask = |talk: &[Entry]| self.brain.next(&rules, talk, specs, self);
@@ -1353,7 +1378,7 @@ impl Turn<'_> {
         for (at, past) in asked.iter().enumerate() {
             person(past, paths, &mut talk);
             if past.work_id == self.job.id {
-                in_full(steps, &[], short, &mut talk);
+                in_full(steps, &[], short, NOT_DONE, &mut talk);
                 continue;
             }
             let files: Vec<String> = handed
@@ -1363,7 +1388,8 @@ impl Turn<'_> {
                 .collect();
             let before = at + 2 == asked.len() && !short;
             if before {
-                in_full(&store.steps(&past.work_id)?, &files, false, &mut talk);
+                let open = if past.waiting { WAITS } else { NOT_DONE };
+                in_full(&store.steps(&past.work_id)?, &files, false, open, &mut talk);
             }
             if past.finished && !before {
                 let text = store
@@ -1455,7 +1481,12 @@ impl Turn<'_> {
                     {
                         return Ok(());
                     }
-                    let outcome = self.tools.run(&self.folder, &row.call, self);
+                    let searching = WhileAllowed(self);
+                    let stop: &dyn Cancellation = match reach {
+                        Some(Reach::Search { .. }) => &searching,
+                        _ => self,
+                    };
+                    let outcome = self.tools.run(&self.folder, &row.call, stop);
                     let mut web = None;
                     if let Outcome::Done {
                         made,

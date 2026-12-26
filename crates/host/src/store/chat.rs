@@ -2,11 +2,11 @@
 use super::*;
 use crate::names::one_name;
 use crate::store::journal::{COMPARE, FOUND, LEFT_OUT, LOOKED, NO_CLOSING};
-use crate::store::questions::{open_questions, web_view};
+use crate::store::questions::{open_questions, sent, sources, web_view};
 use sandy_core::agent::{Trouble, Web};
 use sandy_core::policy::gate::Kind;
 use sandy_core::ports::Artifact;
-use sandy_core::protocol_chat::{ChatReply, Did, Doing, HandedFile, Turn, WorkView};
+use sandy_core::protocol_chat::{ChatReply, Did, Doing, HandedFile, Source, Turn, WorkView};
 use sandy_core::work::state::WorkState;
 
 fn trouble(code: &str, go_on_at: Option<i64>) -> Option<Trouble> {
@@ -161,6 +161,8 @@ impl Store {
         }))?
         .collect())?;
         let mut turns = Vec::new();
+        // What the requests before found or read on the internet.
+        let mut earlier: Vec<Source> = Vec::new();
         for (message_id, parts, work_id, state, revision, code, go_on_at) in rows {
             let mut turn = Turn {
                 message_id,
@@ -170,6 +172,7 @@ impl Store {
             };
             if let (Some(work_id), Some(state), Some(revision)) = (work_id, state, revision) {
                 let state = WorkState::parse(&state).ok_or(RefusalCode::StorageUnavailable)?;
+                let sent = sent(&db, &work_id)?;
                 let doing = if state == WorkState::Running {
                     err(db.query_row("SELECT kind,files,web FROM calls WHERE work_id=?1 AND begun IS NOT NULL AND ended IS NULL ORDER BY step DESC,ordinal LIMIT 1", [&work_id], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, Option<String>>(2)?))).optional())?
                         .and_then(|(kind, files, web)| {
@@ -196,7 +199,7 @@ impl Store {
                     let files = files_of(&db, &work_id)?;
                     let text: String = text.unwrap_or_default();
                     turn.reply = Some(ChatReply {
-                        web: web_view(&db, &work_id, &text)?,
+                        web: web_view(&db, &work_id, &sent, &earlier, &text)?,
                         text,
                         did: did(&db, &work_id, &files)?,
                         files,
@@ -208,6 +211,10 @@ impl Store {
                         words_missing,
                     });
                 }
+                earlier.extend(sent.iter().flat_map(sources).map(|source| Source {
+                    opened: false,
+                    ..source
+                }));
                 let questions = if state == WorkState::NeedsPermission {
                     open_questions(&db, &work_id)?
                 } else {

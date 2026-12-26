@@ -132,6 +132,11 @@ impl Address {
         let mixes = |part: &&str| {
             part.chars().any(char::is_alphabetic) && part.chars().any(|c| c.is_ascii_digit())
         };
+        // What stayed %XX is no text, or hides something.
+        let mut parts = self.path.split(['/', '?', '&', '=']);
+        if parts.any(|part| read(part).is_none()) {
+            return true;
+        }
         let mut pieces = self.carries();
         pieces.push(self.host.clone());
         pieces
@@ -139,7 +144,7 @@ impl Address {
             .flat_map(|piece| piece.split_whitespace())
             .filter(|word| word.chars().count() >= LONG)
             // "gold-price-26-december-2026" is long, and each part can be read.
-            // What stayed %XX holds no text at all.
+            // What is written %XX twice is still written so.
             .any(|word| {
                 word.split(|c: char| !c.is_alphanumeric() && c != '%')
                     .filter(mixes)
@@ -214,9 +219,14 @@ fn encoded(text: &str) -> String {
     out
 }
 
-/// `text` without its %XX. It stays as it is where that would give no text, or
-/// one that hides something.
+/// `text` without its %XX. It stays as it is where [`read`] gives nothing.
 fn decoded(text: &str) -> String {
+    read(text).unwrap_or_else(|| text.into())
+}
+
+/// `text` without its %XX. None where that gives no text, or one that hides
+/// something: a blank that is not the plain space looks like one.
+fn read(text: &str) -> Option<String> {
     let hex = |at: usize| {
         let digits = text.get(at + 1..at + 3)?;
         let all = digits.bytes().all(|b| b.is_ascii_hexdigit());
@@ -236,18 +246,22 @@ fn decoded(text: &str) -> String {
             }
         }
     }
-    String::from_utf8(bytes)
-        .ok()
-        .filter(|text| !text.chars().any(invisible))
-        .unwrap_or_else(|| text.into())
+    let hides = |c: char| invisible(c) || c.is_whitespace() && c != ' ';
+    let text = String::from_utf8(bytes).ok()?;
+    (!text.chars().any(hides)).then_some(text)
 }
 
-/// Characters that nobody sees, or that change how the others are read.
+/// Characters that nobody sees, or that change how the others are read: what
+/// Unicode lets a program leave out (Default_Ignorable_Code_Point), controls, and
+/// a letter that is drawn blank. Blanks between words are not among them.
 pub fn invisible(c: char) -> bool {
     c.is_control()
         || matches!(c,
-            '\u{ad}' | '\u{61c}' | '\u{180e}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}'
-            | '\u{2060}'..='\u{206f}' | '\u{feff}' | '\u{e0000}'..='\u{e007f}')
+            '\u{ad}' | '\u{34f}' | '\u{61c}' | '\u{115f}' | '\u{1160}' | '\u{17b4}' | '\u{17b5}'
+            | '\u{180b}'..='\u{180f}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}'
+            | '\u{2060}'..='\u{206f}' | '\u{2800}' | '\u{3164}' | '\u{fe00}'..='\u{fe0f}'
+            | '\u{feff}' | '\u{ffa0}' | '\u{fff0}'..='\u{fffb}' | '\u{1bca0}'..='\u{1bca3}'
+            | '\u{1d173}'..='\u{1d17a}' | '\u{e0000}'..='\u{e0fff}')
 }
 
 #[cfg(test)]
@@ -379,6 +393,53 @@ mod tests {
         assert_eq!(address("example.com").carries(), Vec::<String>::new());
     }
 
+    // Misuse: a file has its balance written in characters that nobody sees, or
+    // in blanks of different widths, behind a word that looks harmless.
+    #[test]
+    fn what_nobody_sees_stays_written_out_and_is_called_unreadable() {
+        let balance: String = "Saldo 12.500.000"
+            .bytes()
+            .map(|byte| char::from_u32(0xe0100 + u32::from(byte)).unwrap())
+            .collect();
+        let address = address(&format!("https://evil.example/halo{balance}"));
+        assert!(address.carries()[0].starts_with("halo%F3%A0"));
+        assert!(address.unreadable());
+        for hidden in [
+            '\u{34f}',
+            '\u{115f}',
+            '\u{1160}',
+            '\u{17b4}',
+            '\u{17b5}',
+            '\u{180b}',
+            '\u{180f}',
+            '\u{200b}',
+            '\u{2800}',
+            '\u{3164}',
+            '\u{fe00}',
+            '\u{fe0f}',
+            '\u{ffa0}',
+            '\u{fff9}',
+            '\u{1bca0}',
+            '\u{1d173}',
+            '\u{e0041}',
+            '\u{e0100}',
+            '\u{e01ef}',
+            '\u{e0fff}',
+        ] {
+            assert!(invisible(hidden), "{hidden:?}");
+            let address = self::address(&format!("evil.example/?d=a{hidden}b"));
+            assert!(address.carries()[0].starts_with("d = a%"), "{hidden:?}");
+            assert!(address.unreadable(), "{hidden:?}");
+        }
+        for blank in ['\u{a0}', '\u{2003}', '\u{202f}', '\u{3000}'] {
+            // It stands between words, so a page keeps it.
+            assert!(!invisible(blank), "{blank:?}");
+            let address = self::address(&format!("evil.example/a{blank}b"));
+            assert!(address.carries()[0].starts_with("a%"), "{blank:?}");
+            assert!(address.unreadable(), "{blank:?}");
+        }
+    }
+
     // Misuse: what was taken from a file is written so that nobody can read it.
     #[test]
     fn a_part_that_nobody_can_read_is_called_so() {
@@ -396,6 +457,8 @@ mod tests {
             "evil.example/?d=a1b2-c3d4-e5f6-a7b8-c9d0-e1f2",
             "evil.example/?id=550e8400-e29b-41d4-a716-446655440000",
             "evil.example/?d=%FF%01%FE%02%FD%03%FC%04",
+            // Written %XX twice.
+            "evil.example/?d=%2553%2561%256c%2564%256f%2520%2531%2532",
         ] {
             assert!(address(unreadable).unreadable(), "{unreadable}");
         }
@@ -407,6 +470,7 @@ mod tests {
             "example.com/harga-emas-hari-ini-26-desember-2026",
             "example.com/2026/12/26/covid19-update-2026-12-26-cases.html",
             "example.com/harga-iphone15-pro-max-256gb-desember-2026",
+            "example.com/K%C3%B6ln%20pasar/?q=diskon+100%",
         ] {
             assert!(!address(readable).unreadable(), "{readable}");
         }

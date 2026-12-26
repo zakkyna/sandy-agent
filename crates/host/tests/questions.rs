@@ -171,6 +171,28 @@ fn the_first_search_asks_once_and_the_answer_has_its_source() {
         desk.turn(1)["reply"]["web"]["sources"],
         json!([{"address":NEWS,"site":"news.example.com","title":"The page","opened":true}])
     );
+
+    // A later answer that names them again has them as sources too. Nothing was
+    // searched for or read for it.
+    desk.ask("Jadi berapa, dan dari mana?", &[]);
+    let brain = Prepared::new([say(&format!(
+        "16.250 ({RATE}, {NEWS}, https://claimed.example/kurs)."
+    ))]);
+    work(&desk, &brain, &tools);
+    assert_eq!(
+        desk.turn(2)["reply"]["web"],
+        json!({
+            "searches":[],
+            "sources":[
+                {"address":RATE,"site":"www.bank.example","title":"Kurs hari ini","opened":false},
+                {"address":NEWS,"site":"news.example.com","title":"Kurs dolar","opened":false}
+            ],
+            "declined":[]
+        })
+    );
+    desk.ask("Terima kasih", &[]);
+    work(&desk, &Prepared::new([say("Sama-sama.")]), &tools);
+    assert_eq!(desk.turn(3)["reply"].get("web"), None);
 }
 
 // Use: a person says no to the search. The work goes on, and the answer and the
@@ -466,6 +488,10 @@ fn a_question_waits_while_later_messages_go_on() {
     assert_eq!(desk.turn(1)["reply"]["text"], "Kabar baik.");
     let waits = Entry::Sandy("This waits for a yes or no of the person.".into());
     assert!(brain.shown.lock().unwrap()[1].contains(&waits));
+    // The call that waits did not fail, and the brain is not to offer it again.
+    let words = refused(&brain, "o1");
+    assert!(words.starts_with("Not done yet: the person is being asked"));
+    assert!(words.contains("Nothing failed"), "{words}");
 
     desk.clock.0.fetch_add(8 * 60 * 60 * 1000, Ordering::SeqCst);
     assert_eq!(desk.answer(0, "yes")["status"], "ok");
@@ -889,6 +915,10 @@ fn a_number_from_a_file_is_not_searched_for_without_a_question() {
         desk.chat()["search"]["state"],
         "on",
         "only these words were declined"
+    );
+    assert_eq!(
+        desk.turn(0)["reply"]["web"],
+        json!({"searches":[],"sources":[],"declined":[],"declinedWords":["account 1234567890"]})
     );
 }
 

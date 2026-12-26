@@ -57,7 +57,8 @@ pub enum Why {
     /// The words hold a number or an e-mail address that the person did not
     /// write.
     Private,
-    /// Sandy put the address together itself.
+    /// The address is not from the person and in no file of the chat: Sandy put it
+    /// together or read it on the internet.
     Composed,
     /// The address stands in a file of the chat.
     File,
@@ -135,9 +136,9 @@ pub fn decide(reach: &Reach, known: &Known) -> Verdict {
     let no = |asked: &Asked| asked.answer == Some(Answer::No);
     if now().any(|asked| no(asked) && asked.question.settles(reach)) {
         return refuse(if is_search {
-            "The person said no to this search. Do not ask for it again. Go on without it and say what you could not look up."
+            "The person said no to this search: Sandy asked about it on a card and they pressed No. This is newer than anything they typed. Do not ask for it again. Go on without it and say what you could not look up."
         } else {
-            "The person said no to this address. Do not ask for it again. Go on without it and say what you could not look up."
+            "The person said no to this address: Sandy showed it to them on a card and they pressed No. This is newer than anything they typed. Do not ask for it again. Go on without it and say what you could not look up."
         });
     }
     if known.used >= MOST_USES {
@@ -269,20 +270,28 @@ fn private(words: &str, typed: &[String]) -> bool {
 /// 7890 or 01.234.567.8-901.
 fn long_numbers(text: &str) -> Vec<String> {
     let mut numbers = vec![String::new()];
-    // How many digits the last group had, and what was written since.
-    let (mut group, mut since) = (0, String::new());
+    // How many digits the last group had, what was written since, and whether
+    // only spaces stand between the groups of the number so far.
+    let (mut group, mut since, mut spaced) = (0, String::new(), true);
     for part in text.split_inclusive(|c: char| !c.is_numeric()) {
         let digits: String = part.chars().filter(|c| c.is_numeric()).collect();
         if !digits.is_empty() {
             let size = digits.chars().count();
             // A comma stands before cents. A space also stands between a date and
-            // an amount, so it joins no group of one or two digits.
+            // an amount, so after other signs it joins no group of one or two
+            // digits.
             let joined = since.chars().count() <= 2
                 && since.chars().all(|c| !c.is_alphanumeric() && c != ',')
-                && (!since.contains(char::is_whitespace) || size.min(group) >= 3);
+                && (!since.contains(char::is_whitespace) || spaced || size.min(group) >= 3);
             match numbers.last_mut().filter(|_| joined) {
-                Some(number) => number.push_str(&digits),
-                None => numbers.push(digits),
+                Some(number) => {
+                    spaced = number.is_empty() || spaced && since.trim().is_empty();
+                    number.push_str(&digits);
+                }
+                None => {
+                    spaced = true;
+                    numbers.push(digits);
+                }
             }
             (group, since) = (size, String::new());
         }
@@ -443,6 +452,9 @@ mod tests {
         for same in ["kurs.example.com/rate", "www.kurs.example.com/rate/"] {
             let words = refusal(decide(&open(same), &known));
             assert!(words.contains("The person said no"), "{words}");
+            // A brain that saw a typed yes before it has to know which one holds.
+            assert!(words.contains("on a card and they pressed No"), "{words}");
+            assert!(words.contains("newer than anything they typed"), "{words}");
         }
         known.found.clear();
         next_request(&mut known);
@@ -503,6 +515,7 @@ mod tests {
         for words in ["kurs dolar", "harga emas"] {
             let told = refusal(decide(&search(words), &known));
             assert!(told.contains("The person said no"), "{told}");
+            assert!(told.contains("on a card and they pressed No"), "{told}");
         }
         // The next request that needs one asks again.
         next_request(&mut known);
@@ -517,6 +530,9 @@ mod tests {
         let private = [
             "rekening 1234567890",
             "rekening 1234 5678 9012",
+            "rekening 1234 5678 90",
+            "rekening (12345678 9)",
+            "rekening 12 34 56 78 90 12",
             "telepon (0813) 3456-7890",
             "npwp 01.234.567.8-901.000",
             "rekening 1234_5678:9012",
@@ -538,6 +554,8 @@ mod tests {
             "siapa Ana@example.com",
             "kurs 26-12-2026",
             "harga emas 26/12/2026 1 gram",
+            "harga emas 26-12-2026 16.250 rupiah",
+            "kurs 26 12 2026",
             "harga 12.500.000,00",
             "buka 26/12/2026 08:00-17:30",
             "@bankindonesia",
