@@ -6,7 +6,6 @@ use sandy_core::ports::Cancellation;
 pub(super) const NAME: &str = "search_web";
 /// The companies that get the words, in the order they are asked. The person is
 /// told exactly these names, and a yes holds for these alone.
-#[expect(dead_code, reason = "the first question and the menu will name them")]
 pub(crate) const READERS: [&str; 2] = ["Parallel", "Exa"];
 const MOST_WORDS: usize = 200;
 

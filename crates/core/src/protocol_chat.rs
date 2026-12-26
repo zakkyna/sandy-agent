@@ -114,6 +114,17 @@ pub struct WebView {
     pub sources: Vec<Source>,
     /// The sites the person said no to.
     pub declined: Vec<String>,
+    /// The person said no to a search.
+    #[serde(
+        default,
+        rename = "searchDeclined",
+        skip_serializing_if = "std::ops::Not::not"
+    )]
+    pub search_declined: bool,
+    /// The sites that were asked for a page and gave none. Something was sent to
+    /// them all the same.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unread: Vec<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]

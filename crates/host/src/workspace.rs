@@ -1,7 +1,9 @@
 use crate::brains::Connection;
 use crate::files::artifacts::{Files, private_dir};
 use crate::store::Store;
+use crate::tools::search::READERS;
 use nix::unistd::Uid;
+use sandy_core::policy::internet::SearchState;
 #[cfg(target_os = "macos")]
 use sandy_core::ports::Cancellation;
 use sandy_core::ports::{Artifact, Artifacts, Clock, IdSource, Session, UnixMillis};
@@ -9,7 +11,7 @@ use sandy_core::protocol::{
     InputState, MessagePart, PROTOCOL, PutInput, Query, RefusalCode, Reply, Request, TransferState,
     decode_request,
 };
-use sandy_core::protocol_chat::{BrainState, ChatView};
+use sandy_core::protocol_chat::{BrainState, ChatView, SearchView};
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::fs::{self, DirBuilder, File, OpenOptions};
@@ -328,12 +330,18 @@ impl Workspace {
     fn chat(&self, session: &Session, channel_id: String) -> Result<ChatView, RefusalCode> {
         let turns = self.store.turns(session, &channel_id)?;
         let brain = self.connection.view();
+        let search = SearchView {
+            state: self.store.search()?,
+            readers: READERS.map(String::from).into(),
+        };
         // A device compares revisions to see whether its view changed.
-        let revision = if turns.is_empty() && brain.state == (BrainState::Missing { problem: None })
+        let revision = if turns.is_empty()
+            && brain.state == (BrainState::Missing { problem: None })
+            && search.state == SearchState::Ask
         {
             "0".into()
         } else {
-            serde_json::to_vec(&(&turns, &brain))
+            serde_json::to_vec(&(&turns, &brain, &search))
                 .map(|shown| hex(&shown))
                 .map_err(|_| RefusalCode::StorageUnavailable)?
         };
@@ -341,8 +349,7 @@ impl Workspace {
             channel_id,
             revision,
             brain,
-            // Nothing searches yet.
-            search: None,
+            search: Some(search),
             turns,
         })
     }
@@ -439,7 +446,10 @@ impl Workspace {
         if changes
             && matches!(
                 reply,
-                Reply::Accepted { .. } | Reply::Input { .. } | Reply::Brain { .. }
+                Reply::Accepted { .. }
+                    | Reply::Input { .. }
+                    | Reply::Brain { .. }
+                    | Reply::Chat { .. }
             )
         {
             self.signal();
@@ -493,10 +503,31 @@ impl Workspace {
                 },
                 Err(code) => Reply::refused(code),
             },
-            // Nothing is asked yet, so there is no question to answer.
-            Ok(Request::AnswerQuestion(_)) => Reply::refused(RefusalCode::Unavailable),
-            // There is no search yet to turn on or off.
-            Ok(Request::ControlSearch(_)) => Reply::refused(RefusalCode::UnsupportedOperation),
+            Ok(Request::AnswerQuestion(request)) => match self.store.answer_question(
+                session,
+                &request,
+                self.ids.id("chg_"),
+                self.clock.now(),
+            ) {
+                Ok(receipt) => Reply::Accepted {
+                    protocol: PROTOCOL,
+                    receipt,
+                },
+                Err(code) => Reply::refused(code),
+            },
+            Ok(Request::ControlSearch(request)) => {
+                match self
+                    .store
+                    .control_search(session, &request, self.clock.now())
+                    .and_then(|()| self.chat(session, "general".into()))
+                {
+                    Ok(chat) => Reply::Chat {
+                        protocol: PROTOCOL,
+                        chat,
+                    },
+                    Err(code) => Reply::refused(code),
+                }
+            }
             Err(code) => Reply::refused(code),
         }
     }

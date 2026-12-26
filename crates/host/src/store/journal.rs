@@ -1,7 +1,7 @@
 //! A job as the loop works on it. Every write says which job it was taken as,
 //! so a worker that comes late changes nothing.
 use super::*;
-use sandy_core::agent::{Call, Outcome, Picture, Step, Trouble};
+use sandy_core::agent::{Call, Outcome, Picture, Step, Trouble, Web};
 use sandy_core::policy::gate::Kind;
 use sandy_core::protocol_chat::Changed;
 use serde_json::Value;
@@ -17,8 +17,8 @@ pub(crate) struct Job {
     pub seq: i64,
 }
 
-/// One step of the journal. The marks of tries that brought no step are not
-/// among them.
+/// One step of the journal. The marks of tries that brought no step, and of what
+/// was sent in steps that are gone, are not among them.
 pub(crate) struct StepRow {
     pub seq: i64,
     pub sandy: bool,
@@ -34,6 +34,8 @@ pub(crate) struct CallRow {
     pub kind: Option<Kind>,
     pub begun: bool,
     pub files: Vec<String>,
+    /// What it sent, or was about to send when it was cut off.
+    pub web: Option<Web>,
     pub outcome: Option<Outcome>,
 }
 
@@ -42,6 +44,8 @@ pub(crate) struct Asked {
     pub work_id: String,
     pub stopped: bool,
     pub finished: bool,
+    /// For a yes or no of the person.
+    pub waiting: bool,
     pub parts: Vec<MessagePart>,
     pub language: Option<String>,
 }
@@ -136,6 +140,9 @@ const WAITS: [u64; 5] = [1, 2, 4, 8, 15];
 /// The mark in the journal of a request that may have been counted and brought
 /// no step.
 const UNANSWERED: &str = "unanswered";
+/// The mark in the journal of something that was sent in a step that was thrown
+/// away. Its words are the [`Web`].
+pub(super) const SENT: &str = "sent";
 
 impl Store {
     /// Lets work in trouble go on when its time has come, or a brain is there.
@@ -201,7 +208,7 @@ impl Store {
         err(err(statement.query_map([], |r| r.get(0)))?.collect())
     }
     /// One change of a job that this worker still holds. None when it does not.
-    fn change<T>(
+    pub(super) fn change<T>(
         &self,
         job: &Job,
         change: impl FnOnce(&Transaction<'_>) -> Result<T, RefusalCode>,
@@ -271,33 +278,37 @@ impl Store {
             )
         })
     }
+    /// `web` is what the call is about to send.
     pub(crate) fn begin(
         &self,
         job: &Job,
         step: i64,
         ordinal: i64,
         files: &[String],
+        web: Option<&Web>,
         now: UnixMillis,
     ) -> Result<Option<()>, RefusalCode> {
         let files = serde_json::json!(files).to_string();
+        let web = web.map(|web| serde_json::json!(web).to_string());
         let begun = self.change(job, |tx| {
             write(
                 tx,
-                "UPDATE calls SET begun=?4,files=?5 WHERE work_id=?1 AND step=?2 AND ordinal=?3 AND ended IS NULL",
-                params![job.id, step, ordinal, now.0 as i64, files],
+                "UPDATE calls SET begun=?4,files=?5,web=?6 WHERE work_id=?1 AND step=?2 AND ordinal=?3 AND ended IS NULL",
+                params![job.id, step, ordinal, now.0 as i64, files, web],
             )
         })?;
         self.hook("after_begun");
         Ok(begun)
     }
-    /// Writes what came of a call. `files` replaces the call's files.
+    /// Writes what came of a call, given by its step and its place in it. `files` replaces
+    /// the call's files, and `web` what it was about to send.
     pub(crate) fn end(
         &self,
         job: &Job,
-        step: i64,
-        ordinal: i64,
+        (step, ordinal): (i64, i64),
         outcome: &Outcome,
         files: &[String],
+        web: Option<&Web>,
         now: UnixMillis,
     ) -> Result<Option<()>, RefusalCode> {
         let files = serde_json::json!(files).to_string();
@@ -310,12 +321,7 @@ impl Store {
             } => (text, false, pictures, unread),
             Outcome::Refused(words) => (words, true, &[], &[]),
         };
-        let web = match outcome {
-            Outcome::Done { web: Some(web), .. } => {
-                Some(serde_json::to_string(web).map_err(|_| RefusalCode::StorageUnavailable)?)
-            }
-            _ => None,
-        };
+        let web = web.map(|web| serde_json::json!(web).to_string());
         let unread = serde_json::json!(unread).to_string();
         let ended = self.change(job, |tx| {
             write(
@@ -470,22 +476,27 @@ impl Store {
         Ok(dropped.unwrap_or(false))
     }
     /// Throws away the steps of a job that goes on, because the files they were
-    /// made with have changed. Nothing a step does reaches outside the job
-    /// folder; once something can be sent, what was sent has to stay.
+    /// made with have changed. What was sent stays in the journal, and the answers
+    /// of the person hang on the job.
     pub(crate) fn forget_steps(&self, job: &Job) -> Result<Option<()>, RefusalCode> {
         self.change(job, |tx| {
+            questions::keep_sent(tx, &job.id)?;
             // What was waited for stays counted.
             err(tx.execute(
-                "DELETE FROM steps WHERE work_id=?1 AND NOT (speaker='sandy' AND keep=?2)",
-                params![job.id, UNANSWERED],
+                "DELETE FROM steps WHERE work_id=?1 AND NOT (speaker='sandy' AND keep IN (?2,?3))",
+                params![job.id, UNANSWERED, SENT],
             ))?;
             Ok(())
         })
     }
-    /// Throws the journal away, so that Try again starts from the beginning.
+    /// Throws the steps away, so that Try again starts from the beginning.
     pub(crate) fn start_over(&self, job: &Job) -> Result<Option<()>, RefusalCode> {
         self.change(job, |tx| {
-            err(tx.execute("DELETE FROM steps WHERE work_id=?1", [&job.id]))?;
+            questions::keep_sent(tx, &job.id)?;
+            err(tx.execute(
+                "DELETE FROM steps WHERE work_id=?1 AND NOT (speaker='sandy' AND keep=?2)",
+                params![job.id, SENT],
+            ))?;
             write(
                 tx,
                 "UPDATE work SET state='needs_review',trouble='broken' WHERE id=?1",
@@ -536,9 +547,9 @@ impl Store {
     pub(crate) fn steps(&self, work_id: &str) -> Result<Vec<StepRow>, RefusalCode> {
         let db = self.db()?;
         let mut statement = err(db.prepare(
-            "SELECT seq,speaker='sandy',say,keep FROM steps WHERE work_id=?1 AND NOT (speaker='sandy' AND keep=?2) ORDER BY seq",
+            "SELECT seq,speaker='sandy',say,keep FROM steps WHERE work_id=?1 AND NOT (speaker='sandy' AND keep IN (?2,?3)) ORDER BY seq",
         ))?;
-        let marks = params![work_id, UNANSWERED];
+        let marks = params![work_id, UNANSWERED, SENT];
         let mut steps: Vec<StepRow> = err(err(statement.query_map(marks, |r| {
             Ok(StepRow {
                 seq: r.get(0)?,
@@ -558,14 +569,15 @@ impl Store {
                     .and_then(|kind| Kind::parse(&kind));
                 let files: Vec<String> =
                     serde_json::from_str(&r.get::<_, String>(6)?).unwrap_or_default();
+                let web: Option<Web> = r
+                    .get::<_, Option<String>>(9)?
+                    .and_then(|web| serde_json::from_str(&web).ok());
                 let outcome = match (r.get::<_, Option<String>>(7)?, r.get::<_, Option<bool>>(8)?) {
                     (Some(words), Some(true)) => Some(Outcome::Refused(words)),
                     (Some(text), _) => Some(Outcome::Done {
                         text,
                         unread: Vec::new(),
-                        web: r
-                            .get::<_, Option<String>>(9)?
-                            .and_then(|web| serde_json::from_str(&web).ok()),
+                        web: web.clone(),
                         pictures: Vec::new(),
                         made: match kind {
                             Some(Kind::Write | Kind::Run) => files.clone(),
@@ -585,6 +597,7 @@ impl Store {
                     kind,
                     begun: r.get(5)?,
                     files,
+                    web,
                     outcome,
                 })
             }))?
@@ -620,6 +633,7 @@ impl Store {
                     work_id: r.get(0)?,
                     stopped: state == "stopped",
                     finished: state == "finished",
+                    waiting: state == "needs_permission",
                     parts: serde_json::from_str(&parts).unwrap_or_default(),
                     language: r.get(3)?,
                 })

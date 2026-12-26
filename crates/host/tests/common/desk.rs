@@ -3,7 +3,9 @@
 pub mod upload;
 
 use sandy_core::agent::{Call, Opened, Outcome, ToolSpec, Tools};
+use sandy_core::policy::address::Address;
 use sandy_core::policy::gate::Kind;
+use sandy_core::policy::internet::Reach;
 use sandy_core::ports::{Cancellation, Clock, Session, UnixMillis};
 use sandy_host::workspace::{Workspace, open_workspace};
 use serde_json::{Value, json};
@@ -22,8 +24,10 @@ impl Clock for TestClock {
 
 type Program = Box<dyn Fn(&Path, &Call, &dyn Cancellation) -> Option<Outcome> + Send + Sync>;
 
-/// `read_file {path}`, `write_file {name, text}` and `run_program {}`, which
-/// does what the test says. A file that starts with "damaged" does not open.
+/// `read_file {path}`, `write_file {name, text}` and the others, which do what
+/// the test says: `run_program {}`, `search_web {words}`, `open_address
+/// {address}` and `post_form {}`, which does not say what it wants from the
+/// internet. A file that starts with "damaged" does not open.
 #[derive(Default)]
 pub struct Bench {
     /// Every call that ran, as "tool id".
@@ -59,6 +63,9 @@ impl Tools for Bench {
             ("write_file", Kind::Write),
             ("run_program", Kind::Run),
             ("send_mail", Kind::Send),
+            ("search_web", Kind::Internet),
+            ("open_address", Kind::Internet),
+            ("post_form", Kind::Internet),
         ]
         .map(|(name, kind)| ToolSpec {
             name: name.into(),
@@ -78,6 +85,16 @@ impl Tools for Bench {
             })
             .map(|path| path.rsplit('/').next().unwrap_or(path).into())
             .collect()
+    }
+    fn reaches(&self, call: &Call) -> Result<Option<Reach>, String> {
+        let text = |key: &str| call.arguments[key].as_str().unwrap_or_default();
+        Ok(match call.tool.as_str() {
+            "search_web" => Some(Reach::Search {
+                words: text("words").into(),
+            }),
+            "open_address" => Some(Reach::Open(Address::parse(text("address"))?)),
+            _ => None,
+        })
     }
     fn run(&self, folder: &Path, call: &Call, stop: &dyn Cancellation) -> Outcome {
         self.ran
@@ -175,11 +192,14 @@ impl Desk {
         assert_eq!(reply["status"], "ok", "{reply}");
         reply
     }
-    pub fn turns(&self) -> Vec<Value> {
-        let chat = self.request(
+    pub fn chat(&self) -> Value {
+        self.request(
             &json!({"protocol":{"major":1,"minor":0},"operation":"GetChat","channelId":"general"}),
-        );
-        chat["chat"]["turns"].as_array().unwrap().clone()
+        )["chat"]
+            .clone()
+    }
+    pub fn turns(&self) -> Vec<Value> {
+        self.chat()["turns"].as_array().unwrap().clone()
     }
     pub fn turn(&self, number: usize) -> Value {
         self.turns()[number].clone()
@@ -188,6 +208,20 @@ impl Desk {
         let work = self.turn(number)["work"].clone();
         let command = self.sent.fetch_add(1, Ordering::SeqCst);
         self.request(&json!({"protocol":{"major":1,"minor":0},"operation":"ControlWork","commandId":format!("control{command}"),"authorityGeneration":"1","workId":work["workId"],"expectedRevision":work["revision"],"control":control}))
+    }
+    /// What the person would send to answer the open question `at` of a message.
+    pub fn answer_to(&self, number: usize, at: usize, answer: &str) -> Value {
+        let work = self.turn(number)["work"].clone();
+        let command = self.sent.fetch_add(1, Ordering::SeqCst);
+        json!({"protocol":{"major":1,"minor":0},"operation":"AnswerQuestion","commandId":format!("answer{command}"),"authorityGeneration":"1","questionId":work["questions"][at]["questionId"],"expectedRevision":work["revision"],"answer":answer})
+    }
+    /// Answers the first open question of a message.
+    pub fn answer(&self, number: usize, answer: &str) -> Value {
+        self.request(&self.answer_to(number, 0, answer))
+    }
+    /// Turns searching on or off in the menu.
+    pub fn search(&self, allow: bool) -> Value {
+        self.request(&json!({"protocol":{"major":1,"minor":0},"operation":"ControlSearch","authorityGeneration":"1","allow":allow}))
     }
     pub fn file_bytes(&self, file: &Value) -> Vec<u8> {
         let reply = self.request(&json!({"protocol":{"major":1,"minor":0},"operation":"ReadFile","fileId":file["fileId"],"offset":0,"length":32768}));

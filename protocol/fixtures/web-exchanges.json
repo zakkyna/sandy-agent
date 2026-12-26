@@ -55,6 +55,16 @@
     "reply": {"status":"ok","protocol":{"major":1,"minor":0},"chat":{"channelId":"general","revision":"a007","brain":{"state":"ready","with":"openrouter"},"search":{"state":"on","readers":["Parallel","Exa"]},"turns":[{"messageId":"msg_1","parts":[{"kind":"text","text":"Berapa kurs dolar hari ini?","marks":[]}],"work":{"workId":"wrk_1","state":"finished","revision":"1"},"reply":{"text":"Saya tidak bisa mencari kurs hari ini.","files":[],"did":[],"web":{"searches":[{"words":"kurs dolar hari ini","with":["Parallel","Exa"],"failed":true}],"sources":[],"declined":[]}}}]}}
   },
   {
+    "name": "an answer without the search the person said no to",
+    "request": {"protocol":{"major":1,"minor":0},"operation":"GetChat","channelId":"general"},
+    "reply": {"status":"ok","protocol":{"major":1,"minor":0},"chat":{"channelId":"general","revision":"a010","brain":{"state":"ready","with":"openrouter"},"search":{"state":"ask","readers":["Parallel","Exa"]},"turns":[{"messageId":"msg_1","parts":[{"kind":"text","text":"Berapa kurs dolar hari ini?","marks":[]}],"work":{"workId":"wrk_1","state":"finished","revision":"1"},"reply":{"text":"Saya tidak tahu kurs hari ini, karena saya tidak mencarinya.","files":[],"did":[],"web":{"searches":[],"sources":[],"declined":[],"searchDeclined":true}}}]}}
+  },
+  {
+    "name": "a page that did not come",
+    "request": {"protocol":{"major":1,"minor":0},"operation":"GetChat","channelId":"general"},
+    "reply": {"status":"ok","protocol":{"major":1,"minor":0},"chat":{"channelId":"general","revision":"a011","brain":{"state":"ready","with":"openrouter"},"search":{"state":"on","readers":["Parallel","Exa"]},"turns":[{"messageId":"msg_1","parts":[{"kind":"text","text":"Apa isi www.bank.example?","marks":[]}],"work":{"workId":"wrk_1","state":"finished","revision":"1"},"reply":{"text":"Situs itu tidak menjawab.","files":[],"did":[],"web":{"searches":[],"sources":[],"declined":[],"unread":["www.bank.example"]}}}]}}
+  },
+  {
     "name": "turn search off",
     "request": {"protocol":{"major":1,"minor":0},"operation":"ControlSearch","authorityGeneration":"1","allow":false},
     "reply": {"status":"ok","protocol":{"major":1,"minor":0},"chat":{"channelId":"general","revision":"a008","brain":{"state":"ready","with":"openrouter"},"search":{"state":"off","readers":["Parallel","Exa"]},"turns":[]}}
