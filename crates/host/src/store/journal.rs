@@ -557,6 +557,7 @@ impl Store {
                     (Some(text), _) => Some(Outcome::Done {
                         text,
                         unread: Vec::new(),
+                        web: None,
                         pictures: Vec::new(),
                         made: match kind {
                             Some(Kind::Write | Kind::Run) => files.clone(),

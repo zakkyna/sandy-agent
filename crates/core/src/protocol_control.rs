@@ -1,3 +1,4 @@
+use crate::policy::internet::Answer;
 use crate::protocol::ProtocolVersion;
 use serde::{Deserialize, Serialize};
 
@@ -19,4 +20,30 @@ pub struct ControlWork {
     pub work_id: String,
     pub expected_revision: String,
     pub control: WorkControl,
+}
+
+/// The person's yes or no to one question. It does not move the revision, so
+/// that several questions can be answered one after the other.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AnswerQuestion {
+    pub protocol: ProtocolVersion,
+    pub operation: String,
+    pub command_id: String,
+    pub authority_generation: String,
+    pub question_id: String,
+    /// The revision of the work the question belongs to.
+    pub expected_revision: String,
+    pub answer: Answer,
+}
+
+/// Turns searching on or off for good. It has no command id: repeating one is
+/// harmless.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ControlSearch {
+    pub protocol: ProtocolVersion,
+    pub operation: String,
+    pub authority_generation: String,
+    pub allow: bool,
 }

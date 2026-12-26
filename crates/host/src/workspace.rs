@@ -341,6 +341,8 @@ impl Workspace {
             channel_id,
             revision,
             brain,
+            // Nothing searches yet.
+            search: None,
             turns,
         })
     }
@@ -491,6 +493,10 @@ impl Workspace {
                 },
                 Err(code) => Reply::refused(code),
             },
+            // Nothing is asked yet, so there is no question to answer.
+            Ok(Request::AnswerQuestion(_)) => Reply::refused(RefusalCode::Unavailable),
+            // There is no search yet to turn on or off.
+            Ok(Request::ControlSearch(_)) => Reply::refused(RefusalCode::UnsupportedOperation),
             Err(code) => Reply::refused(code),
         }
     }

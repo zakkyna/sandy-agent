@@ -177,6 +177,8 @@ impl Store {
                                 kind: Kind::parse(&kind)?,
                                 count: (files.len() > 1).then_some(files.len() as u32),
                                 file: files.into_iter().next(),
+                                words: None,
+                                site: None,
                             })
                         })
                 } else {
@@ -197,6 +199,7 @@ impl Store {
                             .map(String::from)
                             .collect(),
                         words_missing,
+                        web: None,
                     });
                 }
                 turn.work = Some(WorkView {
@@ -205,6 +208,7 @@ impl Store {
                     revision: revision.to_string(),
                     doing,
                     trouble: code.and_then(|code| trouble(&code, go_on_at)),
+                    questions: Vec::new(),
                 });
             }
             turns.push(turn);

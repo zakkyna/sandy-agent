@@ -330,6 +330,7 @@ fn list_files(job: &Job, stop: &dyn Cancellation) -> Outcome {
         pictures: Vec::new(),
         made: Vec::new(),
         unread: Vec::new(),
+        web: None,
     }
 }
 
@@ -384,6 +385,7 @@ fn write_file(job: &Job, name: &str, content: &str) -> Result<Outcome, String> {
         pictures: Vec::new(),
         made: vec![name.to_string()],
         unread: Vec::new(),
+        web: None,
     })
 }
 

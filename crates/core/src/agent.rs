@@ -1,5 +1,6 @@
 //! What the loop, a brain and the tools hand to one another.
 use crate::policy::gate::Kind;
+use crate::policy::internet::Reach;
 use crate::ports::{Cancellation, UnixMillis};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -165,6 +166,13 @@ pub trait Tools: Send + Sync {
         Vec::new()
     }
 
+    /// What this call wants from the internet: `run` with the same call sends
+    /// just that and nothing else. None for one that reaches nothing. The error
+    /// is for the brain, when what it asks for can never be reached.
+    fn reaches(&self, _call: &Call) -> Result<Option<Reach>, String> {
+        Ok(None)
+    }
+
     /// Runs one call. When `stop` is set it ends everything it started and
     /// returns. The outcome is then not used.
     fn run(&self, folder: &Path, call: &Call, stop: &dyn Cancellation) -> Outcome;
@@ -194,9 +202,36 @@ pub enum Outcome {
         made: Vec<String>,
         /// Of the files the call is about, those that could not be read.
         unread: Vec<String>,
+        /// What went over the internet. Always there when anything did, also
+        /// when nothing came of it.
+        web: Option<Web>,
     },
-    /// It did not run. In words for the brain.
+    /// It did not run, and nothing left this computer. In words for the brain.
     Refused(String),
+}
+
+/// What one call did on the internet, for the journal and for the person.
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct Web {
+    /// The words of a search. None for a page.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub words: Option<String>,
+    /// The companies that were sent the words, in that order.
+    pub asked: Vec<String>,
+    /// Something was sent and no result or page came of it.
+    pub failed: bool,
+    /// The results of a search, or the page that was opened.
+    pub pages: Vec<Page>,
+    /// Every host that answered for a page, the last one being whose it is.
+    pub hosts: Vec<String>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+pub struct Page {
+    /// As [`crate::policy::address::Address::text`] has it.
+    pub address: String,
+    pub title: String,
 }
 
 /// A picture for the brain to look at.

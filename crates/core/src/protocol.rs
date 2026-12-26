@@ -22,6 +22,8 @@ pub enum Request {
     PutInput(Box<PutInput>),
     SubmitMessage(Box<SubmitMessage>),
     ControlWork(Box<crate::protocol_control::ControlWork>),
+    AnswerQuestion(Box<crate::protocol_control::AnswerQuestion>),
+    ControlSearch(Box<crate::protocol_control::ControlSearch>),
     ControlBrain(Box<ControlBrain>),
 }
 
@@ -454,6 +456,30 @@ pub fn decode_request(bytes: &[u8]) -> Result<Request, RefusalCode> {
                 return Err(RefusalCode::InvalidRequest);
             }
             Ok(Request::ControlWork(Box::new(request)))
+        }
+        "AnswerQuestion" => {
+            let request: crate::protocol_control::AnswerQuestion =
+                serde_json::from_value(value).map_err(|_| RefusalCode::InvalidRequest)?;
+            if ![
+                &request.command_id,
+                &request.authority_generation,
+                &request.question_id,
+                &request.expected_revision,
+            ]
+            .into_iter()
+            .all(|id| valid_id(id))
+            {
+                return Err(RefusalCode::InvalidRequest);
+            }
+            Ok(Request::AnswerQuestion(Box::new(request)))
+        }
+        "ControlSearch" => {
+            let request: crate::protocol_control::ControlSearch =
+                serde_json::from_value(value).map_err(|_| RefusalCode::InvalidRequest)?;
+            if !valid_id(&request.authority_generation) {
+                return Err(RefusalCode::InvalidRequest);
+            }
+            Ok(Request::ControlSearch(Box::new(request)))
         }
         "GetChat" => {
             let request: GetChat =

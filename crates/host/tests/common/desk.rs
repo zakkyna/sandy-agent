@@ -49,6 +49,7 @@ pub fn done(text: &str, made: &[&str]) -> Outcome {
         pictures: Vec::new(),
         made: made.iter().map(|name| name.to_string()).collect(),
         unread: Vec::new(),
+        web: None,
     }
 }
 impl Tools for Bench {
