@@ -310,12 +310,18 @@ impl Store {
             } => (text, false, pictures, unread),
             Outcome::Refused(words) => (words, true, &[], &[]),
         };
+        let web = match outcome {
+            Outcome::Done { web: Some(web), .. } => {
+                Some(serde_json::to_string(web).map_err(|_| RefusalCode::StorageUnavailable)?)
+            }
+            _ => None,
+        };
         let unread = serde_json::json!(unread).to_string();
         let ended = self.change(job, |tx| {
             write(
                 tx,
-                "UPDATE calls SET ended=?4,outcome=?5,refused=?6,files=?7,unread=?8 WHERE work_id=?1 AND step=?2 AND ordinal=?3 AND ended IS NULL",
-                params![job.id, step, ordinal, now.0 as i64, text, refused, files, unread],
+                "UPDATE calls SET ended=?4,outcome=?5,refused=?6,files=?7,unread=?8,web=?9 WHERE work_id=?1 AND step=?2 AND ordinal=?3 AND ended IS NULL",
+                params![job.id, step, ordinal, now.0 as i64, text, refused, files, unread, web],
             )?;
             for (number, picture) in pictures.iter().enumerate() {
                 write(
@@ -543,7 +549,7 @@ impl Store {
             })
         }))?
         .collect())?;
-        let mut calls = err(db.prepare("SELECT ordinal,call_id,tool,arguments,kind,begun IS NOT NULL,files,outcome,refused FROM calls WHERE work_id=?1 AND step=?2 ORDER BY ordinal"))?;
+        let mut calls = err(db.prepare("SELECT ordinal,call_id,tool,arguments,kind,begun IS NOT NULL,files,outcome,refused,web FROM calls WHERE work_id=?1 AND step=?2 ORDER BY ordinal"))?;
         let mut pictures = err(db.prepare("SELECT media_type,bytes,name FROM pictures WHERE work_id=?1 AND step=?2 AND call=?3 ORDER BY ordinal"))?;
         for step in &mut steps {
             step.calls = err(err(calls.query_map(params![work_id, step.seq], |r| {
@@ -557,7 +563,9 @@ impl Store {
                     (Some(text), _) => Some(Outcome::Done {
                         text,
                         unread: Vec::new(),
-                        web: None,
+                        web: r
+                            .get::<_, Option<String>>(9)?
+                            .and_then(|web| serde_json::from_str(&web).ok()),
                         pictures: Vec::new(),
                         made: match kind {
                             Some(Kind::Write | Kind::Run) => files.clone(),

@@ -48,6 +48,27 @@ fn control_exchange_fixtures_match() {
     }
 }
 
+// Misuse: a yes to a question that nobody asked, and a switch for something that
+// is not there. Neither is taken for done, and the work stays as it was.
+#[test]
+fn a_yes_that_nobody_asked_for_allows_nothing() {
+    let desk = Desk::new();
+    desk.ask("Hello", &[]);
+    let before = desk.turns();
+    let version = json!({"major":1,"minor":0});
+    let yes = desk.request(&json!({"protocol":version,"operation":"AnswerQuestion","commandId":"yes","authorityGeneration":"1","questionId":"qst_1","expectedRevision":before[0]["work"]["revision"],"answer":"yes"}));
+    assert_eq!(
+        (&yes["status"], &yes["code"]),
+        (&json!("refused"), &json!("unavailable"))
+    );
+    let on = desk.request(&json!({"protocol":version,"operation":"ControlSearch","authorityGeneration":"1","allow":true}));
+    assert_eq!(
+        (&on["status"], &on["code"]),
+        (&json!("refused"), &json!("unsupported_operation"))
+    );
+    assert_eq!(desk.turns(), before);
+}
+
 // Use: the app sends Pause, loses the reply and sends it again, then asks what
 // came of it.
 #[test]
