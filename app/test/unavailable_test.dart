@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:ui' show Size;
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart' show MenuItemButton;
 import 'package:sandy/client.dart';
 
 import 'chat_test.dart' hide main;
@@ -29,6 +30,94 @@ HostReply _read(Map<String, Object?> brain) => decodeReply({
 });
 
 void main() {
+  // Owner: a person can always inspect AI options before the first connection.
+  testWidgets('AI Agents opens only the offered facts before sign-in', (
+    tester,
+  ) async {
+    for (final (language, label, status) in [
+      ('en-US', 'AI Agents', 'missing'),
+      ('id-ID', 'Agen AI', 'signed_out'),
+    ]) {
+      final (host, opened) = await start(
+        tester,
+        language: language,
+        size: const Size(1280, 800),
+        brain: {'state': status, 'with': 'chatgpt', 'ways': _freeOnly},
+      );
+      const draft = 'Rp75.000, 10.30 WIB';
+      await tester.enterText(byKey('composer'), draft);
+      await tester.pump();
+      expect(byKey('agent-options'), findsOneWidget);
+      expect(
+        find.descendant(of: byKey('agent-options'), matching: find.text(label)),
+        findsOneWidget,
+      );
+      expect(byKey('brain'), findsNothing);
+      expect(byKey('sign-out'), findsNothing);
+      await tester.tap(byKey('agent-options'));
+      await tester.pumpAndSettle();
+      expect(find.text('ChatGPT'), findsNothing);
+      expect(byKey('open-browser'), findsNothing);
+      await tester.tap(find.text('OpenRouter'));
+      await tester.pumpAndSettle();
+      expect(byKey('open-browser'), findsOneWidget);
+      expect(opened.pages, isEmpty);
+      expect(host.controls, isEmpty);
+      expect(find.text(draft), findsWidgets);
+      await tester.ensureVisible(byKey('back'));
+      await tester.tap(byKey('back'));
+      await tester.pumpAndSettle();
+      expect(byKey('start-free'), findsOneWidget);
+    }
+  });
+
+  // Fault: a tap begun before a change cannot select a withdrawn provider.
+  testWidgets('AI Agents rechecks an open menu when a plan disappears', (
+    tester,
+  ) async {
+    final (host, opened) = await start(tester, brain: missing);
+    await tester.tap(byKey('agent-options'));
+    await tester.pumpAndSettle();
+    final oldTap = tester
+        .widget<MenuItemButton>(byKey('agent-chatgpt'))
+        .onPressed!;
+    host.show(brain: {'state': 'missing', 'ways': _freeOnly});
+    await tester.pumpAndSettle();
+    expect(byKey('agent-chatgpt'), findsNothing);
+    expect(byKey('agent-openrouter'), findsOneWidget);
+    oldTap();
+    await tester.pumpAndSettle();
+    host.show(brain: missing);
+    await tester.pumpAndSettle();
+    expect(byKey('open-browser'), findsNothing);
+    expect(byKey('sign-in'), findsOneWidget);
+    expect(opened.pages, isEmpty);
+    expect(host.controls, isEmpty);
+  });
+
+  // Fault: the entry remains reachable with large text at phone width.
+  testWidgets('AI Agents fits a narrow Indonesian header before sign-in', (
+    tester,
+  ) async {
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    final (host, opened) = await start(
+      tester,
+      language: 'id-ID',
+      size: const Size(320, 640),
+      brain: {'state': 'missing', 'ways': _freeOnly},
+    );
+    final rect = tester.getRect(byKey('agent-options'));
+    expect(rect.left, greaterThanOrEqualTo(0));
+    expect(rect.right, lessThanOrEqualTo(320));
+    await tester.tap(byKey('agent-options'));
+    await tester.pumpAndSettle();
+    expect(find.text('OpenRouter'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    expect(host.controls, isEmpty);
+    expect(opened.pages, isEmpty);
+  });
+
   // Owner, U08: the host can withhold a plan even before the first sign-in.
   testWidgets('only the ways offered by the host can open a browser', (
     tester,
