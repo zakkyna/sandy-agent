@@ -405,9 +405,11 @@ fn waiting_question_is_asked_again() {
     let id = desk.turn(0)["messageId"].clone();
     desk.ask("Second", &[]);
     let search = || prepared::call("s", "search_web", json!({"words":"weather"}));
+    // Fault, U28: what it had proposed stood there twice when it began anew.
+    let plan = json!({"text":"Do the first again","at":"07:00","days":"daily"});
     sandy_host::agent::run_until_idle(
         desk.workspace(),
-        &prepared::Prepared::new([search()]),
+        &prepared::Prepared::new([prepared::call("p", "schedule", plan), search()]),
         &desk::Bench::default(),
     );
     let old = desk.answer_to(1, 0, "yes");
@@ -418,7 +420,7 @@ fn waiting_question_is_asked_again() {
     let again = desk.turn(0);
     assert_eq!(again["work"]["state"], "pending");
     assert!(again["work"].get("questions").is_none(), "{again}");
-    let steps = "SELECT (SELECT COUNT(*) FROM steps)+(SELECT COUNT(*) FROM questions)";
+    let steps = "SELECT (SELECT COUNT(*) FROM steps)+(SELECT COUNT(*) FROM questions)+(SELECT COUNT(*) FROM schedules)";
     let steps: i64 = desk.db().query_row(steps, [], |r| r.get(0)).unwrap();
     assert_eq!(steps, 0);
     assert_eq!(desk.request(&old)["status"], "refused");

@@ -112,6 +112,8 @@ pub(crate) fn remove(db: &Connection, id: &str, now: UnixMillis) -> rusqlite::Re
                 "DELETE FROM steps WHERE work_id=?1 AND NOT (speaker='sandy' AND keep IS ?2)",
                 [&*job, journal::SENT],
             )?;
+            // It proposes them again. One that the person turned on is theirs.
+            db.execute("DELETE FROM schedules WHERE turned_on=0 AND message_id=(SELECT message_id FROM work WHERE id=?1)", [&job])?;
             db.execute("UPDATE work SET state=IIF(state='needs_permission','pending',state),revision=revision+1 WHERE id=?1", [&job])?;
             continue;
         }
