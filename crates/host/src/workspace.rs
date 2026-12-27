@@ -102,7 +102,7 @@ fn raise((count, changed): &Signal) {
     changed.notify_all();
 }
 
-struct WorkspaceLock(File);
+pub(crate) struct WorkspaceLock(File);
 
 impl Drop for WorkspaceLock {
     fn drop(&mut self) {
@@ -166,13 +166,8 @@ pub fn open_workspace_with_brain(
     )
 }
 
-fn open(
-    directory: &Path,
-    clock: Box<dyn Clock + Send + Sync>,
-    ids: Box<dyn IdSource>,
-    hook: Box<dyn Fn(&str) + Send + Sync>,
-    brain_url: Option<&str>,
-) -> Result<Workspace, OpenError> {
+/// Holds the workspace, or says with `WouldBlock` that a program has it.
+pub(crate) fn lock(directory: &Path) -> io::Result<WorkspaceLock> {
     let mut builder = DirBuilder::new();
     builder.recursive(true).mode(0o700).create(directory)?;
     let meta = fs::metadata(directory)?;
@@ -202,6 +197,11 @@ fn open(
         }
         Err(std::fs::TryLockError::Error(error)) => return Err(error),
     }
+    Ok(WorkspaceLock(lock))
+}
+
+/// The private file of the database, made when there is none.
+pub(crate) fn database(directory: &Path) -> io::Result<PathBuf> {
     let state = directory.join("state");
     match DirBuilder::new().mode(0o700).create(&state) {
         Ok(()) => {}
@@ -223,6 +223,18 @@ fn open(
     if !db_file.metadata()?.is_file() || db_file.metadata()?.permissions().mode() & 0o077 != 0 {
         return Err(io::Error::other("database must be private"));
     }
+    Ok(path)
+}
+
+fn open(
+    directory: &Path,
+    clock: Box<dyn Clock + Send + Sync>,
+    ids: Box<dyn IdSource>,
+    hook: Box<dyn Fn(&str) + Send + Sync>,
+    brain_url: Option<&str>,
+) -> Result<Workspace, OpenError> {
+    let lock = lock(directory)?;
+    let path = database(directory)?;
     let opened_at = clock.now();
     let new_ids = ids
         .id("ws_")
@@ -260,7 +272,7 @@ fn open(
         signal,
         connection,
         jobs,
-        _lock: WorkspaceLock(lock),
+        _lock: lock,
     })
 }
 
@@ -300,10 +312,7 @@ impl Workspace {
     }
     /// The owner on this computer, who may use every channel that exists.
     pub fn local_session(&self) -> Result<Session, RefusalCode> {
-        Ok(Session {
-            grants: self.store.channels()?,
-            ..Session::owner()
-        })
+        self.store.session()
     }
     pub fn query(&self, session: &Session, query: Query) -> Reply {
         if self.closed.load(Ordering::SeqCst) {
@@ -335,7 +344,7 @@ impl Workspace {
     fn chat(&self, session: &Session, channel_id: String) -> Result<ChatView, RefusalCode> {
         // Read first: the answer is in the turns before its words are gone here.
         let writing = self.writing.shown();
-        let mut turns = self.store.turns(session, &channel_id)?;
+        let (authority_generation, mut turns) = self.store.turns(session, &channel_id)?;
         if let Some((work_id, words)) = writing
             && let Some(work) = turns
                 .iter_mut()
@@ -363,6 +372,7 @@ impl Workspace {
         Ok(ChatView {
             channel_id,
             revision,
+            authority_generation,
             brain,
             search: Some(search),
             turns,
@@ -577,11 +587,17 @@ impl Workspace {
             .strip_prefix("sha256:")
             .ok_or(RefusalCode::InvalidRequest)?;
         if let Some((size, stored)) = self.store.input(session, request)? {
-            return if size == request.size && stored == digest {
-                Ok(state(size, TransferState::Available))
-            } else {
-                Err(RefusalCode::Conflict)
+            if size != request.size || stored != digest {
+                return Err(RefusalCode::Conflict);
+            }
+            let artifact = Artifact {
+                digest: stored,
+                size,
             };
+            // One that is gone or damaged is taken again.
+            if self.files.open(&artifact).is_ok() {
+                return Ok(state(size, TransferState::Available));
+            }
         }
         let key = serde_json::to_vec(&(
             &session.actor,
@@ -612,7 +628,7 @@ impl Workspace {
                 .lock()
                 .map_err(|_| RefusalCode::StorageUnavailable)?;
             let staged = self.files.stage(&bytes).map_err(storage)?;
-            self.files.promote(staged).map_err(storage)?;
+            self.files.put_back(staged).map_err(storage)?;
             self.store.hook("after_input_promote");
             self.store
                 .record_input(&session.actor, request, digest, self.clock.now())?;

@@ -114,12 +114,22 @@ class _Copy {
 }
 
 class Outbox extends ChangeNotifier {
-  Outbox(this.store, {this.transfer, this.onSend, this.onReply, this.onGone}) {
+  Outbox(
+    this.store, {
+    this.transfer,
+    this.onSend,
+    this.onReply,
+    this.onGone,
+    this.generation,
+  }) {
     requests.addAll(store.outbox().map(SavedRequest.new));
     _subscription = transfer?.updates.listen(_news);
   }
   final DraftStore store;
   final Transfer? transfer;
+
+  /// The one that the chat named last. See [ChatReply.authorityGeneration].
+  final String Function()? generation;
   final SendHandler? onSend;
   final void Function(HostReply)? onReply;
 
@@ -347,7 +357,7 @@ class Outbox extends ChangeNotifier {
         .where((f) => copyOf(r, f).state == CopyState.stopped)
         .toList();
     if (files.isEmpty && statusOf(r) != RequestStatus.saved) return false;
-    final json = _noted(r, true);
+    final json = _renew(_noted(r, true));
     if (!_write(requests, changed: r, json: json)) return false;
     r.json = json;
     r.wanted = true;
@@ -360,13 +370,26 @@ class Outbox extends ChangeNotifier {
     return true;
   }
 
+  /// After a restore the program refuses what was written before it for ever, so
+  /// a press of the person sends it anew. The message stays the same one: the
+  /// restored chat may hold it already.
+  Map<String, Object?> _renew(Map<String, Object?> json) {
+    final now = generation?.call();
+    if (now == null || json['authorityGeneration'] == now) return json;
+    return {...json, 'commandId': newId(), 'authorityGeneration': now};
+  }
+
   bool retry(String key, String id) {
     final r = _find(key);
     if (r == null || _locked(r)) return false;
     final files = r.files.where(
       (f) => f.id == id && copyOf(r, f).state == CopyState.failed,
     );
-    if (files.isEmpty || !_write(requests)) return false;
+    final json = _renew(r.json);
+    if (files.isEmpty || !_write(requests, changed: r, json: json)) {
+      return false;
+    }
+    r.json = json;
     r.wanted = true;
     _start(r, files.first);
     _changed();
@@ -389,11 +412,10 @@ class Outbox extends ChangeNotifier {
         ? r.content!.without(id)
         : r.content!.swapped(id, next);
     if (c.isEmpty) return _editing == null && _take(r);
-    final json = _content({
-      ...r.json,
-      'commandId': newId(),
-      'clientMessageId': newId(),
-    }, c);
+    final json = _content(
+      _renew({...r.json, 'commandId': newId(), 'clientMessageId': newId()}),
+      c,
+    );
     if (!_write(requests, changed: r, json: json)) return false;
     r.json = json;
     r.content = c;
@@ -613,6 +635,10 @@ class Outbox extends ChangeNotifier {
       r.json = _marked(r, false);
       _write(requests);
     } else if (reply is RefusedReply || reply is UpdateNeededReply) {
+      // Written before a restore: nothing is wrong with it, and Send renews it.
+      if (reply case RefusedReply(code: 'expired')) {
+        reply = null;
+      }
       r.answer = reply;
       r.json = _marked(r, false);
       // Turned down, it does not go again by itself.

@@ -667,3 +667,52 @@ fn finishes_the_job_before_it_ends_with_the_app_closed() {
     let (_next, path) = start(workspace.path(), runtime.path());
     assert_eq!(chat(&path)["turns"][0]["work"]["state"], "finished");
 }
+
+// Fault: restore stops a connected host, and the next host opens the restored chat.
+#[test]
+fn restore_stops_connected_host_and_next_host_opens_chat() {
+    use sandy_core::ports::{Clock, UnixMillis};
+    struct ClockNow;
+    impl Clock for ClockNow {
+        fn now(&self) -> UnixMillis {
+            UnixMillis(1)
+        }
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let source = tmp.path().join("source");
+    drop(sandy_host::workspace::open_workspace(&source, ClockNow).unwrap());
+    let db = rusqlite::Connection::open(source.join("state/workspace.db")).unwrap();
+    db.execute("INSERT INTO messages(id,workspace_id,channel_id,actor,client_message_id,fingerprint,parts,created) SELECT 'm',id,'general','a','m','f','[{\"kind\":\"text\",\"text\":\"restored\",\"marks\":[]}]',1 FROM workspace", []).unwrap();
+    drop(db);
+    let archive = tmp.path().join("backup");
+    let output = Command::new(PROGRAM)
+        .arg("backup")
+        .arg("--workspace")
+        .arg(&source)
+        .arg("--to")
+        .arg(&archive)
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    let destination = tmp.path().join("destination");
+    let runtime = tmp.path().join("runtime");
+    let (mut host, endpoint) = start(&destination, &runtime);
+    let _connected = UnixStream::connect(endpoint).unwrap();
+    let output = Command::new(PROGRAM)
+        .arg("restore")
+        .arg("--workspace")
+        .arg(&destination)
+        .arg("--from")
+        .arg(&archive)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stdout)
+    );
+    assert!(host.0.wait().unwrap().success());
+    let (_new_host, endpoint) = start(&destination, &runtime);
+    let result = query(&endpoint);
+    assert_eq!(result["chat"]["turns"][0]["parts"][0]["text"], "restored");
+}

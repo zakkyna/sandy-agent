@@ -34,6 +34,9 @@ class FakeHost implements HostClient {
   /// Null from a program that cannot search.
   Map<String, Object?>? search;
   List<Object?> turns = const [];
+
+  /// Another one after a restore.
+  String authority = '1';
   int _revision = 0;
 
   /// The answer to a sign-in.
@@ -51,6 +54,7 @@ class FakeHost implements HostClient {
     'chat': {
       'channelId': 'general',
       'revision': '$_revision',
+      'authorityGeneration': authority,
       'brain': brain,
       'search': ?search,
       'turns': turns,
@@ -272,6 +276,34 @@ void main() {
     chat.take(reply);
     await pumpEventQueue();
     expect(chat.pictures.values.single, isA<MemoryImage>());
+  });
+
+  // Fault: a restored file can have an ID that was already pictured.
+  test('restored pictures are requested again', () async {
+    final host = FakeHost()
+      ..turns = [
+        turn(
+          'm1',
+          'Draw it',
+          work: work('finished'),
+          reply: answer(
+            'Here.',
+            files: [file('chart.svg', 'image/svg+xml', pages: 1)],
+          ),
+        ),
+      ];
+    final chat = Chat(host);
+    addTearDown(chat.dispose);
+    final reply = await host.exchange({'operation': 'GetChat'}) as ChatReply;
+    chat.take(reply);
+    await pumpEventQueue();
+    expect(chat.pictures, isNotEmpty);
+    chat.restored();
+    expect(chat.pictures, isEmpty);
+    chat.take(reply);
+    await pumpEventQueue();
+    expect(host.asked.where((r) => r['operation'] == 'ReadFile'), hasLength(2));
+    expect(chat.pictures, isNotEmpty);
   });
 
   // Use: the first start. The box, and the one step to connect, are in view on

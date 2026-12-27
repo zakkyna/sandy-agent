@@ -61,13 +61,19 @@ class LocalFiles implements FileSource {
 
 /// Copies attached files to the work program.
 class HostTransfer implements Transfer {
-  HostTransfer(this.host);
+  HostTransfer(this.host, {this.authority = _first});
   final HostClient host;
+
+  /// The one that the chat named last. See [ChatReply.authorityGeneration].
+  final String Function() authority;
+  static String _first() => '1';
   final _updates = StreamController<TransferUpdate>.broadcast();
   final _wanted = <String>{};
 
+  /// Another one after a restore, because the files it had are not there now.
   @override
-  String get computer => thisComputer;
+  String get computer =>
+      authority() == '1' ? thisComputer : '$thisComputer:${authority()}';
 
   @override
   Stream<TransferUpdate> get updates => _updates.stream;
@@ -100,6 +106,7 @@ class HostTransfer implements Transfer {
       );
     }
 
+    final generation = authority();
     final source = File(file.handle);
     final Uint8List bytes;
     try {
@@ -121,7 +128,7 @@ class HostTransfer implements Transfer {
       try {
         reply = await host.exchange(
           putInput(
-            authorityGeneration: localAuthority,
+            authorityGeneration: generation,
             itemId: file.id,
             version: file.version,
             name: name,
@@ -248,7 +255,7 @@ class LocalKeeper implements Keeper {
   const LocalKeeper({
     this.askFile = _askFile,
     this.askFolder = getDirectoryPath,
-    this.nameOf = _nameOnMac,
+    this.nameOf = nameOnMac,
   });
 
   /// The place for one file, offered as [name].
@@ -264,7 +271,7 @@ class LocalKeeper implements Keeper {
   static Future<String?> _askFile(String name) async =>
       (await getSaveLocation(suggestedName: name))?.path;
 
-  static Future<String?> _nameOnMac(String path) async {
+  static Future<String?> nameOnMac(String path) async {
     try {
       return await const MethodChannel('sandy/files')
           .invokeMethod<String>('displayName', path);
@@ -273,6 +280,19 @@ class LocalKeeper implements Keeper {
     } on PlatformException {
       return null;
     }
+  }
+
+  /// The folder at [path] as the person knows it.
+  static Future<String> folderName(
+    String path, {
+    Future<String?> Function(String) nameOf = nameOnMac,
+  }) async {
+    final called = await nameOf(path);
+    return called != null && called.isNotEmpty
+        ? called
+        : path
+              .split('/')
+              .lastWhere((part) => part.isNotEmpty, orElse: () => '/');
   }
 
   @override
@@ -327,11 +347,8 @@ class LocalKeeper implements Keeper {
       rethrow;
     }
     final first = files.first.folder.split('/').first;
-    final called = await nameOf(into);
     return (
-      folder: called != null && called.isNotEmpty
-          ? called
-          : into.split('/').lastWhere((p) => p.isNotEmpty, orElse: () => '/'),
+      folder: await folderName(into, nameOf: nameOf),
       renamed: renamed,
       // Of several, the first folder or file in the chosen one.
       show: one || first.isEmpty ? written.first.path : '$into/$first',

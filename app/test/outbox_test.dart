@@ -29,6 +29,93 @@ class FailingStore extends DraftStore {
 }
 
 void main() {
+  // Fault: a saved request predates the restored chat's authority.
+  test('Send renews only an old generation', () {
+    var generation = '1';
+    final store = DraftStore(tempDir());
+    final box = Outbox(store, generation: () => generation);
+    addTearDown(box.dispose);
+    box.add(
+      {...request, 'authorityGeneration': '1'},
+      const Content('Hello'),
+      send: false,
+    );
+    final r = box.requests.single;
+    generation = '2';
+    expect(box.resume(r.key), isTrue);
+    expect(r.json['authorityGeneration'], '2');
+    expect(r.json['commandId'], isNot('c'));
+    // The restored chat may hold it, and then it is not sent a second time.
+    expect(r.id, 'm');
+    expect(store.outbox().single['commandId'], r.json['commandId']);
+    final command = r.json['commandId'];
+    r.wanted = false;
+    expect(box.resume(r.key), isTrue);
+    expect(r.json['commandId'], command);
+  });
+
+  // Fault: a restore came between writing a request and sending it.
+  test('a request from before a restore waits for Send', () async {
+    var generation = '1';
+    final replies = <HostReply>[];
+    final box = Outbox(
+      DraftStore(tempDir()),
+      generation: () => generation,
+      onSend: (frozen) async => frozen['authorityGeneration'] == generation
+          ? const SentReply('c', 'message')
+          : const RefusedReply('expired'),
+      onReply: replies.add,
+    );
+    addTearDown(box.dispose);
+    generation = '2';
+    box.add({...request, 'authorityGeneration': '1'}, const Content('Hello'));
+    await Future<void>.delayed(Duration.zero);
+    final r = box.requests.single;
+    expect(box.statusOf(r), RequestStatus.saved);
+    expect(replies, isEmpty);
+    box.reached();
+    expect(box.statusOf(r), RequestStatus.saved);
+    box.resume(r.key);
+    await Future<void>.delayed(Duration.zero);
+    expect(box.statusOf(r), RequestStatus.sent);
+  });
+
+  // Fault: a restore broke off the way of a file to the program.
+  test('trying a file again after a restore renews the request', () {
+    final transfer = ManualTransfer();
+    final store = DraftStore(tempDir());
+    var generation = '1';
+    final box = Outbox(store, transfer: transfer, generation: () => generation);
+    addTearDown(box.dispose);
+    box.add({...request, 'authorityGeneration': '1'}, content);
+    transfer.tell(
+      TransferUpdate(
+        transfer.started.single.$1,
+        'failed',
+        detail: 'interrupted',
+      ),
+    );
+    generation = '2';
+    final r = box.requests.single;
+    expect(box.retry(r.key, file.id), isTrue);
+    expect(r.json['authorityGeneration'], '2');
+    expect(store.outbox().single['authorityGeneration'], '2');
+  });
+
+  // Fault: changing a file after restore must use the current authority.
+  test('editing a file renews the old generation', () {
+    final store = DraftStore(tempDir());
+    final box = Outbox(store, generation: () => '2');
+    addTearDown(box.dispose);
+    box.add({...request, 'authorityGeneration': '1'}, content, send: false);
+    final r = box.requests.single;
+    expect(box.replaceFile(r.key, file.id, file), isTrue);
+    expect(r.json['authorityGeneration'], '2');
+    expect(r.id, isNot('m'));
+    expect(r.json['commandId'], isNot('c'));
+    expect(store.outbox().single['authorityGeneration'], '2');
+  });
+
   // Fault: the program could not be reached. Saying the request arrived would
   // lose it.
   test('an unreachable program has received nothing', () async {

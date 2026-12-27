@@ -68,6 +68,17 @@ impl Files {
         Ok(())
     }
 }
+impl Files {
+    /// Stores a file, also over one that was damaged here.
+    pub(crate) fn put_back(&self, staged: Staged) -> io::Result<()> {
+        if self.open(&staged.artifact).is_err() {
+            let target = self.objects.join(&staged.artifact.digest);
+            staged.file.persist(target).map_err(|e| e.error)?;
+            self.flush(&File::open(&self.objects)?)?;
+        }
+        Ok(())
+    }
+}
 impl Artifacts for Files {
     type Staged = Staged;
     fn stage(&self, bytes: &[u8]) -> io::Result<Staged> {
@@ -102,27 +113,35 @@ impl Artifacts for Files {
         Ok(staged.artifact)
     }
     fn open(&self, artifact: &Artifact) -> io::Result<Vec<u8>> {
-        if artifact.digest.len() != 64
-            || !artifact
-                .digest
-                .bytes()
-                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-        {
-            return Err(io::Error::other("invalid digest"));
-        }
-        let mut file = OpenOptions::new()
-            .read(true)
-            .custom_flags(nix::libc::O_NOFOLLOW)
-            .open(self.objects.join(&artifact.digest))?;
-        let meta = file.metadata()?;
-        if !meta.is_file() || meta.permissions().mode() & 0o777 != 0o400 {
-            return Err(io::Error::other("invalid artifact"));
-        }
-        let mut bytes = Vec::new();
-        file.read_to_end(&mut bytes)?;
-        if bytes.len() as u64 != artifact.size || digest(&bytes) != artifact.digest {
-            return Err(io::Error::other("artifact mismatch"));
-        }
-        Ok(bytes)
+        read_object(&self.objects, artifact)
     }
+}
+
+pub(crate) fn open_object(workspace: &Path, artifact: &Artifact) -> io::Result<Vec<u8>> {
+    read_object(&workspace.join("files/objects"), artifact)
+}
+
+fn read_object(objects: &Path, artifact: &Artifact) -> io::Result<Vec<u8>> {
+    if artifact.digest.len() != 64
+        || !artifact
+            .digest
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    {
+        return Err(io::Error::other("invalid digest"));
+    }
+    let mut file = OpenOptions::new()
+        .read(true)
+        .custom_flags(nix::libc::O_NOFOLLOW)
+        .open(objects.join(&artifact.digest))?;
+    let meta = file.metadata()?;
+    if !meta.is_file() || meta.permissions().mode() & 0o777 != 0o400 {
+        return Err(io::Error::other("invalid artifact"));
+    }
+    let mut bytes = Vec::new();
+    file.read_to_end(&mut bytes)?;
+    if bytes.len() as u64 != artifact.size || digest(&bytes) != artifact.digest {
+        return Err(io::Error::other("artifact mismatch"));
+    }
+    Ok(bytes)
 }

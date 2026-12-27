@@ -2,7 +2,7 @@ mod chat;
 mod control;
 mod inputs;
 pub(crate) mod journal;
-mod migrate;
+pub(crate) mod migrate;
 pub use migrate::Newer;
 mod questions;
 
@@ -241,6 +241,19 @@ impl Store {
         let mut statement = err(db.prepare("SELECT id FROM channels"))?;
         err(err(statement.query_map([], |r| r.get(0)))?.collect())
     }
+    /// The owner at this computer, with what the workspace allows now.
+    pub fn session(&self) -> Result<Session, RefusalCode> {
+        let grants = self.channels()?;
+        let db = self.db()?;
+        let authority_generation = ReadTx(&db)
+            .authority()
+            .map_err(|_| RefusalCode::StorageUnavailable)?;
+        Ok(Session {
+            grants,
+            authority_generation,
+            ..Session::owner()
+        })
+    }
     /// The channels of the owner, when the session is still good.
     pub fn authorize(&self, session: &Session, authority: &str) -> Result<(), RefusalCode> {
         let db = self.db()?;
@@ -267,7 +280,10 @@ impl Store {
     ) -> Result<Receipt, RefusalCode> {
         let body = serde_json::to_value(request).map_err(|_| RefusalCode::InvalidRequest)?;
         let fingerprint = Sha256Fingerprint.fingerprint(&body)?;
-        let mut message_body = body.clone();
+        // A message sent again after a restore is the same message. It counts as
+        // one of the first generation, as every stored fingerprint did until then.
+        let mut message_body = body;
+        message_body["authorityGeneration"] = "1".into();
         message_body
             .as_object_mut()
             .ok_or(RefusalCode::InvalidRequest)?
@@ -412,4 +428,34 @@ impl Store {
         err(tx.commit())?;
         Ok(count)
     }
+}
+
+/// The newest migration that [`quiet`] was checked against.
+pub const QUIET_CHECKED_MIGRATION: i64 = 8;
+
+/// Makes a copy of the workspace safe to open: no permission is left in it and no
+/// job goes on by itself. The person sees what they saw before.
+pub fn quiet(db: &mut Connection, new_authority: &str) -> rusqlite::Result<()> {
+    db.pragma_update(None, "secure_delete", true)?;
+    db.pragma_update(None, "foreign_keys", true)?;
+    let tx = db.transaction()?;
+    let jobs: Vec<String> = {
+        let mut statement =
+            tx.prepare("SELECT id FROM work WHERE state NOT IN ('finished','stopped')")?;
+        let rows = statement.query_map([], |row| row.get(0))?;
+        rows.collect::<rusqlite::Result<_>>()?
+    };
+    for job in jobs {
+        questions::keep_sent(&tx, &job)?;
+        tx.execute(
+            "DELETE FROM steps WHERE work_id=?1 AND NOT (speaker='sandy' AND keep IS ?2)",
+            params![job, journal::SENT],
+        )?;
+    }
+    tx.execute_batch("DELETE FROM lasting; DELETE FROM questions WHERE answer IS NULL OR answer='yes'; UPDATE work SET state='paused', revision=revision+1, trouble=NULL, go_on_at=NULL WHERE state NOT IN ('finished','stopped');")?;
+    tx.execute(
+        "UPDATE workspace SET authority_generation=?1, restored=(SELECT COALESCE(MAX(seq),0) FROM messages)",
+        [new_authority],
+    )?;
+    tx.commit()
 }

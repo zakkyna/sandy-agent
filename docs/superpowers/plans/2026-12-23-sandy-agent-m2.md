@@ -75,6 +75,8 @@ Stays.
 - **Shown in the app.** Back up, forget something and remove a phone, restore, and check both.
 - **Not proven** without a second computer: a real move.
 
+**Evidence, 27 December 2026.** Built: `crates/host/src/backup.rs`, `restore.rs` and `app/lib/backups.dart`. The tests are in `crates/host/tests/backup.rs`, `restore.rs` and `app/test/backup_test.dart`. Nothing can be forgotten and no phone can be paired yet, so T07 and T10b bring those two rules and their tests.
+
 ## T10 Control one computer from a phone
 
 ### T10a Decide whether a route is viable

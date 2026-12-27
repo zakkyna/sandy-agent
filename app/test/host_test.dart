@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:sandy/backup.dart';
 import 'package:sandy/client.dart';
 import 'package:sandy/computer.dart';
 import 'package:sandy/draft.dart';
@@ -48,6 +49,22 @@ class DownHost implements HostClient {
   }
 }
 
+class CopyHost implements HostClient {
+  final authorities = <Object?>[];
+  @override
+  Stream<HostReply> get updates => const Stream.empty();
+  @override
+  Future<HostReply> exchange(Map<String, Object?> request) async {
+    authorities.add(request['authorityGeneration']);
+    return InputReply(
+      request['itemId'] as String,
+      request['version'] as String,
+      request['size'] as int,
+      true,
+    );
+  }
+}
+
 void main() {
   // These run the real program, which SANDY_HOST names. A socket path has to be
   // short, which the usual temporary directory is not.
@@ -62,6 +79,39 @@ void main() {
       Directory('${dir.path}/run'),
     ),
   );
+
+  /// Stands in for the program, with an empty chat under the authority that
+  /// [authority] gives for each request. Gives its place.
+  Future<String> standIn(String Function(Map request) authority) async {
+    final path = '${dir.path}/stand-in.sock';
+    final server = await ServerSocket.bind(
+      InternetAddress(path, type: InternetAddressType.unix),
+      0,
+    );
+    addTearDown(server.close);
+    server.listen(
+      (socket) => socket
+          .cast<List<int>>()
+          .transform(utf8.decoder)
+          .transform(const LineSplitter())
+          .listen(
+            (line) => socket.writeln(
+              jsonEncode({
+                'protocol': {'major': 1, 'minor': 0},
+                'status': 'ok',
+                'chat': {
+                  'revision': '1',
+                  'authorityGeneration': authority(jsonDecode(line) as Map),
+                  'brain': {'state': 'missing'},
+                  'turns': [],
+                },
+              }),
+            ),
+          ),
+    );
+    return path;
+  }
+
   setUp(() => dir = Directory('/tmp').createTempSync('sandy'));
   tearDown(() {
     if (File('${dir.path}/workspace/host.lock').existsSync()) {
@@ -71,6 +121,170 @@ void main() {
   });
 
   Matcher answered() => isA<ChatReply>();
+
+  // Fault: the restored chat can have the same revision as the previous one.
+  test('a changed authority is told with the same revision', () async {
+    final names = ['1', 'new'];
+    final path = await standIn(
+      (_) => names.length > 1 ? names.removeAt(0) : names.single,
+    );
+    final told = await SocketHost(() async => path).updates
+        .cast<ChatReply>()
+        .take(2)
+        .toList()
+        .timeout(const Duration(seconds: 6));
+    expect(told.map((reply) => reply.authorityGeneration), ['1', 'new']);
+  });
+
+  // Fault: polling started a program on a workspace that was being restored.
+  test('while alone runs nobody asks or starts the program', () async {
+    final order = <String>[];
+    var launches = 0;
+    final path = await standIn((request) {
+      order.add(request['channelId'] as String);
+      return '1';
+    });
+    final host = SocketHost(() async {
+      launches++;
+      return path;
+    });
+    final replies = StreamIterator(host.updates);
+    addTearDown(replies.cancel);
+    await replies.moveNext().timeout(const Duration(seconds: 5));
+    order.clear();
+    final before = host.exchange({...getChat, 'channelId': 'before'});
+    final alone = host.alone(() async {
+      order.add('begins');
+      // Longer than the pause between two looks at the chat.
+      await Future<void>.delayed(const Duration(milliseconds: 2300));
+      order.add('ends');
+      throw StateError('it failed');
+    });
+    final after = host.exchange({...getChat, 'channelId': 'after'});
+    await before;
+    expect(launches, 1);
+    await expectLater(alone, throwsStateError);
+    await after;
+    expect(order.take(4), ['before', 'begins', 'ends', 'after']);
+    expect(launches, 2);
+    // The chat is told again, although it is the same.
+    expect(
+      await replies.moveNext().timeout(const Duration(seconds: 5)),
+      isTrue,
+    );
+  });
+
+  // Fault: a file copied before a restore must be copied again afterwards.
+  test('editing copies the file to the restored workspace again', () async {
+    var authority = '1';
+    final host = CopyHost();
+    final transfer = HostTransfer(host, authority: () => authority);
+    final file = File('${dir.path}/input')..writeAsStringSync('hello');
+    final content = Content('file', [], [], [
+      Ref(
+        kind: 'attachment',
+        id: 'i',
+        version: '1',
+        label: 'input',
+        size: 5,
+        handle: file.path,
+      ),
+    ]);
+    final box = Outbox(
+      DraftStore(Directory('${dir.path}/drafts')),
+      transfer: transfer,
+    );
+    addTearDown(box.dispose);
+    final first = transfer.updates.firstWhere((u) => u.state == 'available');
+    box.add({'authorityGeneration': '1', 'clientMessageId': 'm'}, content);
+    await first.timeout(const Duration(seconds: 5));
+    await Future<void>.delayed(Duration.zero);
+    final old = box.requests.single;
+    expect(old.files.single.elsewhere(transfer.computer), isFalse);
+    authority = 'restored';
+    expect(old.files.single.elsewhere(transfer.computer), isTrue);
+    final second = transfer.updates.firstWhere((u) => u.state == 'available');
+    expect(box.beginEdit(old.key), isTrue);
+    expect(
+      box.replace('m', {
+        'authorityGeneration': authority,
+        'clientMessageId': 'next',
+      }, old.content!),
+      isTrue,
+    );
+    await second.timeout(const Duration(seconds: 5));
+    expect(host.authorities, ['1', 'restored']);
+  });
+
+  // Use U18: restore a saved chat and continue in it.
+  test('real backup and restore brings back the saved chat', () async {
+    final host = app();
+    final workspace = Directory('${dir.path}/workspace');
+    final backups = HostBackups(workspace, host);
+    Future<HostReply> send(String id, String authority) => host.exchange({
+      'protocol': {'major': 1, 'minor': 0},
+      'operation': 'SubmitMessage',
+      'commandId': id,
+      'authorityGeneration': authority,
+      'channelId': 'general',
+      'clientMessageId': id,
+      'draft': {'draftId': id, 'revision': '1'},
+      'parts': [
+        {'kind': 'text', 'text': id, 'marks': []},
+      ],
+    });
+    expect(await send('first', '1'), isA<SentReply>());
+    final archive = '${dir.path}/saved.sandybackup';
+    expect(await backups.save(archive), isA<BackupInfo>());
+    expect(await send('second', '1'), isA<SentReply>());
+    final kept = '${dir.path}/kept.sandybackup';
+    final info = await backups.check(archive) as BackupInfo;
+    expect((info.messages, info.files, info.leftOut), (1, 0, 0));
+    expect(DateTime.now().difference(info.time!).inMinutes, 0);
+    final restored = await backups.restore(archive, kept) as BackupRestored;
+    expect((restored.kept, restored.setAside), (true, null));
+    expect(File(kept).existsSync(), isTrue);
+    final again = await backups.restore(archive, kept) as BackupRefused;
+    expect((again.why, again.kept), ('keep_exists', false));
+    final chat = await host.exchange(getChat) as ChatReply;
+    expect(chat.turns, hasLength(1));
+    expect(await send('third', chat.authorityGeneration), isA<SentReply>());
+  });
+
+  // Fault: the program is killed after the restore, before it can say so.
+  test('an end without an answer names the file that was kept', () async {
+    final host = app();
+    final workspace = Directory('${dir.path}/workspace');
+    expect(
+      await host.exchange({
+        'protocol': {'major': 1, 'minor': 0},
+        'operation': 'SubmitMessage',
+        'commandId': 'first',
+        'authorityGeneration': '1',
+        'channelId': 'general',
+        'clientMessageId': 'first',
+        'draft': {'draftId': 'first', 'revision': '1'},
+        'parts': [
+          {'kind': 'text', 'text': 'first', 'marks': []},
+        ],
+      }),
+      isA<SentReply>(),
+    );
+    final archive = '${dir.path}/saved.sandybackup';
+    await HostBackups(workspace, host).save(archive);
+    final silent = '${dir.path}/silent';
+    File(silent).writeAsStringSync(
+      '#!/bin/sh\n"${Platform.environment['SANDY_HOST']}" "\$@" > /dev/null\n',
+    );
+    Process.runSync('chmod', ['+x', silent]);
+    final backups = HostBackups(workspace, host, silent);
+    final kept = '${dir.path}/kept.sandybackup';
+    for (final there in [true, false]) {
+      final said = await backups.restore(archive, kept) as BackupRefused;
+      expect((said.why, said.kept), ('no_answer', there));
+    }
+    expect((await host.exchange(getChat) as ChatReply).turns, hasLength(1));
+  });
 
   // Use: the person opens the app and the chat is there.
   test('starts the program and asks for General', () async {

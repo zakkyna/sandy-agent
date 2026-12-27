@@ -30,6 +30,11 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
         "007-chat-box.sql",
         include_str!("migrations/007-chat-box.sql"),
     ),
+    (
+        8,
+        "008-restored.sql",
+        include_str!("migrations/008-restored.sql"),
+    ),
 ];
 
 fn digest(text: &str) -> String {
@@ -48,6 +53,8 @@ impl std::fmt::Display for Newer {
     }
 }
 impl std::error::Error for Newer {}
+
+const TABLE: &str = "CREATE TABLE IF NOT EXISTS schema_migrations (version INTEGER PRIMARY KEY, name TEXT NOT NULL, sha256 TEXT NOT NULL, applied_at INTEGER NOT NULL) STRICT;";
 
 pub fn validate(db: &Connection) -> io::Result<()> {
     let exists: bool = db.query_row("SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='schema_migrations')", [], |r| r.get(0)).map_err(io::Error::other)?;
@@ -76,6 +83,33 @@ pub fn validate(db: &Connection) -> io::Result<()> {
     Ok(())
 }
 
+/// As [`validate`], and nothing was added to it, left out or changed: it is what
+/// the same migrations make in a new database.
+pub fn validate_whole(db: &Connection) -> io::Result<()> {
+    validate(db)?;
+    let made = |db: &Connection| -> rusqlite::Result<Vec<(String, Option<String>)>> {
+        db.prepare("SELECT name,sql FROM sqlite_schema ORDER BY name")?
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect()
+    };
+    let last: i64 = db
+        .query_row("SELECT max(version) FROM schema_migrations", [], |r| {
+            r.get(0)
+        })
+        .map_err(io::Error::other)?;
+    let new = Connection::open_in_memory().map_err(io::Error::other)?;
+    new.execute_batch(TABLE).map_err(io::Error::other)?;
+    for (version, _, sql) in MIGRATIONS {
+        if *version <= last {
+            new.execute_batch(sql).map_err(io::Error::other)?;
+        }
+    }
+    if made(db).map_err(io::Error::other)? != made(&new).map_err(io::Error::other)? {
+        return Err(io::Error::other("incompatible workspace schema"));
+    }
+    Ok(())
+}
+
 pub fn migrate(
     db: &mut Connection,
     now: u64,
@@ -86,7 +120,7 @@ pub fn migrate(
         let tx = db
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(io::Error::other)?;
-        tx.execute_batch("CREATE TABLE IF NOT EXISTS schema_migrations (version INTEGER PRIMARY KEY, name TEXT NOT NULL, sha256 TEXT NOT NULL, applied_at INTEGER NOT NULL) STRICT;").map_err(io::Error::other)?;
+        tx.execute_batch(TABLE).map_err(io::Error::other)?;
         let exists: bool = tx
             .query_row(
                 "SELECT EXISTS(SELECT 1 FROM schema_migrations WHERE version=?1)",

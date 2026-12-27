@@ -90,11 +90,11 @@ Unit numbers are fixed because the owner's goal counts them. A retired or merged
 | [T06a](2026-12-23-sandy-agent-m1.md#t06a-rehearse-auto-find-the-right-tools) | retired | Covered by piece 3 and T15a |
 | [T07](2026-12-23-sandy-agent-m2.md#t07-enforce-permissions-through-memory-and-search) | open | `find` and `remember` tools |
 | [T08a](2026-12-23-sandy-agent-m2.md#t08a-establish-feasibility-before-spending-on-packaging) | screened | Only a brain that passes the exam |
-| [T08b](2026-12-23-sandy-agent-m2.md#t08b-integrate-the-desktop-without-widening-access) | open | Installable, confined app |
+| [T08b](2026-12-23-sandy-agent-m2.md#t08b-integrate-the-desktop-without-widening-access) | merged, other Macs unproven | Installable, confined app |
 | [T08c](2026-12-23-sandy-agent-m2.md#t08c-grade-the-installed-experience) | open | Becomes the exam |
 | [T08d](2026-12-23-sandy-agent-m2.md#t08d-package-the-optional-linux-host) | open, late | Linux server |
 | [T08e](2026-12-23-sandy-agent-m2.md#t08e-install-a-reviewed-test-package-in-isolation) | merged into T15a | Kind install |
-| [T09](2026-12-23-sandy-agent-m2.md#t09-restore-data-without-reviving-authority) | open | Stays |
+| [T09](2026-12-23-sandy-agent-m2.md#t09-restore-data-without-reviving-authority) | built | Forgotten text joins with T07, removed phones with T10b |
 | [T10a](2026-12-23-sandy-agent-m2.md#t10a-decide-whether-a-route-is-viable) | screened | Route not proven on phones |
 | [T10b](2026-12-23-sandy-agent-m2.md#t10b-pair-revise-and-stop), [T10c](2026-12-23-sandy-agent-m2.md#t10c-pair-with-a-fresh-server) | open | Phone, then server pairing |
 | [T11](2026-12-23-sandy-agent-m2.md#t11-observe-first-use-and-an-unaided-return) | open | Never blocks |

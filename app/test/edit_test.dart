@@ -3,7 +3,9 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:sandy/client.dart';
 import 'package:sandy/draft.dart';
+import 'package:sandy/outbox.dart';
 import 'package:sandy/fixtures.dart';
 import 'package:sandy/general.dart';
 import 'package:sandy/ports.dart';
@@ -89,6 +91,52 @@ List<Object?> words(DraftStore store) => [
 ];
 
 void main() {
+  // Fault U04: a request kept while disconnected outlives a restored chat.
+  testWidgets('an expired request stays with Send and Edit', (tester) async {
+    final store = DraftStore(tempDir());
+    final sent = <Map<String, Object?>>[];
+    final old = ComposerDraft(
+      draftId: 'draft',
+      device: 'device',
+      workspace: 'local',
+      channelId: 'general',
+      content: const Content('Kept'),
+    );
+    expect(
+      store.saveOutbox([
+        {
+          ...old.freeze(
+            commandId: 'old',
+            authorityGeneration: '1',
+            clientMessageId: 'old-message',
+          ),
+          'local': {'asked': true, 'parts': old.content.parts(), 'files': []},
+        },
+      ]),
+      isTrue,
+    );
+    final state = await pumpApp(
+      tester,
+      store,
+      onSend: (request) async {
+        sent.add(request);
+        return const RefusedReply('expired');
+      },
+    );
+    state.receive(const ChatReply('1', authorityGeneration: 'restored'));
+    await tester.pumpAndSettle();
+    expect(sent.single['authorityGeneration'], '1');
+    expect(state.outbox.requests, hasLength(1));
+    // Nothing is wrong with it. It says that it was not sent, and offers that.
+    final kept = state.outbox.requests.single;
+    expect(state.outbox.statusOf(kept), RequestStatus.saved);
+    expect(find.byKey(const Key('submit-0')), findsOneWidget);
+    await press(tester, 'edit-0');
+    await press(tester, 'send');
+    expect(sent.last['authorityGeneration'], 'restored');
+    expect(store.settings().authorityGeneration, 'restored');
+  });
+
   late FixtureFiles picker;
   late FixtureTransfer transfer;
   late List<Map<String, Object?>> sent;

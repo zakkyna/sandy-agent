@@ -56,12 +56,12 @@ pub(super) fn sent(db: &Connection, work: &str) -> Result<Vec<Web>, RefusalCode>
 }
 
 /// Notes what was sent before the steps that sent it are thrown away.
-pub(super) fn keep_sent(tx: &Transaction<'_>, work: &str) -> Result<(), RefusalCode> {
+pub(super) fn keep_sent(tx: &Transaction<'_>, work: &str) -> rusqlite::Result<()> {
     // One that was cut off may have been sent as well.
-    err(tx.execute(
+    tx.execute(
         "INSERT INTO steps(work_id,seq,speaker,say,keep,created) SELECT ?1,(SELECT MAX(seq) FROM steps WHERE work_id=?1)+ROW_NUMBER() OVER (ORDER BY step,ordinal),'sandy',web,?2,begun FROM calls WHERE work_id=?1 AND web IS NOT NULL",
         [work, SENT],
-    ))?;
+    )?;
     Ok(())
 }
 
@@ -329,20 +329,23 @@ impl Store {
             ..Known::default()
         };
         let mut statement =
-            err(db.prepare("SELECT parts FROM messages WHERE channel_id=?1 ORDER BY seq"))?;
-        let messages: Vec<String> =
-            err(err(statement.query_map([&job.channel], |r| r.get(0)))?.collect())?;
-        for parts in &messages {
+            err(db.prepare("SELECT parts,seq>(SELECT restored FROM workspace) FROM messages WHERE channel_id=?1 ORDER BY seq"))?;
+        let messages: Vec<(String, bool)> = err(err(
+            statement.query_map([&job.channel], |r| Ok((r.get(0)?, r.get(1)?)))
+        )?
+        .collect())?;
+        for (parts, typed_here) in &messages {
             for part in stored::<Vec<MessagePart>>(parts)? {
                 match part {
-                    MessagePart::Text { text, .. } => known.typed.push(text),
+                    MessagePart::Text { text, .. } if *typed_here => known.typed.push(text),
+                    MessagePart::Text { .. } => {}
                     MessagePart::Attachment { .. } => known.files = true,
                     MessagePart::Reference { .. } => {}
                 }
             }
         }
         // Not of a comparison, which also shows what stands only in the draft.
-        let mut statement = err(db.prepare("SELECT c.files,COALESCE(json_array_length(CASE WHEN json_valid(c.arguments->>'$.paths') THEN c.arguments->>'$.paths' ELSE json_array(c.arguments->>'$.paths') END),1),c.outcome FROM calls c JOIN work w ON w.id=c.work_id JOIN messages m ON m.id=w.message_id WHERE m.channel_id=?1 AND c.tool='read_file' AND c.refused=0 AND c.files<>'[]' ORDER BY m.seq,c.step,c.ordinal"))?;
+        let mut statement = err(db.prepare("SELECT c.files,COALESCE(json_array_length(CASE WHEN json_valid(c.arguments->>'$.paths') THEN c.arguments->>'$.paths' ELSE json_array(c.arguments->>'$.paths') END),1),c.outcome FROM calls c JOIN work w ON w.id=c.work_id JOIN messages m ON m.id=w.message_id WHERE m.channel_id=?1 AND m.seq>(SELECT restored FROM workspace) AND c.tool='read_file' AND c.refused=0 AND c.files<>'[]' ORDER BY m.seq,c.step,c.ordinal"))?;
         let reads: Vec<(String, i64, String)> = err(err(
             statement.query_map([&job.channel], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
         )?
@@ -351,7 +354,7 @@ impl Store {
             let files = stored::<Vec<String>>(files)?;
             known.read.extend(by_file(&files, *named as usize, text));
         }
-        let mut statement = err(db.prepare("SELECT w.id FROM work w JOIN messages m ON m.id=w.message_id WHERE m.channel_id=?1 ORDER BY m.seq"))?;
+        let mut statement = err(db.prepare("SELECT w.id FROM work w JOIN messages m ON m.id=w.message_id WHERE m.channel_id=?1 AND m.seq>(SELECT restored FROM workspace) ORDER BY m.seq"))?;
         let jobs: Vec<String> =
             err(err(statement.query_map([&job.channel], |r| r.get(0)))?.collect())?;
         for work in &jobs {

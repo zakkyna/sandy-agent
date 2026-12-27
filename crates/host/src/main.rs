@@ -1,6 +1,11 @@
 use sandy_core::ports::{Clock, Session, UnixMillis};
 use sandy_core::protocol::Reply;
+use sandy_host::backup::{self, Refused};
+use sandy_host::restore;
 use sandy_host::workspace::open_workspace;
+use serde_json::{Value, json};
+use std::ffi::OsString;
+use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 struct SystemClock;
@@ -46,6 +51,12 @@ fn main() {
         }
         return;
     }
+    if let Some(command @ ("backup" | "restore")) = args.first().and_then(|arg| arg.to_str()) {
+        let answer = backup_or_restore(command, &args[1..])
+            .unwrap_or_else(|why| json!({"status":"refused","why":why}));
+        println!("{answer}");
+        std::process::exit((answer["status"] != "ok").into());
+    }
     let mut workspace = None;
     let mut runtime = None;
     if args.first().is_some_and(|arg| arg == "serve") {
@@ -89,7 +100,62 @@ fn main() {
         }
     }
 }
+/// Saves the chat in one file, or puts such a file in its place.
+fn backup_or_restore(command: &str, args: &[OsString]) -> Result<Value, Refused> {
+    let (mut workspace, mut file, mut keep, mut check) = (None, None, None, false);
+    let mut args = args.iter();
+    while let Some(arg) = args.next() {
+        let value = match (command, arg.to_str()) {
+            (_, Some("--workspace")) => &mut workspace,
+            ("backup", Some("--to")) | ("restore", Some("--from")) => &mut file,
+            ("restore", Some("--keep-as")) => &mut keep,
+            ("restore", Some("--check")) if !check => {
+                check = true;
+                continue;
+            }
+            _ => usage(),
+        };
+        if value
+            .replace(Path::new(args.next().unwrap_or_else(|| usage())))
+            .is_some()
+        {
+            usage();
+        }
+    }
+    let (Some(workspace), Some(file)) = (workspace, file) else {
+        usage()
+    };
+    if command == "backup" {
+        let saved = backup::copy(workspace, file, true)?;
+        return Ok(
+            json!({"status":"ok","messages":saved.messages,"files":saved.files,"left_out":saved.left_out.len()}),
+        );
+    }
+    let about = |info: restore::Info| json!({"status":"ok","time":info.time,"messages":info.messages,"files":info.files,"left_out":info.left_out});
+    if check {
+        return Ok(about(restore::prepare(file)?.info));
+    }
+    let there = |keep: &Path| keep.symlink_metadata().is_ok();
+    let new = keep.is_some_and(|keep| !there(keep));
+    match restore::restore(workspace, file, keep) {
+        Ok(restored) => {
+            let mut answer = about(restored.info);
+            answer["kept"] = restored.kept.is_some().into();
+            answer["kept_left_out"] = restored.kept_left_out.into();
+            answer["kept_gone"] = restored.kept_gone.into();
+            answer["set_aside"] = restored.set_aside.into();
+            Ok(answer)
+        }
+        // It went wrong after the chat that is here was saved.
+        Err(why) if new && keep.is_some_and(there) && !matches!(why, Refused::KeepExists) => {
+            Ok(json!({"status":"refused","why":why,"kept":true}))
+        }
+        Err(why) => Err(why),
+    }
+}
 fn usage() -> ! {
-    eprintln!("usage: sandy-host serve --workspace <dir> [--runtime-dir <dir>] | --smoke");
+    eprintln!(
+        "usage: sandy-host serve --workspace <dir> [--runtime-dir <dir>] | backup --workspace <dir> --to <file> | restore --workspace <dir> --from <file> [--check] [--keep-as <file>] | --smoke"
+    );
     std::process::exit(2);
 }

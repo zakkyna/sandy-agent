@@ -611,6 +611,7 @@ class LoadedDraft {
 class Settings {
   Settings({
     this.language,
+    this.authorityGeneration = '1',
     this.enterAddsLine = false,
     this.suggestions = true,
     this.careful = false,
@@ -628,6 +629,9 @@ class Settings {
 
   /// Null follows the device.
   String? language;
+
+  /// The one that the chat named last, for what is sent before it answers.
+  String authorityGeneration;
   bool enterAddsLine;
   bool suggestions;
 
@@ -742,6 +746,7 @@ class DraftStore {
         final map = json! as Map;
         return Settings(
           language: map['language'] as String?,
+          authorityGeneration: map['authorityGeneration'] as String? ?? '1',
           enterAddsLine: map['enterAddsLine'] as bool? ?? false,
           suggestions: map['suggestions'] as bool? ?? true,
           careful: map['careful'] as bool? ?? false,
@@ -755,6 +760,7 @@ class DraftStore {
 
   bool saveSettings(Settings settings) => _write(_settings, {
     'language': settings.language,
+    'authorityGeneration': settings.authorityGeneration,
     'enterAddsLine': settings.enterAddsLine,
     'suggestions': settings.suggestions,
     'careful': settings.careful,

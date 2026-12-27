@@ -30,7 +30,7 @@ fn opens_general_offline() {
     let reply = serde_json::to_value(workspace.query(&Session::owner(), general())).unwrap();
     assert_eq!(
         reply["chat"],
-        json!({"channelId":"general","revision":"0","turns":[],"brain":{"state":"missing","ways":{
+        json!({"channelId":"general","authorityGeneration":"1","revision":"0","turns":[],"brain":{"state":"missing","ways":{
             "chatgpt":{"readers":["OpenAI"],"kept":"unstated","learned":"unstated"},
             "openrouter":{"readers":["Decart","Google","Recursive"],"kept":"unstated","learned":"no",
                 "jobsADay":7,"keptDays":55,"seesPictures":true}}},

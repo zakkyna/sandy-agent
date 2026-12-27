@@ -141,7 +141,7 @@ fn build() -> io::Result<(String, u64)> {
 }
 
 /// What the holder of the workspace wrote about itself in host.lock.
-fn holder(workspace: &Path) -> Value {
+pub(crate) fn holder(workspace: &Path) -> Value {
     fs::read(workspace.join("host.lock"))
         .ok()
         .and_then(|bytes| serde_json::from_slice(&bytes).ok())
@@ -152,18 +152,22 @@ fn holder(workspace: &Path) -> Value {
 /// shows that it still runs. An older one never stops a newer one, or two open
 /// apps would stop each other's program for ever.
 fn stop_older_build(holder: &Value, (digest, built): &(String, u64)) -> bool {
-    let pid = holder["pid"]
+    holder["build"]
+        .as_str()
+        .is_some_and(|other| other != digest)
+        && holder["built"].as_u64().unwrap_or(0) < *built
+        && stop(holder)
+}
+
+/// Asks the holder of the workspace to end. Only while the lock is held is its
+/// process still that program.
+pub(crate) fn stop(holder: &Value) -> bool {
+    holder["pid"]
         .as_i64()
-        .and_then(|pid| i32::try_from(pid).ok());
-    match (pid, holder["build"].as_str()) {
+        .and_then(|pid| i32::try_from(pid).ok())
         // Never 0 or below, which would signal whole groups of processes.
-        (Some(pid), Some(other))
-            if pid > 1 && other != digest && holder["built"].as_u64().unwrap_or(0) < *built =>
-        {
-            kill(Pid::from_raw(pid), Signal::SIGTERM).is_ok()
-        }
-        _ => false,
-    }
+        .filter(|pid| *pid > 1)
+        .is_some_and(|pid| kill(Pid::from_raw(pid), Signal::SIGTERM).is_ok())
 }
 
 fn listen(path: &Path) -> io::Result<UnixListener> {

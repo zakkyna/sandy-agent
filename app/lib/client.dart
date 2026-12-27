@@ -5,9 +5,6 @@ import 'dart:typed_data';
 /// The protocol major this client can read.
 const protocolMajor = 1;
 
-/// The authority of a program on this computer. A restore (T09) changes it.
-const localAuthority = '1';
-
 const workStates = {
   'pending',
   'pending_inputs',
@@ -542,11 +539,16 @@ class ChatEntry {
 class ChatReply extends HostReply {
   const ChatReply(
     this.revision, {
+    this.authorityGeneration = '1',
     this.brain = const Brain(BrainStatus.ready),
     this.turns = const [],
     this.search,
   });
   final String revision;
+
+  /// What a new request has to name. A restore changes it, so that nothing from
+  /// before it is taken.
+  final String authorityGeneration;
   final Brain brain;
 
   /// Null from a program that cannot search.
@@ -651,6 +653,8 @@ HostReply decodeReply(Object? json) {
       return _readable(
         () => ChatReply(
           revision,
+          authorityGeneration:
+              _as<String?>((json['chat'] as Map)['authorityGeneration']) ?? '1',
           brain: _brain(brain),
           turns: [for (final turn in turns) _entry(turn)],
           search: search == null ? null : _search(search),
