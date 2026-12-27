@@ -38,6 +38,7 @@ import 'schedules.dart';
 import 'simulated_send.dart';
 import 'ways.dart';
 import 'sheets.dart';
+import 'tasks.dart';
 import 'theme.dart';
 import 'transcript.dart';
 import 'voice_note.dart';
@@ -226,6 +227,41 @@ class GeneralScreenState extends State<GeneralScreen>
 
   /// Why the program that does the work is not there. Null while it is.
   NoHelper? _noHelper;
+
+  /// For the sheet of tasks, which is not built again with this screen.
+  final _helperGone = ValueNotifier(false);
+
+  /// The tasks are listed beside the chat.
+  bool _tasksBeside = false;
+
+  bool get _hasTasks => _noHelper == null && listedTasks(_chat).isNotEmpty;
+
+  void _openTasks() {
+    unawaited(
+      showModalBottomSheet<void>(
+        context: context,
+        isScrollControlled: true,
+        useSafeArea: true,
+        showDragHandle: true,
+        backgroundColor: SandyColors.of(context).raised,
+        constraints: BoxConstraints(
+          maxHeight: MediaQuery.sizeOf(context).height * .8,
+        ),
+        builder: (sheet) => ListenableBuilder(
+          listenable: Listenable.merge([_chat, _helperGone]),
+          builder: (_, _) => TaskList(
+            _chat,
+            idle: _helperGone.value,
+            onShow: (id) {
+              Navigator.pop(sheet);
+              _showMessage(id);
+            },
+            onStop: (work) => _control(work, WorkControl.stop),
+          ),
+        ),
+      ),
+    );
+  }
 
   /// Nothing can reach that program until Sandy is opened anew.
   bool get _nothingArrives => _noHelper != null && _noHelper != NoHelper.failed;
@@ -766,13 +802,29 @@ class GeneralScreenState extends State<GeneralScreen>
       // What is looked at is not moved by what still changes: an earlier answer
       // that is being written, there or below it, or the box somebody writes in.
       final going = outbox.requests.where(_onItsWay).firstOrNull;
-      final row = _keys[(_running ?? _asking)?.messageId ?? going?.key];
-      final piece = row?.currentContext?.findRenderObject() as RenderBox?;
+      // Of several answers that are written, the lowest one in view.
+      bool stands(GlobalKey? row, {bool inView = false}) {
+        final piece = row?.currentContext?.findRenderObject() as RenderBox?;
+        if (piece == null) return false;
+        final top = _top(row!, _view!);
+        return top + piece.size.height > 0 &&
+            (!inView || top < _view!.size.height);
+      }
+
+      final live = [
+        for (final turn in _chat.turns)
+          if (turn.work?.state == 'running') _keys[turn.messageId],
+      ];
+      final row =
+          live.where((row) => stands(row, inView: true)).lastOrNull ??
+          [
+            ...live,
+            _keys[_asking?.messageId],
+            _keys[going?.key],
+          ].where(stands).firstOrNull;
       final first = _writes && _seen(_composerKey, 1)
           ? _boxEnd
-          : piece != null && _top(row!, _view!) + piece.size.height > 0
-          ? row
-          : _newest;
+          : row ?? _newest;
       if (first != null &&
           first != _first &&
           first.currentContext != null &&
@@ -928,6 +980,7 @@ class GeneralScreenState extends State<GeneralScreen>
     if (reply is UnreachableReply || reply is ChatReply) {
       final why = reply is UnreachableReply ? reply.why : null;
       if (why != _noHelper && mounted) setState(() => _noHelper = why);
+      _helperGone.value = why != null;
     }
     if (reply is ChatReply && mounted) {
       if (widget.settings.authorityGeneration != reply.authorityGeneration) {
@@ -2091,6 +2144,7 @@ class GeneralScreenState extends State<GeneralScreen>
     _focus.dispose();
     _scroll.dispose();
     _chatScroll.dispose();
+    _helperGone.dispose();
     super.dispose();
   }
 
@@ -2142,6 +2196,12 @@ class GeneralScreenState extends State<GeneralScreen>
             child: LayoutBuilder(
               builder: (context, constraints) {
                 final wide = constraints.maxWidth >= _wideAt;
+                // The chat keeps a width that can be read, at any text size.
+                _tasksBeside =
+                    wide &&
+                    _hasTasks &&
+                    constraints.maxWidth - taskListWidth >=
+                        MediaQuery.textScalerOf(context).scale(560);
                 final main =
                     outbox.requests.isEmpty &&
                         outbox.removed == null &&
@@ -2181,12 +2241,43 @@ class GeneralScreenState extends State<GeneralScreen>
                     Expanded(
                       child: ExcludeSemantics(
                         excluding: _menu.isOpen,
-                        child: main,
+                        // Always a row, so that the chat stays the same one
+                        // when the list comes beside it.
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            Expanded(child: main),
+                            if (_tasksBeside) _taskColumn(context),
+                          ],
+                        ),
                       ),
                     ),
                   ],
                 );
               },
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _taskColumn(BuildContext context) {
+    final c = SandyColors.of(context);
+    return FocusTraversalGroup(
+      child: Container(
+        width: taskListWidth,
+        decoration: BoxDecoration(
+          border: BorderDirectional(start: BorderSide(color: c.line)),
+        ),
+        child: Material(
+          color: c.surface,
+          child: Align(
+            alignment: Alignment.topCenter,
+            child: TaskList(
+              _chat,
+              onShow: _showMessage,
+              onStop: (work) => _control(work, WorkControl.stop),
             ),
           ),
         ),
@@ -2647,7 +2738,14 @@ class GeneralScreenState extends State<GeneralScreen>
     // message, else to files that nobody has seen yet.
     final asking = _asking;
     final made = requests.isEmpty ? turns.lastOrNull?.reply?.files : null;
-    final leadBack = asking != null && (_questionAway || asking != turns.last)
+    final away = asking != null && (_questionAway || asking != turns.last);
+    // Where the list has no room, one line stands for it, with the way to a
+    // question in it.
+    final line =
+        !_tasksBeside && _hasTasks && !listedTasks(_chat).every(taskOver);
+    final leadBack = away && line
+        ? null
+        : away
         ? WorkLine(
             t.hasQuestion,
             attention: true,
@@ -2658,7 +2756,10 @@ class GeneralScreenState extends State<GeneralScreen>
         ? ReadyLine(made, onShow: () => _reveal(_madeFiles.currentContext))
         : null;
     // Without a helper nothing is at work.
-    final running = _noHelper == null ? _running : null;
+    // Several have their own, under their messages.
+    final running = _noHelper == null && _chat.together.isEmpty
+        ? _running
+        : null;
     final above = [
       if (leadBack != null)
         Padding(padding: const EdgeInsets.only(bottom: 8), child: leadBack),
@@ -2667,6 +2768,12 @@ class GeneralScreenState extends State<GeneralScreen>
           running.work!.began,
           key: ValueKey(running.messageId),
           onStop: () => _control(running.work!, WorkControl.stop),
+        ),
+      if (line)
+        TasksLine(
+          _chat,
+          onOpen: _openTasks,
+          onAnswer: away ? _showQuestion : null,
         ),
     ];
     // Too short to dock the box: everything scrolls.

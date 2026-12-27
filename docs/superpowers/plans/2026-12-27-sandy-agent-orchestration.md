@@ -42,7 +42,7 @@ What it means is written in the [specification](../../../SANDY-AGENT.md#one-chat
 
 - [x] Host: three workers, one job each, live words for each job, waiting for an earlier task, files kept apart, Stop for one task. Tests in `crates/host/tests/parallel.rs`.
 - [ ] App: every task shows its own state and its own Stop. A list beside the chat, or behind one line on a phone.
-- [ ] Try it with a real connected brain. Measure how often it waits when it should and when it should not, in both languages. The tests use prepared answers and say nothing about that.
+- [ ] Try it with a real connected brain. Measure how often it waits when it should and when it should not, in both languages. The tests use prepared answers and say nothing about that. A first look on 28 December 2026: Nvidia's free `nemotron-3-nano-omni-30b-a3b-reasoning` got Sandy's own instructions, note and tool with eight made-up requests, four in each language, and one try each. It waited for the right task in the four that needed one and never in the other four. This was a bare request to the model, not a run of Sandy, and eight are few.
 - [ ] The free AI without an account answers its messages one after another. Decide after the first try by a person whether that has to change.
 
 ## M3 implementation order

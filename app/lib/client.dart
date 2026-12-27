@@ -910,6 +910,7 @@ class WorkItem {
     this.trouble,
     this.until,
     this.goOnAt,
+    this.waitsFor,
     this.questions = const [],
     this.guest = false,
   });
@@ -942,6 +943,9 @@ class WorkItem {
   /// When a limit ends, if the maker says.
   final DateTime? until;
   final DateTime? goOnAt;
+
+  /// The work whose result this one waits for. Older programs never say.
+  final String? waitsFor;
 }
 
 /// A file Sandy made. Every version has its own id.
@@ -1552,6 +1556,7 @@ WorkItem _workItem(Map<Object?, Object?> item) {
     trouble: trouble == null ? null : _as<Trouble>(_trouble[trouble['code']]),
     until: until == null ? null : DateTime.fromMillisecondsSinceEpoch(until),
     goOnAt: goOnAt == null ? null : DateTime.fromMillisecondsSinceEpoch(goOnAt),
+    waitsFor: _as<String?>(item['waitsFor']),
     questions: questions,
     guest: _as<bool?>(item['guest']) ?? false,
   );

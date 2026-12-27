@@ -799,5 +799,16 @@
   "toolRemove": "Hapus alat",
   "toolRemoveAsk": "Hapus {release}?",
   "toolRemoveEffect": "File Anda tetap ada. Sandy perlu izin Anda untuk memakai alat ini lagi.",
-  "toolUnknownRemoval": "Sandy belum bisa memastikan apakah alat sudah dihapus. Coba lagi."
+  "toolUnknownRemoval": "Sandy belum bisa memastikan apakah alat sudah dihapus. Coba lagi.",
+  "tasksTitle": "Tugas",
+  "taskWorking": "Sedang dikerjakan",
+  "taskWaitsFor": "Menunggu “{name}” selesai",
+  "taskNoPlace": "Menunggu tempat kosong",
+  "taskTriesAt": "Akan dicoba lagi pada {time}",
+  "taskPaused": "Belum selesai",
+  "taskFailed": "Tidak berhasil",
+  "stopTask": "Hentikan: {name}",
+  "tasksWorking": "{count} tugas berjalan",
+  "tasksSome": "{count} tugas, {working} berjalan",
+  "tasksNeed": "{count} tugas, {needs} perlu Anda"
 }

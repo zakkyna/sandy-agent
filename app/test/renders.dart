@@ -25,6 +25,7 @@ import 'package:sandy/work.dart';
 import 'backup_test.dart' hide main;
 import 'chat_test.dart' hide main;
 import 'support.dart';
+import 'view_test.dart' show asking;
 
 final _out = Platform.environment['RENDERS'];
 final _only = Platform.environment['ONLY'];
@@ -366,6 +367,66 @@ Future<void> _guestSent(
     ],
   );
   await tester.pumpAndSettle();
+}
+
+/// Everyday requests of one person, sent one after the other.
+List<Object?> _side(bool id, int now, {bool allWork = false}) {
+  Map<String, Object?> at(String job, String state, int ago) => {
+    'workId': job,
+    'state': state,
+    'revision': '1',
+    'began': now - ago,
+  };
+  return [
+    turn(
+      't1',
+      id
+          ? 'Carikan tiket kereta Jakarta ke Yogyakarta untuk Ibu dan Bapak, '
+                'berangkat Jumat pagi'
+          : 'Find train tickets from Jakarta to Yogyakarta for my parents, '
+                'leaving Friday morning',
+      work: {
+        ...at('w1', 'running', 95000),
+        'steps': [
+          {
+            'kind': 'internet',
+            'words': id ? 'tiket' : 'tickets',
+            'millis': 2300,
+          },
+        ],
+        'doing': {'kind': 'internet', 'site': 'kai.id'},
+      },
+    ),
+    turn(
+      't2',
+      id
+          ? 'Buatkan surat ke pemilik kontrakan soal atap dapur yang bocor'
+          : 'Write a letter to the landlord about the leaking kitchen roof',
+      work: allWork
+          ? {
+              ...at('w2', 'running', 40000),
+              'doing': {
+                'kind': 'write',
+                'file': id ? 'Surat atap.docx' : 'Roof letter.docx',
+              },
+            }
+          : {...asking('the first search asks'), 'workId': 'w2'},
+    ),
+    turn(
+      't3',
+      id
+          ? 'Bandingkan harga mesin cuci di bawah 4 juta'
+          : 'Compare washing machines under 4 million',
+      work: allWork
+          ? at('w3', 'running', 8000)
+          : {
+              'workId': 'w3',
+              'state': 'pending',
+              'revision': '1',
+              'waitsFor': 'w1',
+            },
+    ),
+  ];
 }
 
 Future<void> _load(String family, List<String> files) async {
@@ -1238,7 +1299,48 @@ void main() {
         (id, ThemeMode.light, size, scale),
   ];
 
+  // Owner: several requests of one chat go on side by side.
+  final tasks = <String, Future<void> Function(WidgetTester, _Stage)>{
+    for (final name in ['tasks-mixed', 'tasks-working', 'tasks-sheet'])
+      name: (tester, stage) async {
+        stage.host.show(
+          turns: _side(
+            stage.id,
+            now.millisecondsSinceEpoch,
+            allWork: name == 'tasks-working',
+          ),
+        );
+        await tester.pumpAndSettle();
+        if (name == 'tasks-sheet') await _tap(tester, 'tasks-line');
+      },
+  };
+
+  final taskLooks = [
+    for (final id in [true, false])
+      for (final (size, scale) in [
+        (const Size(1280, 800), 1.0),
+        (const Size(390, 844), 1.0),
+        (const Size(360, 740), 1.0),
+        (const Size(390, 844), 2.0),
+      ])
+        (id, ThemeMode.light, size, scale),
+    for (final size in const [Size(1280, 800), Size(390, 844)])
+      (true, ThemeMode.dark, size, 1.0),
+  ];
+
   for (final (MapEntry(key: name, value: show), its) in [
+    for (final state in tasks.entries)
+      (
+        state,
+        // A wide window has the list beside the chat, with nothing to open.
+        [
+          for (final look in taskLooks)
+            if (state.key != 'tasks-sheet' ||
+                look.$3.width < 900 ||
+                look.$4 > 1)
+              look,
+        ],
+      ),
     for (final state in states.entries) (state, looks),
     for (final state in guest.entries)
       (

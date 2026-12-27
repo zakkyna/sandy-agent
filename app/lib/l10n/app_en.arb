@@ -1422,5 +1422,27 @@
     }
   },
   "toolRemoveEffect": "Your files will stay. Sandy will need your permission to use this tool again.",
-  "toolUnknownRemoval": "Sandy couldn’t confirm removal. Try again."
+  "toolUnknownRemoval": "Sandy couldn’t confirm removal. Try again.",
+  "tasksTitle": "Tasks",
+  "@tasksTitle": {"description": "Title of the list of requests that go on side by side"},
+  "taskWorking": "Working on it",
+  "@taskWorking": {"description": "Status of one task"},
+  "taskWaitsFor": "Waiting for “{name}”",
+  "@taskWaitsFor": {"description": "Status: waits for the result of another task, named by its first words", "placeholders": {"name": {"type": "String"}}},
+  "taskNoPlace": "Waiting for a free place",
+  "@taskNoPlace": {"description": "Status: as many tasks as can go on at once already do"},
+  "taskTriesAt": "Will try again at {time}",
+  "@taskTriesAt": {"description": "Status of one task", "placeholders": {"time": {"type": "String"}}},
+  "taskPaused": "Not finished",
+  "@taskPaused": {"description": "Status of a task that stands until the person resumes it"},
+  "taskFailed": "Did not work out",
+  "@taskFailed": {"description": "Status of one task"},
+  "stopTask": "Stop: {name}",
+  "@stopTask": {"description": "Read aloud for the Stop button of one task", "placeholders": {"name": {"type": "String"}}},
+  "tasksWorking": "{count, plural, one{{count} task in progress} other{{count} tasks in progress}}",
+  "@tasksWorking": {"description": "One line above the message box; opens the list", "placeholders": {"count": {"type": "int"}}},
+  "tasksSome": "{count, plural, one{{count} task, {working} in progress} other{{count} tasks, {working} in progress}}",
+  "@tasksSome": {"description": "The same line when some wait", "placeholders": {"count": {"type": "int"}, "working": {"type": "int"}}},
+  "tasksNeed": "{count, plural, one{{count} task, {needs, plural, one{{needs} needs you} other{{needs} need you}}} other{{count} tasks, {needs, plural, one{{needs} needs you} other{{needs} need you}}}}",
+  "@tasksNeed": {"description": "The same line when some need the person", "placeholders": {"count": {"type": "int"}, "needs": {"type": "int"}}}
 }
