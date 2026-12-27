@@ -1032,7 +1032,9 @@
       }
     }
   },
-  "scheduleMissed": "Skipped {day} at {time}: Sandy was still busy with the last one.",
+  "scheduleEarlierMissed": "{count, plural, =1{1 earlier time was missed} other{{count} earlier times were missed}}: the Mac was asleep or off, or Sandy was not open yet.",
+  "@scheduleEarlierMissed": {"placeholders": {"count": {"type": "int"}}},
+  "scheduleMissed": "Skipped {day} at {time}: the run before was not finished yet.",
   "@scheduleMissed": {
     "placeholders": {
       "day": {

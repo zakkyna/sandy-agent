@@ -57,7 +57,12 @@ impl Store {
         now: Moment,
     ) -> Result<String, RefusalCode> {
         let comes = days.parse().ok().and_then(|days| next(at, days, now));
-        if comes.is_none() || !(1..=2000).contains(&text.chars().count()) {
+        if comes.is_none()
+            || !(1..=2000).contains(&text.chars().count())
+            || text
+                .chars()
+                .any(|c| c.is_control() && c != '\n' && c != '\t')
+        {
             return Err(RefusalCode::InvalidRequest);
         }
         let id = format!(
@@ -128,15 +133,31 @@ impl Store {
         let mut db = self.db()?;
         let tx = self.write_tx(&mut db)?;
         // Nothing planned has no next time.
-        for (schedule, days) in read(&tx, "next<=?1", &local.to_string())? {
+        for (schedule, days) in read(&tx, "turned_on=?1", "1")? {
             let Schedule { id, at, .. } = &schedule;
             let after = |time| next(at, days, time);
+            if !matches!(days, Days::Date(..))
+                && let (Some(current), Some(corrected)) = (schedule.next.as_deref(), after(local))
+                && current > corrected.to_string().as_str()
+            {
+                write(
+                    &tx,
+                    "UPDATE schedules SET next=?2 WHERE id=?1",
+                    params![id, corrected.to_string()],
+                )?;
+                continue;
+            }
             let first = schedule.next.as_deref().and_then(|next| next.parse().ok());
             let mut planned: Moment = first.ok_or(RefusalCode::StorageUnavailable)?;
+            if planned > local {
+                continue;
+            }
+            let mut missed = 0u32;
             while let Some(later) = after(planned).filter(|later| *later <= local) {
                 planned = later;
+                missed += 1;
             }
-            let before: bool = err(tx.query_row("SELECT EXISTS(SELECT 1 FROM messages m JOIN work w ON w.message_id=m.id WHERE m.clock->>'schedule'=?1 AND w.state NOT IN ('finished','stopped'))", [id], |r| r.get(0)))?;
+            let before: bool = err(tx.query_row("SELECT EXISTS(SELECT 1 FROM messages m JOIN work w ON w.message_id=m.id WHERE m.clock->>'schedule'=?1 AND (w.state IN ('pending','running','interrupted','needs_permission','pending_inputs','paused') OR w.state='needs_review' AND (w.go_on_at IS NOT NULL OR w.trouble IN ('needs_brain','signed_out'))))", [id], |r| r.get(0)))?;
             write(
                 &tx,
                 "UPDATE schedules SET next=?2,turned_on=?2 IS NOT NULL,left_out=IIF(?3,?4,left_out) WHERE id=?1",
@@ -148,7 +169,7 @@ impl Store {
                 ],
             )?;
             if !before {
-                self.send(&tx, schedule, planned, local, now)?;
+                self.send(&tx, schedule, planned, local, now, missed)?;
             }
         }
         self.hook("clock_before_commit");
@@ -163,8 +184,12 @@ impl Store {
         planned: Moment,
         local: Moment,
         now: UnixMillis,
+        missed: u32,
     ) -> Result<(), RefusalCode> {
-        let clock = serde_json::json!({"schedule": schedule.id, "planned": planned.to_string(), "sent": local.to_string()});
+        let mut clock = serde_json::json!({"schedule": schedule.id, "planned": planned.to_string(), "sent": local.to_string()});
+        if missed > 0 {
+            clock["missed"] = missed.into();
+        }
         let key = migrate::digest(&format!("{} {planned}", schedule.id));
         let request = SubmitMessage {
             protocol: PROTOCOL,

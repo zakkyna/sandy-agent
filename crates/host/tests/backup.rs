@@ -396,8 +396,11 @@ fn refuses_newer_schema() {
     let root = temp.path().join("workspace");
     drop(sandy_host::workspace::open_workspace(&root, TestClock).unwrap());
     let db = rusqlite::Connection::open(root.join("state/workspace.db")).unwrap();
-    db.execute("INSERT INTO schema_migrations VALUES(9,'future','x',1)", [])
-        .unwrap();
+    db.execute(
+        "INSERT INTO schema_migrations VALUES(99,'future','x',1)",
+        [],
+    )
+    .unwrap();
     let target = temp.path().join("backup");
     std::fs::write(&target, b"older").unwrap();
     let output = run_backup(&root, &target);

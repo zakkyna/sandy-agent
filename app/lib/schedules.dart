@@ -65,23 +65,30 @@ String clockDay(AppLocalizations t, DateTime date) {
 String clockWords(AppLocalizations t, Clock clock) {
   final planned = clock.planned;
   final late = clock.late;
-  if (late == null) return t.scheduleSent(clockTime(t.localeName, planned));
+  final missed = clock.missed;
+  if (late == null) {
+    return missed == null
+        ? t.scheduleSent(clockTime(t.localeName, planned))
+        : t.scheduleEarlierMissed(missed);
+  }
   final done = clockTime(t.localeName, late);
   if (late.year != planned.year ||
       late.month != planned.month ||
       late.day != planned.day) {
-    return t.scheduleLateOther(
+    final words = t.scheduleLateOther(
       clockDay(t, planned),
       clockTime(t.localeName, planned),
       clockDay(t, late),
       done,
     );
+    return missed == null ? words : '$words ${t.scheduleEarlierMissed(missed)}';
   }
-  return t.scheduleLate(
+  final words = t.scheduleLate(
     clockDay(t, planned),
     clockTime(t.localeName, planned),
     done,
   );
+  return missed == null ? words : '$words ${t.scheduleEarlierMissed(missed)}';
 }
 
 class ScheduleCard extends StatefulWidget {

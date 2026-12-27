@@ -618,6 +618,12 @@ final class SandyMac {
       sharing?.show(relativeTo: button, of: view, preferredEdge: .minY)
     case "stay":
       Self.stays = call.arguments as? Bool ?? false
+      // The window was closed while a schedule was on, and now none is. The news
+      // of this moment gets the time to reach the Mac.
+      DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
+        let window = NSApp.windows.contains { $0.isVisible || $0.isMiniaturized }
+        if !Self.stays && !NSApp.isHidden && !window { NSApp.terminate(nil) }
+      }
     case "askNews":
       UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
     case "news":

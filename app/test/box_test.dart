@@ -697,6 +697,24 @@ void main() {
     }
   });
 
+  // Fault: after a restore this computer has a longer name inside, and the box
+  // showed it to the person.
+  testWidgets('files on this computer go nowhere', (tester) async {
+    for (final (name, says) in [
+      (thisComputer, findsNothing),
+      ('$thisComputer:a95d9903c865', findsNothing),
+      ('Rented server', findsOneWidget),
+    ]) {
+      final transfer = FixtureTransfer(computer: name);
+      addTearDown(transfer.dispose);
+      await open(tester, transfer: transfer);
+      files.drop(const [IncomingFile('a.png', 1, '/in/A/a.png')]);
+      await tester.pumpAndSettle();
+      expect(find.textContaining('These go to'), says, reason: name);
+      await tester.pumpWidget(const SizedBox());
+    }
+  });
+
   // Use: a picture is pasted, the request is sent, and the app stays open for
   // days. Its private copy is no longer needed, unless it can come back.
   testWidgets('copies a sent request no longer needs are tidied', (

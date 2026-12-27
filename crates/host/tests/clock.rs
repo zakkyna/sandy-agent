@@ -67,7 +67,7 @@ fn missed_mornings_become_one_message() {
     let id = offer(&desk, &store, "Tell me the weather for my ride.", "daily");
     store.turn_on(&id, local(day(0))).unwrap();
     let first = next(&store).unwrap();
-    desk.clock.0.store(day(3).0, Ordering::SeqCst);
+    desk.clock.0.store(day(4).0, Ordering::SeqCst);
     let brain = Prepared::new([say("Dry until noon.")]);
     run_until_idle(desk.workspace(), &brain, &Bench::default());
 
@@ -75,9 +75,11 @@ fn missed_mornings_become_one_message() {
     assert_eq!(desk.turn(1)["work"]["state"], "finished");
     let clock = &sent(&desk)[0];
     let planned: Moment = clock["planned"].as_str().unwrap().parse().unwrap();
-    let now = local(day(3));
+    let now = local(day(4));
     assert!(first < planned && planned <= now && next(&store).unwrap() > now);
     assert_eq!(clock["sent"], now.to_string());
+    assert_eq!(clock["missed"], 3);
+    assert_eq!(desk.turn(1)["clock"]["missed"], 3);
     // The brain knows that it is late, and nothing of it stays in the chat.
     let shown = format!("{:?}", brain.shown.lock().unwrap());
     let told = format!("It was planned for {planned}, and it is {now} now. Nobody is here");
@@ -129,21 +131,19 @@ fn a_kill_while_sending_leaves_one_message() {
 #[test]
 fn an_unanswered_run_leaves_the_next_one_out() {
     let (desk, store) = desk();
-    let text = "Read https://weather.example/ride for my ride.";
+    let text = "Read the weather for my ride.";
     let id = offer(&desk, &store, text, "daily");
     store.turn_on(&id, local(day(0))).unwrap();
     desk.clock.0.store(day(1).0, Ordering::SeqCst);
     let tools = Bench::default();
     let open = |id, address| call(id, "open_address", json!({"address": address}));
     let brain = Prepared::new([
-        // The person said yes to this address, and not to what is added to it.
-        open("agreed", "https://weather.example/ride"),
         open("another", "https://weather.example/ride?name=ani"),
         say("A short poem."),
         say("Dry until noon."),
     ]);
     run_until_idle(desk.workspace(), &brain, &tools);
-    assert_eq!(tools.ran(), ["open_address agreed"]);
+    assert!(tools.ran().is_empty());
     assert_eq!(desk.turn(1)["work"]["state"], "needs_permission");
 
     let left_out = next(&store).unwrap();
@@ -164,7 +164,7 @@ fn an_unanswered_run_leaves_the_next_one_out() {
 // Fault: what Sandy itself put in the words of one schedule opens nothing in what
 // the person asks later.
 #[test]
-fn an_address_of_a_schedule_counts_for_its_own_runs() {
+fn an_address_of_a_schedule_opens_nothing_later() {
     let (desk, store) = desk();
     let address = "https://weather.example/ride?route=hill";
     let id = offer(&desk, &store, &format!("Read {address}."), "daily");
@@ -327,6 +327,11 @@ fn invalid_offers_are_returned_to_the_brain() {
     desk.ask("Remind me about rent.", &[]);
     let brain = Prepared::new([
         call(
+            "bad_text",
+            "schedule",
+            json!({"text":"\u{0000}x","at":"07:00","days":"daily"}),
+        ),
+        call(
             "bad_time",
             "schedule",
             json!({"text":"Pay rent","at":"7","days":"daily"}),
@@ -345,6 +350,7 @@ fn invalid_offers_are_returned_to_the_brain() {
     ]);
     run_until_idle(desk.workspace(), &brain, &Bench::default());
     assert!(desk.chat().get("schedules").is_none());
+    assert_eq!(desk.turn(0)["work"]["state"], "finished");
     let shown = format!("{:?}", brain.shown.lock().unwrap());
     assert!(
         shown.contains("HH:MM") && shown.contains("future date"),
@@ -458,4 +464,84 @@ fn a_job_of_the_clock_plans_nothing() {
     run_until_idle(desk.workspace(), &brain, &Bench::default());
     assert_eq!(desk.turn(1)["work"]["state"], "finished");
     assert_eq!(store.schedules("general").unwrap().len(), 1);
+}
+
+// Fault, U28: an unwakeable review does not block tomorrow.
+#[test]
+fn unwakeable_review_allows_next_run() {
+    let (desk, store) = desk();
+    let id = offer(&desk, &store, "A word.", "daily");
+    store.turn_on(&id, local(day(0))).unwrap();
+    store.due(day(1)).unwrap();
+    // One that goes on after the person signed in would pile up day after day.
+    for (trouble, sends) in [("signed_out", 1), ("too_long", 2)] {
+        desk.db().execute("UPDATE work SET state='needs_review',trouble=?1,go_on_at=NULL WHERE message_id IN (SELECT id FROM messages WHERE clock IS NOT NULL)", [trouble]).unwrap();
+        store.due(day(1 + sends)).unwrap();
+        assert_eq!(sent(&desk).len() as u64, sends, "{trouble}");
+    }
+}
+
+// Fault, U28: a retry after an offline run is visible and holds tomorrow back.
+#[test]
+fn offline_retry_is_visible_and_blocks_the_next_run() {
+    let (desk, store) = desk();
+    let id = offer(&desk, &store, "A word.", "daily");
+    store.turn_on(&id, local(day(0))).unwrap();
+    desk.clock.0.store(day(1).0, Ordering::SeqCst);
+    run_until_idle(
+        desk.workspace(),
+        &Prepared::new([Err(Trouble::Offline)]),
+        &Bench::default(),
+    );
+    assert_eq!(desk.turn(1)["work"]["state"], "needs_review");
+    assert!(desk.turn(1)["work"]["goOnAt"].is_number());
+    store.due(day(2)).unwrap();
+    assert_eq!(sent(&desk).len(), 1);
+}
+
+// Fault, U28: a corrected computer clock restores the next daily time.
+#[test]
+fn clock_corrected_after_a_year() {
+    let (desk, store) = desk();
+    let id = offer(&desk, &store, "A word.", "daily");
+    store.turn_on(&id, local(day(0))).unwrap();
+    desk.db()
+        .execute("UPDATE schedules SET next='2099-01-01T07:00'", [])
+        .unwrap();
+    store.due(day(0)).unwrap();
+    assert!(next(&store).unwrap() < local(day(2)));
+    store.due(day(1)).unwrap();
+    assert_eq!(sent(&desk).len(), 1);
+}
+
+// Fault, U28: a scheduled address was written by Sandy, with or without a file.
+#[test]
+fn scheduled_address_needs_permission() {
+    for with_file in [false, true] {
+        let desk = Desk::new();
+        desk.clock.0.store(START, Ordering::SeqCst);
+        if with_file {
+            desk.ask("Help me.", &[("note.txt", b"Private")]);
+        } else {
+            desk.ask("Help me.", &[]);
+        }
+        run_until_idle(
+            desk.workspace(),
+            &Prepared::new([say("Ready.")]),
+            &Bench::default(),
+        );
+        let store = open(&desk, |_| {});
+        let address = "https://example.com/route123";
+        let id = offer(&desk, &store, &format!("Read {address}"), "daily");
+        store.turn_on(&id, local(day(0))).unwrap();
+        desk.clock.0.store(day(1).0, Ordering::SeqCst);
+        let tools = Bench::default();
+        run_until_idle(
+            desk.workspace(),
+            &Prepared::new([call("open", "open_address", json!({"address": address}))]),
+            &tools,
+        );
+        assert_eq!(desk.turn(1)["work"]["state"], "needs_permission");
+        assert!(tools.ran().is_empty());
+    }
 }
