@@ -125,6 +125,29 @@ fn zipped(path: &Path, parts: &[(&str, &str)]) {
 const RELS: &str =
     r#"<Relationships><Relationship Id="r1" Target="worksheets/sheet1.xml"/></Relationships>"#;
 
+// Fault, U09: the copy changed after the person accepted these words.
+#[test]
+fn audio_copy_is_checked_again_before_using_its_transcript() {
+    let job = Job::new().with("attached/note.wav", b"changed audio");
+    let note = sandy_core::protocol::Transcript {
+        item_id: "item".into(),
+        version: "one".into(),
+        digest: format!("sha256:{}", "0".repeat(64)),
+        language: "en".into(),
+        text: "private words".into(),
+    };
+    let approved = sandy_core::agent::Transcripts::from([("attached/note.wav", &note)]);
+    let result = Toolbox::new().run_with_transcripts(
+        job.0.path(),
+        &call("read_file", json!({"paths":["attached/note.wav"]})),
+        &Stop::default(),
+        &approved,
+    );
+    assert!(matches!(result, Outcome::Done { text, unread, .. }
+        if text.contains("does not match") && !text.contains("private words")
+            && unread == ["note.wav"]));
+}
+
 // Use: a person sends a price list and a page saved from a website.
 #[test]
 fn plain_files_and_web_pages_are_read_as_text() {

@@ -5,5 +5,6 @@ pub mod protocol;
 pub mod protocol_chat;
 pub mod protocol_control;
 mod protocol_input;
+pub mod protocol_phones;
 pub mod use_cases;
 pub mod work;

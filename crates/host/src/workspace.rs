@@ -76,6 +76,8 @@ pub struct Workspace {
     review_lock: Mutex<()>,
     /// Where each job has its folder.
     pub(crate) jobs: PathBuf,
+    #[cfg(feature = "phone-loopback")]
+    pub(crate) phones: std::sync::OnceLock<crate::phones::Phones>,
     _lock: WorkspaceLock,
 }
 
@@ -284,6 +286,8 @@ fn open(
         reviewer,
         review_lock: Mutex::new(()),
         jobs,
+        #[cfg(feature = "phone-loopback")]
+        phones: std::sync::OnceLock::new(),
         _lock: lock,
     })
 }
@@ -553,7 +557,41 @@ impl Workspace {
         if self.closed.load(Ordering::SeqCst) {
             return Reply::refused(RefusalCode::Unavailable);
         }
+        self.accept(session, decode_request(bytes))
+    }
+    /// Only an authenticated, currently authorized phone reaches this path.
+    /// Never give new operations to a phone by default.
+    #[cfg(feature = "phone-loopback")]
+    pub(crate) fn phone_request(&self, session: &Session, bytes: &[u8]) -> Reply {
+        if self.closed() {
+            return Reply::refused(RefusalCode::Unavailable);
+        }
         let request = decode_request(bytes);
+        match &request {
+            Ok(
+                Request::Query(
+                    Query::GetChat { .. }
+                    | Query::Find { .. }
+                    | Query::ReadFile { .. }
+                    | Query::GetReceipt { .. },
+                )
+                | Request::PutInput(_)
+                | Request::SubmitMessage(_)
+                | Request::ControlWork(_)
+                | Request::AnswerQuestion(_),
+            ) => {}
+            Err(code) => return Reply::refused(*code),
+            _ => return Reply::refused(RefusalCode::Unavailable),
+        }
+        let mut reply = self.accept(session, request);
+        if let Reply::Chat { chat, .. } = &mut reply
+            && matches!(chat.brain.state, BrainState::SigningIn { .. })
+        {
+            chat.brain.state = BrainState::Missing { problem: None };
+        }
+        reply
+    }
+    fn accept(&self, session: &Session, request: Result<Request, RefusalCode>) -> Reply {
         let changes = !matches!(request, Ok(Request::Query(_)) | Err(_));
         let reply = self.answer(session, request);
         if changes
@@ -642,6 +680,15 @@ impl Workspace {
     fn answer(&self, session: &Session, request: Result<Request, RefusalCode>) -> Reply {
         match request {
             Ok(Request::Query(query)) => self.query(session, query),
+            #[cfg(not(feature = "phone-loopback"))]
+            Ok(Request::Phones(_)) => Reply::refused(RefusalCode::UnsupportedOperation),
+            #[cfg(feature = "phone-loopback")]
+            Ok(Request::Phones(request)) => self
+                .phones
+                .get()
+                .ok_or(RefusalCode::Unavailable)
+                .and_then(|phones| phones.desktop(self, session, *request))
+                .unwrap_or_else(Reply::refused),
             Ok(Request::ControlReview(request)) => self
                 .control_review(session, *request)
                 .unwrap_or_else(Reply::refused),

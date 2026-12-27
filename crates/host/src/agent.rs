@@ -15,7 +15,8 @@ use crate::tools::search::{NAME as SEARCH_WEB, READERS};
 use crate::tools::{cut_note, one_thing};
 use crate::workspace::Workspace;
 use sandy_core::agent::{
-    Brain, Call, Entry, Outcome, Picture, RAN_WELL, Step, TIMED_OUT, ToolSpec, Tools, Trouble, Web,
+    Brain, Call, Entry, Outcome, Picture, RAN_WELL, Step, TIMED_OUT, ToolSpec, Tools, Transcripts,
+    Trouble, Web,
 };
 use sandy_core::policy::gate::{Kind, allows, repeats};
 use sandy_core::policy::internet::{
@@ -1062,9 +1063,9 @@ impl Turn<'_> {
     fn work(&self) -> Result<(), RefusalCode> {
         let store = &self.workspace.store;
         let (attached, handed) = store.chat_files(&self.job)?;
-        let asked = store.asked(&self.job, 1)?;
+        let current = store.asked(&self.job, 1)?;
         let mut referenced = HashSet::new();
-        for (id, version) in asked
+        for (id, version) in current
             .iter()
             .flat_map(|a| crate::store::selected_results(&a.parts))
         {
@@ -1098,6 +1099,27 @@ impl Turn<'_> {
         if referenced.iter().any(|id| !paths.results.contains_key(*id)) {
             return self.trouble(Trouble::Broken);
         }
+        let mut transcripts = Transcripts::new();
+        for part in current
+            .iter()
+            .filter(|asked| asked.work_id == self.job.id && !asked.stopped)
+            .flat_map(|asked| &asked.parts)
+        {
+            if let MessagePart::Attachment {
+                item_id,
+                version,
+                name,
+                digest,
+                transcript: Some(note),
+                ..
+            } = part
+                && note.matches(item_id, version, digest, name)
+                && let Some(hex) = digest.strip_prefix("sha256:")
+                && let Some(path) = paths.attached.get(&(name.clone(), hex.into()))
+            {
+                transcripts.insert(path.as_str(), note);
+            }
+        }
         while !self.cancelled() {
             let steps = store.steps(&self.job.id)?;
             if steps.is_empty() && self.read_first(&paths)? {
@@ -1114,7 +1136,7 @@ impl Turn<'_> {
                     continue;
                 }
                 if step.calls.iter().any(|call| call.outcome.is_none()) {
-                    self.run_calls(&steps, step, calls - step.calls.len(), &paths)?;
+                    self.run_calls(&steps, step, calls - step.calls.len(), &paths, &transcripts)?;
                     continue;
                 }
                 // The made files were compared. What the look finds is a step of
@@ -1721,6 +1743,7 @@ impl Turn<'_> {
         step: &StepRow,
         before: usize,
         paths: &Paths,
+        transcripts: &Transcripts<'_>,
     ) -> Result<(), RefusalCode> {
         let store = &self.workspace.store;
         // What this run of the step came to, which `steps` does not have yet.
@@ -1818,7 +1841,12 @@ impl Turn<'_> {
                         Some(Reach::Search { .. }) => &searching,
                         _ => self,
                     };
-                    let outcome = self.tools.run(&self.folder, &row.call, stop);
+                    let outcome = if row.call.tool == "read_file" && !transcripts.is_empty() {
+                        self.tools
+                            .run_with_transcripts(&self.folder, &row.call, stop, transcripts)
+                    } else {
+                        self.tools.run(&self.folder, &row.call, stop)
+                    };
                     let mut web = None;
                     if let Outcome::Done {
                         made,
