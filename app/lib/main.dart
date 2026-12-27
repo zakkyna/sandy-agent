@@ -45,6 +45,7 @@ Future<void> main() async {
         previews: mac ? const MacPreviewer() : null,
         clipboard: mac ? const MacClipboard() : const SystemClipboard(),
         capture: mac ? MacCapture() : null,
+        voice: mac ? const MacTranscriber() : null,
         transfer: HostTransfer(
           host,
           authority: () => settings.authorityGeneration,

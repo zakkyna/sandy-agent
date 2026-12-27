@@ -4,6 +4,7 @@
 
 import AVFoundation
 import Cocoa
+import CryptoKit
 import FlutterMacOS
 
 var failed = 0
@@ -11,6 +12,97 @@ func check(_ ok: Bool, _ what: String) {
   print(ok ? "ok    \(what)" : "FAIL  \(what)")
   if !ok { failed += 1 }
 }
+
+func speechChecks() {
+  // Fault, U35: a final callback from a finished task must not replace the
+  // words that were already made available for editing.
+  var words = Words()
+  let piece = words.begin()
+  words.heard(piece, "Lima belas ribu", ended: true)
+  words.end(piece)
+  words.heard(piece, "Lima puluh ribu", ended: true)
+  check(words.text == "Lima belas ribu", "a finished piece cannot change")
+
+  // Misuse, U35: a device-only choice cannot turn into a remote request on
+  // resume or when a different language happens to be installed.
+  let local = SpeechRoute(local: true, allowApple: true)
+  check(local == .device && local?.permits(local: false) == false,
+        "losing local support stops a local session")
+  check(SpeechRoute(local: false, allowApple: false) == nil,
+        "a voice cannot leave the device by default")
+  check(SpeechRoute(local: false, allowApple: true) == .apple,
+        "dictation alone can use an agreed service")
+  check(SpeechRoute.matches(Locale(identifier: "id-ID"), "id")
+          && !SpeechRoute.matches(Locale(identifier: "en_US"), "id"),
+        "a keyboard fallback is not the chosen language")
+
+  // Use, U35: a generated PCM file exercises the actual file reader. No
+  // microphone, Speech task, permissions window or speaker is involved.
+  func note(_ samples: Int) -> [String: Any] {
+    var data = Data("RIFF".utf8)
+    func number<T: FixedWidthInteger>(_ n: T) {
+      withUnsafeBytes(of: n.littleEndian) { data.append(contentsOf: $0) }
+    }
+    number(UInt32(36 + samples * 2))
+    data.append(Data("WAVEfmt ".utf8))
+    number(UInt32(16))
+    number(UInt16(1))
+    number(UInt16(1))
+    number(UInt32(16_000))
+    number(UInt32(32_000))
+    number(UInt16(2))
+    number(UInt16(16))
+    data.append(Data("data".utf8))
+    number(UInt32(samples * 2))
+    data.append(Data(repeating: 0, count: samples * 2))
+    let key = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+    return [
+      "name": "Pesan.WAV", "language": "id", "itemId": "sound", "version": "v2",
+      "digest": "sha256:" + key, "bytes": FlutterStandardTypedData(bytes: data),
+    ]
+  }
+  let clip = note(16_000)
+  let buffers = try? VoiceNote(clip)?.decode()
+  check(buffers?.reduce(0) { $0 + $1.frameLength } == 16_000, "one second is decoded in memory")
+  do {
+    _ = try VoiceNote(note(55 * 16_000 + 1))?.decode()
+    check(false, "an overlong note must not be cut silently")
+  } catch VoiceNote.Problem.tooLong {
+    check(true, "an overlong note is refused before recognition")
+  } catch { check(false, "wrong reason for refusing an overlong note") }
+
+  // Misuse, U09: replacing the bytes after selection must fail before
+  // requesting access. So must a malformed or empty selection.
+  var changed = clip
+  changed["bytes"] = note(8_000)["bytes"]
+  check(VoiceNote(changed) == nil, "a different recording cannot reuse this digest")
+  check(VoiceNote([:]) == nil, "nothing to read")
+
+  // Fault, U35: cancel then select again. An old result cannot reach the
+  // new draft. Recognition here is supplied by the test.
+  let reader = VoiceNotes()
+  var received: [[String: Any]] = []
+  var pending: VoiceNote?
+  reader.start(clip, recognize: { pending = $0 }) { received.append($0) }
+  reader.cancel()
+  reader.start(clip, recognize: { note in
+    pending?.heard("old")
+    note.heard("lima belas ribu")
+    note.heard("late")
+  }) { received.append($0) }
+  check(received.count == 2 && received.first?["status"] as? String == "cancelled",
+        "one answer per request, late results ignored")
+  let transcript = received.last?["transcript"] as? [String: String]
+  check(transcript?["text"] == "lima belas ribu" && transcript?["language"] == "id"
+          && transcript?["version"] == "v2" && transcript?["itemId"] == "sound"
+          && transcript?["digest"] == clip["digest"] as? String,
+        "the words still name the chosen copy and language")
+  reader.start(clip, recognize: { $0.heard("  ") }) { received.append($0) }
+  check(received.last?["status"] as? String == "silent", "no words are invented for silence")
+}
+
+speechChecks()
+if CommandLine.arguments.contains("--speech-only") { exit(failed == 0 ? 0 : 1) }
 
 let files = FileManager.default
 let work = files.temporaryDirectory.appendingPathComponent("sandy-mac-test-\(UUID().uuidString)")

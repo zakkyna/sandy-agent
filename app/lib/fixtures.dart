@@ -226,8 +226,18 @@ class FixtureCapture implements Capture {
     ),
   );
 
+  String? _allowed;
+
+  /// Each start: its language, and whether it may send the voice away.
+  final starts = <(String, bool)>[];
+
+  @override
+  void allowListener(String language) => _allowed = language;
+
   @override
   void start(CaptureKind kind, {String language = 'en'}) {
+    starts.add((language, _allowed == language));
+    _allowed = null;
     _kind = kind;
     _emit(deny ? CapturePhase.denied : CapturePhase.recording);
   }

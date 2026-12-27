@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 
 import 'computer.dart';
 import 'ports.dart';
+import 'transcript.dart';
 
 const _mac = MethodChannel('sandy/mac');
 
@@ -147,10 +148,23 @@ class MacCapture implements Capture {
   Future<String?> listener(String language) =>
       _mac.invokeMethod<String>('listener', language);
 
+  /// The language the next dictation may be sent away in.
+  String? _allowed;
+
+  @override
+  void allowListener(String language) => _allowed = language;
+
   @override
   void start(CaptureKind kind, {String language = 'en'}) {
+    final allowed = _allowed;
+    _allowed = null;
     if (kind == CaptureKind.dictation) {
-      _mac.invokeMethod<void>('dictate', language);
+      _mac.invokeMethod<void>(
+        'dictate',
+        allowed == language
+            ? {'language': language, 'allowApple': true}
+            : language,
+      );
     } else if (kind == CaptureKind.screen) {
       _mac.invokeMethod<void>('screen');
     }
@@ -167,6 +181,47 @@ class MacCapture implements Capture {
 
   @override
   void cancel() => _mac.invokeMethod<void>('cancel');
+}
+
+/// Speech recognition on this Mac only. It asks the system for permission
+/// itself, when a person starts a transcription, never earlier.
+class MacTranscriber implements Transcriber {
+  const MacTranscriber();
+
+  @override
+  Future<Transcribed> transcribe({
+    required Uint8List bytes,
+    required String name,
+    required String itemId,
+    required String version,
+    required String digest,
+    required String language,
+  }) async {
+    try {
+      final answer = await _mac.invokeMapMethod<String, Object?>('transcribe', {
+        'bytes': bytes,
+        'name': name,
+        'itemId': itemId,
+        'version': version,
+        'digest': digest,
+        'language': language,
+      });
+      final status = answer?['status'];
+      if (status == 'ok') {
+        final words = Transcript.tryParse(answer!['transcript']);
+        if (words != null) return Transcribed.words(words);
+      }
+      return Transcribed.failed(
+        TranscribeProblem.values.asNameMap()[status] ??
+            TranscribeProblem.unavailable,
+      );
+    } on PlatformException {
+      return const Transcribed.failed(TranscribeProblem.unavailable);
+    }
+  }
+
+  @override
+  void cancel() => _mac.invokeMethod<void>('cancelTranscription');
 }
 
 class MacClock implements ClockPort {

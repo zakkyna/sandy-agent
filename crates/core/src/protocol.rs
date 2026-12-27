@@ -1,7 +1,9 @@
 use crate::protocol_chat::{
     BrainControl, BrainMaker, BrainView, ChatView, ControlBrain, Find, Found, GetChat, ReadFile,
 };
-pub use crate::protocol_input::{InputState, PutInput, TransferState};
+pub use crate::protocol_input::{
+    InputState, MAX_INPUT_BYTES, PutInput, Transcript, TransferState, voice_note,
+};
 use crate::protocol_phones::{PhoneRequest, PhoneView};
 use serde::de::{self, MapAccess, SeqAccess, Visitor};
 use serde::{Deserialize, Deserializer, Serialize};
@@ -129,6 +131,8 @@ pub enum MessagePart {
         digest: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         transfer_state: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        transcript: Option<Box<Transcript>>,
     },
 }
 
@@ -207,6 +211,7 @@ fn valid_parts(parts: &[MessagePart]) -> bool {
             .iter()
             .map(|part| match part {
                 MessagePart::Text { text, .. } => text.len(),
+                MessagePart::Attachment { transcript: Some(note), .. } => note.text.len(),
                 _ => 0,
             })
             .sum::<usize>()
@@ -216,10 +221,18 @@ fn valid_parts(parts: &[MessagePart]) -> bool {
                 item_id,
                 version,
                 digest,
+                name,
+                transcript,
                 ..
             } => [item_id, version, digest]
                 .into_iter()
-                .all(|id| valid_id(id)),
+                .all(|id| valid_id(id))
+                && transcript.as_ref().is_none_or(|note| {
+                    note.matches(item_id, version, digest, name)
+                    // A shared path cannot have two different transcripts.
+                    && parts.iter().filter(|other| matches!(other, MessagePart::Attachment { name: n, digest: d, .. }
+                            if n == name && d == digest)).count() == 1
+                }),
             MessagePart::Reference { id, version, .. } => valid_id(id) && valid_id(version),
             _ => true,
         })

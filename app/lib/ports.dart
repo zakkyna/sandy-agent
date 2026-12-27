@@ -5,6 +5,7 @@ library;
 import 'package:flutter/services.dart';
 
 import 'catalog.dart';
+import 'transcript.dart';
 
 /// A file as a picker, a drop or a paste hands it over.
 class IncomingFile {
@@ -15,11 +16,15 @@ class IncomingFile {
     this.kind = 'file',
     this.id = '',
     this.version = '',
+    this.expectedDigest,
   });
   final String name;
 
   /// Which item of a request this is, once it is one.
   final String id, version;
+
+  /// When words were confirmed, a different recording must not be copied.
+  final String? expectedDigest;
 
   /// In bytes.
   final int size;
@@ -198,11 +203,51 @@ abstract interface class Capture {
   /// when it stays on this computer. The person is told before recording.
   Future<String?> listener(String language);
 
+  /// The next [start] in [language] may send the voice to its [listener]. It
+  /// holds for that one start only: without it the voice stays on this computer.
+  void allowListener(String language);
+
   /// [language] is what the person speaks.
   void start(CaptureKind kind, {String language = 'en'});
   void pause();
   void resume();
   void finish();
+  void cancel();
+}
+
+/// Why a voice note gave no words. Mirrors `VoiceNote.Problem` in
+/// macos/Runner/VoiceNote.swift.
+enum TranscribeProblem {
+  denied,
+  invalid,
+  unavailable,
+  silent,
+  tooLong,
+  cancelled,
+}
+
+/// Words, or the reason there are none.
+class Transcribed {
+  const Transcribed.words(Transcript this.words) : problem = null;
+  const Transcribed.failed(TranscribeProblem this.problem) : words = null;
+  final Transcript? words;
+  final TranscribeProblem? problem;
+}
+
+/// Turns one voice note into words on this device. The voice never leaves it.
+abstract interface class Transcriber {
+  /// Reads exactly [bytes], which the caller says are the file [name] with this
+  /// identity, and speaks of them in [language], `en` or `id`. A new call or
+  /// [cancel] ends the one before with [TranscribeProblem.cancelled].
+  Future<Transcribed> transcribe({
+    required Uint8List bytes,
+    required String name,
+    required String itemId,
+    required String version,
+    required String digest,
+    required String language,
+  });
+
   void cancel();
 }
 
@@ -247,7 +292,11 @@ class Ports {
     this.forget,
     this.backups,
     this.clock,
+    this.voice,
   });
+
+  /// Absent when this device cannot turn a voice note into words itself.
+  final Transcriber? voice;
   final ClockPort? clock;
   final Backups? backups;
   final Catalog? catalog;
