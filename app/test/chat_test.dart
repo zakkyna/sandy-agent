@@ -22,7 +22,12 @@ import 'support.dart';
 
 const _protocol = {'major': 1, 'minor': 0};
 const ready = {'state': 'ready', 'with': 'chatgpt'};
-const missing = {'state': 'missing'};
+// A synthetic host that explicitly offers both connections.
+const offeredWays = {
+  'chatgpt': <String, Object?>{},
+  'openrouter': <String, Object?>{},
+};
+const missing = {'state': 'missing', 'ways': offeredWays};
 
 /// A program that speaks the JSON of the contract.
 class FakeHost implements HostClient {
@@ -42,6 +47,7 @@ class FakeHost implements HostClient {
   List<Object?> ways = [];
 
   /// The answer to a sign-in.
+  Completer<HostReply>? delayedSignIn;
   Map<String, Object?> signIn = {
     'state': 'signing_in',
     'address': 'https://auth.openai.com/api/accounts/authorize?state=example',
@@ -86,9 +92,13 @@ class FakeHost implements HostClient {
       case 'GetChat':
         return _chat();
       case 'ControlBrain':
+        if (request['control'] == 'sign_in' && delayedSignIn != null) {
+          return delayedSignIn!.future;
+        }
+        final ways = brain['ways'];
         brain = switch (request['control']) {
-          'sign_in' => signIn,
-          _ => missing,
+          'sign_in' => {'ways': ?ways, ...signIn},
+          _ => {'state': 'missing', 'ways': ?ways},
         };
         return BrainReply((_chat() as ChatReply).brain);
       case 'ReadFile':
@@ -231,6 +241,7 @@ Future<(FakeHost, Opened)> start(
 Future<void> open(WidgetTester tester, String way) async {
   for (final key in [way, 'open-browser']) {
     await tester.ensureVisible(byKey(key));
+    await tester.pumpAndSettle();
     await tester.tap(byKey(key));
     await tester.pumpAndSettle();
   }
@@ -382,7 +393,7 @@ void main() {
         [
           'sent to OpenAI to be read',
           'do not clearly say whether it is kept',
-          'Sandy costs nothing',
+          'rule out extra charges',
           'original files stay unchanged',
           'Plus or Pro',
         ],
@@ -401,7 +412,7 @@ void main() {
         [
           'dikirim ke OpenAI untuk dibaca',
           'tidak menyebutkan dengan jelas apakah itu disimpan',
-          'Sandy tidak memungut biaya',
+          'tidak ada biaya tambahan',
           'File asli Anda tetap utuh',
           'Plus atau Pro',
         ],
@@ -770,6 +781,31 @@ void main() {
     }
   });
 
+  // Owner, U08: a possible charge is different from a price already reported.
+  testWidgets('uncertain billing pauses work in both languages', (
+    tester,
+  ) async {
+    for (final (language, words) in [
+      ('en-US', 'Sandy cannot confirm'),
+      ('id-ID', 'Sandy belum bisa memastikan'),
+    ]) {
+      await start(
+        tester,
+        language: language,
+        brain: {'state': 'ready', 'with': 'openrouter'},
+        turns: [
+          turn(
+            'm1',
+            'Hi',
+            work: work('needs_review', trouble: {'code': 'billing_unknown'}),
+          ),
+        ],
+      );
+      expect(find.textContaining(words), findsOneWidget);
+      expect(byKey('retry'), findsOneWidget);
+    }
+  });
+
   // Use: signing in, changing one's mind, saying no, and then yes.
   testWidgets('the sign-in is followed until it is connected', (tester) async {
     final (host, opened) = await start(tester, brain: missing);
@@ -783,13 +819,13 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Use my ChatGPT plan'), findsOneWidget);
     await open(tester, 'sign-in');
-    host.show(brain: {'state': 'missing', 'problem': 'declined'});
+    host.show(brain: {...missing, 'problem': 'declined'});
     await tester.pumpAndSettle();
     expect(find.textContaining('you said no in the browser'), findsOneWidget);
     // The way that was chosen stays on the screen, one press from trying again.
     await tester.tap(byKey('open-browser'));
     await tester.pumpAndSettle();
-    host.show(brain: ready);
+    host.show(brain: {...ready, 'ways': offeredWays});
     await tester.pumpAndSettle();
     expect(find.text('Connected to ChatGPT'), findsOneWidget);
     expect(find.textContaining('until you connect'), findsNothing);

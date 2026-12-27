@@ -2,6 +2,7 @@ use sandy_core::ports::{Clock, Session, UnixMillis};
 use sandy_core::protocol::Reply;
 use sandy_host::backup::{self, Refused};
 use sandy_host::restore;
+use sandy_host::server::Mode;
 use sandy_host::workspace::open_workspace;
 use serde_json::{Value, json};
 use std::ffi::OsString;
@@ -59,6 +60,7 @@ fn main() {
     }
     let mut workspace = None;
     let mut runtime = None;
+    let mut mode = Mode::Desktop;
     if args.first().is_some_and(|arg| arg == "serve") {
         let mut iter = args[1..].iter();
         while let Some(arg) = iter.next() {
@@ -66,6 +68,8 @@ fn main() {
                 workspace = iter.next();
             } else if arg == "--runtime-dir" && runtime.is_none() {
                 runtime = iter.next();
+            } else if arg == "--headless-trial" && mode == Mode::Desktop {
+                mode = Mode::HeadlessTrial;
             } else {
                 usage();
             }
@@ -77,10 +81,14 @@ fn main() {
         }
     }
     let Some(workspace) = workspace else { usage() };
+    if workspace == "--headless-trial" || runtime.is_some_and(|dir| dir == "--headless-trial") {
+        usage();
+    }
     match sandy_host::server::serve(
         std::path::Path::new(workspace),
         runtime.map(std::path::Path::new),
         std::time::Duration::from_secs(5),
+        mode,
     ) {
         Ok(sandy_host::server::Outcome::Stopped) => {}
         Ok(sandy_host::server::Outcome::AlreadyRunning(endpoint)) => {
@@ -155,7 +163,7 @@ fn backup_or_restore(command: &str, args: &[OsString]) -> Result<Value, Refused>
 }
 fn usage() -> ! {
     eprintln!(
-        "usage: sandy-host serve --workspace <dir> [--runtime-dir <dir>] | backup --workspace <dir> --to <file> | restore --workspace <dir> --from <file> [--check] [--keep-as <file>] | --smoke"
+        "usage: sandy-host serve [--headless-trial] --workspace <dir> [--runtime-dir <dir>] | backup --workspace <dir> --to <file> | restore --workspace <dir> --from <file> [--check] [--keep-as <file>] | --smoke"
     );
     std::process::exit(2);
 }

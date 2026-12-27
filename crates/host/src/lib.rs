@@ -3,6 +3,12 @@ use sandy_core::ports::UnixMillis;
 
 pub mod agent;
 pub mod brains;
+// The simulated ChatGPT contract exists only in the library's test build.
+#[cfg(test)]
+extern crate self as sandy_host;
+#[cfg(test)]
+#[path = "../tests/common/chatgpt.rs"]
+mod brain_sign_in;
 pub mod files;
 mod names;
 pub mod tools;
@@ -10,6 +16,10 @@ pub mod workspace;
 mod writing;
 
 mod frames;
+#[cfg(feature = "phone-loopback")]
+mod link;
+#[cfg(feature = "phone-loopback")]
+mod phones;
 pub mod server;
 
 pub mod backup;

@@ -1,4 +1,4 @@
-use crate::brains::Connection;
+use crate::brains::{Connect, Connection};
 use crate::files::artifacts::{Files, private_dir};
 use crate::store::Store;
 use crate::tools::search::READERS;
@@ -72,6 +72,8 @@ pub struct Workspace {
     connection: Connection,
     /// Where each job has its folder.
     pub(crate) jobs: PathBuf,
+    #[cfg(feature = "phone-loopback")]
+    pub(crate) phones: std::sync::OnceLock<crate::phones::Phones>,
     _lock: WorkspaceLock,
 }
 
@@ -147,22 +149,21 @@ pub fn open_workspace_with_hook(
         Box::new(clock),
         Box::new(ids),
         Box::new(hook),
-        None,
+        &Connection::open,
     )
 }
 
-/// As the program opens it. `brain_url` is the value of SANDY_BRAIN_URL.
-pub fn open_workspace_with_brain(
+pub(crate) fn open_workspace_with_brain(
     directory: &Path,
     clock: impl Clock + Send + Sync + 'static,
-    brain_url: Option<&str>,
+    connect: &Connect<'_>,
 ) -> Result<Workspace, OpenError> {
     open(
         directory,
         Box::new(clock),
         Box::new(RandomIds),
         Box::new(|_| {}),
-        brain_url,
+        connect,
     )
 }
 
@@ -231,7 +232,7 @@ fn open(
     clock: Box<dyn Clock + Send + Sync>,
     ids: Box<dyn IdSource>,
     hook: Box<dyn Fn(&str) + Send + Sync>,
-    brain_url: Option<&str>,
+    connect: &Connect<'_>,
 ) -> Result<Workspace, OpenError> {
     let lock = lock(directory)?;
     let path = database(directory)?;
@@ -255,7 +256,7 @@ fn open(
     private_dir(&brain)?;
     let signal = Arc::new(Signal::default());
     let changed = Arc::clone(&signal);
-    let connection = Connection::open(&brain, brain_url, Box::new(move || raise(&changed)))?;
+    let connection = connect(&brain, Box::new(move || raise(&changed)))?;
     Ok(Workspace {
         opened_at,
         clock,
@@ -272,6 +273,8 @@ fn open(
         signal,
         connection,
         jobs,
+        #[cfg(feature = "phone-loopback")]
+        phones: std::sync::OnceLock::new(),
         _lock: lock,
     })
 }
@@ -514,7 +517,41 @@ impl Workspace {
         if self.closed.load(Ordering::SeqCst) {
             return Reply::refused(RefusalCode::Unavailable);
         }
+        self.accept(session, decode_request(bytes))
+    }
+    /// Only an authenticated, currently authorized phone reaches this path.
+    /// Never give new operations to a phone by default.
+    #[cfg(feature = "phone-loopback")]
+    pub(crate) fn phone_request(&self, session: &Session, bytes: &[u8]) -> Reply {
+        if self.closed() {
+            return Reply::refused(RefusalCode::Unavailable);
+        }
         let request = decode_request(bytes);
+        match &request {
+            Ok(
+                Request::Query(
+                    Query::GetChat { .. }
+                    | Query::Find { .. }
+                    | Query::ReadFile { .. }
+                    | Query::GetReceipt { .. },
+                )
+                | Request::PutInput(_)
+                | Request::SubmitMessage(_)
+                | Request::ControlWork(_)
+                | Request::AnswerQuestion(_),
+            ) => {}
+            Err(code) => return Reply::refused(*code),
+            _ => return Reply::refused(RefusalCode::Unavailable),
+        }
+        let mut reply = self.accept(session, request);
+        if let Reply::Chat { chat, .. } = &mut reply
+            && matches!(chat.brain.state, BrainState::SigningIn { .. })
+        {
+            chat.brain.state = BrainState::Missing { problem: None };
+        }
+        reply
+    }
+    fn accept(&self, session: &Session, request: Result<Request, RefusalCode>) -> Reply {
         let changes = !matches!(request, Ok(Request::Query(_)) | Err(_));
         let reply = self.answer(session, request);
         if changes
@@ -533,6 +570,15 @@ impl Workspace {
     fn answer(&self, session: &Session, request: Result<Request, RefusalCode>) -> Reply {
         match request {
             Ok(Request::Query(query)) => self.query(session, query),
+            #[cfg(not(feature = "phone-loopback"))]
+            Ok(Request::Phones(_)) => Reply::refused(RefusalCode::UnsupportedOperation),
+            #[cfg(feature = "phone-loopback")]
+            Ok(Request::Phones(request)) => self
+                .phones
+                .get()
+                .ok_or(RefusalCode::Unavailable)
+                .and_then(|phones| phones.desktop(self, session, *request))
+                .unwrap_or_else(Reply::refused),
             Ok(Request::ControlBrain(request)) => {
                 match self.store.authorize(session, &request.authority_generation) {
                     Ok(()) => {

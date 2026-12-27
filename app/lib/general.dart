@@ -860,7 +860,7 @@ class GeneralScreenState extends State<GeneralScreen>
       UpdateNeededReply() ||
       RefusedReply(code: 'upgrade_required') => _Notice.updateNeeded,
       RefusedReply() => _Notice.refused,
-      ChatReply() || BrainReply() || ControlReply() => null,
+      ChatReply() || BrainReply() || ControlReply() || PhonesReply() => null,
       InputReply() || ArtifactReply() || SentReply() || FoundReply() => null,
       UnreachableReply() => null,
     };
@@ -1826,7 +1826,7 @@ class GeneralScreenState extends State<GeneralScreen>
                     // Capped so large text cannot push the editor off screen.
                     MediaQuery.withClampedTextScaling(
                       maxScaleFactor: 1.4,
-                      child: _header(context),
+                      child: LayoutBuilder(builder: _header),
                     ),
                     // The language menu is attached to the header. Keep the
                     // answers it covers out of the screen reader's choices.
@@ -1980,18 +1980,46 @@ class GeneralScreenState extends State<GeneralScreen>
     }
   }
 
-  Widget _header(BuildContext context) {
+  Widget _header(BuildContext context, BoxConstraints box) {
     final t = AppLocalizations.of(context);
     final c = SandyColors.of(context);
     final text = Theme.of(context).textTheme;
-    final narrow = MediaQuery.sizeOf(context).width <= 480;
+    final kept = _chat.ways.any((way) => way.kept);
+    final ready = _chat.brain?.status == BrainStatus.ready;
+    final buttons = [
+      if (_byClock) t.scheduleTitle,
+      if (kept) t.wayTitle,
+      if (_canFind) t.findTitle,
+      if (ready) t.aiConnected,
+      if (widget.ports.backups != null) t.backup,
+      t.language,
+    ];
+    final scale = MediaQuery.textScalerOf(context);
+    double width(String word, TextStyle? style) => TextPainter.computeWidth(
+      text: TextSpan(text: word, style: style),
+      textDirection: Directionality.of(context),
+      textScaler: scale,
+    );
+    // Leave room for the icons and touch padding before adding labels.
+    final labels = buttons.fold<double>(
+      0,
+      (w, word) => w + width(word, text.labelLarge) + 48,
+    );
+    final caption = width(t.tagline, text.bodySmall);
+    final narrow = box.maxWidth <= 480 || labels + caption + 48 > box.maxWidth;
+    final shortLanguage = narrow && (_canFind || buttons.length > 2);
+    final room = narrow
+        ? 48 * buttons.length +
+              (ready ? scale.scale(32) : 0) +
+              (shortLanguage ? 0 : width(t.language, text.labelLarge))
+        : labels;
+    final showCaption = room + caption + (narrow ? 32 : 48) <= box.maxWidth;
     return Container(
       constraints: const BoxConstraints(minHeight: 60),
-      // The buttons bring 8 of their own.
       padding: EdgeInsetsDirectional.fromSTEB(
-        narrow ? 16 : 24,
+        narrow ? 12 : 24,
         6,
-        narrow ? 8 : 16,
+        narrow ? 4 : 16,
         6,
       ),
       decoration: BoxDecoration(
@@ -2000,81 +2028,97 @@ class GeneralScreenState extends State<GeneralScreen>
       ),
       child: Row(
         children: [
-          Expanded(
-            // A saved request says itself that it waits.
-            child: MergeSemantics(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Semantics(
-                    header: true,
-                    child: Text(
-                      t.appName,
-                      style: text.titleLarge!.copyWith(
-                        fontSize: 20,
-                        height: 1.2,
-                      ),
-                    ),
-                  ),
+          Semantics(
+            header: true,
+            label: '${t.appName}, ${t.tagline}',
+            excludeSemantics: true,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  t.appName,
+                  style: text.titleLarge!.copyWith(fontSize: 20, height: 1.2),
+                ),
+                if (showCaption)
                   Text(
                     t.tagline,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
                     style: text.bodySmall!.copyWith(color: c.muted),
                   ),
-                ],
-              ),
+              ],
             ),
           ),
-          if (_byClock)
-            TextFieldTapRegion(
-              child: _headerAction(
-                context,
-                key: const Key('schedules-open'),
-                icon: Icons.schedule,
-                label: t.scheduleTitle,
-                short: narrow,
-                onPressed: _openSchedules,
-              ),
+          const SizedBox(width: 4),
+          Expanded(
+            child: Wrap(
+              alignment: WrapAlignment.end,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                if (_byClock)
+                  TextFieldTapRegion(
+                    child: _headerAction(
+                      context,
+                      key: const Key('schedules-open'),
+                      icon: Icons.schedule,
+                      label: t.scheduleTitle,
+                      short: narrow,
+                      onPressed: _openSchedules,
+                    ),
+                  ),
+                if (kept)
+                  TextFieldTapRegion(
+                    child: _headerAction(
+                      context,
+                      key: const Key('ways-open'),
+                      icon: Icons.bookmark_border,
+                      label: t.wayTitle,
+                      short: narrow,
+                      onPressed: _openWays,
+                    ),
+                  ),
+                if (_canFind)
+                  // The keyboard comes back to the box when the page closes.
+                  TextFieldTapRegion(
+                    child: _headerAction(
+                      context,
+                      key: const Key('find-open'),
+                      icon: Icons.search,
+                      label: t.findTitle,
+                      short: narrow,
+                      onPressed: _openFind,
+                    ),
+                  ),
+                // Keep the account and settings together when actions wrap.
+                Wrap(
+                  alignment: WrapAlignment.end,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    if (ready) ...[
+                      _brainMenu(
+                        context,
+                        compact: narrow && buttons.length > 2,
+                      ),
+                      if (!narrow) const SizedBox(width: 8),
+                    ],
+                    if (widget.ports.backups != null)
+                      BackupMenu(
+                        narrow: narrow,
+                        ports: widget.ports,
+                        hasChat: () =>
+                            _chat.brain == null ||
+                            _chat.turns.isNotEmpty ||
+                            _noHelper != null,
+                        style: _headerButton(context),
+                      ),
+                    Semantics(
+                      container: true,
+                      child: _languageMenu(context, short: shortLanguage),
+                    ),
+                  ],
+                ),
+              ],
             ),
-          if (_chat.ways.any((way) => way.kept))
-            TextFieldTapRegion(
-              child: _headerAction(
-                context,
-                key: const Key('ways-open'),
-                icon: Icons.bookmark_border,
-                label: t.wayTitle,
-                short: narrow,
-                onPressed: _openWays,
-              ),
-            ),
-          if (_canFind)
-            // The keyboard comes back to the box when the page closes.
-            TextFieldTapRegion(
-              child: _headerAction(
-                context,
-                key: const Key('find-open'),
-                icon: Icons.search,
-                label: t.findTitle,
-                short: narrow,
-                onPressed: _openFind,
-              ),
-            ),
-          if (_chat.brain?.status == BrainStatus.ready) ...[
-            _brainMenu(context),
-            SizedBox(width: narrow ? 0 : 8),
-          ],
-          if (widget.ports.backups != null)
-            BackupMenu(
-              ports: widget.ports,
-              hasChat: () =>
-                  _chat.brain == null ||
-                  _chat.turns.isNotEmpty ||
-                  _noHelper != null,
-              style: _headerButton(context),
-            ),
-          Semantics(container: true, child: _languageMenu(context)),
+          ),
         ],
       ),
     );
@@ -2114,7 +2158,8 @@ class GeneralScreenState extends State<GeneralScreen>
   ButtonStyle _headerButton(BuildContext context) => TextButton.styleFrom(
     foregroundColor: SandyColors.of(context).ink2,
     padding: const EdgeInsets.symmetric(horizontal: 8),
-    minimumSize: const Size(44, 40),
+    minimumSize: const Size(44, 48),
+    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
     textStyle: MediaQuery.sizeOf(context).width <= 480
         ? Theme.of(context).textTheme.labelLarge!.copyWith(fontSize: 13)
         : null,
@@ -2602,6 +2647,8 @@ class GeneralScreenState extends State<GeneralScreen>
     final scale = MediaQuery.textScalerOf(context);
     final cramped = constraints.maxHeight < scale.scale(260);
     final tight = constraints.maxHeight < scale.scale(440);
+    // Leave room for the explanation and the way out below the heading.
+    final stalled = _chat.brain?.status == BrainStatus.unavailable;
     return CustomScrollView(
       slivers: [
         SliverToBoxAdapter(
@@ -2614,7 +2661,8 @@ class GeneralScreenState extends State<GeneralScreen>
                   ? 8
                   : tight || _way != null
                   ? 16
-                  : ((constraints.maxHeight + 60) * .15).clamp(40, 140),
+                  : ((constraints.maxHeight + 60) * (stalled ? .08 : .15))
+                        .clamp(40, 140),
               inset,
               0,
             ),
@@ -2661,7 +2709,7 @@ class GeneralScreenState extends State<GeneralScreen>
                     Padding(
                       padding: const EdgeInsets.only(bottom: 8),
                       child: Text(
-                        t.connectKept,
+                        stalled ? t.unavailableKept : t.connectKept,
                         style: text.bodySmall!.copyWith(color: c.ink2),
                       ),
                     ),
@@ -3192,7 +3240,7 @@ class GeneralScreenState extends State<GeneralScreen>
     );
   }
 
-  Widget _languageMenu(BuildContext context) {
+  Widget _languageMenu(BuildContext context, {required bool short}) {
     final t = AppLocalizations.of(context);
     final platform = Theme.of(context).platform;
     final chosen = widget.settings.language;
@@ -3288,8 +3336,7 @@ class GeneralScreenState extends State<GeneralScreen>
           key: const Key('language'),
           icon: Icons.language,
           label: t.language,
-          // It makes room for the search.
-          short: MediaQuery.sizeOf(context).width <= 480 && _canFind,
+          short: short,
           onPressed: toggle,
         ),
       ),
@@ -3521,14 +3568,22 @@ class GeneralScreenState extends State<GeneralScreen>
   /// The way to connect whose facts are on the screen.
   BrainMaker? _way;
 
+  /// Connected but not ready: the other ways are being looked at.
+  bool _options = false;
+
   void _tellConnected() {
-    final status = _chat.brain?.status;
+    final brain = _chat.brain;
+    final status = brain?.status;
     if (status == BrainStatus.signingIn) _signingIn = true;
     if (status == BrainStatus.ready && _signingIn) {
       _signingIn = false;
       _connected = true;
     }
-    if (status == BrainStatus.ready) _way = null;
+    if (status == BrainStatus.ready ||
+        (_way != null && !(brain?.offers(_way!) ?? false))) {
+      _way = null;
+    }
+    if (status != BrainStatus.unavailable) _options = false;
     if (status != BrainStatus.ready) _connected = false;
   }
 
@@ -3540,6 +3595,11 @@ class GeneralScreenState extends State<GeneralScreen>
       brain: brain,
       way: _way,
       onWay: (way) => setState(() => _way = way),
+      options: _options,
+      onOptions: (on) => setState(() {
+        _options = on;
+        _way = null;
+      }),
       onControl: _controlBrain,
       onPage: widget.ports.browse,
       onDismiss: () => setState(() => _connected = false),
@@ -3550,6 +3610,17 @@ class GeneralScreenState extends State<GeneralScreen>
     BrainControl control, [
     BrainMaker maker = BrainMaker.chatgpt,
   ]) async {
+    // A host update or Back can withdraw a choice before the next frame or
+    // while a sign-in is in flight. A late page must not undo that decision.
+    bool stillChosen() {
+      final brain = _chat.brain;
+      return brain != null &&
+          brain.status != BrainStatus.ready &&
+          brain.offers(maker) &&
+          (_way ?? brain.attempt) == maker;
+    }
+
+    if (control == BrainControl.signIn && !stillChosen()) return;
     final HostReply reply;
     try {
       reply = await widget.host!.exchange(
@@ -3564,6 +3635,7 @@ class GeneralScreenState extends State<GeneralScreen>
       return;
     }
     if (!mounted || reply is! BrainReply) return;
+    if (control == BrainControl.signIn && !stillChosen()) return;
     // Changing one's mind goes back to the choice.
     if (control != BrainControl.signIn) _way = null;
     _chat.takeBrain(reply.brain);
@@ -3572,7 +3644,7 @@ class GeneralScreenState extends State<GeneralScreen>
     final address = reply.brain.address;
     if (control == BrainControl.signIn &&
         address != null &&
-        address.startsWith(signInSites[maker]!)) {
+        reply.brain.attempt == maker) {
       await widget.ports.browse?.call(Uri.parse(address));
     }
   }
@@ -3772,7 +3844,7 @@ class GeneralScreenState extends State<GeneralScreen>
   }
 
   /// Which brain is connected, and the way out.
-  Widget _brainMenu(BuildContext context) {
+  Widget _brainMenu(BuildContext context, {required bool compact}) {
     final t = AppLocalizations.of(context);
     final c = SandyColors.of(context);
     final brain = _chat.brain!;
@@ -3810,9 +3882,9 @@ class GeneralScreenState extends State<GeneralScreen>
         void toggle() => menu.isOpen ? menu.close() : menu.open();
         // Large letters leave no room for all of it on a phone.
         final short =
+            compact ||
             MediaQuery.sizeOf(context).width <
-            MediaQuery.textScalerOf(context)
-                .scale(340 + (_canFind ? 40 : 0) + (_byClock ? 44 : 0));
+                MediaQuery.textScalerOf(context).scale(340);
         return Tooltip(
           message: t.aiConnected,
           child: TextButton.icon(

@@ -5,6 +5,8 @@
 mod desk;
 #[path = "common/maker.rs"]
 mod maker;
+#[path = "common/process.rs"]
+mod process;
 
 use desk::{Bench, Desk, upload};
 use maker::{Maker, Reply, Seen};
@@ -14,7 +16,7 @@ use sandy_core::ports::{Cancellation, UnixMillis};
 use sandy_core::protocol::Pace;
 use sandy_core::protocol_chat::{BrainControl, BrainMaker, BrainState, FreeSteps, SignInProblem};
 use sandy_host::agent::run_until_idle;
-use sandy_host::brains::{Connection, FreeModel, OpenAi};
+use sandy_host::brains::{Connection, FreeModel, Simulation};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
@@ -47,6 +49,10 @@ struct World {
     listed: Vec<&'static str>,
     used: u64,
     left: u64,
+    limit: Option<u64>,
+    billing: Value,
+    without_count: bool,
+    unavailable: bool,
     /// Apart, so that an answer can wait while the rest is served.
     answer: Arc<Mutex<Answer>>,
 }
@@ -152,6 +158,10 @@ impl Pretend {
             listed: vec!["someone/else:free", SMALL, GLM, GEMMA, FLINT],
             used: 3,
             left: 47,
+            limit: None,
+            billing: json!({"is_free_tier":true,"usage_daily":0,"byok_usage_daily":0}),
+            without_count: false,
+            unavailable: false,
             answer: Arc::new(Mutex::new(Box::new(|_: &Value| hi()) as Answer)),
         }));
         let shared = world.clone();
@@ -177,12 +187,18 @@ impl Pretend {
                 }
                 ("GET", "/api/v1/key") => {
                     assert_eq!(seen.bearer.as_deref(), Some(KEY));
-                    Reply::Json(
-                        200,
-                        json!({"data":{"free_model_daily_requests":
-                            {"used":world.used,"limit":world.used + world.left,
-                             "remaining":world.left}}}),
-                    )
+                    if world.unavailable {
+                        return Reply::Raw(String::new());
+                    }
+                    if world.without_count {
+                        return Reply::Json(200, json!({"data":world.billing}));
+                    }
+                    let mut data = world.billing.clone();
+                    data["free_model_daily_requests"] = json!({
+                        "used":world.used,"limit":world.limit.unwrap_or(world.used + world.left),
+                        "remaining":world.left
+                    });
+                    Reply::Json(200, json!({"data":data}))
                 }
                 ("POST", "/api/v1/responses") => {
                     assert_eq!(seen.bearer.as_deref(), Some(KEY));
@@ -213,19 +229,19 @@ impl Pretend {
     }
 
     fn open(&self) -> Connection {
+        self.open_with_clock(now_ms)
+    }
+
+    fn open_with_clock(&self, now: impl Fn() -> u64 + Send + Sync + 'static) -> Connection {
         let changes = self.changes.clone();
-        let openai = OpenAi {
-            issuer: self.maker.url.clone(),
-            api: self.maker.url.clone(),
-        };
-        Connection::open_with(
+        Connection::simulated_with_clock(
             &self.private(),
-            None,
-            openai,
+            Simulation::Services,
             &self.maker.url,
             Box::new(move || {
                 changes.fetch_add(1, Ordering::SeqCst);
             }),
+            now,
         )
         .unwrap()
     }
@@ -251,13 +267,22 @@ impl Pretend {
 
     /// The yes in the browser.
     fn connect(&self, brain: &Connection) {
+        self.confirm(brain);
+        assert!(brain.ready());
+    }
+
+    fn confirm(&self, brain: &Connection) {
+        let changes = self.changes.load(Ordering::SeqCst);
         let asked = self.begin(brain);
         visit(
             "127.0.0.1",
             port(&asked),
             &format!("code=the-code&state={}", asked["state"]),
         );
-        until(|| brain.ready() && self.changes.load(Ordering::SeqCst) > 0);
+        until(|| {
+            !matches!(brain.state(), BrainState::SigningIn { .. })
+                && self.changes.load(Ordering::SeqCst) > changes
+        });
     }
 
     fn answer(&self, answer: impl FnMut(&Value) -> Reply + Send + 'static) {
@@ -393,8 +418,8 @@ fn start_free_signs_in_keeps_the_key_private_and_answers() {
     );
     assert!(std::fs::read_to_string(&file).unwrap().contains(KEY));
 
-    openrouter.world.lock().unwrap().used = 4;
-    openrouter.world.lock().unwrap().left = 46;
+    // The count only changes when the request leaves. The provider may
+    // still be reporting the old one on the next launch.
     let step = ask(&brain).unwrap();
     assert_eq!((step.say.as_str(), step.used.input), ("hi", 9));
     until(|| brain.state() == ready(4, 46));
@@ -464,7 +489,8 @@ fn every_request_names_a_free_model_and_allows_no_price() {
     assert_eq!(openrouter.models_asked(), [GLM, GEMMA, FLINT, FLINT]);
     for body in openrouter.requests() {
         assert!(body["model"].as_str().unwrap().ends_with(":free"), "{body}");
-        let mut provider = json!({"max_price":{"prompt":0,"completion":0},
+        let mut provider = json!({"max_price":{"prompt":0,"completion":0,"image":0,"request":0},
+            "allow_fallbacks":false,
             "data_collection":"deny","only":["decart"],"zdr":true});
         // The companies that keep what is sent for a while.
         let keeps = match body["model"].as_str() {
@@ -488,6 +514,21 @@ fn every_request_names_a_free_model_and_allows_no_price() {
         }
         assert!(!body.to_string().contains("input_file"));
     }
+}
+
+// Misuse, U08: a model still appears in the list without its free variant.
+#[test]
+fn a_paid_model_is_never_sent_any_input() {
+    static PAID: [FreeModel; 1] = [FreeModel {
+        model: "z-ai/glm-5.3",
+        ..BLIND[0]
+    }];
+    let openrouter = Pretend::new();
+    openrouter.world.lock().unwrap().listed = vec![PAID[0].model];
+    let brain = openrouter.signed_in();
+    brain.use_models(&PAID);
+    assert_eq!(ask(&brain), Err(Trouble::NoModel { until: None }));
+    assert!(openrouter.requests().is_empty());
 }
 
 // Owner: how long it is kept and whether a model sees pictures come from the
@@ -522,7 +563,6 @@ fn the_facts_told_are_the_ones_each_request_enforces() {
         json!({
             "openrouter":{"readers":["Decart","Google","Recursive"],"kept":"unstated",
                 "learned":"no","jobsADay":7,"keptDays":55,"seesPictures":true},
-            "chatgpt":{"readers":["OpenAI"],"kept":"unstated","learned":"unstated"},
         })
     );
     // The facts stay while it is connected.
@@ -543,6 +583,20 @@ fn a_reported_price_ends_the_connection() {
     let kept = std::fs::read_to_string(openrouter.private().join("openrouter.json")).unwrap();
     assert!(!kept.contains(KEY));
     assert_eq!(ask(&brain), Err(Trouble::NeedsBrain));
+    assert_eq!(openrouter.requests().len(), 1);
+}
+
+// Fault, U08: even a failed answer may report a cost.
+#[test]
+fn a_fee_on_a_failed_answer_cannot_be_followed_by_a_retry() {
+    let openrouter = Pretend::new();
+    let brain = openrouter.signed_in();
+    openrouter.answer(|_| {
+        Reply::Events(vec![json!({"type":"response.failed",
+        "response":{"usage":{"cost":"0.001"},"error":{"code":"server_error"}}})])
+    });
+    assert_eq!(ask(&brain), Err(Trouble::Charged));
+    assert_eq!(brain.state(), missing(SignInProblem::Charged));
     assert_eq!(openrouter.requests().len(), 1);
 }
 
@@ -608,8 +662,9 @@ fn without_a_model_for_pictures_the_text_model_goes_on() {
         (400, "unsupported_image_format"),
         (422, "unprocessable"),
     ] {
-        // Opened anew, so that no earlier refusal is remembered.
-        let brain = openrouter.open();
+        // A fresh account per refusal, without an earlier model or minute limit.
+        let openrouter = Pretend::new();
+        let brain = openrouter.signed_in();
         openrouter.answer(move |body| match body["model"].as_str() {
             Some(GEMMA) => refusal(no, "", json!({"error_type":kind})),
             _ => hi(),
@@ -767,10 +822,9 @@ fn server_faults() -> Faults {
 // step is asked of the next model and the job goes on.
 #[test]
 fn a_bad_step_is_asked_of_the_next_model() {
-    let openrouter = Pretend::new();
-    openrouter.signed_in();
     for (what, no) in server_faults() {
-        let brain = openrouter.open();
+        let openrouter = Pretend::new();
+        let brain = openrouter.signed_in();
         only_the_first_fails(&openrouter, no);
         let before = openrouter.requests().len();
         assert_eq!(ask(&brain).map(|step| step.say), Ok("hi".into()), "{what}");
@@ -970,14 +1024,27 @@ fn each_limit_says_when_it_goes_on() {
         panic!("the day's cap");
     };
     assert!(until.0.abs_diff(day) < 5_000);
+    assert_eq!(
+        ask(&openrouter.open()),
+        Err(Trouble::Limit { until: Some(until) })
+    );
+    assert_eq!(openrouter.models_asked(), [GLM]);
+    let openrouter = Pretend::new();
+    let brain = openrouter.signed_in();
     openrouter.answer(capped(30_000));
     assert!(matches!(
         ask(&brain),
         Err(Trouble::MinuteLimit { until: Some(_) })
     ));
     // Neither is a reason to try another model.
-    assert_eq!(openrouter.models_asked(), [GLM, GLM]);
+    assert!(matches!(
+        ask(&openrouter.open()),
+        Err(Trouble::MinuteLimit { .. })
+    ));
+    assert_eq!(openrouter.models_asked(), [GLM]);
 
+    let openrouter = Pretend::new();
+    let brain = openrouter.signed_in();
     openrouter.answer(|body| match body["model"].as_str() {
         Some(GLM) => refusal(
             429,
@@ -987,7 +1054,7 @@ fn each_limit_says_when_it_goes_on() {
         _ => hi(),
     });
     assert_eq!(ask(&brain).unwrap().say, "hi");
-    assert_eq!(openrouter.models_asked()[2..], [GLM, GEMMA]);
+    assert_eq!(openrouter.models_asked(), [GLM, GEMMA]);
 
     let in_20 = now_ms() + 20_000;
     openrouter.answer(|_| {
@@ -1018,6 +1085,389 @@ fn a_used_up_day_is_known_from_the_count() {
     };
     assert_eq!(until % 86_400_000, 0);
     assert!(until > now_ms() && until - now_ms() <= 86_400_000);
+    assert!(openrouter.requests().is_empty());
+}
+
+// Owner, U08: the last step cannot be spent twice, even when the picture
+// would normally be sent again in a different way.
+#[test]
+fn quota_is_checked_before_every_attempt() {
+    let openrouter = Pretend::new();
+    openrouter.world.lock().unwrap().left = 1;
+    let brain = openrouter.signed_in();
+    openrouter.answer(|_| refusal(400, "", json!({})));
+    let limit = next(&brain, &looked());
+    assert!(
+        matches!(limit, Err(Trouble::Limit { until: Some(_) })),
+        "{limit:?}"
+    );
+    assert_eq!(openrouter.models_asked(), [GEMMA]);
+    // The provider still reports the same count, even after a restart.
+    drop(brain);
+    let brain = openrouter.open();
+    assert_eq!(ask(&brain), limit);
+    assert_eq!(openrouter.models_asked(), [GEMMA]);
+}
+
+// Fault, U08: an old count cannot authorize sending a file.
+#[test]
+fn quota_must_be_known_when_the_request_leaves() {
+    let openrouter = Pretend::new();
+    let brain = openrouter.signed_in();
+    openrouter.world.lock().unwrap().unavailable = true;
+    assert_eq!(next(&brain, &looked()), Err(Trouble::Offline));
+    assert!(openrouter.requests().is_empty());
+    assert_unavailable(&brain, "offline");
+    openrouter.world.lock().unwrap().unavailable = false;
+    assert_eq!(ask(&brain).unwrap().say, "hi");
+    assert_eq!(brain.state(), ready(4, 46));
+}
+
+fn assert_unavailable(brain: &Connection, problem: &str) {
+    assert_eq!(
+        serde_json::to_value(brain.state()).unwrap(),
+        json!({"state":"unavailable","with":"openrouter","problem":problem})
+    );
+    assert!(!brain.ready());
+}
+
+// Misuse, U08: a paid key without counts is still a billing problem, even
+// before the first job. An answer with no billing facts proves nothing either.
+#[test]
+fn quota_missing_cost_evidence_stops_at_sign_in_and_does_not_retry() {
+    for billing in [json!({"is_free_tier":false}), json!({})] {
+        let openrouter = Pretend::new();
+        {
+            let mut world = openrouter.world.lock().unwrap();
+            world.without_count = true;
+            world.billing = billing;
+        }
+        let brain = openrouter.open();
+        openrouter.confirm(&brain);
+        assert_unavailable(&brain, "billing_unknown");
+        let mut desk = Desk::new();
+        desk.ask("Private list", &[]);
+        let tools = Bench::default();
+        run_until_idle(desk.workspace(), &brain, &tools);
+        let work = &desk.turn(0)["work"];
+        assert_eq!(work["trouble"]["code"], "billing_unknown");
+        assert!(work["trouble"]["until"].is_null());
+        let checked = openrouter.asked("/api/v1/key").len();
+        desk.clock.0.fetch_add(10 * 60_000, Ordering::SeqCst);
+        desk.reopen();
+        run_until_idle(desk.workspace(), &brain, &tools);
+        assert_eq!(openrouter.asked("/api/v1/key").len(), checked);
+        assert!(openrouter.requests().is_empty());
+        assert_eq!(
+            brain.control(BrainControl::SignOut, None),
+            missing(SignInProblem::KeyRemains)
+        );
+    }
+}
+
+// Fault, U08: a changed plan is noticed both before sending the next
+// attachment and on opening the same folder again.
+#[test]
+fn quota_changed_billing_without_usage_is_not_a_connection_failure() {
+    let openrouter = Pretend::new();
+    let brain = openrouter.signed_in();
+    {
+        let mut world = openrouter.world.lock().unwrap();
+        world.without_count = true;
+        world.billing = json!({"is_free_tier":false});
+    }
+    assert_eq!(next(&brain, &looked()), Err(Trouble::BillingUnknown));
+    assert_unavailable(&brain, "billing_unknown");
+    assert!(openrouter.requests().is_empty());
+    drop(brain);
+    let reopened = openrouter.open();
+    assert_unavailable(&reopened, "billing_unknown");
+}
+
+// Fault, U08: a background check cannot leave a paid account looking ready.
+#[test]
+fn quota_background_check_notifies_the_person_of_changed_billing() {
+    let openrouter = Pretend::new();
+    drop(openrouter.signed_in());
+    openrouter.world.lock().unwrap().billing = json!({"is_free_tier":false});
+    let changes = openrouter.changes.load(Ordering::SeqCst);
+    let brain = openrouter.open();
+    until(|| openrouter.changes.load(Ordering::SeqCst) > changes);
+    assert_unavailable(&brain, "billing_unknown");
+    assert!(openrouter.requests().is_empty());
+}
+
+// Fault, U08: the key check after a refusal sees a changed plan. Trying
+// another model or waiting for a minute cannot make it safe.
+#[test]
+fn quota_a_cost_change_after_a_refusal_stops_model_fallback() {
+    let openrouter = Pretend::new();
+    let brain = openrouter.signed_in();
+    let world = Arc::downgrade(&openrouter.world);
+    openrouter.answer(move |_| {
+        world.upgrade().unwrap().lock().unwrap().billing = json!({"is_free_tier":false});
+        refusal(429, "", json!({}))
+    });
+    assert_eq!(ask(&brain), Err(Trouble::BillingUnknown));
+    assert_unavailable(&brain, "billing_unknown");
+    assert_eq!(openrouter.models_asked(), [GLM]);
+}
+
+// Fault, U08: a late startup check cannot clear a newer refusal.
+#[test]
+fn quota_a_late_startup_check_does_not_clear_a_cost_block() {
+    let openrouter = Pretend::new();
+    drop(openrouter.signed_in());
+    let free = openrouter.world.lock().unwrap().billing.clone();
+    let started = Arc::new(AtomicBool::new(false));
+    let release = Arc::new(AtomicBool::new(false));
+    let (waiting, proceed) = (started.clone(), release.clone());
+    let brain = openrouter.open_with_clock(move || {
+        if !waiting.swap(true, Ordering::SeqCst) {
+            until(|| proceed.load(Ordering::SeqCst));
+        }
+        now_ms()
+    });
+    until(|| started.load(Ordering::SeqCst));
+    openrouter.world.lock().unwrap().billing = json!({"is_free_tier":false});
+    assert_eq!(ask(&brain), Err(Trouble::BillingUnknown));
+    assert_unavailable(&brain, "billing_unknown");
+    let changes = openrouter.changes.load(Ordering::SeqCst);
+    drop(brain);
+    openrouter.world.lock().unwrap().billing = free;
+    release.store(true, Ordering::SeqCst);
+    // The connection holds the callback until its last thread exits.
+    until(|| Arc::strong_count(&openrouter.changes) == 1);
+    assert_eq!(openrouter.changes.load(Ordering::SeqCst), changes);
+    assert!(openrouter.requests().is_empty());
+}
+
+// Fault, U08: no reply at sign-in leaves the account connected, so a
+// later check can recover. It is not evidence that the account costs money.
+#[test]
+fn quota_no_reply_at_sign_in_allows_a_later_check() {
+    let openrouter = Pretend::new();
+    openrouter.world.lock().unwrap().unavailable = true;
+    let brain = openrouter.open();
+    openrouter.confirm(&brain);
+    assert_unavailable(&brain, "offline");
+    assert_eq!(ask(&brain), Err(Trouble::Offline));
+    assert!(openrouter.requests().is_empty());
+    openrouter.world.lock().unwrap().unavailable = false;
+    assert_eq!(ask(&brain).unwrap().say, "hi");
+    assert_eq!(brain.state(), ready(4, 46));
+}
+
+// Fault, U04: a full disk would lose the reservation on a restart.
+#[test]
+fn quota_cannot_be_spent_when_its_reservation_cannot_be_saved() {
+    let openrouter = Pretend::new();
+    let brain = openrouter.signed_in();
+    let usage = openrouter.private().join("usage.json");
+    if usage.is_file() {
+        std::fs::rename(&usage, usage.with_extension("old")).unwrap();
+    }
+    std::fs::create_dir(usage).unwrap();
+    assert_eq!(ask(&brain), Err(Trouble::Broken));
+    assert!(openrouter.requests().is_empty());
+}
+
+// Fault, U08: a stale remaining count cannot override a lower service limit.
+#[test]
+fn quota_obeys_the_lower_of_the_two_counts() {
+    let openrouter = Pretend::new();
+    let brain = openrouter.signed_in();
+    openrouter.world.lock().unwrap().limit = Some(3);
+    assert!(matches!(ask(&brain), Err(Trouble::Limit { .. })));
+    assert!(openrouter.requests().is_empty());
+}
+
+// Misuse, U08: a free model name is not enough on an account that can
+// spend credits or charge a provider directly. Recheck after sign-in.
+#[test]
+fn quota_requires_free_billing_before_sending_the_request() {
+    for billing in [
+        json!({"is_free_tier":false,"usage_daily":0,"byok_usage_daily":0}),
+        json!({"is_free_tier":true,"usage_daily":0.01,"byok_usage_daily":0}),
+        json!({"is_free_tier":true,"usage_daily":0,"byok_usage_daily":0.01}),
+        json!({"is_free_tier":true,"usage_daily":0}),
+        json!({}),
+    ] {
+        let openrouter = Pretend::new();
+        let brain = openrouter.signed_in();
+        openrouter.world.lock().unwrap().billing = billing.clone();
+        let mut desk = Desk::new();
+        desk.ask("Private list", &[]);
+        let tools = Bench::default();
+        run_until_idle(desk.workspace(), &brain, &tools);
+        assert!(openrouter.requests().is_empty(), "{billing}");
+        assert_unavailable(&brain, "billing_unknown");
+        let work = desk.turn(0)["work"].clone();
+        assert_eq!(work["state"], "needs_review");
+        assert_eq!(work["trouble"]["code"], "billing_unknown");
+        assert!(work["trouble"]["until"].is_null());
+        desk.reopen();
+        run_until_idle(desk.workspace(), &brain, &tools);
+        assert_eq!(desk.turn(0)["work"]["trouble"], work["trouble"]);
+        assert!(openrouter.requests().is_empty());
+    }
+}
+
+// Fault, U04: a damaged count bars free calls but leaves the desk accessible.
+#[test]
+fn quota_damage_neither_resets_the_count_nor_prevents_opening() {
+    let openrouter = Pretend::new();
+    drop(openrouter.signed_in());
+    let usage = openrouter.private().join("usage.json");
+    std::fs::write(&usage, b"{").unwrap();
+    let brain = openrouter.open();
+    assert_eq!(ask(&brain), Err(Trouble::Broken));
+    assert!(openrouter.requests().is_empty());
+    assert_eq!(std::fs::read(usage).unwrap(), b"{");
+}
+
+// Owner, U08: an empty answer still used tokens, even if another model
+// answered the same step.
+#[test]
+fn quota_counts_the_tokens_of_more_than_one_attempt() {
+    let openrouter = Pretend::new();
+    let brain = openrouter.signed_in();
+    openrouter.answer(|body| {
+        if body["model"] == GLM {
+            done("response.completed", &[], 0.0)
+        } else {
+            hi()
+        }
+    });
+    let step = ask(&brain).unwrap();
+    assert_eq!(step.say, "hi");
+    assert_eq!(openrouter.models_asked(), [GLM, GEMMA]);
+    assert_eq!((step.used.input, step.used.output), (18, 6));
+}
+
+// Fault, U04: a file was made before the last step ran out. A restart doesn't
+// lose the file or run its tool again. Work continues when the limit ends.
+#[test]
+fn quota_preserves_the_file_and_the_job_across_a_restart() {
+    let openrouter = Pretend::new();
+    openrouter.world.lock().unwrap().left = 1;
+    let mut desk = Desk::new();
+    let clock = desk.clock.0.clone();
+    let open = || {
+        let now = clock.clone();
+        openrouter.open_with_clock(move || now.load(Ordering::SeqCst))
+    };
+    let brain = open();
+    openrouter.connect(&brain);
+    desk.ask("Make a list", &[]);
+    openrouter.answer(|_| {
+        done(
+            "response.completed",
+            &[json!({
+                "type":"function_call","call_id":"c1","name":"write_file",
+                "arguments":r#"{"name":"list.txt","text":"rice"}"#
+            })],
+            0.0,
+        )
+    });
+    let tools = Bench::default();
+    run_until_idle(desk.workspace(), &brain, &tools);
+    let work = desk.turn(0)["work"].clone();
+    assert_eq!(work["state"], "needs_review", "{work}");
+    assert_eq!(work["trouble"]["code"], "limit");
+    assert_eq!(tools.ran().len(), 1);
+    let until = work["trouble"]["until"].as_u64().unwrap();
+    drop(brain);
+    desk.reopen();
+    run_until_idle(desk.workspace(), &open(), &tools);
+    assert_eq!(desk.turn(0)["work"]["trouble"], work["trouble"]);
+    assert_eq!(openrouter.models_asked(), [GLM]);
+    // The same folder and account still report yesterday's zero at midnight.
+    {
+        let mut world = openrouter.world.lock().unwrap();
+        (world.used, world.left) = (4, 0);
+    }
+    desk.clock.0.store(until, Ordering::SeqCst);
+    run_until_idle(desk.workspace(), &open(), &tools);
+    assert_eq!(openrouter.models_asked(), [GLM]);
+    assert_eq!(tools.ran().len(), 1);
+    let retry = desk.turn(0)["work"]["trouble"]["until"].as_u64().unwrap();
+    assert!(retry > until && retry <= until + 60_000);
+    {
+        let mut world = openrouter.world.lock().unwrap();
+        (world.used, world.left) = (0, 4);
+    }
+    openrouter.answer(|_| hi());
+    desk.reopen();
+    desk.clock.0.store(retry, Ordering::SeqCst);
+    run_until_idle(desk.workspace(), &open(), &tools);
+    assert_eq!(openrouter.models_asked(), [GLM, GLM]);
+    assert_eq!(tools.ran().len(), 1);
+    let turn = desk.turn(0);
+    assert_eq!(turn["work"]["state"], "finished", "{turn}");
+    assert_eq!(desk.file_bytes(&turn["reply"]["files"][0]), b"rice");
+}
+
+// Fault, U08: leaving the app open overnight showed yesterday's count under
+// today's reset time, even before the provider had reported a new allowance.
+#[test]
+fn quota_yesterdays_count_is_not_shown_as_todays_allowance() {
+    let openrouter = Pretend::new();
+    let day = 86_400_000;
+    let clock = Arc::new(std::sync::atomic::AtomicU64::new(day - 1));
+    let now = clock.clone();
+    let brain = openrouter.open_with_clock(move || now.load(Ordering::SeqCst));
+    openrouter.connect(&brain);
+    assert_eq!(brain.state(), ready(3, 47));
+    clock.store(day, Ordering::SeqCst);
+    assert_eq!(
+        brain.state(),
+        BrainState::Ready {
+            with: BrainMaker::Openrouter,
+            free: None
+        }
+    );
+    assert!(openrouter.requests().is_empty());
+    openrouter.answer(|_| hi());
+    ask(&brain).unwrap();
+    assert_eq!(brain.state(), ready(4, 46));
+}
+
+// Fault, U04: an answer that did not arrive still used a request. Two jobs
+// cannot both take the last one, including after a sign-out and sign-in.
+#[test]
+fn quota_is_reserved_before_the_answer_arrives() {
+    let openrouter = Pretend::new();
+    openrouter.world.lock().unwrap().left = 1;
+    let brain = openrouter.signed_in();
+    let (arrived, seen) = std::sync::mpsc::channel();
+    let (done, wait) = std::sync::mpsc::channel::<()>();
+    let mut first = true;
+    openrouter.answer(move |_| {
+        if std::mem::take(&mut first) {
+            arrived.send(()).unwrap();
+            wait.recv_timeout(Duration::from_secs(10)).unwrap();
+        }
+        hi()
+    });
+    std::thread::scope(|scope| {
+        let first = scope.spawn(|| ask(&brain));
+        seen.recv_timeout(Duration::from_secs(5)).unwrap();
+        let second = scope.spawn(|| ask(&brain));
+        for _ in 0..100 {
+            if second.is_finished() || openrouter.requests().len() > 1 {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        done.send(()).unwrap();
+        assert!(first.join().unwrap().is_ok());
+        assert!(matches!(second.join().unwrap(), Err(Trouble::Limit { .. })));
+    });
+    brain.control(BrainControl::SignOut, None);
+    openrouter.connect(&brain);
+    assert!(matches!(ask(&brain), Err(Trouble::Limit { .. })));
+    assert_eq!(openrouter.models_asked(), [GLM]);
 }
 
 // Fault: each other way OpenRouter says no.
@@ -1059,8 +1509,10 @@ fn every_refusal_has_its_own_word() {
         ("token_limit_exceeded", Trouble::TooLong),
         ("string_too_long", Trouble::TooLong),
     ] {
+        let openrouter = Pretend::new();
+        let brain = openrouter.signed_in();
         openrouter.answer(move |_| refusal(400, "", json!({"error_type":kind})));
-        assert_eq!(ask_anew(()), Err(trouble), "{kind}");
+        assert_eq!(ask(&brain), Err(trouble), "{kind}");
     }
 }
 
@@ -1229,10 +1681,9 @@ fn starting_free_leaves_chatgpt() {
     );
 }
 
-// Fault: OpenAI refuses the person's ChatGPT, they start free instead, and then
-// say no in the browser. The card says why the free way did not connect.
+// Fault, U23: cancelling an alternative sign-in never unblocks a saved plan.
 #[test]
-fn a_refused_chatgpt_is_forgotten_when_free_is_tried() {
+fn quota_chatgpt_stays_blocked_when_a_free_sign_in_is_cancelled() {
     let openrouter = Pretend::new();
     std::fs::create_dir_all(openrouter.private()).unwrap();
     std::fs::write(
@@ -1244,16 +1695,33 @@ fn a_refused_chatgpt_is_forgotten_when_free_is_tried() {
     )
     .unwrap();
     let brain = openrouter.open();
-    assert_eq!(ask(&brain), Err(Trouble::NeedsBrain));
-    assert_eq!(brain.state(), missing(SignInProblem::NotAllowed));
+    assert_eq!(ask(&brain), Err(Trouble::BillingUnknown));
+    let blocked = brain.state();
+    assert!(!brain.ready());
     openrouter.begin(&brain);
-    assert_eq!(
-        brain.control(BrainControl::Cancel, None),
-        missing(SignInProblem::NotAllowed)
-    );
+    assert_eq!(brain.control(BrainControl::Cancel, None), blocked);
     let asked = openrouter.begin(&brain);
     visit("127.0.0.1", port(&asked), "error=access_denied");
-    until(|| brain.state() == missing(SignInProblem::Declined));
+    until(|| brain.state() == blocked);
+    assert_eq!(ask(&brain), Err(Trouble::BillingUnknown));
+    assert!(openrouter.maker.requests().is_empty());
+}
+
+// Misuse, U23: an old client cannot replace an active free connection with a
+// plan that may use purchased credits.
+#[test]
+fn quota_chatgpt_sign_in_does_not_displace_a_free_connection() {
+    let openrouter = Pretend::new();
+    let brain = openrouter.signed_in();
+    let before = brain.state();
+    let epoch = brain.connection();
+    let sent = openrouter.maker.requests().len();
+    for with in [None, Some(BrainMaker::Chatgpt), Some(BrainMaker::Test)] {
+        assert_eq!(brain.control(BrainControl::SignIn, with), before);
+    }
+    assert_eq!(brain.connection(), epoch);
+    assert_eq!(openrouter.maker.requests().len(), sent);
+    assert_eq!(ask(&brain).unwrap().say, "hi");
 }
 
 /// The program as the app starts it, told where the pretend OpenRouter is.
@@ -1281,33 +1749,21 @@ impl Drop for Host {
 // stands in no message, log or database.
 #[test]
 fn the_program_signs_in_and_answers_without_showing_the_key() {
-    use std::process::{Command, Stdio};
+    use std::process::Command;
     let openrouter = Pretend::new();
     let workspace = openrouter.folder.path().join("workspace");
     // A socket path has to be short.
     let runtime = tempfile::tempdir_in("/tmp").unwrap();
     std::fs::set_permissions(runtime.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
     let log = openrouter.folder.path().join("log");
-    let mut child = Command::new(env!("CARGO_BIN_EXE_sandy-host"))
-        .args(["serve", "--workspace"])
-        .arg(&workspace)
-        .arg("--runtime-dir")
-        .arg(runtime.path())
-        .env_remove("SANDY_BRAIN_URL")
-        .env("SANDY_OPENROUTER_URL", &openrouter.maker.url)
-        .stdout(Stdio::piped())
-        .stderr(std::fs::File::create(&log).unwrap())
-        .spawn()
-        .unwrap();
-    let mut line = String::new();
-    BufReader::new(child.stdout.take().unwrap())
-        .read_line(&mut line)
-        .unwrap();
-    let ready: Value = serde_json::from_str(&line).expect("the host says where it listens");
-    let host = Host {
-        child,
-        socket: ready["endpoint"].as_str().unwrap().to_owned(),
-    };
+    let (child, socket) = process::start(
+        Command::new(std::env::current_exe().unwrap()).stderr(std::fs::File::create(&log).unwrap()),
+        &workspace,
+        runtime.path(),
+        Simulation::Services,
+        &openrouter.maker.url,
+    );
+    let host = Host { child, socket };
     let protocol = json!({"major":1,"minor":0});
     let mut replies = vec![host.send(&upload::message("cmd1", "Hello", None))];
     let signing = host.send(&json!({"protocol":protocol,"operation":"ControlBrain",
@@ -1324,15 +1780,31 @@ fn the_program_signs_in_and_answers_without_showing_the_key() {
     until(|| {
         let chat = host.send(&get);
         let answered = chat["chat"]["turns"][0]["reply"]["text"] == "hi"
-            && chat["chat"]["brain"]["free"]["left"] == 47;
+            && chat["chat"]["brain"]["free"]["left"] == 46;
         replies.push(chat);
         answered
     });
     assert_eq!(
         replies.last().unwrap()["chat"]["brain"],
-        json!({"state":"ready","with":"openrouter","free":{"used":3,"left":47},
+        json!({"state":"ready","with":"openrouter","free":{"used":4,"left":46},
             "ways":openrouter.open().view().ways})
     );
+    // Fault, U23: the remaining requests were used elsewhere. The running
+    // host reports when this message can go on without sending its text.
+    openrouter.world.lock().unwrap().left = 0;
+    replies.push(host.send(&upload::message("cmd2", "Wait until tomorrow.", None)));
+    until(|| {
+        let chat = host.send(&get);
+        let waiting = chat["chat"]["turns"][1]["work"]["trouble"]["code"] == "limit";
+        replies.push(chat);
+        waiting
+    });
+    let chat = &replies.last().unwrap()["chat"];
+    let work = &chat["turns"][1]["work"];
+    assert_eq!(work["state"], "needs_review");
+    assert!(work["trouble"]["until"].as_u64().unwrap() > now_ms());
+    assert_eq!(chat["brain"]["free"]["left"], 0);
+    assert_eq!(openrouter.models_asked(), [GLM]);
     replies.push(signing.clone());
     drop(host);
     assert!(!json!(replies).to_string().contains(KEY));

@@ -670,6 +670,9 @@ class ChatTurn extends StatelessWidget {
         // The card that connects stands below, with its own button.
         steps: switch (work.trouble) {
           Trouble.needsBrain || Trouble.signedOut => [stop],
+          // Retry can check a listed account again, never a withdrawn plan.
+          Trouble.billingUnknown when !(chat.brain?.canRecheckCost ?? false) =>
+            [stop],
           Trouble.limit when work.until != null => [
             if (onUsage case final usage?) ('usage', t.seeUsage, usage),
             retry(),
@@ -706,6 +709,7 @@ class ChatTurn extends StatelessWidget {
       Trouble.busy => say(t.troubleBusy, t.troubleBusyUntil),
       Trouble.noModel => say(t.troubleNoModel, t.troubleNoModelUntil),
       Trouble.noCredit => t.troubleNoCredit,
+      Trouble.billingUnknown => t.troubleBillingUnknown,
       Trouble.blocked => t.troubleBlocked,
       Trouble.charged => t.problemCharged,
       Trouble.offline => free ? t.troubleOfflineFree : t.troubleOffline,

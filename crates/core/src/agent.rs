@@ -131,6 +131,8 @@ pub enum Trouble {
     },
     /// The maker wants money first.
     NoCredit,
+    /// No request was sent because the route could incur extra costs.
+    BillingUnknown,
     /// The maker would not answer this request.
     Blocked,
     /// A price was reported where none may be.

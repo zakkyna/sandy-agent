@@ -8,6 +8,12 @@ mod upload;
 
 #[path = "common/maker.rs"]
 mod maker;
+#[path = "common/process.rs"]
+mod process;
+
+#[allow(dead_code)]
+#[path = "common/prepared.rs"]
+mod prepared;
 
 #[test]
 fn smoke_reports_an_empty_general_view() {
@@ -90,6 +96,49 @@ fn start_command(command: &mut Command) -> (Host, String) {
     assert_eq!(value["status"], "ready");
     (child, value["endpoint"].as_str().unwrap().to_owned())
 }
+
+// Misuse, U23: an installed host inherits the addresses of a development
+// server. Nothing, including the first message, may go to that local proxy.
+#[test]
+fn smoke_the_program_ignores_inherited_provider_addresses() {
+    let workspace = tempfile::tempdir().unwrap();
+    let runtime = private_runtime();
+    let trap = maker::Maker::serve(|_| maker::Reply::Json(503, serde_json::json!({})));
+    let (_host, path) = start_command(
+        serve(PROGRAM, workspace.path(), runtime.path())
+            .env("SANDY_BRAIN_URL", &trap.url)
+            .env("SANDY_OPENROUTER_URL", &trap.url),
+    );
+    let brain = &chat(&path)["brain"];
+    assert_eq!(brain["state"], "missing");
+    assert!(brain["ways"].get("chatgpt").is_none());
+    let control = |command: &str, with: Option<&str>| {
+        exchange(
+            &path,
+            &serde_json::json!({
+                "protocol":{"major":1,"minor":0},"operation":"ControlBrain",
+                "authorityGeneration":"1","control":command,"with":with,
+            }),
+        )
+    };
+    assert_eq!(
+        control("sign_in", Some("chatgpt"))["brain"]["state"],
+        "missing"
+    );
+    assert_eq!(control("sign_in", Some("test"))["code"], "invalid_request");
+    // Generate the address only. No browser or remote service is opened.
+    let address = control("sign_in", Some("openrouter"));
+    assert!(
+        address["brain"]["address"]
+            .as_str()
+            .is_some_and(|url| !url.starts_with(&trap.url))
+    );
+    assert_eq!(control("cancel", None)["brain"]["state"], "missing");
+    exchange(&path, &upload::message("one", "Synthetic request", None));
+    worked(&path, 1);
+    assert_eq!(trap.requests().len(), 0);
+}
+
 fn query(socket: &str) -> Value {
     let mut stream = UnixStream::connect(socket).unwrap();
     stream.write_all(b"{\"protocol\":{\"major\":1,\"minor\":0},\"operation\":\"GetChat\",\"channelId\":\"general\"}\n").unwrap();
@@ -133,7 +182,7 @@ fn terminate(host: &mut Host, signal: &str) {
     let until = std::time::Instant::now() + std::time::Duration::from_secs(2);
     loop {
         if let Some(status) = host.0.try_wait().unwrap() {
-            if signal == "-TERM" {
+            if matches!(signal, "-TERM" | "-INT") {
                 assert!(status.success());
             }
             break;
@@ -351,10 +400,14 @@ fn already_running_names_the_endpoint() {
 /// A copy that differs from the built program, as a newer version would. It is
 /// written by another process, so Linux does not find it still open when run.
 fn another_build(directory: &std::path::Path, mark: &str) -> String {
+    copy_program(PROGRAM.as_ref(), directory, mark)
+}
+fn copy_program(program: &std::path::Path, directory: &std::path::Path, mark: &str) -> String {
     let path = directory.join(mark);
     let script = r#"cp "$1" "$2" && printf %s "$3" >> "$2""#;
     let status = Command::new("sh")
-        .args(["-c", script, "sh", PROGRAM])
+        .args(["-c", script, "sh"])
+        .arg(program)
         .arg(&path)
         .arg(mark)
         .status()
@@ -503,17 +556,20 @@ fn answer() -> maker::Reply {
 /// Starts a program that asks the pretend AI, and after `idle` with nobody there
 /// ends.
 fn start_asking(
-    program: &str,
+    program: &std::path::Path,
     workspace: &std::path::Path,
     runtime: &std::path::Path,
     ai: &maker::Maker,
     idle: &str,
 ) -> (Host, String) {
-    let mut command = serve(program, workspace, runtime);
-    command
-        .env("SANDY_BRAIN_URL", &ai.url)
-        .env("SANDY_IDLE_MS", idle);
-    start_command(&mut command)
+    let (child, socket) = process::start(
+        Command::new(program).env("SANDY_IDLE_MS", idle),
+        workspace,
+        runtime,
+        sandy_host::brains::Simulation::Local,
+        &ai.url,
+    );
+    (Host(child), socket)
 }
 
 fn asked(ai: &maker::Maker, times: usize) {
@@ -536,7 +592,11 @@ fn finished(socket: &str) {
 #[test]
 fn a_program_whose_file_is_removed_ends_and_the_job_goes_on_later() {
     let programs = tempfile::tempdir().unwrap();
-    let program = another_build(programs.path(), "installed");
+    let program = copy_program(
+        &std::env::current_exe().unwrap(),
+        programs.path(),
+        "installed",
+    );
     let workspace = tempfile::tempdir().unwrap();
     let runtime = private_runtime();
     let (left, gone) = std::sync::mpsc::channel();
@@ -548,7 +608,13 @@ fn a_program_whose_file_is_removed_ends_and_the_job_goes_on_later() {
             answer()
         }
     });
-    let (mut host, path) = start_asking(&program, workspace.path(), runtime.path(), &ai, "600000");
+    let (mut host, path) = start_asking(
+        program.as_ref(),
+        workspace.path(),
+        runtime.path(),
+        &ai,
+        "600000",
+    );
     exchange(&path, &upload::message("one", "Hello", None));
     asked(&ai, 1);
     std::fs::remove_file(&program).unwrap();
@@ -556,7 +622,13 @@ fn a_program_whose_file_is_removed_ends_and_the_job_goes_on_later() {
     gone.recv_timeout(std::time::Duration::from_secs(5))
         .unwrap();
     assert_eq!(ai.requests().len(), 1, "nothing more is asked");
-    let (_next, path) = start_asking(PROGRAM, workspace.path(), runtime.path(), &ai, "600000");
+    let (_next, path) = start_asking(
+        &std::env::current_exe().unwrap(),
+        workspace.path(),
+        runtime.path(),
+        &ai,
+        "600000",
+    );
     finished(&path);
     assert_eq!(ai.requests().len(), 2);
 }
@@ -566,11 +638,21 @@ fn a_program_whose_file_is_removed_ends_and_the_job_goes_on_later() {
 #[test]
 fn a_program_whose_file_is_removed_ends_at_once() {
     let programs = tempfile::tempdir().unwrap();
-    let program = another_build(programs.path(), "installed");
+    let program = copy_program(
+        &std::env::current_exe().unwrap(),
+        programs.path(),
+        "installed",
+    );
     let workspace = tempfile::tempdir().unwrap();
     let runtime = private_runtime();
     let ai = maker::Maker::serve(|_| answer());
-    let (mut host, _path) = start_asking(&program, workspace.path(), runtime.path(), &ai, "600000");
+    let (mut host, _path) = start_asking(
+        program.as_ref(),
+        workspace.path(),
+        runtime.path(),
+        &ai,
+        "600000",
+    );
     // Just past a second, so that a look made once a second is a long way off.
     std::thread::sleep(std::time::Duration::from_millis(1100));
     let removed = std::time::Instant::now();
@@ -632,13 +714,129 @@ fn an_ending_program_refuses_nothing() {
     }
 }
 
+// Use, U28 / Fault, U29: a private service can receive work after a quiet
+// interval. Its receipt and result survive both a clean stop and a crash.
+#[test]
+fn headless_trial_keeps_the_file_and_receipt_across_restarts() {
+    use std::os::unix::fs::PermissionsExt;
+    let workspace = tempfile::tempdir().unwrap();
+    let desktop = tempfile::tempdir().unwrap();
+    let runtime = private_runtime();
+    let ai = maker::Maker::start([
+        prepared::call(
+            "write",
+            "write_file",
+            serde_json::json!({"name":"fruit.txt","text":"Pear"}),
+        ),
+        prepared::say("Here."),
+    ]);
+    let mut trial = serve(PROGRAM, workspace.path(), runtime.path());
+    trial
+        .arg("--headless-trial")
+        .env("SANDY_IDLE_MS", "100")
+        .env("SANDY_BRAIN_URL", &ai.url);
+    // Only the test host can use a loopback model. Restart with the shipped
+    // binary to check recovery and the inherited address independently.
+    let (child, path) = process::start_as(
+        Command::new(std::env::current_exe().unwrap()).env("SANDY_IDLE_MS", "100"),
+        workspace.path(),
+        runtime.path(),
+        sandy_host::brains::Simulation::Local,
+        &ai.url,
+        sandy_host::server::Mode::HeadlessTrial,
+    );
+    let mut service = Host(child);
+    let (mut app, other) =
+        start_command(serve(PROGRAM, desktop.path(), runtime.path()).env("SANDY_IDLE_MS", "100"));
+    ended(&mut app);
+    assert!(!std::path::Path::new(&other).exists());
+    assert!(service.0.try_wait().unwrap().is_none());
+    assert_eq!(
+        std::fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+    let message = upload::message("fruit", "Put Pear in a text file.", None);
+    let receipt = exchange(&path, &message);
+    assert_eq!(receipt["status"], "ok");
+    finished(&path);
+    let file = chat(&path)["turns"][0]["reply"]["files"][0]["fileId"].clone();
+    let read = serde_json::json!({"protocol":{"major":1,"minor":0},"operation":"ReadFile","fileId":file,"offset":0,"length":256});
+    let proof = serde_json::json!({"protocol":{"major":1,"minor":0},"operation":"GetReceipt","commandId":"fruit"});
+    for signal in ["-TERM", "-KILL"] {
+        let _reader = UnixStream::connect(&path).unwrap();
+        terminate(&mut service, signal);
+        assert_eq!(std::path::Path::new(&path).exists(), signal == "-KILL");
+        let (next, reopened) = start_command(&mut trial);
+        service = next;
+        assert_eq!(reopened, path);
+        assert_eq!(chat(&path)["brain"]["state"], "missing");
+        assert_eq!(exchange(&path, &proof), receipt);
+        assert_eq!(exchange(&path, &message), receipt);
+        assert_eq!(chat(&path)["turns"].as_array().unwrap().len(), 1);
+        assert_eq!(exchange(&path, &read)["data"], upload::base64(b"Pear"));
+    }
+    // Misuse, U23: even after the idle interval, a new request must not
+    // use the inherited address. Only the original file is replayable.
+    let (mut app, _) =
+        start_command(serve(PROGRAM, desktop.path(), runtime.path()).env("SANDY_IDLE_MS", "100"));
+    ended(&mut app);
+    assert!(service.0.try_wait().unwrap().is_none());
+    let next = upload::message("other", "Start a new request.", None);
+    assert_eq!(exchange(&path, &next)["status"], "ok");
+    worked(&path, 1);
+    terminate(&mut service, "-INT");
+    assert!(!std::path::Path::new(&path).exists());
+    assert_eq!(ai.requests().len(), 2);
+}
+
+// Misuse, U26: a duplicate service, even a newer one, cannot take control.
+#[test]
+fn headless_trial_never_takes_over_or_loses_ownership_to_a_new_build() {
+    let programs = tempfile::tempdir().unwrap();
+    let old = another_build(programs.path(), "old");
+    std::fs::File::options()
+        .write(true)
+        .open(&old)
+        .unwrap()
+        .set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(86_400))
+        .unwrap();
+    let new = another_build(programs.path(), "new");
+    let workspace = tempfile::tempdir().unwrap();
+    let runtime = private_runtime();
+    let other = private_runtime();
+    let command = |program: &str| serve(program, workspace.path(), other.path());
+    let check = |candidate: &mut Command, path: &str| {
+        let output = refused(candidate);
+        assert_eq!(output.status.code(), Some(3));
+        let response: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(response["status"], "already_running");
+        assert_eq!(response["endpoint"], path);
+        assert_eq!(query(path)["chat"]["channelId"], "general");
+    };
+    let (mut app, path) = start_program(&old, workspace.path(), runtime.path());
+    check(command(&new).arg("--headless-trial"), &path);
+    terminate(&mut app, "-TERM");
+    let (mut service, path) =
+        start_command(serve(&old, workspace.path(), runtime.path()).arg("--headless-trial"));
+    check(command(&old).arg("--headless-trial"), &path);
+    check(command(&new).arg("--headless-trial"), &path);
+    check(&mut command(&new), &path);
+    terminate(&mut service, "-TERM");
+}
+
 // Use: a person quits the app and nothing is left to do.
 #[test]
 fn ends_when_the_app_is_closed_and_nothing_is_left_to_do() {
     let workspace = tempfile::tempdir().unwrap();
     let runtime = private_runtime();
     let ai = maker::Maker::serve(|_| answer());
-    let (mut host, path) = start_asking(PROGRAM, workspace.path(), runtime.path(), &ai, "300");
+    let (mut host, path) = start_asking(
+        &std::env::current_exe().unwrap(),
+        workspace.path(),
+        runtime.path(),
+        &ai,
+        "300",
+    );
     let app = UnixStream::connect(&path).unwrap();
     std::thread::sleep(std::time::Duration::from_millis(2500));
     assert!(host.0.try_wait().unwrap().is_none(), "the app is open");
@@ -658,7 +856,13 @@ fn finishes_the_job_before_it_ends_with_the_app_closed() {
         };
         maker::Reply::Paced(events, std::time::Duration::from_millis(1500))
     });
-    let (mut host, path) = start_asking(PROGRAM, workspace.path(), runtime.path(), &ai, "300");
+    let (mut host, path) = start_asking(
+        &std::env::current_exe().unwrap(),
+        workspace.path(),
+        runtime.path(),
+        &ai,
+        "300",
+    );
     exchange(&path, &upload::message("one", "Hello", None));
     asked(&ai, 1);
     std::thread::sleep(std::time::Duration::from_millis(2000));
@@ -723,7 +927,13 @@ fn an_active_schedule_keeps_the_program_running() {
     let workspace = tempfile::tempdir().unwrap();
     let runtime = private_runtime();
     let ai = maker::Maker::serve(|_| answer());
-    let (mut host, path) = start_asking(PROGRAM, workspace.path(), runtime.path(), &ai, "300");
+    let (mut host, path) = start_asking(
+        &std::env::current_exe().unwrap(),
+        workspace.path(),
+        runtime.path(),
+        &ai,
+        "300",
+    );
     let app = UnixStream::connect(&path).unwrap();
     let db = rusqlite::Connection::open(workspace.path().join("state/workspace.db")).unwrap();
     db.execute("INSERT INTO schedules(id,channel_id,message_id,actor,text,at,days,turned_on,next) VALUES('sch_test','general','msg_test','owner','Teach me a word.','07:00','daily',1,'9999-12-31T07:00')", []).unwrap();
