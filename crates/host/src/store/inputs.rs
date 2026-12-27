@@ -37,7 +37,7 @@ impl Store {
         let tx = self.write_tx(&mut db)?;
         write(
             &tx,
-            "INSERT INTO inputs(actor,item_id,version,size,digest,created) VALUES(?1,?2,?3,?4,?5,?6)",
+            "INSERT OR REPLACE INTO inputs(actor,item_id,version,size,digest,created) VALUES(?1,?2,?3,?4,?5,?6)",
             params![
                 actor,
                 request.item_id,

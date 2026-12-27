@@ -69,7 +69,7 @@ impl Files {
     }
 }
 impl Files {
-    /// Stores a file of a backup, also over one that was damaged here.
+    /// Stores a file, also over one that was damaged here.
     pub(crate) fn put_back(&self, staged: Staged) -> io::Result<()> {
         if self.open(&staged.artifact).is_err() {
             let target = self.objects.join(&staged.artifact.digest);

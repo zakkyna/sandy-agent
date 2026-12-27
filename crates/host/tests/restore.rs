@@ -594,7 +594,7 @@ fn killed_at(root: &Path, point: &str) {
 // chat under a name that the next restore removes.
 #[test]
 fn killed_over_a_damaged_chat_leaves_one_chat_and_no_copies() {
-    for point in ["after_files", "after_swap"] {
+    for point in ["after_files", "before_swap", "after_swap"] {
         let tmp = tempfile::tempdir().unwrap();
         let src = tmp.path().join("source");
         let dst = tmp.path().join("destination");
@@ -602,11 +602,14 @@ fn killed_over_a_damaged_chat_leaves_one_chat_and_no_copies() {
         make(&dst, "old");
         let old = add_object(&dst, b"old file");
         let database = dst.join("state/workspace.db");
+        let log = dst.join("state/workspace.db-wal");
         std::fs::write(&database, b"broken").unwrap();
+        std::fs::write(&log, b"its log").unwrap();
         let archive = tmp.path().join("backup");
         backup(&src, &archive);
         killed_at(tmp.path(), point);
-        if point == "after_files" {
+        assert_eq!(log.exists(), point == "after_files");
+        if point != "after_swap" {
             assert_eq!(std::fs::read(&database).unwrap(), b"broken");
         } else {
             let db = rusqlite::Connection::open(&database).unwrap();
@@ -614,27 +617,37 @@ fn killed_over_a_damaged_chat_leaves_one_chat_and_no_copies() {
                 .query_row("SELECT parts FROM messages", [], |r| r.get(0))
                 .unwrap();
             assert!(parts.contains("new"), "{parts}");
+        }
+        if point != "after_files" {
             // Whatever the next restore can read of it.
-            let [aside] = &set_aside(&dst)[..] else {
-                panic!("not one folder")
+            let mut lasting = set_aside(&dst);
+            lasting.retain(|path| path.to_string_lossy().contains("damaged-"));
+            let [aside] = &lasting[..] else {
+                panic!("{point}: not one folder")
             };
-            assert!(aside.to_string_lossy().contains("damaged-"), "{aside:?}");
+            assert_eq!(
+                std::fs::read(aside.join("state/workspace.db-wal")).unwrap(),
+                b"its log"
+            );
         }
 
         let kept = tmp.path().join("kept");
         let out = command(&dst, &archive, &["--keep-as", kept.to_str().unwrap()]);
         assert_eq!(out["status"], "ok", "{out}");
-        let [aside] = &set_aside(&dst)[..] else {
-            panic!("{point}: not one folder")
-        };
-        assert_eq!(
-            std::fs::read(aside.join("state/workspace.db")).unwrap(),
-            b"broken"
-        );
-        assert_eq!(
-            std::fs::read(aside.join("files").join(old)).unwrap(),
-            b"old file"
-        );
+        // Killed just before the change, the damaged chat is set aside once more.
+        let set_aside = set_aside(&dst);
+        let folders = if point == "before_swap" { 2 } else { 1 };
+        assert_eq!(set_aside.len(), folders, "{point}");
+        for aside in set_aside {
+            assert_eq!(
+                std::fs::read(aside.join("state/workspace.db")).unwrap(),
+                b"broken"
+            );
+            assert_eq!(
+                std::fs::read(aside.join("files").join(&old)).unwrap(),
+                b"old file"
+            );
+        }
     }
 }
 
@@ -1022,6 +1035,48 @@ fn restores_backup_with_left_out_file() {
         std::fs::read(dst.join("files/objects").join(digest)).unwrap(),
         b"available"
     );
+}
+
+// Fault: the backup had to leave out a file that was gone. The app still has it, but
+// the restored chat said that it was there.
+#[test]
+fn a_file_that_was_left_out_can_be_given_again() {
+    let desk = desk::Desk::new();
+    let bytes = b"Day 1: the museum";
+    desk.ask("Plan the trip", &[("days.txt", bytes)]);
+    let object = |root: &Path| {
+        let [file] = &std::fs::read_dir(root.join("files/objects"))
+            .unwrap()
+            .map(|file| file.unwrap().path())
+            .collect::<Vec<_>>()[..]
+        else {
+            panic!("not one file")
+        };
+        file.clone()
+    };
+    std::fs::remove_file(object(&desk.root())).unwrap();
+    let tmp = tempfile::tempdir().unwrap();
+    let archive = tmp.path().join("backup");
+    assert_eq!(backup(&desk.root(), &archive)["left_out"], 1);
+    let root = tmp.path().join("destination");
+    assert_eq!(command(&root, &archive, &[])["status"], "ok");
+    let workspace = desk::Desk::at(&root);
+    let session = workspace.local_session().unwrap();
+    let mut put = desk::put("days.txt", bytes);
+    put["itemId"] = "item1-0".into();
+    put["authorityGeneration"] = session.authority_generation.clone().into();
+    let give = || {
+        let reply = workspace.submit(&session, &serde_json::to_vec(&put).unwrap());
+        let reply = serde_json::to_value(reply).unwrap();
+        assert_eq!(reply["input"]["state"], "available", "{reply}");
+        std::fs::read(object(&root)).unwrap()
+    };
+    assert_eq!(give(), bytes);
+    // Damaged since then.
+    let damaged = object(&root);
+    std::fs::remove_file(&damaged).unwrap();
+    std::fs::write(damaged, b"Day 1").unwrap();
+    assert_eq!(give(), bytes);
 }
 
 // Fault: an independently locked database is not mistaken for a broken one.
