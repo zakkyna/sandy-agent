@@ -418,6 +418,10 @@ pub enum BrainMaker {
 pub struct FreeSteps {
     pub used: u64,
     pub left: u64,
+    /// Explicitly confirmed daily total for this count. Older hosts omit it.
+    /// It is only valid when `used + left == limit > 0`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit: Option<u64>,
 }
 
 /// Why the last sign-in came to nothing, or what is left to say after it.

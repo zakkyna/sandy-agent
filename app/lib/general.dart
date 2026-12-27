@@ -4206,20 +4206,25 @@ class GeneralScreenState extends State<GeneralScreen>
     final t = AppLocalizations.of(context);
     final c = SandyColors.of(context);
     final brain = _chat.brain!;
+    final style = Theme.of(context).textTheme.bodySmall;
     return MenuAnchor(
       menuChildren: [
         Padding(
           padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
-          child: Text(
-            brain.test
-                ? t.usingTest
-                : !brain.free
-                ? t.usingPlan
-                : switch (brain.freeLeft) {
-                    null => t.connectedFreeTitle,
-                    final left => t.usingFreeLeft(left),
-                  },
-            style: Theme.of(context).textTheme.bodySmall,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 360),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (reviewName(brain.maker) case final name?)
+                  Text(name, style: style?.copyWith(color: c.ink)),
+                Text(t.aiConnected, style: style),
+                if (brain.test) Text(t.usingTest, style: style),
+                if (!brain.test && !brain.free) Text(t.usingPlan, style: style),
+                AllowanceLines(brain: brain),
+              ],
+            ),
           ),
         ),
         if (!brain.test && widget.ports.browse != null)
@@ -4270,7 +4275,7 @@ class GeneralScreenState extends State<GeneralScreen>
                   ? t.testBrain
                   : short
                   ? t.aiShort
-                  : t.aiConnected,
+                  : t.aiAgents,
             ),
             onPressed: toggle,
           ),

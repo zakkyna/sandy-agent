@@ -502,6 +502,7 @@ class Brain {
     this.address,
     this.maker = BrainMaker.chatgpt,
     this.freeLeft,
+    this.freeLimit,
     this.problem,
     this.availability,
     this.ways = const {},
@@ -517,6 +518,26 @@ class Brain {
 
   /// The free requests left today, when the maker counts them.
   final int? freeLeft;
+
+  /// Confirmed daily total, never inferred from local requests.
+  final int? freeLimit;
+
+  String? get freePercent {
+    final left = freeLeft;
+    final total = freeLimit;
+    if (!free ||
+        status != BrainStatus.ready ||
+        left == null ||
+        total == null ||
+        total <= 0 ||
+        left < 0 ||
+        left > total) {
+      return null;
+    }
+    final percent = BigInt.from(left) * BigInt.from(100) ~/ BigInt.from(total);
+    return left > 0 && percent == BigInt.zero ? '<1' : percent.toString();
+  }
+
   final SignInProblem? problem;
 
   /// Only with [BrainStatus.unavailable]: still connected, not ready.
@@ -1297,6 +1318,9 @@ Brain _brain(Object? json) {
     _ => throw const FormatException('unknown state'),
   };
   final free = _as<Map<Object?, Object?>?>(brain['free']);
+  final left = free == null ? null : _as<int>(free['left']);
+  final used = free?['used'];
+  final limit = free?['limit'];
   final ways = {
     for (final MapEntry(:key, :value)
         in (_as<Map<Object?, Object?>?>(brain['ways']) ?? const {}).entries)
@@ -1325,7 +1349,17 @@ Brain _brain(Object? json) {
         : null,
     // A maker this app does not know is worded as ChatGPT was before.
     maker: BrainMaker.values.asNameMap()[brain['with']] ?? BrainMaker.chatgpt,
-    freeLeft: free == null ? null : _as<int>(free['left']),
+    freeLeft: left,
+    freeLimit:
+        limit is int &&
+            limit > 0 &&
+            used is int &&
+            used >= 0 &&
+            left != null &&
+            left >= 0 &&
+            limit - used == left
+        ? limit
+        : null,
     // A reason this app does not know is still a sign-in that failed.
     problem: brain['problem'] == null
         ? null

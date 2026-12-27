@@ -265,9 +265,15 @@ pub fn count(base: &str, key: &str, cut: &Cut) -> Result<FreeSteps, Trouble> {
             ) else {
                 return Err(Trouble::Offline);
             };
+            let left = remaining.min(limit.saturating_sub(used));
+            // Only a coherent, positive raw report confirms a daily total.
+            let confirmed =
+                (limit > 0 && remaining == left && used.checked_add(remaining) == Some(limit))
+                    .then_some(limit);
             Ok(FreeSteps {
                 used,
-                left: remaining.min(limit.saturating_sub(used)),
+                left,
+                limit: confirmed,
             })
         }
         _ => Err(Trouble::Offline),

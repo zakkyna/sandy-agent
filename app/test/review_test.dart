@@ -79,6 +79,35 @@ Future<void> tapControl(WidgetTester tester, String key) async {
 }
 
 void main() {
+  // Use: the second service reports its own allowance.
+  testWidgets('ready second OpenRouter shows its latest allowance', (
+    tester,
+  ) async {
+    await show(
+      tester,
+      card(
+        const Review(
+          '6',
+          false,
+          Brain(
+            BrainStatus.ready,
+            maker: BrainMaker.openrouter,
+            freeLeft: 25,
+            freeLimit: 50,
+          ),
+        ),
+      ),
+    );
+    final t = words(tester);
+    expect(find.text(t.usingFreeLeft(25)), findsOneWidget);
+    expect(find.text(t.allowanceLeft('50')), findsOneWidget);
+    expect(find.text(t.unknownAllowance), findsNothing);
+    final bar = tester.widget<LinearProgressIndicator>(
+      find.byType(LinearProgressIndicator),
+    );
+    expect(bar.value, 0.5);
+  });
+
   // Fault U04. A press started on one translation must not approve new terms.
   testWidgets('stale review confirmation cannot cross a language change', (
     tester,

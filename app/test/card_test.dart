@@ -1057,10 +1057,10 @@ void main() {
   // Use: a narrow window. The button for the AI says what it is.
   testWidgets('the AI button has words on a narrow window', (tester) async {
     for (final (language, width, words) in const [
-      ('en-US', 360.0, 'AI connected'),
-      ('id-ID', 360.0, 'AI terhubung'),
+      ('en-US', 360.0, 'AI Agents'),
+      ('id-ID', 360.0, 'Agen AI'),
       ('id-ID', 320.0, 'AI'),
-      ('en-US', 1000.0, 'AI connected'),
+      ('en-US', 1000.0, 'AI Agents'),
     ]) {
       await start(tester, language: language, size: Size(width, 844));
       expect(
