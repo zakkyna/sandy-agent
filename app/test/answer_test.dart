@@ -198,6 +198,16 @@ void main() {
     expect(quote, findsOneWidget);
   });
 
+  // Fault, U45: an answer that stopped inside a block of code is copied without
+  // the sign that stood for the caret.
+  testWidgets('a block that stopped is copied as it is written', (
+    tester,
+  ) async {
+    await show(tester, AnswerText.unfinished('```\ntotal = 5'));
+    final actions = tester.widget<TextActions>(find.byType(TextActions));
+    expect(actions.words, 'total = 5');
+  });
+
   // Use: words that are still being written look like the answer and can go
   // away again when a step follows. Fainter, they are seen to be unfinished.
   testWidgets('unfinished words are fainter than an answer', (tester) async {

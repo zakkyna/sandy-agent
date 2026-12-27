@@ -357,7 +357,7 @@ class AnswerText extends StatefulWidget {
       ),
     );
     Widget plain(List<String> written, {TextStyle? style, bool own = false}) {
-      final words = written.join('\n');
+      final words = written.join('\n').replaceAll(_caret, '');
       return Container(
         // The buttons bring room of their own.
         padding: EdgeInsets.fromLTRB(12, own ? 4 : 12, 12, 12),
@@ -381,7 +381,7 @@ class AnswerText extends StatefulWidget {
                   child: TextActions(words, block: true, share: share),
                 ),
               ),
-            Text(words.replaceAll(_caret, ''), style: style ?? mono),
+            Text(words, style: style ?? mono),
           ],
         ),
       );
