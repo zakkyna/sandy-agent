@@ -6,6 +6,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:sandy/client.dart';
 import 'package:sandy/draft.dart';
 import 'package:sandy/l10n/app_localizations.dart';
+import 'package:sandy/plus.dart';
+import 'package:sandy/ports.dart';
 import 'package:sandy/schedules.dart';
 
 import 'chat_test.dart';
@@ -60,16 +62,33 @@ Future<void> tell(WidgetTester tester, ClockHost host) async {
   await tester.pump();
 }
 
+class FakeClock implements ClockPort {
+  final told = <String>[];
+  bool opens = false;
+  @override
+  Future<void> stay(bool on) async => told.add('stay $on');
+  @override
+  Future<void> askNews() async => told.add('ask');
+  @override
+  Future<void> news(String title, String text) async =>
+      told.add('$title: $text');
+  @override
+  Future<bool> opensAtStart() async => opens;
+  @override
+  Future<bool> openAtStart(bool on) async => opens = on;
+}
+
 Future<ClockHost> start(
   WidgetTester tester, {
+  ClockPort? clock,
   bool on = false,
   String language = 'en-US',
   Size size = const Size(800, 800),
 }) async {
   final chat = fixtureChat();
   chat['brain'] = {'state': 'ready'};
-  chat['turns'] = [
-    {
+  chat['turns'] = <Object?>[
+    <String, Object?>{
       'messageId': 'msg_1',
       'parts': [
         {
@@ -93,6 +112,7 @@ Future<ClockHost> start(
     host: host,
     languages: [language],
     size: size,
+    ports: Ports(clock: clock),
   );
   await tell(tester, host);
   // Until a press counts.
@@ -189,6 +209,92 @@ void main() {
     turn['work'] = work('finished');
     await tell(tester, host);
     expect(find.byType(ScheduleCard), findsOneWidget);
+  });
+
+  // Use, U28: the window is closed when the word of the day comes.
+  testWidgets('runs on without a window and tells what came', (tester) async {
+    final clock = FakeClock();
+    final host = await start(tester, clock: clock);
+    expect(clock.told, isEmpty);
+    await press(tester, 'on', 'sch_1');
+    expect(clock.told, ['stay true', 'ask']);
+
+    Map<String, dynamic> sent(String id, Map<String, Object?> more) => {
+      'messageId': id,
+      'parts': [
+        {'kind': 'text', 'text': 'Teach me a word', 'marks': <Object?>[]},
+      ],
+      'clock': {'planned': '2026-12-28T07:00'},
+      ...more,
+    };
+    final reply = host.chat['turns'][0]['reply'];
+    final turns = host.chat['turns'] as List;
+    clock.told.clear();
+    // Who has Sandy in front sees it there.
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    turns.add(sent('seen', {'reply': reply}));
+    await tell(tester, host);
+    tester.binding
+      ..handleAppLifecycleStateChanged(AppLifecycleState.inactive)
+      ..handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+    turns.add(sent('new', {'work': work('running')}));
+    await tell(tester, host);
+    expect(clock.told, isEmpty);
+    turns.last
+      ..['work'] = work('finished')
+      ..['reply'] = reply;
+    await tell(tester, host);
+    await tell(tester, host);
+    turns.add(sent('stuck', {'work': work('needs_review')}));
+    await tell(tester, host);
+    expect(clock.told, [
+      'A scheduled result is ready: Teach me a word',
+      'A scheduled request did not work out: Teach me a word',
+    ]);
+    clock.told.clear();
+    host.chat['schedules'][0]['on'] = false;
+    await tell(tester, host);
+    expect(clock.told, ['stay false']);
+    tester.binding
+      ..handleAppLifecycleStateChanged(AppLifecycleState.inactive)
+      ..handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+  });
+
+  // Fault, U28: what came while Sandy was closed is in the chat, not news.
+  testWidgets('says nothing of what is there at the start', (tester) async {
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    final clock = FakeClock();
+    final chat = fixtureChat()..['brain'] = {'state': 'ready'};
+    chat['turns'][0]['clock'] = {'planned': '2026-12-28T07:00'};
+    chat['turns'][0]['reply'] ??= {
+      'text': 'Sora.',
+      'files': <Object?>[],
+      'did': <Object?>[],
+    };
+    final host = ClockHost(chat);
+    await pumpApp(
+      tester,
+      DraftStore(tempDir()),
+      host: host,
+      ports: Ports(clock: clock),
+    );
+    await tell(tester, host);
+    expect(clock.told.where((one) => !one.startsWith('stay')), isEmpty);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+  });
+
+  // Fault, U28: after a restart nothing goes until Sandy is open again.
+  testWidgets('opens when the Mac starts, if the person wants', (tester) async {
+    final clock = FakeClock();
+    await start(tester, on: true, clock: clock);
+    await tester.tap(find.byKey(const Key('schedules-open')));
+    await tester.pumpAndSettle();
+    SwitchSign sign() => tester.widget(find.byType(SwitchSign));
+    expect(sign().on, isFalse);
+    await tester.tap(find.byKey(const Key('open-at-start')));
+    await tester.pumpAndSettle();
+    expect(clock.opens, isTrue);
+    expect(sign().on, isTrue);
   });
 
   // Fault U04: an unrecorded answer and both reasons for a conflict stay visible.

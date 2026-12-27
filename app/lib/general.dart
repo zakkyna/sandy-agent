@@ -96,6 +96,8 @@ class GeneralScreenState extends State<GeneralScreen>
   final _firstKeptEnd = GlobalKey();
 
   /// Questions a screen reader was told of.
+  final _clockNews = <String>{};
+  var _stays = false;
   final _announced = <String>{};
 
   /// The command of each answer, so that the same answer is sent as the same
@@ -669,6 +671,35 @@ class GeneralScreenState extends State<GeneralScreen>
     return arrived;
   }
 
+  /// Keeps Sandy running while something is still to come by the clock, and
+  /// tells who is not looking at it what came of a request the clock sent.
+  /// [back]: what is there already is not news.
+  void _goByClock(bool back) {
+    final clock = widget.ports.clock;
+    if (clock == null) return;
+    if (_byClock != _stays) unawaited(clock.stay(_stays = _byClock));
+    final away =
+        WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed;
+    final t = AppLocalizations.of(context);
+    for (final turn in _chat.turns.where((turn) => turn.clock != null)) {
+      final asked = turn.work?.questions.firstOrNull;
+      final news = asked != null
+          ? t.hasQuestion
+          : turn.reply != null
+          ? t.clockReady
+          : turn.work?.state == 'needs_review'
+          ? t.clockStuck
+          : null;
+      if (news == null ||
+          !_clockNews.add(asked?.questionId ?? turn.messageId) ||
+          back ||
+          !away) {
+        continue;
+      }
+      unawaited(clock.news(news, said(turn).text));
+    }
+  }
+
   void _showQuestion() => _reveal(_openQuestion.currentContext);
 
   /// Brings something of the talk into view, from its start when it is tall.
@@ -769,6 +800,7 @@ class GeneralScreenState extends State<GeneralScreen>
       // Only for who has the newest message in view.
       final sees = _view == null || !_writes && _seen(_newest, 1);
       _chat.take(reply, newer: outbox.requests.isNotEmpty);
+      _goByClock(back);
       if (_announce() && sees) {
         WidgetsBinding.instance.addPostFrameCallback((_) => _showQuestion());
       }
@@ -1722,7 +1754,11 @@ class GeneralScreenState extends State<GeneralScreen>
     unawaited(
       showDialog<void>(
         context: context,
-        builder: (_) => SchedulesPage(chat: _chat, onControl: _controlSchedule),
+        builder: (_) => SchedulesPage(
+          chat: _chat,
+          onControl: _controlSchedule,
+          clock: widget.ports.clock,
+        ),
       ),
     );
   }
@@ -3362,6 +3398,7 @@ class GeneralScreenState extends State<GeneralScreen>
       );
       if (reply is ChatReply) {
         receive(reply);
+        if (control == 'on') unawaited(widget.ports.clock?.askNews());
       } else if (reply is RefusedReply &&
           reply.code == 'conflict' &&
           control == 'on') {

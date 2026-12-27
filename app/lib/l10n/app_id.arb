@@ -498,6 +498,10 @@
     }
   },
   "scheduleOffNote": "Belum berjalan sampai Anda menyalakannya. Mac harus menyala dan tidak tidur. Kalau tidak, hasilnya terlambat dan Sandy memberi tahu.",
+  "clockReady": "Hasil terjadwal sudah siap",
+  "clockStuck": "Permintaan terjadwal belum berhasil",
+  "openAtStart": "Buka Sandy saat Mac dinyalakan",
+  "openAtStartNote": "Tanpa ini, jadwal menunggu sampai Anda membuka Sandy",
   "scheduleFree": "Setiap kali memakai jatah AI gratis hari itu.",
   "scheduleOn": "Menyala. Berikutnya {day} pukul {time}",
   "@scheduleOn": {
@@ -537,7 +541,7 @@
       }
     }
   },
-  "scheduleLate": "Dijadwalkan {day} pukul {time}, dikerjakan pukul {done}: Mac tidur atau mati.",
+  "scheduleLate": "Dijadwalkan {day} pukul {time}, dikerjakan pukul {done}: Mac tidur atau mati, atau Sandy belum dibuka.",
   "@scheduleLate": {
     "placeholders": {
       "day": {
@@ -551,7 +555,7 @@
       }
     }
   },
-  "scheduleLateOther": "Dijadwalkan {day} pukul {time}, dikerjakan {doneDay} pukul {done}: Mac tidur atau mati.",
+  "scheduleLateOther": "Dijadwalkan {day} pukul {time}, dikerjakan {doneDay} pukul {done}: Mac tidur atau mati, atau Sandy belum dibuka.",
   "@scheduleLateOther": {
     "placeholders": {
       "day": {

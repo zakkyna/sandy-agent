@@ -212,6 +212,24 @@ abstract interface class Suggester {
 }
 
 /// The ports of one running app.
+/// What the computer does for the requests that the clock sends.
+abstract interface class ClockPort {
+  /// While [on], closing the window leaves Sandy running.
+  Future<void> stay(bool on);
+
+  /// Asks the person, only the first time, whether Sandy may show news.
+  Future<void> askNews();
+
+  /// Shows news outside the window. Pressing it opens Sandy.
+  Future<void> news(String title, String text);
+
+  /// Whether Sandy opens when the computer starts.
+  Future<bool> opensAtStart();
+
+  /// Changes that, and answers how it is now.
+  Future<bool> openAtStart(bool on);
+}
+
 class Ports {
   const Ports({
     this.catalog,
@@ -227,7 +245,9 @@ class Ports {
     this.browse,
     this.tidy,
     this.backups,
+    this.clock,
   });
+  final ClockPort? clock;
   final Backups? backups;
   final Catalog? catalog;
   final FileSource? files;

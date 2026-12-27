@@ -8,6 +8,8 @@ import 'package:material_ui/material_ui.dart';
 import 'client.dart';
 import 'chat.dart';
 import 'l10n/app_localizations.dart';
+import 'plus.dart';
+import 'ports.dart';
 import 'question.dart';
 import 'result.dart';
 import 'theme.dart';
@@ -309,8 +311,14 @@ String? scheduleError(AppLocalizations t, String? code) => switch (code) {
 };
 
 class SchedulesPage extends StatelessWidget {
-  const SchedulesPage({super.key, required this.chat, required this.onControl});
+  const SchedulesPage({
+    super.key,
+    required this.chat,
+    required this.onControl,
+    this.clock,
+  });
   final Chat chat;
+  final ClockPort? clock;
   final Future<void> Function(Schedule, String) onControl;
   @override
   Widget build(BuildContext context) {
@@ -378,6 +386,7 @@ class SchedulesPage extends StatelessWidget {
                       ],
                     ),
                   ),
+                  if (clock case final clock?) OpenAtStart(clock),
                 ],
               );
             },
@@ -385,5 +394,55 @@ class SchedulesPage extends StatelessWidget {
         ),
       ),
     );
+  }
+}
+
+/// Whether Sandy opens when the computer starts: until it is open after that,
+/// nothing goes by the clock.
+class OpenAtStart extends StatefulWidget {
+  const OpenAtStart(this.clock, {super.key});
+  final ClockPort clock;
+  @override
+  State<OpenAtStart> createState() => _OpenAtStartState();
+}
+
+class _OpenAtStartState extends State<OpenAtStart> {
+  bool? on;
+  @override
+  void initState() {
+    super.initState();
+    _show(widget.clock.opensAtStart());
+  }
+
+  Future<void> _show(Future<bool> state) async {
+    final now = await state;
+    if (mounted) setState(() => on = now);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = AppLocalizations.of(context);
+    final on = this.on;
+    return on == null
+        ? const SizedBox()
+        : DecoratedBox(
+            decoration: BoxDecoration(
+              border: Border(
+                top: BorderSide(color: SandyColors.of(context).line),
+              ),
+            ),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+              child: MenuRow(
+                key: const Key('open-at-start'),
+                icon: Icons.power_settings_new,
+                label: t.openAtStart,
+                detail: t.openAtStartNote,
+                toggled: on,
+                trailing: SwitchSign(on),
+                onTap: () => _show(widget.clock.openAtStart(!on)),
+              ),
+            ),
+          );
   }
 }

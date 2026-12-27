@@ -1016,6 +1016,10 @@
     }
   },
   "scheduleOffNote": "Nothing happens until you turn it on. Your Mac must be on and awake. Otherwise it comes late, and Sandy tells you.",
+  "clockReady": "A scheduled result is ready",
+  "clockStuck": "A scheduled request did not work out",
+  "openAtStart": "Open Sandy when the Mac starts",
+  "openAtStartNote": "Without this, schedules wait until you open Sandy",
   "scheduleFree": "Each time uses today's free AI steps.",
   "scheduleOn": "On. Next: {day} at {time}",
   "@scheduleOn": {
@@ -1055,7 +1059,7 @@
       }
     }
   },
-  "scheduleLate": "Planned for {day} at {time}, done at {done}: the Mac was asleep or off.",
+  "scheduleLate": "Planned for {day} at {time}, done at {done}: the Mac was asleep or off, or Sandy was not open yet.",
   "@scheduleLate": {
     "placeholders": {
       "day": {
@@ -1069,7 +1073,7 @@
       }
     }
   },
-  "scheduleLateOther": "Planned for {day} at {time}, done {doneDay} at {done}: the Mac was asleep or off.",
+  "scheduleLateOther": "Planned for {day} at {time}, done {doneDay} at {done}: the Mac was asleep or off, or Sandy was not open yet.",
   "@scheduleLateOther": {
     "placeholders": {
       "day": {

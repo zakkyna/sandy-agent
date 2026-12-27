@@ -48,6 +48,7 @@ Future<void> main() async {
           authority: () => settings.authorityGeneration,
         ),
         share: mac ? shareOnMac : null,
+        clock: mac ? const MacClock() : null,
         open: opensIn(
           Directory('${support.path}/opened'),
           sharer: mac ? shareOnMac : null,

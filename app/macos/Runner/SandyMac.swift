@@ -6,8 +6,10 @@ import Cocoa
 import FlutterMacOS
 import PDFKit
 import QuickLookThumbnailing
+import ServiceManagement
 import Speech
 import UniformTypeIdentifiers
+import UserNotifications
 
 /// Whether Sandy speaks Indonesian to a person with these languages: what comes
 /// before the app itself starts has to choose as the app does.
@@ -573,6 +575,8 @@ private final class Events: NSObject, FlutterStreamHandler {
 
 /// The channels of lib/mac.dart.
 final class SandyMac {
+  /// Something is still to come by the clock: Sandy runs on without its window.
+  static var stays = false
   let drops: DropDesk
   private let inbox = Inbox()
   private let dictation = Dictation()
@@ -612,6 +616,32 @@ final class SandyMac {
       let top = view.isFlipped ? at[1] : view.bounds.height - at[1] - at[3]
       let button = NSRect(x: at[0], y: top, width: at[2], height: at[3])
       sharing?.show(relativeTo: button, of: view, preferredEdge: .minY)
+    case "stay":
+      Self.stays = call.arguments as? Bool ?? false
+    case "askNews":
+      UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
+    case "news":
+      guard let words = call.arguments as? [String: String] else { break }
+      let news = UNMutableNotificationContent()
+      news.title = words["title"] ?? ""
+      news.body = words["text"] ?? ""
+      news.sound = .default
+      // Without the person's yes the Mac shows nothing.
+      UNUserNotificationCenter.current().add(
+        UNNotificationRequest(identifier: UUID().uuidString, content: news, trigger: nil))
+    case "opensAtStart":
+      return result(SMAppService.mainApp.status == .enabled)
+    case "openAtStart":
+      let app = SMAppService.mainApp
+      if call.arguments as? Bool == true {
+        try? app.register()
+        // The person turned it off in the Mac's settings, and only there it
+        // goes on again.
+        if app.status == .requiresApproval { SMAppService.openSystemSettingsLoginItems() }
+      } else {
+        try? app.unregister()
+      }
+      return result(app.status == .enabled)
     case "inbox":
       inbox.folder = URL(fileURLWithPath: text, isDirectory: true)
     case "clipboard":

@@ -977,6 +977,7 @@ void main() {
             ports: Ports(
               backups: stage.backups,
               keep: FixtureKeeper(),
+              clock: const _Clock(),
               share: (at, {text, path}) async {},
               files: stage.files,
               capture: stage.capture,
@@ -1015,4 +1016,18 @@ class _Stage {
 
   /// In Indonesian.
   final bool id;
+}
+
+class _Clock implements ClockPort {
+  const _Clock();
+  @override
+  Future<void> stay(bool on) async {}
+  @override
+  Future<void> askNews() async {}
+  @override
+  Future<void> news(String title, String text) async {}
+  @override
+  Future<bool> opensAtStart() async => true;
+  @override
+  Future<bool> openAtStart(bool on) async => on;
 }

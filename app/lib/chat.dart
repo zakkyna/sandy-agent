@@ -413,7 +413,7 @@ class ChatTurn extends StatelessWidget {
               ),
             ),
           RequestBubble(
-            _said(turn),
+            said(turn),
             names: chat.names,
             all: chat.unfolded.contains(('said', id)),
             onAll: () => onUnfold(('said', id)),
@@ -765,7 +765,7 @@ class _Sources extends StatelessWidget {
 }
 
 /// What a sent message says. One that cannot be read says nothing.
-Content _said(ChatEntry turn) {
+Content said(ChatEntry turn) {
   try {
     return Content.fromParts(turn.parts);
   } catch (_) {
@@ -776,7 +776,7 @@ Content _said(ChatEntry turn) {
 /// The name of the folder on this computer for the files of one answer: the
 /// person's own first words, below a part of its own for each message.
 String folderFor(ChatEntry turn) {
-  final words = _said(turn)
+  final words = said(turn)
       .spelled((_) => '')
       .text
       .replaceAll(RegExp(r'[^\p{L}\p{M}\p{N}-]+', unicode: true), ' ')
