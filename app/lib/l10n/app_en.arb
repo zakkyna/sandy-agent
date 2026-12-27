@@ -459,7 +459,7 @@
   "switchAccount": "Connecting will sign you out of {maker} in Sandy.",
   "@switchAccount": {"placeholders": {"maker": {"type": "String"}}},
   "unavailableOptions": "See other ways",
-  "unavailableKept": "Your draft and work stay here. Nothing is sent until the AI is ready.",
+  "unavailableKept": "What you wrote and your work stay here. Nothing is sent until the AI is ready.",
   "doingThinking": "Sandy is thinking",
   "doingStillThinking": "Sandy is still thinking",
   "doingLook": "Looking at files",
