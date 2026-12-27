@@ -134,6 +134,19 @@ List<String> _cells(String line) {
   return [for (final cell in row.split('|')) cell.trim()];
 }
 
+/// Whether an answer is one message to hand on and nothing else, which has its
+/// buttons already.
+bool oneBlock(String source) {
+  final lines = source.trim().split('\n');
+  final marks = [
+    for (final (i, line) in lines.indexed)
+      if (line.trimLeft().startsWith('```')) i,
+  ];
+  return marks.length == 2 &&
+      marks.first == 0 &&
+      marks.last == lines.length - 1;
+}
+
 /// An answer as plain text for another app: without its marks, and the cells of
 /// a table parted by tabs, as a table program takes them.
 String plainAnswer(String source) {

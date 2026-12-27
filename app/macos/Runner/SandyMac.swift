@@ -580,8 +580,11 @@ final class SandyMac {
   private let captured: Events
   private var screen: Process?
   private var sharing: NSSharingServicePicker?
+  /// What Flutter draws on.
+  private weak var view: NSView?
 
-  init(_ messenger: FlutterBinaryMessenger) {
+  init(_ messenger: FlutterBinaryMessenger, _ view: NSView) {
+    self.view = view
     drops = DropDesk(inbox)
     dropped = Events("sandy/drops", messenger)
     captured = Events("sandy/capture", messenger)
@@ -602,7 +605,7 @@ final class SandyMac {
     switch call.method {
     case "share":
       guard let asked = call.arguments as? [String: Any], let at = asked["at"] as? [Double],
-            let view = NSApp.keyWindow?.contentView else { break }
+            let view else { break }
       let path = asked["path"] as? String
       sharing = NSSharingServicePicker(
         items: [path.map { URL(fileURLWithPath: $0) } ?? asked["text"] ?? ""])

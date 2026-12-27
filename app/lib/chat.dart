@@ -478,7 +478,7 @@ class ChatTurn extends StatelessWidget {
                 style: text.bodySmall!.copyWith(color: c.muted),
               ),
             ),
-            if (words.trim().isNotEmpty)
+            if (words.trim().isNotEmpty && !oneBlock(reply.text))
               below(
                 // The first sign stands below the first letter of the words.
                 Transform.translate(
