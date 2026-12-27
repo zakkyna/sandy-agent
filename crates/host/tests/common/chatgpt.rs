@@ -1,8 +1,6 @@
 //! Adapter tests only. The unit-test build injects a simulated included plan
 //! on loopback. Nothing here reaches OpenAI or proves a real plan is covered.
-#[allow(dead_code)]
-#[path = "desk.rs"]
-mod desk;
+use crate::desk;
 #[path = "maker.rs"]
 mod maker;
 

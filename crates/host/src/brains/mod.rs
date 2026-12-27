@@ -150,6 +150,8 @@ fn unavailable(trouble: Trouble) -> Option<AvailabilityProblem> {
 
 #[derive(Default)]
 struct State {
+    #[cfg(test)]
+    prepared: Option<(BrainMaker, Arc<dyn Brain>)>,
     free: Free,
     /// A check at startup must not overwrite what a later request learned.
     checked_for_request: bool,
@@ -351,6 +353,11 @@ impl Connection {
         self.inner.lock().resting.clear();
     }
 
+    #[cfg(test)]
+    pub(crate) fn prepare(&self, service: BrainMaker, brain: Arc<dyn Brain>) {
+        self.inner.lock().prepared = Some((service, brain));
+    }
+
     pub fn state(&self) -> BrainState {
         if self.inner.test.is_some() {
             return BrainState::Ready {
@@ -359,6 +366,13 @@ impl Connection {
             };
         }
         let state = self.inner.lock();
+        #[cfg(test)]
+        if let Some((with, _)) = &state.prepared {
+            return BrainState::Ready {
+                with: *with,
+                free: None,
+            };
+        }
         let problem = state.problem;
         if let Some((address, _)) = &state.attempt {
             BrainState::SigningIn {
@@ -441,6 +455,10 @@ impl Connection {
 
     /// Starts, cancels or ends the sign-in and gives the state after it.
     pub fn control(&self, control: BrainControl, with: Option<BrainMaker>) -> BrainState {
+        #[cfg(test)]
+        if control == BrainControl::SignOut {
+            self.inner.lock().prepared = None;
+        }
         if self.inner.test.is_none() {
             match control {
                 BrainControl::SignIn if with == Some(BrainMaker::Openrouter) => {
@@ -496,6 +514,13 @@ impl Brain for Connection {
         stop: &dyn Cancellation,
         writing: &dyn Fn(Option<&str>),
     ) -> Result<Step, Trouble> {
+        #[cfg(test)]
+        {
+            let prepared = self.inner.lock().prepared.clone();
+            if let Some((_, brain)) = prepared {
+                return brain.next_at(pace, rules, talk, tools, stop, writing);
+            }
+        }
         // The exchange has its own thread, so that Stop is heard while it waits.
         // It goes on without us only as far as a refresh that has to be kept.
         let (inner, cut) = (self.inner.clone(), Arc::new(http::Cut::default()));

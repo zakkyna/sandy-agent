@@ -1,6 +1,7 @@
 //! The loop: ask the brain, run what it asks for, write both down, repeat.
 //! What it needs to go on after a crash is in the journal.
 mod look;
+mod review;
 mod simulation;
 use crate::store::sends::TOOL as SIMULATE_SEND;
 
@@ -1942,13 +1943,6 @@ impl Turn<'_> {
                     remove_folder_if_there(&checked);
                     return Ok(true);
                 }
-                // Held over storing and naming, so the bytes are not collected between.
-                let _guard = self
-                    .workspace
-                    .artifact_lock
-                    .lock()
-                    .map_err(|_| RefusalCode::StorageUnavailable)?;
-                let mut files = Vec::new();
                 // Every path of a file of this job, with the name the person sees.
                 let mut seen = attached_as_seen(&paths.attached);
                 self.say_what_changed(&mut drafts, &pairs, &seen, handed_before, paths);
@@ -1958,15 +1952,12 @@ impl Turn<'_> {
                         seen.push((path.clone(), within(&file.folder, &file.name)));
                     }
                 }
-                for (path, file) in drafts {
-                    self.store_file(&path, &file.digest)
-                        .map_err(|_| RefusalCode::StorageUnavailable)?;
+                for (path, file) in &drafts {
                     if let Ok(path) = path.strip_prefix(&self.folder) {
                         let path = path.to_string_lossy().into_owned();
                         folders_as_seen(&mut seen, &path, &file.folder);
                         seen.push((path, within(&file.folder, &file.name)));
                     }
-                    files.push(file);
                 }
                 let answer = steps
                     .iter()
@@ -1976,7 +1967,7 @@ impl Turn<'_> {
                     .iter()
                     .any(|step| step.sandy && step.keep.as_deref() == Some(INNER_NAMES));
                 let folders = handed_before.iter().map(|file| file.folder.as_str());
-                let inner = inner_but(folders.chain(files.iter().map(|f| f.folder.as_str())));
+                let inner = inner_but(folders.chain(drafts.iter().map(|(_, f)| f.folder.as_str())));
                 if !asked_again
                     && !no_closing
                     && !as_it_is
@@ -1992,7 +1983,31 @@ impl Turn<'_> {
                     store.add_sandy_step(&self.job, &words, INNER_NAMES, now)?;
                     Ok(false)
                 } else {
-                    store.finish(&self.job, &files, &left_out, answer)?;
+                    let reviewed = self.review(
+                        steps,
+                        answer
+                            .as_ref()
+                            .filter(|_| !last_chance)
+                            .map(|(_, words)| words.as_str()),
+                        &inner,
+                    )?;
+                    if self.cancelled() {
+                        remove_folder_if_there(&checked);
+                        return Ok(true);
+                    }
+                    // Held over storing and naming, never over a model call.
+                    let _guard = self
+                        .workspace
+                        .artifact_lock
+                        .lock()
+                        .map_err(|_| RefusalCode::StorageUnavailable)?;
+                    let mut files = Vec::new();
+                    for (path, file) in drafts {
+                        self.store_file(&path, &file.digest)
+                            .map_err(|_| RefusalCode::StorageUnavailable)?;
+                        files.push(file);
+                    }
+                    store.finish(&self.job, &files, &left_out, answer, reviewed)?;
                     Ok(true)
                 }
             }

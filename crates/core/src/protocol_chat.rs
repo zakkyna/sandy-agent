@@ -19,6 +19,8 @@ pub struct ChatView {
     #[serde(default = "first_authority")]
     pub authority_generation: String,
     pub brain: BrainView,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub review: Option<ReviewView>,
     /// Missing from a program that cannot search.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub search: Option<SearchView>,
@@ -187,6 +189,9 @@ pub struct FinishedStep {
 pub struct ChatReply {
     /// The brain's words.
     pub text: String,
+    /// Applies to these words only. Files and actions are never reviewed here.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub review: Option<ReviewOutcome>,
     pub files: Vec<HandedFile>,
     /// What was done, from the journal and not from the brain.
     pub did: Vec<Did>,
@@ -436,6 +441,49 @@ pub enum BrainControl {
     SignIn,
     Cancel,
     SignOut,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+pub struct ReviewView {
+    pub revision: String,
+    pub automatic: bool,
+    pub brain: BrainState,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+pub struct ReviewOutcome {
+    pub with: BrainMaker,
+    pub status: ReviewStatus,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ReviewStatus {
+    Skipped,
+    Unchanged,
+    Revised,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ReviewControl {
+    SignIn,
+    Cancel,
+    SignOut,
+    Automatic,
+    Off,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct ControlReview {
+    pub protocol: ProtocolVersion,
+    pub operation: String,
+    pub authority_generation: String,
+    pub seen: String,
+    pub control: ReviewControl,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub with: Option<BrainMaker>,
 }
 
 /// It has no command id: repeating one is harmless. A second `sign_in` gives the

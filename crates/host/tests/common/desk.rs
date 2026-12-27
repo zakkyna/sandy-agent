@@ -138,15 +138,20 @@ pub struct Desk {
     pub temp: tempfile::TempDir,
     pub clock: TestClock,
     workspace: Option<Workspace>,
+    open: fn(&Path, TestClock) -> Workspace,
     sent: AtomicU64,
 }
 impl Desk {
     pub fn new() -> Self {
+        Self::with_open(|path, clock| open_workspace(path, clock).unwrap())
+    }
+    pub fn with_open(open: fn(&Path, TestClock) -> Workspace) -> Self {
         let temp = tempfile::tempdir().unwrap();
         let mut desk = Self {
             temp,
             clock: TestClock(Arc::new(AtomicU64::new(1_000_000))),
             workspace: None,
+            open,
             sent: AtomicU64::new(1),
         };
         desk.reopen();
@@ -166,7 +171,7 @@ impl Desk {
     }
     pub fn reopen(&mut self) {
         self.workspace = None;
-        self.workspace = Some(open_workspace(&self.root(), self.clock.clone()).unwrap());
+        self.workspace = Some((self.open)(&self.root(), self.clock.clone()));
     }
     pub fn request(&self, request: &Value) -> Value {
         exchange(self.workspace(), request)

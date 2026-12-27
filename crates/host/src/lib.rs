@@ -1,11 +1,21 @@
 use sandy_core::policy::clock::Moment;
 use sandy_core::ports::UnixMillis;
 
+// Share the test desk with the integration tests. The prepared services it
+// exercises here are never available in an installed host.
+#[cfg(test)]
+extern crate self as sandy_host;
+#[cfg(test)]
+#[allow(dead_code)]
+#[path = "../tests/common/desk.rs"]
+mod desk;
+#[cfg(test)]
+#[path = "../tests/common/review.rs"]
+mod review;
+
 pub mod agent;
 pub mod brains;
 // The simulated ChatGPT contract exists only in the library's test build.
-#[cfg(test)]
-extern crate self as sandy_host;
 #[cfg(test)]
 #[path = "../tests/common/chatgpt.rs"]
 mod brain_sign_in;

@@ -318,7 +318,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Tidy my notes'), findsOneWidget);
     expect(
-      find.textContaining('Your draft and work stay here'),
+      find.textContaining('What you wrote and your work stay here'),
       findsOneWidget,
     );
     expect(byKey('brain'), findsNothing);

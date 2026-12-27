@@ -469,6 +469,7 @@ class ComposerDraft {
     this.content = const Content(),
     this.tool,
     this.aiChoice,
+    this.firstReaderOnly,
     this.outputLanguage,
     this.replyLanguage,
     this.selectionBase = 0,
@@ -499,6 +500,7 @@ class ComposerDraft {
         ),
         tool: rest.remove('tool') as String?,
         aiChoice: rest.remove('aiChoice') as String?,
+        firstReaderOnly: rest.remove('firstReaderOnly') as bool?,
         outputLanguage: rest.remove('outputLanguage') as String?,
         replyLanguage: rest.remove('replyLanguage') as String?,
         selectionBase: selection?['base'] as int? ?? 0,
@@ -524,6 +526,10 @@ class ComposerDraft {
   String? tool;
   String? aiChoice;
 
+  /// Only a restriction survives a restart. Null lets an older edit inherit
+  /// its original request's choice. False means it was explicitly cleared.
+  bool? firstReaderOnly;
+
   /// Language of the result, separate from the interface language.
   String? outputLanguage;
 
@@ -546,6 +552,7 @@ class ComposerDraft {
     'replyTo': replyTo,
     'tool': tool,
     'aiChoice': aiChoice,
+    'firstReaderOnly': ?firstReaderOnly,
     'outputLanguage': outputLanguage,
     'replyLanguage': replyLanguage,
     'selection': {'base': selectionBase, 'extent': selectionExtent},
@@ -573,6 +580,8 @@ class ComposerDraft {
     'replyTo': ?replyTo?['id'],
     'outputLanguage': ?outputLanguage,
     'pace': ?pace,
+    // Recovery can freeze an orphaned edit before any reader is connected.
+    if (firstReaderOnly == true) 'review': {'mode': 'single'},
     'parts': content.parts(forHost: true),
   };
 }
