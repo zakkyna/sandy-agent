@@ -24,6 +24,7 @@
   "phoneCleanup": "Access removed. Sandy could not delete all its copies on this phone.",
   "phoneAccess": "Has access",
   "phoneNoAccess": "Access removed",
+  "phoneManageOnComputer": "Manage this on your computer.",
   "emptyPrompt": "What do you need done?",
   "emptyHelp": "Write it, say it, or drop a file here",
   "composerLabel": "Your request",

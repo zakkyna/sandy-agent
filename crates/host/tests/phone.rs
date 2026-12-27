@@ -379,6 +379,12 @@ mod linked {
         let (endpoint, conn, id) = pair(&host, &key, &ticket).await;
         assert_eq!(exchange(&conn, &chat()).await, host.send(&chat()));
         for request in [
+            json!({"protocol":PROTOCOL,"operation":"ControlSchedule","authorityGeneration":"1","scheduleId":"sch_1","control":"on"}),
+            json!({"protocol":PROTOCOL,"operation":"ControlWay","authorityGeneration":"1","wayId":"way_1","control":"keep","seen":"r1"}),
+        ] {
+            assert_eq!(exchange(&conn, &request).await["code"], "unavailable");
+        }
+        for request in [
             cases()[0]["request"].clone(),
             cases()[1]["request"].clone(),
             json!({"protocol":PROTOCOL,"operation":"ControlBrain","authorityGeneration":"1","control":"sign_in","with":"openrouter"}),
@@ -567,11 +573,21 @@ mod linked {
     // including a grant removed since the backup and a newer one still active.
     #[tokio::test]
     async fn a_restore_keeps_no_grant_and_never_revives_a_removed_phone() {
+        restore_after_removal(SecretKey::generate(), SecretKey::generate()).await;
+    }
+
+    // Misuse, U11 / Fault, U18: even when the same phone was explicitly
+    // paired again, restoring an older chat must invalidate both grants.
+    #[tokio::test]
+    async fn a_restore_rejects_both_grants_of_a_phone_paired_again() {
+        let key = SecretKey::generate();
+        restore_after_removal(key.clone(), key).await;
+    }
+
+    async fn restore_after_removal(old: SecretKey, current: SecretKey) {
         let folder = tempfile::tempdir().unwrap();
         let root = folder.path().join("workspace");
         let host = Host::start(&root);
-        let old = SecretKey::generate();
-        let current = SecretKey::generate();
         let first = invite(&host);
         let (offline, _, id) = pair(&host, &old, &first).await;
         offline.close().await;
@@ -588,7 +604,17 @@ mod linked {
             "ok"
         );
         let second_ticket = invite(&host);
-        let (_second, _, second) = pair(&host, &current, &second_ticket).await;
+        let (renewed, _, second) = pair(&host, &current, &second_ticket).await;
+        assert_ne!(id, second);
+        renewed.close().await;
+        let (stale, conn) = connect(&old, &first).await;
+        let _reply = send(&conn, &json!({"link":1,"phoneId":id})).await;
+        assert_closed(&conn, 1).await;
+        stale.close().await;
+        let (_second, conn) = connect(&current, &second_ticket).await;
+        let resume = json!({"link":1,"phoneId":second});
+        assert_eq!(exchange(&conn, &resume).await["phoneId"], second);
+        assert_eq!(exchange(&conn, &chat()).await, host.send(&chat()));
         drop(host);
         sandy_host::restore::restore(&root, &backup, None).unwrap();
         let host = Host::start(&root);

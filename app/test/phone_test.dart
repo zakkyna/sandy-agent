@@ -10,6 +10,7 @@ import 'package:sandy/computer.dart';
 import 'package:sandy/draft.dart';
 import 'package:sandy/general.dart';
 import 'package:sandy/l10n/app_localizations.dart';
+import 'package:sandy/offer.dart';
 import 'package:sandy/phone.dart';
 import 'package:sandy/phone_trial.dart';
 import 'package:sandy/theme.dart';
@@ -19,6 +20,28 @@ import 'support.dart';
 typedef Json = Map<String, Object?>;
 Json example(int at, String what) =>
     ((fixture('web-exchanges.json') as List)[at] as Map)[what] as Json;
+
+// Use, U25 / U28: check a scheduled report and its saved rules on a phone.
+Json savedReport() {
+  Json chat(String kind) =>
+      (fixture('$kind-exchanges.json') as List).first['reply']['chat'] as Json;
+  final report = chat('way');
+  final schedules = chat('clock')['schedules'] as List;
+  schedules.single['text'] = 'Write the client report.';
+  report['schedules'] = schedules;
+  report['brain'] = {'state': 'ready'};
+  final turn = (report['turns'] as List).single as Json;
+  turn['parts'] = [
+    {'kind': 'text', 'text': 'Write a short daily client report.', 'marks': []},
+  ];
+  turn['reply'] = {
+    'text': 'Here is the schedule and the format.',
+    'files': [],
+    'did': [],
+  };
+  return {...ok, 'chat': report};
+}
+
 const invitation = (
   ticket: '{"link":1,"host":"desk","port":1234,"code":"trial"}',
   expires: 300000,
@@ -313,6 +336,67 @@ void main() {
     },
   );
 
+  // Owner, U25 / Misuse, U11: the phone can read, but only the computer
+  // can change a schedule or a saved way, in General or in their lists.
+  testWidgets('only the computer shows schedule and way controls', (
+    tester,
+  ) async {
+    final report = savedReport();
+    final desktop = await pumpApp(tester, DraftStore(tempDir()));
+    desktop.receive(decodeReply(report));
+    await tester.pumpAndSettle();
+    const controls = [
+      'schedule-off-sch_1',
+      'schedule-delete-sch_1',
+      'way-edit-way_1',
+      'way-delete-way_1',
+    ];
+    for (final id in controls) {
+      expect(
+        tester.widget<TextButton>(find.byKey(Key(id))).onPressed,
+        isNotNull,
+      );
+    }
+    final peer = Peer(reply: (_) => report);
+    unawaited(peer.pair(phone));
+    await tester.pump();
+    expect(phone.state, PhoneState.ready);
+    tester.view.physicalSize = const Size(360, 780);
+    await tester.pumpWidget(
+      PhoneTrial(phone: phone, languages: const ['id'], connect: () {}),
+    );
+    await tester.pumpAndSettle();
+    void readOnly() {
+      expect(find.text('Atur di komputer Anda.'), findsWidgets);
+      expect(
+        find.descendant(
+          of: find.byType(OfferCard),
+          matching: find.byType(TextButton),
+        ),
+        findsNothing,
+      );
+    }
+
+    readOnly();
+    for (final (page, words) in [
+      ('schedules-open', 'Write the client report.'),
+      ('ways-open', 'At most five lines.'),
+    ]) {
+      expect(find.text(words), findsOneWidget);
+      await tester.tap(find.byKey(Key(page)));
+      await tester.pumpAndSettle();
+      expect(
+        find.descendant(of: find.byType(Dialog), matching: find.text(words)),
+        findsOneWidget,
+      );
+      readOnly();
+      await tester.tap(find.byIcon(Icons.arrow_back));
+      await tester.pumpAndSettle();
+    }
+    expect(peer.operations.toSet(), {'GetChat'});
+    await tester.pumpWidget(const SizedBox());
+  });
+
   // Fault, U16: a missing message reply in General resumes via its receipt.
   testWidgets('the outbox asks for proof after losing a revision reply', (
     tester,
@@ -512,7 +596,7 @@ void main() {
     expect(phone.state, PhoneState.expired);
   });
 
-  // Misuse, U11: a phone cannot operate account settings or another chat.
+  // Misuse, U11: a phone cannot operate computer controls or another chat.
   test(
     'scope, generation, revision and request size are checked before sending',
     () async {
@@ -521,6 +605,17 @@ void main() {
       for (final command in [
         getPhones,
         controlSearch(authorityGeneration: '1', allow: true),
+        controlSchedule(
+          authorityGeneration: '1',
+          scheduleId: 'sch_1',
+          control: 'on',
+        ),
+        controlWay(
+          authorityGeneration: '1',
+          wayId: 'way_1',
+          control: 'keep',
+          seen: 'r1',
+        ),
         {...getChat, 'channelId': 'elsewhere'},
         {...example(4, 'request'), 'authorityGeneration': 'old'},
         {...example(4, 'request'), 'expectedRevision': 'old'},

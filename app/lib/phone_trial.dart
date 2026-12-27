@@ -10,6 +10,7 @@ import 'package:material_ui/material_ui.dart';
 import 'client.dart';
 import 'l10n/app_localizations.dart';
 import 'main.dart';
+import 'offer.dart';
 import 'phone.dart';
 import 'theme.dart';
 
@@ -120,7 +121,12 @@ class PhoneTrial extends StatelessWidget {
                   ),
                 ),
               ),
-            Expanded(child: navigator!),
+            Expanded(
+              child: ReadOnlyOffers(
+                note: text.phoneManageOnComputer,
+                child: navigator!,
+              ),
+            ),
           ],
         );
       },

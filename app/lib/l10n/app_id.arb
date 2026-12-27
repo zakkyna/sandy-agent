@@ -23,6 +23,7 @@
   "phoneCleanup": "Akses dicabut. Sandy belum bisa menghapus semua salinannya di HP ini.",
   "phoneAccess": "Punya akses",
   "phoneNoAccess": "Akses dicabut",
+  "phoneManageOnComputer": "Atur di komputer Anda.",
   "emptyPrompt": "Apa yang perlu dikerjakan?",
   "emptyHelp": "Tulis, ucapkan, atau taruh file di sini",
   "composerLabel": "Permintaan Anda",

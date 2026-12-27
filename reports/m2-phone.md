@@ -180,7 +180,7 @@ The trial grants the owner's General chat only. The paired connection checks the
 
 Trial identity and grants live in an owner-only file in a private directory outside the chat backup. A host restart keeps confirmed phones. Restoring a chat requires pairing again. The same computer keeps its address so a phone that contacts it again can learn it was removed. With no invitation or active grant, the listener closes at the next idle check. An offline phone may therefore keep old copies, including until the next time the computer opens the listener.
 
-On this Mac, the normal-build tests covered the example messages, malformed requests and refusal with the feature off. The opt-in tests used a synthetic workspace, separate host processes and a local iroh peer. One clock test and seven connection tests passed. The tests checked wrong or reused invitations, the matching number, refusal, a second phone using the first phone's ID, a lost reply across process death, a 1 MiB upload interrupted inside a chunk, Stop before that chunk finished, resume at the verified offset, access removal on a live connection and after restore. With a prepared brain the phone opened both versions of a file it asked to revise and declined a search. These trials used no live model or outside service.
+On this Mac, the normal-build tests covered the example messages, malformed requests and refusal with the feature off. The opt-in tests used a synthetic workspace, separate host processes and a local iroh peer. One clock test and eight connection tests passed. The tests checked wrong or reused invitations, the matching number, refusal, a second phone using the first phone's ID, a lost reply across process death, a 1 MiB upload interrupted inside a chunk, Stop before that chunk finished, resume at the verified offset, access removal on a live connection and after restore. When the owner paired a removed phone again, only the new grant worked. Restoring an earlier chat then blocked both grants. With a prepared brain the phone opened both versions of a file it asked to revise and declined a search. These trials used no live model or outside service.
 
 ```sh
 cargo test --locked -p sandy-host --test phone
@@ -197,7 +197,9 @@ The owner sees the access scope and four digits before confirming the specific w
 
 When the simulated connection reports removal, the trial closes the entire chat, including open dialogs, blocks late writes and deletes only Sandy’s private trial directory. The same check runs on the next contact after offline removal. A changed workspace generation also clears the profile. A phone that cannot reach the computer may still hold copies. User exports are outside this directory.
 
-All 83 tests in the five suites below passed, including 22 [phone tests](../app/test/phone_test.dart). The runner used cached dependencies, temporary files, recorded examples and an in-memory peer. Formatting and static analysis passed for the eight changed Dart files. The pairing, confirmation and disconnected chat views were inspected at 360 × 780 in Indonesian with the light theme and English with the dark theme and 130% text.
+The phone can read schedules and saved ways in General and in their lists. The controls stay on the computer. Both the Flutter client and the host refuse changes from a phone.
+
+All 84 tests in the five suites below passed, including 23 [phone tests](../app/test/phone_test.dart). The runner used cached dependencies, temporary files, recorded examples and an in-memory peer. Formatting and static analysis passed for the ten changed Dart files. The pairing, confirmation, disconnected chat, schedules and saved ways views were inspected at 360 × 780 in Indonesian with the light theme and English with the dark theme and 130% text. The computer still showed the controls at 900 × 1050.
 
 ```sh
 cd app
@@ -211,7 +213,7 @@ flutter test --no-pub --concurrency=1 test/phone_test.dart test/protocol_test.da
 
 The 360 × 780 General screen showed the computer’s first request. The test typed “Add a pear to the list” and pressed Send. It discarded the successful reply, restarted the host, then pressed Reconnect. The next two phone requests were `GetChat` and `GetReceipt`. Both clients saw the same two message IDs and the receipt identified the second. The phone read “Apple” from version 1 and “Apple, pear” from version 2. Prepared steps produced both files. The revision was submitted once.
 
-Removing access through the computer closed the live connection with code 1. The phone cleared its trial directory and replaced General with the removal notice. The same Rust test binary passed its nine standalone tests. The standard Rust run skips the helper because it requires Flutter to drive its input.
+Removing access through the computer closed the live connection with code 1. The phone cleared its trial directory and replaced General with the removal notice. The same Rust test binary passed its ten standalone tests. The standard Rust run skips the helper because it requires Flutter to drive its input.
 
 From the repository root with cached dependencies and generated Flutter translations, run the two commands below. The first selects the exact Rust test executable from Cargo’s build output.
 
