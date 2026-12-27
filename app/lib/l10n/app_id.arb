@@ -576,10 +576,9 @@
   },
   "forgetAction": "Hapus…",
   "forgetTitle": "Hapus permintaan ini selamanya?",
-  "forgetBody": "Tulisan Anda, jawaban Sandy, dan {files} hilang. File asli Anda, jawaban sesudahnya, dan yang Anda simpan di tempat lain tetap ada.",
-  "forgetBodyNoFiles": "Tulisan Anda dan jawaban Sandy hilang. File asli Anda, jawaban sesudahnya, dan yang Anda simpan di tempat lain tetap ada.",
-  "forgetFiles": "{count, plural, =1{1 file} other{{count} file}}",
-  "forgetAI": "AI yang Anda pakai sudah menerimanya.",
+  "forgetBody": "Tulisan Anda, jawaban Sandy, dan {files} hilang dari Sandy. File asli Anda, jawaban sesudahnya, dan yang Anda simpan di tempat lain tetap ada.",
+  "forgetBodyNoFiles": "Tulisan Anda dan jawaban Sandy hilang dari Sandy. File asli Anda, jawaban sesudahnya, dan yang Anda simpan di tempat lain tetap ada.",
+  "forgetAI": "Layanan AI sudah menerima permintaan ini. Sandy tidak bisa menghapusnya di sana.",
   "forgetBackup": "Cadangan yang sudah Anda buat masih memuatnya.",
   "forgetSchedule": "Jadwalnya juga hilang.",
   "forgetDelete": "Hapus selamanya",
@@ -591,13 +590,6 @@
     "placeholders": {
       "files": {
         "type": "String"
-      }
-    }
-  },
-  "@forgetFiles": {
-    "placeholders": {
-      "count": {
-        "type": "int"
       }
     }
   }

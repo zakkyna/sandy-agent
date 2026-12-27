@@ -316,12 +316,15 @@ class _FindPageState extends State<FindPage> {
       context: context,
       builder: (_) => _ForgetDialog(
         hit: hit,
+        words: turn == null
+            ? hit.snippet
+            : said(turn).spelled((ref) => ref.label).text.trim(),
         hasAnswer:
             turn?.reply != null ||
             (turn?.work?.steps.isNotEmpty ?? false) ||
             (widget.chat.steps[hit.messageId]?.isNotEmpty ?? false),
         hasSchedule: widget.chat.schedules.any(
-          (s) => s.messageId == hit.messageId,
+          (s) => s.on && s.messageId == hit.messageId,
         ),
         hasBackups: widget.hasBackups,
         onForget: widget.onForget,
@@ -432,7 +435,7 @@ class _FindPageState extends State<FindPage> {
                     if (_deleted)
                       Semantics(liveRegion: true, child: line(t.forgetDone)),
                     line(t.findScope, muted),
-                    if (hits != null && hits.isEmpty)
+                    if (hits != null && hits.isEmpty && !_deleted)
                       line(_words.isEmpty ? t.findEmpty : t.findNone),
                     if (hits != null && hits.isNotEmpty && _words.isEmpty)
                       line(t.findFiles),
@@ -461,12 +464,16 @@ class _FindPageState extends State<FindPage> {
 class _ForgetDialog extends StatefulWidget {
   const _ForgetDialog({
     required this.hit,
+    required this.words,
     required this.hasAnswer,
     required this.hasSchedule,
     required this.hasBackups,
     required this.onForget,
   });
   final FoundHit hit;
+
+  /// What was asked, to know the request by.
+  final String words;
   final bool hasAnswer, hasSchedule, hasBackups;
   final Future<HostReply> Function(FoundHit) onForget;
   @override
@@ -516,10 +523,17 @@ class _ForgetDialogState extends State<_ForgetDialog> {
             crossAxisAlignment: CrossAxisAlignment.start,
             spacing: 8,
             children: [
+              if (widget.words.isNotEmpty)
+                Text(
+                  widget.words,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontWeight: FontWeight.w600),
+                ),
               Text(
                 widget.hit.files.isEmpty
                     ? t.forgetBodyNoFiles
-                    : t.forgetBody(t.forgetFiles(widget.hit.files.length)),
+                    : t.forgetBody(t.fileCount(widget.hit.files.length)),
               ),
               if (widget.hasAnswer) Text(t.forgetAI),
               if (widget.hasBackups) Text(t.forgetBackup),

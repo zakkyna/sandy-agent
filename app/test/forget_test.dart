@@ -46,13 +46,21 @@ void main() {
   testWidgets('deletes one request', (tester) async {
     final folders = <String>[];
     final host = await openForget(tester, ports: Ports(forget: folders.add));
-    expect(find.text('Delete this request for good?'), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.byType(AlertDialog),
+        matching: find.text('Please invite guests'),
+      ),
+      findsOneWidget,
+    );
     await tester.tap(find.byKey(const Key('forget-confirm')));
     await tester.pumpAndSettle();
     expect(host.exists, isFalse);
     expect(folders.single, endsWith('/Please invite guests'));
     expect(find.byKey(const Key('forget-m1')), findsNothing);
     expect(find.text('Deleted'), findsOneWidget);
+    // An empty list right after it would read like a failure.
+    expect(find.textContaining('There are no files'), findsNothing);
   });
 
   // Use U07: keeping leaves the request in place.
