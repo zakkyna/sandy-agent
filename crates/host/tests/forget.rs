@@ -79,13 +79,17 @@ fn a_later_request_keeps_its_answer_but_not_what_it_read() {
     desk.ask("Read it", &[("Letter.txt", word.as_bytes())]);
     desk.ask(
         "And now?",
-        &[("letter.txt", word.as_bytes()), ("own.txt", b"harvest")],
+        &[
+            ("letter.txt", word.as_bytes()),
+            ("letters 12:30.txt", b"sowing"),
+            ("letters 12:30.txt", b"harvest"),
+        ],
     );
     let read = |id: &str, path: &str| prepared::call(id, "read_file", json!({"path":path}));
     let brain = prepared::Prepared::new([
         prepared::say("Read"),
         read("a", "attached/letter (2).txt"),
-        read("b", "attached/own.txt"),
+        read("b", "attached/letters 12:30 (2).txt"),
         prepared::call("c", "run_program", json!({"script":word})),
         prepared::say("Paid on Friday"),
     ]);
@@ -97,6 +101,9 @@ fn a_later_request_keeps_its_answer_but_not_what_it_read() {
     let kept =
         "UPDATE steps SET keep=?1,say=IIF(say='',?1,say) WHERE speaker='brain' AND work_id<>?2";
     desk.db().execute(kept, (word, older.as_str())).unwrap();
+    // As if each file was a photo.
+    let photos = "INSERT INTO pictures(work_id,step,call,ordinal,media_type,bytes) SELECT work_id,step,ordinal,0,'image/png',x'00' FROM calls WHERE tool='read_file'";
+    desk.db().execute(photos, []).unwrap();
     let before = desk.turns();
     assert_eq!(before[2]["work"]["state"], "finished", "{before:?}");
     assert_eq!(
@@ -123,6 +130,50 @@ fn a_later_request_keeps_its_answer_but_not_what_it_read() {
     let journal = "SELECT group_concat(held) FROM (SELECT arguments||COALESCE(outcome,'') AS held FROM calls UNION SELECT say||COALESCE(keep,'') FROM steps)";
     let journal: String = desk.db().query_row(journal, [], |r| r.get(0)).unwrap();
     assert!(!journal.contains(word), "{journal}");
+    let photos = "SELECT group_concat(DISTINCT c.files) FROM pictures p JOIN calls c ON c.work_id=p.work_id AND c.step=p.step AND c.ordinal=p.call";
+    let photos: String = desk.db().query_row(photos, [], |r| r.get(0)).unwrap();
+    assert!(photos.contains("letters 12"), "{photos}");
+    assert!(!photos.contains("letter (2)"), "{photos}");
+}
+
+// Fault, U07: files with a name the disk does not take as it is, the lines a later
+// file lost, and words the person kept from being sent all stayed after a deletion.
+#[test]
+fn a_later_request_holds_nothing_of_a_deleted_file() {
+    let desk = desk::Desk::new();
+    let word = "uniqueforgetword";
+    let names = ["Invoice 12:2026.txt", " letter.txt", ".note.txt", "letter "];
+    let contract = format!("keep\n{word}\n");
+    let mut files = names.map(|name| (name, word.as_bytes())).to_vec();
+    files.push(("contract.txt", contract.as_bytes()));
+    desk.ask("Keep these", &files);
+    desk.ask("Take the price out", &[("broken.docx", b"not a zip")]);
+    desk.search(true);
+    let words = format!("{word} 3201 1234 5678 9012");
+    let mut said = vec![prepared::say("Kept")];
+    for name in names {
+        let path = format!("attached/{name}");
+        said.push(prepared::call(name, "read_file", json!({"path":path})));
+    }
+    let made = json!({"name":"contract.txt","text":"keep\n"});
+    said.push(prepared::call("w", "write_file", made));
+    said.push(prepared::call("s", "search_web", json!({"words":words})));
+    let tools = sandy_host::tools::Toolbox::new();
+    sandy_host::agent::run_until_idle(desk.workspace(), &prepared::Prepared::new(said), &tools);
+    assert_eq!(desk.answer(1, "no")["status"], "ok");
+    // The second answers the fresh look at the line that is gone.
+    let brain = prepared::Prepared::new(["Done", "OK"].map(prepared::say));
+    sandy_host::agent::run_until_idle(desk.workspace(), &brain, &tools);
+    let later = desk.turn(1);
+    assert_eq!(later["reply"]["files"][0]["changed"]["gone"], 1, "{later}");
+    let id = desk.turn(0)["messageId"].clone();
+    assert_eq!(desk.request(&forget(id))["status"], "ok");
+    idle(&desk);
+    assert_no_bytes(&desk.root(), word.as_bytes());
+    let after = desk.turn(0);
+    assert_eq!(after["reply"]["text"], "Done");
+    // Its own file, which could not be opened, is still named.
+    assert_eq!(after["reply"]["did"], later["reply"]["did"], "{after}");
 }
 
 // Fault, U07: with the only file deleted, a number from it that a later answer still
@@ -317,8 +368,12 @@ fn busy_log_is_truncated_when_idle() {
         .execute_batch("BEGIN; SELECT * FROM messages;")
         .unwrap();
     assert_eq!(desk.request(&forget(id))["status"], "ok");
+    // Another file is on its way.
+    let coming = desk.root().join("files/incoming/coming");
+    std::fs::write(&coming, word).unwrap();
     let start = std::time::Instant::now();
     idle(&desk);
+    assert!(coming.exists());
     assert!(start.elapsed() < std::time::Duration::from_secs(4));
     let wal = std::fs::read(desk.root().join("state/workspace.db-wal")).unwrap();
     assert!(wal.windows(word.len()).any(|part| part == word.as_bytes()));

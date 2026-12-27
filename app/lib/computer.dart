@@ -530,10 +530,14 @@ void _removeUnchanged(Directory folder, [String within = '']) {
 /// a dot.
 File _written(Directory folder) => File('${folder.path}/.sandy.json');
 
-/// What is noted there, by the place of the copy.
-Map<String, String> _copies(Directory folder) => _written(folder).existsSync()
-    ? (jsonDecode(_written(folder).readAsStringSync()) as Map).cast()
-    : {};
+/// What is noted there, by the place of the copy. Nothing when it was cut off.
+Map<String, String> _copies(Directory folder) {
+  try {
+    return (jsonDecode(_written(folder).readAsStringSync()) as Map).cast();
+  } on Exception {
+    return {};
+  }
+}
 
 /// Removes the copies of the files of one answer, whose request was deleted. Those
 /// the person changed stay.

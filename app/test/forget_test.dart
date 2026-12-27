@@ -111,13 +111,21 @@ void main() {
       isFalse,
     );
     expect(changed.readAsBytesSync(), [3]);
-    expect(File('${dir.path}/.sandy.json').existsSync(), isFalse);
+    final noted = File('${dir.path}/.sandy.json');
+    expect(noted.existsSync(), isFalse);
+    // Fault U07: a crash cut the note off, and no file could be opened any more.
+    noted.writeAsStringSync('{"request');
+    await open('request/name', [
+      (folder: '', name: 'next.txt', bytes: Uint8List.fromList([4])),
+    ]);
+    expect(File('${dir.path}/request/name/next.txt').existsSync(), isTrue);
   });
 
   // Use U07: a file of the deleted request lies ready beside the next one.
   testWidgets('a deleted file leaves the next request', (tester) async {
     final dir = tempDir();
-    await openForget(tester, dir: dir, use: true);
+    final host = await openForget(tester, dir: dir, use: true);
+    host.others = [invited('m2')];
     String kept() => [
       for (final file in dir.listSync(recursive: true).whereType<File>())
         file.readAsStringSync(),
@@ -126,40 +134,35 @@ void main() {
     await tester.tap(find.byKey(const Key('forget-confirm')));
     await tester.pumpAndSettle();
     expect(kept(), isNot(contains('guests.txt')));
+    // Fault U07: a request that stays holds the same file, which was taken back
+    // the moment it was used again.
+    await tester.tap(find.text('Use again'));
+    await tester.pumpAndSettle();
+    expect(kept(), contains('guests.txt'));
   });
 }
+
+/// A request that gave guests.txt.
+FoundHit invited(String id) => FoundHit(
+  id,
+  1000,
+  FoundBy.you,
+  null,
+  'Please invite guests',
+  const [FoundFile.given('item', 'guests.txt', '1', digestA, 11)],
+);
 
 class ForgetHost extends FakeHost {
   bool exists = true;
   bool conflict = false;
+
+  /// What is found besides.
+  List<FoundHit> others = [];
   @override
   Future<HostReply> exchange(Map<String, Object?> request) async {
     if (request['operation'] == 'Find') {
       asked.add(request);
-      return FoundReply(
-        exists
-            ? [
-                FoundHit(
-                  'm1',
-                  1000,
-                  FoundBy.you,
-                  null,
-                  'Please invite guests',
-                  [
-                    const FoundFile.given(
-                      'item',
-                      'guests.txt',
-                      '1',
-                      digestA,
-                      11,
-                    ),
-                  ],
-                ),
-              ]
-            : [],
-        false,
-        true,
-      );
+      return FoundReply([if (exists) invited('m1'), ...others], false, true);
     }
     if (request['operation'] == 'ForgetRequest') {
       asked.add(request);

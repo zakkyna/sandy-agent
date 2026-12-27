@@ -470,7 +470,7 @@ fn place(folder: &Path, planned: &str, bytes: &[u8]) -> io::Result<String> {
 }
 
 /// A made file's final name, which is checked and then saved as it is.
-fn made_name(name: &str) -> String {
+pub(crate) fn made_name(name: &str) -> String {
     let name = clean_name(name).replace(':', "_");
     // A leading dot would hide the file, and cutting can leave a space at the end.
     let name = name.trim_start_matches(|c: char| c == '.' || c.is_whitespace());

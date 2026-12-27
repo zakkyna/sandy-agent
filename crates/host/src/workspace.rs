@@ -655,10 +655,10 @@ impl Workspace {
         let done = (|| {
             let _upload = self.upload_lock.lock().ok()?;
             let _guard = self.artifact_lock.lock().ok()?;
-            // One that is under way begins again.
-            self.files.remove_stale_partials(all, Duration::ZERO).ok()?;
             let orphans = self.store.collect_orphans(&[objects], all, Duration::ZERO);
-            orphans.and_then(|_| self.store.empty_log()).ok()
+            orphans.and_then(|_| self.store.empty_log()).ok()?;
+            // One that is under way begins again. So this comes last, once.
+            self.files.remove_stale_partials(all, Duration::ZERO).ok()
         })();
         if done.is_none() {
             self.store.still_untidy();

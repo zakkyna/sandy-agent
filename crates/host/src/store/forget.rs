@@ -1,6 +1,6 @@
 //! Deleting one request for good.
 use super::*;
-use crate::agent::{clean_name, split_name};
+use crate::agent::{made_name, split_name};
 use crate::names::one_name;
 use sandy_core::agent::RAN_WELL;
 use sandy_core::protocol_control::ForgetRequest;
@@ -81,24 +81,30 @@ pub(crate) fn remove(db: &Connection, id: &str, now: UnixMillis) -> rusqlite::Re
             .query_map([of], |r| Ok((r.get(0)?, r.get(1)?)))?
             .collect()
     };
-    let named = "SELECT p.value->>'$.name','' FROM messages m,json_each(m.parts) p WHERE m.id=?1 AND p.value->>'$.name' IS NOT NULL UNION SELECT f.name,'' FROM files f JOIN work w ON w.id=f.work_id WHERE w.message_id=?1";
-    // As they were called in the folders of the jobs, where a second one of a
-    // name has a number behind it.
-    let its_files: Vec<String> = list(named, id)?
-        .iter()
-        .map(|(name, _)| one_name(split_name(&clean_name(name)).0))
-        .collect();
+    // The names of the files of the chat, and whether they go with the request.
+    let named = "SELECT p.value->>'$.name',m.id=?1 FROM messages m,json_each(m.parts) p WHERE m.channel_id=(SELECT channel_id FROM messages WHERE id=?1) AND p.value->>'$.name' IS NOT NULL UNION SELECT f.name,w.message_id=?1 FROM files f JOIN work w ON w.id=f.work_id WHERE f.channel_id=(SELECT channel_id FROM messages WHERE id=?1)";
+    let named: Vec<(String, bool)> = db
+        .prepare(named)?
+        .query_map([id], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<Result<_, _>>()?;
+    // Whether a job took it from a file that stays. Jobs note files by their names
+    // only, so what cannot be told apart counts as deleted.
+    let stays = |file: &String| {
+        let mut its = named.iter().filter(|(name, _)| same_file(name, file));
+        its.next().is_some_and(|(_, goes)| !goes) && its.all(|(_, goes)| !goes)
+    };
     let newer = "SELECT w.id,w.state FROM messages gone JOIN messages m ON m.channel_id=gone.channel_id AND m.seq>gone.seq JOIN work w ON w.message_id=m.id WHERE gone.id=?1";
     for (job, state) in list(newer, id)? {
+        // What was said yes to may have been sent. The words of the others were not.
+        db.execute(
+            "DELETE FROM questions WHERE work_id=?1 AND answer IS NOT 'yes'",
+            [&job],
+        )?;
         if !matches!(&*state, "finished" | "stopped") {
             questions::keep_sent(db, &job)?;
             db.execute(
                 "DELETE FROM steps WHERE work_id=?1 AND NOT (speaker='sandy' AND keep IS ?2)",
                 [&*job, journal::SENT],
-            )?;
-            db.execute(
-                "DELETE FROM questions WHERE work_id=?1 AND answer IS NULL",
-                [&job],
             )?;
             db.execute("UPDATE work SET state=IIF(state='needs_permission','pending',state),revision=revision+1 WHERE id=?1", [&job])?;
             continue;
@@ -107,23 +113,31 @@ pub(crate) fn remove(db: &Connection, id: &str, now: UnixMillis) -> rusqlite::Re
         let marks = [&*job, journal::COMPARE, journal::LOOKED, journal::FOUND];
         let answer: Option<i64> = db.query_row(answer, marks, |r| r.get(0))?;
         // The reads of other files stay, so that their words can still be found.
-        let calls: Vec<(i64, i64, String, i64)> = db
-            .prepare("SELECT step,ordinal,files,COALESCE(json_array_length(arguments,'$.paths'),1) FROM calls WHERE work_id=?1 AND tool='read_file'")?
-            .query_map([&job], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
+        let reads = "SELECT step,ordinal,files,unread,CASE json_type(arguments,'$.paths') WHEN 'array' THEN json_array_length(arguments,'$.paths') ELSE 1 END FROM calls WHERE work_id=?1 AND tool='read_file'";
+        type Read = (i64, i64, String, String, i64);
+        let reads: Vec<Read> = db
+            .prepare(reads)?
+            .query_map([&job], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
+            })?
             .collect::<Result<_, _>>()?;
         let mut kept = Vec::new();
-        for (step, ordinal, files, asked) in calls {
-            let files: Vec<String> = serde_json::from_str(&files).unwrap_or_default();
-            let other = |file: &String| {
-                let name = one_name(file.rsplit('/').next().unwrap_or(file));
-                !its_files.iter().any(|its| name.starts_with(its))
-            };
-            if files.len() as i64 == asked && files.iter().all(other) {
+        for (step, ordinal, files, unread, asked) in reads {
+            let names = |list: &str| serde_json::from_str::<Vec<String>>(list).unwrap_or_default();
+            let files = [names(&files), names(&unread)].concat();
+            if files.len() as i64 == asked && files.iter().all(stays) {
                 kept.push([step, ordinal]);
             }
         }
         let kept = serde_json::json!(kept).to_string();
-        db.execute("DELETE FROM pictures WHERE work_id=?1", [&job])?;
+        db.execute("DELETE FROM pictures WHERE work_id=?1 AND json_array(step,call) NOT IN (SELECT value FROM json_each(?2))", [&job, &kept])?;
+        let compared =
+            "SELECT id,changed->>'$.against' FROM files WHERE work_id=?1 AND changed IS NOT NULL";
+        for (file, against) in list(compared, &job)? {
+            if !stays(&against) {
+                db.execute("UPDATE files SET changed=NULL WHERE id=?1", [&file])?;
+            }
+        }
         db.execute("UPDATE calls SET arguments='{}',outcome=CASE WHEN outcome IS NULL THEN NULL WHEN substr(outcome,1,length(?2))=?2 THEN ?2 ELSE '' END WHERE work_id=?1 AND json_array(step,ordinal) NOT IN (SELECT value FROM json_each(?3))", [&*job, RAN_WELL, &kept])?;
         db.execute("DELETE FROM steps WHERE work_id=?1 AND seq IS NOT ?2 AND NOT (speaker='sandy' AND keep IN (?3,?4,?5)) AND NOT EXISTS(SELECT 1 FROM calls WHERE work_id=?1 AND step=seq)", params![job, answer, journal::SENT, journal::LEFT_OUT, journal::NO_CLOSING])?;
         // What a brain keeps for itself repeats its words.
@@ -133,4 +147,14 @@ pub(crate) fn remove(db: &Connection, id: &str, now: UnixMillis) -> rusqlite::Re
     db.execute("DELETE FROM schedules WHERE message_id=?1", [id])?;
     db.execute("DELETE FROM messages WHERE id=?1", [id])?;
     Ok(())
+}
+
+/// Whether `file`, as a job noted it, can be the file of this name. A job calls it by
+/// a name the disk takes, and puts a number behind the second one of a name.
+fn same_file(name: &str, file: &str) -> bool {
+    let plain = |name: &str| one_name(&made_name(name));
+    let (name, file) = (plain(name), plain(file.rsplit('/').next().unwrap_or(file)));
+    let ((stem, ending), (noted, noted_ending)) = (split_name(&name), split_name(&file));
+    let numbered = |rest: &str| rest.is_empty() || rest.starts_with(" (");
+    ending == noted_ending && noted.strip_prefix(stem).is_some_and(numbered)
 }

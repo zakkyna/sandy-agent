@@ -1836,11 +1836,16 @@ class GeneralScreenState extends State<GeneralScreen>
     final ref = foundRef(file, widget.ports.transfer?.computer ?? '');
     final there = [...composer.files, ...composer.refs].any(
       (one) =>
+          !one.unavailable &&
           one.kind == ref.kind &&
           one.id == ref.id &&
           one.version == ref.version,
     );
-    if (!there) composer.addFiles([ref]);
+    if (!there) {
+      // It went with a request that was deleted, and is in this one as well.
+      grant(ref.id, ref.version);
+      composer.addFiles([ref]);
+    }
     _focus.requestFocus();
   }
 
