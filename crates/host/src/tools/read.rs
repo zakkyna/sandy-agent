@@ -142,7 +142,7 @@ fn readable(file: &Path, alone: bool) -> bool {
     }
 }
 
-fn picture(answer: &Value) -> Result<Picture, String> {
+pub(super) fn picture(answer: &Value) -> Result<Picture, String> {
     answer["picture"]
         .as_str()
         .and_then(crate::workspace::decode_base64)
@@ -249,7 +249,7 @@ pub(super) fn lines(file: &Path, stop: &dyn Cancellation) -> Option<Vec<String>>
     Some(lines)
 }
 
-pub(super) fn one(
+fn one(
     job: &Job,
     file: &Path,
     look: bool,

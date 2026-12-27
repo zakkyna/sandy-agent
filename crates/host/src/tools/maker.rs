@@ -1,7 +1,7 @@
 //! The tool `make_document`, and the pictures of web pages and SVG drawings:
 //! the Swift helper `sandy-maker`, which lies beside the program that runs.
 use super::confine::{End, Run, private_folder, run};
-use super::{Job, draft_name, extension, read};
+use super::{Job, draft_name, extension, read, reader};
 use sandy_core::agent::{Outcome, Picture};
 use sandy_core::ports::Cancellation;
 use serde_json::Value;
@@ -577,7 +577,7 @@ pub(super) fn make_document(
         }
         sheets
     } else {
-        let pictures = looks(job, name, &path, pages.min(SHOWN), stop);
+        let pictures = looks(name, &path, pages.min(SHOWN), stop);
         if !pictures.is_empty() {
             text.push_str("\nHow it looks comes with this. Check it against what was asked.");
         }
@@ -600,23 +600,27 @@ pub(super) fn make_document(
 
 /// How the first pages of a made file look, so that the brain need not ask. The
 /// file is made also when it cannot be pictured.
-fn looks(job: &Job, name: &str, file: &Path, pages: u64, stop: &dyn Cancellation) -> Vec<Picture> {
-    let mut pictures = Vec::new();
-    for page in 1..=pages {
-        let _ = read::one(
-            job,
-            file,
-            true,
-            page,
-            stop,
-            &mut String::new(),
-            &mut pictures,
-        );
-    }
-    for picture in &mut pictures {
-        picture.name.insert_str(0, &format!("out/{name}"));
-    }
-    pictures
+fn looks(name: &str, file: &Path, pages: u64, stop: &dyn Cancellation) -> Vec<Picture> {
+    // A thumbnail needs only pixels. Asking for text recognition too could
+    // leave a finished PNG waiting for the Mac to prepare its language model.
+    let png = extension(file) == "png";
+    (1..=pages)
+        .filter_map(|page| {
+            let (what, number) = if png {
+                ("thumbnail", None)
+            } else {
+                ("look", Some(page))
+            };
+            let seen = reader::ask(what, file, number, stop).ok()?;
+            let mut picture = read::picture(&seen).ok()?;
+            picture.name = if png {
+                format!("out/{name}")
+            } else {
+                format!("out/{name}, page {}", seen["page"])
+            };
+            Some(picture)
+        })
+        .collect()
 }
 
 /// A web page or an SVG drawing as a PNG picture, and what was wrong with it.
