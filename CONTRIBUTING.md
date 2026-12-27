@@ -113,6 +113,7 @@ For a change spanning Flutter, Rust or the Mac app, both Codex and Claude Code c
 With [Graphify](https://github.com/Graphify-Labs/graphify) installed as a uv tool (`uv tool install graphifyy==0.5.4`) or in a virtual environment, run these from the checkout you are working on.
 
 ```sh
+# Owner: trace the chat history request across the app and host.
 ./scripts/graph
 graphify explain GetChat
 graphify path GetChat 'Store.turns()'
@@ -124,6 +125,7 @@ Refresh after a checkout, integration or source edit. Run one refresh at a time 
 For an optional offline viewer, fetch its pinned browser library once, then refresh. The script checks the archive before using it. Open `graphify-out/graph.html` with its adjacent library. Keep the whole output directory private. Code maps over 5,000 nodes use the report and JSON only.
 
 ```sh
+# Owner: inspect the project map in a local browser.
 mkdir -p graphify-out
 (cd graphify-out && npm pack --ignore-scripts vis-network@9.1.9)
 ./scripts/graph
