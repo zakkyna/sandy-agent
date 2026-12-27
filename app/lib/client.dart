@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
+part 'phones.dart';
+
 /// The protocol major this client can read.
 const protocolMajor = 1;
 
@@ -859,6 +861,9 @@ class UnreachableReply extends HostReply {
 HostReply decodeReply(Object? json) {
   const update = UpdateNeededReply();
   if (json case {'protocol': {'major': protocolMajor}}) {
+    if (json case {'status': 'ok', 'phones': final Map phones}) {
+      return _readable(() => _phones(phones));
+    }
     if (json case {
       'status': 'ok',
       'receipt': {

@@ -2,6 +2,7 @@ use crate::protocol_chat::{
     BrainControl, BrainMaker, BrainView, ChatView, ControlBrain, Find, Found, GetChat, ReadFile,
 };
 pub use crate::protocol_input::{InputState, PutInput, TransferState};
+use crate::protocol_phones::{PhoneRequest, PhoneView};
 use serde::de::{self, MapAccess, SeqAccess, Visitor};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value};
@@ -19,6 +20,7 @@ pub const PROTOCOL: ProtocolVersion = ProtocolVersion { major: 1, minor: 0 };
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Request {
     Query(Query),
+    Phones(Box<PhoneRequest>),
     PutInput(Box<PutInput>),
     SubmitMessage(Box<SubmitMessage>),
     ControlWork(Box<crate::protocol_control::ControlWork>),
@@ -268,6 +270,11 @@ pub enum Reply {
         protocol: ProtocolVersion,
         found: Found,
     },
+    #[serde(rename = "ok")]
+    Phones {
+        protocol: ProtocolVersion,
+        phones: PhoneView,
+    },
     Refused {
         protocol: ProtocolVersion,
         code: RefusalCode,
@@ -287,6 +294,7 @@ impl<'de> Deserialize<'de> for Reply {
                 chat: Option<Box<ChatView>>,
                 brain: Option<BrainView>,
                 found: Option<Found>,
+                phones: Option<Box<PhoneView>>,
             },
             Refused {
                 protocol: ProtocolVersion,
@@ -302,6 +310,7 @@ impl<'de> Deserialize<'de> for Reply {
                 chat: None,
                 brain: None,
                 found: None,
+                phones: None,
             } => Ok(Self::Accepted {
                 protocol,
                 receipt: *receipt,
@@ -314,6 +323,7 @@ impl<'de> Deserialize<'de> for Reply {
                 chat: None,
                 brain: None,
                 found: None,
+                phones: None,
             } => Ok(Self::Artifact { protocol, data }),
             WireReply::Ok {
                 protocol,
@@ -323,6 +333,7 @@ impl<'de> Deserialize<'de> for Reply {
                 chat: None,
                 brain: None,
                 found: None,
+                phones: None,
             } => Ok(Self::Input { protocol, input }),
             WireReply::Ok {
                 protocol,
@@ -332,6 +343,7 @@ impl<'de> Deserialize<'de> for Reply {
                 chat: Some(chat),
                 brain: None,
                 found: None,
+                phones: None,
             } => Ok(Self::Chat {
                 protocol,
                 chat: *chat,
@@ -344,6 +356,7 @@ impl<'de> Deserialize<'de> for Reply {
                 chat: None,
                 brain: Some(brain),
                 found: None,
+                phones: None,
             } => Ok(Self::Brain { protocol, brain }),
             WireReply::Ok {
                 protocol,
@@ -353,7 +366,21 @@ impl<'de> Deserialize<'de> for Reply {
                 chat: None,
                 brain: None,
                 found: Some(found),
+                phones: None,
             } => Ok(Self::Found { protocol, found }),
+            WireReply::Ok {
+                protocol,
+                receipt: None,
+                data: None,
+                input: None,
+                chat: None,
+                brain: None,
+                found: None,
+                phones: Some(phones),
+            } => Ok(Self::Phones {
+                protocol,
+                phones: *phones,
+            }),
             WireReply::Refused { protocol, code } => Ok(Self::Refused { protocol, code }),
             _ => Err(de::Error::custom("unsupported reply")),
         }
@@ -486,6 +513,14 @@ pub fn decode_request(bytes: &[u8]) -> Result<Request, RefusalCode> {
         return Err(RefusalCode::UpgradeRequired);
     }
     match operation {
+        "GetPhones" | "ControlPhones" => {
+            let request: PhoneRequest =
+                serde_json::from_value(value).map_err(|_| RefusalCode::InvalidRequest)?;
+            if !request.valid() {
+                return Err(RefusalCode::InvalidRequest);
+            }
+            Ok(Request::Phones(Box::new(request)))
+        }
         "PutInput" => {
             let request: PutInput =
                 serde_json::from_value(value).map_err(|_| RefusalCode::InvalidRequest)?;

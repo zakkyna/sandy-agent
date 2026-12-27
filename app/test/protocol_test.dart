@@ -10,6 +10,7 @@ import 'support.dart';
 void main() {
   String describe(HostReply reply) => switch (reply) {
     ChatReply() => 'ok',
+    PhonesReply() => 'ok',
     FoundReply() => 'ok',
     BrainReply() => 'ok',
     ControlReply() => 'ok',
@@ -20,6 +21,79 @@ void main() {
     UpdateNeededReply() => 'update',
     UnreachableReply() => 'unreachable',
   };
+
+  // Owner, U25: the same computer lists and removes a paired phone.
+  test('the computer reads all phone command replies', () {
+    final cases = (fixture('phone-exchanges.json')! as List).cast<Map>();
+    final requests = [
+      getPhones,
+      controlPhones(authorityGeneration: '1', control: PhoneControl.openCode),
+      getPhones,
+      controlPhones(
+        authorityGeneration: '1',
+        control: PhoneControl.confirm,
+        askingId: 'ask-1',
+      ),
+      controlPhones(
+        authorityGeneration: '1',
+        control: PhoneControl.disconnect,
+        phoneId: 'phone-1',
+      ),
+      controlPhones(
+        authorityGeneration: '1',
+        control: PhoneControl.decline,
+        askingId: 'ask-1',
+      ),
+      controlPhones(authorityGeneration: '1', control: PhoneControl.closeCode),
+    ];
+    expect(requests, cases.map((e) => e['request']));
+    for (final example in cases) {
+      final reply = example['reply'] as Map;
+      expect(
+        describe(decodeReply(reply)),
+        reply['code'] ?? 'ok',
+        reason: example['name'] as String,
+      );
+    }
+    PhonesReply view(int at) => decodeReply(cases[at]['reply']) as PhonesReply;
+    expect(view(1).code?.expires, 1700000300000);
+    expect(view(2).asking?.number, '0061');
+    expect(view(3).devices.single.connected, true);
+    expect(view(4).gone.single.phoneId, 'phone-1');
+  });
+
+  // Misuse, U11: an answer must name exactly the phone on screen.
+  test('a malformed or ambiguous phone choice never enables a press', () {
+    expect(
+      () => controlPhones(
+        authorityGeneration: '1',
+        control: PhoneControl.confirm,
+      ),
+      throwsArgumentError,
+    );
+    expect(
+      () => controlPhones(
+        authorityGeneration: '1',
+        control: PhoneControl.disconnect,
+        phoneId: 'phone-1',
+        askingId: 'ask-1',
+      ),
+      throwsArgumentError,
+    );
+    final cases = (fixture('phone-exchanges.json')! as List).cast<Map>();
+    final waiting = cases[2]['reply'] as Map;
+    final asking = (waiting['phones'] as Map)['asking'] as Map;
+    asking['name'] = 'Phone\n1234';
+    expect(decodeReply(waiting), isA<UpdateNeededReply>());
+    asking['name'] = 'Phone';
+    asking['number'] = '61';
+    expect(decodeReply(waiting), isA<UpdateNeededReply>());
+    final connected = cases[3]['reply'] as Map;
+    (connected['phones'] as Map)['gone'] = [
+      {'phoneId': 'phone-1', 'name': 'My phone'},
+    ];
+    expect(decodeReply(connected), isA<UpdateNeededReply>());
+  });
 
   test('control fixtures decode and build', () {
     final cases = (fixture('control-exchanges.json')! as List<Object?>)

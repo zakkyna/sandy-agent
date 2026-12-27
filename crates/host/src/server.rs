@@ -247,6 +247,9 @@ pub fn serve(
     let stop = Arc::new(AtomicBool::new(false));
     signal_hook::flag::register(signal_hook::consts::SIGTERM, Arc::clone(&stop))?;
     signal_hook::flag::register(signal_hook::consts::SIGINT, Arc::clone(&stop))?;
+    // Failure to open a trial phone list must leave the desktop usable.
+    #[cfg(feature = "phone-loopback")]
+    let _link = crate::link::start(&workspace, workspace_path).ok();
     let endpoint_json = serde_json::to_string(&path)?;
     println!(
         "{{\"status\":\"ready\",\"protocol\":{{\"major\":{},\"minor\":{}}},\"endpoint\":{endpoint_json}}}",
@@ -320,6 +323,14 @@ pub fn serve(
         }
         if looked.elapsed() >= Duration::from_secs(1) {
             looked = Instant::now();
+            #[cfg(feature = "phone-loopback")]
+            if workspace
+                .phones
+                .get()
+                .is_some_and(|p| p.busy(workspace.clock.now()))
+            {
+                used = Instant::now();
+            }
             if used.elapsed() >= idle && !busy(&workspace) {
                 stop.store(true, Ordering::SeqCst);
             }
