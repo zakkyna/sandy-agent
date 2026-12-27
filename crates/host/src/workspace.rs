@@ -580,6 +580,34 @@ impl Workspace {
                 },
                 Err(code) => Reply::refused(code),
             },
+            Ok(Request::ForgetRequest(request)) => {
+                let result = self
+                    .store
+                    .authorize(session, &request.authority_generation)
+                    .and_then(|_| self.store.forget(session, &request, self.clock.now()))
+                    .and_then(|()| {
+                        // One of its files may have come only in part. Any other that
+                        // is under way begins again.
+                        if let Ok(_upload) = self.upload_lock.lock() {
+                            let all = UnixMillis(u64::MAX);
+                            let _ = self.files.remove_stale_partials(all, Duration::ZERO);
+                        }
+                        self.chat(session, request.channel_id.clone())
+                    });
+                if let Ok(mut picture) = self.picture.lock() {
+                    *picture = None;
+                }
+                if let Ok(mut given_out) = self.given_out.lock() {
+                    *given_out = None;
+                }
+                match result {
+                    Ok(chat) => Reply::Chat {
+                        protocol: PROTOCOL,
+                        chat,
+                    },
+                    Err(code) => Reply::refused(code),
+                }
+            }
             Ok(Request::ControlSchedule(request)) => {
                 let result = (|| {
                     self.store
@@ -625,6 +653,23 @@ impl Workspace {
             Err(code) => Reply::refused(code),
         }
     }
+    /// Removes from the disk what the person deleted. The work loop asks for it, and
+    /// asks again until it is done.
+    pub(crate) fn tidy(&self) {
+        if !self.store.untidy() {
+            return;
+        }
+        let (objects, all) = (&self.files.objects, UnixMillis(u64::MAX));
+        let done = (|| {
+            let _upload = self.upload_lock.lock().ok()?;
+            let _guard = self.artifact_lock.lock().ok()?;
+            let orphans = self.store.collect_orphans(&[objects], all, Duration::ZERO);
+            orphans.and_then(|_| self.store.empty_log()).ok()
+        })();
+        if done.is_none() {
+            self.store.still_untidy();
+        }
+    }
     /// Stores one chunk of an attached file. The file counts as available only
     /// once its whole digest matches.
     fn put_input(&self, session: &Session, request: &PutInput) -> Result<InputState, RefusalCode> {
@@ -648,6 +693,14 @@ impl Workspace {
             .digest
             .strip_prefix("sha256:")
             .ok_or(RefusalCode::InvalidRequest)?;
+        let key = serde_json::to_vec(&(
+            &session.actor,
+            &request.item_id,
+            &request.version,
+            request.size,
+            &request.digest,
+        ))
+        .map_err(|_| RefusalCode::InvalidRequest)?;
         if let Some((size, stored)) = self.store.input(session, request)? {
             if size != request.size || stored != digest {
                 return Err(RefusalCode::Conflict);
@@ -658,17 +711,11 @@ impl Workspace {
             };
             // One that is gone or damaged is taken again.
             if self.files.open(&artifact).is_ok() {
+                // A crash may have left the upload behind.
+                let _ = self.files.partial(&hex(&key)).and_then(|p| p.remove());
                 return Ok(state(size, TransferState::Available));
             }
         }
-        let key = serde_json::to_vec(&(
-            &session.actor,
-            &request.item_id,
-            &request.version,
-            request.size,
-            &request.digest,
-        ))
-        .map_err(|_| RefusalCode::InvalidRequest)?;
         let mut partial = self.files.partial(&hex(&key)).map_err(storage)?;
         let mut received = partial.len().map_err(storage)?;
         if request.offset != received || (data.is_empty() && received < request.size) {

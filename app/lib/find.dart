@@ -8,6 +8,7 @@ import 'package:flutter/semantics.dart';
 import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'chat.dart';
 import 'client.dart';
 import 'draft.dart';
 import 'l10n/app_localizations.dart';
@@ -37,6 +38,9 @@ class FindPage extends StatefulWidget {
     required this.onShow,
     required this.onOpen,
     required this.onUse,
+    required this.chat,
+    required this.onForget,
+    this.hasBackups = false,
   });
   final HostClient host;
 
@@ -46,6 +50,9 @@ class FindPage extends StatefulWidget {
 
   /// Puts a file beside the next request.
   final ValueChanged<FoundFile> onUse;
+  final Chat chat;
+  final Future<HostReply> Function(FoundHit hit) onForget;
+  final bool hasBackups;
 
   @override
   State<FindPage> createState() => _FindPageState();
@@ -62,7 +69,7 @@ class _FindPageState extends State<FindPage> {
   /// What was found, and for which words. Null until the program has said.
   List<FoundHit>? _hits;
   var _words = '';
-  var _more = false, _all = true;
+  var _more = false, _all = true, _deleted = false;
 
   /// Asks again what got no answer.
   VoidCallback? _again;
@@ -94,6 +101,7 @@ class _FindPageState extends State<FindPage> {
 
   void _typed() {
     _wait?.cancel();
+    _deleted = false;
     _wait = Timer(
       const Duration(milliseconds: 200),
       () => _search(_limited(_field.text)),
@@ -290,9 +298,54 @@ class _FindPageState extends State<FindPage> {
               onPressed: () => setState(() => _whole.add(hit.messageId)),
               child: Text(t.moreFiles(left)),
             ),
+          TextButton(
+            key: Key('forget-${hit.messageId}'),
+            onPressed: () => _confirm(hit),
+            child: Text(t.forgetAction),
+          ),
         ],
       ),
     );
+  }
+
+  Future<void> _confirm(FoundHit hit) async {
+    final turn = widget.chat.turns
+        .where((t) => t.messageId == hit.messageId)
+        .firstOrNull;
+    // A run that waits can outlive its schedule, so the turns count as well.
+    final hasSchedule =
+        widget.chat.schedules.any((s) => s.messageId == hit.messageId) ||
+        widget.chat.turns.any(
+          (t) =>
+              t.clock?.origin == hit.messageId &&
+              t.work?.state != 'finished' &&
+              t.work?.state != 'stopped',
+        );
+    final deleted = await showDialog<bool>(
+      context: context,
+      builder: (_) => _ForgetDialog(
+        hit: hit,
+        words: turn == null
+            ? hit.snippet
+            : said(turn).spelled((ref) => ref.label).text.trim(),
+        hasAnswer:
+            turn?.reply != null ||
+            (turn?.work?.steps.isNotEmpty ?? false) ||
+            (widget.chat.steps[hit.messageId]?.isNotEmpty ?? false),
+        hasSchedule: hasSchedule,
+        hasBackups: widget.hasBackups,
+        onForget: widget.onForget,
+      ),
+    );
+    if (!mounted || deleted != true) return;
+    setState(() {
+      _hits = [
+        for (final other in _hits!)
+          if (other.messageId != hit.messageId) other,
+      ];
+      _deleted = true;
+    });
+    if (hasSchedule || _hits!.isEmpty) await _search(_words);
   }
 
   Widget _head(BuildContext context) {
@@ -386,8 +439,10 @@ class _FindPageState extends State<FindPage> {
                 padding: const EdgeInsets.fromLTRB(24, 0, 24, 24),
                 sliver: SliverList.list(
                   children: [
+                    if (_deleted)
+                      Semantics(liveRegion: true, child: line(t.forgetDone)),
                     line(t.findScope, muted),
-                    if (hits != null && hits.isEmpty)
+                    if (hits != null && hits.isEmpty && !_deleted)
                       line(_words.isEmpty ? t.findEmpty : t.findNone),
                     if (hits != null && hits.isNotEmpty && _words.isEmpty)
                       line(t.findFiles),
@@ -408,6 +463,116 @@ class _FindPageState extends State<FindPage> {
             ],
           ),
         ),
+      ),
+    );
+  }
+}
+
+class _ForgetDialog extends StatefulWidget {
+  const _ForgetDialog({
+    required this.hit,
+    required this.words,
+    required this.hasAnswer,
+    required this.hasSchedule,
+    required this.hasBackups,
+    required this.onForget,
+  });
+  final FoundHit hit;
+
+  /// What was asked, to know the request by.
+  final String words;
+  final bool hasAnswer, hasSchedule, hasBackups;
+  final Future<HostReply> Function(FoundHit) onForget;
+  @override
+  State<_ForgetDialog> createState() => _ForgetDialogState();
+}
+
+class _ForgetDialogState extends State<_ForgetDialog> {
+  var _busy = false;
+
+  /// Why the request is still there.
+  String? _failed;
+
+  Future<void> _delete() async {
+    setState(() {
+      _busy = true;
+      _failed = null;
+    });
+    HostReply reply;
+    try {
+      reply = await widget.onForget(widget.hit);
+    } on Exception {
+      reply = const UnreachableReply();
+    }
+    if (!mounted) return;
+    if (reply is ChatReply) return Navigator.pop(context, true);
+    final t = AppLocalizations.of(context);
+    setState(() {
+      _busy = false;
+      _failed = switch (reply) {
+        RefusedReply(code: 'conflict') => t.forgetConflict,
+        _ => t.forgetFailed,
+      };
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = AppLocalizations.of(context), c = SandyColors.of(context);
+    return PopScope(
+      canPop: !_busy,
+      child: AlertDialog(
+        constraints: const BoxConstraints.tightFor(width: 440),
+        scrollable: true,
+        title: Semantics(header: true, child: Text(t.forgetTitle)),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          spacing: 8,
+          children: [
+            if (widget.words.isNotEmpty)
+              Text(
+                widget.words,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(fontWeight: FontWeight.w600),
+              ),
+            Text(
+              widget.hit.files.isEmpty
+                  ? t.forgetBodyNoFiles
+                  : t.forgetBody(t.fileCount(widget.hit.files.length)),
+            ),
+            if (widget.hasSchedule) Text(t.forgetSchedule),
+            if (widget.hasAnswer) Text(t.forgetAI),
+            if (widget.hasBackups) Text(t.forgetBackup),
+            if (_failed != null)
+              Semantics(
+                liveRegion: true,
+                child: Text(_failed!, style: TextStyle(color: c.error)),
+              ),
+            if (_busy)
+              LinearProgressIndicator(
+                minHeight: 2,
+                value: MediaQuery.disableAnimationsOf(context) ? 1 : null,
+              ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            autofocus: true,
+            onPressed: _busy ? null : () => Navigator.pop(context, false),
+            child: Text(t.forgetKeep),
+          ),
+          FilledButton(
+            key: const Key('forget-confirm'),
+            style: FilledButton.styleFrom(
+              backgroundColor: c.error,
+              foregroundColor: Theme.of(context).colorScheme.onError,
+            ),
+            onPressed: _busy ? null : _delete,
+            child: Text(t.forgetDelete),
+          ),
+        ],
       ),
     );
   }

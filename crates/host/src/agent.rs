@@ -154,6 +154,7 @@ fn once(
             .is_err()
     });
     sweep(&workspace.jobs, &store.unfinished()?, tools);
+    workspace.tidy();
     let Some(job) = store.take(aside, workspace.clock.now())? else {
         return Ok(false);
     };
@@ -469,7 +470,7 @@ fn place(folder: &Path, planned: &str, bytes: &[u8]) -> io::Result<String> {
 }
 
 /// A made file's final name, which is checked and then saved as it is.
-fn made_name(name: &str) -> String {
+pub(crate) fn made_name(name: &str) -> String {
     let name = clean_name(name).replace(':', "_");
     // A leading dot would hide the file, and cutting can leave a space at the end.
     let name = name.trim_start_matches(|c: char| c == '.' || c.is_whitespace());
@@ -622,7 +623,7 @@ pub(crate) fn alone(before: &str, after: &str) -> bool {
 }
 
 /// A name that cannot leave its folder or disguise itself.
-fn clean_name(name: &str) -> String {
+pub(crate) fn clean_name(name: &str) -> String {
     let name: String = name
         .chars()
         .map(|c| match c {
@@ -656,7 +657,7 @@ fn shorten(name: &str, bytes: usize) -> String {
     format!("{}{ending}", &stem[..end])
 }
 
-fn split_name(name: &str) -> (&str, &str) {
+pub(crate) fn split_name(name: &str) -> (&str, &str) {
     match name.rfind('.') {
         Some(dot) if dot > 0 => name.split_at(dot),
         _ => (name, ""),

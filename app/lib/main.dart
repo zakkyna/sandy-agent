@@ -31,6 +31,7 @@ Future<void> main() async {
   final settings = store.settings();
   final mac = Platform.isMacOS;
   final inbox = Directory('${support.path}/inbox');
+  final opened = Directory('${support.path}/opened');
   if (mac) await openInbox(inbox, drafts);
   runApp(
     SandyApp(
@@ -49,10 +50,8 @@ Future<void> main() async {
         ),
         share: mac ? shareOnMac : null,
         clock: mac ? const MacClock() : null,
-        open: opensIn(
-          Directory('${support.path}/opened'),
-          sharer: mac ? shareOnMac : null,
-        ),
+        open: opensIn(opened, sharer: mac ? shareOnMac : null),
+        forget: (set) => removeCopies(opened, set),
         keep: const LocalKeeper(),
         browse: (address) => Process.run('/usr/bin/open', ['$address']),
         tidy: mac ? (handles) => tidyInbox(inbox, drafts, handles) : null,

@@ -1,6 +1,8 @@
 mod chat;
 mod control;
 mod find;
+mod forget;
+pub(crate) use forget::remove;
 mod inputs;
 pub(crate) mod journal;
 pub(crate) mod migrate;
@@ -19,7 +21,11 @@ use sandy_core::use_cases::{
 use sha2::{Digest, Sha256};
 use std::io;
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, MutexGuard};
+
+/// How long a change waits for another program that has the database.
+const BUSY: std::time::Duration = std::time::Duration::from_secs(5);
 
 pub struct Store {
     db: Mutex<Connection>,
@@ -27,6 +33,8 @@ pub struct Store {
     workspace_id: String,
     hook: Box<dyn Fn(&str) + Send + Sync>,
     last_read: Mutex<Option<chat::LastRead>>,
+    /// Whether deleted words may still stand on the disk.
+    untidy: AtomicBool,
 }
 struct ReadTx<'a>(&'a Connection);
 
@@ -216,8 +224,7 @@ impl Store {
         migrate::validate(&inspection)?;
         drop(inspection);
         let mut db = Connection::open(path).map_err(io::Error::other)?;
-        db.busy_timeout(std::time::Duration::from_secs(5))
-            .map_err(io::Error::other)?;
+        db.busy_timeout(BUSY).map_err(io::Error::other)?;
         db.execute_batch(
             // What is deleted is overwritten, not only forgotten.
             "PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA secure_delete=ON;",
@@ -248,7 +255,8 @@ impl Store {
         )
         .map_err(io::Error::other)?;
         // Old pages in the log may still hold what was deleted.
-        db.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()))
+        let busy: bool = db
+            .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |r| r.get(0))
             .map_err(io::Error::other)?;
         let (workspace_id, ownership_generation) = db
             .query_row(
@@ -263,6 +271,7 @@ impl Store {
             workspace_id,
             hook,
             last_read: Mutex::default(),
+            untidy: AtomicBool::new(busy),
         })
     }
     fn db(&self) -> Result<MutexGuard<'_, Connection>, RefusalCode> {
@@ -345,6 +354,11 @@ impl Store {
             work.extend(work_of(&tx, &message.message_id)?);
             message
         } else {
+            // The person deleted it. The app may not know that it had arrived.
+            let gone = "SELECT EXISTS(SELECT 1 FROM forgotten WHERE client_message_id=?1)";
+            if err(tx.query_row(gone, [&request.client_message_id], |r| r.get(0)))? {
+                return Err(RefusalCode::Conflict);
+            }
             insert_message(
                 &tx,
                 self,
@@ -457,7 +471,7 @@ impl Store {
 }
 
 /// The newest migration that [`quiet`] was checked against.
-pub const QUIET_CHECKED_MIGRATION: i64 = 9;
+pub const QUIET_CHECKED_MIGRATION: i64 = 10;
 
 /// Makes a copy of the workspace safe to open: no permission is left in it and no
 /// job goes on by itself. The person sees what they saw before.
