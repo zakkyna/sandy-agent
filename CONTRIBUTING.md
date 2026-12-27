@@ -7,6 +7,7 @@ Sandy is in early development. It is built as a Rust host and a shared Flutter a
 - Start with the [M0 reassessment](reports/m0-reassessment.md), [specification](SANDY-AGENT.md) and [comparison protocol](reports/pilot-baseline.md#the-first-task-and-phone-comparison). M0 is open for comparison while development continues. The [task index](docs/superpowers/plans/2026-12-23-sandy-agent.md#task-index) names the owner and prerequisites for each proposed change. The [exam](SANDY-AGENT.md#9-the-exam) is the acceptance test.
 - To pick up work in a fresh session, open the **Current handoff** in [CONTEXT.txt](CONTEXT.txt) and follow [Continuing a task](#continuing-a-task).
 - Use the [recorded mistakes](research_notes/m0/offline-checks.md) to reproduce known failures. Reserve unseen cases for evaluating new models. Compare the delivered file with the approved input and instruction. Keep participant observations separate from model replies and simulations.
+- Begin code work and reviews with the [Graphify lookup](#local-code-map) in your checkout.
 - For module boundaries, read the [architecture map](ARCHITECTURE.md#3-repository-map-and-dependency-rules). For a language contribution, start in the [localization guide](docs/localization.md).
 - Write repository documentation in English. The application offers multiple languages. Preserve names and source links. Keep all examples fictional and safe to publish. Preserve original test languages in raw response data.
 
@@ -105,6 +106,38 @@ Claude Code leads the owner’s implementation run. Use one integrator and as ma
 2. Confirm `git status --short --branch`, `git worktree list`, remote and branch identities, uncommitted changes and the PR list. Compare the actual head and base with the last verified build. Check CI, review events, unresolved threads, queued merges and running local jobs. Do not create an extra branch, duplicate review request or second process when resuming.
 3. Reconstruct each unit as in progress, locally verified, waiting for review, fixing, eligible to merge, merged or waiting on a specific dependency. Git and GitHub are authoritative for revision and integration status. The milestone files hold the evidence. A session summary is a hint.
 4. Take the smallest authorized unfinished step. Follow the [task procedure](docs/superpowers/plans/2026-12-23-sandy-agent.md#how-to-run-a-task). Reuse existing checks, components and setup. If a prerequisite needs a person, device or approval, continue independent in-scope work and identify the specific gap. Never turn a simulated run into participant evidence.
+
+### Local code map
+
+**Everyone working on the codebase uses Graphify first.** This includes contributors, reviewers and coding assistants. The map belongs to one checkout. Sandy users need no developer tools.
+
+**Set up once.** Install [Graphify](https://github.com/Graphify-Labs/graphify) with `uv tool install graphifyy==0.5.4` or use a virtual environment with that version. This is a local structural index. Building it needs no AI account, Git hook, watcher or model call.
+
+1. **Locate the change.** Run one focused lookup from the checkout where you will work. Start with a symbol, file or operation from the request. Choose the smallest command that answers the question. Query starts with an approximate budget of 600 tokens. Narrow the name before increasing it. Avoid pasting the graph, the entire report or unrelated modules into an AI session.
+2. **Check the source.** Read the matching definition, caller and relevant tests. For a change across devices also check both ends of the protocol. Look at the underlying SQL, fixtures and translations when affected. A short path joins references, which may belong to different functions in the same file. Verify every inferred edge. A missing edge does not prove that code is unused.
+3. **Check again before review or handoff.** Repeat the lookup on the final changes and after integrating a new base. Let each worker use their own checkout. In the PR or handoff, give a short trace of the affected files, the behavior verified and the test result. Reviewers check that trace against the actual diff and look for affected callers the author missed.
+
+```sh
+# Owner: locate the chat reader, trace it to storage, or inspect a nearby operation.
+./scripts/graph explain GetChat
+./scripts/graph path GetChat 'Store.turns()'
+./scripts/graph query SubmitMessage --budget 400
+```
+
+**Keep the map current.** Each command checks the revision and tracked source contents, including uncommitted edits, before answering. An unchanged map is reused. The first run or a change rebuilds relationships and reuses unchanged parses. Use `./scripts/graph` for the index alone and `./scripts/graph --force` to rebuild it. Run one refresh at a time per checkout. The wrapper includes local Dart imports and discards guesses based only on matching names across files. For changes to the wrapper, run `./scripts/test-graph` in addition to a lookup on Sandy.
+
+**Know the limits.** Only tracked Rust, Dart and Swift code under `crates/`, `app/` and `native/` is indexed. Check new files directly until staged for the intended commit. Check relevant files outside the index and indirect calls directly. If Graphify is unavailable, record the reason, continue with targeted source search and have a local maintainer run the lookup before accepting a code change. A hosted review may have no local tools. People reporting issues or suggesting wording can do so without a developer setup.
+
+**Keep it private.** Keep `graphify-out/` out of Git, issue attachments and external services. Never index a Sandy profile, private chat, credential or worktree from another task. Use the wrapper for refreshes so the path restrictions stay in effect. The local report is `graphify-out/GRAPH_REPORT.md`.
+
+**Optional offline viewer.** Fetch the pinned browser library once. The wrapper verifies it before use. Open `graphify-out/graph.html` with its adjacent library. Maps above 5,000 nodes use the report and JSON only.
+
+```sh
+# Owner: inspect the project map in a local browser.
+mkdir -p graphify-out
+(cd graphify-out && npm pack --ignore-scripts vis-network@9.1.9)
+./scripts/graph
+```
 
 ### Optional local collaboration
 

@@ -2,6 +2,8 @@
 
 # Sandy in Claude Code
 
+Follow [Use Graphify first](AGENTS.md#use-graphify-first) in each worktree, including when delegating a task.
+
 When the owner asks to execute the plan, lead implementation from the first unfinished unit through [T21b](docs/superpowers/plans/2026-12-23-sandy-agent-m5.md#t21b-expanded-decision). A planning or review request stays within that scope. Read the **Current handoff** in [CONTEXT.txt](CONTEXT.txt), [task graph](docs/superpowers/plans/2026-12-23-sandy-agent.md#delivery-map) and [PR lifecycle](CONTRIBUTING.md#pull-request-lifecycle). A separate Codex session and cross-cli are optional.
 
 ## One goal through M5
