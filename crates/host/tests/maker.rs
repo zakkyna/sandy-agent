@@ -875,7 +875,7 @@ mod mac {
         helpers();
         let desk = Desk::new();
         let html = "<style>section{break-after:page}</style><section>One</section><section>Two</section><section>Three</section>";
-        for seconds in [2, 4] {
+        for seconds in [json!(1.5), json!("0.5")] {
             desk.ask("Make the film", &[]);
             let brain = Prepared::new([
                 call(

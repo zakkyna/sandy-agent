@@ -171,12 +171,15 @@ fn fit(value: &Value, want: &Value) -> Option<Value> {
             .as_bool()
             .or_else(|| held()?.as_bool())
             .map(Value::from),
-        Some("integer") => {
+        Some(kind @ ("integer" | "number")) => {
             let number = if value.is_number() {
                 value.clone()
             } else {
                 held()?
             };
+            if kind == "number" {
+                return number.is_number().then_some(number);
+            }
             number.as_u64().map(Value::from)
         }
         Some("array") => {
@@ -199,6 +202,7 @@ fn form(name: &str, want: &Value) -> String {
     let (what, example) = match want["type"].as_str() {
         Some("boolean") => ("true or false", "true"),
         Some("integer") => ("a whole number", "1"),
+        Some("number") => ("a number", "1.5"),
         Some("array") => ("a list of texts", r#"["first","second"]"#),
         _ => ("a text", r#""text""#),
     };
@@ -534,7 +538,7 @@ impl Tools for Toolbox {
                     "paper": {"type": "string", "enum": ["A4", "Letter"]},
                     "landscape": {"type": "boolean"},
                     "width": number,
-                    "seconds": number,
+                    "seconds": {"type": "number", "minimum": 0.5, "maximum": 60},
                     "sound": string,
                 }),
                 &["name"],
