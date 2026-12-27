@@ -3,6 +3,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:ui' show SemanticsAction;
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -10,6 +11,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:sandy/work.dart';
 import 'package:sandy/client.dart';
 import 'package:sandy/draft.dart';
+import 'package:sandy/l10n/app_localizations.dart';
 import 'package:sandy/markdown.dart';
 import 'package:sandy/ports.dart';
 
@@ -186,12 +188,16 @@ void main() {
       'The words go to the search service Parallel, or to Exa if Parallel does '
           'not answer',
       'They also see your internet address. Your files are not sent.',
-      'After a yes Sandy does not ask this again. You can turn search off with '
-          'the + button.',
+      'If you agree, Sandy can use these services in all chats. '
+          'Use + to turn search off.',
       'Waiting for your answer',
     ]) {
       expect(shown(words), findsWidgets, reason: words);
     }
+    expect(
+      tester.getBottomLeft(shown('can use these services in all chats')).dy,
+      lessThan(tester.getTopLeft(byKey('yes-qst_1')).dy),
+    );
     expect(find.text('Answer above, or write something new'), findsOneWidget);
     host.onAnswer = (request) {
       host.chat = without('the first search asks', ['qst_1']);
@@ -219,14 +225,40 @@ void main() {
     await pumpApp(tester, DraftStore(tempDir()), host: host);
     host.show(host.chat);
     await tester.pump();
+    await tester.pump();
     await tester.pump(const Duration(milliseconds: 100));
-    await tester.tap(byKey('yes-qst_1'));
-    await tester.tap(byKey('no-qst_1'));
+    await tester.tapAt(tester.getCenter(byKey('yes-qst_1')));
+    await tester.tapAt(tester.getCenter(byKey('no-qst_1')));
     await tester.pump();
     expect(host.answers, isEmpty);
     await settle(tester);
     await press(tester, 'no-qst_1');
     expect(host.answers.single['answer'], 'no');
+  });
+
+  // Misuse U38. A finger landing before the half second cannot approve
+  // by staying down until just after it.
+  testWidgets('a press that starts too early stays ignored on release', (
+    tester,
+  ) async {
+    final host = WebHost(chatOf('the first search asks'));
+    await pumpApp(tester, DraftStore(tempDir()), host: host);
+    host.show(host.chat);
+    await tester.pump();
+    await tester.pump();
+    expect(byKey('yes-qst_1'), findsOneWidget);
+    await tester.pump(const Duration(milliseconds: 499));
+    expect(shown('Yes, search'), findsOneWidget);
+    final early = await tester.startGesture(
+      tester.getCenter(byKey('yes-qst_1')),
+    );
+    await tester.pump(const Duration(milliseconds: 1));
+    await early.up();
+    await tester.pump();
+    expect(host.answers, isEmpty);
+    await tester.tap(byKey('yes-qst_1'));
+    await settle(tester);
+    expect(host.answers.single['answer'], 'yes');
   });
 
   // Use: a person who reads Indonesian says no.
@@ -244,11 +276,15 @@ void main() {
       'Mereka juga melihat alamat internet Anda. File Anda tidak dikirim.',
       'Ya, cari',
       'Tidak, jawab tanpa mencari',
-      'Setelah Anda jawab ya, Sandy tidak menanyakan ini lagi. Pencarian bisa '
-          'dimatikan lewat tombol +.',
+      'Izin untuk layanan ini berlaku di semua obrolan. '
+          'Matikan pencarian lewat tombol +.',
     ]) {
       expect(shown(words), findsWidgets, reason: words);
     }
+    expect(
+      tester.getBottomLeft(shown('layanan ini berlaku di semua obrolan')).dy,
+      lessThan(tester.getTopLeft(byKey('yes-qst_1')).dy),
+    );
     await press(tester, 'no-qst_1');
     expect(host.answers.single['answer'], 'no');
   });
@@ -266,7 +302,7 @@ void main() {
       shown('The words go to the search service Parallel'),
       findsOneWidget,
     );
-    expect(shown('does not ask this again'), findsNothing);
+    expect(shown('can use these services in all chats'), findsNothing);
     // The number may be from a file, so the card cannot say that files stay.
     expect(shown('It may come from one of your files.'), findsOneWidget);
     expect(shown('files are not sent'), findsNothing);
@@ -480,6 +516,228 @@ void main() {
     await settle(tester);
     expect(shown('Cari ini di internet?'), findsOneWidget);
     expect(byKey('yes-qst_1'), findsOneWidget);
+  });
+
+  // Use U17, U16. At large print the menu covers the answers. Tab and Enter
+  // there must choose a language without answering or sending the draft.
+  for (final (from, to, answer) in [('en', 'id', 'no'), ('id', 'en', 'yes')]) {
+    testWidgets(
+      'keyboard changes language and answers in $to at 200%',
+      (tester) async {
+        tester.platformDispatcher.textScaleFactorTestValue = 2;
+        addTearDown(tester.platformDispatcher.clearAllTestValues);
+        final host = WebHost(chatOf('the first search asks'));
+        host.chat['turns'][0]['work']['revision'] = '17';
+        final state = await pumpApp(
+          tester,
+          DraftStore(tempDir()),
+          host: host,
+          languages: [from],
+          size: const Size(320, 640),
+        );
+        host.show(host.chat);
+        await settle(tester);
+
+        Future<void> key(LogicalKeyboardKey key) async {
+          await tester.sendKeyEvent(key);
+          await tester.pumpAndSettle();
+        }
+
+        Future<void> tabTo(String target) async {
+          for (var i = 0; focusedKey() != target && i < 20; i++) {
+            await key(LogicalKeyboardKey.tab);
+          }
+          expect(focusedKey(), target);
+          expect(byKey(target).hitTestable(), findsOneWidget);
+        }
+
+        const draft = TextEditingValue(
+          text: 'Harga Rp 15.000',
+          selection: TextSelection(baseOffset: 9, extentOffset: 15),
+        );
+        expect(focusedKey(), 'composer');
+        tester.testTextInput.updateEditingValue(draft);
+        await settle(tester);
+        expect(byKey('composer').hitTestable(), findsOneWidget);
+        final id = state.snapshot().draftId;
+        await tabTo('format');
+        await key(LogicalKeyboardKey.enter);
+        await key(LogicalKeyboardKey.tab);
+        expect(focusedKey(), startsWith('format-'));
+        await key(LogicalKeyboardKey.escape);
+        expect(state.composer.value, draft);
+        await tabTo('language');
+        await key(LogicalKeyboardKey.enter);
+        await key(LogicalKeyboardKey.escape);
+        expect(byKey('lang-device'), findsNothing);
+        expect(focusedKey(), 'language');
+        await key(LogicalKeyboardKey.enter);
+        final menu = tester.semantics.simulatedAccessibilityTraversal().map(
+          (n) => n.getSemanticsData(),
+        );
+        final current = AppLocalizations.of(tester.element(byKey('language')));
+        expect(
+          menu.map((n) => n.label),
+          containsAllInOrder([current.language, 'English', 'Bahasa Indonesia']),
+        );
+        expect(menu.map((n) => n.label), isNot(contains(current.yesSearch)));
+        expect(
+          menu
+              .singleWhere((n) => n.label == 'Bahasa Indonesia')
+              .hasAction(SemanticsAction.tap),
+          isTrue,
+        );
+        // Include a full trip through the menu and back to its first choice.
+        for (var i = 0; i < 5; i++) {
+          await key(LogicalKeyboardKey.tab);
+          expect(focusedKey(), startsWith('lang-'));
+        }
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+        await key(LogicalKeyboardKey.tab);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+        expect(focusedKey(), startsWith('lang-'));
+        await key(LogicalKeyboardKey.escape);
+        expect(byKey('lang-device'), findsNothing);
+        expect(focusedKey(), 'language');
+        await key(LogicalKeyboardKey.enter);
+        await tabTo('lang-$to');
+        await key(LogicalKeyboardKey.enter);
+        expect(focusedKey(), 'language');
+        expect(host.answers, isEmpty);
+        expect(state.composer.value, draft);
+        expect(state.snapshot().draftId, id);
+        final t = AppLocalizations.of(tester.element(byKey('language')));
+        expect(t.localeName, to);
+        expect(shown(t.askSearchTitle), findsOneWidget);
+
+        await tabTo('yes-qst_1');
+        final note = tester.getRect(shown(t.askedOnce));
+        final chat = tester.getRect(byKey('extras-chat'));
+        final yes = tester.getRect(byKey('yes-qst_1'));
+        // A fallback font can make the scope and button taller than the
+        // viewport. The note is then read by scrolling, with Yes in reach.
+        expect(chat.contains(note.center), isTrue);
+        if (yes.bottom - note.top <= chat.height) {
+          expect(note.top, greaterThanOrEqualTo(chat.top));
+        }
+        expect(yes.bottom, lessThanOrEqualTo(chat.bottom));
+        if (answer == 'no') await tabTo('no-qst_1');
+        await key(LogicalKeyboardKey.enter);
+        expect(host.answers.single, {
+          ...webExchange('yes, and nothing else is asked')['request']! as Map,
+          'commandId': host.answers.single['commandId'],
+          'expectedRevision': '17',
+          'answer': answer,
+        });
+        expect(state.composer.value, draft);
+        expect(state.outbox.requests, isEmpty);
+        await tabTo('composer');
+        const revised = TextEditingValue(
+          text: 'Harga Rp 20.000',
+          selection: TextSelection.collapsed(offset: 15),
+        );
+        tester.testTextInput.updateEditingValue(revised);
+        await settle(tester);
+        expect(state.composer.value, revised);
+        expect(state.snapshot().draftId, id);
+        expect(
+          host.asked.where((q) => q['operation'] == 'SubmitMessage'),
+          isEmpty,
+        );
+      },
+      variant: const TargetPlatformVariant({
+        TargetPlatform.android,
+        TargetPlatform.macOS,
+      }),
+    );
+  }
+
+  // Use U16, U17, U31. A person taps to change language during composition,
+  // then uses the keyboard again. The draft, its target and the question stay.
+  testWidgets('changing language by touch keeps a word in progress', (
+    tester,
+  ) async {
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(tester.platformDispatcher.clearAllTestValues);
+    final host = WebHost(chatOf('the first search asks'));
+    final state = await pumpApp(
+      tester,
+      DraftStore(tempDir()),
+      host: host,
+      size: const Size(320, 640),
+    );
+    host.show(host.chat);
+    await settle(tester);
+    state.setReplyTarget('msg_1', 'Earlier');
+    state.composer.insertReference(
+      const Ref.attachment('a1', 'prices.xlsx', '7', digestB),
+    );
+    final base = state.composer.text;
+    final composing = TextEditingValue(
+      text: '${base}harga Rp 15.000',
+      selection: TextSelection.collapsed(offset: base.length + 5),
+      composing: TextRange(start: base.length, end: base.length + 5),
+    );
+    tester.testTextInput.updateEditingValue(composing);
+    await settle(tester);
+    final before = state.snapshot().toJson();
+    await chooseLanguage(tester, 'id');
+    host.show(host.chat);
+    await settle(tester);
+    expect(focusedKey(), 'composer');
+    expect(state.composer.value, composing);
+    expect(identities(state.composer.content), ['attachment:a1@7']);
+    expect(state.snapshot().toJson(), before);
+    expect(
+      AppLocalizations.of(tester.element(byKey('language'))).localeName,
+      'id',
+    );
+    expect(byKey('show-question'), findsOneWidget);
+
+    await tester.tap(byKey('language'));
+    await tester.pumpAndSettle();
+    expect(byKey('lang-device'), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+    await tester.pumpAndSettle();
+    expect(byKey('lang-device'), findsNothing);
+    await press(tester, 'show-question');
+    expect(shown('Cari ini di internet?'), findsOneWidget);
+    expect(byKey('yes-qst_1'), findsOneWidget);
+    expect(host.answers, isEmpty);
+    expect(state.outbox.requests, isEmpty);
+  });
+
+  // Use U17. The person hears the scope of a lasting yes before either choice.
+  testWidgets('the first search explains the lasting permission before Yes', (
+    tester,
+  ) async {
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(tester.platformDispatcher.clearAllTestValues);
+    for (final language in ['en', 'id']) {
+      await start(
+        tester,
+        'the first search asks',
+        language: language,
+        size: const Size(320, 640),
+      );
+      final t = AppLocalizations.of(tester.element(byKey('language')));
+      final read = tester.semantics.simulatedAccessibilityTraversal();
+      expect(
+        read.map((node) => node.label),
+        containsAllInOrder([
+          t.askSearchTitle,
+          'kurs dolar hari ini',
+          t.askedOnce,
+          t.yesSearch,
+          t.noSearch,
+        ]),
+      );
+      for (final label in [t.yesSearch, t.noSearch]) {
+        final node = read.singleWhere((n) => n.label == label);
+        expect(node.getSemanticsData().flagsCollection.isButton, isTrue);
+        expect(node.getSemanticsData().hasAction(SemanticsAction.tap), isTrue);
+      }
+    }
   });
 
   // Use: a person writes while a question arrives. The keyboard stays where

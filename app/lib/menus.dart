@@ -41,6 +41,10 @@ class MenuPanel extends StatelessWidget {
             (under > anchor.top ||
                 under >= MediaQuery.textScalerOf(context).scale(needs)));
     final room = below ? under : anchor.top - 4;
+    void close() => MenuController.maybeOf(context)?.close();
+    // A touch must not interrupt a word the input method is still composing.
+    final editing = FocusManager.instance.primaryFocus?.context
+        ?.findAncestorWidgetOfExactType<EditableText>();
     return Positioned(
       left: math.max(edge, math.min(anchor.left, all.width - wide - edge)),
       top: below ? anchor.bottom + gap : null,
@@ -49,7 +53,7 @@ class MenuPanel extends StatelessWidget {
       child: TapRegion(
         groupId: info.tapRegionGroupId,
         // The anchor only closes the menus under it, never itself.
-        onTapOutside: (_) => MenuController.maybeOf(context)?.close(),
+        onTapOutside: (_) => close(),
         child: TextFieldTapRegion(
           child: Container(
             constraints: BoxConstraints(
@@ -68,7 +72,23 @@ class MenuPanel extends StatelessWidget {
                 ),
               ],
             ),
-            child: Material(type: MaterialType.transparency, child: child),
+            // The controls behind a menu can include Send and an approval.
+            child: FocusScope(
+              child: Focus(
+                autofocus: editing == null,
+                skipTraversal: true,
+                includeSemantics: false,
+                child: CallbackShortcuts(
+                  bindings: {
+                    const SingleActivator(LogicalKeyboardKey.escape): close,
+                  },
+                  child: Material(
+                    type: MaterialType.transparency,
+                    child: child,
+                  ),
+                ),
+              ),
+            ),
           ),
         ),
       ),
@@ -111,12 +131,7 @@ class BoxMenu extends StatelessWidget {
       gap: 13.5,
       down: down,
       needs: needs,
-      child: CallbackShortcuts(
-        bindings: {
-          const SingleActivator(LogicalKeyboardKey.escape): controller.close,
-        },
-        child: Builder(builder: content),
-      ),
+      child: Builder(builder: content),
     ),
     child: TextFieldTapRegion(
       child: Builder(builder: (context) => button(context, onPressed)),

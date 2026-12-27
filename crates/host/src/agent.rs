@@ -298,7 +298,7 @@ struct Copy {
     seq: i64,
 }
 
-/// The paths of the chat's files, the same for every job of the chat.
+/// The paths of the chat's files in this job.
 #[derive(Default)]
 struct Paths {
     /// By name as it was sent and content.
@@ -336,7 +336,7 @@ impl Paths {
 
 /// `seq` is the message being worked on and `referenced` the earlier results it
 /// points at: its files are all there, whatever their number.
-fn paths(attached: &[Attached], handed: &[Handed], seq: i64, referenced: &[String]) -> Paths {
+fn paths(attached: &[Attached], handed: &[Handed], seq: i64, referenced: &HashSet<&str>) -> Paths {
     let mut names = HashMap::new();
     let mut used = HashSet::new();
     let mut copies = Vec::new();
@@ -380,17 +380,30 @@ fn paths(attached: &[Attached], handed: &[Handed], seq: i64, referenced: &[Strin
             *held = file;
         }
     }
+    // Keep the usual path for the newest version. A selected older version
+    // gets its own folder, preserving the filename for comparison and deletion.
+    let mut reserved = newest
+        .keys()
+        .map(|name| name.split('/').next().unwrap().to_owned())
+        .collect();
     let mut results = HashMap::new();
     for file in handed {
         let latest = newest[&one_name(&within(&file.folder, &file.name))];
-        results.insert(
-            file.id.clone(),
-            format!("results/{}", within(&latest.folder, &latest.name)),
-        );
-    }
-    for file in newest.into_values() {
+        let path = if file.id == latest.id {
+            format!("results/{}", within(&file.folder, &file.name))
+        } else if referenced.contains(file.id.as_str()) {
+            let folder = free_name(&format!("v{}", file.version), &mut reserved);
+            format!("results/{folder}/{}", within(&file.folder, &file.name))
+        } else {
+            results.insert(
+                file.id.clone(),
+                format!("results/{}", within(&latest.folder, &latest.name)),
+            );
+            continue;
+        };
+        results.insert(file.id.clone(), path.clone());
         copies.push(Copy {
-            path: format!("results/{}", within(&file.folder, &file.name)),
+            path,
             artifact: Artifact {
                 digest: file.digest.clone(),
                 size: file.size,
@@ -403,7 +416,7 @@ fn paths(attached: &[Attached], handed: &[Handed], seq: i64, referenced: &[Strin
         .iter()
         .filter(|file| file.seq == seq)
         .filter_map(|file| names.get(&(file.name.clone(), file.digest.clone())))
-        .chain(referenced.iter().filter_map(|id| results.get(id)))
+        .chain(referenced.iter().filter_map(|id| results.get(*id)))
         .cloned()
         .collect();
     let older = copies.iter().filter(|c| !current.contains(&c.path)).count();
@@ -987,15 +1000,20 @@ impl Turn<'_> {
     fn work(&self) -> Result<(), RefusalCode> {
         let store = &self.workspace.store;
         let (attached, handed) = store.chat_files(&self.job)?;
-        let referenced: Vec<String> = store
-            .asked(&self.job, 1)?
+        let asked = store.asked(&self.job, 1)?;
+        let mut referenced = HashSet::new();
+        for (id, version) in asked
             .iter()
-            .flat_map(|asked| &asked.parts)
-            .filter_map(|part| match part {
-                MessagePart::Reference { id, .. } => Some(id.clone()),
-                _ => None,
-            })
-            .collect();
+            .flat_map(|a| crate::store::selected_results(&a.parts))
+        {
+            if !handed
+                .iter()
+                .any(|file| file.id == id && file.version.to_string() == version)
+            {
+                return self.trouble(Trouble::Broken);
+            }
+            referenced.insert(id);
+        }
         let paths = paths(&attached, &handed, self.job.seq, &referenced);
         // A folder made for other files than the talk now tells of, because an
         // earlier job went on in the meantime, is made again, and the steps
@@ -1015,6 +1033,9 @@ impl Turn<'_> {
             return self.trouble(Trouble::Broken);
         };
         let (paths, unread) = paths.on_disk(&placed);
+        if referenced.iter().any(|id| !paths.results.contains_key(*id)) {
+            return self.trouble(Trouble::Broken);
+        }
         while !self.cancelled() {
             let steps = store.steps(&self.job.id)?;
             if steps.is_empty() && self.read_first(&paths)? {

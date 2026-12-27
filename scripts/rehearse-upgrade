@@ -1,0 +1,264 @@
+#!/usr/bin/env python3
+"""Run scripts/rehearse-upgrade OLD_HOST NEW_HOST on two trusted Unix builds.
+
+Build in that order, with a schema change between them. Requires Python 3
+with SQLite 3.37 or newer. Uses a temporary workspace and a loopback AI.
+"""
+
+import base64
+import json
+import os
+import select
+import signal
+import socket
+import sqlite3
+import subprocess
+import sys
+import tempfile
+import time
+from contextlib import closing, contextmanager
+from http.client import parse_headers
+from pathlib import Path
+
+
+DB = Path("work/state/workspace.db")
+LOCK = Path("work/host.lock")
+V1 = {"major": 1, "minor": 0}
+TIMEOUT = 15
+
+
+def check(condition, reason):
+    if not condition:
+        raise AssertionError(reason)
+
+
+def wait_for(test, reason):
+    end = time.monotonic() + TIMEOUT
+    while not test():
+        check(time.monotonic() < end, reason)
+        time.sleep(0.02)
+
+
+@contextmanager
+def host(binary, ai):
+    env = {
+        "HOME": os.getcwd(),
+        "TMPDIR": os.getcwd(),
+        "SANDY_BRAIN_URL": f"http://127.0.0.1:{ai.getsockname()[1]}",
+    }
+    args = [binary, "serve", "--workspace", "work", "--runtime-dir", "run"]
+    with subprocess.Popen(args, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE) as proc:
+        try:
+            yield proc
+        finally:
+            if proc.poll() is None:
+                proc.terminate()
+                try:
+                    proc.wait(TIMEOUT)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                    raise
+
+
+def endpoint(proc, status="ready"):
+    check(select.select([proc.stdout], [], [], TIMEOUT)[0], "host did not start")
+    line = proc.stdout.readline()
+    check(line, "host exited without reporting its status")
+    reply = json.loads(line)
+    check(reply["status"] == status, f"expected {status}, got {reply['status']}")
+    if status != "newer_workspace":
+        path = Path(reply["endpoint"])
+        check(path.parent == Path("run") and path.is_socket(), "unexpected host socket")
+        return str(path)
+
+
+def send(path, operation, **fields):
+    request = {"protocol": V1, "operation": operation, **fields}
+    with socket.socket(socket.AF_UNIX) as sock:
+        sock.settimeout(TIMEOUT)
+        sock.connect(path)
+        sock.sendall(json.dumps(request).encode() + b"\n")
+        with sock.makefile("rb") as reader:
+            return json.loads(reader.readline())
+
+
+@contextmanager
+def question(ai):
+    # One local Responses request. The caller decides when to answer it.
+    with ai.accept()[0] as conn, conn.makefile("rb") as reader:
+        conn.settimeout(TIMEOUT)
+        check(reader.readline().startswith(b"POST /v1/responses "), "unexpected AI request")
+        headers = parse_headers(reader)
+        check("Authorization" not in headers, "local AI received credentials")
+        yield conn, json.loads(reader.read(int(headers["Content-Length"])))["input"]
+
+
+def answer(conn, item):
+    result = {"status": "completed", "output": [item],
+              "usage": {"input_tokens": 1, "output_tokens": 1}}
+    events = [{"type": "response.output_item.done", "output_index": 0, "item": item},
+              {"type": "response.completed", "response": result}]
+    body = "".join(f"data: {json.dumps(event)}\n\n" for event in events).encode()
+    conn.sendall(b"HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Type: text/event-stream\r\n"
+                 + f"Content-Length: {len(body)}\r\n\r\n".encode() + body)
+
+
+def chat(path):
+    return send(path, "GetChat", channelId="general")["chat"]
+
+
+def submit(path, command, text):
+    return send(path, "SubmitMessage", commandId=command, authorityGeneration="1",
+                channelId="general", clientMessageId=command,
+                draft={"draftId": command, "revision": "1"},
+                parts=[{"kind": "text", "text": text, "marks": []}])
+
+
+def write_list(ai, command, text):
+    with question(ai) as (conn, _):
+        answer(conn, {"type": "function_call", "name": "write_file", "call_id": command,
+                      "arguments": json.dumps({"name": "list.txt", "text": text})})
+
+
+def finish(path, conn):
+    answer(conn, {"type": "message", "role": "assistant",
+                  "content": [{"type": "output_text", "text": "Here is the list."}]})
+    wait_for(lambda: chat(path)["turns"][-1]["work"]["state"] == "finished",
+             "the job did not finish")
+
+
+def verify(path, receipts):
+    view = chat(path)
+    check(view["search"]["state"] == "off", "search permission changed")
+    check(len(view["turns"]) == len(receipts), "lost or repeated a message")
+    for n, receipt in enumerate(receipts):
+        turn = view["turns"][n]
+        check(turn["messageId"] == receipt["message"]["messageId"], "message replaced")
+        check(turn["work"]["workId"] == receipt["work"][0]["workId"], "job replaced")
+        check(turn["work"]["state"] == "finished", "finished job reopened")
+        saved = send(path, "GetReceipt", commandId=receipt["commandId"])["receipt"]
+        draft = {"draftId": receipt["commandId"], "revision": "1"}
+        check(saved == receipt and saved["draft"] == draft, "receipt or sent draft changed")
+        file, = turn["reply"]["files"]
+        check(file["version"] == n + 1 and file["name"] == "list.txt", "wrong version")
+        data = send(path, "ReadFile", fileId=file["fileId"], offset=0, length=1024)["data"]
+        check(base64.b64decode(data) == [b"rice", b"rice, tea"][n], "file changed")
+    return view["turns"]
+
+
+def rows(query):
+    with closing(sqlite3.connect(f"file:{DB}?mode=ro", uri=True)) as db:
+        return db.execute(query).fetchall()
+
+
+def migrations():
+    return rows("SELECT * FROM schema_migrations ORDER BY version")
+
+
+def journal():
+    return (rows("SELECT * FROM steps ORDER BY work_id,seq"),
+            rows("SELECT * FROM calls ORDER BY work_id,step,ordinal"))
+
+
+@contextmanager
+def pending_write(path, ai):
+    write_list(ai, "two", "rice, tea")
+    with question(ai) as (_, before):
+        check(chat(path)["turns"][-1]["work"]["state"] == "running", "job not active")
+        steps, calls = journal()
+        check(len(calls) == 2, "expected one committed write per job")
+        check(any(i.get("type") == "function_call_output" and i.get("call_id") == "two"
+                  for i in before), "missing second tool result")
+        yield before, steps, calls
+
+
+def rehearse(old, new, ai):
+    # Use U01, U29. A person leaves a finished file and a search refusal.
+    with host(old, ai) as first:
+        path = endpoint(first)
+        send(path, "ControlSearch", authorityGeneration="1", allow=False)
+        receipts = [submit(path, "first", "List rice.")["receipt"]]
+        write_list(ai, "one", "rice")
+        with question(ai) as (conn, _):
+            finish(path, conn)
+        original = verify(path, receipts)
+    history = migrations()
+    finished = journal()
+    check(all(finished), "no original work journal")
+
+    # Fault: stop the replacement after it takes the workspace lock but before
+    # it can commit a migration. The barrier never edits a row or the schema.
+    with closing(sqlite3.connect(f"file:{DB}?mode=rw", uri=True)) as db:
+        db.execute("BEGIN IMMEDIATE")
+        check(LOCK.stat().st_size, "missing old host identity")
+        with host(new, ai) as interrupted:
+            wait_for(lambda: not LOCK.stat().st_size, "replacement never took the lock")
+            interrupted.kill()
+            check(interrupted.wait(TIMEOUT) == -signal.SIGKILL, "host exited before interruption")
+    check(migrations() == history and journal() == finished, "partial upgrade")
+
+    # Fault: update while the host waits for the AI, after the write committed.
+    with host(old, ai) as previous:
+        path = endpoint(previous)
+        check(verify(path, receipts) == original, "could not reopen the old work")
+        receipts.append(submit(path, "second", "Add tea.")["receipt"])
+        with pending_write(path, ai) as pending, host(new, ai) as current:
+            before, steps, calls = pending
+            path = endpoint(current)
+            check(previous.wait(TIMEOUT) == 0, "old host did not yield")
+            with question(ai) as (conn, after):
+                check(after == before, "job lost its place")
+                finish(path, conn)
+            upgraded = migrations()
+            check(len(upgraded) > len(history) and upgraded[:len(history)] == history,
+                  "expected an upgrade preserving earlier migrations")
+            after_steps, after_calls = journal()
+            check(all(s in after_steps for s in steps) and after_calls == calls,
+                  "journal lost a step or repeated a write")
+            replay = submit(path, "second", "Add tea.")
+            check(replay["receipt"] == receipts[1], "replay changed the receipt")
+            changed = submit(path, "second", "Add coffee.")
+            check(changed.get("code") == "conflict", "changed replay was accepted")
+
+            # Misuse: the older launcher cannot replace the newer host. The old
+            # wire requests can still read both versions. An unknown major cannot act.
+            with host(old, ai) as older:
+                check(endpoint(older, "already_running") == path and older.wait(TIMEOUT) == 3,
+                      "old launcher did not reuse the new host")
+            refused = send(path, "ControlSearch", protocol={"major": 0, "minor": 0},
+                           authorityGeneration="1", allow=True)
+            check(refused.get("code") == "upgrade_required", "incompatible action accepted")
+            both = verify(path, receipts)
+            check(both[:1] == original, "old chat changed")
+
+    database = DB.read_bytes()
+    with host(old, ai) as older:
+        endpoint(older, "newer_workspace")
+        check(older.wait(TIMEOUT) == 1, "unsupported downgrade")
+    check(DB.read_bytes() == database, "downgrade changed the database")
+    with host(new, ai) as current:
+        check(verify(endpoint(current), receipts) == both, "restart changed the work")
+        check(journal() == (after_steps, after_calls), "restart changed the journal")
+    check(not select.select([ai], [], [], 0)[0], "unexpected extra AI request")
+    print(f"Passed schema {history[-1][0]} -> {upgraded[-1][0]}: interrupted startup, "
+          "live handoff, journal, receipts, file versions, permission and downgrade refusal")
+
+
+if __name__ == "__main__":
+    if len(sys.argv) != 3:
+        sys.exit(__doc__)
+    if sqlite3.sqlite_version_info < (3, 37, 0):
+        sys.exit("Sandy's STRICT tables require Python with SQLite 3.37 or newer.")
+    old, new = (Path(name).resolve(strict=True) for name in sys.argv[1:])
+    if new.stat().st_mtime_ns // 1_000_000 <= old.stat().st_mtime_ns // 1_000_000:
+        sys.exit("For live handoff the new host must have a later build time than the old one.")
+    here = Path.cwd()
+    with tempfile.TemporaryDirectory() as folder, socket.socket() as ai:
+        ai.bind(("127.0.0.1", 0))
+        ai.listen()
+        ai.settimeout(TIMEOUT)
+        try:
+            os.chdir(folder)  # Keep the Unix socket path short even with a long TMPDIR.
+            rehearse(old, new, ai)
+        finally:
+            os.chdir(here)

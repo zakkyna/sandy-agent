@@ -1,4 +1,7 @@
 #[allow(dead_code)]
+#[path = "common/desk.rs"]
+mod desk;
+#[allow(dead_code)]
 #[path = "common/prepared.rs"]
 mod prepared;
 
@@ -156,8 +159,21 @@ fn keeps_the_message_when_the_disk_is_full() {
 // Use: everything the composer can put into a message.
 #[test]
 fn keeps_every_part_and_mark_the_app_can_send() {
-    let temp = tempfile::tempdir().unwrap();
-    let workspace = open_workspace(temp.path(), FixedClock).unwrap();
+    // Give the fixture's result-1 a real earlier answer and file in this chat.
+    let desk = desk::Desk::new();
+    desk.ask("Keep last week's menu.", &[]);
+    let brain = prepared::Prepared::new([
+        prepared::call("a", "write_file", json!({"name":"menu.txt","text":"Bread"})),
+        prepared::say("Done."),
+    ]);
+    let workspace = desk.workspace();
+    sandy_host::agent::run_until_idle(workspace, &brain, &desk::Bench::default());
+    assert_eq!(
+        desk.db()
+            .execute("UPDATE files SET id='result-1'", [])
+            .unwrap(),
+        1
+    );
     let fixture: Value =
         serde_json::from_str(include_str!("../../../protocol/fixtures/first-split.json")).unwrap();
     let app: Value = serde_json::from_str(include_str!(
