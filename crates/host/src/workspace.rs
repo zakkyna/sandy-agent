@@ -585,7 +585,15 @@ impl Workspace {
                     .store
                     .authorize(session, &request.authority_generation)
                     .and_then(|_| self.store.forget(session, &request, self.clock.now()))
-                    .and_then(|()| self.chat(session, request.channel_id.clone()));
+                    .and_then(|()| {
+                        // One of its files may have come only in part. Any other that
+                        // is under way begins again.
+                        if let Ok(_upload) = self.upload_lock.lock() {
+                            let all = UnixMillis(u64::MAX);
+                            let _ = self.files.remove_stale_partials(all, Duration::ZERO);
+                        }
+                        self.chat(session, request.channel_id.clone())
+                    });
                 if let Ok(mut picture) = self.picture.lock() {
                     *picture = None;
                 }
@@ -656,9 +664,7 @@ impl Workspace {
             let _upload = self.upload_lock.lock().ok()?;
             let _guard = self.artifact_lock.lock().ok()?;
             let orphans = self.store.collect_orphans(&[objects], all, Duration::ZERO);
-            orphans.and_then(|_| self.store.empty_log()).ok()?;
-            // One that is under way begins again. So this comes last, once.
-            self.files.remove_stale_partials(all, Duration::ZERO).ok()
+            orphans.and_then(|_| self.store.empty_log()).ok()
         })();
         if done.is_none() {
             self.store.still_untidy();

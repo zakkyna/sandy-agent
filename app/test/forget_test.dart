@@ -139,6 +139,7 @@ void main() {
     await tester.tap(find.text('Use again'));
     await tester.pumpAndSettle();
     expect(kept(), contains('guests.txt'));
+    expect(kept(), isNot(contains('unavailable')));
   });
 }
 

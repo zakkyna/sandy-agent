@@ -146,8 +146,10 @@ fn a_later_request_holds_nothing_of_a_deleted_file() {
     let contract = format!("keep\n{word}\n");
     let mut files = names.map(|name| (name, word.as_bytes())).to_vec();
     files.push(("contract.txt", contract.as_bytes()));
+    files.push(("broken.docx", word.as_bytes()));
     desk.ask("Keep these", &files);
-    desk.ask("Take the price out", &[("broken.docx", b"not a zip")]);
+    let own: [(&str, &[u8]); 2] = [("broken.docx", b"not a zip"), ("own.txt", b"own")];
+    desk.ask("Take the price out", &own);
     desk.search(true);
     let words = format!("{word} 3201 1234 5678 9012");
     let mut said = vec![prepared::say("Kept")];
@@ -157,6 +159,14 @@ fn a_later_request_holds_nothing_of_a_deleted_file() {
     }
     let made = json!({"name":"contract.txt","text":"keep\n"});
     said.push(prepared::call("w", "write_file", made));
+    // A draft with the words of the file, read in one go with a file that stays.
+    let draft = |text: &str| json!({"name":"copy.txt","text":text});
+    said.push(prepared::call("d", "write_file", draft(word)));
+    let both = r#"["attached/own.txt","out/copy.txt"]"#;
+    said.push(prepared::call("b", "read_file", json!({"paths":both})));
+    said.push(prepared::call("e", "write_file", draft("empty")));
+    let broken = json!({"paths":["attached/broken (2).docx"]});
+    said.push(prepared::call("u", "read_file", broken));
     said.push(prepared::call("s", "search_web", json!({"words":words})));
     let tools = sandy_host::tools::Toolbox::new();
     sandy_host::agent::run_until_idle(desk.workspace(), &prepared::Prepared::new(said), &tools);
@@ -370,7 +380,7 @@ fn busy_log_is_truncated_when_idle() {
     assert_eq!(desk.request(&forget(id))["status"], "ok");
     // Another file is on its way.
     let coming = desk.root().join("files/incoming/coming");
-    std::fs::write(&coming, word).unwrap();
+    std::fs::write(&coming, "part").unwrap();
     let start = std::time::Instant::now();
     idle(&desk);
     assert!(coming.exists());
@@ -420,6 +430,45 @@ fn waiting_question_is_asked_again() {
     assert_eq!(desk.turn(0)["work"]["state"], "needs_permission");
     assert!(!draft.exists() && draft.parent().unwrap().exists());
     assert_ne!(desk.answer_to(0, 0, "yes")["questionId"], old["questionId"]);
+}
+
+// Fault, U07: a later request that began anew did what the person had said no to,
+// and opened an address on a yes from before.
+#[test]
+fn a_no_still_holds_and_a_yes_is_asked_again() {
+    let page = |address: &str| {
+        let address = json!({"address":address});
+        prepared::call("page", "open_address", address)
+    };
+    let search = || prepared::call("search", "search_web", json!({"words":"uniquerefusedword"}));
+    for no in [|| None, || Some("https://a.example/1")] {
+        let no = || no().map_or_else(search, page);
+        let yes = || page("https://b.example/2");
+        let desk = desk::Desk::new();
+        let tools = desk::Bench::default();
+        let work = |said: Vec<_>| {
+            let brain = prepared::Prepared::new(said);
+            sandy_host::agent::run_until_idle(desk.workspace(), &brain, &tools);
+        };
+        desk.ask("First", &[]);
+        work(vec![prepared::say("Done")]);
+        desk.ask("Second", &[]);
+        work(vec![no()]);
+        assert_eq!(desk.answer(1, "no")["status"], "ok");
+        work(vec![yes()]);
+        assert_eq!(desk.answer(1, "yes")["status"], "ok");
+        let id = desk.turn(0)["messageId"].clone();
+        assert_eq!(desk.request(&forget(id))["status"], "ok");
+        let words = "SELECT COUNT(*) FROM questions WHERE shown||exact LIKE '%uniquerefusedword%'";
+        let words: i64 = desk.db().query_row(words, [], |r| r.get(0)).unwrap();
+        assert_eq!(words, 0);
+        work(vec![no(), yes()]);
+        let turn = desk.turn(0);
+        assert_eq!(turn["work"]["state"], "needs_permission", "{turn}");
+        let address = &turn["work"]["questions"][0]["address"];
+        assert_eq!(address, "https://b.example/2", "{turn}");
+        assert_eq!(tools.ran(), Vec::<String>::new());
+    }
 }
 
 // Use, U28: deleting the offering removes its enabled schedule before it is due.

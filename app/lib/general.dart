@@ -1834,18 +1834,18 @@ class GeneralScreenState extends State<GeneralScreen>
 
   void _useFound(FoundFile file) {
     final ref = foundRef(file, widget.ports.transfer?.computer ?? '');
-    final there = [...composer.files, ...composer.refs].any(
-      (one) =>
-          !one.unavailable &&
-          one.kind == ref.kind &&
-          one.id == ref.id &&
-          one.version == ref.version,
-    );
-    if (!there) {
-      // It went with a request that was deleted, and is in this one as well.
-      grant(ref.id, ref.version);
-      composer.addFiles([ref]);
-    }
+    final there = [...composer.files, ...composer.refs]
+        .where(
+          (one) =>
+              one.kind == ref.kind &&
+              one.id == ref.id &&
+              one.version == ref.version,
+        )
+        .firstOrNull;
+    // It may have gone with a request that was deleted, and be in this one as well.
+    grant(ref.id, ref.version);
+    if (there == null) composer.addFiles([ref]);
+    if (there?.unavailable ?? false) composer.replaceFile(ref.id, ref);
     _focus.requestFocus();
   }
 
