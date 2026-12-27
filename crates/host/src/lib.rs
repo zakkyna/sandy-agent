@@ -3,6 +3,7 @@ use sandy_core::ports::UnixMillis;
 
 pub mod agent;
 pub mod brains;
+mod capability;
 pub mod files;
 mod names;
 pub mod tools;
@@ -16,6 +17,13 @@ pub mod backup;
 pub mod restore;
 pub mod store;
 pub use store::{Newer, QUIET_CHECKED_MIGRATION, quiet};
+
+// Exercise the host with a test-only source. No production injection API.
+#[cfg(test)]
+extern crate self as sandy_host;
+#[cfg(test)]
+#[path = "../tests/approved_tool_harness/mod.rs"]
+mod approved_tool_harness;
 
 /// What the clock of this computer shows at a time.
 pub fn local(now: UnixMillis) -> Moment {

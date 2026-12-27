@@ -104,6 +104,7 @@ class GeneralScreenState extends State<GeneralScreen>
   /// The command of each answer, so that the same answer is sent as the same
   /// command.
   final _answerIds = <(String, bool), String>{};
+  final _removalIds = <(String, String), String>{};
 
   /// The open question cannot be seen where the chat stands.
   bool _questionAway = false;
@@ -658,7 +659,7 @@ class GeneralScreenState extends State<GeneralScreen>
   bool _announce() {
     var arrived = false;
     for (final turn in _chat.turns) {
-      for (final asked in turn.work?.questions ?? const <Question>[]) {
+      for (final asked in turn.work?.questions ?? const <PendingQuestion>[]) {
         arrived = _announced.add(asked.questionId) || arrived;
       }
     }
@@ -775,36 +776,109 @@ class GeneralScreenState extends State<GeneralScreen>
   }
 
   /// Sends a yes or no. The buttons rest until the chat no longer asks.
-  Future<void> _answer(WorkItem work, Question question, bool yes) async {
-    final host = widget.host!;
-    final id = question.questionId;
+  void _answer(WorkItem work, PendingQuestion question, bool yes) {
+    if (question is ToolQuestion &&
+        (!_chat.toolsTrusted ||
+            _noHelper != null ||
+            yes && question.expired(DateTime.now()))) {
+      return;
+    }
+    final id = work.answerKey(question);
+    _respond(
+      work,
+      question,
+      answerQuestion(
+        commandId: _answerIds.putIfAbsent((id, yes), newId),
+        authorityGeneration: widget.settings.authorityGeneration,
+        questionId: question.questionId,
+        expectedRevision: work.revision,
+        yes: yes,
+      ),
+    );
+  }
+
+  /// The buttons rest until the host replaces the question or reports a loss.
+  Future<void> _respond(
+    WorkItem work,
+    PendingQuestion question,
+    Map<String, Object?> command,
+  ) async {
+    final id = work.answerKey(question);
+    final host = widget.host;
+    if (host == null ||
+        !_chat.current(work, question) ||
+        _chat.answering.contains(id)) {
+      return;
+    }
+    final generation = widget.settings.authorityGeneration;
     _chat.answer(id);
     try {
-      final reply = await host.exchange(
-        answerQuestion(
-          commandId: _answerIds.putIfAbsent((id, yes), newId),
-          authorityGeneration: widget.settings.authorityGeneration,
-          questionId: id,
-          expectedRevision: work.revision,
-          yes: yes,
-        ),
-      );
+      final reply = await host.exchange(command);
+      if (!mounted || generation != widget.settings.authorityGeneration) return;
       if (reply is UpdateNeededReply) receive(reply);
       // Stored, or answered elsewhere, or no longer asked: the chat says which.
       final now = await host.exchange(getChat);
-      if (!mounted) return;
+      if (!mounted || generation != widget.settings.authorityGeneration) return;
       receive(now);
-      final still = _chat.turns.any(
-        (turn) => turn.work?.questions.any((q) => q.questionId == id) ?? false,
-      );
-      if (reply is! ControlReply && still) _chat.answer(id, sent: false);
+      if (generation != widget.settings.authorityGeneration) return;
+      final still = _chat.answering.contains(id);
+      if (still && (reply is! ControlReply || question is ToolQuestion)) {
+        _chat.answer(id, sent: false);
+      }
     } on Exception {
-      _chat.answer(id, sent: false);
+      if (mounted &&
+          generation == widget.settings.authorityGeneration &&
+          _chat.answering.contains(id)) {
+        _chat.answer(id, sent: false);
+      }
+    }
+  }
+
+  Future<void> _removeTool(ToolSetup setup) async {
+    final host = widget.host;
+    final id = setup.questionId;
+    if (host == null ||
+        _noHelper != null ||
+        !_chat.toolsTrusted ||
+        !_chat.toolSetups.contains(setup) ||
+        !setup.canRemove ||
+        _chat.toolBusy.contains(id)) {
+      return;
+    }
+    final generation = widget.settings.authorityGeneration;
+    _chat.removing(id);
+    try {
+      final reply = await host.exchange(
+        removeTool(
+          commandId: _removalIds.putIfAbsent((id, setup.digest), newId),
+          authorityGeneration: generation,
+          setup: setup,
+        ),
+      );
+      if (!mounted || generation != widget.settings.authorityGeneration) return;
+      if (reply is UpdateNeededReply) receive(reply);
+      // A receipt acknowledges the command. Only the refreshed chat confirms
+      // removal of that release and replaces its record.
+      final now = await host.exchange(getChat);
+      if (!mounted || generation != widget.settings.authorityGeneration) return;
+      receive(now);
+    } on Exception {
+      // A lost reply may still have taken effect. Keep the same retry id.
+    }
+    if (mounted &&
+        generation == widget.settings.authorityGeneration &&
+        _chat.toolBusy.contains(id)) {
+      _chat.removing(id, failed: true);
     }
   }
 
   /// Takes a host update. It never touches what is being written.
   void receive(HostReply reply) {
+    if (reply is UnreachableReply ||
+        reply is UpdateNeededReply ||
+        reply is RefusedReply && reply.code == 'upgrade_required') {
+      _chat.unconfirmedTools();
+    }
     // The first news since the app opened or since there was no helper.
     final back = _noHelper != null || _chat.brain == null;
     if (reply is UnreachableReply || reply is ChatReply) {
@@ -815,6 +889,8 @@ class GeneralScreenState extends State<GeneralScreen>
       if (widget.settings.authorityGeneration != reply.authorityGeneration) {
         widget.settings.authorityGeneration = reply.authorityGeneration;
         widget.store.saveSettings(widget.settings);
+        _answerIds.clear();
+        _removalIds.clear();
         _chat.restored();
       }
       // Only for who has the newest message in view.
@@ -851,7 +927,7 @@ class GeneralScreenState extends State<GeneralScreen>
       UpdateNeededReply() ||
       RefusedReply(code: 'upgrade_required') => _Notice.updateNeeded,
       RefusedReply() => _Notice.refused,
-      ChatReply() || BrainReply() || ControlReply() => null,
+      ChatReply() || BrainReply() || ControlReply() || AppliedReply() => null,
       InputReply() || ArtifactReply() || SentReply() || FoundReply() => null,
       UnreachableReply() => null,
     };
@@ -2160,6 +2236,9 @@ class GeneralScreenState extends State<GeneralScreen>
     Widget row((GlobalKey?, Widget) row) => row.$2 == composerBox
         ? composerBox
         : RepaintBoundary(key: row.$1, child: row.$2);
+    final dockEnd =
+        beside < _buttonRoom &&
+        (asking != null || _chat.toolSetups.any((setup) => setup.canRemove));
     final talk = Stack(
       fit: StackFit.expand,
       children: [
@@ -2212,7 +2291,7 @@ class GeneralScreenState extends State<GeneralScreen>
         ),
         // In the margin, or where there is none in the middle: times and ends
         // of lines stand at the right.
-        if (_endAway)
+        if (_endAway && !dockEnd)
           Positioned.directional(
             textDirection: Directionality.of(context),
             start: beside < _buttonRoom ? 0 : null,
@@ -2233,6 +2312,8 @@ class GeneralScreenState extends State<GeneralScreen>
             child: talk,
           ),
         ),
+        if (dockEnd && _endAway)
+          Center(heightFactor: 1, child: _toEnd(context)),
         if (!short) ...[
           if (extras.isNotEmpty || _suggestion != null)
             ConstrainedBox(
@@ -3383,6 +3464,8 @@ class GeneralScreenState extends State<GeneralScreen>
     askedEnd: newest ? _askedEnd : null,
     filesKey: newest ? _madeFiles : null,
     onAnswer: _answer,
+    computer: widget.ports.transfer?.computer ?? thisComputer,
+    onRemoveTool: _removeTool,
     onSchedule: _controlSchedule,
     onWay: _controlWay,
     onEditWay: _openWays,

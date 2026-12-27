@@ -9,6 +9,7 @@ pub(crate) mod migrate;
 pub use migrate::Newer;
 mod questions;
 mod schedules;
+pub(crate) mod setups;
 pub use schedules::Schedule;
 mod ways;
 pub use ways::Way;
@@ -30,6 +31,8 @@ use std::sync::{Mutex, MutexGuard};
 const BUSY: std::time::Duration = std::time::Duration::from_secs(5);
 
 pub struct Store {
+    // Only the host may supply a reviewed source. This build has none.
+    pub(crate) tool_source: Option<Box<dyn crate::capability::Source>>,
     db: Mutex<Connection>,
     ownership_generation: i64,
     workspace_id: String,
@@ -250,6 +253,12 @@ impl Store {
             ));
         }
         migrate::migrate(&mut db, now.0, new_ids)?;
+        // No approval may start an installation after a restart.
+        db.execute(
+            "UPDATE tool_setups SET status='canceled',shown=NULL WHERE status='queued'",
+            [],
+        )
+        .map_err(io::Error::other)?;
         // Whoever worked on a job is gone. It goes on from its journal.
         db.execute(
             "UPDATE work SET state='interrupted' WHERE state='running'",
@@ -269,6 +278,7 @@ impl Store {
             .map_err(io::Error::other)?;
         Ok(Self {
             db: Mutex::new(db),
+            tool_source: None,
             ownership_generation,
             workspace_id,
             hook,
@@ -474,7 +484,7 @@ impl Store {
 
 /// The newest migration that [`quiet`] was checked against. Kept ways stay as
 /// they are: they permit nothing and start nothing.
-pub const QUIET_CHECKED_MIGRATION: i64 = 11;
+pub const QUIET_CHECKED_MIGRATION: i64 = 16;
 
 /// Makes a copy of the workspace safe to open: no permission is left in it and no
 /// job goes on by itself. The person sees what they saw before.
@@ -482,6 +492,13 @@ pub fn quiet(db: &mut Connection, new_authority: &str) -> rusqlite::Result<()> {
     db.pragma_update(None, "secure_delete", true)?;
     db.pragma_update(None, "foreign_keys", true)?;
     let tx = db.transaction()?;
+    // A restored snapshot grants no setup, even on the same computer.
+    tx.execute(
+        "UPDATE tool_setups SET payload=NULL,shown=NULL,
+         status=CASE WHEN status='ready' THEN 'unavailable'
+                     WHEN status IN ('waiting','queued') THEN 'canceled' ELSE status END",
+        [],
+    )?;
     let jobs: Vec<String> = {
         let mut statement =
             tx.prepare("SELECT id FROM work WHERE state NOT IN ('finished','stopped')")?;

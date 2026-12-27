@@ -23,6 +23,7 @@ pub enum Request {
     SubmitMessage(Box<SubmitMessage>),
     ControlWork(Box<crate::protocol_control::ControlWork>),
     AnswerQuestion(Box<crate::protocol_control::AnswerQuestion>),
+    RemoveTool(Box<crate::protocol_control::RemoveTool>),
     ControlSearch(Box<crate::protocol_control::ControlSearch>),
     ControlSchedule(Box<crate::protocol_control::ControlSchedule>),
     ControlWay(Box<crate::protocol_control::ControlWay>),
@@ -525,6 +526,19 @@ pub fn decode_request(bytes: &[u8]) -> Result<Request, RefusalCode> {
                 return Err(RefusalCode::InvalidRequest);
             }
             Ok(Request::AnswerQuestion(Box::new(request)))
+        }
+        "RemoveTool" => {
+            let r: crate::protocol_control::RemoveTool =
+                serde_json::from_value(value).map_err(|_| RefusalCode::InvalidRequest)?;
+            if ![&r.command_id, &r.authority_generation, &r.question_id]
+                .into_iter()
+                .all(|s| valid_id(s))
+                || !crate::policy::capability::tool_id(&r.tool_id)
+                || !crate::policy::capability::digest(&r.digest)
+            {
+                return Err(RefusalCode::InvalidRequest);
+            }
+            Ok(Request::RemoveTool(Box::new(r)))
         }
         "ForgetRequest" => {
             let request: crate::protocol_control::ForgetRequest =

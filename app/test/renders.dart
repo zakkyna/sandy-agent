@@ -389,6 +389,59 @@ void main() {
   }
 
   final states = <String, Future<void> Function(WidgetTester, _Stage)>{
+    for (final name in [
+      'tool-setup',
+      'tool-details',
+      'tool-choice',
+      'tool-ready',
+      'tool-remove',
+    ])
+      name: (tester, stage) async {
+        final asking = name != 'tool-ready' && name != 'tool-remove';
+        final cases = fixture('tool-exchanges.json')! as List;
+        final reply = cases[asking ? 0 : 3]['reply'] as Map;
+        final turn = reply['chat']['turns'][0] as Map;
+        if (stage.id) {
+          turn['parts'][0]['text'] = 'Buat salinan baru catatan saya.';
+        }
+        if (asking) {
+          final question = turn['work']['questions'][0] as Map;
+          question['expiresAt'] = DateTime.now()
+              .add(const Duration(minutes: 10))
+              .millisecondsSinceEpoch;
+          if (stage.id) {
+            question['purpose'] =
+                'Membuat file baru dari teks yang Anda pilih.';
+          }
+        }
+        stage.host.news.add(decodeReply(reply));
+        await tester.pumpAndSettle();
+        final open = switch (name) {
+          'tool-details' => 'tool-details-tool_q1',
+          'tool-remove' => 'remove-tool-tool_q1',
+          _ => null,
+        };
+        if (open != null) {
+          final button = find.byKey(Key(open));
+          await tester.ensureVisible(button);
+          await tester.pumpAndSettle();
+          await tester.tap(button);
+          await tester.pumpAndSettle();
+        }
+        if (name == 'tool-details') {
+          final source = turn['work']['questions'][0]['source'] as String;
+          await Scrollable.ensureVisible(
+            tester.element(find.text(source)),
+            alignment: .2,
+          );
+        }
+        if (name == 'tool-choice') {
+          await Scrollable.ensureVisible(
+            tester.element(find.byKey(const Key('yes-tool_q1'))),
+            alignment: .45,
+          );
+        }
+      },
     // Use, U28: a person asks for a word each day and comes back to it.
     for (final name in ['schedule', 'schedule-on', 'schedules'])
       name: (tester, stage) async {
@@ -1041,6 +1094,9 @@ void main() {
               for (final weight in ['Regular', 'Medium', 'SemiBold'])
                 '${folder}Next-$weight.ttf',
             ]);
+            if (name.startsWith('tool-')) {
+              await _load('AtkinsonMono', ['${folder}Mono-Regular.ttf']);
+            }
             await _load('MaterialIcons', [
               '${Platform.environment['FLUTTER_ROOT']}'
                   '/bin/cache/artifacts/material_fonts/MaterialIcons-Regular.otf',

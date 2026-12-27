@@ -1,5 +1,6 @@
 //! The loop: ask the brain, run what it asks for, write both down, repeat.
 //! What it needs to go on after a crash is in the journal.
+mod capability;
 mod look;
 
 use crate::names::one_name;
@@ -686,7 +687,7 @@ fn free_name(name: &str, used: &mut HashSet<String>) -> String {
     free
 }
 
-fn hex(bytes: &[u8]) -> String {
+pub(super) fn hex(bytes: &[u8]) -> String {
     Sha256::digest(bytes)
         .iter()
         .map(|byte| format!("{byte:02x}"))
@@ -1031,7 +1032,7 @@ impl Turn<'_> {
                     continue;
                 }
                 if step.calls.iter().any(|call| call.outcome.is_none()) {
-                    self.run_calls(&steps, step, calls - step.calls.len())?;
+                    self.run_calls(&steps, step, calls - step.calls.len(), &paths)?;
                     continue;
                 }
                 // The made files were compared. What the look finds is a step of
@@ -1149,7 +1150,16 @@ impl Turn<'_> {
                         .iter()
                         .map(|call| {
                             let spec = specs.iter().find(|spec| spec.name == call.tool);
-                            (call.clone(), spec.map(|spec| spec.kind))
+                            (
+                                call.clone(),
+                                spec.map(|spec| {
+                                    if capability::requested(call) {
+                                        Kind::Install
+                                    } else {
+                                        spec.kind
+                                    }
+                                }),
+                            )
                         })
                         .collect();
                     self.kept(store.add_brain_step(
@@ -1528,6 +1538,7 @@ impl Turn<'_> {
             specs.retain(|spec| spec.name != SEARCH_WEB);
         }
         if self.workspace.store.planned_for(&self.job.id)?.is_none() {
+            self.offer_capabilities(&mut specs)?;
             specs.push(ToolSpec {
                 name: SCHEDULE.into(),
                 description: format!("Propose that Sandy does something by itself at a time of day. text is a complete request in the person's language, understandable on its own, with every address and name it needs. at is HH:MM as this computer's clock shows it. days is daily, weekdays, monday to sunday, monthly:1 to monthly:31, or one date like 2026-12-31. At most once a day. {OFFERED}"),
@@ -1571,17 +1582,32 @@ impl Turn<'_> {
         steps: &[StepRow],
         step: &StepRow,
         before: usize,
+        paths: &Paths,
     ) -> Result<(), RefusalCode> {
         let store = &self.workspace.store;
         // What this run of the step came to, which `steps` does not have yet.
         let mut new: Vec<(&Call, Option<Kind>, Outcome)> = Vec::new();
         let mut questions: Vec<Question> = Vec::new();
         let mut too_many = Vec::new();
+        // Reject the whole batch before even its first call. A proposal
+        // for a private tool cannot be paired with a separate script.
+        let mixed = step.calls.len() > 1
+            && step
+                .calls
+                .iter()
+                .any(|row| capability::requested(&row.call));
         for (at, row) in step.calls.iter().enumerate() {
             if row.outcome.is_some() {
                 continue;
             }
-            let (verdict, reach) = self.judge(row, before + at, &questions)?;
+            let (verdict, reach) = if mixed {
+                (
+                    Verdict::Refuse("Ask for the private tool on its own.".into()),
+                    None,
+                )
+            } else {
+                self.judge(row, before + at, &questions)?
+            };
             let came = match verdict {
                 Verdict::Ask(question) if questions.contains(&question) => continue,
                 Verdict::Ask(_) if questions.len() == MOST_AT_ONCE => {
@@ -1595,6 +1621,16 @@ impl Turn<'_> {
                 // One that was cut off may have sent something.
                 Verdict::Refuse(words) => {
                     (Outcome::Refused(words), row.files.clone(), row.web.clone())
+                }
+                Verdict::Run if capability::requested(&row.call) => {
+                    let Some(outcome) = self.use_capability(step, row, paths)? else {
+                        return Ok(());
+                    };
+                    let files = match &outcome {
+                        Outcome::Done { made, .. } => made.clone(),
+                        _ => Vec::new(),
+                    };
+                    (outcome, files, None)
                 }
                 Verdict::Run if matches!(&*row.call.tool, SCHEDULE | KEEP_WAY) => {
                     let now = self.workspace.clock.now();
@@ -1789,6 +1825,16 @@ impl Turn<'_> {
             ));
         }
         let internet = row.kind == Some(Kind::Internet);
+        if capability::requested(&row.call) {
+            return if row.kind != Some(Kind::Install)
+                || self.at_ceiling(number)
+                || self.workspace.store.planned_for(&self.job.id)?.is_some()
+            {
+                refuse("This request cannot set up or use a private tool.".into())
+            } else {
+                Ok((Verdict::Run, None))
+            };
+        }
         if !internet && !allows(row.kind) {
             return refuse(
                 "Not allowed: this needs a yes of the person, and there is no way to ask yet."

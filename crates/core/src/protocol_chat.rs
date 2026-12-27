@@ -1,4 +1,5 @@
 use crate::agent::Trouble;
+use crate::policy::capability::{ToolQuestion, ToolSetup};
 use crate::policy::gate::Kind;
 use crate::policy::internet::{Question, SearchState};
 use crate::protocol::{MessagePart, ProtocolVersion};
@@ -25,6 +26,8 @@ pub struct ChatView {
     pub schedules: Vec<ScheduleView>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub ways: Vec<WayView>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tool_setups: Vec<ToolSetup>,
     pub turns: Vec<Turn>,
 }
 
@@ -134,7 +137,14 @@ pub struct WorkView {
 pub struct QuestionView {
     pub question_id: String,
     #[serde(flatten)]
-    pub question: Question,
+    pub question: Action,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(untagged)]
+pub enum Action {
+    Internet(Question),
+    Setup(Box<ToolQuestion>),
 }
 
 /// What Sandy is doing now. The app writes the sentence.

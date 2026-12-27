@@ -99,6 +99,7 @@ pub(crate) fn remove(db: &Connection, id: &str, now: UnixMillis) -> rusqlite::Re
     let newer = "SELECT w.id,w.state FROM messages gone JOIN messages m ON m.channel_id=gone.channel_id AND m.seq>gone.seq JOIN work w ON w.message_id=m.id WHERE gone.id=?1";
     for (job, state) in list(newer, id)? {
         let over = matches!(&*state, "finished" | "stopped");
+        setups::cancel(db, &job)?;
         // A no still holds, but not the words it was said of. A yes is asked for
         // again. What was sent is noted with the calls.
         db.execute(
