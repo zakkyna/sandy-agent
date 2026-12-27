@@ -10,6 +10,9 @@ extern crate self as sandy_host;
 #[path = "../tests/common/desk.rs"]
 mod desk;
 #[cfg(test)]
+#[path = "../tests/common/prepared.rs"]
+mod prepared;
+#[cfg(test)]
 #[path = "../tests/common/review.rs"]
 mod review;
 
@@ -19,6 +22,7 @@ pub mod brains;
 #[cfg(test)]
 #[path = "../tests/common/chatgpt.rs"]
 mod brain_sign_in;
+mod capability;
 pub mod files;
 mod names;
 pub mod tools;
@@ -32,6 +36,11 @@ pub mod backup;
 pub mod restore;
 pub mod store;
 pub use store::{Newer, QUIET_CHECKED_MIGRATION, quiet};
+
+// Exercise the host with a test-only source. No production injection API.
+#[cfg(test)]
+#[path = "../tests/approved_tool_harness/mod.rs"]
+mod approved_tool_harness;
 
 /// What the clock of this computer shows at a time.
 pub fn local(now: UnixMillis) -> Moment {

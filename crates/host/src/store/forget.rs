@@ -105,6 +105,7 @@ pub(crate) fn remove(db: &Connection, id: &str, now: UnixMillis) -> rusqlite::Re
             "UPDATE simulated_sends SET shown=NULL WHERE work_id=?1",
             [&job],
         )?;
+        setups::cancel(db, &job)?;
         // A no still holds, but not the words it was said of. A yes is asked for
         // again. What was sent is noted with the calls.
         db.execute(

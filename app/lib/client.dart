@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
+part 'tool_protocol.dart';
+
 /// The protocol major this client can read.
 const protocolMajor = 1;
 
@@ -894,6 +896,12 @@ class WorkItem {
 
   /// What waits for a yes or no. Answered ones are not among them.
   final List<PendingQuestion> questions;
+
+  /// Local only. A decision or retry about a private tool belongs to this
+  /// exact work revision. Its three opaque identifiers cannot contain spaces.
+  String answerKey(PendingQuestion question) => question is ToolQuestion
+      ? '$workId $revision ${question.questionId}'
+      : question.questionId;
   final Doing? doing;
 
   /// Since when that has lasted, while the job is worked on.
@@ -1016,6 +1024,7 @@ class ChatReply extends HostReply {
     this.search,
     this.schedules = const [],
     this.ways = const [],
+    this.toolSetups = const [],
     this.simulatedSends = const [],
     this.sendHeld = false,
     this.review,
@@ -1030,6 +1039,7 @@ class ChatReply extends HostReply {
   /// not run out.
   bool mayApproveSend(SendQuestion question, DateTime now) =>
       !sendHeld && !question.send.expired(now);
+  final List<ToolSetup> toolSetups;
   final List<Schedule> schedules;
   final List<Way> ways;
   final String revision;
@@ -1109,6 +1119,21 @@ HostReply decodeReply(Object? json) {
           return ControlReply(commandId, workId, state);
         }
       }
+      if (json
+          case {
+            'receipt': {
+              'change': final String change,
+              'interpretation': 'applied',
+              'applied': [final String workId],
+              'held': [],
+            },
+          }
+          when work.isEmpty) {
+        return _readable(() {
+          _toolIdField(change);
+          return AppliedReply(_toolIdField(commandId), _toolIdField(workId));
+        });
+      }
     }
     if (json
         case {
@@ -1152,14 +1177,17 @@ HostReply decodeReply(Object? json) {
         'turns': final List<Object?> turns,
       },
     }) {
-      final search = (json['chat'] as Map)['search'];
-      return _readable(
-        () => ChatReply(
+      final chat = json['chat'] as Map;
+      final search = chat['search'];
+      return _readable(() {
+        final entries = [for (final turn in turns) _entry(turn)];
+        return ChatReply(
           revision,
           authorityGeneration:
               _as<String?>((json['chat'] as Map)['authorityGeneration']) ?? '1',
           brain: _brain(brain),
-          turns: [for (final turn in turns) _entry(turn)],
+          turns: entries,
+          toolSetups: _toolSetups(chat, entries),
           search: search == null ? null : _search(search),
           review: _review((json['chat'] as Map)['review']),
           schedules: [
@@ -1181,8 +1209,8 @@ HostReply decodeReply(Object? json) {
               _simulatedSend(item),
           ],
           sendHeld: _as<bool?>((json['chat'] as Map)['sendHeld']) ?? false,
-        ),
-      );
+        );
+      });
     }
     if (json case {'status': 'refused', 'code': final String code}
         when _refusals.contains(code)) {
@@ -1438,10 +1466,12 @@ WorkItem _workItem(Map<Object?, Object?> item) {
   final since = _as<int?>(item['since']);
   final began = _as<int?>(item['began']);
   final asking = _as<List<Object?>?>(item['questions']) ?? const [];
-  final questions = [
+  final questions = <PendingQuestion>[
     for (final asked in asking)
       if (asked is Map && asked['kind'] == 'send')
         _sendQuestion(asked)
+      else if (asked is Map && asked['kind'] == 'install')
+        _toolQuestion(asked)
       else
         _question(asked),
   ];

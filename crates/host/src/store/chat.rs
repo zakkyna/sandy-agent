@@ -66,6 +66,15 @@ pub(super) fn answer_of(db: &Connection, work: &str) -> Result<Option<String>, R
     err(db.query_row("SELECT say FROM steps WHERE work_id=?1 AND speaker='brain' AND COALESCE(keep,'') NOT IN (?2,?3,?4) ORDER BY seq DESC LIMIT 1", [work, COMPARE, LOOKED, FOUND], |r| r.get(0)).optional())
 }
 
+/// The journal deliberately marks a private run as non-replayable. The
+/// separate setup record tells the person whether anything was enabled.
+fn activity(name: &str) -> Option<Kind> {
+    match Kind::parse(name)? {
+        Kind::Install => Some(Kind::Run),
+        other => Some(other),
+    }
+}
+
 /// What ran, from the journal: one entry for each kind, without the internet,
 /// which [`web_view`] tells of. Of the made files it
 /// names those of the answer, `handed`: others were moved or removed on the way,
@@ -105,7 +114,7 @@ fn did(db: &Connection, work: &str, handed: &[HandedFile]) -> Result<Vec<Did>, R
                 }
             }
         };
-        for (_, files, unread) in calls.iter().filter(|(of, ..)| of == kind.as_str()) {
+        for (_, files, unread) in calls.iter().filter(|(of, ..)| activity(of) == Some(kind)) {
             entry.times += 1;
             add(&mut entry.files, files);
             add(&mut entry.unread, unread);
@@ -200,7 +209,7 @@ fn finished(db: &Connection, work: &str) -> Result<Vec<FinishedStep>, RefusalCod
             millis += err(row.get::<_, i64>(1))?;
         }
         let kind: Option<String> = err(row.get(2))?;
-        let Some(kind) = kind.as_deref().and_then(Kind::parse) else {
+        let Some(kind) = kind.as_deref().and_then(activity) else {
             continue;
         };
         let (begun, ended): (i64, i64) = (err(row.get(6))?, err(row.get(7))?);
@@ -341,7 +350,7 @@ impl Store {
                 let doing = if state == WorkState::Running {
                     err(db.query_row("SELECT kind,files,web FROM calls WHERE work_id=?1 AND kind<>'send' AND begun IS NOT NULL AND ended IS NULL ORDER BY step DESC,ordinal LIMIT 1", [&work_id], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, Option<String>>(2)?))).optional())?
                         .and_then(|(kind, files, web)| {
-                            Some(doing(Kind::parse(&kind)?, &names(&files), web_of(web)))
+                            Some(doing(activity(&kind)?, &names(&files), web_of(web)))
                         })
                 } else {
                     None

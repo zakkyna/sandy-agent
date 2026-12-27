@@ -13,6 +13,7 @@ void main() {
     FoundReply() => 'ok',
     BrainReply() => 'ok',
     ControlReply() => 'ok',
+    AppliedReply() => 'ok',
     InputReply() => 'ok',
     ArtifactReply() => 'ok',
     SentReply() => 'ok',

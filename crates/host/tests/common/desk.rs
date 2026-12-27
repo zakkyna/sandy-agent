@@ -137,7 +137,7 @@ impl Tools for Bench {
 pub struct Desk {
     pub temp: tempfile::TempDir,
     pub clock: TestClock,
-    workspace: Option<Workspace>,
+    pub(super) workspace: Option<Workspace>,
     open: fn(&Path, TestClock) -> Workspace,
     sent: AtomicU64,
 }

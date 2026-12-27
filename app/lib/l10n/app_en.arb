@@ -1228,5 +1228,126 @@
   "@reviewChoiceOnce": {"placeholders": {"name": {"type": "String"}}},
   "@reviewedRevised": {"placeholders": {"name": {"type": "String"}}},
   "@reviewedUnchanged": {"placeholders": {"name": {"type": "String"}}},
-  "@reviewedSkipped": {"placeholders": {"name": {"type": "String"}}}
+  "@reviewedSkipped": {"placeholders": {"name": {"type": "String"}}},
+  "toolAsk": "Let Sandy use {name}?",
+  "@toolAsk": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "toolPublisher": "{publisher} · Version {version}",
+  "@toolPublisher": {
+    "placeholders": {
+      "publisher": {
+        "type": "String"
+      },
+      "version": {
+        "type": "String"
+      }
+    }
+  },
+  "toolLocal": "{computer} · {size} · Free",
+  "@toolLocal": {
+    "placeholders": {
+      "computer": {
+        "type": "String"
+      },
+      "size": {
+        "type": "String"
+      }
+    }
+  },
+  "toolBytes": "{count} B",
+  "@toolBytes": {
+    "placeholders": {
+      "count": {
+        "type": "String"
+      }
+    }
+  },
+  "toolSelected": "Files this tool can read",
+  "toolOutput": "New file",
+  "toolScope": "The tool works offline. Sandy keeps this version for this chat. Each time, it can only read the files you select.",
+  "toolDeclineEffect": "If you decline, Sandy won’t download this tool.",
+  "toolDetails": "Show tool details",
+  "toolHide": "Hide tool details",
+  "toolSource": "Source",
+  "toolLicense": "License",
+  "toolAccepts": "Can read",
+  "toolProduces": "Can create",
+  "toolDigest": "Tool fingerprint",
+  "toolDeadline": "Decide by {time}",
+  "@toolDeadline": {
+    "placeholders": {
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "toolExpired": "Time’s up. Ask again to review a new request.",
+  "toolOffline": "Reconnect to check the latest status before you decide.",
+  "toolUnknownAnswer": "Sandy couldn’t confirm your choice. Try again.",
+  "toolAllow": "Set up and use",
+  "toolDecline": "Decline",
+  "toolReady": "Sandy can use {release} in this chat.",
+  "@toolReady": {
+    "placeholders": {
+      "release": {
+        "type": "String"
+      }
+    }
+  },
+  "toolDeclined": "You declined {release}. Nothing was downloaded.",
+  "@toolDeclined": {
+    "placeholders": {
+      "release": {
+        "type": "String"
+      }
+    }
+  },
+  "toolCanceled": "Setup of {release} was canceled.",
+  "@toolCanceled": {
+    "placeholders": {
+      "release": {
+        "type": "String"
+      }
+    }
+  },
+  "toolUnavailable": "Sandy can no longer use {release}.",
+  "@toolUnavailable": {
+    "placeholders": {
+      "release": {
+        "type": "String"
+      }
+    }
+  },
+  "toolUncertain": "Sandy couldn’t confirm setup of {release} and won’t try again automatically.",
+  "@toolUncertain": {
+    "placeholders": {
+      "release": {
+        "type": "String"
+      }
+    }
+  },
+  "toolRemoved": "Sandy removed {release}. Your files are unchanged.",
+  "@toolRemoved": {
+    "placeholders": {
+      "release": {
+        "type": "String"
+      }
+    }
+  },
+  "toolRemove": "Remove tool",
+  "toolRemoveAsk": "Remove {release}?",
+  "@toolRemoveAsk": {
+    "placeholders": {
+      "release": {
+        "type": "String"
+      }
+    }
+  },
+  "toolRemoveEffect": "Your files will stay. Sandy will need your permission to use this tool again.",
+  "toolUnknownRemoval": "Sandy couldn’t confirm removal. Try again."
 }

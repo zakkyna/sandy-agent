@@ -23,6 +23,7 @@ import 'schedules.dart';
 import 'simulated_send.dart';
 import 'ways.dart';
 import 'theme.dart';
+import 'tool_card.dart';
 import 'work.dart';
 
 /// An answer with more files than this shows the first one and how many more
@@ -77,6 +78,23 @@ class Chat extends ChangeNotifier {
   /// was not stored.
   final answering = <String>{}, lost = <String>{};
 
+  List<ToolSetup> get toolSetups => _latest?.toolSetups ?? const [];
+  bool toolsTrusted = false;
+  final toolBusy = <String>{}, toolLost = <String>{};
+
+  void unconfirmedTools() {
+    if (_disposed || !toolsTrusted) return;
+    toolsTrusted = false;
+    notifyListeners();
+  }
+
+  void removing(String id, {bool failed = false}) {
+    if (_disposed) return;
+    (failed ? toolLost : toolBusy).add(id);
+    (failed ? toolBusy : toolLost).remove(id);
+    notifyListeners();
+  }
+
   /// What was done for a message, as far as the app saw it being worked on. It
   /// stays above the answer until the next message is sent.
   final steps = <String, List<DoneStep>>{};
@@ -99,6 +117,9 @@ class Chat extends ChangeNotifier {
   /// was seen here, a question waits again, and a damaged file may be whole.
   void restored() {
     _latest = null;
+    toolsTrusted = false;
+    toolBusy.clear();
+    toolLost.clear();
     steps.clear();
     answering.clear();
     lost.clear();
@@ -163,6 +184,7 @@ class Chat extends ChangeNotifier {
       }
     }
     _latest = next;
+    toolsTrusted = true;
     turns = next.turns;
     schedules = next.schedules;
     ways = next.ways;
@@ -171,11 +193,17 @@ class Chat extends ChangeNotifier {
     search = next.search;
     final open = {
       for (final turn in turns)
-        for (final asked in turn.work?.questions ?? const <PendingQuestion>[])
-          asked.questionId,
+        if (turn.work case final work?)
+          for (final asked in work.questions) work.answerKey(asked),
     };
     answering.retainAll(open);
     lost.retainAll(open);
+    final removable = {
+      for (final setup in toolSetups)
+        if (setup.canRemove) setup.questionId,
+    };
+    toolBusy.retainAll(removable);
+    toolLost.retainAll(removable);
     for (final turn in turns) {
       for (final file in turn.reply?.files ?? const <MadeFile>[]) {
         if (hasPicture(file)) {
@@ -336,6 +364,8 @@ class ChatTurn extends StatelessWidget {
     required this.room,
     required this.onAnswer,
     required this.onRevise,
+    required this.onRemoveTool,
+    required this.computer,
     this.onSchedule,
     this.onWay,
     this.onEditWay,
@@ -352,6 +382,8 @@ class ChatTurn extends StatelessWidget {
   onAnswer;
   final void Function(WorkItem work, SendQuestion question, String text)
   onRevise;
+  final ValueChanged<ToolSetup> onRemoveTool;
+  final String computer;
   final void Function(Schedule schedule, String control)? onSchedule;
   final ControlWay? onWay;
   final void Function(Way way)? onEditWay;
@@ -415,6 +447,7 @@ class ChatTurn extends StatelessWidget {
     final files = reply?.files ?? const <MadeFile>[];
     final id = turn.messageId;
     final running = work?.state == 'running';
+    final setups = chat.toolSetups.where((setup) => setup.messageId == id);
     final schedules = [
       for (final one in chat.schedules)
         if (one.messageId == id) one,
@@ -532,11 +565,25 @@ class ChatTurn extends StatelessWidget {
                   ),
                 ),
               ),
-          ] else if (!running)
+          ] else if (!running && (work?.state != 'finished' || setups.isEmpty))
             below(_standing(context)),
           for (final receipt in chat.simulations)
             if (receipt.messageId == id)
               below(SimulatedReceipt(receipt: receipt)),
+          for (final setup in setups)
+            below(
+              ToolRecord(
+                key: ValueKey((
+                  chat._latest?.authorityGeneration,
+                  setup.questionId,
+                )),
+                setup: setup,
+                unavailable: idle || !chat.toolsTrusted,
+                resting: chat.toolBusy.contains(setup.questionId),
+                lost: chat.toolLost.contains(setup.questionId),
+                onRemove: () => onRemoveTool(setup),
+              ),
+            ),
           // While the answer is written its words would push them down.
           if (!running)
             for (final schedule in schedules)
@@ -707,6 +754,16 @@ class ChatTurn extends StatelessWidget {
                     lost: chat.lost.contains(asked.questionId),
                     onAnswer: (yes) => onAnswer(work, asked, yes),
                     onRevise: (text) => onRevise(work, asked, text),
+                  ),
+                  ToolQuestion() => ToolConsent(
+                    key: ValueKey(chat._latest?.authorityGeneration),
+                    question: asked,
+                    computer: computer,
+                    place: place,
+                    unavailable: idle || !chat.toolsTrusted,
+                    resting: chat.answering.contains(work.answerKey(asked)),
+                    lost: chat.lost.contains(work.answerKey(asked)),
+                    onAnswer: (yes) => onAnswer(work, asked, yes),
                   ),
                 },
               ),
