@@ -159,6 +159,32 @@ fn leaves_out_broken_objects() {
     workspace.close();
 }
 
+// Fault: a partial backup cannot replace the only complete copy.
+#[test]
+fn partial_backup_keeps_existing_file_and_leaves_no_temporary_file() {
+    use sha2::{Digest, Sha256};
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("workspace");
+    drop(sandy_host::workspace::open_workspace(&root, TestClock).unwrap());
+    let missing = Sha256::digest(b"missing")
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect::<String>();
+    rusqlite::Connection::open(root.join("state/workspace.db"))
+        .unwrap()
+        .execute(
+            "INSERT INTO inputs VALUES('a','missing','1',7,?1,1)",
+            [&missing],
+        )
+        .unwrap();
+    let target = temp.path().join("backup");
+    std::fs::write(&target, b"complete backup").unwrap();
+    let out = run_backup(&root, &target);
+    assert_eq!(out["why"], "would_lose", "{out}");
+    assert_eq!(std::fs::read(&target).unwrap(), b"complete backup");
+    assert_eq!(std::fs::read_dir(temp.path()).unwrap().count(), 2);
+}
+
 // Misuse: private files and deleted text never enter the saved archive.
 #[test]
 fn excludes_private_and_deleted_content() {
@@ -375,7 +401,7 @@ fn refuses_newer_schema() {
     let target = temp.path().join("backup");
     std::fs::write(&target, b"older").unwrap();
     let output = run_backup(&root, &target);
-    assert_eq!(output["why"], "newer");
+    assert_eq!(output["why"], "newer_chat");
     assert_eq!(std::fs::read(target).unwrap(), b"older");
 }
 

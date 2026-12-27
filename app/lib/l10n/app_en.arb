@@ -871,13 +871,13 @@
     }
   },
   "backupReconnect": "If AI needs to be connected again, Sandy shows a button for it.",
-  "backupLeftOut": "{count, plural, one{{count} file is left out because it is damaged on this computer.} other{{count} files are left out because they are damaged on this computer.}}",
+  "backupLeftOut": "{count, plural, one{{count} file is left out because it is damaged or missing on this computer.} other{{count} files are left out because they are damaged or missing on this computer.}}",
   "@backupLeftOut": {
     "placeholders": {
       "count": {"type": "int"}
     }
   },
-  "backupMissing": "{count, plural, one{{count} other file was already damaged when this backup was made, so it is not in it.} other{{count} other files were already damaged when this backup was made, so they are not in it.}}",
+  "backupMissing": "{count, plural, one{{count} other file was already damaged or missing when this backup was made, so it is not in it.} other{{count} other files were already damaged or missing when this backup was made, so they are not in it.}}",
   "@backupMissing": {
     "placeholders": {
       "count": {"type": "int"}
@@ -905,7 +905,13 @@
   "backupCannotWrite": "Sandy cannot write in that folder. Choose another folder.",
   "backupCannotWriteRestore": "Sandy cannot write in that folder. Move the backup to another folder and try again.",
   "backupNoRoom": "There is not enough space on the disk. Free some space and try again.",
-  "backupBusy": "Sandy is saving or restoring another backup. Try again shortly.",
+  "backupBusy": "Sandy is still finishing something. Wait a moment, then try again.",
+  "backupWouldLose": "A file in Sandy is damaged or missing, so this new backup is not complete. The old backup with that name was not replaced. Save under another name.",
+  "backupDamagedSave": "What is in Sandy on this computer is damaged and cannot be made into a backup. If you have an older backup, restore from it.",
+  "backupNoAnswer": "Sandy stopped before it could say how it went. Check the chat and that folder first, then try again if needed.",
+  "backupNewerChat": "What is in Sandy on this computer was made by a newer Sandy. Update Sandy and try again.",
+  "backupKeptGone": "{count, plural, one{{count} old file was already gone from this computer, so it is not in that backup.} other{{count} old files were already gone from this computer, so they are not in that backup.}}",
+  "@backupKeptGone": {"placeholders": {"count": {"type": "int"}}},
   "backupUnknown": "Sandy could not complete this. Try again.",
   "backupShow": "Show in Finder",
   "backupDone": "Done",

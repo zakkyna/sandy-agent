@@ -201,7 +201,12 @@ class _BackupDialogState extends State<_BackupDialog> {
   String _reason(AppLocalizations t, String why) => switch (why) {
     'no_workspace' => t.backupNoWorkspace,
     'not_a_backup' => t.backupNotBackup,
+    'damaged' when !widget.restore => t.backupDamagedSave,
     'damaged' => t.backupDamaged,
+    'would_lose' => t.backupWouldLose,
+    'newer_chat' => t.backupNewerChat,
+    'no_answer' => t.backupNoAnswer,
+    'moved' => t.helperMoved,
     'newer' => t.backupNewer,
     'cannot_read' => t.backupCannotRead,
     'cannot_write' when widget.restore => t.backupCannotWriteRestore,
@@ -256,13 +261,15 @@ class _BackupDialogState extends State<_BackupDialog> {
           t.backupExcluded,
         ],
       ),
-      BackupRestored(:final info, :final keptLeftOut) => (
+      BackupRestored(:final info, :final keptLeftOut, :final keptGone) => (
         t.backupRestored,
         [t.backupReturned(counts(info))],
         [
           if (info.leftOut > 0) t.backupMissing(info.leftOut),
           if (said.kept) t.backupKept(kept, folder),
-          if (keptLeftOut > 0) t.backupKeptLeftOut(keptLeftOut),
+          if (keptLeftOut > 0 && said.setAside != null)
+            t.backupKeptLeftOut(keptLeftOut),
+          if (keptGone > 0) t.backupKeptGone(keptGone),
           if (!said.kept && said.setAside != null) t.backupSetAside,
           t.backupReconnect,
         ],
@@ -271,8 +278,12 @@ class _BackupDialogState extends State<_BackupDialog> {
         widget.restore ? t.backupRestoreRefused : t.backupSaveRefused,
         [
           _reason(t, why),
-          t.backupUnchanged,
-          if (said.kept) t.backupKeptRefused(kept),
+          // It may have ended just before it could say so.
+          if (why != 'no_answer') t.backupUnchanged,
+          if (said.kept)
+            why == 'no_answer'
+                ? t.backupKept(kept, folder)
+                : t.backupKeptRefused(kept),
         ],
         [],
       ),
@@ -330,7 +341,7 @@ class _BackupDialogState extends State<_BackupDialog> {
           if (said != null)
             FilledButton(
               key: const Key('backup-go'),
-              autofocus: true,
+              autofocus: !asks,
               onPressed: asks ? _restore : () => Navigator.pop(context),
               child: Text(switch (said) {
                 _ when asks => t.backupRestoreButton,

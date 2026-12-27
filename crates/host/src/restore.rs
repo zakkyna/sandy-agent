@@ -214,7 +214,7 @@ fn whole(db: &Connection) -> Result<(), Refused> {
 fn current(database: &Path) -> Result<(i64, String), Refused> {
     let db = Connection::open_with_flags(database, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
     db.busy_timeout(Duration::from_secs(1))?;
-    whole(&db)?;
+    whole(&db).map_err(Refused::here)?;
     Ok(db.query_row(
         "SELECT (SELECT count(*) FROM messages),host_id FROM workspace",
         [],
@@ -246,6 +246,10 @@ pub struct Restored {
     pub info: Info,
     /// What went to the file named for the chat that was here.
     pub kept: Option<Saved>,
+    /// The files that could not go to that file: those in `set_aside`, and those
+    /// that are not here any more.
+    pub kept_left_out: usize,
+    pub kept_gone: usize,
     /// The folder in the workspace with what could not go there: a chat that is
     /// too damaged, or files that are not as they were.
     pub set_aside: Option<String>,
@@ -277,6 +281,8 @@ pub fn restore_with_hook(
         }
     }
     let mut kept = None;
+    let mut kept_left_out = 0;
+    let mut kept_gone = 0;
     let mut computer = None;
     let mut aside = None;
     let mut broken = false;
@@ -288,7 +294,8 @@ pub fn restore_with_hook(
                     let saved = backup::copy(directory, keep, false)?;
                     if !saved.left_out.is_empty() {
                         let names = saved.left_out.iter().map(OsString::from).collect();
-                        aside = second_names(directory, DAMAGED, names)?;
+                        (aside, kept_left_out, kept_gone) =
+                            second_names(directory, DAMAGED, names)?;
                     }
                     kept = Some(saved);
                 }
@@ -299,7 +306,7 @@ pub fn restore_with_hook(
                 let names = fs::read_dir(directory.join(OBJECTS))?
                     .map(|object| Ok(object?.file_name()))
                     .collect::<io::Result<_>>()?;
-                aside = second_names(directory, UNFINISHED, names)?;
+                aside = second_names(directory, UNFINISHED, names)?.0;
                 broken = true;
             }
             Err(refused) => return Err(refused),
@@ -343,6 +350,8 @@ pub fn restore_with_hook(
     Ok(Restored {
         info,
         kept,
+        kept_left_out,
+        kept_gone,
         set_aside,
     })
 }
@@ -361,22 +370,28 @@ const UNFINISHED: &str = "restored-";
 fn second_names(
     directory: &Path,
     prefix: &str,
-    names: Vec<OsString>,
-) -> io::Result<Option<TempDir>> {
+    mut names: Vec<OsString>,
+) -> io::Result<(Option<TempDir>, usize, usize)> {
     let aside = private_folder(directory, prefix)?;
     let files = aside.path().join("files");
     fs::create_dir(&files)?;
     let mut any = prefix == UNFINISHED;
+    let mut kept = 0;
+    let mut gone = 0;
+    // One digest can be named with several sizes.
+    names.sort();
+    names.dedup();
     for name in names {
         match fs::hard_link(directory.join(OBJECTS).join(&name), files.join(&name)) {
-            Ok(()) => any = true,
-            // One digest can be named with several sizes.
-            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Ok(()) => {
+                any = true;
+                kept += 1;
+            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => gone += 1,
             Err(error) => return Err(error),
         }
     }
-    Ok(any.then_some(aside))
+    Ok((any.then_some(aside), kept, gone))
 }
 
 /// Each of the two folders gets the name of the other, in one step where the

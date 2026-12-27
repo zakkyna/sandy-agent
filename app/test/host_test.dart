@@ -251,6 +251,40 @@ void main() {
     expect(await send('third', chat.authorityGeneration), isA<SentReply>());
   });
 
+  // Fault: the program is killed after the restore, before it can say so.
+  test('an end without an answer names the file that was kept', () async {
+    final host = app();
+    final workspace = Directory('${dir.path}/workspace');
+    expect(
+      await host.exchange({
+        'protocol': {'major': 1, 'minor': 0},
+        'operation': 'SubmitMessage',
+        'commandId': 'first',
+        'authorityGeneration': '1',
+        'channelId': 'general',
+        'clientMessageId': 'first',
+        'draft': {'draftId': 'first', 'revision': '1'},
+        'parts': [
+          {'kind': 'text', 'text': 'first', 'marks': []},
+        ],
+      }),
+      isA<SentReply>(),
+    );
+    final archive = '${dir.path}/saved.sandybackup';
+    await HostBackups(workspace, host).save(archive);
+    final silent = '${dir.path}/silent';
+    File(silent).writeAsStringSync(
+      '#!/bin/sh\n"${Platform.environment['SANDY_HOST']}" "\$@" > /dev/null\n',
+    );
+    Process.runSync('chmod', ['+x', silent]);
+    final backups = HostBackups(workspace, host, silent);
+    final kept = '${dir.path}/kept.sandybackup';
+    for (final there in [true, false]) {
+      final said = await backups.restore(archive, kept) as BackupRefused;
+      expect((said.why, said.kept), ('no_answer', there));
+    }
+  });
+
   // Use: the person opens the app and the chat is there.
   test('starts the program and asks for General', () async {
     expect(await app().exchange(getChat), answered());

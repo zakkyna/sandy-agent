@@ -219,6 +219,7 @@ class GeneralScreenState extends State<GeneralScreen>
     outbox = Outbox(
       widget.store,
       transfer: widget.ports.transfer,
+      generation: () => widget.settings.authorityGeneration,
       onSend:
           widget.onSend ??
           (host == null ? null : (frozen) => submitPaced(host, frozen)),
@@ -761,8 +762,7 @@ class GeneralScreenState extends State<GeneralScreen>
       if (widget.settings.authorityGeneration != reply.authorityGeneration) {
         widget.settings.authorityGeneration = reply.authorityGeneration;
         widget.store.saveSettings(widget.settings);
-        // A restored job has yet to do again what was seen here.
-        _chat.steps.clear();
+        _chat.restored();
       }
       // Only for who has the newest message in view.
       final sees = _view == null || !_writes && _seen(_newest, 1);
@@ -1755,7 +1755,10 @@ class GeneralScreenState extends State<GeneralScreen>
           if (widget.ports.backups != null)
             BackupMenu(
               ports: widget.ports,
-              hasChat: () => _chat.turns.isNotEmpty || _noHelper != null,
+              hasChat: () =>
+                  _chat.brain == null ||
+                  _chat.turns.isNotEmpty ||
+                  _noHelper != null,
               style: _headerButton(context),
             ),
           _languageMenu(context),

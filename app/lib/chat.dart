@@ -63,6 +63,16 @@ class Chat extends ChangeNotifier {
   final saving = <String>{};
   bool _disposed = false;
 
+  /// A backup took the place of the chat. A job in it has yet to do again what
+  /// was seen here, a question waits again, and a damaged file may be whole.
+  void restored() {
+    steps.clear();
+    answering.clear();
+    lost.clear();
+    pictures.clear();
+    _asked.clear();
+  }
+
   void keep(String key, Kept came) {
     if (_disposed) return;
     kept[key] = came;
