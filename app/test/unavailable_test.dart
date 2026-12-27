@@ -71,6 +71,50 @@ void main() {
     }
   });
 
+  // Fault. The full editor hides both the connection facts and the status.
+  for (final (brain, item, control) in [
+    (missing, 'agent-openrouter', 'open-browser'),
+    (_unavailable('openrouter', 'offline'), 'agent-status', 'sign-out'),
+  ]) {
+    testWidgets('choosing $item leaves the full editor and keeps the draft', (
+      tester,
+    ) async {
+      final largeText = item == 'agent-status';
+      if (largeText) {
+        tester.platformDispatcher.textScaleFactorTestValue = 2;
+        addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      }
+      final (host, opened) = await start(
+        tester,
+        size: largeText ? const Size(360, 780) : const Size(1280, 800),
+        brain: brain,
+      );
+      const draft = 'Tagihan\nTotal Rp1.250.000\nKirim 10.30 WIB';
+      await tester.enterText(byKey('composer'), draft);
+      await tester.pump();
+      await tester.ensureVisible(byKey('expand'));
+      await tester.pumpAndSettle();
+      final height = tester.getSize(byKey('composer')).height;
+      await tester.tap(byKey('expand'));
+      await tester.pumpAndSettle();
+      expect(tester.getSize(byKey('composer')).height, greaterThan(height));
+      expect(byKey(control), findsNothing);
+      await tester.tap(byKey('agent-options'));
+      await tester.pumpAndSettle();
+      await tester.tap(byKey(item));
+      await tester.pumpAndSettle();
+      expect(byKey(control), findsOneWidget);
+      expect(
+        tester.getTopLeft(byKey('connect')).dy,
+        greaterThanOrEqualTo(tester.getBottomLeft(byKey('agent-options')).dy),
+      );
+      expect(tester.getSize(byKey('composer')).height, height);
+      expect(find.text(draft), findsWidgets);
+      expect(opened.pages, isEmpty);
+      expect(host.controls, isEmpty);
+    });
+  }
+
   // Fault: a tap begun before a change cannot select a withdrawn provider.
   testWidgets('AI Agents rechecks an open menu when a plan disappears', (
     tester,

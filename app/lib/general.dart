@@ -2427,9 +2427,37 @@ class GeneralScreenState extends State<GeneralScreen>
     bool choosing(Brain b) =>
         b.status == BrainStatus.missing || b.status == BrainStatus.signedOut;
     final ways = brain.ways.keys.where(brain.offers).toList();
-    void show() => WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) _reveal(_cardKey.currentContext);
-    });
+    void show([BrainMaker? way]) {
+      final now = _chat.brain;
+      if (!mounted ||
+          _noHelper != null ||
+          now == null ||
+          now.status == BrainStatus.ready) {
+        return;
+      }
+      // A menu item can outlive the offer or status it described.
+      final valid = way != null
+          ? choosing(now) && now.offers(way)
+          : now.status == brain.status &&
+                now.maker == brain.maker &&
+                !(choosing(now) && now.ways.keys.any(now.offers));
+      if (!valid) return;
+      setState(() {
+        _expanded = false;
+        if (way != null) _way = way;
+      });
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        final card = _cardKey.currentContext;
+        if (!mounted || card == null) return;
+        // Cancel the menu's pending scroll to the caret before showing facts.
+        final position = Scrollable.maybeOf(card)?.position;
+        if (position != null && position.isScrollingNotifier.value) {
+          position.jumpTo(position.pixels);
+        }
+        _reveal(card);
+      });
+    }
+
     Widget line(String words) => ConstrainedBox(
       constraints: const BoxConstraints(maxWidth: 280),
       child: Text(words),
@@ -2441,18 +2469,7 @@ class GeneralScreenState extends State<GeneralScreen>
             for (final way in ways)
               MenuItemButton(
                 key: Key('agent-${way.name}'),
-                onPressed: () {
-                  // Leave a sign-in that has already started alone.
-                  final now = _chat.brain;
-                  if (mounted &&
-                      _noHelper == null &&
-                      now != null &&
-                      choosing(now) &&
-                      now.offers(way)) {
-                    setState(() => _way = way);
-                  }
-                  show();
-                },
+                onPressed: () => show(way),
                 child: line(reviewName(way)!),
               )
           else
