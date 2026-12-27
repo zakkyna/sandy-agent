@@ -219,6 +219,11 @@ void main() {
         find.text('What is in Sandy has not changed.'),
         why == 'no_answer' ? findsNothing : findsOneWidget,
       );
+      // It may have worked.
+      expect(
+        find.text('Backup not restored'),
+        why == 'no_answer' ? findsNothing : findsOneWidget,
+      );
       expect(find.textContaining('saved as “'), findsOneWidget);
       await go(tester);
     }

@@ -45,14 +45,61 @@ void main() {
     expect(box.resume(r.key), isTrue);
     expect(r.json['authorityGeneration'], '2');
     expect(r.json['commandId'], isNot('c'));
-    expect(r.id, isNot('m'));
+    // The restored chat may hold it, and then it is not sent a second time.
+    expect(r.id, 'm');
     expect(store.outbox().single['commandId'], r.json['commandId']);
     final command = r.json['commandId'];
-    final message = r.id;
     r.wanted = false;
     expect(box.resume(r.key), isTrue);
     expect(r.json['commandId'], command);
-    expect(r.id, message);
+  });
+
+  // Fault: a restore came between writing a request and sending it.
+  test('a request from before a restore waits for Send', () async {
+    var generation = '1';
+    final replies = <HostReply>[];
+    final box = Outbox(
+      DraftStore(tempDir()),
+      generation: () => generation,
+      onSend: (frozen) async => frozen['authorityGeneration'] == generation
+          ? const SentReply('c', 'message')
+          : const RefusedReply('expired'),
+      onReply: replies.add,
+    );
+    addTearDown(box.dispose);
+    generation = '2';
+    box.add({...request, 'authorityGeneration': '1'}, const Content('Hello'));
+    await Future<void>.delayed(Duration.zero);
+    final r = box.requests.single;
+    expect(box.statusOf(r), RequestStatus.saved);
+    expect(replies, isEmpty);
+    box.reached();
+    expect(box.statusOf(r), RequestStatus.saved);
+    box.resume(r.key);
+    await Future<void>.delayed(Duration.zero);
+    expect(box.statusOf(r), RequestStatus.sent);
+  });
+
+  // Fault: a restore broke off the way of a file to the program.
+  test('trying a file again after a restore renews the request', () {
+    final transfer = ManualTransfer();
+    final store = DraftStore(tempDir());
+    var generation = '1';
+    final box = Outbox(store, transfer: transfer, generation: () => generation);
+    addTearDown(box.dispose);
+    box.add({...request, 'authorityGeneration': '1'}, content);
+    transfer.tell(
+      TransferUpdate(
+        transfer.started.single.$1,
+        'failed',
+        detail: 'interrupted',
+      ),
+    );
+    generation = '2';
+    final r = box.requests.single;
+    expect(box.retry(r.key, file.id), isTrue);
+    expect(r.json['authorityGeneration'], '2');
+    expect(store.outbox().single['authorityGeneration'], '2');
   });
 
   // Fault: changing a file after restore must use the current authority.

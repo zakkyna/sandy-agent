@@ -453,6 +453,42 @@ fn messages_outside_the_chat_are_refused() {
     let check = command(&tmp.path().join("destination"), &archive, &["--check"]);
     assert_eq!(check["why"], "damaged", "{check}");
 }
+// Fault: the answer to a request was lost, and the chat that holds it is restored
+// before the app hears of it. Sent again it stays one request and one job.
+#[test]
+fn a_message_that_was_restored_is_not_taken_twice() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("workspace");
+    let mut request = serde_json::json!({"protocol":{"major":1,"minor":0},"operation":"SubmitMessage","commandId":"first","channelId":"general","clientMessageId":"message","draft":{"draftId":"draft","revision":"1"},"parts":[{"kind":"text","text":"Plan the trip","marks":[]}]});
+    let send = |request: &mut serde_json::Value| {
+        let workspace = sandy_host::workspace::open_workspace(&root, TestClock).unwrap();
+        let session = workspace.local_session().unwrap();
+        request["authorityGeneration"] = session.authority_generation.clone().into();
+        let reply = workspace.submit(&session, &serde_json::to_vec(request).unwrap());
+        serde_json::to_value(reply).unwrap()
+    };
+    let first = send(&mut request);
+    assert_eq!(first["status"], "ok", "{first}");
+    let archive = tmp.path().join("backup");
+    backup(&root, &archive);
+    let kept = tmp.path().join("kept");
+    let kept = ["--keep-as", kept.to_str().unwrap()];
+    assert_eq!(command(&root, &archive, &kept)["status"], "ok");
+    request["commandId"] = "second".into();
+    let second = send(&mut request);
+    assert_ne!(request["authorityGeneration"], "1");
+    assert_eq!(second["receipt"]["message"], first["receipt"]["message"]);
+    let counts: (i64, i64) = rusqlite::Connection::open(root.join("state/workspace.db"))
+        .unwrap()
+        .query_row(
+            "SELECT (SELECT count(*) FROM messages),(SELECT count(*) FROM work)",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(counts, (1, 1));
+}
+
 // Fault, U04: a request from before restore expires and cannot append a message.
 #[test]
 fn old_authority_is_expired() {

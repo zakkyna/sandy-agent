@@ -825,6 +825,7 @@
   "backupRestored": "Backup restored",
   "backupSaveRefused": "Backup not saved",
   "backupRestoreRefused": "Backup not restored",
+  "backupUncertain": "It is not certain that it worked",
   "backupCounts": "{messages, plural, one{{messages} message} other{{messages} messages}} and {files, plural, one{{files} file} other{{files} files}}",
   "@backupCounts": {
     "placeholders": {

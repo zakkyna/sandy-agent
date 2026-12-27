@@ -275,7 +275,11 @@ class _BackupDialogState extends State<_BackupDialog> {
         ],
       ),
       BackupRefused(:final why) => (
-        widget.restore ? t.backupRestoreRefused : t.backupSaveRefused,
+        why == 'no_answer'
+            ? t.backupUncertain
+            : widget.restore
+            ? t.backupRestoreRefused
+            : t.backupSaveRefused,
         [
           _reason(t, why),
           // It may have ended just before it could say so.
