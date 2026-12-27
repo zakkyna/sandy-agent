@@ -316,8 +316,13 @@ pub fn restore_with_hook(
     let restored = Connection::open(folder.path().join("workspace.db"))?;
     if let Some(id) = computer {
         restored.execute("UPDATE workspace SET host_id=?1", [id])?;
+        stay_deleted(&restored, &database)?;
     }
     for file in &files {
+        let named = "SELECT EXISTS(SELECT 1 FROM files WHERE digest=?1) OR EXISTS(SELECT 1 FROM inputs WHERE digest=?1)";
+        if !restored.query_row(named, [&file.digest], |r| r.get(0))? {
+            continue;
+        }
         objects.put_back(objects.stage(&fs::read(folder.path().join(&file.digest))?)?)?;
     }
     hook("after_files");
@@ -375,6 +380,19 @@ pub fn restore_with_hook(
         kept_gone,
         set_aside,
     })
+}
+
+/// What the person deleted here does not come back with an older backup.
+fn stay_deleted(restored: &Connection, database: &Path) -> rusqlite::Result<()> {
+    // The whole of it is copied from here on, with the pages nothing names.
+    restored.execute_batch("PRAGMA secure_delete=ON; PRAGMA foreign_keys=ON;")?;
+    restored.execute("ATTACH ?1 AS here", [database.to_string_lossy()])?;
+    let table = "SELECT EXISTS(SELECT 1 FROM here.sqlite_schema WHERE name='forgotten')";
+    // A chat of an older Sandy has no such list.
+    if restored.query_row(table, [], |r| r.get(0))? {
+        restored.execute_batch("BEGIN; INSERT OR IGNORE INTO main.forgotten SELECT id,at FROM here.forgotten; DELETE FROM main.schedules WHERE message_id IN (SELECT id FROM main.forgotten); DELETE FROM main.messages WHERE id IN (SELECT id FROM main.forgotten); COMMIT;")?;
+    }
+    restored.execute_batch("DETACH here;")
 }
 
 const OBJECTS: &str = "files/objects";

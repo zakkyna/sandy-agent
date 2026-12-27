@@ -317,3 +317,68 @@ fn enabled_schedule_does_not_send_after_forgetting() {
     store.due(UnixMillis(now.0 + 86_400_000)).unwrap();
     assert_eq!(desk.turns().len(), 0);
 }
+
+// Fault, U07 and U18: an older backup does not bring back what was deleted here.
+#[test]
+fn a_restored_backup_brings_nothing_deleted_back() {
+    let mut desk = desk::Desk::new();
+    let word = "uniqueforgetword";
+    desk.ask(word, &[("given.txt", word.as_bytes())]);
+    desk.ask("Another request", &[]);
+    let brain = prepared::Prepared::new([prepared::say(word), prepared::say("Other answer")]);
+    sandy_host::agent::run_until_idle(desk.workspace(), &brain, &desk::Bench::default());
+    let id = desk.turn(0)["messageId"].clone();
+    let (root, elsewhere) = (desk.root(), tempfile::tempdir().unwrap());
+    let backup = elsewhere.path().join("backup");
+    let host = |args: &[&std::ffi::OsStr]| {
+        let host = std::process::Command::new(env!("CARGO_BIN_EXE_sandy-host"))
+            .args(args)
+            .output()
+            .unwrap();
+        let reply: Value = serde_json::from_slice(&host.stdout).unwrap();
+        assert_eq!(reply["status"], "ok", "{reply}");
+    };
+    let word_of = |text: &'static str| std::ffi::OsStr::new(text);
+    let (workspace, to) = (word_of("--workspace"), backup.as_os_str());
+    host(&[
+        word_of("backup"),
+        workspace,
+        root.as_os_str(),
+        word_of("--to"),
+        to,
+    ]);
+    assert_eq!(desk.request(&forget(id))["status"], "ok");
+    desk.close();
+    let keep = elsewhere.path().join("keep");
+    host(&[
+        word_of("restore"),
+        workspace,
+        root.as_os_str(),
+        word_of("--from"),
+        to,
+        word_of("--keep-as"),
+        keep.as_os_str(),
+    ]);
+    assert_no_bytes(&root.join("state"), word.as_bytes());
+    let clock = desk::TestClock(std::sync::Arc::new(1_000_000.into()));
+    drop(sandy_host::workspace::open_workspace(&root, clock).unwrap());
+    assert_no_bytes(&root, word.as_bytes());
+    let other = elsewhere.path().join("other");
+    host(&[
+        word_of("restore"),
+        workspace,
+        other.as_os_str(),
+        word_of("--from"),
+        to,
+    ]);
+    let count = |root: &std::path::Path, table: &str| {
+        let db = rusqlite::Connection::open(root.join("state/workspace.db")).unwrap();
+        let sql = format!("SELECT COUNT(*) FROM {table}");
+        db.query_row(&sql, [], |r| r.get::<_, i64>(0)).unwrap()
+    };
+    assert_eq!(
+        (count(&root, "messages"), count(&root, "forgotten")),
+        (1, 1)
+    );
+    assert_eq!(count(&other, "messages"), 2);
+}
