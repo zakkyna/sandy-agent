@@ -17,6 +17,7 @@ mod prepared;
 mod review;
 
 pub mod agent;
+pub mod agents;
 pub mod brains;
 // The simulated ChatGPT contract exists only in the library's test build.
 #[cfg(test)]
