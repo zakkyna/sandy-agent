@@ -27,13 +27,20 @@ class FixtureBackups implements Backups {
   int taken = 0;
   final keptAs = <String>[];
 
+  /// The name that was proposed last.
+  String named = '';
+
   Future<BackupAnswer> _after(BackupAnswer answer) async {
     await busy?.future;
     return answer;
   }
 
   @override
-  Future<String?> place(String name) async => '/Users/rani/Documents/$name';
+  Future<String?> place(String name) async {
+    named = name;
+    return '/Users/rani/Documents/$name';
+  }
+
   @override
   Future<String?> pick() async => '/Users/rani/Documents/Old.sandybackup';
   @override
@@ -240,8 +247,15 @@ void main() {
       await chooseBackup(tester, 'backup-save');
       await tester.pumpAndSettle();
       expect(find.textContaining(words), findsOneWidget);
-      await go(tester);
+      if (why != 'would_lose') await go(tester);
     }
+    // From there it is saved under another name.
+    final first = backups.named;
+    backups.saved = const BackupInfo(2, 1, 1);
+    await tester.tap(find.text('Save as…'));
+    await tester.pumpAndSettle();
+    expect(backups.named, isNot(first));
+    expect(find.text('Backup saved'), findsOneWidget);
   });
 
   // Fault: missing old files have no damaged folder to show.

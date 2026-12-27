@@ -217,7 +217,7 @@ class ArtifactReply extends HostReply {
 }
 
 /// Asks for part of a file Sandy made, or with [page] for part of that page's
-/// picture.
+/// picture. With [version] it is a file the person gave.
 Map<String, Object?> readFile({
   required String fileId,
   required int offset,

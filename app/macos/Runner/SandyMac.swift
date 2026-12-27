@@ -579,6 +579,7 @@ final class SandyMac {
   private let dropped: Events
   private let captured: Events
   private var screen: Process?
+  private var sharing: NSSharingServicePicker?
 
   init(_ messenger: FlutterBinaryMessenger) {
     drops = DropDesk(inbox)
@@ -599,6 +600,15 @@ final class SandyMac {
   private func handle(_ call: FlutterMethodCall, _ result: @escaping FlutterResult) {
     let text = call.arguments as? String ?? ""
     switch call.method {
+    case "share":
+      guard let asked = call.arguments as? [String: Any], let at = asked["at"] as? [Double],
+            let view = NSApp.keyWindow?.contentView else { break }
+      let path = asked["path"] as? String
+      sharing = NSSharingServicePicker(
+        items: [path.map { URL(fileURLWithPath: $0) } ?? asked["text"] ?? ""])
+      let top = view.isFlipped ? at[1] : view.bounds.height - at[1] - at[3]
+      let button = NSRect(x: at[0], y: top, width: at[2], height: at[3])
+      sharing?.show(relativeTo: button, of: view, preferredEdge: .minY)
     case "inbox":
       inbox.folder = URL(fileURLWithPath: text, isDirectory: true)
     case "clipboard":

@@ -8,6 +8,7 @@ import 'dart:ui';
 
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
+import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'backups.dart';
@@ -2478,6 +2479,17 @@ class GeneralScreenState extends State<GeneralScreen>
         mainAxisSize: _expanded ? MainAxisSize.max : MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          if (_chat.brain case Brain(:final freeLeft?) when freeLeft <= 10)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: Text(
+                freeLeft == 0
+                    ? t.freeStepsEmpty(_fullAgain(t))
+                    : t.freeSteps(freeLeft, _fullAgain(t)),
+                style: Theme.of(context).textTheme.bodySmall!
+                    .copyWith(color: c.muted),
+              ),
+            ),
           // One tree in every mode, so growing keeps an active composition.
           Flexible(
             fit: _expanded ? FlexFit.tight : FlexFit.loose,
@@ -3236,6 +3248,10 @@ class GeneralScreenState extends State<GeneralScreen>
     filesKey: newest ? _madeFiles : null,
     onAnswer: _answer,
     onSource: widget.ports.browse,
+    share: widget.ports.share,
+    onShareFile: widget.ports.share == null
+        ? null
+        : (file, at) => _openFiles(turn, file: file, share: at),
     questionKey: turn.messageId == _asking?.messageId ? _openQuestion : null,
     free: _chat.brain?.free ?? false,
     onUsage: widget.ports.browse == null
@@ -3358,6 +3374,7 @@ class GeneralScreenState extends State<GeneralScreen>
     ChatEntry turn, {
     MadeFile? file,
     bool reveal = false,
+    Rect? share,
   }) async {
     final open = widget.ports.open;
     if (open == null) return;
@@ -3374,10 +3391,18 @@ class GeneralScreenState extends State<GeneralScreen>
             ? null
             : wanted.indexWhere((made) => made.fileId == file.fileId),
         reveal: show,
+        share: share,
       );
     } on Exception {
       messenger.showSnackBar(SnackBar(content: Text(t.openFailed)));
     }
+  }
+
+  /// When the free steps are full again: midnight in UTC, on this clock.
+  String _fullAgain(AppLocalizations t) {
+    final now = DateTime.now().toUtc();
+    final next = DateTime.utc(now.year, now.month, now.day + 1);
+    return DateFormat.Hm(t.localeName).format(next.toLocal());
   }
 
   /// The bytes of made files as the program holds them.

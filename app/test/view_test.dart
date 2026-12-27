@@ -17,6 +17,7 @@ import 'package:sandy/composer.dart';
 import 'package:sandy/draft.dart';
 import 'package:sandy/fixtures.dart';
 import 'package:sandy/general.dart';
+import 'package:sandy/markdown.dart' show TextActions;
 import 'package:sandy/ports.dart';
 import 'package:sandy/progress.dart';
 
@@ -179,8 +180,9 @@ Future<void> loadFont() async {
 }
 
 /// Every text of the talk, by its first letters, with its place. The caret is
-/// no word, and a text that comes twice is told by its number. With large
-/// letters the box and the line above it scroll with the talk; they are not it.
+/// no word, nor are the buttons that every answer has. A text that comes twice
+/// is told by its number. With large letters the box and the line above it scroll
+/// with the talk; they are not it.
 Map<String, Rect> texts(WidgetTester tester) {
   final found = <String, Rect>{};
   for (final element
@@ -200,6 +202,7 @@ Map<String, Rect> texts(WidgetTester tester) {
     }.replaceAll('\u{FFFC}', '').trim();
     final box = element.renderObject! as RenderBox;
     if (element.findAncestorWidgetOfExactType<Composer>() != null ||
+        element.findAncestorWidgetOfExactType<TextActions>() != null ||
         element.findAncestorWidgetOfExactType<WorkingLine>() != null) {
       continue;
     }
@@ -285,6 +288,11 @@ void main() {
   }) async {
     final before = texts(tester), seen = inView(tester).toSet();
     final from = before['Twelve tips']?.top ?? double.infinity;
+    // Which of several equal lines is meant depends on what the list has built.
+    // The words around them tell whether they moved.
+    before.removeWhere(
+      (words, _) => words.endsWith('+') || before.containsKey('$words+'),
+    );
     // What stands after words that are still written is moved by them.
     if (before[below]?.top case final end?) {
       before.removeWhere((_, place) => place.top >= end);
@@ -810,10 +818,9 @@ void main() {
         if (typed) expect(byKey('send').hitTestable(), findsOneWidget);
       }
       final view = tester.getRect(chat);
-      final last = texts(tester).values
-          .where((place) => place.top < view.bottom && place.bottom > view.top)
-          .map((place) => place.bottom)
-          .reduce(math.max);
+      // The end of the answer.
+      final last = tester.getRect(find.byType(TextActions)).bottom;
+      expect(last, lessThanOrEqualTo(view.bottom), reason: 'typed: $typed');
       expect(last, greaterThan(view.bottom - 60), reason: 'typed: $typed');
     }
   });

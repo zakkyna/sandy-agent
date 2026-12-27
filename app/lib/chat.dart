@@ -299,6 +299,8 @@ class ChatTurn extends StatelessWidget {
     required this.room,
     required this.onAnswer,
     this.onSource,
+    this.share,
+    this.onShareFile,
     this.free = false,
     this.idle = false,
     this.askedEnd,
@@ -309,6 +311,10 @@ class ChatTurn extends StatelessWidget {
 
   /// Opens a source in the browser. Null where no page can be opened.
   final ValueChanged<Uri>? onSource;
+
+  /// Hands words to another app. Null where nothing can be shared.
+  final Sharer? share;
+  final void Function(MadeFile file, Rect at)? onShareFile;
 
   /// Put on the first open question and on the made files, to lead the person
   /// there.
@@ -404,8 +410,12 @@ class ChatTurn extends StatelessWidget {
           if (words.trim().isNotEmpty)
             below(
               reply != null
-                  ? AnswerText(words)
-                  : AnswerText.unfinished(words, caret: running && !idle),
+                  ? AnswerText(words, share: share)
+                  : AnswerText.unfinished(
+                      words,
+                      caret: running && !idle,
+                      share: share,
+                    ),
               // They stay the same ones: what is marked in them stays marked.
               key: const ValueKey('words'),
               gap: 16,
@@ -444,6 +454,18 @@ class ChatTurn extends StatelessWidget {
                 style: text.bodySmall!.copyWith(color: c.muted),
               ),
             ),
+            if (words.trim().isNotEmpty)
+              below(
+                // The first sign stands below the first letter of the words.
+                Transform.translate(
+                  offset: const Offset(-8, 0),
+                  child: TextActions(
+                    plainAnswer(reply.text),
+                    all: reply.text.contains('```'),
+                    share: share,
+                  ),
+                ),
+              ),
           ] else if (!running)
             below(_standing(context)),
         ],
@@ -501,6 +523,7 @@ class ChatTurn extends StatelessWidget {
           picture: chat.pictures[file.fileId],
           onOpen: () => onOpen(file),
           onReveal: () => onReveal(file),
+          onShare: onShareFile == null ? null : (at) => onShareFile!(file, at),
           changesOpen: chat.unfolded.contains(('changes', file.fileId)),
           onChanges: () => onUnfold(('changes', file.fileId)),
           onSave: save == null ? null : () => save(file),

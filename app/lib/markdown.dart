@@ -3,12 +3,18 @@
 /// a file's contents out.
 library;
 
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/rendering.dart' show Selectable, SelectedContent;
+import 'package:flutter/semantics.dart';
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'client.dart';
+import 'composer.dart' show isDesktop;
+import 'l10n/app_localizations.dart';
+import 'ports.dart' show Sharer;
 import 'theme.dart';
 import 'work.dart' show TextCaret;
 
@@ -120,15 +126,173 @@ String _short(String text, String? Function(String address) siteOf) {
 
 String _site(String host) => host.startsWith('www.') ? host.substring(4) : host;
 
+/// The cells of a line of a table.
+List<String> _cells(String line) {
+  var row = line.trim();
+  if (row.startsWith('|')) row = row.substring(1);
+  if (row.endsWith('|')) row = row.substring(0, row.length - 1);
+  return [for (final cell in row.split('|')) cell.trim()];
+}
+
+/// An answer as plain text for another app: without its marks, and the cells of
+/// a table parted by tabs, as a table program takes them.
+String plainAnswer(String source) {
+  String words(String text) =>
+      TextSpan(children: AnswerText._spans(text, const TextStyle(), false))
+          .toPlainText();
+  final lines = source.replaceAll('\r\n', '\n').split('\n');
+  final out = <String>[];
+  var code = false, table = false;
+  for (final (i, written) in lines.indexed) {
+    var line = written;
+    if (line.trimLeft().startsWith('```')) {
+      code = !code;
+      continue;
+    }
+    if (code) {
+      out.add(line);
+      continue;
+    }
+    while (_quoted.hasMatch(line) && !_amount.hasMatch(line)) {
+      line = line.replaceFirst(_quoted, '');
+    }
+    bool rule(String line) => line.contains('-') && _rule.hasMatch(line);
+    table =
+        line.contains('|') &&
+        (table || i + 1 < lines.length && rule(lines[i + 1]));
+    if (table) {
+      if (!rule(line)) out.add(_cells(line).map(words).join('\t'));
+    } else if (!_divider.hasMatch(line)) {
+      line = line.replaceFirstMapped(_heading, (match) => match[1] ?? '');
+      if (_item.firstMatch(line) case final item?) {
+        final number = item[2]!.startsWith(RegExp(r'\d'));
+        line = '${item[1]}${number ? item[2] : '-'} ${item[3] ?? ''}';
+      }
+      out.add(words(line));
+    }
+  }
+  return out.join('\n').trim();
+}
+
+/// Copies [words] or hands them to another app.
+class TextActions extends StatefulWidget {
+  const TextActions(
+    this.words, {
+    super.key,
+    this.block = false,
+    this.all = false,
+    this.share,
+  });
+  final String words;
+
+  /// Whether they are one part of an answer, which has actions of its own.
+  final bool block;
+
+  /// Whether these are for a whole answer that has such parts.
+  final bool all;
+  final Sharer? share;
+
+  @override
+  State<TextActions> createState() => _TextActionsState();
+}
+
+class _TextActionsState extends State<TextActions> {
+  /// Runs while the button says that it is done.
+  Timer? _copied;
+
+  @override
+  void dispose() {
+    _copied?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _copy() async {
+    await Clipboard.setData(ClipboardData(text: widget.words));
+    if (!mounted) return;
+    _copied?.cancel();
+    setState(
+      () => _copied = Timer(
+        const Duration(seconds: 2),
+        () => setState(() => _copied = null),
+      ),
+    );
+    SemanticsService.sendAnnouncement(
+      View.of(context),
+      AppLocalizations.of(context).copiedAction,
+      Directionality.of(context),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = AppLocalizations.of(context);
+    final style = TextButton.styleFrom(
+      foregroundColor: SandyColors.of(context).ink2,
+      textStyle: Theme.of(context).textTheme.bodySmall,
+      minimumSize: Size(0, isDesktop(Theme.of(context).platform) ? 32 : 44),
+      padding: const EdgeInsets.symmetric(horizontal: 8),
+    );
+    Widget button(
+      IconData icon,
+      String word,
+      String meaning,
+      void Function(BuildContext button) press,
+    ) => Builder(
+      builder: (context) => TextButton.icon(
+        style: style,
+        onPressed: () => press(context),
+        icon: Icon(icon, size: 18),
+        label: Text(word, semanticsLabel: meaning),
+      ),
+    );
+    return SelectionContainer.disabled(
+      child: Wrap(
+        children: [
+          button(
+            _copied == null ? Icons.copy_outlined : Icons.check,
+            _copied != null
+                ? t.copiedAction
+                : widget.all
+                ? t.copyAll
+                : t.copyAction,
+            widget.block ? t.copyBlock : t.copyAnswer,
+            (_) => _copy(),
+          ),
+          if (widget.share case final share?)
+            button(
+              Icons.ios_share,
+              t.shareAction,
+              widget.block ? t.shareBlock : t.shareAnswer,
+              (button) => share(placeOf(button), text: widget.words),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Where a widget stands in the window.
+Rect placeOf(BuildContext context) {
+  final box = context.findRenderObject()! as RenderBox;
+  return box.localToGlobal(Offset.zero) & box.size;
+}
+
 class AnswerText extends StatefulWidget {
-  const AnswerText(this.source, {super.key}) : finished = true, caret = false;
+  const AnswerText(this.source, {super.key, this.share})
+    : finished = true,
+      caret = false;
 
   /// Words that are no answer yet, drawn fainter than one: with [caret] they
   /// are still coming, without it the person stopped them.
-  AnswerText.unfinished(String words, {this.caret = false, super.key})
-    : source = '${words.trimRight()}$_caret',
-      finished = false;
+  AnswerText.unfinished(
+    String words, {
+    this.caret = false,
+    this.share,
+    super.key,
+  }) : source = '${words.trimRight()}$_caret',
+       finished = false;
   final String source;
+  final Sharer? share;
   final bool finished, caret;
 
   @override
@@ -179,21 +343,36 @@ class AnswerText extends StatefulWidget {
         ),
       ),
     );
-    List<String> cells(String line) {
-      var row = line.trim();
-      if (row.startsWith('|')) row = row.substring(1);
-      if (row.endsWith('|')) row = row.substring(0, row.length - 1);
-      return [for (final cell in row.split('|')) cell.trim()];
+    Widget plain(List<String> written, {TextStyle? style, bool own = false}) {
+      final words = written.join('\n');
+      return Container(
+        // The buttons bring room of their own.
+        padding: EdgeInsets.fromLTRB(12, own ? 4 : 12, 12, 12),
+        decoration: BoxDecoration(
+          color: c.docket,
+          borderRadius: BorderRadius.circular(8),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            // Their room is there from the first word, so that nothing below
+            // moves when the last one is written.
+            if (own)
+              Visibility(
+                visible: !caret,
+                maintainState: true,
+                maintainAnimation: true,
+                maintainSize: true,
+                child: Align(
+                  alignment: AlignmentDirectional.centerEnd,
+                  child: TextActions(words, block: true, share: share),
+                ),
+              ),
+            Text(words.replaceAll(_caret, ''), style: style ?? mono),
+          ],
+        ),
+      );
     }
-
-    Widget plain(List<String> code) => Container(
-      padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
-        color: c.docket,
-        borderRadius: BorderRadius.circular(8),
-      ),
-      child: Text(code.join('\n').replaceAll(_caret, ''), style: mono),
-    );
 
     List<Widget> read(List<String> lines, int depth) {
       final blocks = <Widget>[];
@@ -213,7 +392,14 @@ class AnswerText extends StatefulWidget {
             if (lines[i].trimLeft().startsWith('```')) break;
             code.add(lines[i]);
           }
-          blocks.add(plain(code));
+          blocks.add(
+            // Words for somebody else look like words.
+            plain(
+              code,
+              style: line.trim() == '```text' ? style : null,
+              own: true,
+            ),
+          );
         } else if (depth < _deepest && _quoted.hasMatch(line)) {
           final quoted = [line.replaceFirst(_quoted, '')];
           var end = i + 1;
@@ -259,11 +445,11 @@ class AnswerText extends StatefulWidget {
             lines[i + 1].contains('-') &&
             _rule.hasMatch(lines[i + 1])) {
           flush();
-          final head = cells(line);
+          final head = _cells(line);
           final rows = <List<String>>[head];
           final start = i;
           for (i += 2; i < lines.length && lines[i].contains('|'); i++) {
-            rows.add(cells(lines[i]));
+            rows.add(_cells(lines[i]));
           }
           i--;
           final size = head.length * rows.length;
@@ -370,7 +556,9 @@ class AnswerText extends StatefulWidget {
       spans.add(switch (match) {
         // A link or a picture is its words and, in plain sight, its address.
         _ when match[2] != null => TextSpan(
-          text: match[1]!.isEmpty ? match[2] : '${match[1]} (${match[2]})',
+          text: match[1]!.isEmpty || match[1] == match[2]
+              ? match[2]
+              : '${match[1]} (${match[2]})',
         ),
         _ when match[3] != null => TextSpan(
           style: const TextStyle(fontWeight: FontWeight.w600),

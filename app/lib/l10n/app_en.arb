@@ -862,7 +862,7 @@
   "backupAnyone": "Anyone with this file can read it.",
   "backupExcluded": "Unsent text and AI connections are not included.",
   "backupReplace": "The chat and files that are in Sandy now will be replaced. Sandy first saves them as a backup in the same folder.",
-  "backupWaiting": "Unfinished work in this backup waits until you press Resume.",
+  "backupWaiting": "Unfinished work in this backup waits. In the chat it has a Resume button.",
   "backupSearch": "Sandy will ask again before searching the internet.",
   "backupKept": "What was here before was saved as “{name}” in the {folder} folder.",
   "@backupKept": {
@@ -907,7 +907,8 @@
   "backupCannotWriteRestore": "Sandy cannot write in that folder. Move the backup to another folder and try again.",
   "backupNoRoom": "There is not enough space on the disk. Free some space and try again.",
   "backupBusy": "Sandy is still finishing something. Wait a moment, then try again.",
-  "backupWouldLose": "A file in Sandy is damaged or missing, so this new backup is not complete. The old backup with that name was not replaced. Save under another name.",
+  "backupWouldLose": "A file in Sandy is damaged or missing, so this new backup is not complete. The old backup with that name was not replaced. Save this one under another name.",
+  "backupElsewhere": "Save as…",
   "backupDamagedSave": "What is in Sandy on this computer is damaged and cannot be made into a backup. If you have an older backup, restore from it.",
   "backupNoAnswer": "Sandy stopped before it could say how it went. Check the chat and that folder first, then try again if needed.",
   "backupNewerChat": "What is in Sandy on this computer was made by a newer Sandy. Update Sandy and try again.",
@@ -949,5 +950,18 @@
   "findCount": "{n, plural, one{{n} result} other{{n} results}}",
   "@findCount": {"placeholders": {"n": {"type": "int"}}},
   "findOpenFile": "Open {name}, {origin}",
-  "@findOpenFile": {"placeholders": {"name": {"type": "String"}, "origin": {"type": "String"}}}
+  "@findOpenFile": {"placeholders": {"name": {"type": "String"}, "origin": {"type": "String"}}},
+  "copyAction": "Copy",
+  "copiedAction": "Copied",
+  "shareAction": "Share…",
+  "copyAll": "Copy all",
+  "copyAnswer": "Copy answer",
+  "copyBlock": "Copy text block",
+  "shareAnswer": "Share answer",
+  "shareBlock": "Share text block",
+  "shareFile": "Share file",
+  "freeSteps": "Free AI is almost used up for today: {n, plural, one{{n} step} other{{n} steps}} left. Full again at {time}.",
+  "freeStepsEmpty": "The free AI is used up for today. Requests are kept and go on at {time}.",
+  "@freeSteps": {"placeholders": {"n": {"type": "int"}, "time": {"type": "String"}}},
+  "@freeStepsEmpty": {"placeholders": {"time": {"type": "String"}}}
 }

@@ -126,7 +126,7 @@ fn what_is_shown_of_a_request_reads_as_in_the_chat() {
     assert_eq!(snippets(&find(&desk, "invitation")), [asked]);
     assert_eq!(
         snippets(&find(&desk, "rini")),
-        ["…By city, see the map: Name, City Rini, Solo"]
+        ["…By city, see the map: Name, City; Rini, Solo"]
     );
 }
 

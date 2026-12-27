@@ -47,7 +47,11 @@ Future<void> main() async {
           host,
           authority: () => settings.authorityGeneration,
         ),
-        open: opensIn(Directory('${support.path}/opened')),
+        share: mac ? shareOnMac : null,
+        open: opensIn(
+          Directory('${support.path}/opened'),
+          sharer: mac ? shareOnMac : null,
+        ),
         keep: const LocalKeeper(),
         browse: (address) => Process.run('/usr/bin/open', ['$address']),
         tidy: mac ? (handles) => tidyInbox(inbox, drafts, handles) : null,
