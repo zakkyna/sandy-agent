@@ -6,6 +6,8 @@ The [current handoff](../../../CONTEXT.txt) records actual delivery. This propos
 
 ## The experience
 
+**First architectural priority.** Keep the main conversation useful over long histories at a bounded cost per step. Offer optional project chats and channels. Keep task continuity and memory under host control. The [memory and context design](2026-12-27-sandy-continuous-context.md) defines scope, corrections, retrieval, budgets and acceptance checks.
+
 People should be able to ask for a result in ordinary language, correct it and come back from a phone. They can begin without choosing a model or setting up tools. People who already use several assistants can bring their ways of working and inspect the choices Sandy makes.
 
 **Owner direction.** Support open-ended digital work by composing capabilities. A new request must be expressible without a new task type, prompt branch, screen or predefined workflow. Examples belong in research and tests. They never define which jobs the product accepts. The practical boundary is what the available tools, evidence, permissions, time and budget support.
