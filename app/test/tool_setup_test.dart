@@ -91,6 +91,7 @@ VoidCallback? _action(WidgetTester tester, String key) =>
     tester.widget<TextButton>(byKey(key)).onPressed;
 
 void main() {
+  // Owner U37, U40. Host and app agree on every tool exchange.
   test('host and app agree on every tool exchange and command', () {
     final chat = decodeReply(_example(0)) as ChatReply;
     final work = chat.turns.single.work!;
@@ -140,6 +141,7 @@ void main() {
     expect(decodeReply(renamed), isA<ChatReply>());
   });
 
+  // Misuse. A missing fact or broader effect never enables approval.
   test('a missing fact or broader effect never enables the decision', () {
     void refused(void Function(_Json chat, _Json question) change) {
       final reply = _example(0);
@@ -196,6 +198,7 @@ void main() {
     }
   });
 
+  // Owner U37, U40. Setup keeps every fact across language changes.
   testWidgets('setup keeps every fact when the language changes', (
     tester,
   ) async {
@@ -247,6 +250,7 @@ void main() {
     expect(host.removals, isEmpty);
   });
 
+  // Owner U37, U40. People using large text can read the details and decline.
   testWidgets('200% Indonesian at 360px can decline after inspecting details', (
     tester,
   ) async {
@@ -258,6 +262,7 @@ void main() {
     expect(byKey(_remove), findsNothing);
   });
 
+  // Fault. An expired question cannot be approved.
   testWidgets('an expired question cannot be approved', (tester) async {
     final chat = _chat(0);
     _preview(chat)['expiresAt'] = 1;
@@ -268,6 +273,7 @@ void main() {
     expect(host.answers.single['answer'], 'no');
   });
 
+  // Fault. Offline or replaced cards cannot reuse an old press.
   testWidgets(
     'offline, unsupported and replaced cards cannot reuse an old press',
     (tester) async {
@@ -296,6 +302,7 @@ void main() {
     },
   );
 
+  // Misuse. A held press cannot approve a changed file on release.
   testWidgets('a held finger cannot approve a different file on release', (
     tester,
   ) async {
@@ -316,6 +323,7 @@ void main() {
     expect(host.answers.single['expectedRevision'], '2');
   });
 
+  // Misuse. Removal consent does not carry to another release.
   testWidgets('removal consent does not carry over to another release', (
     tester,
   ) async {
@@ -340,6 +348,7 @@ void main() {
     expect(host.removals.single['digest'], digestB);
   });
 
+  // Fault U04. A lost reply still needs a fresh decision for a new revision.
   testWidgets(
     'a newly reviewed revision needs a fresh decision even after a lost reply',
     (tester) async {
@@ -364,6 +373,7 @@ void main() {
     },
   );
 
+  // Fault U04. After a lost reply, repeated presses use one decision.
   testWidgets(
     'double presses and retries use one decision after a lost reply',
     (tester) async {
@@ -386,6 +396,7 @@ void main() {
     },
   );
 
+  // Owner U37, U40. Removal can be canceled and names one release.
   testWidgets(
     'removal can be canceled and identifies one release after switching languages',
     (tester) async {
@@ -410,6 +421,7 @@ void main() {
     },
   );
 
+  // Fault U04. Retrying an unconfirmed removal reuses the same ID.
   testWidgets(
     'a receipt alone cannot confirm removal, retries use the same command',
     (tester) async {
@@ -431,6 +443,7 @@ void main() {
     },
   );
 
+  // Fault. A restore dismisses removal and ignores a late response.
   testWidgets('a restore dismisses removal and ignores a late response', (
     tester,
   ) async {
