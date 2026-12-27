@@ -154,9 +154,13 @@ The person never names a tool. The brain notices that something is missing. Sand
 
 ## 5. Using it
 
-**Writing.** A growing text box, **+**, a microphone and Send. People can add any file, keep typing while Sandy works, send the next message, which waits its turn, or press Stop. The [chat design](docs/chat-composer.md) has the details.
+**Writing.** A growing text box, **+**, a microphone and Send. People can add any file, keep typing while Sandy works, send the next message, which becomes a task of its own, or press Stop. The [chat design](docs/chat-composer.md) has the details.
 
-**One chat.** General is a private conversation. A person can make a topic when they want one. On return they see what is ready and what needs an answer. Reading a question does not answer it.
+<a id="one-chat-several-tasks"></a>
+
+**One chat, several tasks.** A person writes everything in one conversation and never manages sessions. Every request is a task of its own, and up to three are worked on at the same time. Someone asks for a trip plan, then for a letter, then for a comparison of two phones: all three begin at once, and the box stays free for the next one. When a request needs what an earlier one makes, or corrects it, the brain says so and that task waits for the other. No rule about words decides this. A list beside the chat names every task, what it is doing now, how long it has taken and which one needs an answer. Stop ends one task and leaves the others alone. Files of tasks side by side never replace each other.
+
+**Coming back.** General is a private conversation. A person can make a topic when they want one. On return they see what is ready and what needs an answer. Reading a question does not answer it.
 
 **Finding work again.** A person finds a file by name or by what it was about, and an older version still opens.
 

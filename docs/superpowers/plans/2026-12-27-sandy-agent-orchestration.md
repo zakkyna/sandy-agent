@@ -34,6 +34,17 @@ The three primary acceptance targets are **Codex, Claude Code and Antigravity**.
 
 One remaining shared request must not be spent twice. A late worker must not replace a correction. A new service must not inherit the first recipient's grant. A lost response must not duplicate a delivery. A project lock must survive language changes, restarts and quota exhaustion. The tests below cover these failures.
 
+## Several tasks from one chat
+
+**The owner, 28 December 2026,** with a picture of Claude Duet: "I chat in one conversation only, and there are tasks that are worked on in parallel. I want Sandy to have that capability too." They had said it before. This plan had put parallel work last, inside step 5, and the specification said that the next message waits its turn. That was the wrong reading. It comes before the installed agents below, because it helps with any brain and needs no other agent.
+
+What it means is written in the [specification](../../../SANDY-AGENT.md#one-chat-several-tasks). It is separate from splitting one request among several agents, which stays in steps 4 and 5.
+
+- [x] Host: three workers, one job each, live words for each job, waiting for an earlier task, files kept apart, Stop for one task. Tests in `crates/host/tests/parallel.rs`.
+- [ ] App: every task shows its own state and its own Stop. A list beside the chat, or behind one line on a phone.
+- [ ] Try it with a real connected brain. Measure how often it waits when it should and when it should not, in both languages. The tests use prepared answers and say nothing about that.
+- [ ] The free AI without an account answers its messages one after another. Decide after the first try by a person whether that has to change.
+
 ## M3 implementation order
 
 Each checkbox represents work still to do. Add the named test first, demonstrate the failure, implement the smallest slice, rerun the focused tests and commit the verified change on its own branch. Under `crates/host/tests`, run a named Rust test with `cargo test --locked -p sandy-host --test native_agents <name> -- --exact`. Run the Dart checks from `app` with `flutter test test/agents_test.dart test/limits_test.dart test/language_test.dart`. Keep live trials opt-in and separate from credential-free CI.
