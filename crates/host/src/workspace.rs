@@ -1,6 +1,6 @@
 use crate::brains::{Connect, Connection};
 use crate::files::artifacts::{Files, private_dir};
-use crate::store::Store;
+use crate::store::{Response, Store};
 use crate::tools::search::READERS;
 use crate::writing::Writing;
 use nix::unistd::Uid;
@@ -239,6 +239,9 @@ fn open(
         .id("ws_")
         .and_then(|workspace_id| ids.id("host_").map(|host_id| (workspace_id, host_id)));
     let store = Store::open(&path, opened_at, new_ids, hook)?;
+    store
+        .recover_sends(directory, ids.as_ref(), opened_at)
+        .map_err(|_| io::Error::other("cannot check simulation history"))?;
     let files = Files::new(directory)?;
     files.remove_stale_partials(opened_at, PARTIAL_AGE)?;
     // Nothing is being stored yet, so what nothing names can go at once. A file
@@ -402,7 +405,10 @@ impl Workspace {
             })
             .collect();
         // A device compares revisions to see whether its view changed.
+        let (simulated_sends, send_held) = self.store.simulations(&channel_id)?;
         let revision = if turns.is_empty()
+            && simulated_sends.is_empty()
+            && !send_held
             && brain.state == (BrainState::Missing { problem: None })
             && search.state == SearchState::Ask
             && schedules.is_empty()
@@ -410,9 +416,17 @@ impl Workspace {
         {
             "0".into()
         } else {
-            serde_json::to_vec(&(&turns, &brain, &search, &schedules, &ways))
-                .map(|shown| hex(&shown))
-                .map_err(|_| RefusalCode::StorageUnavailable)?
+            serde_json::to_vec(&(
+                &turns,
+                &brain,
+                &search,
+                &schedules,
+                &ways,
+                &simulated_sends,
+                send_held,
+            ))
+            .map(|shown| hex(&shown))
+            .map_err(|_| RefusalCode::StorageUnavailable)?
         };
         Ok(ChatView {
             channel_id,
@@ -422,6 +436,8 @@ impl Workspace {
             search: Some(search),
             schedules,
             ways,
+            simulated_sends,
+            send_held,
             turns,
         })
     }
@@ -529,6 +545,18 @@ impl Workspace {
         }
         reply
     }
+    fn respond(&self, session: &Session, response: Response<'_>) -> Reply {
+        match self
+            .store
+            .answer_question(session, response, self.ids.id("chg_"), self.clock.now())
+        {
+            Ok(receipt) => Reply::Accepted {
+                protocol: PROTOCOL,
+                receipt,
+            },
+            Err(code) => Reply::refused(code),
+        }
+    }
     fn answer(&self, session: &Session, request: Result<Request, RefusalCode>) -> Reply {
         match request {
             Ok(Request::Query(query)) => self.query(session, query),
@@ -583,18 +611,8 @@ impl Workspace {
                     Err(code) => Reply::refused(code),
                 }
             }
-            Ok(Request::AnswerQuestion(request)) => match self.store.answer_question(
-                session,
-                &request,
-                self.ids.id("chg_"),
-                self.clock.now(),
-            ) {
-                Ok(receipt) => Reply::Accepted {
-                    protocol: PROTOCOL,
-                    receipt,
-                },
-                Err(code) => Reply::refused(code),
-            },
+            Ok(Request::AnswerQuestion(r)) => self.respond(session, Response::Answer(&r)),
+            Ok(Request::ReviseSend(r)) => self.respond(session, Response::Revise(&r)),
             Ok(Request::ForgetRequest(request)) => {
                 let result = self
                     .store

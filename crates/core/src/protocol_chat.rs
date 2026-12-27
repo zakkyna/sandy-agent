@@ -1,6 +1,7 @@
 use crate::agent::Trouble;
 use crate::policy::gate::Kind;
 use crate::policy::internet::{Question, SearchState};
+use crate::policy::simulation::{SimulatedSend, Simulation};
 use crate::protocol::{MessagePart, ProtocolVersion};
 use crate::work::state::WorkState;
 use serde::{Deserialize, Serialize};
@@ -25,6 +26,10 @@ pub struct ChatView {
     pub schedules: Vec<ScheduleView>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub ways: Vec<WayView>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub simulated_sends: Vec<SimulatedSend>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub send_held: bool,
     pub turns: Vec<Turn>,
 }
 
@@ -137,7 +142,14 @@ pub struct WorkView {
 pub struct QuestionView {
     pub question_id: String,
     #[serde(flatten)]
-    pub question: Question,
+    pub question: Action,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(untagged)]
+pub enum Action {
+    Internet(Question),
+    Simulation(Simulation),
 }
 
 /// What Sandy is doing now. The app writes the sentence.

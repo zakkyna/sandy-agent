@@ -8,7 +8,9 @@ pub(crate) mod journal;
 pub(crate) mod migrate;
 pub use migrate::Newer;
 mod questions;
+pub(crate) use questions::Response;
 mod schedules;
+pub(crate) mod sends;
 pub use schedules::Schedule;
 mod ways;
 pub use ways::Way;
@@ -497,7 +499,7 @@ impl Store {
 
 /// The newest migration that [`quiet`] was checked against. Kept ways stay as
 /// they are: they permit nothing and start nothing.
-pub const QUIET_CHECKED_MIGRATION: i64 = 13;
+pub const QUIET_CHECKED_MIGRATION: i64 = 14;
 
 /// Makes a copy of the workspace safe to open: no permission is left in it and no
 /// job goes on by itself. The person sees what they saw before.
@@ -505,6 +507,11 @@ pub fn quiet(db: &mut Connection, new_authority: &str) -> rusqlite::Result<()> {
     db.pragma_update(None, "secure_delete", true)?;
     db.pragma_update(None, "foreign_keys", true)?;
     let tx = db.transaction()?;
+    // A backup grants nothing. The local dispatch record is checked on open.
+    tx.execute(
+        "UPDATE simulated_sends SET status='canceled' WHERE status IN ('waiting','queued')",
+        [],
+    )?;
     let jobs: Vec<String> = {
         let mut statement =
             tx.prepare("SELECT id FROM work WHERE state NOT IN ('finished','stopped')")?;

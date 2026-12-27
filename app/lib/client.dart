@@ -60,6 +60,31 @@ Map<String, Object?> answerQuestion({
   'answer': yes ? 'yes' : 'no',
 };
 
+/// New words for a simulated send that waits for a yes. The host voids the old
+/// question and shows a new one, so a yes is always to the words shown. Blank
+/// words are not a message.
+Map<String, Object?> reviseSend({
+  required String commandId,
+  required String authorityGeneration,
+  required String questionId,
+  required String expectedRevision,
+  required String text,
+}) {
+  final problem = sendTextProblem(text);
+  if (problem != null) {
+    throw ArgumentError.value(text, 'text', problem.name);
+  }
+  return {
+    'protocol': {'major': 1, 'minor': 0},
+    'operation': 'ReviseSend',
+    'commandId': commandId,
+    'authorityGeneration': authorityGeneration,
+    'questionId': questionId,
+    'expectedRevision': expectedRevision,
+    'text': text,
+  };
+}
+
 /// Turns search on or off. The reply is the chat.
 Map<String, Object?> controlSearch({
   required String authorityGeneration,
@@ -580,9 +605,14 @@ enum Trouble {
 enum Why { first, private, composed, file }
 
 /// Something that waits for the person's yes or no.
-sealed class Question {
-  const Question(this.questionId, this.why);
+sealed class PendingQuestion {
+  const PendingQuestion(this.questionId);
   final String questionId;
+}
+
+/// What may go to the internet, and why Sandy asks.
+sealed class Question extends PendingQuestion {
+  const Question(super.questionId, this.why);
   final Why why;
 }
 
@@ -621,6 +651,72 @@ class AddressQuestion extends Question {
 
   /// The file the address stands in, when it does.
   final String? file;
+}
+
+/// A file that goes with a simulated send.
+class SendAttachment {
+  const SendAttachment(this.name, this.size, this.digest);
+  final String name, digest;
+  final int size;
+}
+
+/// All that a yes to a simulated send covers. Only invented addresses and no
+/// charge can be decoded into it; anything else is unreadable, so it is never
+/// something to approve.
+class SendDetails {
+  const SendDetails({
+    required this.account,
+    required this.recipients,
+    required this.text,
+    required this.attachments,
+    required this.expiresAt,
+    required this.mayHaveSent,
+  });
+  final String account, text;
+  final List<String> recipients;
+  final List<SendAttachment> attachments;
+
+  /// The yes holds until then.
+  final DateTime expiresAt;
+
+  /// An earlier try of the same send may have gone out already.
+  final bool mayHaveSent;
+
+  /// The cost is always nothing: a charge cannot be decoded.
+  num get cost => 0;
+
+  bool expired(DateTime now) => !now.isBefore(expiresAt);
+}
+
+/// May this message be sent, to these people, with these files? Not a
+/// [Question]: the screens that word those do not know it, so none shows it as
+/// one of theirs.
+class SendQuestion extends PendingQuestion {
+  const SendQuestion(super.questionId, this.send);
+  final SendDetails send;
+}
+
+enum SendStatus { accepted, declined, canceled, uncertain }
+
+/// What became of a send at the fake service. Only [SendStatus.accepted] with
+/// its message and words says the service took it.
+class SimulatedSend {
+  const SimulatedSend(
+    this.questionId,
+    this.at,
+    this.status, {
+    this.messageId,
+    this.preview,
+  });
+  final String questionId;
+  final DateTime at;
+  final SendStatus status;
+
+  /// Missing after an older backup returned.
+  final String? messageId;
+
+  /// The words that were asked about. Missing after an older backup returned.
+  final SendDetails? preview;
 }
 
 /// Whether Sandy may search. [ask] means it asks before the first search.
@@ -704,7 +800,7 @@ class WorkItem {
   final String? writing;
 
   /// What waits for a yes or no. Answered ones are not among them.
-  final List<Question> questions;
+  final List<PendingQuestion> questions;
   final Doing? doing;
 
   /// Since when that has lasted, while the job is worked on.
@@ -823,7 +919,18 @@ class ChatReply extends HostReply {
     this.search,
     this.schedules = const [],
     this.ways = const [],
+    this.simulatedSends = const [],
+    this.sendHeld = false,
   });
+  final List<SimulatedSend> simulatedSends;
+
+  /// The program holds every send until its history is made whole.
+  final bool sendHeld;
+
+  /// A send may be said yes to only when nothing holds sends and its yes has
+  /// not run out.
+  bool mayApproveSend(SendQuestion question, DateTime now) =>
+      !sendHeld && !question.send.expired(now);
   final List<Schedule> schedules;
   final List<Way> ways;
   final String revision;
@@ -965,6 +1072,15 @@ HostReply decodeReply(Object? json) {
                 in ((json['chat'] as Map)['ways'] as List? ?? const []))
               ?_keptWay(item),
           ],
+          simulatedSends: [
+            for (final item
+                in _as<List<Object?>?>(
+                      (json['chat'] as Map)['simulatedSends'],
+                    ) ??
+                    const [])
+              _simulatedSend(item),
+          ],
+          sendHeld: _as<bool?>((json['chat'] as Map)['sendHeld']) ?? false,
         ),
       );
     }
@@ -1193,9 +1309,13 @@ WorkItem _workItem(Map<Object?, Object?> item) {
   final goOnAt = _as<int?>(item['goOnAt']);
   final since = _as<int?>(item['since']);
   final began = _as<int?>(item['began']);
+  final asking = _as<List<Object?>?>(item['questions']) ?? const [];
   final questions = [
-    for (final asked in _as<List<Object?>?>(item['questions']) ?? const [])
-      _question(asked),
+    for (final asked in asking)
+      if (asked is Map && asked['kind'] == 'send')
+        _sendQuestion(asked)
+      else
+        _question(asked),
   ];
   // Nothing to say yes or no to would stand still for good.
   if (state == 'needs_permission' && questions.isEmpty) {
@@ -1217,6 +1337,152 @@ WorkItem _workItem(Map<Object?, Object?> item) {
     until: until == null ? null : DateTime.fromMillisecondsSinceEpoch(until),
     goOnAt: goOnAt == null ? null : DateTime.fromMillisecondsSinceEpoch(goOnAt),
     questions: questions,
+  );
+}
+
+/// The longest message, in characters as the host counts them (code points).
+const maxSendText = 8000;
+const _mostRecipients = 20;
+const _mostFiles = 10;
+const _dummyAccount = 'sandy@example.invalid';
+
+/// What keeps words from being a simulated message. One source for the editor,
+/// [reviseSend] and the decoder, in step with `readable` in the core.
+enum SendTextProblem { blank, hidden, tooLong }
+
+/// Characters nobody sees, or that change how the others read: the same ranges
+/// as `invisible` in the core, controls included.
+bool _invisible(int c) =>
+    c < 0x20 ||
+    (c >= 0x7f && c <= 0x9f) ||
+    c == 0xad ||
+    c == 0x34f ||
+    c == 0x61c ||
+    c == 0x115f ||
+    c == 0x1160 ||
+    c == 0x17b4 ||
+    c == 0x17b5 ||
+    (c >= 0x180b && c <= 0x180f) ||
+    (c >= 0x200b && c <= 0x200f) ||
+    (c >= 0x2028 && c <= 0x202e) ||
+    (c >= 0x2060 && c <= 0x206f) ||
+    c == 0x2800 ||
+    c == 0x3164 ||
+    (c >= 0xfe00 && c <= 0xfe0f) ||
+    c == 0xfeff ||
+    c == 0xffa0 ||
+    (c >= 0xfff0 && c <= 0xfffb) ||
+    (c >= 0x1bca0 && c <= 0x1bca3) ||
+    (c >= 0x1d173 && c <= 0x1d17a) ||
+    (c >= 0xe0000 && c <= 0xe0fff);
+
+/// A half of a surrogate pair standing alone cannot be written as UTF-8.
+bool _lone(int c) => c >= 0xd800 && c <= 0xdfff;
+
+/// How many characters in [text] the host would refuse: a new line and a tab
+/// are text, every other invisible or control character is not.
+int hiddenIn(String text) => text.runes
+    .where((c) => c != 0x0a && c != 0x09 && (_invisible(c) || _lone(c)))
+    .length;
+
+/// Null when [text] may be the words of a simulated message. Nothing is cut or
+/// cleaned: what is refused is said, and the person decides.
+SendTextProblem? sendTextProblem(String text) {
+  if (text.trim().isEmpty) return SendTextProblem.blank;
+  if (hiddenIn(text) > 0) return SendTextProblem.hidden;
+  if (text.runes.length > maxSendText) return SendTextProblem.tooLong;
+  return null;
+}
+
+final _inventedAddress = RegExp(
+  r'^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}@[eE][xX][aA][mM][pP][lL][eE]\.[iI][nN][vV][aA][lL][iI][dD]$',
+);
+final _digest = RegExp(r'^sha256:[0-9a-f]{64}$');
+
+/// Only an invented address is readable. A real one is never approvable.
+String _invented(Object? value) =>
+    value is String && _inventedAddress.hasMatch(value)
+    ? value
+    : throw const FormatException('not an invented address');
+
+SendDetails _sendDetails(Map<Object?, Object?> send) {
+  final text = _as<String>(send['text']);
+  if (sendTextProblem(text) != null) {
+    throw const FormatException('text');
+  }
+  final recipients = [
+    for (final to in _as<List<Object?>>(send['recipients'])) _invented(to),
+  ];
+  if (recipients.isEmpty ||
+      recipients.length > _mostRecipients ||
+      recipients.map((to) => to.toLowerCase()).toSet().length !=
+          recipients.length) {
+    throw const FormatException('recipients');
+  }
+  // The only account there is. Any other is not what a yes would cover.
+  if (_invented(send['account']) != _dummyAccount) {
+    throw const FormatException('account');
+  }
+  // Any charge, or one that is not a number, is not a send to approve.
+  final cost = send['cost'];
+  if (cost is! num || cost != 0) throw const FormatException('charge');
+  final expiresAt = _as<int>(send['expiresAt']);
+  if (expiresAt <= 0) throw const FormatException('expiry');
+  final attachments = [
+    for (final file in _as<List<Object?>>(send['attachments']))
+      _sendAttachment(_as<Map<Object?, Object?>>(file)),
+  ];
+  if (attachments.length > _mostFiles ||
+      attachments.map((file) => file.name).toSet().length !=
+          attachments.length) {
+    throw const FormatException('attachments');
+  }
+  return SendDetails(
+    account: _dummyAccount,
+    recipients: recipients,
+    text: text,
+    attachments: attachments,
+    expiresAt: DateTime.fromMillisecondsSinceEpoch(expiresAt),
+    mayHaveSent: _as<bool>(send['mayHaveSent']),
+  );
+}
+
+SendAttachment _sendAttachment(Map<Object?, Object?> file) {
+  final name = _as<String>(file['name']);
+  final size = _as<int>(file['size']);
+  final digest = _as<String>(file['digest']);
+  if (name.trim().isEmpty ||
+      name.contains('/') ||
+      name.contains('\\') ||
+      name.runes.any((c) => _invisible(c) || _lone(c)) ||
+      size < 0 ||
+      !_digest.hasMatch(digest)) {
+    throw const FormatException('attachment');
+  }
+  return SendAttachment(name, size, digest);
+}
+
+SendQuestion _sendQuestion(Object? json) {
+  final asked = _as<Map<Object?, Object?>>(json);
+  return SendQuestion(_as<String>(asked['questionId']), _sendDetails(asked));
+}
+
+SimulatedSend _simulatedSend(Object? json) {
+  final item = _as<Map<Object?, Object?>>(json);
+  final status = _as<SendStatus>(SendStatus.values.asNameMap()[item['status']]);
+  final messageId = _as<String?>(item['messageId']);
+  final preview = _as<Map<Object?, Object?>?>(item['preview']);
+  // Taken by the service is said only with what was taken and under which
+  // message.
+  if (status == SendStatus.accepted && (messageId == null || preview == null)) {
+    throw const FormatException('accepted without its record');
+  }
+  return SimulatedSend(
+    _as<String>(item['questionId']),
+    DateTime.fromMillisecondsSinceEpoch(_as<int>(item['at'])),
+    status,
+    messageId: messageId,
+    preview: preview == null ? null : _sendDetails(preview),
   );
 }
 

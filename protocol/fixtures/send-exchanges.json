@@ -1,0 +1,74 @@
+[
+  {
+    "name": "the original simulation in Indonesian",
+    "origin": "Use U45: check each recipient, cost and file",
+    "request": {"protocol":{"major":1,"minor":0},"operation":"GetChat","channelId":"general"},
+    "reply": {"status":"ok","protocol":{"major":1,"minor":0},"chat":{"channelId":"general","revision":"rev_1","authorityGeneration":"1","brain":{"state":"ready","with":"test"},"turns":[{"messageId":"msg_1","parts":[{"kind":"text","text":"Tolong kirim catatan rapat.","marks":[]}],"work":{"workId":"wrk_1","state":"needs_permission","revision":"1","questions":[{"questionId":"qst_1","kind":"send","account":"sandy@example.invalid","recipients":["ayu@example.invalid","ari@example.invalid"],"text":"Catatan rapat\nRabu pukul 10.","attachments":[{"name":"catatan.txt","size":5,"digest":"sha256:c8bb596f694568d42b0da23d8960419fc051b45997187ab6f00514f7f450f5be"}],"cost":0,"expiresAt":1900000900000,"mayHaveSent":false}]}}]}}
+  },
+  {
+    "name": "edit before approval",
+    "origin": "Use U45: change the day",
+    "request": {"protocol":{"major":1,"minor":0},"operation":"ReviseSend","commandId":"edit","authorityGeneration":"1","questionId":"qst_1","expectedRevision":"1","text":"Catatan rapat\nKamis pukul 10."},
+    "reply": {"status":"ok","protocol":{"major":1,"minor":0},"receipt":{"commandId":"edit","change":"chg_edit","work":[{"workId":"wrk_1","state":"needs_permission"}],"interpretation":"applied","applied":["wrk_1"],"held":[]}}
+  },
+  {
+    "name": "fresh preview for the edited words",
+    "origin": "Use U45: check what changed",
+    "request": {"protocol":{"major":1,"minor":0},"operation":"GetChat","channelId":"general"},
+    "reply": {"status":"ok","protocol":{"major":1,"minor":0},"chat":{"channelId":"general","revision":"rev_3","authorityGeneration":"1","brain":{"state":"ready","with":"test"},"turns":[{"messageId":"msg_1","parts":[{"kind":"text","text":"Tolong kirim catatan rapat.","marks":[]}],"work":{"workId":"wrk_1","state":"needs_permission","revision":"1","questions":[{"questionId":"qst_2","kind":"send","account":"sandy@example.invalid","recipients":["ayu@example.invalid","ari@example.invalid"],"text":"Catatan rapat\nKamis pukul 10.","attachments":[{"name":"catatan.txt","size":5,"digest":"sha256:c8bb596f694568d42b0da23d8960419fc051b45997187ab6f00514f7f450f5be"}],"cost":0,"expiresAt":1900000900000,"mayHaveSent":false}]}}]}}
+  },
+  {
+    "name": "the first screen still shows the old words",
+    "origin": "Fault U04: a late yes",
+    "request": {"protocol":{"major":1,"minor":0},"operation":"AnswerQuestion","commandId":"late","authorityGeneration":"1","questionId":"qst_1","expectedRevision":"1","answer":"yes"},
+    "reply": {"status":"refused","protocol":{"major":1,"minor":0},"code":"conflict"}
+  },
+  {
+    "name": "yes to exactly the revised words",
+    "origin": "Use U45: approve on the second screen",
+    "request": {"protocol":{"major":1,"minor":0},"operation":"AnswerQuestion","commandId":"yes","authorityGeneration":"1","questionId":"qst_2","expectedRevision":"1","answer":"yes"},
+    "reply": {"status":"ok","protocol":{"major":1,"minor":0},"receipt":{"commandId":"yes","change":"chg_yes","work":[{"workId":"wrk_1","state":"pending"}],"interpretation":"applied","applied":["wrk_1"],"held":[]}}
+  },
+  {
+    "name": "simulated send accepted",
+    "origin": "Use U45: the simulator accepted the revised words",
+    "request": {"protocol":{"major":1,"minor":0},"operation":"GetChat","channelId":"general"},
+    "reply": {"status":"ok","protocol":{"major":1,"minor":0},"chat":{"channelId":"general","revision":"rev_6","authorityGeneration":"1","brain":{"state":"ready","with":"test"},"simulatedSends":[{"messageId":"msg_1","questionId":"qst_2","at":1900000001000,"status":"accepted","preview":{"account":"sandy@example.invalid","recipients":["ayu@example.invalid","ari@example.invalid"],"text":"Catatan rapat\nKamis pukul 10.","attachments":[{"name":"catatan.txt","size":5,"digest":"sha256:c8bb596f694568d42b0da23d8960419fc051b45997187ab6f00514f7f450f5be"}],"cost":0,"expiresAt":1900000900000,"mayHaveSent":false}}],"turns":[{"messageId":"msg_1","parts":[{"kind":"text","text":"Tolong kirim catatan rapat.","marks":[]}],"work":{"workId":"wrk_1","state":"finished","revision":"1"}}]}}
+  },
+  {
+    "name": "simulated send declined",
+    "origin": "Use U38: nothing leaves after a no",
+    "request": {"protocol":{"major":1,"minor":0},"operation":"GetChat","channelId":"general"},
+    "reply": {"status":"ok","protocol":{"major":1,"minor":0},"chat":{"channelId":"general","revision":"rev_7","authorityGeneration":"1","brain":{"state":"ready","with":"test"},"simulatedSends":[{"messageId":"msg_1","questionId":"qst_2","at":1900000001000,"status":"declined","preview":{"account":"sandy@example.invalid","recipients":["ayu@example.invalid","ari@example.invalid"],"text":"Catatan rapat\nKamis pukul 10.","attachments":[{"name":"catatan.txt","size":5,"digest":"sha256:c8bb596f694568d42b0da23d8960419fc051b45997187ab6f00514f7f450f5be"}],"cost":0,"expiresAt":1900000900000,"mayHaveSent":false}}],"turns":[{"messageId":"msg_1","parts":[{"kind":"text","text":"Tolong kirim catatan rapat.","marks":[]}],"work":{"workId":"wrk_1","state":"finished","revision":"1"}}]}}
+  },
+  {
+    "name": "simulated send canceled",
+    "origin": "Use U34: stop before submission",
+    "request": {"protocol":{"major":1,"minor":0},"operation":"GetChat","channelId":"general"},
+    "reply": {"status":"ok","protocol":{"major":1,"minor":0},"chat":{"channelId":"general","revision":"rev_8","authorityGeneration":"1","brain":{"state":"ready","with":"test"},"simulatedSends":[{"messageId":"msg_1","questionId":"qst_2","at":1900000001000,"status":"canceled","preview":{"account":"sandy@example.invalid","recipients":["ayu@example.invalid","ari@example.invalid"],"text":"Catatan rapat\nKamis pukul 10.","attachments":[{"name":"catatan.txt","size":5,"digest":"sha256:c8bb596f694568d42b0da23d8960419fc051b45997187ab6f00514f7f450f5be"}],"cost":0,"expiresAt":1900000900000,"mayHaveSent":false}}],"turns":[{"messageId":"msg_1","parts":[{"kind":"text","text":"Tolong kirim catatan rapat.","marks":[]}],"work":{"workId":"wrk_1","state":"finished","revision":"1"}}]}}
+  },
+  {
+    "name": "simulated send uncertain",
+    "origin": "Fault U04: the reply was lost",
+    "request": {"protocol":{"major":1,"minor":0},"operation":"GetChat","channelId":"general"},
+    "reply": {"status":"ok","protocol":{"major":1,"minor":0},"chat":{"channelId":"general","revision":"rev_9","authorityGeneration":"1","brain":{"state":"ready","with":"test"},"simulatedSends":[{"messageId":"msg_1","questionId":"qst_2","at":1900000001000,"status":"uncertain","preview":{"account":"sandy@example.invalid","recipients":["ayu@example.invalid","ari@example.invalid"],"text":"Catatan rapat\nKamis pukul 10.","attachments":[{"name":"catatan.txt","size":5,"digest":"sha256:c8bb596f694568d42b0da23d8960419fc051b45997187ab6f00514f7f450f5be"}],"cost":0,"expiresAt":1900000900000,"mayHaveSent":false}}],"turns":[{"messageId":"msg_1","parts":[{"kind":"text","text":"Tolong kirim catatan rapat.","marks":[]}],"work":{"workId":"wrk_1","state":"finished","revision":"1"}}]}}
+  },
+  {
+    "name": "a new approval warns of the earlier uncertainty",
+    "origin": "Fault U04: ask again with changed text",
+    "request": {"protocol":{"major":1,"minor":0},"operation":"GetChat","channelId":"general"},
+    "reply": {"status":"ok","protocol":{"major":1,"minor":0},"chat":{"channelId":"general","revision":"rev_10","authorityGeneration":"1","brain":{"state":"ready","with":"test"},"turns":[{"messageId":"msg_1","parts":[{"kind":"text","text":"Tolong kirim catatan rapat.","marks":[]}],"work":{"workId":"wrk_1","state":"needs_permission","revision":"1","questions":[{"questionId":"qst_3","kind":"send","account":"sandy@example.invalid","recipients":["ayu@example.invalid","ari@example.invalid"],"text":"Please check the minutes attached.","attachments":[{"name":"catatan.txt","size":5,"digest":"sha256:c8bb596f694568d42b0da23d8960419fc051b45997187ab6f00514f7f450f5be"}],"cost":0,"expiresAt":1900000900000,"mayHaveSent":true}]}}]}}
+  },
+  {
+    "name": "an older backup lacks the message",
+    "origin": "Fault U18: a dispatch record survived restore",
+    "request": {"protocol":{"major":1,"minor":0},"operation":"GetChat","channelId":"general"},
+    "reply": {"status":"ok","protocol":{"major":1,"minor":0},"chat":{"channelId":"general","revision":"rev_11","authorityGeneration":"1","brain":{"state":"ready","with":"test"},"simulatedSends":[{"questionId":"qst_2","at":1900000001000,"status":"uncertain"}],"turns":[]}}
+  },
+  {
+    "name": "unresolved recovery history",
+    "origin": "Fault U18: a gap holds all simulations",
+    "request": {"protocol":{"major":1,"minor":0},"operation":"GetChat","channelId":"general"},
+    "reply": {"status":"ok","protocol":{"major":1,"minor":0},"chat":{"channelId":"general","revision":"rev_12","authorityGeneration":"1","brain":{"state":"ready","with":"test"},"sendHeld":true,"turns":[]}}
+  }
+]

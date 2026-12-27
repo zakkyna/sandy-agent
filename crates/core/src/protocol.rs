@@ -23,6 +23,7 @@ pub enum Request {
     SubmitMessage(Box<SubmitMessage>),
     ControlWork(Box<crate::protocol_control::ControlWork>),
     AnswerQuestion(Box<crate::protocol_control::AnswerQuestion>),
+    ReviseSend(Box<crate::protocol_control::ReviseSend>),
     ControlSearch(Box<crate::protocol_control::ControlSearch>),
     ControlSchedule(Box<crate::protocol_control::ControlSchedule>),
     ControlWay(Box<crate::protocol_control::ControlWay>),
@@ -525,6 +526,23 @@ pub fn decode_request(bytes: &[u8]) -> Result<Request, RefusalCode> {
                 return Err(RefusalCode::InvalidRequest);
             }
             Ok(Request::AnswerQuestion(Box::new(request)))
+        }
+        "ReviseSend" => {
+            let request: crate::protocol_control::ReviseSend =
+                serde_json::from_value(value).map_err(|_| RefusalCode::InvalidRequest)?;
+            if ![
+                &request.command_id,
+                &request.authority_generation,
+                &request.question_id,
+                &request.expected_revision,
+            ]
+            .into_iter()
+            .all(|id| valid_id(id))
+                || !crate::policy::simulation::readable(&request.text)
+            {
+                return Err(RefusalCode::InvalidRequest);
+            }
+            Ok(Request::ReviseSend(Box::new(request)))
         }
         "ForgetRequest" => {
             let request: crate::protocol_control::ForgetRequest =
