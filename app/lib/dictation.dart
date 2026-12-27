@@ -38,6 +38,10 @@ bool samePress(DateTime? first) =>
     first != null &&
     workClock().difference(first).abs() < const Duration(milliseconds: 500);
 
+/// What a device keeps of a yes: one company, one language. An older entry of
+/// a company alone says nothing about any language.
+String voiceKey(String company, String language) => '$company:$language';
+
 /// One dictation at a time. It never sends anything.
 class Dictation extends ChangeNotifier {
   Dictation(
@@ -53,9 +57,10 @@ class Dictation extends ChangeNotifier {
   }
   final Capture capture;
 
-  /// Whether this device already said yes to a company, and how it says it.
-  final bool Function(String company) agreed;
-  final ValueChanged<String> onAgreed;
+  /// Whether this device already said yes to a company for one language, and
+  /// how it says it. A yes in one language is no yes in another.
+  final bool Function(String company, String language) agreed;
+  final void Function(String company, String language) onAgreed;
 
   /// The words the person took.
   final ValueChanged<String> onWords;
@@ -84,32 +89,51 @@ class Dictation extends ChangeNotifier {
   /// The words were asked for and the last of them are on their way.
   bool get taking => _taking && state == Speaking.listening;
 
+  /// Raised by each start and each end, so that a late answer changes nothing.
+  int _turn = 0;
+  bool _asked = false;
+  bool _gone = false;
+
   Future<void> start(String language) async {
-    if (state == Speaking.listening) return;
+    // A second press while the first is still asked about is the same press.
+    if (_gone || state == Speaking.asking || _open || _asked) return;
+    final turn = ++_turn;
+    _asked = true;
+    String? listener;
+    try {
+      listener = await capture.listener(language);
+    } on Object {
+      if (turn != _turn) return;
+      _asked = false;
+      return _go(Speaking.unavailable);
+    }
+    if (turn != _turn) return;
+    _asked = false;
     _language = language;
-    final listener = await capture.listener(language);
-    if (listener != null && !agreed(listener)) {
+    if (listener != null && !agreed(listener, language)) {
       company = listener;
       since = workClock();
       return _go(Speaking.asking);
     }
-    _listen();
+    // Only a yes that was given for this company and language reaches it.
+    _listen(sendAway: listener != null);
   }
 
   void agree() {
     // The second half of a double press on the microphone is no yes.
-    if (samePress(since)) return;
-    onAgreed(company!);
-    _listen();
+    if (state != Speaking.asking || _open || samePress(since)) return;
+    onAgreed(company!, _language);
+    _listen(sendAway: true);
   }
 
-  void _listen() {
+  void _listen({bool sendAway = false}) {
     words = '';
     settled = 0;
     _taking = false;
     loudness.value = const [];
     since = workClock();
     _open = true;
+    if (sendAway) capture.allowListener(_language);
     capture.start(CaptureKind.dictation, language: _language);
   }
 
@@ -128,13 +152,18 @@ class Dictation extends ChangeNotifier {
   }
 
   void cancel() {
-    if (_open) capture.cancel();
+    // An answer still on its way is no longer wanted.
+    _turn++;
+    _asked = false;
+    final wasOpen = _open;
     _open = false;
+    if (wasOpen) capture.cancel();
     _go(Speaking.off);
   }
 
   void _heard(CaptureState news) {
-    if (news.kind != CaptureKind.dictation) return;
+    // A delayed platform event cannot start a new recording after cancel.
+    if (!_open || _gone || news.kind != CaptureKind.dictation) return;
     switch (news.phase) {
       case CapturePhase.recording || CapturePhase.paused:
         // The seconds begin when listening does, not at what macOS asks first.
@@ -143,8 +172,6 @@ class Dictation extends ChangeNotifier {
         settled = (news.settled ?? words.length).clamp(0, words.length);
         _go(Speaking.listening);
       case CapturePhase.finished:
-        // Cancelled a moment before.
-        if (!_open) return;
         _open = false;
         // Words that were on the screen are not lost to an empty end.
         if (news.transcript.isNotEmpty) words = news.transcript;
@@ -174,15 +201,19 @@ class Dictation extends ChangeNotifier {
   }
 
   void _go(Speaking next) {
+    if (_gone) return;
     state = next;
     notifyListeners();
   }
 
   @override
   void dispose() {
+    _gone = true;
+    _turn++;
     for (final subscription in _subscriptions) {
       subscription.cancel();
     }
+    if (_open) capture.cancel();
     loudness.dispose();
     super.dispose();
   }

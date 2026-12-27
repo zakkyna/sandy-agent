@@ -30,6 +30,12 @@ class MainFlutterWindow: NSWindow, NSDraggingDestination {
     super.awakeFromNib()
   }
 
+  override func close() {
+    // A scheduled job may keep Sandy running after the window closes.
+    mac?.cancelSpeech()
+    super.close()
+  }
+
   /// Opened from the disk image, Sandy would keep the image from being ejected
   /// and be gone with it. It says what to do and ends before anything starts.
   private func stopOnDiskImage() {

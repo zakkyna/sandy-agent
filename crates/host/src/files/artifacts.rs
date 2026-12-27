@@ -16,7 +16,7 @@ pub struct Staged {
     file: tempfile::NamedTempFile,
     artifact: Artifact,
 }
-fn digest(bytes: &[u8]) -> String {
+pub(crate) fn digest(bytes: &[u8]) -> String {
     Sha256::digest(bytes)
         .iter()
         .map(|b| format!("{b:02x}"))

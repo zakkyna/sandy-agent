@@ -36,6 +36,8 @@ import 'schedules.dart';
 import 'ways.dart';
 import 'sheets.dart';
 import 'theme.dart';
+import 'transcript.dart';
+import 'voice_note.dart';
 import 'work.dart';
 
 export 'outbox.dart' show SendHandler;
@@ -247,9 +249,10 @@ class GeneralScreenState extends State<GeneralScreen>
         when capture.kinds.contains(CaptureKind.dictation)) {
       _dictation = Dictation(
         capture,
-        agreed: widget.settings.voiceTo.contains,
-        onAgreed: (company) {
-          widget.settings.voiceTo.add(company);
+        agreed: (company, language) =>
+            widget.settings.voiceTo.contains(voiceKey(company, language)),
+        onAgreed: (company, language) {
+          widget.settings.voiceTo.add(voiceKey(company, language));
           widget.store.saveSettings(widget.settings);
         },
         onWords: _takeWords,
@@ -882,7 +885,11 @@ class GeneralScreenState extends State<GeneralScreen>
       : 'quick';
 
   bool get _canSend =>
-      !composer.content.isEmpty && !_unavailable && _stale == null && _fits;
+      !composer.content.isEmpty &&
+      !_unavailable &&
+      _stale == null &&
+      _fits &&
+      composer.content.unsentTranscripts.isEmpty;
 
   /// The files listed beside the text.
   List<Ref> get _attached => [
@@ -934,6 +941,23 @@ class GeneralScreenState extends State<GeneralScreen>
     _Problem line(String words, [List<_Fix> steps = const []]) =>
         (words: words, steps: steps);
     if (_unavailable) return line(t.removeUnavailable);
+    final staleWords = composer.content.unsentTranscripts.firstOrNull;
+    if (staleWords != null) {
+      return line(t.voiceNoteConflict(staleWords.label), [
+        (
+          'clear-words',
+          t.voiceNoteRemove,
+          () {
+            if (identical(staleWords, _item(staleWords.id))) {
+              composer.replaceFile(
+                staleWords.id,
+                staleWords.withoutTranscript(),
+              );
+            }
+          },
+        ),
+      ]);
+    }
     if (!_fits) {
       // Rounded up, so a little too long never reads as exactly the limit.
       String over(int bytes) =>
@@ -1346,6 +1370,51 @@ class GeneralScreenState extends State<GeneralScreen>
     ...composer.files,
     ...composer.refs,
   ].where((ref) => ref.id == id).firstOrNull;
+
+  Future<void> _reviewVoice(Ref file, Transcriber voice) async {
+    final draft = _draft;
+    final generation = widget.settings.authorityGeneration;
+    bool current() =>
+        mounted &&
+        identical(_draft, draft) &&
+        generation == widget.settings.authorityGeneration &&
+        identical(_item(file.id), file);
+    if (!current()) return;
+    final result = await showModalBottomSheet<Ref>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      builder: (sheet) => SingleChildScrollView(
+        padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(sheet).bottom),
+        child: ListenableBuilder(
+          listenable: composer,
+          builder: (context, _) => !current()
+              ? TextButton(
+                  onPressed: () => Navigator.pop(sheet),
+                  child: Text(AppLocalizations.of(sheet).voiceNoteClose),
+                )
+              : VoiceNoteReview(
+                  ref: file,
+                  voice: voice,
+                  bytes: (ref) async {
+                    if (!current()) return null;
+                    final data = await readRecording(ref.handle!, ref.size!);
+                    return current() ? data : null;
+                  },
+                  onUse: (note) =>
+                      Navigator.pop(sheet, file.withTranscript(note)),
+                  onRemove: () =>
+                      Navigator.pop(sheet, file.withoutTranscript()),
+                  onClose: () => Navigator.pop(sheet),
+                ),
+        ),
+      ),
+    );
+    if (!current()) return;
+    _spokenAt = workClock();
+    if (result != null) composer.replaceFile(file.id, result);
+    _focus.requestFocus();
+  }
 
   void _removeFile(String id) {
     final file = _item(id);
@@ -2304,6 +2373,14 @@ class GeneralScreenState extends State<GeneralScreen>
       for (final ref in composer.refs)
         if (ref.fold != null) ref,
     ];
+    final recordings = [
+      if (widget.ports.voice != null)
+        for (final file in [...composer.files, ...composer.refs])
+          if (file.handle != null &&
+              file.size != null &&
+              (file.localRecording || file.uploaded && isVoiceNote(file.label)))
+            file,
+    ];
     return [
       if (offer != null)
         line(
@@ -2346,6 +2423,28 @@ class GeneralScreenState extends State<GeneralScreen>
             }),
           ],
         ),
+      if (widget.ports.voice case final voice?)
+        for (final file in recordings)
+          line(
+            recordings.length == 1
+                ? const SizedBox.shrink()
+                : Text(
+                    file.label,
+                    style: text.bodyMedium,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+            [
+              action(
+                'voice-${file.id}',
+                file.reviewedWords == null
+                    ? t.voiceNoteStart
+                    : t.voiceNoteReview,
+                () => _reviewVoice(file, voice),
+              ),
+            ],
+            key: ValueKey(file),
+          ),
       if (_screen case final screen?)
         line(
           key: const Key('screen'),
