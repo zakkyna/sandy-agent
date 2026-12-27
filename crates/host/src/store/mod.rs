@@ -6,6 +6,8 @@ pub(crate) mod journal;
 pub(crate) mod migrate;
 pub use migrate::Newer;
 mod questions;
+mod schedules;
+pub use schedules::Schedule;
 
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use sandy_core::ports::{Fingerprint, Session, StoreTx, UnixMillis};
@@ -86,6 +88,16 @@ impl Fingerprint for Sha256Fingerprint {
     }
 }
 
+fn message_fingerprint(request: &SubmitMessage) -> Result<String, RefusalCode> {
+    let mut body = serde_json::to_value(request).map_err(|_| RefusalCode::InvalidRequest)?;
+    // A replay after restore is still the same message.
+    body["authorityGeneration"] = "1".into();
+    body.as_object_mut()
+        .ok_or(RefusalCode::InvalidRequest)?
+        .remove("commandId");
+    Sha256Fingerprint.fingerprint(&body)
+}
+
 fn err<T>(r: rusqlite::Result<T>) -> Result<T, RefusalCode> {
     r.map_err(|_| RefusalCode::StorageUnavailable)
 }
@@ -113,6 +125,38 @@ fn add_work(tx: &Transaction<'_>, work_id: &str, message_id: &str) -> Result<(),
         "INSERT INTO work(id,message_id,state) VALUES(?1,?2,?3)",
         params![work_id, message_id, state],
     )
+}
+
+fn insert_message(
+    tx: &Transaction<'_>,
+    store: &Store,
+    actor: &str,
+    request: &SubmitMessage,
+    fingerprint: &str,
+    ids: (&str, &str),
+    now: UnixMillis,
+) -> Result<(), RefusalCode> {
+    let (message_id, work_id) = ids;
+    let parts = serde_json::to_string(&request.parts).map_err(|_| RefusalCode::InvalidRequest)?;
+    write(
+        tx,
+        "INSERT INTO messages(id,workspace_id,channel_id,actor,client_message_id,fingerprint,parts,output_language,reply_to,created,pace) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)",
+        params![
+            message_id,
+            store.workspace_id,
+            request.channel_id,
+            actor,
+            request.client_message_id,
+            fingerprint,
+            parts,
+            request.output_language,
+            request.reply_to,
+            now.0 as i64,
+            request.pace.map(Pace::as_str)
+        ],
+    )?;
+    store.hook("after_message_before_work");
+    add_work(tx, work_id, message_id)
 }
 
 /// The job of a message, as a receipt names it.
@@ -281,15 +325,7 @@ impl Store {
     ) -> Result<Receipt, RefusalCode> {
         let body = serde_json::to_value(request).map_err(|_| RefusalCode::InvalidRequest)?;
         let fingerprint = Sha256Fingerprint.fingerprint(&body)?;
-        // A message sent again after a restore is the same message. It counts as
-        // one of the first generation, as every stored fingerprint did until then.
-        let mut message_body = body;
-        message_body["authorityGeneration"] = "1".into();
-        message_body
-            .as_object_mut()
-            .ok_or(RefusalCode::InvalidRequest)?
-            .remove("commandId");
-        let message_fingerprint = Sha256Fingerprint.fingerprint(&message_body)?;
+        let message_fingerprint = message_fingerprint(request)?;
         let mut db = self.db()?;
         let tx = self.write_tx(&mut db)?;
         let decision = submit_message::submit_message(
@@ -309,26 +345,15 @@ impl Store {
             work.extend(work_of(&tx, &message.message_id)?);
             message
         } else {
-            let parts =
-                serde_json::to_string(&request.parts).map_err(|_| RefusalCode::InvalidRequest)?;
-            write(
+            insert_message(
                 &tx,
-                "INSERT INTO messages(id,workspace_id,channel_id,actor,client_message_id,fingerprint,parts,output_language,reply_to,created,pace) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)",
-                params![
-                    message_id,
-                    self.workspace_id,
-                    request.channel_id,
-                    session.actor,
-                    request.client_message_id,
-                    message_fingerprint,
-                    parts,
-                    request.output_language,
-                    request.reply_to,
-                    now.0 as i64,
-                    request.pace.map(Pace::as_str)
-                ],
+                self,
+                &session.actor,
+                request,
+                &message_fingerprint,
+                (&message_id, &work_id),
+                now,
             )?;
-            add_work(&tx, &work_id, &message_id)?;
             work.extend(work_of(&tx, &message_id)?);
             MessageRef {
                 message_id,
@@ -432,7 +457,7 @@ impl Store {
 }
 
 /// The newest migration that [`quiet`] was checked against.
-pub const QUIET_CHECKED_MIGRATION: i64 = 8;
+pub const QUIET_CHECKED_MIGRATION: i64 = 9;
 
 /// Makes a copy of the workspace safe to open: no permission is left in it and no
 /// job goes on by itself. The person sees what they saw before.
@@ -453,7 +478,7 @@ pub fn quiet(db: &mut Connection, new_authority: &str) -> rusqlite::Result<()> {
             params![job, journal::SENT],
         )?;
     }
-    tx.execute_batch("DELETE FROM lasting; DELETE FROM questions WHERE answer IS NULL OR answer='yes'; UPDATE work SET state='paused', revision=revision+1, trouble=NULL, go_on_at=NULL WHERE state NOT IN ('finished','stopped');")?;
+    tx.execute_batch("UPDATE schedules SET turned_on=0, next=NULL; DELETE FROM lasting; DELETE FROM questions WHERE answer IS NULL OR answer='yes'; UPDATE work SET state='paused', revision=revision+1, trouble=NULL, go_on_at=NULL WHERE state NOT IN ('finished','stopped');")?;
     tx.execute(
         "UPDATE workspace SET authority_generation=?1, restored=(SELECT COALESCE(MAX(seq),0) FROM messages)",
         [new_authority],

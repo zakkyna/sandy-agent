@@ -126,6 +126,7 @@ fn once(
         return Ok(false);
     }
     let store = &workspace.store;
+    store.due(workspace.clock.now())?;
     // Only when it turns ready or is another connection than before, as when
     // the person signed out and in while a request was running: a brain that is
     // ready and still refuses would otherwise be asked without end. A limit ends
@@ -966,37 +967,6 @@ fn in_full(
     }
 }
 
-/// The time shifted so that its UTC date is the date on this computer.
-fn local(now: UnixMillis) -> UnixMillis {
-    let seconds = (now.0 / 1000) as nix::libc::time_t;
-    // SAFETY: tm is plain data, and both pointers are valid for the call.
-    let offset = unsafe {
-        let mut tm: nix::libc::tm = std::mem::zeroed();
-        if nix::libc::localtime_r(&seconds, &mut tm).is_null() {
-            0
-        } else {
-            tm.tm_gmtoff
-        }
-    };
-    UnixMillis(now.0.saturating_add_signed(offset * 1000))
-}
-
-/// The date of a time, in UTC.
-fn date(now: UnixMillis) -> String {
-    // Howard Hinnant's days-to-civil.
-    let days = (now.0 / 86_400_000) as i64 + 719_468;
-    let era = days / 146_097;
-    let day_of_era = days % 146_097;
-    let year_of_era =
-        (day_of_era - day_of_era / 1460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
-    let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
-    let month = (5 * day_of_year + 2) / 153;
-    let day = day_of_year - (153 * month + 2) / 5 + 1;
-    let month = if month < 10 { month + 3 } else { month - 9 };
-    let year = year_of_era + era * 400 + i64::from(month <= 2);
-    format!("{year:04}-{month:02}-{day:02}")
-}
-
 impl Turn<'_> {
     fn work(&self) -> Result<(), RefusalCode> {
         let store = &self.workspace.store;
@@ -1340,9 +1310,15 @@ impl Turn<'_> {
         steps: &[StepRow],
         specs: &[ToolSpec],
     ) -> Result<Step, Trouble> {
-        let today = date(local(self.workspace.clock.now()));
-        let rules = format!("{RULES}\nToday is {today}.\n");
+        let now = crate::local(self.workspace.clock.now()).to_string();
+        let rules = format!("{RULES}\nToday is {}.\n", &now[..10]);
         let mut notes = Vec::new();
+        let planned = self.workspace.store.planned_for(&self.job.id);
+        if let Some(planned) = planned.map_err(|_| Trouble::Broken)? {
+            notes.push(Entry::Sandy(format!(
+                "The clock sent this request, as the person arranged. It was planned for {planned}, and it is {now} now. Nobody is here to answer a question."
+            )));
+        }
         if !unread.is_empty() {
             notes.push(Entry::Sandy(format!(
                 "These files of this chat are unreadable and not in the job folder: {}",
@@ -2000,19 +1976,11 @@ mod tests {
         assert!(long.len() <= 200 && long.ends_with(".pdf"));
     }
 
-    // Use: the date the brain is told.
-    #[test]
-    fn the_date_is_the_civil_one() {
-        assert_eq!(date(UnixMillis(0)), "1970-01-01");
-        assert_eq!(date(UnixMillis(1_798_236_000_000)), "2026-12-25");
-        assert_eq!(date(UnixMillis(951_782_400_000)), "2000-02-29");
-    }
-
     // Use: a person east of Greenwich asks for a letter dated today, at night.
     #[test]
     fn the_brain_is_told_the_date_of_this_computer() {
         let evening = 1_798_142_400; // 2026-12-24 20:00 UTC
-        let told = date(local(UnixMillis(evening * 1000)));
+        let told = crate::local(UnixMillis(evening * 1000)).to_string();
         let when = if cfg!(target_os = "macos") {
             ["-r".into(), evening.to_string()]
         } else {
@@ -2020,7 +1988,7 @@ mod tests {
         };
         let here = std::process::Command::new("/bin/date")
             .args(when)
-            .arg("+%Y-%m-%d")
+            .arg("+%Y-%m-%dT%H:%M")
             .output()
             .unwrap();
         assert_eq!(told, String::from_utf8_lossy(&here.stdout).trim());

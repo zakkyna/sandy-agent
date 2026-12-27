@@ -329,14 +329,17 @@ impl Store {
             ..Known::default()
         };
         let mut statement =
-            err(db.prepare("SELECT parts,seq>(SELECT restored FROM workspace) FROM messages WHERE channel_id=?1 ORDER BY seq"))?;
-        let messages: Vec<(String, bool)> = err(err(
-            statement.query_map([&job.channel], |r| Ok((r.get(0)?, r.get(1)?)))
-        )?
+            err(db.prepare("SELECT parts,seq>(SELECT restored FROM workspace) AND (clock IS NULL OR seq=?2) FROM messages WHERE channel_id=?1 ORDER BY seq"))?;
+        let messages: Vec<(String, bool)> = err(err(statement
+            .query_map(params![job.channel, job.seq], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            }))?
         .collect())?;
         for (parts, typed_here) in &messages {
             for part in stored::<Vec<MessagePart>>(parts)? {
                 match part {
+                    // What the clock sent are words of Sandy that the person said yes
+                    // to, for that one request.
                     MessagePart::Text { text, .. } if *typed_here => known.typed.push(text),
                     MessagePart::Text { .. } => {}
                     MessagePart::Attachment { .. } => known.files = true,
