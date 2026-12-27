@@ -37,7 +37,7 @@ fn trouble(code: &str, go_on_at: Option<i64>) -> Option<Trouble> {
     })
 }
 
-fn files_of(db: &Connection, work: &str) -> Result<Vec<HandedFile>, RefusalCode> {
+pub(super) fn files_of(db: &Connection, work: &str) -> Result<Vec<HandedFile>, RefusalCode> {
     let mut statement = err(db.prepare(
         "SELECT id,name,version,media_type,size,pages,folder,changed FROM files WHERE work_id=?1 ORDER BY ordinal",
     ))?;
@@ -56,6 +56,11 @@ fn files_of(db: &Connection, work: &str) -> Result<Vec<HandedFile>, RefusalCode>
         })
     }))?
     .collect())
+}
+
+/// The last words of the brain that were for the person.
+pub(super) fn answer_of(db: &Connection, work: &str) -> Result<Option<String>, RefusalCode> {
+    err(db.query_row("SELECT say FROM steps WHERE work_id=?1 AND speaker='brain' AND COALESCE(keep,'') NOT IN (?2,?3,?4) ORDER BY seq DESC LIMIT 1", [work, COMPARE, LOOKED, FOUND], |r| r.get(0)).optional())
 }
 
 /// What ran, from the journal: one entry for each kind, without the internet,
@@ -304,7 +309,7 @@ impl Store {
                     None
                 };
                 if state == WorkState::Finished {
-                    let text = err(db.query_row("SELECT say FROM steps WHERE work_id=?1 AND speaker='brain' AND COALESCE(keep,'') NOT IN (?2,?3,?4) ORDER BY seq DESC LIMIT 1", [work_id.as_str(), COMPARE, LOOKED, FOUND], |r| r.get(0)).optional())?;
+                    let text = answer_of(&db, &work_id)?;
                     let left_out: Option<String> = err(db.query_row("SELECT say FROM steps WHERE work_id=?1 AND speaker='sandy' AND keep=?2", [work_id.as_str(), LEFT_OUT], |r| r.get(0)).optional())?;
                     let words_missing = err(db.query_row("SELECT EXISTS(SELECT 1 FROM steps WHERE work_id=?1 AND speaker='sandy' AND keep=?2)", [work_id.as_str(), NO_CLOSING], |r| r.get(0)))?;
                     let files = files_of(&db, &work_id)?;
@@ -362,12 +367,25 @@ impl Store {
         Ok((authority, turns))
     }
     /// Where the bytes of a handed file lie.
-    pub(crate) fn file(&self, session: &Session, id: &str) -> Result<Artifact, RefusalCode> {
+    pub(crate) fn file(
+        &self,
+        session: &Session,
+        id: &str,
+        version: Option<&str>,
+    ) -> Result<Artifact, RefusalCode> {
         let db = self.db()?;
         let authority = ReadTx(&db)
             .authority()
             .map_err(|_| RefusalCode::StorageUnavailable)?;
         submit_message::authorize(session, &authority)?;
+        if let Some(version) = version {
+            let row: Option<(String, i64)> = err(db.query_row("SELECT i.digest,i.size FROM inputs i WHERE i.actor=?1 AND i.item_id=?2 AND i.version=?3 AND EXISTS(SELECT 1 FROM messages m, json_each(m.parts) p WHERE m.actor=i.actor AND m.channel_id IN (SELECT value FROM json_each(?4)) AND json_extract(p.value,'$.kind')='attachment' AND json_extract(p.value,'$.itemId')=i.item_id AND json_extract(p.value,'$.version')=i.version AND json_extract(p.value,'$.digest')='sha256:'||i.digest)", params![session.actor,id,version,serde_json::to_string(&session.grants).map_err(|_| RefusalCode::StorageUnavailable)?], |r| Ok((r.get(0)?,r.get(1)?))).optional())?;
+            let (digest, size) = row.ok_or(RefusalCode::Unavailable)?;
+            return Ok(Artifact {
+                digest,
+                size: size as u64,
+            });
+        }
         let (channel, digest, size): (String, String, i64) = err(db
             .query_row(
                 "SELECT channel_id,digest,size FROM files WHERE id=?1",

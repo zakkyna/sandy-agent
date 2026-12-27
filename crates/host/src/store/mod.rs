@@ -1,5 +1,6 @@
 mod chat;
 mod control;
+mod find;
 mod inputs;
 pub(crate) mod journal;
 pub(crate) mod migrate;

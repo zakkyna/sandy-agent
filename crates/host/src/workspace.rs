@@ -326,12 +326,27 @@ impl Workspace {
                 },
                 Err(code) => Reply::refused(code),
             },
+            Query::Find {
+                channel_id,
+                words,
+                before,
+            } => match self
+                .store
+                .find(session, &channel_id, &words, before.as_deref(), 30)
+            {
+                Ok(found) => Reply::Found {
+                    protocol: PROTOCOL,
+                    found,
+                },
+                Err(code) => Reply::refused(code),
+            },
             Query::ReadFile {
                 file_id,
+                version,
                 page,
                 offset,
                 length,
-            } => self.read_file(session, &file_id, page, offset, length),
+            } => self.read_file(session, &file_id, version.as_deref(), page, offset, length),
             Query::GetReceipt { command_id } => match self.store.receipt(session, &command_id) {
                 Ok(receipt) => Reply::Accepted {
                     protocol: PROTOCOL,
@@ -383,12 +398,13 @@ impl Workspace {
         &self,
         session: &Session,
         id: &str,
+        version: Option<&str>,
         page: Option<u64>,
         offset: u64,
         length: u64,
     ) -> Reply {
         let refused = || Reply::refused(RefusalCode::Unavailable);
-        let Ok(artifact) = self.store.file(session, id) else {
+        let Ok(artifact) = self.store.file(session, id, version) else {
             return refused();
         };
         let Some(bytes) = self.given_out(&artifact) else {

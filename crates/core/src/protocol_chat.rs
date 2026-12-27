@@ -394,7 +394,67 @@ pub(crate) struct ReadFile {
     _operation: String,
     pub file_id: String,
     #[serde(default, deserialize_with = "crate::protocol::not_null")]
+    pub version: Option<String>,
+    #[serde(default, deserialize_with = "crate::protocol::not_null")]
     pub page: Option<u64>,
     pub offset: u64,
     pub length: u64,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub(crate) struct Find {
+    #[serde(rename = "protocol")]
+    _protocol: ProtocolVersion,
+    #[serde(rename = "operation")]
+    _operation: String,
+    pub channel_id: String,
+    pub words: String,
+    #[serde(default, deserialize_with = "crate::protocol::not_null")]
+    pub before: Option<String>,
+}
+
+/// The requests that a search found, newest first.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct Found {
+    pub hits: Vec<Hit>,
+    /// Older ones are there too.
+    pub more: bool,
+    /// False when no request has every word. These have the most.
+    pub all: bool,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct Hit {
+    pub message_id: String,
+    pub at: crate::ports::UnixMillis,
+    /// Whose words `snippet` shows.
+    pub by: By,
+    /// The file whose name was found.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    pub snippet: String,
+    pub given: Vec<GivenFile>,
+    pub files: Vec<HandedFile>,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum By {
+    You,
+    Sandy,
+    File,
+}
+
+/// A file that the person gave, named as in the request that brought it.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct GivenFile {
+    pub item_id: String,
+    pub name: String,
+    pub version: String,
+    pub digest: String,
+    pub size: u64,
 }

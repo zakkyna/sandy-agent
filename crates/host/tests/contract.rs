@@ -242,3 +242,26 @@ fn holding_words(db: &Connection) -> Vec<String> {
         .map(|(table, column)| format!("{table}.{column}"))
         .collect()
 }
+
+// Use, U01: search and reopening use the shared wire examples.
+#[test]
+fn find_exchanges_match() {
+    let cases: Vec<Value> = serde_json::from_str(include_str!(
+        "../../../protocol/fixtures/find-exchanges.json"
+    ))
+    .unwrap();
+    for case in cases {
+        assert!(
+            decode_request(&serde_json::to_vec(&case["request"]).unwrap()).is_ok(),
+            "{}",
+            case["name"]
+        );
+        let reply: Reply = serde_json::from_value(case["reply"].clone()).unwrap();
+        assert_eq!(
+            serde_json::to_value(reply).unwrap(),
+            case["reply"],
+            "{}",
+            case["name"]
+        );
+    }
+}

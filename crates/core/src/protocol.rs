@@ -1,5 +1,5 @@
 use crate::protocol_chat::{
-    BrainControl, BrainMaker, BrainView, ChatView, ControlBrain, GetChat, ReadFile,
+    BrainControl, BrainMaker, BrainView, ChatView, ControlBrain, Find, Found, GetChat, ReadFile,
 };
 pub use crate::protocol_input::{InputState, PutInput, TransferState};
 use serde::de::{self, MapAccess, SeqAccess, Visitor};
@@ -35,9 +35,17 @@ pub enum Query {
     GetChat {
         channel_id: String,
     },
-    /// Part of a file Sandy made, or with `page` of that page's picture.
+    /// Earlier requests with these words, those before the one named `before`.
+    Find {
+        channel_id: String,
+        words: String,
+        before: Option<String>,
+    },
+    /// Part of a file Sandy made, or with `page` of that page's picture. With
+    /// `version` it is a file that the person gave.
     ReadFile {
         file_id: String,
+        version: Option<String>,
         page: Option<u64>,
         offset: u64,
         length: u64,
@@ -252,6 +260,11 @@ pub enum Reply {
         protocol: ProtocolVersion,
         brain: BrainView,
     },
+    #[serde(rename = "ok")]
+    Found {
+        protocol: ProtocolVersion,
+        found: Found,
+    },
     Refused {
         protocol: ProtocolVersion,
         code: RefusalCode,
@@ -270,6 +283,7 @@ impl<'de> Deserialize<'de> for Reply {
                 input: Option<InputState>,
                 chat: Option<Box<ChatView>>,
                 brain: Option<BrainView>,
+                found: Option<Found>,
             },
             Refused {
                 protocol: ProtocolVersion,
@@ -284,6 +298,7 @@ impl<'de> Deserialize<'de> for Reply {
                 input: None,
                 chat: None,
                 brain: None,
+                found: None,
             } => Ok(Self::Accepted {
                 protocol,
                 receipt: *receipt,
@@ -295,6 +310,7 @@ impl<'de> Deserialize<'de> for Reply {
                 input: None,
                 chat: None,
                 brain: None,
+                found: None,
             } => Ok(Self::Artifact { protocol, data }),
             WireReply::Ok {
                 protocol,
@@ -303,6 +319,7 @@ impl<'de> Deserialize<'de> for Reply {
                 input: Some(input),
                 chat: None,
                 brain: None,
+                found: None,
             } => Ok(Self::Input { protocol, input }),
             WireReply::Ok {
                 protocol,
@@ -311,6 +328,7 @@ impl<'de> Deserialize<'de> for Reply {
                 input: None,
                 chat: Some(chat),
                 brain: None,
+                found: None,
             } => Ok(Self::Chat {
                 protocol,
                 chat: *chat,
@@ -322,7 +340,17 @@ impl<'de> Deserialize<'de> for Reply {
                 input: None,
                 chat: None,
                 brain: Some(brain),
+                found: None,
             } => Ok(Self::Brain { protocol, brain }),
+            WireReply::Ok {
+                protocol,
+                receipt: None,
+                data: None,
+                input: None,
+                chat: None,
+                brain: None,
+                found: Some(found),
+            } => Ok(Self::Found { protocol, found }),
             WireReply::Refused { protocol, code } => Ok(Self::Refused { protocol, code }),
             _ => Err(de::Error::custom("unsupported reply")),
         }
@@ -373,10 +401,10 @@ pub struct MessageRef {
 }
 
 /// A field that may be left out, but not sent as null.
-pub(crate) fn not_null<'de, D: Deserializer<'de>>(
+pub(crate) fn not_null<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
     deserializer: D,
-) -> Result<Option<u64>, D::Error> {
-    u64::deserialize(deserializer).map(Some)
+) -> Result<Option<T>, D::Error> {
+    T::deserialize(deserializer).map(Some)
 }
 
 // Preserve duplicate-key errors at every nesting level before schema validation.
@@ -513,14 +541,35 @@ pub fn decode_request(bytes: &[u8]) -> Result<Request, RefusalCode> {
                 channel_id: request.channel_id,
             }))
         }
+        "Find" => {
+            let request: Find =
+                serde_json::from_value(value).map_err(|_| RefusalCode::InvalidRequest)?;
+            if !valid_id(&request.channel_id)
+                || request.words.len() > 256
+                || request.words.split_whitespace().count() > 16
+                || request.before.as_deref().is_some_and(|id| !valid_id(id))
+            {
+                return Err(RefusalCode::InvalidRequest);
+            }
+            Ok(Request::Query(Query::Find {
+                channel_id: request.channel_id,
+                words: request.words,
+                before: request.before,
+            }))
+        }
         "ReadFile" => {
             let request: ReadFile =
                 serde_json::from_value(value).map_err(|_| RefusalCode::InvalidRequest)?;
-            if !valid_id(&request.file_id) || request.length > 32768 || request.page == Some(0) {
+            if !valid_id(&request.file_id)
+                || request.version.as_deref().is_some_and(|id| !valid_id(id))
+                || request.length > 32768
+                || request.page == Some(0)
+            {
                 return Err(RefusalCode::InvalidRequest);
             }
             Ok(Request::Query(Query::ReadFile {
                 file_id: request.file_id,
+                version: request.version,
                 page: request.page,
                 offset: request.offset,
                 length: request.length,
