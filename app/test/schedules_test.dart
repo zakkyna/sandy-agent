@@ -300,6 +300,7 @@ void main() {
   ) async {
     final clock = FakeClock();
     final host = await start(tester, on: true, clock: clock);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
     final turns = host.chat['turns'] as List;
     final turn = <String, dynamic>{
@@ -334,6 +335,7 @@ void main() {
       'A scheduled result is ready: Sent by a schedule at 07:00',
       'stay false',
     ]);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
   });
 

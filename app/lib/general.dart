@@ -1802,7 +1802,10 @@ class GeneralScreenState extends State<GeneralScreen>
   /// Puts this message at the top of the view.
   void _showMessage(String id) {
     _chatScroll.next = (_, _) => 0;
-    setState(() => _first = _key(id));
+    setState(() {
+      _expanded = false;
+      _first = _key(id);
+    });
   }
 
   void _useFound(FoundFile file) {
