@@ -106,10 +106,8 @@ void main() {
     await open(tester);
     await chooseBackup(tester, 'backup-save');
     await tester.pumpAndSettle();
-    expect(
-      find.text('128 messages and 14 files, in the Documents folder.'),
-      findsOneWidget,
-    );
+    expect(find.textContaining('.sandybackup”, in the Documents'), findsOne);
+    expect(find.text('It holds 128 messages and 14 files.'), findsOne);
     expect(find.text('Anyone with this file can read it.'), findsOneWidget);
     await tester.tap(find.byKey(const Key('backup-show')));
     expect(keeper.shown.single, startsWith('/Users/rani/Documents/Sandy'));
@@ -167,7 +165,10 @@ void main() {
     await chooseBackup(tester, 'backup-restore');
     await tester.pumpAndSettle();
     await go(tester);
-    expect(find.textContaining('1 file is not in this backup'), findsOneWidget);
+    expect(
+      find.textContaining('1 other file was already damaged'),
+      findsOneWidget,
+    );
     expect(find.textContaining('2 old files were damaged'), findsOneWidget);
     await tester.tap(find.byKey(const Key('backup-show')));
     expect(keeper.shown, ['/Library/damaged-1']);

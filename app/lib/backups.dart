@@ -72,7 +72,7 @@ class _BackupMenuState extends State<BackupMenu> {
           requestFocusOnHover: false,
           onPressed: () => open(restore),
           child: SizedBox(
-            width: 220,
+            width: 272,
             child: Padding(
               padding: const EdgeInsets.symmetric(vertical: 8),
               child: Column(
@@ -246,7 +246,10 @@ class _BackupDialogState extends State<_BackupDialog> {
       ),
       BackupInfo(:final leftOut) => (
         t.backupSaved,
-        [t.backupInFolder(counts(said), folder)],
+        [
+          t.backupInFolder(widget.path.substring(beside.length + 1), folder),
+          t.backupHolds(counts(said)),
+        ],
         [
           if (leftOut > 0) t.backupLeftOut(leftOut),
           t.backupAnyone,
