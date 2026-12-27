@@ -651,6 +651,21 @@ mod mac {
         assert!(out.contains("Pages 4 to 5 are not shown"), "{out}");
         let (out, pictures, _) = make("chart.png", "<h1>Chart</h1>".into());
         assert_eq!(names(&pictures), ["out/chart.png"], "{out}");
+        // Fault: preparing the thumbnail of a PNG waited for text recognition,
+        // even though only the pixels were used. Explicit reads still need it.
+        let reader = std::env::current_exe()
+            .unwrap()
+            .with_file_name("sandy-reader");
+        let seen = Command::new(reader)
+            .arg("thumbnail")
+            .arg(job.path("out/chart.png"))
+            .output()
+            .unwrap();
+        assert!(seen.status.success());
+        let thumb: Value = serde_json::from_slice(&seen.stdout).unwrap();
+        assert!(thumb["picture"].is_string());
+        assert!(thumb.get("text").is_none() && thumb.get("unreadable").is_none());
+        assert!(pictures[0].bytes.starts_with(b"\xff\xd8"));
     }
 
     // Use: a person asks how the page or chart looks, and sees it.
