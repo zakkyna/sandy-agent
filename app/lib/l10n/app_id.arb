@@ -573,5 +573,32 @@
         "type": "String"
       }
     }
+  },
+  "forgetAction": "Hapus…",
+  "forgetTitle": "Hapus permintaan ini selamanya?",
+  "forgetBody": "Tulisan Anda, jawaban Sandy, dan {files} hilang. File asli Anda, jawaban sesudahnya, dan yang Anda simpan di tempat lain tetap ada.",
+  "forgetBodyNoFiles": "Tulisan Anda dan jawaban Sandy hilang. File asli Anda, jawaban sesudahnya, dan yang Anda simpan di tempat lain tetap ada.",
+  "forgetFiles": "{count, plural, =1{1 file} other{{count} file}}",
+  "forgetAI": "AI yang Anda pakai sudah menerimanya.",
+  "forgetBackup": "Cadangan yang sudah Anda buat masih memuatnya.",
+  "forgetSchedule": "Jadwalnya juga hilang.",
+  "forgetDelete": "Hapus selamanya",
+  "forgetKeep": "Biarkan",
+  "forgetConflict": "Sandy sedang bekerja. Hentikan dulu, atau tunggu.",
+  "forgetFailed": "Belum dihapus. Coba lagi.",
+  "forgetDone": "Sudah dihapus",
+  "@forgetBody": {
+    "placeholders": {
+      "files": {
+        "type": "String"
+      }
+    }
+  },
+  "@forgetFiles": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
   }
 }

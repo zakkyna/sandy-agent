@@ -4,7 +4,7 @@ use crate::files::artifacts::Files;
 use crate::store::{self, Store};
 use crate::workspace;
 use rusqlite::backup::{Backup, StepResult};
-use rusqlite::{Connection, OpenFlags};
+use rusqlite::{Connection, OpenFlags, params};
 use sandy_core::ports::{Artifact, Artifacts, UnixMillis};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
@@ -285,6 +285,7 @@ pub fn restore_with_hook(
     let mut kept_left_out = 0;
     let mut kept_gone = 0;
     let mut computer = None;
+    let mut gone = Vec::new();
     let mut aside = None;
     let mut fresh = None;
     if fs::metadata(&database)?.len() > 0 {
@@ -301,6 +302,7 @@ pub fn restore_with_hook(
                     kept = Some(saved);
                 }
                 computer = Some(id);
+                gone = deleted(&database)?;
             }
             // Sandy may still show it, so all of it stays.
             Err(Refused::Damaged) => {
@@ -309,15 +311,16 @@ pub fn restore_with_hook(
                     .collect::<io::Result<_>>()?;
                 aside = second_names(directory, UNFINISHED, names)?.0;
                 fresh = Some(private_folder(directory, UNFINISHED)?);
+                gone = deleted(&database).unwrap_or_default();
             }
             Err(refused) => return Err(refused),
         }
     }
-    let restored = Connection::open(folder.path().join("workspace.db"))?;
+    let mut restored = Connection::open(folder.path().join("workspace.db"))?;
     if let Some(id) = computer {
         restored.execute("UPDATE workspace SET host_id=?1", [id])?;
-        stay_deleted(&restored, &database)?;
     }
+    stay_deleted(&mut restored, &gone)?;
     let messages: i64 = restored.query_row("SELECT count(*) FROM messages", [], |r| r.get(0))?;
     info.messages = messages as u64;
     for file in &files {
@@ -385,17 +388,32 @@ pub fn restore_with_hook(
     })
 }
 
-/// What the person deleted here does not come back with an older backup.
-fn stay_deleted(restored: &Connection, database: &Path) -> rusqlite::Result<()> {
+/// The requests the person deleted here, with when.
+fn deleted(database: &Path) -> rusqlite::Result<Vec<(String, String, i64)>> {
+    let db = Connection::open_with_flags(database, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    let table = "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name='forgotten')";
+    // A chat of an older Sandy has no such list.
+    if !db.query_row(table, [], |r| r.get(0))? {
+        return Ok(Vec::new());
+    }
+    db.prepare("SELECT id,client_message_id,at FROM forgotten")?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+        .collect()
+}
+
+/// They do not come back with an older backup.
+fn stay_deleted(restored: &mut Connection, gone: &[(String, String, i64)]) -> rusqlite::Result<()> {
     // The whole of it is copied from here on, with the pages nothing names.
     restored.execute_batch("PRAGMA secure_delete=ON; PRAGMA foreign_keys=ON;")?;
-    restored.execute("ATTACH ?1 AS here", [database.to_string_lossy()])?;
-    let table = "SELECT EXISTS(SELECT 1 FROM here.sqlite_schema WHERE name='forgotten')";
-    // A chat of an older Sandy has no such list.
-    if restored.query_row(table, [], |r| r.get(0))? {
-        restored.execute_batch("BEGIN; INSERT OR IGNORE INTO main.forgotten SELECT id,at FROM here.forgotten; DELETE FROM main.schedules WHERE message_id IN (SELECT id FROM main.forgotten); DELETE FROM main.messages WHERE id IN (SELECT id FROM main.forgotten); COMMIT;")?;
+    let tx = restored.transaction()?;
+    for (id, client, at) in gone {
+        crate::store::remove(&tx, id, UnixMillis(*at as u64))?;
+        tx.execute(
+            "INSERT OR IGNORE INTO forgotten(id,client_message_id,at) VALUES(?1,?2,?3)",
+            params![id, client, at],
+        )?;
     }
-    restored.execute_batch("DETACH here;")
+    tx.commit()
 }
 
 const OBJECTS: &str = "files/objects";

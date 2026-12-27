@@ -1,11 +1,13 @@
 //! Deleting one request for good.
 use super::*;
+use crate::agent::{clean_name, split_name};
+use crate::names::one_name;
+use sandy_core::agent::RAN_WELL;
 use sandy_core::protocol_control::ForgetRequest;
+use std::time::Duration;
 
 impl Store {
-    /// Deletes a request with its answer, its files and its schedules. Jobs of the
-    /// chat that are not over begin anew, since their steps may repeat its words.
-    /// The bytes on the disk go in [`Self::tidy`].
+    /// Deletes a request, as [`remove`] does. The bytes on the disk go in `tidy`.
     pub(crate) fn forget(
         &self,
         session: &Session,
@@ -31,32 +33,11 @@ impl Store {
             Some(false) => return Err(RefusalCode::Unavailable),
             Some(true) => {}
         }
-        let jobs: Vec<(String, String)> = {
-            let mut open = err(tx.prepare("SELECT w.id,w.state FROM work w JOIN messages m ON m.id=w.message_id WHERE m.channel_id=?1 AND w.state NOT IN ('finished','stopped')"))?;
-            err(err(open.query_map([channel], |r| Ok((r.get(0)?, r.get(1)?))))?.collect())?
-        };
-        if jobs.iter().any(|(_, state)| state == "running") {
+        let working = "SELECT EXISTS(SELECT 1 FROM work w JOIN messages m ON m.id=w.message_id WHERE m.channel_id=?1 AND w.state='running')";
+        if err(tx.query_row(working, [channel], |r| r.get(0)))? {
             return Err(RefusalCode::Conflict);
         }
-        for (job, _) in &jobs {
-            err(questions::keep_sent(&tx, job))?;
-            err(tx.execute(
-                "DELETE FROM steps WHERE work_id=?1 AND NOT (speaker='sandy' AND keep IS ?2)",
-                params![job, journal::SENT],
-            ))?;
-            err(tx.execute(
-                "DELETE FROM questions WHERE work_id=?1 AND answer IS NULL",
-                [job],
-            ))?;
-            err(tx.execute("UPDATE work SET state=IIF(state='needs_permission','pending',state),revision=revision+1 WHERE id=?1", [job]))?;
-        }
-        err(tx.execute("DELETE FROM schedules WHERE message_id=?1", [id]))?;
-        err(tx.execute("DELETE FROM messages WHERE id=?1", [id]))?;
-        write(
-            &tx,
-            "INSERT INTO forgotten(id,at) VALUES(?1,?2)",
-            params![id, now.0 as i64],
-        )?;
+        err(remove(&tx, id, now))?;
         self.hook("forget_before_commit");
         self.untidy.store(true, Ordering::SeqCst);
         err(tx.commit())?;
@@ -67,17 +48,89 @@ impl Store {
         Ok(())
     }
 
-    /// Whether deleted words may still stand on the disk.
+    /// Whether deleted words may still stand on the disk. Whoever asks removes them,
+    /// or says with [`Self::still_untidy`] that they are there.
     pub(crate) fn untidy(&self) -> bool {
-        self.untidy.load(Ordering::SeqCst)
+        self.untidy.swap(false, Ordering::SeqCst)
+    }
+    pub(crate) fn still_untidy(&self) {
+        self.untidy.store(true, Ordering::SeqCst);
     }
 
     /// Empties the log, whose old pages hold what was deleted. While something else
-    /// reads the database it stays, and this is tried again.
+    /// reads the database it stays, and nobody waits for that.
     pub(crate) fn empty_log(&self) -> Result<(), RefusalCode> {
-        let sql = "PRAGMA wal_checkpoint(TRUNCATE)";
-        let busy: bool = err(self.db()?.query_row(sql, [], |r| r.get(0)))?;
-        self.untidy.store(busy, Ordering::SeqCst);
-        Ok(())
+        let db = self.db()?;
+        err(db.busy_timeout(Duration::ZERO))?;
+        let emptied = db.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |r| r.get(0));
+        err(db.busy_timeout(BUSY))?;
+        match emptied {
+            Ok(false) => Ok(()),
+            _ => Err(RefusalCode::StorageUnavailable),
+        }
     }
+}
+
+/// Deletes a request with its answer, its files and its schedules, and what newer
+/// jobs of the chat took from it, since those saw its words and could read its
+/// files. One that is not over begins anew. One that is over keeps its answer, its
+/// files, what it sent and which steps it took, but not what those steps held.
+pub(crate) fn remove(db: &Connection, id: &str, now: UnixMillis) -> rusqlite::Result<()> {
+    let list = |sql: &str, of: &str| -> rusqlite::Result<Vec<(String, String)>> {
+        db.prepare(sql)?
+            .query_map([of], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect()
+    };
+    let named = "SELECT p.value->>'$.name','' FROM messages m,json_each(m.parts) p WHERE m.id=?1 AND p.value->>'$.name' IS NOT NULL UNION SELECT f.name,'' FROM files f JOIN work w ON w.id=f.work_id WHERE w.message_id=?1";
+    // As they were called in the folders of the jobs, where a second one of a
+    // name has a number behind it.
+    let its_files: Vec<String> = list(named, id)?
+        .iter()
+        .map(|(name, _)| one_name(split_name(&clean_name(name)).0))
+        .collect();
+    let newer = "SELECT w.id,w.state FROM messages gone JOIN messages m ON m.channel_id=gone.channel_id AND m.seq>gone.seq JOIN work w ON w.message_id=m.id WHERE gone.id=?1";
+    for (job, state) in list(newer, id)? {
+        if !matches!(&*state, "finished" | "stopped") {
+            questions::keep_sent(db, &job)?;
+            db.execute(
+                "DELETE FROM steps WHERE work_id=?1 AND NOT (speaker='sandy' AND keep IS ?2)",
+                [&*job, journal::SENT],
+            )?;
+            db.execute(
+                "DELETE FROM questions WHERE work_id=?1 AND answer IS NULL",
+                [&job],
+            )?;
+            db.execute("UPDATE work SET state=IIF(state='needs_permission','pending',state),revision=revision+1 WHERE id=?1", [&job])?;
+            continue;
+        }
+        let answer = "SELECT MAX(seq) FROM steps WHERE work_id=?1 AND speaker='brain' AND COALESCE(keep,'') NOT IN (?2,?3,?4) AND (SELECT state FROM work WHERE id=?1)='finished'";
+        let marks = [&*job, journal::COMPARE, journal::LOOKED, journal::FOUND];
+        let answer: Option<i64> = db.query_row(answer, marks, |r| r.get(0))?;
+        // The reads of other files stay, so that their words can still be found.
+        let calls: Vec<(i64, i64, String, i64)> = db
+            .prepare("SELECT step,ordinal,files,COALESCE(json_array_length(arguments,'$.paths'),1) FROM calls WHERE work_id=?1 AND tool='read_file'")?
+            .query_map([&job], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
+            .collect::<Result<_, _>>()?;
+        let mut kept = Vec::new();
+        for (step, ordinal, files, asked) in calls {
+            let files: Vec<String> = serde_json::from_str(&files).unwrap_or_default();
+            let other = |file: &String| {
+                let name = one_name(file.rsplit('/').next().unwrap_or(file));
+                !its_files.iter().any(|its| name.starts_with(its))
+            };
+            if files.len() as i64 == asked && files.iter().all(other) {
+                kept.push([step, ordinal]);
+            }
+        }
+        let kept = serde_json::json!(kept).to_string();
+        db.execute("DELETE FROM pictures WHERE work_id=?1", [&job])?;
+        db.execute("UPDATE calls SET arguments='{}',outcome=CASE WHEN outcome IS NULL THEN NULL WHEN substr(outcome,1,length(?2))=?2 THEN ?2 ELSE '' END WHERE work_id=?1 AND json_array(step,ordinal) NOT IN (SELECT value FROM json_each(?3))", [&*job, RAN_WELL, &kept])?;
+        db.execute("DELETE FROM steps WHERE work_id=?1 AND seq IS NOT ?2 AND NOT (speaker='sandy' AND keep IN (?3,?4,?5)) AND NOT EXISTS(SELECT 1 FROM calls WHERE work_id=?1 AND step=seq)", params![job, answer, journal::SENT, journal::LEFT_OUT, journal::NO_CLOSING])?;
+        // What a brain keeps for itself repeats its words.
+        db.execute("UPDATE steps SET say=IIF(seq IS ?2,say,''),keep=IIF(keep IN (?3,?4,?5,?6),keep,NULL) WHERE work_id=?1 AND speaker='brain'", params![job, answer, journal::COMPARE, journal::LOOKED, journal::FOUND, journal::AS_IT_IS])?;
+    }
+    db.execute("INSERT OR IGNORE INTO forgotten(id,client_message_id,at) SELECT id,client_message_id,?2 FROM messages WHERE id=?1", params![id, now.0 as i64])?;
+    db.execute("DELETE FROM schedules WHERE message_id=?1", [id])?;
+    db.execute("DELETE FROM messages WHERE id=?1", [id])?;
+    Ok(())
 }

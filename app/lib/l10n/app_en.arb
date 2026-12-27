@@ -1091,5 +1091,32 @@
         "type": "String"
       }
     }
+  },
+  "forgetAction": "Delete…",
+  "forgetTitle": "Delete this request for good?",
+  "forgetBody": "Your words, Sandy's answer and {files} go. Your own originals, later answers and what you saved elsewhere stay.",
+  "forgetBodyNoFiles": "Your words and Sandy's answer go. Your own originals, later answers and what you saved elsewhere stay.",
+  "forgetFiles": "{count, plural, =1{1 file} other{{count} files}}",
+  "forgetAI": "The AI you used has already received it.",
+  "forgetBackup": "Backups you made before still hold it.",
+  "forgetSchedule": "Its schedule goes too.",
+  "forgetDelete": "Delete for good",
+  "forgetKeep": "Keep",
+  "forgetConflict": "Sandy is working. Stop it first, or wait.",
+  "forgetFailed": "Not deleted. Try again.",
+  "forgetDone": "Deleted",
+  "@forgetBody": {
+    "placeholders": {
+      "files": {
+        "type": "String"
+      }
+    }
+  },
+  "@forgetFiles": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
   }
 }

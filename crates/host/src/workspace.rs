@@ -645,23 +645,27 @@ impl Workspace {
             Err(code) => Reply::refused(code),
         }
     }
-    /// Stores one chunk of an attached file. The file counts as available only
-    /// once its whole digest matches.
     /// Removes from the disk what the person deleted. The work loop asks for it, and
     /// asks again until it is done.
     pub(crate) fn tidy(&self) {
         if !self.store.untidy() {
             return;
         }
-        let Ok(_guard) = self.artifact_lock.lock() else {
-            return;
-        };
         let (objects, all) = (&self.files.objects, UnixMillis(u64::MAX));
-        let _ = self
-            .store
-            .collect_orphans(&[objects], all, Duration::ZERO)
-            .and_then(|_| self.store.empty_log());
+        let done = (|| {
+            let _upload = self.upload_lock.lock().ok()?;
+            let _guard = self.artifact_lock.lock().ok()?;
+            // One that is under way begins again.
+            self.files.remove_stale_partials(all, Duration::ZERO).ok()?;
+            let orphans = self.store.collect_orphans(&[objects], all, Duration::ZERO);
+            orphans.and_then(|_| self.store.empty_log()).ok()
+        })();
+        if done.is_none() {
+            self.store.still_untidy();
+        }
     }
+    /// Stores one chunk of an attached file. The file counts as available only
+    /// once its whole digest matches.
     fn put_input(&self, session: &Session, request: &PutInput) -> Result<InputState, RefusalCode> {
         let data = decode_base64(&request.data)
             .filter(|data| {
@@ -683,6 +687,14 @@ impl Workspace {
             .digest
             .strip_prefix("sha256:")
             .ok_or(RefusalCode::InvalidRequest)?;
+        let key = serde_json::to_vec(&(
+            &session.actor,
+            &request.item_id,
+            &request.version,
+            request.size,
+            &request.digest,
+        ))
+        .map_err(|_| RefusalCode::InvalidRequest)?;
         if let Some((size, stored)) = self.store.input(session, request)? {
             if size != request.size || stored != digest {
                 return Err(RefusalCode::Conflict);
@@ -693,17 +705,11 @@ impl Workspace {
             };
             // One that is gone or damaged is taken again.
             if self.files.open(&artifact).is_ok() {
+                // A crash may have left the upload behind.
+                let _ = self.files.partial(&hex(&key)).and_then(|p| p.remove());
                 return Ok(state(size, TransferState::Available));
             }
         }
-        let key = serde_json::to_vec(&(
-            &session.actor,
-            &request.item_id,
-            &request.version,
-            request.size,
-            &request.digest,
-        ))
-        .map_err(|_| RefusalCode::InvalidRequest)?;
         let mut partial = self.files.partial(&hex(&key)).map_err(storage)?;
         let mut received = partial.len().map_err(storage)?;
         if request.offset != received || (data.is_empty() && received < request.size) {

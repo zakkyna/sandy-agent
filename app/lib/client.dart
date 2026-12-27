@@ -83,6 +83,19 @@ Map<String, Object?> controlSchedule({
   'control': control,
 };
 
+/// Removes one request. The reply is the chat.
+Map<String, Object?> forgetRequest({
+  required String authorityGeneration,
+  required String channelId,
+  required String messageId,
+}) => {
+  'protocol': {'major': 1, 'minor': 0},
+  'operation': 'ForgetRequest',
+  'authorityGeneration': authorityGeneration,
+  'channelId': channelId,
+  'messageId': messageId,
+};
+
 class Schedule {
   const Schedule(
     this.id,

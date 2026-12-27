@@ -623,7 +623,7 @@ pub(crate) fn alone(before: &str, after: &str) -> bool {
 }
 
 /// A name that cannot leave its folder or disguise itself.
-fn clean_name(name: &str) -> String {
+pub(crate) fn clean_name(name: &str) -> String {
     let name: String = name
         .chars()
         .map(|c| match c {
@@ -657,7 +657,7 @@ fn shorten(name: &str, bytes: usize) -> String {
     format!("{}{ending}", &stem[..end])
 }
 
-fn split_name(name: &str) -> (&str, &str) {
+pub(crate) fn split_name(name: &str) -> (&str, &str) {
     match name.rfind('.') {
         Some(dot) if dot > 0 => name.split_at(dot),
         _ => (name, ""),

@@ -595,6 +595,10 @@ impl Store {
                     .get::<_, Option<String>>(9)?
                     .and_then(|web| serde_json::from_str(&web).ok());
                 let outcome = match (r.get::<_, Option<String>>(7)?, r.get::<_, Option<bool>>(8)?) {
+                    // See `forget::remove`.
+                    (Some(words), _) if words.is_empty() => {
+                        Some(Outcome::Refused("Deleted with an earlier request.".into()))
+                    }
                     (Some(words), Some(true)) => Some(Outcome::Refused(words)),
                     (Some(text), _) => Some(Outcome::Done {
                         text,

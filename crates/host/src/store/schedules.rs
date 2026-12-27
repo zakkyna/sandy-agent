@@ -211,9 +211,9 @@ impl Store {
             intent: None,
             pace: None,
         };
-        // The clock of the computer was set back.
+        // The clock of the computer was set back. The person may have deleted it.
         let sent: bool = err(tx.query_row(
-            "SELECT EXISTS(SELECT 1 FROM messages WHERE actor=?1 AND client_message_id=?2)",
+            "SELECT EXISTS(SELECT 1 FROM messages WHERE actor=?1 AND client_message_id=?2) OR EXISTS(SELECT 1 FROM forgotten WHERE client_message_id=?2)",
             [&schedule.actor, &request.client_message_id],
             |r| r.get(0),
         ))?;

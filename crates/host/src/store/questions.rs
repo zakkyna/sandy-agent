@@ -56,9 +56,9 @@ pub(super) fn sent(db: &Connection, work: &str) -> Result<Vec<Web>, RefusalCode>
 }
 
 /// Notes what was sent before the steps that sent it are thrown away.
-pub(super) fn keep_sent(tx: &Transaction<'_>, work: &str) -> rusqlite::Result<()> {
+pub(super) fn keep_sent(db: &Connection, work: &str) -> rusqlite::Result<()> {
     // One that was cut off may have been sent as well.
-    tx.execute(
+    db.execute(
         "INSERT INTO steps(work_id,seq,speaker,say,keep,created) SELECT ?1,(SELECT MAX(seq) FROM steps WHERE work_id=?1)+ROW_NUMBER() OVER (ORDER BY step,ordinal),'sandy',web,?2,begun FROM calls WHERE work_id=?1 AND web IS NOT NULL",
         [work, SENT],
     )?;
@@ -315,8 +315,9 @@ impl Store {
             readers: READERS.map(String::from).into(),
             // One that Sandy handed over, or, below, one that the person sent. Which
             // tool read it does not count: a program can read the whole folder.
+            // A newer answer can still quote the file of a request that was deleted.
             files: err(db.query_row(
-                "SELECT EXISTS(SELECT 1 FROM files WHERE channel_id=?1)",
+                "SELECT EXISTS(SELECT 1 FROM files WHERE channel_id=?1) OR EXISTS(SELECT 1 FROM forgotten)",
                 [&job.channel],
                 |r| r.get(0),
             ))?,

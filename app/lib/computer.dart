@@ -435,18 +435,14 @@ Opener opensIn(
   Future<void> Function(List<String> arguments)? run,
   Sharer? sharer,
 }) {
-  // What each copy held when it was written, by its place. No copy starts with
-  // a dot.
-  final written = File('${folder.path}/.sandy.json');
-  final copies = <String, String>{};
-  _removeUnchanged(folder, written);
+  _removeUnchanged(folder);
   return (set, files, {pick, reveal = false, share}) async {
     // An empty set is no name either.
     if (set.isEmpty) throw const FileSystemException('Not the name of a file');
     _checkNames(files, set);
     folder.createSync(recursive: true);
     Process.runSync('/bin/chmod', ['700', folder.path]);
-    final places = <String>[];
+    final places = <String>[], copies = _copies(folder);
     for (final (folder: into, :name, :bytes) in files) {
       final within = into.isEmpty ? set : '$set/$into';
       Directory('${folder.path}/$within').createSync(recursive: true);
@@ -468,7 +464,7 @@ Opener opensIn(
       copies[place] = '${sha256.convert(bytes)}';
       places.add(file.path);
     }
-    written.writeAsStringSync(jsonEncode(copies), flush: true);
+    _written(folder).writeAsStringSync(jsonEncode(copies), flush: true);
     if (share != null) return sharer!(share, path: places[pick!]);
     await (run ?? (args) => Process.run('/usr/bin/open', args))([
       if (pick == null)
@@ -504,24 +500,44 @@ Future<void> _markAsForeign(File file) async {
   }
 }
 
-void _removeUnchanged(Directory folder, File written) {
+void _removeUnchanged(Directory folder, [String within = '']) {
   try {
-    if (!written.existsSync()) return;
-    final copies = jsonDecode(written.readAsStringSync()) as Map;
-    for (final MapEntry(key: place, value: digest) in copies.entries) {
-      if (place is! String || !place.split('/').every(_plain)) continue;
+    final copies = _copies(folder);
+    for (final MapEntry(key: place, value: digest) in {...copies}.entries) {
+      if (!place.startsWith(within) || !place.split('/').every(_plain)) {
+        continue;
+      }
       final copy = File('${folder.path}/$place');
       if (copy.existsSync() &&
           '${sha256.convert(copy.readAsBytesSync())}' == digest) {
         copy.deleteSync();
         _removeEmptied(copy.parent, folder);
       }
+      copies.remove(place);
     }
-    written.deleteSync();
+    if (copies.isNotEmpty) {
+      _written(folder).writeAsStringSync(jsonEncode(copies), flush: true);
+    } else if (_written(folder).existsSync()) {
+      _written(folder).deleteSync();
+    }
   } on Exception {
     // What cannot be read or removed now is left as it is.
   }
 }
+
+/// Where it is noted what each copy held when it was written. No copy starts with
+/// a dot.
+File _written(Directory folder) => File('${folder.path}/.sandy.json');
+
+/// What is noted there, by the place of the copy.
+Map<String, String> _copies(Directory folder) => _written(folder).existsSync()
+    ? (jsonDecode(_written(folder).readAsStringSync()) as Map).cast()
+    : {};
+
+/// Removes the copies of the files of one answer, whose request was deleted. Those
+/// the person changed stay.
+void removeCopies(Directory folder, String set) =>
+    _removeUnchanged(folder, '$set/');
 
 /// Removes the folders up to [root] that hold nothing any more, but for the note
 /// the Finder leaves in one it has shown.

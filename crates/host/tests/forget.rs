@@ -1,3 +1,4 @@
+use sandy_core::agent::RAN_WELL;
 use serde_json::{Value, json};
 
 #[allow(dead_code)]
@@ -26,6 +27,8 @@ fn forgotten_request_leaves_no_words_in_the_workspace() {
         prepared::say(word),
     ]);
     run_until_idle(desk.workspace(), &brain, &desk::Bench::default());
+    // An upload that a crash left behind.
+    std::fs::write(desk.root().join("files/incoming/left"), word).unwrap();
     let id = desk.turn(0)["messageId"].clone();
     desk.ask(
         "Another request",
@@ -57,6 +60,88 @@ fn forgotten_request_leaves_no_words_in_the_workspace() {
         let reply = desk.request(&json!({"protocol":{"major":1,"minor":0},"operation":"ReadFile","fileId":item,"version":"1","offset":0,"length":100}));
         assert_eq!(reply["data"], desk::upload::base64(bytes));
     }
+}
+
+// Fault, U07: a later request that had read the deleted file kept its words, which
+// could then be found, sent to the brain and searched for without a question.
+#[test]
+fn a_later_request_keeps_its_answer_but_not_what_it_read() {
+    let desk = desk::Desk::new();
+    let word = "uniqueforgetword";
+    desk.ask("Older, and on hold", &[]);
+    let older = desk.turn(0)["work"]["workId"].clone();
+    let draft = prepared::call("a", "write_file", json!({"name":"d.txt","text":"draft"}));
+    let brain = prepared::Prepared::new([
+        draft,
+        prepared::call("b", "search_web", json!({"words":"a"})),
+    ]);
+    sandy_host::agent::run_until_idle(desk.workspace(), &brain, &desk::Bench::default());
+    desk.ask("Read it", &[("Letter.txt", word.as_bytes())]);
+    desk.ask(
+        "And now?",
+        &[("letter.txt", word.as_bytes()), ("own.txt", b"harvest")],
+    );
+    let read = |id: &str, path: &str| prepared::call(id, "read_file", json!({"path":path}));
+    let brain = prepared::Prepared::new([
+        prepared::say("Read"),
+        read("a", "attached/letter (2).txt"),
+        read("b", "attached/own.txt"),
+        prepared::call("c", "run_program", json!({"script":word})),
+        prepared::say("Paid on Friday"),
+    ]);
+    let ran = desk::Bench::running(move |_, call, _| {
+        (call.tool == "run_program").then(|| desk::done(&format!("{RAN_WELL}{word}"), &[]))
+    });
+    sandy_host::agent::run_until_idle(desk.workspace(), &brain, &ran);
+    // A brain says something on the way, and keeps for itself what it wrote.
+    let kept =
+        "UPDATE steps SET keep=?1,say=IIF(say='',?1,say) WHERE speaker='brain' AND work_id<>?2";
+    desk.db().execute(kept, (word, older.as_str())).unwrap();
+    let before = desk.turns();
+    assert_eq!(before[2]["work"]["state"], "finished", "{before:?}");
+    assert_eq!(
+        desk.request(&forget(before[1]["messageId"].clone()))["status"],
+        "ok"
+    );
+    let after = desk.turns();
+    assert_eq!((&after[0], &after[1]), (&before[0], &before[2]));
+    idle(&desk);
+    assert!(
+        desk.root()
+            .join("jobs")
+            .join(older.as_str().unwrap())
+            .exists()
+    );
+    let find = |words: &str| {
+        let find = json!({"protocol":{"major":1,"minor":0},"operation":"Find","channelId":"general","words":words});
+        desk.request(&find)["found"]["hits"]
+            .as_array()
+            .unwrap()
+            .len()
+    };
+    assert_eq!((find(word), find("harvest"), find("friday")), (0, 1, 1));
+    let journal = "SELECT group_concat(held) FROM (SELECT arguments||COALESCE(outcome,'') AS held FROM calls UNION SELECT say||COALESCE(keep,'') FROM steps)";
+    let journal: String = desk.db().query_row(journal, [], |r| r.get(0)).unwrap();
+    assert!(!journal.contains(word), "{journal}");
+}
+
+// Fault, U07: with the only file deleted, a number from it that a later answer still
+// said went to the search companies without a question.
+#[test]
+fn what_an_answer_still_quotes_is_asked_about() {
+    let desk = desk::Desk::new();
+    desk.ask("Read it", &[("card.txt", b"3201 1234 5678 9012")]);
+    desk.ask("Which number?", &[]);
+    let brain = prepared::Prepared::new(["Read", "It is 3201 1234 5678 9012."].map(prepared::say));
+    sandy_host::agent::run_until_idle(desk.workspace(), &brain, &desk::Bench::default());
+    let id = desk.turn(0)["messageId"].clone();
+    assert_eq!(desk.request(&forget(id))["status"], "ok");
+    desk.search(true);
+    desk.ask("Whose is it?", &[]);
+    let search = prepared::call("s", "search_web", json!({"words":"3201 1234 5678 9012"}));
+    let brain = prepared::Prepared::new([search]);
+    sandy_host::agent::run_until_idle(desk.workspace(), &brain, &desk::Bench::default());
+    assert_eq!(desk.turn(1)["work"]["state"], "needs_permission");
 }
 
 fn forget(id: Value) -> Value {
@@ -232,7 +317,9 @@ fn busy_log_is_truncated_when_idle() {
         .execute_batch("BEGIN; SELECT * FROM messages;")
         .unwrap();
     assert_eq!(desk.request(&forget(id))["status"], "ok");
+    let start = std::time::Instant::now();
     idle(&desk);
+    assert!(start.elapsed() < std::time::Duration::from_secs(4));
     let wal = std::fs::read(desk.root().join("state/workspace.db-wal")).unwrap();
     assert!(wal.windows(word.len()).any(|part| part == word.as_bytes()));
     reader.execute_batch("COMMIT").unwrap();
@@ -318,6 +405,38 @@ fn enabled_schedule_does_not_send_after_forgetting() {
     assert_eq!(desk.turns().len(), 0);
 }
 
+// Fault, U28: the clock was set back, and a message of a schedule that the person had
+// deleted was sent again.
+#[test]
+fn a_deleted_message_of_the_clock_is_not_sent_twice() {
+    use sandy_core::ports::UnixMillis;
+    use sandy_host::{local, store::Store};
+    let desk = desk::Desk::new();
+    let now = UnixMillis(1_800_000_000_000);
+    desk.ask("Every morning", &[]);
+    let turn = desk.turn(0);
+    let store = Store::open(
+        &desk.root().join("state/workspace.db"),
+        now,
+        Err(std::io::Error::other("unused")),
+        Box::new(|_| {}),
+    )
+    .unwrap();
+    let work = turn["work"]["workId"].as_str().unwrap();
+    let plan = ("Good morning", "07:00", "daily");
+    let schedule = store.offer(work, plan, local(now)).unwrap();
+    store.turn_on(&schedule, local(now)).unwrap();
+    let tomorrow = UnixMillis(now.0 + 86_400_000);
+    store.due(tomorrow).unwrap();
+    assert_eq!(desk.turns().len(), 2);
+    let sent = desk.turn(1)["messageId"].clone();
+    assert_eq!(desk.request(&forget(sent))["status"], "ok");
+    store.turn_off(&schedule).unwrap();
+    store.turn_on(&schedule, local(now)).unwrap();
+    store.due(tomorrow).unwrap();
+    assert_eq!(desk.turns().len(), 1);
+}
+
 // Fault, U07 and U18: an older backup does not bring back what was deleted here.
 #[test]
 fn a_restored_backup_brings_nothing_deleted_back() {
@@ -365,6 +484,29 @@ fn a_restored_backup_brings_nothing_deleted_back() {
     let clock = desk::TestClock(std::sync::Arc::new(1_000_000.into()));
     drop(sandy_host::workspace::open_workspace(&root, clock).unwrap());
     assert_no_bytes(&root, word.as_bytes());
+    // The app did not know that it had arrived, and sends it again.
+    desk.reopen();
+    let signed_in = "UPDATE workspace SET authority_generation='1'";
+    desk.db().execute(signed_in, []).unwrap();
+    let mut again = desk::message(1, word, &[("given.txt", word.as_bytes())]);
+    again["commandId"] = "another".into();
+    assert_eq!(desk.request(&again)["code"], "conflict");
+    desk.close();
+    // The list is still there when a page of the chat is damaged.
+    let database = root.join("state/workspace.db");
+    let damage =
+        "PRAGMA writable_schema=ON; UPDATE sqlite_schema SET sql=sql||' ' WHERE name='pictures';";
+    rusqlite::Connection::open(&database)
+        .unwrap()
+        .execute_batch(damage)
+        .unwrap();
+    let from = [workspace, root.as_os_str(), word_of("--from"), to];
+    let back = host(&[&[word_of("restore")], &from[..]].concat());
+    assert_eq!(
+        (&back["messages"], back["set_aside"].is_string()),
+        (&json!(1), true),
+        "{back}"
+    );
     let other = elsewhere.path().join("other");
     host(&[
         word_of("restore"),
