@@ -1,0 +1,120 @@
+[
+  {
+    "name": "one message can be tried without an account",
+    "origin": "Owner: the first answer needs no account",
+    "request": {
+      "protocol": {
+        "major": 1,
+        "minor": 0
+      },
+      "operation": "GetChat",
+      "channelId": "general"
+    },
+    "reply": {
+      "status": "ok",
+      "protocol": {
+        "major": 1,
+        "minor": 0
+      },
+      "chat": {
+        "authorityGeneration": "1",
+        "channelId": "general",
+        "revision": "0",
+        "brain": {
+          "state": "missing",
+          "guestOffer": "kilo-free-text-v1:0123456789abcdef0123456789abcdef"
+        },
+        "turns": []
+      }
+    }
+  },
+  {
+    "name": "the person agreed to this text before the program was opened again",
+    "origin": "Fault: the program restarts before the message arrives",
+    "request": {
+      "protocol": {
+        "major": 1,
+        "minor": 0
+      },
+      "operation": "SubmitMessage",
+      "commandId": "c1",
+      "authorityGeneration": "1",
+      "channelId": "general",
+      "clientMessageId": "m1",
+      "draft": {
+        "draftId": "d1",
+        "revision": "1"
+      },
+      "parts": [
+        {
+          "kind": "text",
+          "text": "Tulis ucapan selamat menikah untuk teman kantor",
+          "marks": []
+        }
+      ],
+      "guest": {
+        "offer": "kilo-free-text-v1:0123456789abcdef0123456789abcdef",
+        "digest": "sha256:06492a50320cee2dea4e78ffaf461cee78a0d166e621c73e8209cab11bba9e97"
+      }
+    },
+    "reply": {
+      "status": "refused",
+      "protocol": {
+        "major": 1,
+        "minor": 0
+      },
+      "code": "expired"
+    }
+  },
+  {
+    "name": "the answer that came without an account",
+    "origin": "Use: a person asks for a short text",
+    "request": {
+      "protocol": {
+        "major": 1,
+        "minor": 0
+      },
+      "operation": "GetChat",
+      "channelId": "general"
+    },
+    "reply": {
+      "status": "ok",
+      "protocol": {
+        "major": 1,
+        "minor": 0
+      },
+      "chat": {
+        "authorityGeneration": "1",
+        "channelId": "general",
+        "revision": "2",
+        "brain": {
+          "state": "missing",
+          "guestOffer": "kilo-free-text-v1:0123456789abcdef0123456789abcdef"
+        },
+        "turns": [
+          {
+            "messageId": "msg_1",
+            "parts": [
+              {
+                "kind": "text",
+                "text": "Tulis ucapan selamat menikah untuk teman kantor",
+                "marks": []
+              }
+            ],
+            "work": {
+              "workId": "wrk_1",
+              "state": "finished",
+              "revision": "1",
+              "guest": true
+            },
+            "reply": {
+              "text": "Selamat menikah! Semoga bahagia selalu.",
+              "files": [],
+              "did": []
+            }
+          }
+        ]
+      }
+    }
+  }
+]

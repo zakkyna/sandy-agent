@@ -222,6 +222,7 @@ impl Store {
             intent: None,
             pace: None,
             review: None,
+            guest: None,
         };
         // The clock of the computer was set back. The person may have deleted it.
         let sent: bool = err(tx.query_row(

@@ -27,7 +27,13 @@ fn chat() -> Value {
 #[test]
 fn opens_general_offline() {
     let (temp, workspace) = workspace();
-    let reply = serde_json::to_value(workspace.query(&Session::owner(), general())).unwrap();
+    let mut reply = serde_json::to_value(workspace.query(&Session::owner(), general())).unwrap();
+    // One message can be tried without an account. The offer is new at every opening.
+    let brain = reply["chat"]["brain"].as_object_mut().unwrap();
+    let offer = brain.remove("guestOffer").unwrap();
+    let (route, opening) = offer.as_str().unwrap().split_once(':').unwrap();
+    assert_eq!(route, "kilo-free-text-v1");
+    assert!(opening.len() == 32 && opening.bytes().all(|b| b.is_ascii_hexdigit()));
     assert_eq!(
         reply["chat"],
         json!({"channelId":"general","authorityGeneration":"1","revision":"0","turns":[],"brain":{"state":"missing","ways":{

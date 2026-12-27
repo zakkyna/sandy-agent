@@ -352,7 +352,7 @@ impl Store {
             ..Known::default()
         };
         let mut statement =
-            err(db.prepare("SELECT parts,seq>(SELECT restored FROM workspace) AND clock IS NULL FROM messages WHERE channel_id=?1 ORDER BY seq"))?;
+            err(db.prepare("SELECT parts,seq>(SELECT restored FROM workspace) AND clock IS NULL AND NOT EXISTS(SELECT 1 FROM guest_sends g JOIN work w ON w.id=g.work_id WHERE w.message_id=messages.id) FROM messages WHERE channel_id=?1 ORDER BY seq"))?;
         let messages: Vec<(String, bool)> = err(err(
             statement.query_map(params![job.channel], |r| Ok((r.get(0)?, r.get(1)?)))
         )?

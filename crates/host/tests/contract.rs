@@ -23,7 +23,11 @@ fn chat_exchanges_are_what_the_program_speaks() {
         "../../../protocol/fixtures/chat-exchanges.json"
     ))
     .unwrap();
-    for case in cases.into_iter().chain(web_exchanges()) {
+    let guest: Vec<Value> = serde_json::from_str(include_str!(
+        "../../../protocol/fixtures/guest-exchanges.json"
+    ))
+    .unwrap();
+    for case in cases.into_iter().chain(guest).chain(web_exchanges()) {
         let name = &case["name"];
         let request = serde_json::to_vec(&case["request"]).unwrap();
         assert!(decode_request(&request).is_ok(), "{name}");
