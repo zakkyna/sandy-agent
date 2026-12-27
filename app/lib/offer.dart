@@ -8,6 +8,17 @@ import 'question.dart';
 import 'result.dart';
 import 'theme.dart';
 
+/// Keep the schedule and saved rules visible in the chat and its dialogs,
+/// replacing computer-only controls with a note about where to change them.
+class ReadOnlyOffers extends InheritedWidget {
+  const ReadOnlyOffers({super.key, required this.note, required super.child});
+
+  final String note;
+
+  @override
+  bool updateShouldNotify(ReadOnlyOffers oldWidget) => note != oldWidget.note;
+}
+
 class OfferButton {
   const OfferButton(this.id, this.label, this.onPressed);
 
@@ -73,6 +84,8 @@ class _OfferCardState extends State<OfferCard> {
   @override
   Widget build(BuildContext context) {
     final c = SandyColors.of(context), text = Theme.of(context).textTheme;
+    final readOnly = context
+        .dependOnInheritedWidgetOfExactType<ReadOnlyOffers>();
     // A tap starts on pointer down but onPressed fires on release.
     Widget button(OfferButton one) => AbsorbPointer(
       absorbing: !delay.ready,
@@ -129,27 +142,33 @@ class _OfferCardState extends State<OfferCard> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  LayoutBuilder(
-                    key: _controls,
-                    builder: (context, box) =>
-                        box.maxWidth <
-                            MediaQuery.textScalerOf(context).scale(440)
-                        ? Column(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            children: [
-                              first,
-                              const SizedBox(height: 8),
-                              second,
-                            ],
-                          )
-                        : Row(
-                            children: [
-                              Expanded(child: first),
-                              const SizedBox(width: 8),
-                              Expanded(child: second),
-                            ],
-                          ),
-                  ),
+                  if (readOnly != null)
+                    Text(
+                      readOnly.note,
+                      style: text.bodyMedium!.copyWith(color: c.ink2),
+                    )
+                  else
+                    LayoutBuilder(
+                      key: _controls,
+                      builder: (context, box) =>
+                          box.maxWidth <
+                              MediaQuery.textScalerOf(context).scale(440)
+                          ? Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                first,
+                                const SizedBox(height: 8),
+                                second,
+                              ],
+                            )
+                          : Row(
+                              children: [
+                                Expanded(child: first),
+                                const SizedBox(width: 8),
+                                Expanded(child: second),
+                              ],
+                            ),
+                    ),
                   if (widget.error != null)
                     Padding(
                       padding: const EdgeInsets.only(top: 8),

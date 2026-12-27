@@ -1,8 +1,8 @@
 # Running Sandy on your own server
 
-**Proposed capability · 23 December 2026**
+**Isolated trial · 27 December 2026**
 
-The [product specification](../SANDY-AGENT.md#where-sandy-runs) requires an optional 24/7 mode. This is a design for a future build. No server package, hosting service or uptime commitment exists today.
+The [product specification](../SANDY-AGENT.md#where-sandy-runs) requires an optional 24/7 mode. The [headless trial](#isolated-headless-trial) tests the lifetime of a single local process. The remaining server and phone experience is a proposal. No server configuration is supported yet.
 
 A person asks for an overview as a PDF at 07:00 (U28). The files, tools and access to a brain are on their server. The laptop and phone can both be off overnight. They open the PDF from the phone in the morning.
 
@@ -56,6 +56,17 @@ Use a stable routine and scheduled-slot identity. A daily draft may catch up onc
 ## Moving an existing workspace
 
 Not offered. To use a new computer or an old backup, restore it (U18). A restored copy starts with access, schedules and pending actions held until they are checked. A raw backup never grants a second host the right to act by itself.
+
+## Isolated headless trial
+
+**Owner U29.** Use an empty, private trial directory on local storage. Run the same trusted build on the same machine after a restart. Never reuse a desktop workspace, move live data between hosts or point this trial at a backup. The lock coordinates live processes on one machine. It cannot identify a copy of an offline host.
+
+`sandy-host serve --headless-trial --workspace DIR --runtime-dir RUNTIME` keeps the foreground process running without a client. It does not take over an active workspace. A second process reports `already_running` and exits with status 3. Stop the trial with its supervisor and wait for exit before updating or restoring. The normal desktop still exits when idle. No setup command starts a service in the desktop app.
+
+* **Native trial.** The [unit template](../packaging/linux/sandy-trial.service) expects a dedicated unprivileged account, a trusted binary at its stated path and private directories reserved for this test. It restricts connections to local sockets and excludes the test AI override. Review [service restarts](https://www.freedesktop.org/software/systemd/man/latest/systemd.service.html) and [private directories](https://www.freedesktop.org/software/systemd/man/latest/systemd.exec.html) before using it. Check the unit on a disposable Linux system with `systemd-analyze verify`. There is no installer or automatic enablement.
+* **Container trial.** Use a trusted static Linux build for the server's architecture, for example a release built for a matching Rust musl target. Run `scripts/stage-headless STATIC_HOST NEW_DIRECTORY` with binutils or LLVM, then `docker build --network=none -t sandy-local-trial NEW_DIRECTORY`. Only the executable and [recipe](../packaging/linux/Dockerfile) belong in the build context. The [empty base](https://docs.docker.com/build/building/base-images/#create-a-minimal-base-image-using-scratch) supplies no loader, shell, trust store or time-zone data. Run by immutable image ID, with networking off, read-only root, no added privileges or capabilities, a private empty persistent mount at `/state` and a private temporary mount at `/run`, both writable only by UID and GID 65532. No published ports. Never mount a Docker socket. Use one [restart policy](https://docs.docker.com/engine/containers/start-containers-automatically/) with a retry limit.
+
+Run `cargo test --locked -p sandy-host --test headless` for idle, duplicate launch, restart, receipt and file checks. Run `scripts/test-stage-headless` on Linux for static binaries, unwanted libraries, symlinks and existing destinations. The latter checks the build directory without running any binary under test. Neither exercise proves the image starts. The trial offers no remote connection, login, unattended external work or verified Linux program confinement. Linux keeps `run_program` unavailable. Keep these claims separate from the full-day assessment below.
 
 ## Evidence for a supported configuration
 

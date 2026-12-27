@@ -1,12 +1,15 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:sandy/client.dart';
 import 'package:sandy/draft.dart';
+import 'package:sandy/ports.dart';
 import 'package:sandy/ways.dart';
 
+import 'backup_test.dart' show FixtureBackups;
 import 'support.dart';
 
 final Map<String, dynamic> _exchange =
@@ -62,6 +65,7 @@ class _WayHost implements HostClient {
 Future<_WayHost> _start(
   WidgetTester tester, {
   bool kept = false,
+  bool allActions = false,
   String language = 'en-US',
   Size size = const Size(800, 800),
 }) async {
@@ -73,10 +77,19 @@ Future<_WayHost> _start(
     'did': <Object?>[],
   };
   host.ways.first['kept'] = kept;
+  if (allActions) {
+    final clock = (fixture('clock-exchanges.json')! as List).first;
+    final schedules = jsonDecode(
+      jsonEncode(clock['reply']['chat']['schedules']),
+    );
+    schedules[0]['on'] = true;
+    host.chat['schedules'] = schedules;
+  }
   await pumpApp(
     tester,
     DraftStore(tempDir()),
     host: host,
+    ports: Ports(backups: allActions ? FixtureBackups() : null),
     languages: [language],
     size: size,
   );
@@ -342,6 +355,60 @@ void main() {
     await _press(tester, 'edit');
     final rules = find.byKey(const Key('way-rules-way_1'));
     expect(rules.hitTestable(), findsOneWidget);
+  });
+
+  // Fault, U17: all the controls compete for the same strip of space.
+  testWidgets('the header stays readable with saved ways and schedules', (
+    tester,
+  ) async {
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    for (final language in ['id-ID', 'en-US']) {
+      for (final width in [320.0, 360.0, 481.0, 800.0, 1280.0]) {
+        for (final scale in [1.0, 2.0]) {
+          tester.platformDispatcher.textScaleFactorTestValue = scale;
+          await _start(
+            tester,
+            kept: true,
+            allActions: true,
+            language: language,
+            size: Size(width, 780),
+          );
+          final why = '$language, $width at $scale';
+          expect(tester.takeException(), isNull, reason: why);
+          for (final key in [
+            'schedules-open',
+            'ways-open',
+            'find-open',
+            'brain',
+            'backup',
+            'language',
+          ]) {
+            final button = find.byKey(Key(key)).hitTestable();
+            expect(button, findsOneWidget, reason: '$why, $key');
+            expect(
+              tester.getSize(button).width,
+              greaterThanOrEqualTo(44),
+              reason: '$why, $key',
+            );
+          }
+          final name = tester.renderObject<RenderParagraph>(
+            find.text('Sandy').first,
+          );
+          expect(
+            name.getMaxIntrinsicWidth(double.infinity),
+            lessThanOrEqualTo(name.size.width + 0.1),
+            reason: why,
+          );
+          final tag = find.text(
+            language == 'id-ID' ? 'Asisten AI Anda' : 'Your AI assistant',
+          );
+          if (width == 1280) expect(tag, findsOneWidget, reason: why);
+          for (final line in tester.renderObjectList<RenderParagraph>(tag)) {
+            expect(line.didExceedMaxLines, isFalse, reason: why);
+          }
+        }
+      }
+    }
   });
 
   // Use U17: large letters fit on a narrow phone in both languages.
