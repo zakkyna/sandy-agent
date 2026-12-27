@@ -973,7 +973,7 @@
       }
     }
   },
-  "wayNote": "Sandy does requests like this the same way from now on. You can change or delete it at any time.",
+  "wayNote": "The AI wrote these rules, so read them first. Once kept, Sandy follows them for requests like this. You can change or delete them at any time.",
   "wayKept": "Kept. Sandy follows this for requests like it.",
   "wayKeep": "Keep",
   "wayEdit": "Change",
@@ -982,6 +982,9 @@
   "wayRules": "What Sandy should do",
   "wayTitle": "Kept ways",
   "wayLimit": "At most 10 ways can be kept. Delete one first.",
+  "wayReplaces": "Replaces what is kept now:",
+  "wayChanged": "It was changed in the meantime. Look again, then press once more.",
+  "wayTooLong": "Use at most 800 characters.",
   "scheduleTitle": "Schedules",
   "scheduleWork": "What Sandy does",
   "scheduleDaily": "Every day at {time}",

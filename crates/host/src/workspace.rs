@@ -388,17 +388,18 @@ impl Workspace {
                 left_out: s.left_out,
             })
             .collect();
-        let ways: Vec<sandy_core::protocol_chat::WayView> = self
-            .store
-            .ways(&channel_id)?
-            .into_iter()
+        let all = self.store.ways(&channel_id)?;
+        let ways: Vec<_> = all
+            .iter()
             .map(|way| sandy_core::protocol_chat::WayView {
-                way_id: way.id,
-                message_id: way.message_id,
-                name: way.name,
-                when: way.cases,
-                how: way.how,
+                way_id: way.id.clone(),
+                message_id: way.message_id.clone(),
+                name: way.name.clone(),
+                when: way.cases.clone(),
+                how: way.how.clone(),
                 kept: way.kept,
+                revision: way.revision(&all),
+                replaces: way.replaces(&all).map(|old| old.how.clone()),
             })
             .collect();
         // A device compares revisions to see whether its view changed.
@@ -635,7 +636,11 @@ impl Workspace {
                     }
                     use sandy_core::protocol_control::WayControl;
                     match request.control {
-                        WayControl::Keep => self.store.keep_way(&way.id, request.how.as_deref())?,
+                        WayControl::Keep => {
+                            let seen = request.seen.as_deref();
+                            let seen = seen.ok_or(RefusalCode::InvalidRequest)?;
+                            self.store.keep_way(&way.id, request.how.as_deref(), seen)?
+                        }
                         WayControl::Delete => self.store.delete_way(&way.id)?,
                     }
                     self.chat(session, way.channel)

@@ -455,7 +455,7 @@
       }
     }
   },
-  "wayNote": "Mulai sekarang Sandy mengerjakan permintaan serupa seperti ini. Bisa diubah atau dihapus kapan saja.",
+  "wayNote": "Aturan ini ditulis AI, jadi baca dulu. Setelah disimpan, Sandy mengikutinya untuk permintaan serupa. Bisa diubah atau dihapus kapan saja.",
   "wayKept": "Tersimpan. Sandy mengikutinya untuk permintaan serupa.",
   "wayKeep": "Simpan",
   "wayEdit": "Ubah",
@@ -464,6 +464,9 @@
   "wayRules": "Yang harus Sandy lakukan",
   "wayTitle": "Cara tersimpan",
   "wayLimit": "Paling banyak 10 cara bisa disimpan. Hapus satu dulu.",
+  "wayReplaces": "Menggantikan yang tersimpan sekarang:",
+  "wayChanged": "Cara ini baru saja berubah. Periksa lagi, lalu tekan sekali lagi.",
+  "wayTooLong": "Paling banyak 800 karakter.",
   "scheduleTitle": "Jadwal",
   "scheduleWork": "Yang Sandy kerjakan",
   "scheduleDaily": "Setiap hari pukul {time}",

@@ -2,7 +2,7 @@
   {
     "name": "keep the way of a report, in the person's own words",
     "origin": "Use: a person corrects the report for a client the same way each time",
-    "request": {"protocol":{"major":1,"minor":0},"operation":"ControlWay","authorityGeneration":"1","wayId":"way_1","control":"keep","how":"At most five lines."},
-    "reply": {"status":"ok","protocol":{"major":1,"minor":0},"chat":{"channelId":"general","revision":"2","authorityGeneration":"1","brain":{"state":"missing"},"ways":[{"wayId":"way_1","messageId":"msg_1","name":"Report for the client","when":"Reports of what changed, for the client","how":"At most five lines.","kept":true}],"turns":[{"messageId":"msg_1","parts":[]}]}}
+    "request": {"protocol":{"major":1,"minor":0},"operation":"ControlWay","authorityGeneration":"1","wayId":"way_1","control":"keep","how":"At most five lines.","seen":"r1"},
+    "reply": {"status":"ok","protocol":{"major":1,"minor":0},"chat":{"channelId":"general","revision":"2","authorityGeneration":"1","brain":{"state":"missing"},"ways":[{"wayId":"way_1","messageId":"msg_1","name":"Report for the client","when":"Reports of what changed, for the client","how":"At most five lines.","kept":true,"revision":"r2"}],"turns":[{"messageId":"msg_1","parts":[]}]}}
   }
 ]

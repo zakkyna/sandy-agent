@@ -259,15 +259,21 @@ class OfferPage extends StatelessWidget {
               Expanded(
                 child: AnimatedBuilder(
                   animation: changes,
-                  builder: (context, _) => ListView(
+                  // All of them stand there at once, so that what is written in
+                  // one stays with it when another goes.
+                  builder: (context, _) => SingleChildScrollView(
                     padding: const EdgeInsets.fromLTRB(24, 8, 24, 24),
-                    children: [
-                      for (final (i, card) in cards(context).indexed)
-                        Padding(
-                          padding: EdgeInsets.only(top: i == 0 ? 0 : 16),
-                          child: card,
-                        ),
-                    ],
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        for (final (i, card) in cards(context).indexed)
+                          Padding(
+                            key: card.key,
+                            padding: EdgeInsets.only(top: i == 0 ? 0 : 16),
+                            child: card,
+                          ),
+                      ],
+                    ),
                   ),
                 ),
               ),

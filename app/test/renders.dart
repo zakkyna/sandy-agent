@@ -486,7 +486,7 @@ void main() {
         }
       },
     // Use: a person corrects the report for a client the same way each time.
-    for (final name in ['way', 'way-kept', 'ways', 'ways-edit'])
+    for (final name in ['way', 'way-better', 'way-kept', 'ways', 'ways-edit'])
       name: (tester, stage) async {
         final id = stage.id;
         Map<String, Object?> way(
@@ -500,6 +500,11 @@ void main() {
           'when': words.$2,
           'how': words.$3,
           'kept': kept,
+          'revision': key,
+          if (name == 'way-better')
+            'replaces': id
+                ? 'Satu baris untuk tiap perubahan.'
+                : 'One line for each change.',
         };
         stage.host.news.add(
           decodeReply({
@@ -552,7 +557,7 @@ void main() {
                           'Reports of what changed, sent to the client',
                           'Short, straight to the point.\nOne line for each change.\nEveryday words, nothing that sounds like AI.',
                         ),
-                  kept: name != 'way',
+                  kept: !{'way', 'way-better'}.contains(name),
                 ),
               ],
             },

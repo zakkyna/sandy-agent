@@ -53,6 +53,11 @@ pub struct WayView {
     pub when: String,
     pub how: String,
     pub kept: bool,
+    /// Names what is shown here. To keep it, the person says which one they saw.
+    pub revision: String,
+    /// The rules of a kept one of the same name, which go when this one is kept.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub replaces: Option<String>,
 }
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 pub struct ClockView {

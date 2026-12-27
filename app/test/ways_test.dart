@@ -19,6 +19,18 @@ class _WayHost implements HostClient {
   final news = StreamController<HostReply>.broadcast();
   final asked = <Map<String, Object?>>[];
   String? refusal;
+
+  /// The reply waits for it.
+  Completer<void>? slow;
+
+  /// Another kept way, or one that is only proposed.
+  void add(String id, {bool kept = true, String? replaces}) => ways.add({
+    ...ways.first as Map<String, dynamic>,
+    'wayId': id,
+    'name': 'Letter $id',
+    'kept': kept,
+    'replaces': ?replaces,
+  });
   List<dynamic> get ways => chat['ways'] as List;
   HostReply get view => decodeReply({
     'protocol': {'major': 1, 'minor': 0},
@@ -34,6 +46,7 @@ class _WayHost implements HostClient {
       return const RefusedReply('unavailable');
     }
     asked.add(request);
+    await slow?.future;
     if (refusal != null) return RefusedReply(refusal!);
     final way = ways.firstWhere((one) => one['wayId'] == request['wayId']);
     if (request['control'] == 'delete') {
@@ -91,6 +104,7 @@ void main() {
         wayId: 'way_1',
         control: 'keep',
         how: 'At most five lines.',
+        seen: 'r1',
       ),
       _exchange['request'],
     );
@@ -147,12 +161,112 @@ void main() {
     expect(find.byType(WaysPage), findsNothing);
   });
 
-  // Fault: an eleventh does not fit, and the card says what to do.
-  testWidgets('explains the limit', (tester) async {
+  // Fault: an eleventh does not fit, and the card says what to do. With room it
+  // was changed in another window.
+  testWidgets('explains why it was not kept', (tester) async {
+    for (final (others, why) in [
+      (10, 'At most 10 ways'),
+      (1, 'in the meantime'),
+    ]) {
+      final host = await _start(tester);
+      for (var n = 0; n < others; n++) {
+        host.add('way_x$n');
+      }
+      host.news.add(host.view);
+      await tester.pumpAndSettle();
+      host.refusal = 'conflict';
+      await _press(tester, 'keep');
+      expect(host.asked.single['seen'], host.ways.first['revision']);
+      expect(find.textContaining(why), findsOneWidget);
+      await tester.pumpWidget(const SizedBox());
+    }
+  });
+
+  // Use: Sandy proposes a better one of a name that is kept. The person sees what
+  // goes before they press.
+  testWidgets('shows the rules that go', (tester) async {
     final host = await _start(tester);
-    host.refusal = 'conflict';
-    await _press(tester, 'keep');
-    expect(find.textContaining('At most 10 ways'), findsOneWidget);
+    host.ways.first['replaces'] = 'No greeting.';
+    host.news.add(host.view);
+    await tester.pumpAndSettle();
+    expect(find.text('No greeting.'), findsOneWidget);
+    expect(find.textContaining('Replaces'), findsOneWidget);
+  });
+
+  // Fault: while the person writes, another window deletes the way above this one
+  // and changes this one. Their words stay, and they see what they would replace.
+  testWidgets('keeps the words being written', (tester) async {
+    final host = await _start(tester, kept: true);
+    host.ways.insert(0, {...host.ways.first as Map, 'wayId': 'way_0'});
+    host.news.add(host.view);
+    await tester.pumpAndSettle();
+    await _press(tester, 'edit');
+    final rules = find.byKey(const Key('way-rules-way_1'));
+    await tester.enterText(rules, 'Three lines.');
+    host.ways.removeAt(0);
+    host.ways.first['how'] = 'Four lines.';
+    host.ways.first['revision'] = 'r9';
+    host.news.add(host.view);
+    await tester.pumpAndSettle();
+    expect(find.text('Three lines.'), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.byType(WaysPage),
+        matching: find.text('Four lines.'),
+      ),
+      findsOneWidget,
+    );
+    await _press(tester, 'save');
+    expect(host.asked.last['how'], 'Three lines.');
+    expect(host.asked.last['seen'], 'r9');
+  });
+
+  // Fault: the reply is slow, and the person goes on writing.
+  testWidgets('takes no words while it saves', (tester) async {
+    final host = await _start(tester, kept: true);
+    await _press(tester, 'edit');
+    final rules = find.byKey(const Key('way-rules-way_1'));
+    await tester.enterText(rules, 'Three lines.');
+    host.slow = Completer();
+    await _press(tester, 'save');
+    expect(tester.widget<TextField>(rules).readOnly, isTrue);
+    host.slow!.complete();
+    await tester.pumpAndSettle();
+    expect(rules, findsNothing);
+  });
+
+  // Fault: the program counts an emoji of several parts as several characters.
+  testWidgets('counts as the program does', (tester) async {
+    final host = await _start(tester, kept: true);
+    await _press(tester, 'edit');
+    final rules = find.byKey(const Key('way-rules-way_1'));
+    final save = find.byKey(const Key('way-save-way_1'));
+    await tester.enterText(rules, '\u{1f1ee}\u{1f1e9}' * 401);
+    await tester.pump();
+    expect(find.textContaining('at most 800'), findsOneWidget);
+    expect(tester.widget<TextButton>(save).onPressed, isNull);
+    await tester.enterText(rules, '\u{1f1ee}\u{1f1e9}' * 400);
+    await tester.pump();
+    expect(find.text('800/800'), findsOneWidget);
+    await _press(tester, 'save');
+    expect(host.asked.last['how'], hasLength(1600));
+  });
+
+  // Use: ten ways are kept, and the person changes the last from its card.
+  testWidgets('opens the one that was pressed', (tester) async {
+    final host = await _start(tester, kept: true);
+    for (var n = 0; n < 9; n++) {
+      host.ways.insert(0, {
+        ...host.ways.first as Map,
+        'wayId': 'way_x$n',
+        'messageId': 'msg_other',
+      });
+    }
+    host.news.add(host.view);
+    await tester.pumpAndSettle();
+    await _press(tester, 'edit');
+    final rules = find.byKey(const Key('way-rules-way_1'));
+    expect(rules.hitTestable(), findsOneWidget);
   });
 
   // Use U17: large letters fit on a narrow phone in both languages.

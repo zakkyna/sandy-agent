@@ -2,6 +2,8 @@
 /// and the page with all that is kept.
 library;
 
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 
 import 'chat.dart';
@@ -20,6 +22,7 @@ typedef ControlWay = Future<bool> Function(
 
 String? wayError(AppLocalizations t, String? code) => switch (code) {
   'limit' => t.wayLimit,
+  'changed' => t.wayChanged,
   'lost' => t.answerNotSaved,
   _ => null,
 };
@@ -54,9 +57,25 @@ class WayCard extends StatefulWidget {
   State<WayCard> createState() => _WayCardState();
 }
 
+/// As many characters as the program takes, counted as it counts them.
+const _most = 800;
+
 class _WayCardState extends State<WayCard> {
   late final rules = TextEditingController(text: widget.way.how);
   late bool editing = widget.editing;
+
+  /// The rules as they were when the person began to change them.
+  late String opened = widget.way.how;
+
+  @override
+  void initState() {
+    super.initState();
+    if (!editing) return;
+    // Among many it may stand far down.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) unawaited(Scrollable.ensureVisible(context));
+    });
+  }
 
   @override
   void dispose() {
@@ -66,7 +85,6 @@ class _WayCardState extends State<WayCard> {
 
   Future<void> _save() async {
     final how = rules.text.trim();
-    if (how.isEmpty) return;
     if (how != widget.way.how) {
       final saved = await widget.onControl(widget.way, 'keep', how: how);
       // Not saved: the words stay open, and the card says so.
@@ -79,7 +97,14 @@ class _WayCardState extends State<WayCard> {
   Widget build(BuildContext context) {
     final t = AppLocalizations.of(context), c = SandyColors.of(context);
     final text = Theme.of(context).textTheme, way = widget.way;
-    OfferButton button(String action, String label, VoidCallback onPressed) =>
+    final written = rules.text.trim().runes.length;
+    // What goes with a press, when it is not what the person began with.
+    final old = !editing
+        ? way.replaces
+        : way.how == opened
+        ? null
+        : way.how;
+    OfferButton button(String action, String label, VoidCallback? onPressed) =>
         OfferButton(
           'way-$action-${way.id}',
           label,
@@ -88,7 +113,7 @@ class _WayCardState extends State<WayCard> {
     return OfferCard(
       icon: Icons.bookmark_border,
       title: way.kept ? way.name : t.wayAsk,
-      place: '${widget.place} ${way.kept} $editing',
+      place: '${widget.place} ${way.revision} $editing',
       error: widget.error,
       body: [
         if (!way.kept) ...[
@@ -104,12 +129,25 @@ class _WayCardState extends State<WayCard> {
                   autofocus: true,
                   minLines: 3,
                   maxLines: 10,
-                  maxLength: 800,
+                  // Nothing written now would be in what is being saved.
+                  readOnly: widget.resting,
+                  onChanged: (_) => setState(() {}),
                   style: text.bodyLarge,
-                  decoration: InputDecoration(labelText: t.wayRules),
+                  decoration: InputDecoration(
+                    labelText: t.wayRules,
+                    counterText: '$written/$_most',
+                    errorText: written > _most ? t.wayTooLong : null,
+                  ),
                 )
               : Text(way.how, style: text.bodyLarge),
         ),
+        if (old != null) ...[
+          const SizedBox(height: 8),
+          OfferWords(
+            heading: t.wayReplaces,
+            child: Text(old, style: text.bodyMedium!.copyWith(color: c.ink2)),
+          ),
+        ],
         if (!editing) ...[
           const SizedBox(height: 12),
           if (way.kept)
@@ -119,7 +157,11 @@ class _WayCardState extends State<WayCard> {
         ],
       ],
       first: editing
-          ? button('save', t.waySave, _save)
+          ? button(
+              'save',
+              t.waySave,
+              written == 0 || written > _most ? null : _save,
+            )
           : way.kept
           ? button('edit', t.wayEdit, widget.onEdit ?? _edit)
           : button('keep', t.wayKeep, () => widget.onControl(way, 'keep')),
@@ -134,7 +176,7 @@ class _WayCardState extends State<WayCard> {
   }
 
   void _edit() => setState(() {
-    rules.text = widget.way.how;
+    rules.text = opened = widget.way.how;
     editing = true;
   });
 }

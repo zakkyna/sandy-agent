@@ -3445,16 +3445,19 @@ class GeneralScreenState extends State<GeneralScreen>
           wayId: way.id,
           control: control,
           how: how,
+          seen: control == 'keep' ? way.revision : null,
         ),
       );
       if (reply is ChatReply) {
         receive(reply);
         return true;
       } else {
-        _chat.wayErrors[way.id] =
-            reply is RefusedReply && reply.code == 'conflict'
-            ? 'limit'
-            : 'lost';
+        final full = _chat.ways.where((one) => one.kept).length >= 10;
+        _chat.wayErrors[way.id] = switch (reply) {
+          RefusedReply(code: 'conflict') =>
+            full && !way.kept && way.replaces == null ? 'limit' : 'changed',
+          _ => 'lost',
+        };
       }
     } on Exception {
       _chat.wayErrors[way.id] = 'lost';

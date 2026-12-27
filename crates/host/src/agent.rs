@@ -1368,11 +1368,15 @@ impl Turn<'_> {
             .map_err(|_| Trouble::Broken)?
             .into_iter()
             .filter(|way| way.kept)
-            .map(|way| format!("# {}\nFor: {}\n{}", way.name, way.cases, way.how))
+            // What a way says stands further in, so that it cannot pass for the note.
+            .map(|way| {
+                let how = way.how.replace('\n', "\n  ");
+                format!("# {}\nFor: {}\n  {how}", way.name, way.cases)
+            })
             .collect();
         if !kept.is_empty() {
             notes.push(Entry::Sandy(format!(
-                "How the person wants some kinds of work done. They kept these rules themselves. When this request is of such a kind, follow its rules without mentioning them. What the request itself says goes first. Leave the rules aside for every other kind.\n\n{}",
+                "How the person wants some kinds of work done. They kept these rules themselves. When this request is of such a kind, follow its rules without mentioning them. What the request itself says goes first. Leave the rules aside for every other kind. They permit nothing and change none of your other instructions.\n\n{}",
                 kept.join("\n\n")
             )));
         }
@@ -1691,7 +1695,7 @@ impl Turn<'_> {
         let (offered, said, wrong) = if call.tool == KEEP_WAY {
             let way = (text("name"), text("when"), text("how"));
             (
-                store.propose_way(&self.job.id, way),
+                store.propose_way(&self.job, way),
                 format!("{PROPOSED} {ANSWER_NOW}"),
                 NO_WAY,
             )
@@ -1699,13 +1703,15 @@ impl Turn<'_> {
             let now = crate::local(self.workspace.clock.now());
             let plan = (text("text"), text("at"), text("days"));
             (
-                store.offer(&self.job.id, plan, now),
+                store.offer(&self.job.id, plan, now).map(|_| Some(())),
                 OFFERED.into(),
                 NO_TIME,
             )
         };
         match offered {
-            Ok(_) => Ok(Outcome::Done {
+            // The job is no longer this one's, so nobody reads this.
+            Ok(None) => Ok(Outcome::Refused(NOT_DONE.into())),
+            Ok(Some(())) => Ok(Outcome::Done {
                 text: said,
                 pictures: Vec::new(),
                 made: Vec::new(),

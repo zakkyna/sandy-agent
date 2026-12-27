@@ -88,6 +88,7 @@ Map<String, Object?> controlWay({
   required String wayId,
   required String control,
   String? how,
+  String? seen,
 }) => {
   'protocol': {'major': 1, 'minor': 0},
   'operation': 'ControlWay',
@@ -95,6 +96,7 @@ Map<String, Object?> controlWay({
   'wayId': wayId,
   'control': control,
   'how': ?how,
+  'seen': ?seen,
 };
 
 /// How the person wants a kind of work done: kept, or proposed under the answer
@@ -107,8 +109,16 @@ class Way {
     this.cases,
     this.how, {
     required this.kept,
+    required this.revision,
+    this.replaces,
   });
   final String id, messageId, name, how;
+
+  /// Names what is shown of it. A press counts only for what the person saw.
+  final String revision;
+
+  /// The rules of a kept one of the same name, which go when this one is kept.
+  final String? replaces;
 
   /// The requests it is for.
   final String cases;
@@ -123,8 +133,21 @@ Way? _keptWay(Object? value) => switch (value) {
     'when': final String cases,
     'how': final String how,
     'kept': final bool kept,
+    'revision': final String revision,
   } =>
-    Way(id, message, name, cases, how, kept: kept),
+    Way(
+      id,
+      message,
+      name,
+      cases,
+      how,
+      kept: kept,
+      revision: revision,
+      replaces: switch (value) {
+        {'replaces': final String old} => old,
+        _ => null,
+      },
+    ),
   _ => null,
 };
 
