@@ -371,16 +371,12 @@ class Outbox extends ChangeNotifier {
   }
 
   /// After a restore the program refuses what was written before it for ever, so
-  /// the press of the person makes it a request of its own.
+  /// a press of the person sends it anew. The message stays the same one: the
+  /// restored chat may hold it already.
   Map<String, Object?> _renew(Map<String, Object?> json) {
     final now = generation?.call();
     if (now == null || json['authorityGeneration'] == now) return json;
-    return {
-      ...json,
-      'commandId': newId(),
-      'clientMessageId': newId(),
-      'authorityGeneration': now,
-    };
+    return {...json, 'commandId': newId(), 'authorityGeneration': now};
   }
 
   bool retry(String key, String id) {
@@ -389,7 +385,11 @@ class Outbox extends ChangeNotifier {
     final files = r.files.where(
       (f) => f.id == id && copyOf(r, f).state == CopyState.failed,
     );
-    if (files.isEmpty || !_write(requests)) return false;
+    final json = _renew(r.json);
+    if (files.isEmpty || !_write(requests, changed: r, json: json)) {
+      return false;
+    }
+    r.json = json;
     r.wanted = true;
     _start(r, files.first);
     _changed();
@@ -635,6 +635,10 @@ class Outbox extends ChangeNotifier {
       r.json = _marked(r, false);
       _write(requests);
     } else if (reply is RefusedReply || reply is UpdateNeededReply) {
+      // Written before a restore: nothing is wrong with it, and Send renews it.
+      if (reply case RefusedReply(code: 'expired')) {
+        reply = null;
+      }
       r.answer = reply;
       r.json = _marked(r, false);
       // Turned down, it does not go again by itself.

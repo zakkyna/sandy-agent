@@ -374,6 +374,7 @@
   "backupRestored": "Cadangan dipulihkan",
   "backupSaveRefused": "Cadangan tidak tersimpan",
   "backupRestoreRefused": "Cadangan tidak dipulihkan",
+  "backupUncertain": "Belum pasti berhasil",
   "backupCounts": "{messages, plural, one{{messages} pesan} other{{messages} pesan}} dan {files, plural, one{{files} file} other{{files} file}}",
   "backupInFolder": "Namanya “{name}”, di folder {folder}.",
   "backupMade": "Dibuat {date} pukul {time}.",
