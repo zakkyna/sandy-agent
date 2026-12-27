@@ -1138,7 +1138,7 @@
   "voiceNoteEnglish": "English",
   "voiceNoteIndonesian": "Bahasa Indonesia",
   "voiceNoteStart": "Turn into text here",
-  "voiceNoteWaiting": "Wait until this file has finished copying, then try again.",
+  "voiceNoteWaiting": "Wait until the file is ready, then try again.",
   "voiceNoteWorking": "Turning it into text. This can take up to a minute.",
   "voiceNoteStop": "Stop",
   "voiceNoteHint": "Check or edit the text. It will only be sent with your message.",

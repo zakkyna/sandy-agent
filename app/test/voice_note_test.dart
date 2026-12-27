@@ -454,7 +454,7 @@ void main() {
     final h = _Harness(_file(state: 'attached'));
     await _show(tester, h);
     await _press(tester, 'voice-language-en');
-    expect(find.textContaining('finished copying'), findsOneWidget);
+    expect(find.textContaining('file is ready'), findsOneWidget);
     expect(
       tester.widget<TextButton>(find.byKey(const Key('voice-start'))).onPressed,
       isNull,
