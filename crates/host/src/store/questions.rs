@@ -7,7 +7,16 @@ use sandy_core::agent::Web;
 use sandy_core::policy::address::Address;
 use sandy_core::policy::internet::{Answer, Asked, Known, Question, SearchState, Why};
 use sandy_core::protocol_chat::{QuestionView, Searched, Source, WebView};
-use sandy_core::protocol_control::{AnswerQuestion, ControlSearch};
+use sandy_core::protocol_control::{AnswerQuestion, ControlSearch, ReviseSend};
+use serde::Serialize;
+
+/// Both replies name exactly the question shown. Only Answer can grant access.
+#[derive(Serialize, Clone, Copy)]
+#[serde(untagged)]
+pub(crate) enum Response<'a> {
+    Answer(&'a AnswerQuestion),
+    Revise(&'a ReviseSend),
+}
 
 /// The most sources of an answer, unless it opened or names more.
 const MOST_SOURCES: usize = 8;
@@ -116,7 +125,7 @@ pub(super) fn open_questions(
     work: &str,
 ) -> Result<Vec<QuestionView>, RefusalCode> {
     let mut statement = err(db.prepare(
-        "SELECT id,shown FROM questions WHERE work_id=?1 AND answer IS NULL ORDER BY ordinal",
+        "SELECT id,shown FROM (SELECT id,shown,ordinal FROM questions WHERE work_id=?1 AND answer IS NULL UNION ALL SELECT id,shown,ordinal FROM simulated_sends WHERE work_id=?1 AND status='waiting') ORDER BY ordinal",
     ))?;
     let rows: Vec<(String, String)> =
         err(err(statement.query_map([work], |r| Ok((r.get(0)?, r.get(1)?))))?.collect())?;
@@ -301,7 +310,7 @@ fn keep_lasting(tx: &Transaction<'_>, allowed: bool, now: UnixMillis) -> Result<
 
 /// Lets every job go on that has no open question left.
 fn go_on(tx: &Transaction<'_>) -> Result<(), RefusalCode> {
-    err(tx.execute("UPDATE work SET state='pending' WHERE state='needs_permission' AND NOT EXISTS(SELECT 1 FROM questions WHERE work_id=work.id AND answer IS NULL)", []))?;
+    err(tx.execute("UPDATE work SET state='pending' WHERE state='needs_permission' AND NOT EXISTS(SELECT 1 FROM questions WHERE work_id=work.id AND answer IS NULL) AND NOT EXISTS(SELECT 1 FROM simulated_sends WHERE work_id=work.id AND status='waiting')", []))?;
     Ok(())
 }
 
@@ -415,30 +424,61 @@ impl Store {
     pub(crate) fn answer_question(
         &self,
         session: &Session,
-        request: &AnswerQuestion,
+        request: Response<'_>,
         change: io::Result<String>,
         now: UnixMillis,
     ) -> Result<Receipt, RefusalCode> {
         let fingerprint = Sha256Fingerprint.fingerprint(
             &serde_json::to_value(request).map_err(|_| RefusalCode::InvalidRequest)?,
         )?;
+        let (command, generation, question, expected) = match request {
+            Response::Answer(a) => (
+                &a.command_id,
+                &a.authority_generation,
+                &a.question_id,
+                &a.expected_revision,
+            ),
+            Response::Revise(a) => (
+                &a.command_id,
+                &a.authority_generation,
+                &a.question_id,
+                &a.expected_revision,
+            ),
+        };
         let mut db = self.db()?;
         let tx = self.write_tx(&mut db)?;
         let authority = ReadTx(&tx)
             .authority()
             .map_err(|_| RefusalCode::StorageUnavailable)?;
         submit_message::authorize(session, &authority)?;
-        if request.authority_generation != authority {
+        if generation != &authority {
             return Err(RefusalCode::Expired);
         }
-        type Target = (String, String, bool, i64, String, String);
-        let target: Option<Target> = err(tx.query_row("SELECT q.work_id,q.shown,q.answer IS NULL,w.revision,w.state,m.channel_id FROM questions q JOIN work w ON w.id=q.work_id JOIN messages m ON m.id=w.message_id WHERE q.id=?1", [&request.question_id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?))).optional())?;
+        type Target = (String, Option<String>, bool, bool, i64, String, String);
+        let sql = "SELECT q.work_id,q.shown,q.open,q.sending,w.revision,w.state,m.channel_id
+            FROM (SELECT work_id,shown,answer IS NULL AS open,0 AS sending FROM questions WHERE id=?1
+                UNION ALL SELECT work_id,shown,status='waiting',1 FROM simulated_sends WHERE id=?1) q
+            JOIN work w ON w.id=q.work_id JOIN messages m ON m.id=w.message_id
+            WHERE q.sending=0 OR m.actor=?2";
+        let target: Option<Target> = err(tx
+            .query_row(sql, params![question, session.actor], |r| {
+                Ok((
+                    r.get(0)?,
+                    r.get(1)?,
+                    r.get(2)?,
+                    r.get(3)?,
+                    r.get(4)?,
+                    r.get(5)?,
+                    r.get(6)?,
+                ))
+            })
+            .optional())?;
         // Hidden and unknown questions are refused alike.
-        let (work_id, shown, open, revision, state, _) = target
+        let (work_id, shown, open, sending, revision, state, _) = target
             .filter(|(.., channel)| session.grants.contains(channel))
             .ok_or(RefusalCode::Unavailable)?;
         if let Some((old, receipt)) = ReadTx(&tx)
-            .receipt(&authority, &session.actor, &request.command_id)
+            .receipt(&authority, &session.actor, command)
             .map_err(|_| RefusalCode::StorageUnavailable)?
         {
             return if old == fingerprint {
@@ -447,28 +487,37 @@ impl Store {
                 Err(RefusalCode::Conflict)
             };
         }
-        let current = revision.to_string() == request.expected_revision;
+        let current = revision.to_string() == *expected;
         if !current || !open || state != "needs_permission" {
             return Err(RefusalCode::Conflict);
         }
-        write(
-            &tx,
-            "UPDATE questions SET answer=?2,answered=?3 WHERE id=?1",
-            params![request.question_id, word(request.answer), now.0 as i64],
-        )?;
-        // A yes to the first search lasts, for the companies that were named.
-        if let (
-            Answer::Yes,
-            Question::Search {
-                why: Why::First,
-                readers,
-                ..
-            },
-        ) = (request.answer, stored(&shown)?)
-            && readers == READERS
-        {
-            keep_lasting(&tx, true, now)?;
-            settle(&tx, Answer::Yes, now)?;
+        let change = change.map_err(|_| RefusalCode::StorageUnavailable)?;
+        if sending {
+            sends::decide(&tx, request, &change, now)?;
+        } else if let Response::Answer(request) = request {
+            write(
+                &tx,
+                "UPDATE questions SET answer=?2,answered=?3 WHERE id=?1",
+                params![question, word(request.answer), now.0 as i64],
+            )?;
+            // A yes to the first search lasts, for the companies that were named.
+            if let (
+                Answer::Yes,
+                Question::Search {
+                    why: Why::First,
+                    readers,
+                    ..
+                },
+            ) = (
+                request.answer,
+                stored(shown.as_deref().ok_or(RefusalCode::StorageUnavailable)?)?,
+            ) && readers == READERS
+            {
+                keep_lasting(&tx, true, now)?;
+                settle(&tx, Answer::Yes, now)?;
+            }
+        } else {
+            return Err(RefusalCode::InvalidRequest);
         }
         go_on(&tx)?;
         let state: String = err(tx.query_row(
@@ -477,8 +526,8 @@ impl Store {
             |r| r.get(0),
         ))?;
         let receipt = Receipt {
-            command_id: request.command_id.clone(),
-            change: change.map_err(|_| RefusalCode::StorageUnavailable)?,
+            command_id: command.clone(),
+            change,
             message: None,
             work: vec![serde_json::json!({"workId":work_id,"state":state})],
             interpretation: "applied".into(),

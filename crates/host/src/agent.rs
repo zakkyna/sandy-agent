@@ -1,6 +1,8 @@
 //! The loop: ask the brain, run what it asks for, write both down, repeat.
 //! What it needs to go on after a crash is in the journal.
 mod look;
+mod simulation;
+use crate::store::sends::TOOL as SIMULATE_SEND;
 
 use crate::names::one_name;
 use crate::store::journal::{
@@ -1567,10 +1569,14 @@ impl Turn<'_> {
     /// The tools the brain may ask for now.
     fn offered(&self) -> Result<Vec<ToolSpec>, RefusalCode> {
         let mut specs = self.tools.specs();
+        specs.retain(|spec| spec.name != SIMULATE_SEND);
         if self.workspace.store.search()? == SearchState::Off {
             specs.retain(|spec| spec.name != SEARCH_WEB);
         }
         if self.workspace.store.planned_for(&self.job.id)?.is_none() {
+            if !self.workspace.store.send_held()? {
+                specs.push(simulation::spec());
+            }
             specs.push(ToolSpec {
                 name: SCHEDULE.into(),
                 description: format!("Propose that Sandy does something by itself at a time of day. text is a complete request in the person's language, understandable on its own, with every address and name it needs. at is HH:MM as this computer's clock shows it. days is daily, weekdays, monday to sunday, monthly:1 to monthly:31, or one date like 2026-12-31. At most once a day. {OFFERED}"),
@@ -1636,9 +1642,23 @@ impl Turn<'_> {
                     questions.push(question);
                     continue;
                 }
+                Verdict::Refuse(_)
+                    if row.begun
+                        && row.call.tool == SIMULATE_SEND
+                        && row.kind == Some(Kind::Send) =>
+                {
+                    let status = store.prior_send(&self.job, step.seq, row.ordinal)?;
+                    (simulation::outcome(status), Vec::new(), None)
+                }
                 // One that was cut off may have sent something.
                 Verdict::Refuse(words) => {
                     (Outcome::Refused(words), row.files.clone(), row.web.clone())
+                }
+                Verdict::Run if row.call.tool == SIMULATE_SEND => {
+                    let Some(outcome) = self.simulate(step, row)? else {
+                        return Ok(());
+                    };
+                    (outcome, Vec::new(), None)
                 }
                 Verdict::Run if matches!(&*row.call.tool, SCHEDULE | KEEP_WAY) => {
                     let now = self.workspace.clock.now();
@@ -1834,6 +1854,13 @@ impl Turn<'_> {
             ));
         }
         let internet = row.kind == Some(Kind::Internet);
+        if row.call.tool == SIMULATE_SEND && row.kind == Some(Kind::Send) {
+            return if self.at_ceiling(number) {
+                refuse("The simulation was not started: work limit reached.".into())
+            } else {
+                Ok((Verdict::Run, None))
+            };
+        }
         if !internet && !allows(row.kind) {
             return refuse(
                 "Not allowed: this needs a yes of the person, and there is no way to ask yet."

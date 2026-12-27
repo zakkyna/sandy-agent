@@ -33,6 +33,7 @@ import 'ports.dart';
 import 'progress.dart';
 import 'saved.dart';
 import 'schedules.dart';
+import 'simulated_send.dart';
 import 'ways.dart';
 import 'sheets.dart';
 import 'theme.dart';
@@ -667,7 +668,7 @@ class GeneralScreenState extends State<GeneralScreen>
   bool _announce() {
     var arrived = false;
     for (final turn in _chat.turns) {
-      for (final asked in turn.work?.questions ?? const <Question>[]) {
+      for (final asked in turn.work?.questions ?? const <PendingQuestion>[]) {
         arrived = _announced.add(asked.questionId) || arrived;
       }
     }
@@ -783,32 +784,70 @@ class GeneralScreenState extends State<GeneralScreen>
     });
   }
 
-  /// Sends a yes or no. The buttons rest until the chat no longer asks.
-  Future<void> _answer(WorkItem work, Question question, bool yes) async {
-    final host = widget.host!;
+  void _answer(WorkItem work, PendingQuestion question, bool yes) {
+    if (yes && question is SendQuestion && !_chat.mayApproveSend(question)) {
+      return;
+    }
     final id = question.questionId;
+    _respond(
+      work,
+      question,
+      answerQuestion(
+        commandId: _answerIds.putIfAbsent((id, yes), newId),
+        authorityGeneration: widget.settings.authorityGeneration,
+        questionId: id,
+        expectedRevision: work.revision,
+        yes: yes,
+      ),
+    );
+  }
+
+  void _revise(WorkItem work, SendQuestion question, String text) {
+    if (_chat.sendHeld) return;
+    _respond(
+      work,
+      question,
+      reviseSend(
+        commandId: newId(),
+        authorityGeneration: widget.settings.authorityGeneration,
+        questionId: question.questionId,
+        expectedRevision: work.revision,
+        text: text,
+      ),
+    );
+  }
+
+  /// The buttons rest until the host replaces the question or reports a loss.
+  Future<void> _respond(
+    WorkItem work,
+    PendingQuestion question,
+    Map<String, Object?> command,
+  ) async {
+    final id = question.questionId;
+    final host = widget.host;
+    if (host == null ||
+        !_chat.current(work, question) ||
+        _chat.answering.contains(id)) {
+      return;
+    }
+    final generation = widget.settings.authorityGeneration;
     _chat.answer(id);
     try {
-      final reply = await host.exchange(
-        answerQuestion(
-          commandId: _answerIds.putIfAbsent((id, yes), newId),
-          authorityGeneration: widget.settings.authorityGeneration,
-          questionId: id,
-          expectedRevision: work.revision,
-          yes: yes,
-        ),
-      );
+      final reply = await host.exchange(command);
       if (reply is UpdateNeededReply) receive(reply);
       // Stored, or answered elsewhere, or no longer asked: the chat says which.
       final now = await host.exchange(getChat);
-      if (!mounted) return;
+      if (!mounted || generation != widget.settings.authorityGeneration) return;
       receive(now);
+      if (generation != widget.settings.authorityGeneration) return;
       final still = _chat.turns.any(
         (turn) => turn.work?.questions.any((q) => q.questionId == id) ?? false,
       );
       if (reply is! ControlReply && still) _chat.answer(id, sent: false);
     } on Exception {
-      _chat.answer(id, sent: false);
+      if (mounted && generation == widget.settings.authorityGeneration) {
+        _chat.answer(id, sent: false);
+      }
     }
   }
 
@@ -824,6 +863,7 @@ class GeneralScreenState extends State<GeneralScreen>
       if (widget.settings.authorityGeneration != reply.authorityGeneration) {
         widget.settings.authorityGeneration = reply.authorityGeneration;
         widget.store.saveSettings(widget.settings);
+        _answerIds.clear();
         _chat.restored();
       }
       // Only for who has the newest message in view.
@@ -1800,6 +1840,8 @@ class GeneralScreenState extends State<GeneralScreen>
                     outbox.requests.isEmpty &&
                         outbox.removed == null &&
                         _chat.turns.isEmpty &&
+                        _chat.simulations.isEmpty &&
+                        !_chat.sendHeld &&
                         !_expanded
                     ? LayoutBuilder(builder: _welcome)
                     : Padding(
@@ -2251,6 +2293,18 @@ class GeneralScreenState extends State<GeneralScreen>
             newest: turn.messageId == last,
           ),
         ),
+      for (final receipt in _chat.simulations)
+        if (receipt.messageId == null ||
+            !turns.any((turn) => turn.messageId == receipt.messageId))
+          (
+            null,
+            Padding(
+              padding: const EdgeInsets.only(top: 12),
+              child: SimulatedReceipt(receipt: receipt),
+            ),
+          ),
+      if (_chat.sendHeld)
+        (null, WorkLine(t.simulatedSendHeld, attention: true)),
       if (_connectCard() case final card?)
         (null, Padding(padding: const EdgeInsets.only(top: 16), child: card)),
       for (final (i, request) in requests.indexed) ...[
@@ -2288,6 +2342,9 @@ class GeneralScreenState extends State<GeneralScreen>
     Widget row((GlobalKey?, Widget) row) => row.$2 == composerBox
         ? composerBox
         : RepaintBoundary(key: row.$1, child: row.$2);
+    // On a narrow screen the way down would cover a decision. Give it
+    // its own space while a question is waiting.
+    final dockEnd = asking != null && beside < _buttonRoom;
     final talk = Stack(
       fit: StackFit.expand,
       children: [
@@ -2340,7 +2397,7 @@ class GeneralScreenState extends State<GeneralScreen>
         ),
         // In the margin, or where there is none in the middle: times and ends
         // of lines stand at the right.
-        if (_endAway)
+        if (_endAway && !dockEnd)
           Positioned.directional(
             textDirection: Directionality.of(context),
             start: beside < _buttonRoom ? 0 : null,
@@ -2361,6 +2418,8 @@ class GeneralScreenState extends State<GeneralScreen>
             child: talk,
           ),
         ),
+        if (dockEnd && _endAway)
+          Center(heightFactor: 1, child: _toEnd(context)),
         if (!short) ...[
           if (extras.isNotEmpty || _suggestion != null)
             ConstrainedBox(
@@ -3545,6 +3604,7 @@ class GeneralScreenState extends State<GeneralScreen>
     askedEnd: newest ? _askedEnd : null,
     filesKey: newest ? _madeFiles : null,
     onAnswer: _answer,
+    onRevise: _revise,
     onSchedule: _controlSchedule,
     onWay: _controlWay,
     onEditWay: _openWays,
