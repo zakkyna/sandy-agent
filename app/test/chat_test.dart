@@ -614,6 +614,22 @@ void main() {
     await tester.tap(find.text('Share…'));
     expect(shared, copied);
     await tester.pump(const Duration(seconds: 2));
+
+    // A message to hand on has its own buttons, and alone it needs no others.
+    const message = '```text\nSee you at 7.\n```';
+    for (final (text, all) in [
+      (message, findsNothing),
+      ('For Rina:\n\n$message', findsOneWidget),
+    ]) {
+      host.show(
+        turns: [
+          turn('m1', 'Write', work: work('finished'), reply: answer(text)),
+        ],
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Copy'), findsOneWidget);
+      expect(find.text('Copy all'), all);
+    }
   });
 
   // Use, U45: the share menu opens where the button of the file is.
