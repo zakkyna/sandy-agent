@@ -11,6 +11,10 @@ mod maker;
 #[path = "common/process.rs"]
 mod process;
 
+#[allow(dead_code)]
+#[path = "common/prepared.rs"]
+mod prepared;
+
 #[test]
 fn smoke_reports_an_empty_general_view() {
     let output = Command::new(env!("CARGO_BIN_EXE_sandy-host"))
@@ -178,7 +182,7 @@ fn terminate(host: &mut Host, signal: &str) {
     let until = std::time::Instant::now() + std::time::Duration::from_secs(2);
     loop {
         if let Some(status) = host.0.try_wait().unwrap() {
-            if signal == "-TERM" {
+            if matches!(signal, "-TERM" | "-INT") {
                 assert!(status.success());
             }
             break;
@@ -708,6 +712,116 @@ fn an_ending_program_refuses_nothing() {
             sender.join().unwrap();
         }
     }
+}
+
+// Use, U28 / Fault, U29: a private service can receive work after a quiet
+// interval. Its receipt and result survive both a clean stop and a crash.
+#[test]
+fn headless_trial_keeps_the_file_and_receipt_across_restarts() {
+    use std::os::unix::fs::PermissionsExt;
+    let workspace = tempfile::tempdir().unwrap();
+    let desktop = tempfile::tempdir().unwrap();
+    let runtime = private_runtime();
+    let ai = maker::Maker::start([
+        prepared::call(
+            "write",
+            "write_file",
+            serde_json::json!({"name":"fruit.txt","text":"Pear"}),
+        ),
+        prepared::say("Here."),
+    ]);
+    let mut trial = serve(PROGRAM, workspace.path(), runtime.path());
+    trial
+        .arg("--headless-trial")
+        .env("SANDY_IDLE_MS", "100")
+        .env("SANDY_BRAIN_URL", &ai.url);
+    // Only the test host can use a loopback model. Restart with the shipped
+    // binary to check recovery and the inherited address independently.
+    let (child, path) = process::start_as(
+        Command::new(std::env::current_exe().unwrap()).env("SANDY_IDLE_MS", "100"),
+        workspace.path(),
+        runtime.path(),
+        sandy_host::brains::Simulation::Local,
+        &ai.url,
+        sandy_host::server::Mode::HeadlessTrial,
+    );
+    let mut service = Host(child);
+    let (mut app, other) =
+        start_command(serve(PROGRAM, desktop.path(), runtime.path()).env("SANDY_IDLE_MS", "100"));
+    ended(&mut app);
+    assert!(!std::path::Path::new(&other).exists());
+    assert!(service.0.try_wait().unwrap().is_none());
+    assert_eq!(
+        std::fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+    let message = upload::message("fruit", "Put Pear in a text file.", None);
+    let receipt = exchange(&path, &message);
+    assert_eq!(receipt["status"], "ok");
+    finished(&path);
+    let file = chat(&path)["turns"][0]["reply"]["files"][0]["fileId"].clone();
+    let read = serde_json::json!({"protocol":{"major":1,"minor":0},"operation":"ReadFile","fileId":file,"offset":0,"length":256});
+    let proof = serde_json::json!({"protocol":{"major":1,"minor":0},"operation":"GetReceipt","commandId":"fruit"});
+    for signal in ["-TERM", "-KILL"] {
+        let _reader = UnixStream::connect(&path).unwrap();
+        terminate(&mut service, signal);
+        assert_eq!(std::path::Path::new(&path).exists(), signal == "-KILL");
+        let (next, reopened) = start_command(&mut trial);
+        service = next;
+        assert_eq!(reopened, path);
+        assert_eq!(chat(&path)["brain"]["state"], "missing");
+        assert_eq!(exchange(&path, &proof), receipt);
+        assert_eq!(exchange(&path, &message), receipt);
+        assert_eq!(chat(&path)["turns"].as_array().unwrap().len(), 1);
+        assert_eq!(exchange(&path, &read)["data"], upload::base64(b"Pear"));
+    }
+    // Misuse, U23: even after the idle interval, a new request must not
+    // use the inherited address. Only the original file is replayable.
+    let (mut app, _) =
+        start_command(serve(PROGRAM, desktop.path(), runtime.path()).env("SANDY_IDLE_MS", "100"));
+    ended(&mut app);
+    assert!(service.0.try_wait().unwrap().is_none());
+    let next = upload::message("other", "Start a new request.", None);
+    assert_eq!(exchange(&path, &next)["status"], "ok");
+    worked(&path, 1);
+    terminate(&mut service, "-INT");
+    assert!(!std::path::Path::new(&path).exists());
+    assert_eq!(ai.requests().len(), 2);
+}
+
+// Misuse, U26: a duplicate service, even a newer one, cannot take control.
+#[test]
+fn headless_trial_never_takes_over_or_loses_ownership_to_a_new_build() {
+    let programs = tempfile::tempdir().unwrap();
+    let old = another_build(programs.path(), "old");
+    std::fs::File::options()
+        .write(true)
+        .open(&old)
+        .unwrap()
+        .set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(86_400))
+        .unwrap();
+    let new = another_build(programs.path(), "new");
+    let workspace = tempfile::tempdir().unwrap();
+    let runtime = private_runtime();
+    let other = private_runtime();
+    let command = |program: &str| serve(program, workspace.path(), other.path());
+    let check = |candidate: &mut Command, path: &str| {
+        let output = refused(candidate);
+        assert_eq!(output.status.code(), Some(3));
+        let response: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(response["status"], "already_running");
+        assert_eq!(response["endpoint"], path);
+        assert_eq!(query(path)["chat"]["channelId"], "general");
+    };
+    let (mut app, path) = start_program(&old, workspace.path(), runtime.path());
+    check(command(&new).arg("--headless-trial"), &path);
+    terminate(&mut app, "-TERM");
+    let (mut service, path) =
+        start_command(serve(&old, workspace.path(), runtime.path()).arg("--headless-trial"));
+    check(command(&old).arg("--headless-trial"), &path);
+    check(command(&new).arg("--headless-trial"), &path);
+    check(&mut command(&new), &path);
+    terminate(&mut service, "-TERM");
 }
 
 // Use: a person quits the app and nothing is left to do.

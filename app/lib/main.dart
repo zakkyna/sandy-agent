@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:material_ui/material_ui.dart';
 import 'package:path_provider/path_provider.dart';
 
@@ -44,6 +45,7 @@ Future<void> main() async {
         previews: mac ? const MacPreviewer() : null,
         clipboard: mac ? const MacClipboard() : const SystemClipboard(),
         capture: mac ? MacCapture() : null,
+        voice: mac ? const MacTranscriber() : null,
         transfer: HostTransfer(
           host,
           authority: () => settings.authorityGeneration,
@@ -78,7 +80,11 @@ class SandyApp extends StatefulWidget {
     this.deviceLanguages,
     this.themeMode = ThemeMode.system,
     this.ports = const Ports(),
+    this.trialBuilder,
   });
+
+  /// Allows a local trial to remove the entire navigator, including popups.
+  final TransitionBuilder? trialBuilder;
   final Ports ports;
   final DraftStore store;
   final Settings? settings;
@@ -125,6 +131,7 @@ class _SandyAppState extends State<SandyApp> with WidgetsBindingObserver {
         ];
     return MaterialApp(
       title: 'Sandy',
+      builder: kDebugMode ? widget.trialBuilder : null,
       debugShowCheckedModeBanner: false,
       locale: Locale(
         resolveLocale(_settings.language, device, supportedLanguages),
