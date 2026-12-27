@@ -678,8 +678,7 @@ class GeneralScreenState extends State<GeneralScreen>
     final clock = widget.ports.clock;
     if (clock == null) return;
     if (_byClock != _stays) unawaited(clock.stay(_stays = _byClock));
-    final away =
-        WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed;
+    final state = WidgetsBinding.instance.lifecycleState;
     final t = AppLocalizations.of(context);
     for (final turn in _chat.turns.where((turn) => turn.clock != null)) {
       final asked = turn.work?.questions.firstOrNull;
@@ -693,10 +692,12 @@ class GeneralScreenState extends State<GeneralScreen>
       if (news == null ||
           !_clockNews.add(asked?.questionId ?? turn.messageId) ||
           back ||
-          !away) {
+          state == AppLifecycleState.resumed) {
         continue;
       }
       unawaited(clock.news(news, said(turn).text));
+      // Nobody sees the window, and who opens it now comes for this.
+      if (state == AppLifecycleState.hidden) _showMessage(turn.messageId);
     }
   }
 
@@ -1778,9 +1779,12 @@ class GeneralScreenState extends State<GeneralScreen>
     );
   }
 
-  void _showFound(FoundHit hit) {
+  void _showFound(FoundHit hit) => _showMessage(hit.messageId);
+
+  /// Puts this message at the top of the view.
+  void _showMessage(String id) {
     _chatScroll.next = (_, _) => 0;
-    setState(() => _first = _key(hit.messageId));
+    setState(() => _first = _key(id));
   }
 
   void _useFound(FoundFile file) {

@@ -237,6 +237,12 @@ void main() {
     tester.binding
       ..handleAppLifecycleStateChanged(AppLifecycleState.inactive)
       ..handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+    final long = {
+      'text': List.filled(60, 'A line.').join('\n\n'),
+      'files': <Object?>[],
+      'did': <Object?>[],
+    };
+    turns.last['reply'] = long;
     turns.add(sent('new', {'work': work('running')}));
     await tell(tester, host);
     expect(clock.told, isEmpty);
@@ -258,6 +264,10 @@ void main() {
     tester.binding
       ..handleAppLifecycleStateChanged(AppLifecycleState.inactive)
       ..handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    // Who opens the window then sees what the news was about.
+    await tester.pumpAndSettle();
+    final newest = find.text('Teach me a word').last;
+    expect(tester.getTopLeft(newest).dy, inInclusiveRange(60, 300));
   });
 
   // Fault, U28: what came while Sandy was closed is in the chat, not news.
