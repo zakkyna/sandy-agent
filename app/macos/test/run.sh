@@ -3,6 +3,8 @@
 # Flutter has to have built for macOS once, for its framework.
 set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# A direct swiftc build alone misses broken target and resource references.
+xcodebuild -list -project "$here/../Runner.xcodeproj" -disableAutomaticPackageResolution >/dev/null
 sdk="$(dirname "$(dirname "$(command -v flutter)")")"
 frameworks="$sdk/bin/cache/artifacts/engine/darwin-x64/FlutterMacOS.xcframework/macos-arm64_x86_64"
 out="$(mktemp -d)"
