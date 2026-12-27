@@ -169,3 +169,63 @@ Read on 24 December 2026. Documentation pages are unversioned.
 | Tailscale [pricing](https://tailscale.com/pricing), [privacy policy](https://tailscale.com/privacy-policy) | | |
 | Apple [local network privacy](https://developer.apple.com/documentation/technotes/tn3179-understanding-local-network-privacy), [background time](https://developer.apple.com/documentation/uikit/extending-your-app-s-background-execution-time) | | |
 | Android [Doze](https://developer.android.com/training/monitoring-device-state/doze-standby), [service timeouts](https://developer.android.com/develop/background-work/services/fgs/timeout), [VPN](https://developer.android.com/develop/connectivity/vpn) | | |
+
+## T10b host trial, 27 December 2026
+
+**Decision — keep remote use off.** A separate Rust test process can now act as a phone on the same computer as the real host. A normal build refuses both phone commands and has no iroh listener. The optional `phone-loopback` build binds only to 127.0.0.1. No relay, public address lookup, port mapping or paid service is configured.
+
+The computer reads `GetPhones` and changes the list through `ControlPhones`. The [wire examples](../protocol/fixtures/phone-exchanges.json) show each press. An invitation lasts five minutes. The first attempt consumes it. Only the computer can confirm the particular waiting device after comparing the four digits. The second check expires in two minutes. A device that sends a command while waiting is disconnected.
+
+The trial grants the owner's General chat only. The paired connection checks the current public key, grant ID and live connection on every request. It delegates chat, search of earlier requests, files, messages, work control, question answers and receipts to the same workspace transactions as the computer. It refuses account control, pairing, deletion, settings and other operations. An in-progress sign-in address stays on the computer.
+
+Trial identity and grants live in an owner-only file in a private directory outside the chat backup. A host restart keeps confirmed phones. Restoring a chat requires pairing again. The same computer keeps its address so a phone that contacts it again can learn it was removed. With no invitation or active grant, the listener closes at the next idle check. An offline phone may therefore keep old copies, including until the next time the computer opens the listener.
+
+On this Mac, the normal-build tests covered the example messages, malformed requests and refusal with the feature off. The opt-in tests used a synthetic workspace, separate host processes and a local iroh peer. One clock test and seven connection tests passed. The tests checked wrong or reused invitations, the matching number, refusal, a second phone using the first phone's ID, a lost reply across process death, a 1 MiB upload interrupted inside a chunk, Stop before that chunk finished, resume at the verified offset, access removal on a live connection and after restore. With a prepared brain the phone opened both versions of a file it asked to revise and declined a search. These trials used no live model or outside service.
+
+```sh
+cargo test --locked -p sandy-host --test phone
+cargo test --locked -p sandy-host --features phone-loopback --lib --test phone -- phones:: linked:: --test-threads=2
+```
+
+Still unverified are the phone app and its erasure of managed copies, protected platform key storage, camera and screen-reader use, physical devices, Wi-Fi and mobile data, relay operation and independent review. A private test file cannot establish that platform storage is suitable for release.
+
+## T10b Flutter client trial, 27 December 2026
+
+**Remote use stays off.** The [local views](../app/lib/phone_trial.dart) require a test to supply the connection. Neither is available from the normal app. The [phone client](../app/lib/phone.dart) uses Sandy’s General screen, drafts and outbox. The computer still owns the work. The grant and outstanding receipt checks live in memory for this trial only. No new key or work database is stored.
+
+The owner sees the access scope and four digits before confirming the specific waiting phone. An expired or replaced request cannot inherit that press. A returning phone checks the computer and grant, then asks for General again. A disconnected phone keeps the draft and shows the last contact time. An offline approval never enters the outbox. After losing a reply the client checks the original command’s receipt. Stop stays unconfirmed until a matching receipt arrives. It can travel while a file chunk is outstanding.
+
+When the simulated connection reports removal, the trial closes the entire chat, including open dialogs, blocks late writes and deletes only Sandy’s private trial directory. The same check runs on the next contact after offline removal. A changed workspace generation also clears the profile. A phone that cannot reach the computer may still hold copies. User exports are outside this directory.
+
+All 83 tests in the five suites below passed, including 22 [phone tests](../app/test/phone_test.dart). The runner used cached dependencies, temporary files, recorded examples and an in-memory peer. Formatting and static analysis passed for the eight changed Dart files. The pairing, confirmation and disconnected chat views were inspected at 360 × 780 in Indonesian with the light theme and English with the dark theme and 130% text.
+
+```sh
+cd app
+flutter gen-l10n
+flutter test --no-pub --concurrency=1 test/phone_test.dart test/protocol_test.dart test/wire_test.dart test/outbox_test.dart test/language_test.dart
+```
+
+## T10b Flutter to Rust loopback, 27 December 2026
+
+**One integration test passed across both implementations.** The [Flutter test](../app/test/phone_loopback.dart) controls the computer through its private Unix socket. A [test-only Rust peer](../crates/host/tests/phone.rs) forwards the phone’s frames from standard input to a real iroh connection on 127.0.0.1. It takes the destination from the disposable computer’s invitation and keeps the phone identity in memory. The test compares the digits and approves the named phone before any chat request.
+
+The 360 × 780 General screen showed the computer’s first request. The test typed “Add a pear to the list” and pressed Send. It discarded the successful reply, restarted the host, then pressed Reconnect. The next two phone requests were `GetChat` and `GetReceipt`. Both clients saw the same two message IDs and the receipt identified the second. The phone read “Apple” from version 1 and “Apple, pear” from version 2. Prepared steps produced both files. The revision was submitted once.
+
+Removing access through the computer closed the live connection with code 1. The phone cleared its trial directory and replaced General with the removal notice. The same Rust test binary passed its nine standalone tests. The standard Rust run skips the helper because it requires Flutter to drive its input.
+
+From the repository root with cached dependencies and generated Flutter translations, run the two commands below. The first selects the exact Rust test executable from Cargo’s build output.
+
+```sh
+phone_test=$(
+  CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0 CARGO_BUILD_JOBS=2 \
+    cargo test --locked --offline -p sandy-host --features phone-loopback \
+      --test phone --no-run --message-format=json-render-diagnostics |
+  python3 -c 'import json, sys
+[exe] = [r["executable"] for r in map(json.loads, sys.stdin)
+         if r["reason"] == "compiler-artifact" and r["target"]["name"] == "phone" and r.get("executable")]
+print(exe)'
+)
+(cd app && flutter test --no-pub --dart-define="SANDY_PHONE_TEST=$phone_test" test/phone_loopback.dart)
+```
+
+This bridge exists only in the test. Remote use stays off. The trial did not restart the phone, run a live model, exercise a native viewer or use a physical device. A mobile bridge, protected key storage, scanning, device cleanup, mobile data, relay operation and independent review remain open.

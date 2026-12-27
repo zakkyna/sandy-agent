@@ -857,7 +857,7 @@ class GeneralScreenState extends State<GeneralScreen>
       UpdateNeededReply() ||
       RefusedReply(code: 'upgrade_required') => _Notice.updateNeeded,
       RefusedReply() => _Notice.refused,
-      ChatReply() || BrainReply() || ControlReply() => null,
+      ChatReply() || BrainReply() || ControlReply() || PhonesReply() => null,
       InputReply() || ArtifactReply() || SentReply() || FoundReply() => null,
       UnreachableReply() => null,
     };
