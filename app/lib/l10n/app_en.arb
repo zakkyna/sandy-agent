@@ -709,7 +709,7 @@
   "filesStay": "Your files are not sent.",
   "yesSearch": "Yes, search",
   "noSearch": "No, answer without it",
-  "askedOnce": "After a yes Sandy does not ask this again. You can turn search off with the + button.",
+  "askedOnce": "If you agree, Sandy can use these services in all chats. Use + to turn search off.",
   "openPageAt": "Open a page at {site}?",
   "@openPageAt": {"placeholders": {"site": {"type": "String"}}},
   "composedBy": "This address is not in your messages. Sandy put it together or read it somewhere.",
