@@ -183,6 +183,11 @@ ThemeData sandyTheme(Brightness brightness) {
         textStyle: WidgetStatePropertyAll(style(15, FontWeight.w600)),
       ),
     ),
+    dialogTheme: DialogThemeData(
+      backgroundColor: c.raised,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+      titleTextStyle: style(22, FontWeight.w600).copyWith(color: c.ink),
+    ),
     dividerTheme: DividerThemeData(color: c.line, space: 1, thickness: 1),
   );
 }

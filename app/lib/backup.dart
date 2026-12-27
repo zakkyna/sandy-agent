@@ -1,6 +1,8 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:file_selector/file_selector.dart';
+
 import 'host.dart';
 import 'launcher.dart';
 import 'ports.dart';
@@ -11,6 +13,13 @@ class HostBackups implements Backups {
   const HostBackups(this.workspace, this.host);
   final Directory workspace;
   final SocketHost host;
+
+  @override
+  Future<String?> place(String name) async =>
+      (await getSaveLocation(suggestedName: name))?.path;
+
+  @override
+  Future<String?> pick() async => (await openFile())?.path;
 
   @override
   Future<BackupAnswer> save(String path) =>

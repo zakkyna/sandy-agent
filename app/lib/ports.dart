@@ -287,6 +287,12 @@ class BackupRefused extends BackupAnswer {
 
 /// The whole chat and its files as one file.
 abstract interface class Backups {
+  /// Asks where to put a file of this [name]. Null when the person chose none.
+  Future<String?> place(String name);
+
+  /// Asks for a file.
+  Future<String?> pick();
+
   Future<BackupAnswer> save(String path);
 
   /// Only reads it.

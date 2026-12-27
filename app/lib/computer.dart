@@ -255,7 +255,7 @@ class LocalKeeper implements Keeper {
   const LocalKeeper({
     this.askFile = _askFile,
     this.askFolder = getDirectoryPath,
-    this.nameOf = _nameOnMac,
+    this.nameOf = nameOnMac,
   });
 
   /// The place for one file, offered as [name].
@@ -271,7 +271,7 @@ class LocalKeeper implements Keeper {
   static Future<String?> _askFile(String name) async =>
       (await getSaveLocation(suggestedName: name))?.path;
 
-  static Future<String?> _nameOnMac(String path) async {
+  static Future<String?> nameOnMac(String path) async {
     try {
       return await const MethodChannel('sandy/files')
           .invokeMethod<String>('displayName', path);
@@ -280,6 +280,19 @@ class LocalKeeper implements Keeper {
     } on PlatformException {
       return null;
     }
+  }
+
+  /// The folder at [path] as the person knows it.
+  static Future<String> folderName(
+    String path, {
+    Future<String?> Function(String) nameOf = nameOnMac,
+  }) async {
+    final called = await nameOf(path);
+    return called != null && called.isNotEmpty
+        ? called
+        : path
+              .split('/')
+              .lastWhere((part) => part.isNotEmpty, orElse: () => '/');
   }
 
   @override
@@ -334,11 +347,8 @@ class LocalKeeper implements Keeper {
       rethrow;
     }
     final first = files.first.folder.split('/').first;
-    final called = await nameOf(into);
     return (
-      folder: called != null && called.isNotEmpty
-          ? called
-          : into.split('/').lastWhere((p) => p.isNotEmpty, orElse: () => '/'),
+      folder: await folderName(into, nameOf: nameOf),
       renamed: renamed,
       // Of several, the first folder or file in the chosen one.
       show: one || first.isEmpty ? written.first.path : '$into/$first',

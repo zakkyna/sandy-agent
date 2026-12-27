@@ -10,6 +10,7 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'backups.dart';
 import 'catalog.dart';
 import 'chat.dart';
 import 'client.dart';
@@ -760,6 +761,8 @@ class GeneralScreenState extends State<GeneralScreen>
       if (widget.settings.authorityGeneration != reply.authorityGeneration) {
         widget.settings.authorityGeneration = reply.authorityGeneration;
         widget.store.saveSettings(widget.settings);
+        // A restored job has yet to do again what was seen here.
+        _chat.steps.clear();
       }
       // Only for who has the newest message in view.
       final sees = _view == null || !_writes && _seen(_newest, 1);
@@ -1749,6 +1752,12 @@ class GeneralScreenState extends State<GeneralScreen>
             _brainMenu(context),
             SizedBox(width: narrow ? 0 : 8),
           ],
+          if (widget.ports.backups != null)
+            BackupMenu(
+              ports: widget.ports,
+              hasChat: () => _chat.turns.isNotEmpty || _noHelper != null,
+              style: _headerButton(context),
+            ),
           _languageMenu(context),
         ],
       ),

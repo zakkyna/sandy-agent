@@ -811,5 +811,116 @@
   "@notAdded": {"placeholders": {"count": {"type": "int"}}},
   "cancelMessage": "Cancel this message",
   "searchUnasked": "Sandy searches without asking again",
-  "takingScreen": "Taking a picture of the screen"
+  "takingScreen": "Taking a picture of the screen",
+  "backup": "Backup",
+  "backupSave": "Save a backup…",
+  "backupSaveHint": "One file with the whole chat and all files. No password.",
+  "backupRestore": "Restore from a backup…",
+  "backupRestoreHint": "Bring back the chat and files from that file.",
+  "backupSaving": "Saving backup…",
+  "backupReading": "Reading backup…",
+  "backupRestoring": "Restoring backup…",
+  "backupSaved": "Backup saved",
+  "backupAsk": "Restore this backup?",
+  "backupRestored": "Backup restored",
+  "backupSaveRefused": "Backup not saved",
+  "backupRestoreRefused": "Backup not restored",
+  "backupCounts": "{messages, plural, one{{messages} message} other{{messages} messages}} and {files, plural, one{{files} file} other{{files} files}}",
+  "@backupCounts": {
+    "placeholders": {
+      "messages": {"type": "int"},
+      "files": {"type": "int"}
+    }
+  },
+  "backupInFolder": "{counts}, in the {folder} folder.",
+  "@backupInFolder": {
+    "placeholders": {
+      "counts": {"type": "String"},
+      "folder": {"type": "String"}
+    }
+  },
+  "backupMade": "Made on {date} at {time}.",
+  "@backupMade": {
+    "placeholders": {
+      "date": {"type": "String"},
+      "time": {"type": "String"}
+    }
+  },
+  "backupHolds": "It holds {counts}.",
+  "@backupHolds": {
+    "placeholders": {
+      "counts": {"type": "String"}
+    }
+  },
+  "backupReturned": "{counts} are back.",
+  "@backupReturned": {
+    "placeholders": {
+      "counts": {"type": "String"}
+    }
+  },
+  "backupAnyone": "Anyone with this file can read it.",
+  "backupExcluded": "Unsent text and AI connections are not included.",
+  "backupReplace": "What is in Sandy now will be replaced. Sandy first saves it as a backup in the same folder.",
+  "backupWaiting": "Unfinished work will wait for you.",
+  "backupSearch": "Sandy will ask again before searching the internet.",
+  "backupKept": "What was here before was saved as “{name}” in the {folder} folder.",
+  "@backupKept": {
+    "placeholders": {
+      "name": {"type": "String"},
+      "folder": {"type": "String"}
+    }
+  },
+  "backupReconnect": "Connect AI again if Sandy asks.",
+  "backupLeftOut": "{count, plural, one{{count} file is left out because it is damaged on this computer.} other{{count} files are left out because they are damaged on this computer.}}",
+  "@backupLeftOut": {
+    "placeholders": {
+      "count": {"type": "int"}
+    }
+  },
+  "backupMissing": "{count, plural, one{{count} file is not in this backup. It was damaged before.} other{{count} files are not in this backup. They were damaged before.}}",
+  "@backupMissing": {
+    "placeholders": {
+      "count": {"type": "int"}
+    }
+  },
+  "backupKeptLeftOut": "{count, plural, one{{count} old file was damaged and left out of that backup. Sandy saved it in a separate folder.} other{{count} old files were damaged and left out of that backup. Sandy saved them in a separate folder.}}",
+  "@backupKeptLeftOut": {
+    "placeholders": {
+      "count": {"type": "int"}
+    }
+  },
+  "backupSetAside": "What was here before was damaged and could not be made into a backup. Sandy saved it in a separate folder.",
+  "backupUnchanged": "What is in Sandy has not changed.",
+  "backupKeptRefused": "What is here now was saved as “{name}”.",
+  "@backupKeptRefused": {
+    "placeholders": {
+      "name": {"type": "String"}
+    }
+  },
+  "backupNoWorkspace": "There is no chat to save yet.",
+  "backupNotBackup": "This is not a Sandy backup. Choose a file ending in .sandybackup.",
+  "backupDamaged": "This backup is damaged and cannot be used. Try another backup if you have one.",
+  "backupNewer": "This backup was made by a newer Sandy. Update Sandy and try again.",
+  "backupCannotRead": "Sandy cannot read that file. Check that the disk is still connected.",
+  "backupCannotWrite": "Sandy cannot write in that folder. Choose another folder.",
+  "backupCannotWriteRestore": "Sandy cannot write in that folder. Move the backup to another folder and try again.",
+  "backupNoRoom": "There is not enough space on the disk. Free some space and try again.",
+  "backupBusy": "Sandy is saving or restoring another backup. Try again shortly.",
+  "backupUnknown": "Sandy could not complete this. Try again.",
+  "backupShow": "Show in Finder",
+  "backupDone": "Done",
+  "backupRestoreButton": "Restore",
+  "backupName": "Sandy backup {date}.sandybackup",
+  "@backupName": {
+    "placeholders": {
+      "date": {"type": "String"}
+    }
+  },
+  "backupKeepName": "Sandy before restoring {date}.sandybackup",
+  "@backupKeepName": {
+    "placeholders": {
+      "date": {"type": "String"}
+    }
+  },
+  "workPaused": "Not finished. Press Resume if you still want it."
 }

@@ -6,6 +6,7 @@
 /// Every state names its origin as docs/real-cases.md defines it.
 library;
 
+import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
@@ -21,6 +22,7 @@ import 'package:sandy/fixtures.dart';
 import 'package:sandy/ports.dart';
 import 'package:sandy/work.dart';
 
+import 'backup_test.dart' hide main;
 import 'chat_test.dart' hide main;
 import 'support.dart';
 
@@ -385,6 +387,44 @@ void main() {
   }
 
   final states = <String, Future<void> Function(WidgetTester, _Stage)>{
+    // Use U18: the chat is saved in a file and brought back.
+    'backup-menu': (tester, stage) =>
+        tester.tap(find.byKey(const Key('backup'))),
+    'backup-working': (tester, stage) async {
+      stage.backups.busy = Completer();
+      await chooseBackup(tester, 'backup-save');
+      // The menu goes first, then the card comes.
+      await tester.pump();
+      await tester.pump();
+    },
+    'backup-saved': (tester, stage) => chooseBackup(tester, 'backup-save'),
+    'backup-ask': (tester, stage) async {
+      stage.host.show(turns: _talk(stage.id));
+      await tester.pumpAndSettle();
+      await chooseBackup(tester, 'backup-restore');
+    },
+    'backup-restored': (tester, stage) async {
+      await chooseBackup(tester, 'backup-restore');
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('backup-go')));
+    },
+    // Fault: files were damaged, in the backup and in the chat that was here.
+    'backup-damaged': (tester, stage) async {
+      stage.backups.restored = const BackupRestored(
+        BackupInfo(128, 14, 1),
+        kept: true,
+        keptLeftOut: 2,
+        setAside: '/damaged-1',
+      );
+      await chooseBackup(tester, 'backup-restore');
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('backup-go')));
+    },
+    // Fault: the chosen file is damaged.
+    'backup-refused': (tester, stage) {
+      stage.backups.checked = const BackupRefused('damaged');
+      return chooseBackup(tester, 'backup-restore');
+    },
     // Use: a photo, a Word and an Excel file come with a request.
     'files': (tester, stage) async {
       stage.files.drop(_files);
@@ -710,6 +750,7 @@ void main() {
           final host = _Program()
             ..search = _asking
             ..page = pages[_files[2].name]!.picture;
+          folderCalled(tester, id ? 'Dokumen' : 'Documents');
           final stage = _Stage(host, FixtureFiles(), FixtureCapture(), id);
           await pumpApp(
             tester,
@@ -719,6 +760,8 @@ void main() {
             size: size,
             themeMode: mode,
             ports: Ports(
+              backups: stage.backups,
+              keep: FixtureKeeper(),
               files: stage.files,
               capture: stage.capture,
               previews: FixturePreviews(pages),
@@ -730,7 +773,7 @@ void main() {
           passed = Duration.zero;
           await show(tester, stage);
           // What moves on its own never settles.
-          if (const ['voice', 'sent'].contains(name)) {
+          if (const ['voice', 'sent', 'backup-working'].contains(name)) {
             await tester.pump(const Duration(seconds: 1));
           } else {
             await settle(tester);
@@ -752,6 +795,7 @@ class _Stage {
   final _Program host;
   final FixtureFiles files;
   final FixtureCapture capture;
+  final backups = FixtureBackups();
 
   /// In Indonesian.
   final bool id;

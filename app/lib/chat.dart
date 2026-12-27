@@ -524,7 +524,7 @@ class ChatTurn extends StatelessWidget {
       'pending_inputs' => WorkLine(t.workPendingInputs, steps: [cancel]),
       'interrupted' => WorkLine(t.workInterrupted, steps: [stop]),
       'paused' => WorkLine(
-        t.workStopped,
+        t.workPaused,
         steps: [
           ('resume', t.resume, () => onControl(work, WorkControl.resume)),
           stop,

@@ -34,6 +34,9 @@ class FakeHost implements HostClient {
   /// Null from a program that cannot search.
   Map<String, Object?>? search;
   List<Object?> turns = const [];
+
+  /// Another one after a restore.
+  String authority = '1';
   int _revision = 0;
 
   /// The answer to a sign-in.
@@ -51,6 +54,7 @@ class FakeHost implements HostClient {
     'chat': {
       'channelId': 'general',
       'revision': '$_revision',
+      'authorityGeneration': authority,
       'brain': brain,
       'search': ?search,
       'turns': turns,
