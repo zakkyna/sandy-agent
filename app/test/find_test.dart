@@ -64,6 +64,7 @@ void main() {
   Future<FindHost> open(
     WidgetTester tester, {
     Ports ports = const Ports(),
+    bool full = false,
   }) async {
     final host = FindHost();
     host.replies[''] = Future.value(
@@ -83,6 +84,13 @@ void main() {
     await pumpApp(tester, DraftStore(tempDir()), host: host, ports: ports);
     host.show(turns: [turn('m1', 'Please invite guests')]);
     await tester.pumpAndSettle();
+    if (full) {
+      await tester.enterText(find.byType(TextField), 'One line\nand another');
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('expand')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('extras-chat')), findsNothing);
+    }
     await tester.tap(find.byKey(const Key('find-open')));
     await tester.pumpAndSettle();
     return host;
@@ -281,26 +289,30 @@ void main() {
     expect(opened.last.$2, isTrue);
   });
 
-  // Use U01: a request in the middle of a long chat stands at the top.
-  testWidgets('shows a far request in the chat', (tester) async {
-    final host = await open(tester);
-    host.show(
-      turns: [for (var i = 0; i < 80; i++) turn('m$i', 'Request number $i')],
-    );
-    host.replies['far'] = Future.value(
-      const FoundReply(
-        [FoundHit('m30', 1000, FoundBy.you, null, 'Request number 30', [])],
-        false,
-        true,
-      ),
-    );
-    await type(tester, 'far');
-    await tester.tap(find.text('Show in chat'));
-    await tester.pumpAndSettle();
-    final chat = tester.getRect(find.byKey(const Key('extras-chat')));
-    final request = tester.getRect(said('Request number 30'));
-    expect(request.top, inInclusiveRange(chat.top, chat.top + 60));
-  });
+  // Use U01: a request in the middle of a long chat stands at the top, also
+  // when the message box covers the chat.
+  for (final full in [false, true])
+    testWidgets('shows a far request in the chat, full editor: $full', (
+      tester,
+    ) async {
+      final host = await open(tester, full: full);
+      host.show(
+        turns: [for (var i = 0; i < 80; i++) turn('m$i', 'Request number $i')],
+      );
+      host.replies['far'] = Future.value(
+        const FoundReply(
+          [FoundHit('m30', 1000, FoundBy.you, null, 'Request number 30', [])],
+          false,
+          true,
+        ),
+      );
+      await type(tester, 'far');
+      await tester.tap(find.text('Show in chat'));
+      await tester.pumpAndSettle();
+      final chat = tester.getRect(find.byKey(const Key('extras-chat')));
+      final request = tester.getRect(said('Request number 30'));
+      expect(request.top, inInclusiveRange(chat.top, chat.top + 60));
+    });
 
   // Use U01: the file a person sent is opened where it stands in the chat.
   testWidgets('a given file is opened from the chat', (tester) async {

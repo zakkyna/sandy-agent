@@ -1731,7 +1731,10 @@ class GeneralScreenState extends State<GeneralScreen>
 
   void _showFound(FoundHit hit) {
     _chatScroll.next = (_, _) => 0;
-    setState(() => _first = _key(hit.messageId));
+    setState(() {
+      _expanded = false;
+      _first = _key(hit.messageId);
+    });
   }
 
   void _useFound(FoundFile file) {
