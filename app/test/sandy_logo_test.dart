@@ -220,7 +220,7 @@ void main() {
     expect(store.settings().logo.motion, isTrue);
   });
 
-  // U17: long header labels must leave every action reachable.
+  // Use, U17: long header labels must leave every action reachable.
   testWidgets('the portrait leaves room for the language and chat menus', (
     tester,
   ) async {
