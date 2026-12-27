@@ -1,6 +1,6 @@
 # Pilot readiness
 
-**27 December 2026 · Hold both pilots.** A person can keep a draft and stop work on the tested Mac. We could not demonstrate an unaided, useful first answer without an account. No live AI quality, phone, server or installed-agent combination qualifies for a pilot. No release or deployment is authorized by this assessment.
+**27 December 2026 · Hold both pilots.** No one outside development has tried Sandy. All observations below are development checks using synthetic inputs. On one test Mac, a draft and a stopped request survived a restart. We could not demonstrate an unaided, useful first answer without an account. No live AI quality, phone, server or installed-agent combination qualifies for a pilot. No release or deployment is authorized by this assessment.
 
 [Acceptance criteria](../docs/superpowers/plans/2026-12-23-sandy-agent-m5.md) · [Unseen exam](../SANDY-AGENT.md#9-the-exam) · [Agent implementation and acceptance](../docs/superpowers/plans/2026-12-27-sandy-agent-orchestration.md)
 
@@ -70,7 +70,9 @@ The direct schema 12 to 16 rehearsal also passed. Use the schema 12 host, the `u
 
 Fault. A separate restore test reproduced a blocked chat when a backup replaced a matching schema 13 workspace before the first upgrade. The fix checks the pre-upgrade history before allowing work to resume. Repeat with `cargo test --locked -p sandy-host --test simulated_send restoring_over_a_live_pre_simulation_workspace_is_not_held`. The recovery build includes this fix. The interactive checks above used the earlier builds.
 
-A clean checkout of `30fe45d` passed `./scripts/check`, with 767 Rust and 822 Flutter tests passing and seven Rust tests ignored. The native Mac checks and the host smoke test also passed. The six files changed since the recovery build contain only test comment edits. No interactive run of a newer package is claimed.
+A clean checkout of `30fe45d` passed `./scripts/check`, with 767 Rust and 822 Flutter tests passing and seven Rust tests ignored. The native Mac checks and the host smoke test also passed. Only test comments differed between that checkout and the recovery build.
+
+**Fault.** Choosing an AI service from the full-screen editor left its connection facts hidden. At `50a6eb7`, run `flutter test test/unavailable_test.dart` from `app`. Both a service selection and a status selection leave the full editor, preserve the multiline draft and reveal the card without opening a browser. The two tests failed before the fix. Render checks covered English and Indonesian at widths of 360, 390 and 1280 logical pixels, including 200% text at 360. The terminal checks and widget renders did not exercise a new disk image.
 
 Fault. A scripted [adapter check](../crates/host/tests/brain_adapter.rs) changes the responder after a limit without repeating a search. No new contributor independently added an adapter, so the contributor criterion remains open.
 
