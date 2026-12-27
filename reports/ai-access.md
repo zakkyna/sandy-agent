@@ -2,7 +2,7 @@
 
 **Note, 25 December 2026.** Later trials showed that the small free models on a computer do 0 or 1 of 14 requests in a [throwaway loop](general-loop-trial.md), so a model in the installer is not enough for real work. Free models still come first; which one is being measured. See the [specification](../SANDY-AGENT.md#1-what-should-feel-simple).
 
-**Design research · 23 December 2026 · No Sandy integration has been built**
+**Design research · 23 December 2026 · [Guest trial updated 27 December](#guest-trial-and-local-control-on-27-december-2026)**
 
 The first message should produce a useful AI answer without setup or a bill. People who already pay for an AI service should be able to use it directly when their account and the integration allow it. These are product requirements. The choices of model, runtime and online services below are proposals.
 
@@ -45,6 +45,22 @@ The third answer illustrates the value of clear instructions. One retry cannot e
 
 This was a connectivity and behavior check from one environment. It establishes no production rights, availability guarantee, quality ranking or future price. The [live catalog](https://ai-gateway.kilo.ai/api/v1/models) warned about possible prompt logging and training or service improvement on the automatic route. Exclude it from private and production work. [Models can change](https://kilo.ai/docs/gateway/models-and-providers), [guest limits apply](https://kilo.ai/docs/gateway/usage-and-billing) and [service terms](https://kilo.ai/terms) require separate review.
 
+### Guest trial and local control on 27 December 2026
+
+**Owner.** Can someone get a useful result and revise it for free before signing in? We tested that separately in Sandy and at a public endpoint. All inputs were fictional. Neither test is an unseen exam or a participant trial.
+
+* **Unauthenticated Sandy.** On macOS with host build tree `654b587`, three English and three Indonesian practice runs with fresh profiles stopped in `needs_review` with `needs_brain`. No answer was produced. The guest route below was outside Sandy.
+* **Direct service.** The [Kilo catalog](https://ai-gateway.kilo.ai/api/v1/models) snapshot listed 15 entries marked `isFree`, including automatic routing. All 15 set `mayTrainOnYourPrompts` to true. This count includes aliases. It gives neither the number of independent allowances nor a list of models proven to admit guests. We used [anonymous access](https://kilo.ai/docs/gateway/authentication) with no key, a single model ID `recursive/flint-v1.1:free` and one listed inference provider, Recursive. [Guest limits](https://kilo.ai/docs/gateway/usage-and-billing) depend on the IP address.
+
+| Check | Observed result | Elapsed |
+|---|---|---|
+| Divide 24 seedlings equally among six pots in Indonesian | Correct, four per pot | 8.23 s |
+| State in English what is known about a shipment without a receipt | First HTTP 200 response could not be assessed due to a client parsing error. A fresh attempt correctly left delivery unconfirmed | 15.14 s for the new attempt |
+| Draft a short public notice in Indonesian | Correct hours and no invented confirmation of an event | 32.54 s |
+| Revise the closing hour and tone, including the draft in the request | **Failed.** HTTP 200 with `finish_reason=length` and no visible text | 43.72 s |
+
+The four measured calls reported zero cost. The unscored response stays unscored. The two-step task failed despite a usable draft. Never replace a good draft with an empty, truncated or failed answer. Keep the prior text editable. A retry uses another request and discloses text again. An anonymous trial should be opt-in, limited to the exact reviewed public text and recipient and excluded from automatic fallback, history, tools and recurring folder access. Verify the current provider, pricing, logging and terms before offering it.
+
 ## Lessons from six open-source projects
 
 These are documentation findings. We did not install the routers. They form a follow-up to the [original survey](open-source-landscape.md).
@@ -73,6 +89,6 @@ Keep authentication in the official client. Never copy session tokens or borrow 
 
 ## What remains unproven
 
-The anonymous requests are separate from the [M0 comparison](pilot-baseline.md). Keep the three guest calls, 64 offline responses and 69 earlier scored replies separate. None is a participant trial. No model has passed a bundled-installation test. No subscription has been verified through Sandy. Test each advertised route independently using [U19–U25](../SANDY-AGENT.md#acceptance-scenarios-for-the-capabilities-being-released) before making a support claim. M0 remains open and [implementation](../docs/superpowers/plans/2026-12-23-sandy-agent.md) remains on hold.
+The anonymous requests are separate from the [M0 comparison](pilot-baseline.md). Keep the two guest trials, 64 offline responses and 69 earlier scored replies separate. None is a participant trial. No model has passed a bundled-installation test. No subscription has been verified through Sandy. Test each advertised route independently using [U19–U25](../SANDY-AGENT.md#acceptance-scenarios-for-the-capabilities-being-released) before making a support claim. See the [plan](../docs/superpowers/plans/2026-12-23-sandy-agent.md) for the current implementation and validation requirements.
 
 Claude Code Opus 5.6 reviewed a short design brief directly. It questioned whether reminder examples could establish broad usefulness and whether a simulated second service could establish real collaboration. The plan now includes unseen tasks in both primary languages, a live check for each advertised sign-in and a separate two-service trial. The reviewer did not run those tests.
