@@ -441,6 +441,9 @@ fn dispatch(
     stop: &dyn Cancellation,
     transcripts: &Transcripts<'_>,
 ) -> Result<Outcome, String> {
+    if crate::capability::requested(call) {
+        return Err("A private tool must go through the setup gate.".into());
+    }
     let job = Job::new(folder)?;
     // What a script left running when Sandy itself was killed ends here, before
     // anything in the folder is looked at.

@@ -50,6 +50,19 @@ pub struct ReviseSend {
     pub text: String,
 }
 
+/// Removal names the exact setup, even if a newer copy has the same name.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RemoveTool {
+    pub protocol: ProtocolVersion,
+    pub operation: String,
+    pub command_id: String,
+    pub authority_generation: String,
+    pub question_id: String,
+    pub tool_id: String,
+    pub digest: String,
+}
+
 /// Turns searching on or off for good. It has no command id: repeating one is
 /// harmless.
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]

@@ -125,7 +125,11 @@ pub(super) fn open_questions(
     work: &str,
 ) -> Result<Vec<QuestionView>, RefusalCode> {
     let mut statement = err(db.prepare(
-        "SELECT id,shown FROM (SELECT id,shown,ordinal FROM questions WHERE work_id=?1 AND answer IS NULL UNION ALL SELECT id,shown,ordinal FROM simulated_sends WHERE work_id=?1 AND status='waiting') ORDER BY ordinal",
+        "SELECT id,shown FROM (
+            SELECT id,shown,ordinal FROM questions WHERE work_id=?1 AND answer IS NULL
+            UNION ALL SELECT id,shown,ordinal FROM simulated_sends WHERE work_id=?1 AND status='waiting'
+            UNION ALL SELECT id,shown,ordinal FROM tool_setups WHERE work_id=?1 AND status='waiting'
+         ) ORDER BY ordinal",
     ))?;
     let rows: Vec<(String, String)> =
         err(err(statement.query_map([work], |r| Ok((r.get(0)?, r.get(1)?))))?.collect())?;
@@ -309,8 +313,14 @@ fn keep_lasting(tx: &Transaction<'_>, allowed: bool, now: UnixMillis) -> Result<
 }
 
 /// Lets every job go on that has no open question left.
-fn go_on(tx: &Transaction<'_>) -> Result<(), RefusalCode> {
-    err(tx.execute("UPDATE work SET state='pending' WHERE state='needs_permission' AND NOT EXISTS(SELECT 1 FROM questions WHERE work_id=work.id AND answer IS NULL) AND NOT EXISTS(SELECT 1 FROM simulated_sends WHERE work_id=work.id AND status='waiting')", []))?;
+pub(super) fn go_on(tx: &Transaction<'_>) -> Result<(), RefusalCode> {
+    err(tx.execute(
+        "UPDATE work SET state='pending' WHERE state='needs_permission'
+         AND NOT EXISTS(SELECT 1 FROM questions WHERE work_id=work.id AND answer IS NULL)
+         AND NOT EXISTS(SELECT 1 FROM simulated_sends WHERE work_id=work.id AND status='waiting')
+         AND NOT EXISTS(SELECT 1 FROM tool_setups WHERE work_id=work.id AND status='waiting')",
+        [],
+    ))?;
     Ok(())
 }
 
@@ -454,12 +464,13 @@ impl Store {
         if generation != &authority {
             return Err(RefusalCode::Expired);
         }
-        type Target = (String, Option<String>, bool, bool, i64, String, String);
-        let sql = "SELECT q.work_id,q.shown,q.open,q.sending,w.revision,w.state,m.channel_id
-            FROM (SELECT work_id,shown,answer IS NULL AS open,0 AS sending FROM questions WHERE id=?1
-                UNION ALL SELECT work_id,shown,status='waiting',1 FROM simulated_sends WHERE id=?1) q
+        type Target = (String, Option<String>, bool, String, i64, String, String);
+        let sql = "SELECT q.work_id,q.shown,q.open,q.source,w.revision,w.state,m.channel_id
+            FROM (SELECT work_id,shown,answer IS NULL AS open,'internet' AS source FROM questions WHERE id=?1
+                UNION ALL SELECT work_id,shown,status='waiting','simulation' FROM simulated_sends WHERE id=?1
+                UNION ALL SELECT work_id,shown,status='waiting','setup' FROM tool_setups WHERE id=?1) q
             JOIN work w ON w.id=q.work_id JOIN messages m ON m.id=w.message_id
-            WHERE q.sending=0 OR m.actor=?2";
+            WHERE q.source='internet' OR m.actor=?2";
         let target: Option<Target> = err(tx
             .query_row(sql, params![question, session.actor], |r| {
                 Ok((
@@ -474,7 +485,7 @@ impl Store {
             })
             .optional())?;
         // Hidden and unknown questions are refused alike.
-        let (work_id, shown, open, sending, revision, state, _) = target
+        let (work_id, shown, open, source, revision, state, _) = target
             .filter(|(.., channel)| session.grants.contains(channel))
             .ok_or(RefusalCode::Unavailable)?;
         if let Some((old, receipt)) = ReadTx(&tx)
@@ -492,9 +503,15 @@ impl Store {
             return Err(RefusalCode::Conflict);
         }
         let change = change.map_err(|_| RefusalCode::StorageUnavailable)?;
-        if sending {
+        if source == "simulation" {
             sends::decide(&tx, request, &change, now)?;
-        } else if let Response::Answer(request) = request {
+        } else if let Response::Answer(request) = request
+            && source == "setup"
+        {
+            self.decide_setup(&tx, request, now)?;
+        } else if let Response::Answer(request) = request
+            && source == "internet"
+        {
             write(
                 &tx,
                 "UPDATE questions SET answer=?2,answered=?3 WHERE id=?1",

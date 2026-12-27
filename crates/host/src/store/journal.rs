@@ -503,6 +503,7 @@ impl Store {
     pub(crate) fn forget_steps(&self, job: &Job) -> Result<Option<()>, RefusalCode> {
         self.change(job, |tx| {
             err(sends::abandon(tx, &job.id))?;
+            err(setups::cancel(tx, &job.id))?;
             err(questions::keep_sent(tx, &job.id))?;
             // What was waited for stays counted.
             err(tx.execute(
@@ -516,6 +517,7 @@ impl Store {
     pub(crate) fn start_over(&self, job: &Job) -> Result<Option<()>, RefusalCode> {
         self.change(job, |tx| {
             err(sends::abandon(tx, &job.id))?;
+            err(setups::cancel(tx, &job.id))?;
             err(questions::keep_sent(tx, &job.id))?;
             err(tx.execute(
                 "DELETE FROM steps WHERE work_id=?1 AND NOT (speaker='sandy' AND keep=?2)",

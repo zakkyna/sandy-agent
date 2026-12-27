@@ -375,6 +375,8 @@ impl Workspace {
     fn chat(&self, session: &Session, channel_id: String) -> Result<ChatView, RefusalCode> {
         // Read first: the answer is in the turns before its words are gone here.
         let writing = self.writing.shown();
+        self.store
+            .audit_tools(session, &channel_id, self.clock.now())?;
         let (authority_generation, mut turns) = self.store.turns(session, &channel_id)?;
         if let Some((work_id, words)) = writing
             && let Some(work) = turns
@@ -424,10 +426,12 @@ impl Workspace {
             })
             .collect();
         // A device compares revisions to see whether its view changed.
+        let tool_setups = self.store.tool_setups(&channel_id)?;
         let (simulated_sends, send_held) = self.store.simulations(&channel_id)?;
         let revision = if turns.is_empty()
             && simulated_sends.is_empty()
             && !send_held
+            && tool_setups.is_empty()
             && brain.state == (BrainState::Missing { problem: None })
             && review.is_none()
             && search.state == SearchState::Ask
@@ -443,6 +447,7 @@ impl Workspace {
                 &search,
                 &schedules,
                 &ways,
+                &tool_setups,
                 &simulated_sends,
                 send_held,
             ))
@@ -460,6 +465,7 @@ impl Workspace {
             ways,
             simulated_sends,
             send_held,
+            tool_setups,
             turns,
         })
     }
@@ -756,6 +762,18 @@ impl Workspace {
             }
             Ok(Request::AnswerQuestion(r)) => self.respond(session, Response::Answer(&r)),
             Ok(Request::ReviseSend(r)) => self.respond(session, Response::Revise(&r)),
+            Ok(Request::RemoveTool(request)) => match self.store.remove_tool(
+                session,
+                &request,
+                self.ids.id("chg_"),
+                self.clock.now(),
+            ) {
+                Ok(receipt) => Reply::Accepted {
+                    protocol: PROTOCOL,
+                    receipt,
+                },
+                Err(code) => Reply::refused(code),
+            },
             Ok(Request::ForgetRequest(request)) => {
                 let result = self
                     .store

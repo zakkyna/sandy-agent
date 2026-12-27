@@ -55,6 +55,7 @@ impl Store {
         if next != state {
             // The new revision shuts out whoever still works on the job.
             err(sends::cancel(&tx, &request.work_id, now))?;
+            err(setups::cancel(&tx, &request.work_id))?;
             write(
                 &tx,
                 "UPDATE work SET state=?2,revision=revision+1,trouble=NULL,billing_unknown=0,go_on_at=NULL WHERE id=?1",

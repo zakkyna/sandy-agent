@@ -1,8 +1,7 @@
 //! Two prepared services in a real workspace, with no account or network.
-use crate::desk;
-#[path = "prepared.rs"]
-mod prepared;
 use crate::agent::run_until_idle;
+use crate::desk;
+use crate::prepared;
 use desk::{Bench, Desk, message};
 use prepared::{Prepared, call, say};
 use sandy_core::agent::{Brain, Entry, Step, ToolSpec, Trouble, Usage};

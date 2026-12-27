@@ -1,0 +1,68 @@
+[
+  {
+    "name": "one private setup preview",
+    "origin": "Owner U37, U40. Synthetic capability and private setup only.",
+    "request": {"protocol":{"major":1,"minor":0},"operation":"GetChat","channelId":"general"},
+    "reply": {"status":"ok","protocol":{"major":1,"minor":0},"chat":{"channelId":"general","revision":"rev_1","authorityGeneration":"1","brain":{"state":"ready","with":"test"},"turns":[{"messageId":"msg_1","parts":[{"kind":"text","text":"Make a new copy of my notes.","marks":[]}],"work":{"workId":"wrk_1","state":"needs_permission","revision":"1","questions":[{"kind":"install","questionId":"tool_q1","toolId":"sample-format","name":"Test formatter","version":"1.2.3","digest":"sha256:f29fab60c84b1d7de6aab49b1a9c20a4c81fa3d58b6668ade2c70217833cda66","publisher":"Synthetic publisher","source":"fixture:sample-format@1.2.3","license":"CC0-1.0","size":19,"cost":0,"purpose":"Create a new file from selected text.","computer":"local","access":"selected_files","network":false,"accepts":["text/plain"],"produces":["text/plain"],"files":[{"name":"notes.txt","mediaType":"text/plain","size":5,"digest":"sha256:2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824"}],"output":"draft.txt","expiresAt":1900000900000}]}}]}}
+  },
+  {
+    "name": "answer yes",
+    "origin": "Owner U37, U40. Synthetic capability and private setup only.",
+    "request": {"protocol":{"major":1,"minor":0},"operation":"AnswerQuestion","commandId":"yes","authorityGeneration":"1","questionId":"tool_q1","expectedRevision":"1","answer":"yes"},
+    "reply": {"status":"ok","protocol":{"major":1,"minor":0},"receipt":{"commandId":"yes","change":"chg_yes","work":[{"workId":"wrk_1","state":"pending"}],"interpretation":"applied","applied":["wrk_1"],"held":[]}}
+  },
+  {
+    "name": "answer no",
+    "origin": "Owner U37, U40. Synthetic capability and private setup only.",
+    "request": {"protocol":{"major":1,"minor":0},"operation":"AnswerQuestion","commandId":"no","authorityGeneration":"1","questionId":"tool_q1","expectedRevision":"1","answer":"no"},
+    "reply": {"status":"ok","protocol":{"major":1,"minor":0},"receipt":{"commandId":"no","change":"chg_no","work":[{"workId":"wrk_1","state":"pending"}],"interpretation":"applied","applied":["wrk_1"],"held":[]}}
+  },
+  {
+    "name": "synthetic setup ready",
+    "origin": "Owner U37, U40. Synthetic capability and private setup only.",
+    "request": {"protocol":{"major":1,"minor":0},"operation":"GetChat","channelId":"general"},
+    "reply": {"status":"ok","protocol":{"major":1,"minor":0},"chat":{"channelId":"general","revision":"rev_4","authorityGeneration":"1","brain":{"state":"ready","with":"test"},"toolSetups":[{"messageId":"msg_1","questionId":"tool_q1","toolId":"sample-format","name":"Test formatter","version":"1.2.3","digest":"sha256:f29fab60c84b1d7de6aab49b1a9c20a4c81fa3d58b6668ade2c70217833cda66","status":"ready"}],"turns":[{"messageId":"msg_1","parts":[{"kind":"text","text":"Make a new copy of my notes.","marks":[]}],"work":{"workId":"wrk_1","state":"finished","revision":"1"}}]}}
+  },
+  {
+    "name": "synthetic setup declined",
+    "origin": "Owner U37, U40. Synthetic capability and private setup only.",
+    "request": {"protocol":{"major":1,"minor":0},"operation":"GetChat","channelId":"general"},
+    "reply": {"status":"ok","protocol":{"major":1,"minor":0},"chat":{"channelId":"general","revision":"rev_5","authorityGeneration":"1","brain":{"state":"ready","with":"test"},"toolSetups":[{"messageId":"msg_1","questionId":"tool_q1","toolId":"sample-format","name":"Test formatter","version":"1.2.3","digest":"sha256:f29fab60c84b1d7de6aab49b1a9c20a4c81fa3d58b6668ade2c70217833cda66","status":"declined"}],"turns":[{"messageId":"msg_1","parts":[{"kind":"text","text":"Make a new copy of my notes.","marks":[]}],"work":{"workId":"wrk_1","state":"finished","revision":"1"}}]}}
+  },
+  {
+    "name": "synthetic setup canceled",
+    "origin": "Owner U37, U40. Synthetic capability and private setup only.",
+    "request": {"protocol":{"major":1,"minor":0},"operation":"GetChat","channelId":"general"},
+    "reply": {"status":"ok","protocol":{"major":1,"minor":0},"chat":{"channelId":"general","revision":"rev_6","authorityGeneration":"1","brain":{"state":"ready","with":"test"},"toolSetups":[{"messageId":"msg_1","questionId":"tool_q1","toolId":"sample-format","name":"Test formatter","version":"1.2.3","digest":"sha256:f29fab60c84b1d7de6aab49b1a9c20a4c81fa3d58b6668ade2c70217833cda66","status":"canceled"}],"turns":[{"messageId":"msg_1","parts":[{"kind":"text","text":"Make a new copy of my notes.","marks":[]}],"work":{"workId":"wrk_1","state":"finished","revision":"1"}}]}}
+  },
+  {
+    "name": "synthetic setup unavailable",
+    "origin": "Owner U37, U40. Synthetic capability and private setup only.",
+    "request": {"protocol":{"major":1,"minor":0},"operation":"GetChat","channelId":"general"},
+    "reply": {"status":"ok","protocol":{"major":1,"minor":0},"chat":{"channelId":"general","revision":"rev_7","authorityGeneration":"1","brain":{"state":"ready","with":"test"},"toolSetups":[{"messageId":"msg_1","questionId":"tool_q1","toolId":"sample-format","name":"Test formatter","version":"1.2.3","digest":"sha256:f29fab60c84b1d7de6aab49b1a9c20a4c81fa3d58b6668ade2c70217833cda66","status":"unavailable"}],"turns":[{"messageId":"msg_1","parts":[{"kind":"text","text":"Make a new copy of my notes.","marks":[]}],"work":{"workId":"wrk_1","state":"finished","revision":"1"}}]}}
+  },
+  {
+    "name": "synthetic setup uncertain",
+    "origin": "Owner U37, U40. Synthetic capability and private setup only.",
+    "request": {"protocol":{"major":1,"minor":0},"operation":"GetChat","channelId":"general"},
+    "reply": {"status":"ok","protocol":{"major":1,"minor":0},"chat":{"channelId":"general","revision":"rev_8","authorityGeneration":"1","brain":{"state":"ready","with":"test"},"toolSetups":[{"messageId":"msg_1","questionId":"tool_q1","toolId":"sample-format","name":"Test formatter","version":"1.2.3","digest":"sha256:f29fab60c84b1d7de6aab49b1a9c20a4c81fa3d58b6668ade2c70217833cda66","status":"uncertain"}],"turns":[{"messageId":"msg_1","parts":[{"kind":"text","text":"Make a new copy of my notes.","marks":[]}],"work":{"workId":"wrk_1","state":"finished","revision":"1"}}]}}
+  },
+  {
+    "name": "synthetic setup removed",
+    "origin": "Owner U37, U40. Synthetic capability and private setup only.",
+    "request": {"protocol":{"major":1,"minor":0},"operation":"GetChat","channelId":"general"},
+    "reply": {"status":"ok","protocol":{"major":1,"minor":0},"chat":{"channelId":"general","revision":"rev_9","authorityGeneration":"1","brain":{"state":"ready","with":"test"},"toolSetups":[{"messageId":"msg_1","questionId":"tool_q1","toolId":"sample-format","name":"Test formatter","version":"1.2.3","digest":"sha256:f29fab60c84b1d7de6aab49b1a9c20a4c81fa3d58b6668ade2c70217833cda66","status":"removed"}],"turns":[{"messageId":"msg_1","parts":[{"kind":"text","text":"Make a new copy of my notes.","marks":[]}],"work":{"workId":"wrk_1","state":"finished","revision":"1"}}]}}
+  },
+  {
+    "name": "remove this exact setup",
+    "origin": "Owner U37, U40. Synthetic capability and private setup only.",
+    "request": {"protocol":{"major":1,"minor":0},"operation":"RemoveTool","commandId":"remove","authorityGeneration":"1","questionId":"tool_q1","toolId":"sample-format","digest":"sha256:f29fab60c84b1d7de6aab49b1a9c20a4c81fa3d58b6668ade2c70217833cda66"},
+    "reply": {"status":"ok","protocol":{"major":1,"minor":0},"receipt":{"commandId":"remove","change":"chg_remove","work":[],"interpretation":"applied","applied":["wrk_1"],"held":[]}}
+  },
+  {
+    "name": "old screen cannot remove a new version",
+    "origin": "Fault U04. A stale version.",
+    "request": {"protocol":{"major":1,"minor":0},"operation":"RemoveTool","commandId":"stale","authorityGeneration":"1","questionId":"tool_q1","toolId":"sample-format","digest":"sha256:0000000000000000000000000000000000000000000000000000000000000000"},
+    "reply": {"status":"refused","protocol":{"major":1,"minor":0},"code":"conflict"}
+  }
+]
