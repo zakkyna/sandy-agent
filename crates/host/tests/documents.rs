@@ -152,6 +152,7 @@ fn a_first_read_survives_a_kill() {
     }
 }
 
+// Use U42. A long file can be omitted on a later turn with a note.
 #[test]
 fn an_oversized_read_is_left_out_of_the_next_talk_with_a_note() {
     let desk = Desk::new();

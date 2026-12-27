@@ -993,6 +993,7 @@ fn a_too_long_plain_chat_is_retried_without_its_oldest_turn() {
     );
 }
 
+// Fault. A crowded provider is not retried for the same request.
 #[test]
 fn a_crowded_provider_is_not_asked_again_after_older_long_turns() {
     let desk = Desk::new();
@@ -1011,6 +1012,7 @@ fn a_crowded_provider_is_not_asked_again_after_older_long_turns() {
     assert_ne!(turn["reply"]["text"], "unexpected retry");
 }
 
+// Fault. A single oversized request is never sent twice.
 #[test]
 fn a_too_long_lone_request_is_not_sent_again() {
     let desk = Desk::new();

@@ -359,7 +359,7 @@ mod tests {
         assert_eq!(with.limit, Some(10));
     }
 
-    // A legacy record has no explicit total, so a valid 777 pair is never adopted.
+    // Fault. An older record cannot confirm the daily limit.
     #[test]
     fn a_valid_pair_never_infers_a_total_for_a_legacy_record() {
         let saved = r#"{"day":1,"provider":{"used":700,"left":77},"recent":[],"limit":null}"#;
@@ -371,7 +371,7 @@ mod tests {
         assert_eq!(quota.available(DAY + RESET_WINDOW + 2).unwrap().limit, None);
     }
 
-    // An explicit zero away from midnight is real, so its total stays confirmed.
+    // Use U08. A confirmed zero balance still has a known daily limit.
     #[test]
     fn an_explicit_zero_away_from_midnight_keeps_its_confirmed_limit() {
         let mut quota = Quota::default();
