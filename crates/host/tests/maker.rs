@@ -850,6 +850,11 @@ mod mac {
                 "video/mp4"
             );
         }
+        // Fault, U37: a script that ended too early left half a film, which was given out.
+        let film = fs::read(job.path("out/film.mp4")).unwrap();
+        fs::write(job.path("out/half.mp4"), &film[..film.len() / 2]).unwrap();
+        let half = Toolbox::new().open(&job.path("out/half.mp4"), &never());
+        assert!(half.unwrap_err().contains("does not play"));
     }
 
     // Fault, U37: a film longer than ten minutes is refused before encoding.

@@ -732,6 +732,10 @@ fn opened(file: &Path, stop: &dyn Cancellation) -> Result<Opened, String> {
             if head.get(4..8) != Some(b"ftyp") {
                 return not("an MP4 film");
             }
+            if cfg!(target_os = "macos") {
+                reader::ask("film", file, None, stop)
+                    .map_err(|why| format!("The film does not play. {why}"))?;
+            }
             "video/mp4"
         }
         "pdf" => {
