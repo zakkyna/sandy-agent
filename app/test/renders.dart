@@ -578,6 +578,7 @@ void main() {
       'find-words',
       'find-closest',
       'find-none',
+      'find-delete',
     ])
       state: (tester, stage) async {
         final id = stage.id;
@@ -662,6 +663,12 @@ void main() {
                 : (id ? 'undangan' : 'invitation'),
           );
           await tester.pump(const Duration(milliseconds: 250));
+        }
+        if (state == 'find-delete') {
+          await tester.pumpAndSettle();
+          await tester.ensureVisible(find.byKey(const Key('forget-m24')));
+          await tester.pumpAndSettle();
+          await tester.tap(find.byKey(const Key('forget-m24')));
         }
       },
     // Use U18: the chat is saved in a file and brought back.

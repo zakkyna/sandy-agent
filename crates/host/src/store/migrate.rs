@@ -40,6 +40,11 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
         "009-schedules.sql",
         include_str!("migrations/009-schedules.sql"),
     ),
+    (
+        10,
+        "010-forgotten.sql",
+        include_str!("migrations/010-forgotten.sql"),
+    ),
     (11, "011-ways.sql", include_str!("migrations/011-ways.sql")),
 ];
 

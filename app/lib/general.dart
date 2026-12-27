@@ -1804,9 +1804,33 @@ class GeneralScreenState extends State<GeneralScreen>
           onShow: _showFound,
           onOpen: _openFound,
           onUse: _useFound,
+          chat: _chat,
+          hasBackups: widget.ports.backups != null,
+          onForget: _forget,
         ),
       ),
     );
+  }
+
+  /// Deletes a request for good. What still names one of its files cannot use it.
+  Future<HostReply> _forget(FoundHit hit) async {
+    final turn = _chat.turns
+        .where((turn) => turn.messageId == hit.messageId)
+        .firstOrNull;
+    final reply = await widget.host!.exchange(
+      forgetRequest(
+        authorityGeneration: widget.settings.authorityGeneration,
+        channelId: 'general',
+        messageId: hit.messageId,
+      ),
+    );
+    if (reply is! ChatReply || !mounted) return reply;
+    for (final file in hit.files) {
+      revoke(file.id, file.version);
+    }
+    if (turn != null) widget.ports.forget?.call(folderFor(turn));
+    receive(reply);
+    return reply;
   }
 
   void _showFound(FoundHit hit) => _showMessage(hit.messageId);
@@ -1822,13 +1846,18 @@ class GeneralScreenState extends State<GeneralScreen>
 
   void _useFound(FoundFile file) {
     final ref = foundRef(file, widget.ports.transfer?.computer ?? '');
-    final there = [...composer.files, ...composer.refs].any(
-      (one) =>
-          one.kind == ref.kind &&
-          one.id == ref.id &&
-          one.version == ref.version,
-    );
-    if (!there) composer.addFiles([ref]);
+    final there = [...composer.files, ...composer.refs]
+        .where(
+          (one) =>
+              one.kind == ref.kind &&
+              one.id == ref.id &&
+              one.version == ref.version,
+        )
+        .firstOrNull;
+    // It may have gone with a request that was deleted, and be in this one as well.
+    grant(ref.id, ref.version);
+    if (there == null) composer.addFiles([ref]);
+    if (there?.unavailable ?? false) composer.replaceFile(ref.id, ref);
     _focus.requestFocus();
   }
 

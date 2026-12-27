@@ -218,12 +218,12 @@ impl Store {
     pub(crate) fn holds(&self, job: &Job) -> Result<bool, RefusalCode> {
         holds(&*self.db()?, self, job)
     }
-    /// The jobs whose folder is still needed.
+    /// The jobs whose folder is still needed. One that begins anew makes its own.
     pub(crate) fn unfinished(&self) -> Result<Vec<String>, RefusalCode> {
         let db = self.db()?;
         let mut statement =
-            err(db.prepare("SELECT id FROM work WHERE state NOT IN ('finished','stopped')"))?;
-        err(err(statement.query_map([], |r| r.get(0)))?.collect())
+            err(db.prepare("SELECT id FROM work w WHERE state NOT IN ('finished','stopped') AND EXISTS(SELECT 1 FROM steps WHERE work_id=w.id AND NOT (speaker='sandy' AND keep IS ?1))"))?;
+        err(err(statement.query_map([SENT], |r| r.get(0)))?.collect())
     }
     /// Whether a job goes on by itself, now or in time.
     pub(crate) fn goes_on(&self) -> Result<bool, RefusalCode> {
@@ -595,6 +595,10 @@ impl Store {
                     .get::<_, Option<String>>(9)?
                     .and_then(|web| serde_json::from_str(&web).ok());
                 let outcome = match (r.get::<_, Option<String>>(7)?, r.get::<_, Option<bool>>(8)?) {
+                    // See `forget::remove`.
+                    (Some(words), _) if words.is_empty() => {
+                        Some(Outcome::Refused("Deleted with an earlier request.".into()))
+                    }
                     (Some(words), Some(true)) => Some(Outcome::Refused(words)),
                     (Some(text), _) => Some(Outcome::Done {
                         text,

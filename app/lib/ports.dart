@@ -244,6 +244,7 @@ class Ports {
     this.keep,
     this.browse,
     this.tidy,
+    this.forget,
     this.backups,
     this.clock,
   });
@@ -267,6 +268,10 @@ class Ports {
   /// Removes the private copies among these [handles] that no saved draft or
   /// waiting request speaks of.
   final void Function(List<String> handles)? tidy;
+
+  /// Removes the copies that were made to open the files of an answer, by the name
+  /// of its folder.
+  final void Function(String set)? forget;
 }
 
 sealed class BackupAnswer {

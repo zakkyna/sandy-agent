@@ -26,6 +26,7 @@ pub enum Request {
     ControlSearch(Box<crate::protocol_control::ControlSearch>),
     ControlSchedule(Box<crate::protocol_control::ControlSchedule>),
     ControlWay(Box<crate::protocol_control::ControlWay>),
+    ForgetRequest(Box<crate::protocol_control::ForgetRequest>),
     ControlBrain(Box<ControlBrain>),
 }
 
@@ -524,6 +525,21 @@ pub fn decode_request(bytes: &[u8]) -> Result<Request, RefusalCode> {
                 return Err(RefusalCode::InvalidRequest);
             }
             Ok(Request::AnswerQuestion(Box::new(request)))
+        }
+        "ForgetRequest" => {
+            let request: crate::protocol_control::ForgetRequest =
+                serde_json::from_value(value).map_err(|_| RefusalCode::InvalidRequest)?;
+            if ![
+                &request.authority_generation,
+                &request.channel_id,
+                &request.message_id,
+            ]
+            .into_iter()
+            .all(|id| valid_id(id))
+            {
+                return Err(RefusalCode::InvalidRequest);
+            }
+            Ok(Request::ForgetRequest(Box::new(request)))
         }
         "ControlSchedule" => {
             let request: crate::protocol_control::ControlSchedule =

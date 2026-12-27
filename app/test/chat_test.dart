@@ -38,6 +38,7 @@ class FakeHost implements HostClient {
   /// Another one after a restore.
   String authority = '1';
   int _revision = 0;
+  List<Object?> ways = [];
 
   /// The answer to a sign-in.
   Map<String, Object?> signIn = {
@@ -58,6 +59,7 @@ class FakeHost implements HostClient {
       'brain': brain,
       'search': ?search,
       'turns': turns,
+      'ways': ways,
     },
   });
 

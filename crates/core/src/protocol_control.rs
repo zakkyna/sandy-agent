@@ -88,3 +88,13 @@ pub struct ControlWay {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub seen: Option<String>,
 }
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ForgetRequest {
+    pub protocol: ProtocolVersion,
+    pub operation: String,
+    pub authority_generation: String,
+    pub channel_id: String,
+    pub message_id: String,
+}

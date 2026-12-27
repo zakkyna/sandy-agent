@@ -594,5 +594,25 @@
         "type": "String"
       }
     }
+  },
+  "forgetAction": "Hapus…",
+  "forgetTitle": "Hapus permintaan ini selamanya?",
+  "forgetBody": "Tulisan Anda, jawaban Sandy, dan {files} hilang dari Sandy. File asli Anda, jawaban sesudahnya, dan yang Anda simpan di tempat lain tetap ada.",
+  "forgetBodyNoFiles": "Tulisan Anda dan jawaban Sandy hilang dari Sandy. File asli Anda, jawaban sesudahnya, dan yang Anda simpan di tempat lain tetap ada.",
+  "forgetAI": "Layanan AI sudah menerima permintaan ini. Sandy tidak bisa menghapusnya di sana.",
+  "forgetBackup": "Cadangan yang sudah Anda buat masih memuatnya.",
+  "forgetSchedule": "Jadwalnya juga hilang.",
+  "forgetWay": "Cara yang Anda simpan dari permintaan ini juga hilang.",
+  "forgetDelete": "Hapus selamanya",
+  "forgetKeep": "Biarkan",
+  "forgetConflict": "Sandy sedang bekerja. Hentikan dulu, atau tunggu.",
+  "forgetFailed": "Belum dihapus. Coba lagi.",
+  "forgetDone": "Sudah dihapus",
+  "@forgetBody": {
+    "placeholders": {
+      "files": {
+        "type": "String"
+      }
+    }
   }
 }
