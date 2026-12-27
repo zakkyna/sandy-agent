@@ -210,6 +210,7 @@ impl Store {
             output_language: schedule.language,
             intent: None,
             pace: None,
+            review: None,
         };
         // The clock of the computer was set back. The person may have deleted it.
         let sent: bool = err(tx.query_row(

@@ -1,6 +1,14 @@
 use sandy_core::policy::clock::Moment;
 use sandy_core::ports::UnixMillis;
 
+// Share the test desk with the integration tests. The prepared services it
+// exercises here are never available in an installed host.
+#[cfg(test)]
+extern crate self as sandy_host;
+#[cfg(test)]
+#[path = "../tests/common/review.rs"]
+mod review;
+
 pub mod agent;
 pub mod brains;
 pub mod files;

@@ -355,6 +355,7 @@ impl Store {
                     let files = files_of(&db, &work_id)?;
                     let text: String = text.unwrap_or_default();
                     turn.reply = Some(ChatReply {
+                        review: review::outcome(&db, &work_id)?,
                         web: web_view(&db, &work_id, &sent, &earlier, &text)?,
                         text,
                         did: did(&db, &work_id, &files)?,

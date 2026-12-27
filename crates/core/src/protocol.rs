@@ -1,5 +1,6 @@
 use crate::protocol_chat::{
-    BrainControl, BrainMaker, BrainView, ChatView, ControlBrain, Find, Found, GetChat, ReadFile,
+    BrainControl, BrainMaker, BrainView, ChatView, ControlBrain, ControlReview, Find, Found,
+    GetChat, ReadFile, ReviewControl,
 };
 pub use crate::protocol_input::{InputState, PutInput, TransferState};
 use serde::de::{self, MapAccess, SeqAccess, Visitor};
@@ -28,6 +29,7 @@ pub enum Request {
     ControlWay(Box<crate::protocol_control::ControlWay>),
     ForgetRequest(Box<crate::protocol_control::ForgetRequest>),
     ControlBrain(Box<ControlBrain>),
+    ControlReview(Box<ControlReview>),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -75,6 +77,15 @@ pub struct SubmitMessage {
     /// For this message alone. Missing means careful.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pace: Option<Pace>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub review: Option<ReviewChoice>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(tag = "mode", rename_all = "snake_case", deny_unknown_fields)]
+pub enum ReviewChoice {
+    Single {},
+    Once { seen: String },
 }
 
 /// How the person wants a request done.
@@ -195,6 +206,7 @@ fn valid_message(r: &SubmitMessage) -> bool {
         &r.draft.revision,
     ];
     ids.into_iter().all(|id| valid_id(id))
+        && !matches!(&r.review, Some(ReviewChoice::Once { seen }) if !valid_id(seen))
         && r.reply_to.as_deref().is_none_or(valid_id)
         && valid_parts(&r.parts)
 }
@@ -624,6 +636,21 @@ pub fn decode_request(bytes: &[u8]) -> Result<Request, RefusalCode> {
             }
             Ok(Request::ControlBrain(Box::new(request)))
         }
+        "ControlReview" => {
+            let request: ControlReview =
+                serde_json::from_value(value).map_err(|_| RefusalCode::InvalidRequest)?;
+            let valid_way = match request.control {
+                ReviewControl::SignIn => matches!(
+                    request.with,
+                    Some(BrainMaker::Chatgpt | BrainMaker::Openrouter)
+                ),
+                _ => request.with.is_none(),
+            };
+            if !valid_id(&request.authority_generation) || !valid_id(&request.seen) || !valid_way {
+                return Err(RefusalCode::InvalidRequest);
+            }
+            Ok(Request::ControlReview(Box::new(request)))
+        }
         "GetReceipt" => {
             let request: GetReceipt =
                 serde_json::from_value(value).map_err(|_| RefusalCode::InvalidRequest)?;
@@ -636,6 +663,9 @@ pub fn decode_request(bytes: &[u8]) -> Result<Request, RefusalCode> {
             }))
         }
         "SubmitMessage" => {
+            if object.get("review").is_some_and(Value::is_null) {
+                return Err(RefusalCode::InvalidRequest);
+            }
             let request: SubmitMessage =
                 serde_json::from_value(value).map_err(|_| RefusalCode::InvalidRequest)?;
             if !valid_message(&request) {

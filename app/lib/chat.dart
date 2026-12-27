@@ -18,6 +18,7 @@ import 'ports.dart';
 import 'progress.dart';
 import 'question.dart';
 import 'result.dart';
+import 'review.dart' show ReviewedLine;
 import 'schedules.dart';
 import 'ways.dart';
 import 'theme.dart';
@@ -49,6 +50,10 @@ class Chat extends ChangeNotifier {
 
   /// Null until the program has said.
   Brain? brain;
+
+  /// The second service as the program last showed it. Null from a program
+  /// that offers none.
+  Review? review;
 
   /// Null from a program that cannot search.
   Search? search;
@@ -145,6 +150,7 @@ class Chat extends ChangeNotifier {
     schedules = next.schedules;
     ways = next.ways;
     brain = next.brain;
+    review = next.review;
     search = next.search;
     final open = {
       for (final turn in turns)
@@ -491,6 +497,8 @@ class ChatTurn extends StatelessWidget {
                 style: text.bodySmall!.copyWith(color: c.muted),
               ),
             ),
+            if (reply.review case final reviewed?)
+              ReviewedLine(reviewed, key: const Key('reviewed')),
             if (words.trim().isNotEmpty && !oneBlock(reply.text))
               below(
                 // The first sign stands below the first letter of the words.

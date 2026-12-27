@@ -506,6 +506,99 @@ Map<String, Object?> controlBrain(
   },
 };
 
+/// What a second service does for the person. [automatic] and [off] turn the
+/// setting; the others connect or end the second sign-in.
+enum ReviewControl { signIn, cancel, signOut, automatic, off }
+
+/// Changes the second service. [seen] is the [Review.revision] the person saw;
+/// an older one is refused as `conflict`. [with_] is named with
+/// [ReviewControl.signIn] and with nothing else, and is never the test maker.
+/// The reply is the chat.
+Map<String, Object?> controlReview(
+  ReviewControl control, {
+  required String authorityGeneration,
+  required String seen,
+  BrainMaker? with_,
+}) {
+  final signIn = control == ReviewControl.signIn;
+  assert(
+    signIn
+        ? with_ == BrainMaker.chatgpt || with_ == BrainMaker.openrouter
+        : with_ == null,
+    'with_ goes with signIn alone',
+  );
+  return {
+    'protocol': {'major': 1, 'minor': 0},
+    'operation': 'ControlReview',
+    'authorityGeneration': authorityGeneration,
+    'seen': seen,
+    'control': switch (control) {
+      ReviewControl.signIn => 'sign_in',
+      ReviewControl.cancel => 'cancel',
+      ReviewControl.signOut => 'sign_out',
+      ReviewControl.automatic => 'automatic',
+      ReviewControl.off => 'off',
+    },
+    if (signIn) 'with': with_?.name,
+  };
+}
+
+/// How one request uses the second service. A request that carries no choice
+/// follows [Review.automatic].
+sealed class ReviewChoice {
+  const ReviewChoice();
+  Map<String, Object?> toJson();
+}
+
+/// This request goes to the first service alone, whatever the setting.
+class ReviewSingle extends ReviewChoice {
+  const ReviewSingle();
+  @override
+  Map<String, Object?> toJson() => {'mode': 'single'};
+}
+
+/// This request alone is also read by the second service. [seen] is the
+/// [Review.revision] the person saw.
+class ReviewOnce extends ReviewChoice {
+  const ReviewOnce(this.seen);
+  final String seen;
+  @override
+  Map<String, Object?> toJson() => {'mode': 'once', 'seen': seen};
+}
+
+/// A frozen `SubmitMessage` with the person's [choice] added. Without one the
+/// request is returned as it is: the host follows the setting.
+Map<String, Object?> withReview(
+  Map<String, Object?> request,
+  ReviewChoice? choice,
+) => {...request, 'review': ?choice?.toJson()};
+
+/// The second service as the program shows it. Null from a program that has none.
+class Review {
+  const Review(this.revision, this.automatic, this.brain);
+
+  /// Names what is shown. Send it back as `seen`.
+  final String revision;
+
+  /// Every new request is also read, unless it says otherwise.
+  final bool automatic;
+
+  /// The connection of the second service, apart from [ChatReply.brain].
+  final Brain brain;
+
+  bool get ready => brain.status == BrainStatus.ready;
+}
+
+enum ReviewStatus { skipped, unchanged, revised }
+
+/// What the second service did with the words of one answer. Files and
+/// actions are never reviewed.
+class Reviewed {
+  const Reviewed(this.by, this.status);
+  final BrainMaker by;
+  final ReviewStatus status;
+}
+
 class BrainReply extends HostReply {
   const BrainReply(this.brain);
   final Brain brain;
@@ -764,8 +857,12 @@ class Answer {
     this.leftOut = const [],
     this.wordsMissing = false,
     this.web,
+    this.review,
   });
   final WebUse? web;
+
+  /// Null when only one service read the words.
+  final Reviewed? review;
   final String text;
   final List<MadeFile> files;
   final List<Did> did;
@@ -804,7 +901,9 @@ class ChatReply extends HostReply {
     this.search,
     this.schedules = const [],
     this.ways = const [],
+    this.review,
   });
+  final Review? review;
   final List<Schedule> schedules;
   final List<Way> ways;
   final String revision;
@@ -936,6 +1035,7 @@ HostReply decodeReply(Object? json) {
           brain: _brain(brain),
           turns: [for (final turn in turns) _entry(turn)],
           search: search == null ? null : _search(search),
+          review: _review((json['chat'] as Map)['review']),
           schedules: [
             for (final item
                 in ((json['chat'] as Map)['schedules'] as List? ?? const []))
@@ -1047,6 +1147,34 @@ Brain _brain(Object? json) {
           _as<Map<Object?, Object?>>(value),
         ),
     },
+  );
+}
+
+/// The two services are never taken for one another: a maker this app does not
+/// know is unreadable here, not ChatGPT.
+BrainMaker _maker(Object? name) =>
+    _as<BrainMaker>(BrainMaker.values.asNameMap()[name]);
+
+Review? _review(Object? json) {
+  if (json == null) return null;
+  final review = _as<Map<Object?, Object?>>(json);
+  final brain = _as<Map<Object?, Object?>>(review['brain']);
+  if (brain['state'] == 'ready' || brain['state'] == 'signed_out') {
+    _maker(brain['with']);
+  }
+  return Review(
+    _as<String>(review['revision']),
+    _as<bool>(review['automatic']),
+    _brain(brain),
+  );
+}
+
+Reviewed? _reviewed(Object? json) {
+  if (json == null) return null;
+  final done = _as<Map<Object?, Object?>>(json);
+  return Reviewed(
+    _maker(done['with']),
+    _as<ReviewStatus>(ReviewStatus.values.asNameMap()[done['status']]),
   );
 }
 
@@ -1213,6 +1341,7 @@ Answer _answer(Map<Object?, Object?> reply) => Answer(
       _as<String>(name),
   ],
   wordsMissing: _as<bool?>(reply['wordsMissing']) ?? false,
+  review: _reviewed(reply['review']),
   web: switch (_as<Map<Object?, Object?>?>(reply['web'])) {
     null => null,
     final web => _web(web),

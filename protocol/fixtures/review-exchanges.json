@@ -1,0 +1,36 @@
+[
+  {
+    "name":"connecting one more service",
+    "origin":"Owner, U13: the person opens the second sign-in before sharing any text",
+    "request":{"protocol":{"major":1,"minor":0},"operation":"ControlReview","authorityGeneration":"1","seen":"r1","control":"sign_in","with":"openrouter"},
+    "reply":{"protocol":{"major":1,"minor":0},"status":"ok","chat":{"channelId":"general","authorityGeneration":"1","revision":"2","brain":{"state":"ready","with":"chatgpt"},"review":{"revision":"r2","automatic":false,"brain":{"state":"signing_in","address":"https://openrouter.ai/auth?state=example"}},"turns":[]}}
+  },
+  {
+    "name":"two accounts before permission",
+    "origin":"Owner, U13: signing in alone does not authorize sharing",
+    "request":{"protocol":{"major":1,"minor":0},"operation":"GetChat","channelId":"general"},
+    "reply":{"protocol":{"major":1,"minor":0},"status":"ok","chat":{"channelId":"general","authorityGeneration":"1","revision":"3","brain":{"state":"ready","with":"chatgpt"},"review":{"revision":"r3","automatic":false,"brain":{"state":"ready","with":"openrouter"}},"turns":[]}}
+  },
+  {
+    "name":"one answer only",
+    "origin":"Owner, U13: a second opinion only on the next message",
+    "request":{"protocol":{"major":1,"minor":0},"operation":"SubmitMessage","authorityGeneration":"1","commandId":"c1","clientMessageId":"m1","channelId":"general","draft":{"draftId":"d1","revision":"1"},"parts":[{"kind":"text","text":"Add two and two.","marks":[]}],"review":{"mode":"once","seen":"r3"}},
+    "reply":{"status":"ok","protocol":{"major":1,"minor":0},"receipt":{"commandId":"c1","change":"chg_1","message":{"messageId":"msg_1","channelId":"general","clientMessageId":"m1"},"work":[{"workId":"wrk_1","state":"pending"}],"interpretation":"pending","draft":{"draftId":"d1","revision":"1"}}}
+  },
+  {
+    "name":"the person allows future text checks",
+    "origin":"Owner, U13: the result names the second service and whether the words changed",
+    "request":{"protocol":{"major":1,"minor":0},"operation":"ControlReview","authorityGeneration":"1","seen":"r3","control":"automatic"},
+    "reply":{"protocol":{"major":1,"minor":0},"status":"ok","chat":{"channelId":"general","authorityGeneration":"1","revision":"4","brain":{"state":"ready","with":"chatgpt"},"review":{"revision":"r4","automatic":true,"brain":{"state":"ready","with":"openrouter"}},"turns":[
+      {"messageId":"msg_1","parts":[{"kind":"text","text":"Add two and two.","marks":[]}],"work":{"workId":"wrk_1","state":"finished","revision":"1"},"reply":{"text":"Two plus two is four.","files":[],"did":[],"review":{"with":"openrouter","status":"revised"}}}
+    ]}}
+  },
+  {
+    "name":"stop sharing text",
+    "origin":"Owner, U13: turning off pending work leaves the answer available",
+    "request":{"protocol":{"major":1,"minor":0},"operation":"ControlReview","authorityGeneration":"1","seen":"r4","control":"off"},
+    "reply":{"protocol":{"major":1,"minor":0},"status":"ok","chat":{"channelId":"general","authorityGeneration":"1","revision":"5","brain":{"state":"ready","with":"chatgpt"},"review":{"revision":"r5","automatic":false,"brain":{"state":"ready","with":"openrouter"}},"turns":[
+      {"messageId":"msg_2","parts":[{"kind":"text","text":"Keep this brief.","marks":[]}],"work":{"workId":"wrk_2","state":"finished","revision":"1"},"reply":{"text":"Lunch is at noon.","files":[],"did":[],"review":{"with":"openrouter","status":"skipped"}}}
+    ]}}
+  }
+]
