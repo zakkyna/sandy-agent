@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+# Stage only a trusted, statically linked Linux build for the offline trial.
+set -euo pipefail
+umask 077
+export LC_ALL=C
+refuse() { echo "not staged: $1" >&2; exit 1; }
+[[ $# == 2 && -n "$1" && -n "$2" ]] || refuse 'usage: scripts/stage-headless ELF NEW_DIRECTORY'
+absolute() { case "$1" in /*) printf '%s' "$1" ;; *) printf '%s' "$PWD/$1" ;; esac; }
+binary=$(absolute "$1")
+out=$(absolute "$2")
+recipe="$(dirname "$(absolute "$0")")/../packaging/linux/Dockerfile"
+[[ -f "$binary" && ! -L "$binary" && -x "$binary" ]] || refuse 'expected an executable file'
+[[ -f "$recipe" && ! -L "$recipe" ]] || refuse 'missing image recipe'
+[[ ! -e "$out" && ! -L "$out" ]] || refuse 'destination already exists'
+reader=readelf
+if ! command -v readelf >/dev/null; then reader=llvm-readelf; fi
+headers=$("$reader" -h -l -d "$binary") || refuse 'could not inspect Linux executable'
+grep -Eq '^[[:space:]]+LOAD[[:space:]]' <<<"$headers" || refuse 'no loadable program'
+if grep -Eq '^[[:space:]]+INTERP[[:space:]]|\(NEEDED\)' <<<"$headers"; then
+  refuse 'requires a loader or shared libraries'
+fi
+# A static PIE also has type DYN. A shared library is not a program.
+if ! grep -Eq 'Type:[[:space:]]+EXEC' <<<"$headers"; then
+  grep -Eq 'Type:[[:space:]]+DYN' <<<"$headers" &&
+    grep -Eq '\(FLAGS_1\).*PIE' <<<"$headers" || refuse 'expected a static executable'
+fi
+mkdir -m 700 "$out"
+install -m 0555 "$binary" "$out/sandy-host"
+install -m 0400 "$recipe" "$out/Dockerfile"

@@ -1,2 +1,2 @@
 "NSMicrophoneUsageDescription" = "Sandy listens only while you dictate, to write down what you say.";
-"NSSpeechRecognitionUsageDescription" = "Sandy turns your speech into text. For some languages, such as Indonesian, Apple's servers receive the recording to do this.";
+"NSSpeechRecognitionUsageDescription" = "Sandy transcribes selected voice notes on this Mac. For dictation, Apple receives your voice only if you agree for that language.";

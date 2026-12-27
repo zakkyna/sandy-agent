@@ -296,6 +296,7 @@ struct Words {
   /// [ended] says a sentence is finished. After a pause the recognizer may start
   /// over with the next one, leaving out what was said before.
   mutating func heard(_ piece: Int, _ text: String, ended: Bool) {
+    guard pieces.indices.contains(piece), !pieces[piece].done else { return }
     // An empty result takes nothing away.
     if !text.isEmpty {
       if pieces[piece].closed && !Words.bare(text).starts(with: Words.bare(pieces[piece].live)) {
@@ -339,7 +340,9 @@ final class Dictation {
   /// Raised when a dictation is over, so that late answers change nothing.
   private var session = 0
   private var recognizer: SFSpeechRecognizer?
+  private var route: SpeechRoute?
   private var engine: AVAudioEngine?
+  private var microphone = 0
   private var changes: NSObjectProtocol?
   private var words = Words()
   private var tasks: [Int: SFSpeechRecognitionTask] = [:]
@@ -351,22 +354,30 @@ final class Dictation {
   private let lock = NSLock()
 
   static func recognizer(for language: String) -> SFSpeechRecognizer? {
-    let names = ["en": "en-US", "id": "id-ID"]
-    return SFSpeechRecognizer(locale: Locale(identifier: names[language] ?? language))
+    guard let locale = SpeechRoute.locale(language),
+      let selected = SFSpeechRecognizer(locale: locale),
+      SpeechRoute.matches(selected.locale, language)
+    else { return nil }
+    return selected
   }
 
   /// Who gets the voice. Nil when it stays on this Mac.
   static func listener(for language: String) -> String? {
-    return recognizer(for: language)?.supportsOnDeviceRecognition == true ? nil : "Apple"
+    guard let selected = recognizer(for: language) else { return nil }
+    return selected.supportsOnDeviceRecognition ? nil : "Apple"
   }
 
-  /// The only place where macOS is asked for a permission.
-  func start(_ language: String) {
+  /// A request without the person's explicit choice stays on this Mac.
+  func start(_ language: String, allowApple: Bool = false) {
     stop()
     words = Words()
     failures = 0
     mode = .asking
-    recognizer = Dictation.recognizer(for: language)
+    guard let selected = Dictation.recognizer(for: language),
+      let route = SpeechRoute(local: selected.supportsOnDeviceRecognition, allowApple: allowApple)
+    else { return giveUp() }
+    self.route = route
+    recognizer = selected
     let session = self.session
     SFSpeechRecognizer.requestAuthorization { status in
       DispatchQueue.main.async {
@@ -417,11 +428,15 @@ final class Dictation {
     closeMicrophone()
     tasks.values.forEach { $0.cancel() }
     tasks = [:]
+    recognizer = nil
+    route = nil
   }
 
   private func close(_ phase: String, failed: Bool = false) {
     stop()
-    onState(phase, words.text, words.text.utf16.count, failed)
+    let text = phase == "cancelled" ? "" : words.text
+    words = Words()
+    onState(phase, text, text.utf16.count, failed)
   }
 
   /// What can be done when listening is not possible: keep what was heard, and
@@ -435,23 +450,24 @@ final class Dictation {
   }
 
   private func listen() {
-    guard let recognizer = recognizer, recognizer.isAvailable else { return giveUp() }
+    guard canListen else { return giveUp() }
     let engine = AVAudioEngine()
     let input = engine.inputNode
     let format = input.outputFormat(forBus: 0)
     // No microphone.
     guard format.sampleRate > 0, format.channelCount > 0 else { return giveUp() }
     mode = .listening
-    newTask()
+    guard newTask() else { return giveUp() }
     let session = self.session
+    let microphone = self.microphone
     input.installTap(onBus: 0, bufferSize: 4096, format: format) { [weak self] buffer, _ in
       guard let self = self else { return }
       self.lock.lock()
-      self.request?.append(buffer)
+      if self.microphone == microphone { self.request?.append(buffer) }
       self.lock.unlock()
       let level = Dictation.level(buffer)
       DispatchQueue.main.async {
-        if session == self.session { self.hear(level) }
+        if session == self.session && self.microphone == microphone { self.hear(level) }
       }
     }
     self.engine = engine
@@ -459,7 +475,7 @@ final class Dictation {
     changes = NotificationCenter.default.addObserver(
       forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main
     ) { [weak self] _ in
-      guard let self = self, self.mode == .listening else { return }
+      guard let self = self, self.mode == .listening, self.microphone == microphone else { return }
       self.closeMicrophone()
       self.listen()
     }
@@ -487,16 +503,23 @@ final class Dictation {
     let age = Date().timeIntervalSince(began)
     if age > 55 || (age > 45 && level < 0.2) {
       let old = request
-      newTask()
+      guard newTask() else { return giveUp() }
       old?.endAudio()
     }
   }
 
-  private func newTask() {
-    guard let recognizer = recognizer else { return }
+  private var canListen: Bool {
+    guard let recognizer, let route else { return false }
+    return recognizer.isAvailable && route.permits(local: recognizer.supportsOnDeviceRecognition)
+      && SFSpeechRecognizer.authorizationStatus() == .authorized
+      && AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
+  }
+
+  private func newTask() -> Bool {
+    guard canListen, let recognizer, let route else { return false }
     let request = SFSpeechAudioBufferRecognitionRequest()
     request.shouldReportPartialResults = true
-    request.requiresOnDeviceRecognition = recognizer.supportsOnDeviceRecognition
+    request.requiresOnDeviceRecognition = route == .device
     if #available(macOS 13, *) { request.addsPunctuation = true }
     lock.lock()
     self.request = request
@@ -521,6 +544,7 @@ final class Dictation {
         }
       }
     }
+    return true
   }
 
   /// A task is over: after a pause, at its time limit, or because it cannot run.
@@ -535,7 +559,7 @@ final class Dictation {
       // One that fails at once, again and again, will not start working.
       if failed && Date().timeIntervalSince(began) < 1 { failures += 1 }
       if failures >= 3 { return giveUp() }
-      newTask()
+      guard newTask() else { return giveUp() }
     }
     tell()
   }
@@ -547,6 +571,7 @@ final class Dictation {
     engine?.stop()
     engine = nil
     lock.lock()
+    microphone += 1
     request?.endAudio()
     request = nil
     lock.unlock()
@@ -556,6 +581,7 @@ final class Dictation {
 /// One stream of events to Dart.
 private final class Events: NSObject, FlutterStreamHandler {
   var sink: FlutterEventSink?
+  var stopped: (() -> Void)?
 
   init(_ name: String, _ messenger: FlutterBinaryMessenger) {
     super.init()
@@ -569,6 +595,7 @@ private final class Events: NSObject, FlutterStreamHandler {
 
   func onCancel(withArguments arguments: Any?) -> FlutterError? {
     sink = nil
+    stopped?()
     return nil
   }
 }
@@ -580,6 +607,7 @@ final class SandyMac {
   let drops: DropDesk
   private let inbox = Inbox()
   private let dictation = Dictation()
+  private let voiceNotes = VoiceNotes()
   private let dropped: Events
   private let captured: Events
   private var screen: Process?
@@ -592,6 +620,7 @@ final class SandyMac {
     drops = DropDesk(inbox)
     dropped = Events("sandy/drops", messenger)
     captured = Events("sandy/capture", messenger)
+    captured.stopped = { [weak self] in self?.dictation.cancel() }
     drops.send = { [dropped] news in dropped.sink?(news) }
     dictation.onState = { [captured] phase, transcript, settled, failed in
       captured.sink?([
@@ -602,6 +631,11 @@ final class SandyMac {
     dictation.onLevel = { [captured] level in captured.sink?(["level": level]) }
     FlutterMethodChannel(name: "sandy/mac", binaryMessenger: messenger)
       .setMethodCallHandler { [weak self] call, result in self?.handle(call, result) }
+  }
+
+  func cancelSpeech() {
+    dictation.cancel()
+    voiceNotes.cancel()
   }
 
   private func handle(_ call: FlutterMethodCall, _ result: @escaping FlutterResult) {
@@ -658,7 +692,16 @@ final class SandyMac {
       return result(Dictation.listener(for: text))
     case "dictate":
       screen?.terminate()
-      dictation.start(text)
+      let choice = call.arguments as? [String: Any]
+      dictation.start(choice?["language"] as? String ?? text,
+                      allowApple: choice?["allowApple"] as? Bool == true)
+    case "transcribe":
+      guard let choice = call.arguments as? [String: Any] else {
+        return result(["status": "invalid"])
+      }
+      return voiceNotes.start(choice) { result($0) }
+    case "cancelTranscription":
+      voiceNotes.cancel()
     case "screen":
       dictation.cancel()
       takeScreen()

@@ -7,6 +7,8 @@ import 'dart:math';
 
 import 'package:flutter/foundation.dart';
 
+import 'transcript.dart';
+
 /// Stands in the draft text for one attachment or reference, so the caret can
 /// never be inside it.
 const placeholder = '\uFFFC';
@@ -44,6 +46,7 @@ class Ref {
     this.detail,
     this.handle,
     this.fold,
+    this.transcript,
     this.extra = const {},
   });
   const Ref.attachment(
@@ -93,10 +96,77 @@ class Ref {
   /// The exact text and formatting of a folded paste.
   final Content? fold;
 
+  /// Words of a voice note that the person confirmed, for this copy only. Kept
+  /// as written; [sendableTranscript] says whether the host would take them.
+  final Transcript? transcript;
+
   /// Fields from a newer client, kept aside.
   final Map<String, Object?> extra;
 
   bool get unavailable => state == 'unavailable';
+
+  /// [transcript] when it belongs to this file as it is now: same ID, version
+  /// and digest, a voice note's name, and not taken back.
+  Transcript? get sendableTranscript {
+    final note = transcript;
+    return note != null &&
+            kind == 'attachment' &&
+            !unavailable &&
+            note.matches(
+              itemId: id,
+              version: version,
+              digest: digest ?? '',
+              name: label,
+            )
+        ? note
+        : null;
+  }
+
+  /// A file that is on the computer, so that its digest is the one of its bytes.
+  bool get uploaded =>
+      kind == 'attachment' &&
+      digest != null &&
+      (state == 'available' || state == 'readable');
+
+  /// Before Send only the local draft has these bytes. Keep the digest in
+  /// the confirmed words until the transfer independently verifies it.
+  bool get localRecording =>
+      needsCopy && handle != null && size != null && isVoiceNote(label);
+
+  Transcript? get reviewedWords =>
+      transcript != null && _matches(transcript!) ? transcript : null;
+
+  /// Words for a local draft copy or a completed transfer.
+  bool _matches(Transcript note) =>
+      (uploaded || localRecording) &&
+      note.matches(
+        itemId: id,
+        version: version,
+        digest: digest ?? note.digest,
+        name: label,
+      );
+
+  Ref? withTranscript(Transcript note) =>
+      _matches(note) ? _transcribed(note) : null;
+
+  /// This file without any words, also those of a newer client.
+  Ref withoutTranscript() => _transcribed(null);
+
+  Ref _transcribed(Transcript? note) => Ref(
+    kind: kind,
+    id: id,
+    version: version,
+    label: label,
+    target: target,
+    digest: digest,
+    state: state,
+    size: size,
+    detail: detail,
+    handle: handle,
+    fold: fold,
+    transcript: note,
+    extra: {...extra}..remove('transcript'),
+  );
 
   /// A finished copy that lies on another computer than [computer].
   bool elsewhere(String computer) =>
@@ -122,10 +192,12 @@ class Ref {
     detail: detail,
     handle: handle,
     fold: fold,
+    transcript: transcript,
     extra: extra,
   );
 
   /// The same file or folded text, added a second time as an item of its own.
+  /// Words confirmed for the first one stay with it.
   Ref again() => Ref(
     kind: kind,
     id: newId(),
@@ -134,7 +206,7 @@ class Ref {
     size: size,
     handle: handle,
     fold: fold,
-    extra: extra,
+    extra: {...extra}..remove('transcript'),
   );
 
   /// Keeps identity only. A revoked source's name and digest are forgotten.
@@ -156,6 +228,9 @@ class Ref {
     // Drafts saved before the host named this field.
     final older = rest.remove('refKind');
     final digest = rest.remove('digest') as String?;
+    // Words in another shape stay in [extra], unread and never sent.
+    final note = attachment ? Transcript.tryParse(rest['transcript']) : null;
+    if (note != null) rest.remove('transcript');
     final onComputer =
         digest != null && (stored == 'available' || stored == 'readable');
     return Ref(
@@ -173,6 +248,7 @@ class Ref {
       detail: onComputer ? detail : null,
       handle: rest.remove('handle') as String?,
       fold: fold == null ? null : Content.fromParts(fold),
+      transcript: note,
       extra: rest,
     );
   }
@@ -189,6 +265,7 @@ class Ref {
         attachment ? 'name' : 'label': label,
       'version': version,
       'digest': ?digest,
+      'transcript': ?(forHost ? sendableTranscript : transcript)?.toJson(),
       if (!forHost) ...{
         if (state != 'attached') 'state': state,
         'size': ?size,
@@ -331,16 +408,41 @@ class Content {
     );
   }
 
+  /// Count the confirmed text before Send, including the digest that the
+  /// transfer still needs to check. Never send this estimate as a request.
+  List<Map<String, Object?>> _expectedParts() {
+    final sent = parts(forHost: true);
+    final pending = {
+      for (final file in [...refs, ...files])
+        if (file.localRecording && file.reviewedWords != null)
+          file.id: file.transcript!,
+    };
+    if (pending.isEmpty) return sent;
+    for (final part in sent) {
+      final note = pending[part['itemId']];
+      if (note == null) continue;
+      part['digest'] = note.digest;
+      part['transcript'] = note.toJson();
+    }
+    return confirmedParts(sent).cast<Map<String, Object?>>();
+  }
+
   /// What the host would have to take: parts, bytes of text, and bytes of the
   /// parts as one line, with room for the digest a copy adds to a file.
   ({int parts, int text, int line}) measure() {
-    final sent = parts(forHost: true);
-    final uncopied = [...refs, ...files].where((r) => r.needsCopy).length;
+    final sent = _expectedParts();
+    final uncopied = sent
+        .where((p) => p['kind'] == 'attachment' && p['digest'] == null)
+        .length;
     return (
       parts: sent.length,
+      // A transcript counts with the text, as in `valid_parts`.
       text: sent.fold(0, (sum, part) {
         final run = part['text'];
-        return run is String ? sum + utf8.encode(run).length : sum;
+        final note = part['transcript'];
+        return sum +
+            (run is String ? utf8.encode(run).length : 0) +
+            (note is Map ? utf8.encode(note['text']! as String).length : 0);
       }),
       line: utf8.encode(jsonEncode(sent)).length + 85 * uncopied,
     );
@@ -350,6 +452,32 @@ class Content {
       Content(text, marks, refs.map(f).toList(), files.map(f).toList());
 
   Content swapped(String id, Ref next) => mapped((r) => r.id == id ? next : r);
+
+  /// Null when [id] is not a file that [note] belongs to.
+  Content? withTranscript(String id, Transcript note) {
+    final next = [
+      ...refs,
+      ...files,
+    ].where((r) => r.id == id).firstOrNull?.withTranscript(note);
+    return next == null ? null : swapped(id, next);
+  }
+
+  Content withoutTranscript(String id) =>
+      mapped((r) => r.id == id ? r.withoutTranscript() : r);
+
+  /// Files whose confirmed words would not go with the request: the file
+  /// changed, was taken back or renamed, or the same copy is attached twice.
+  List<Ref> get unsentTranscripts {
+    if (![...refs, ...files].any((r) => r.transcript != null)) return const [];
+    final sent = {
+      for (final part in _expectedParts())
+        if (part['transcript'] != null) part['itemId'],
+    };
+    return [
+      for (final r in [...refs, ...files])
+        if (r.transcript != null && !sent.contains(r.id)) r,
+    ];
+  }
 
   Content without(String id) {
     var index = 0;
@@ -453,7 +581,9 @@ class Content {
         add(file.toPart(forHost: true));
       }
     }
-    return parts;
+    return forHost
+        ? confirmedParts(parts).cast<Map<String, Object?>>().toList()
+        : parts;
   }
 }
 

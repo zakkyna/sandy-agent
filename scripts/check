@@ -17,6 +17,9 @@ check_rust() {
   build_helpers
   # Every failure at once: Linux is seen only on GitHub.
   cargo test --workspace --locked --no-fail-fast
+  # The trial is off in normal builds. Exercise its host with a loopback peer.
+  CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0 cargo test --locked -p sandy-host \
+    --features phone-loopback --lib --test phone -- phones:: linked:: --test-threads=2
   core_tree=$(cargo tree --locked -p sandy-core -e normal)
   if [[ "$core_tree" == *sandy-host* ]]; then
     echo 'sandy-core must not depend on sandy-host' >&2

@@ -1,0 +1,37 @@
+[
+  {
+    "name": "Owner, U25: ask this computer for the list",
+    "request": {"protocol":{"major":1,"minor":0},"operation":"GetPhones"},
+    "reply": {"protocol":{"major":1,"minor":0},"status":"ok","phones":{"devices":[],"gone":[]}}
+  },
+  {
+    "name": "Owner, U25: open an invitation on this computer",
+    "request": {"protocol":{"major":1,"minor":0},"operation":"ControlPhones","authorityGeneration":"1","control":"open_code"},
+    "reply": {"protocol":{"major":1,"minor":0},"status":"ok","phones":{"code":{"ticket":"example-only","expires":1700000300000},"devices":[],"gone":[]}}
+  },
+  {
+    "name": "Owner, U25: both screens show the same four digits",
+    "request": {"protocol":{"major":1,"minor":0},"operation":"GetPhones"},
+    "reply": {"protocol":{"major":1,"minor":0},"status":"ok","phones":{"asking":{"askingId":"ask-1","name":"My phone","number":"0061","expires":1700000120000},"devices":[],"gone":[]}}
+  },
+  {
+    "name": "Owner, U25: the person confirms that phone on the computer",
+    "request": {"protocol":{"major":1,"minor":0},"operation":"ControlPhones","authorityGeneration":"1","control":"confirm","askingId":"ask-1"},
+    "reply": {"protocol":{"major":1,"minor":0},"status":"ok","phones":{"devices":[{"phoneId":"phone-1","name":"My phone","since":1700000030000,"connected":true}],"gone":[]}}
+  },
+  {
+    "name": "Misuse, U11: a lost phone may still have old copies",
+    "request": {"protocol":{"major":1,"minor":0},"operation":"ControlPhones","authorityGeneration":"1","control":"disconnect","phoneId":"phone-1"},
+    "reply": {"protocol":{"major":1,"minor":0},"status":"ok","phones":{"devices":[],"gone":[{"phoneId":"phone-1","name":"My phone"}]}}
+  },
+  {
+    "name": "Fault, U25: an answer to a closed invitation",
+    "request": {"protocol":{"major":1,"minor":0},"operation":"ControlPhones","authorityGeneration":"1","control":"decline","askingId":"ask-1"},
+    "reply": {"protocol":{"major":1,"minor":0},"status":"refused","code":"conflict"}
+  },
+  {
+    "name": "Owner, U25: close the invitation",
+    "request": {"protocol":{"major":1,"minor":0},"operation":"ControlPhones","authorityGeneration":"1","control":"close_code"},
+    "reply": {"protocol":{"major":1,"minor":0},"status":"ok","phones":{"devices":[],"gone":[]}}
+  }
+]

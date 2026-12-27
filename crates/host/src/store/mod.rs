@@ -317,6 +317,10 @@ impl Store {
     pub fn hook(&self, name: &str) {
         (self.hook)(name);
     }
+    #[cfg(feature = "phone-loopback")]
+    pub(crate) fn workspace_id(&self) -> &str {
+        &self.workspace_id
+    }
     pub fn channels(&self) -> Result<Vec<String>, RefusalCode> {
         let db = self.db()?;
         let mut statement = err(db.prepare("SELECT id FROM channels"))?;

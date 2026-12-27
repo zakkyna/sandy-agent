@@ -39,6 +39,12 @@ pub enum Outcome {
     AlreadyRunning(PathBuf),
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Mode {
+    Desktop,
+    HeadlessTrial,
+}
+
 fn matching_uid(peer: u32, owner: u32) -> bool {
     peer == owner
 }
@@ -205,23 +211,34 @@ pub fn serve(
     workspace_path: &Path,
     runtime_path: Option<&Path>,
     deadline: Duration,
+    mode: Mode,
 ) -> io::Result<Outcome> {
-    serve_with_connection(workspace_path, runtime_path, deadline, &Connection::open)
+    serve_with_connection(
+        workspace_path,
+        runtime_path,
+        deadline,
+        &Connection::open,
+        mode,
+    )
 }
 
-/// Inject a connection in a test process. The program always uses `serve`.
+/// Test binaries can supply a loopback connection for either lifetime.
 #[doc(hidden)]
 pub fn serve_with_connection(
     workspace_path: &Path,
     runtime_path: Option<&Path>,
     deadline: Duration,
     connect: &Connect<'_>,
+    mode: Mode,
 ) -> io::Result<Outcome> {
     let runtime = runtime_path
         .map(Path::to_path_buf)
         .unwrap_or_else(default_runtime);
     let program = own_file()?;
-    let build = build()?;
+    let desktop_build = match mode {
+        Mode::Desktop => Some(build()?),
+        Mode::HeadlessTrial => None,
+    };
     // Tests wait less.
     let idle = std::env::var("SANDY_IDLE_MS")
         .ok()
@@ -230,7 +247,10 @@ pub fn serve_with_connection(
     let open = || open_workspace_with_brain(workspace_path, SystemClock, connect);
     let held = |error: &io::Error| error.kind() == io::ErrorKind::WouldBlock;
     let mut opened = open();
-    if opened.as_ref().is_err_and(held) && stop_older_build(&holder(workspace_path), &build) {
+    if opened.as_ref().is_err_and(held)
+        && let Some(build) = &desktop_build
+        && stop_older_build(&holder(workspace_path), build)
+    {
         let until = Instant::now() + Duration::from_secs(10);
         while opened.as_ref().is_err_and(held) && Instant::now() < until {
             thread::sleep(Duration::from_millis(50));
@@ -252,12 +272,21 @@ pub fn serve_with_connection(
     let path = endpoint(workspace_path, &runtime)?;
     let mut listener = listen(&path)?;
     let _endpoint = Endpoint(path.clone());
-    let holder =
-        json!({"pid": std::process::id(), "build": build.0, "built": build.1, "endpoint": path});
+    let holder = match desktop_build {
+        Some((digest, built)) => {
+            json!({"pid": std::process::id(), "build": digest, "built": built, "endpoint": path})
+        }
+        // Only the supervisor stops this process. Even an older desktop or
+        // restore command must not find a PID it can signal to take the lock.
+        None => json!({"headlessTrial": true, "endpoint": path}),
+    };
     fs::write(workspace_path.join("host.lock"), holder.to_string())?;
     let stop = Arc::new(AtomicBool::new(false));
     signal_hook::flag::register(signal_hook::consts::SIGTERM, Arc::clone(&stop))?;
     signal_hook::flag::register(signal_hook::consts::SIGINT, Arc::clone(&stop))?;
+    // Failure to open a trial phone list must leave the desktop usable.
+    #[cfg(feature = "phone-loopback")]
+    let _link = crate::link::start(&workspace, workspace_path).ok();
     let endpoint_json = serde_json::to_string(&path)?;
     println!(
         "{{\"status\":\"ready\",\"protocol\":{{\"major\":{},\"minor\":{}}},\"endpoint\":{endpoint_json}}}",
@@ -329,8 +358,16 @@ pub fn serve_with_connection(
         if file_is_gone(&program) {
             stop.store(true, Ordering::SeqCst);
         }
-        if looked.elapsed() >= Duration::from_secs(1) {
+        if mode == Mode::Desktop && looked.elapsed() >= Duration::from_secs(1) {
             looked = Instant::now();
+            #[cfg(feature = "phone-loopback")]
+            if workspace
+                .phones
+                .get()
+                .is_some_and(|p| p.busy(workspace.clock.now()))
+            {
+                used = Instant::now();
+            }
             if used.elapsed() >= idle && !busy(&workspace) {
                 stop.store(true, Ordering::SeqCst);
             }

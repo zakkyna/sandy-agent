@@ -37,6 +37,8 @@ import 'simulated_send.dart';
 import 'ways.dart';
 import 'sheets.dart';
 import 'theme.dart';
+import 'transcript.dart';
+import 'voice_note.dart';
 import 'work.dart';
 
 export 'outbox.dart' show SendHandler;
@@ -248,9 +250,10 @@ class GeneralScreenState extends State<GeneralScreen>
         when capture.kinds.contains(CaptureKind.dictation)) {
       _dictation = Dictation(
         capture,
-        agreed: widget.settings.voiceTo.contains,
-        onAgreed: (company) {
-          widget.settings.voiceTo.add(company);
+        agreed: (company, language) =>
+            widget.settings.voiceTo.contains(voiceKey(company, language)),
+        onAgreed: (company, language) {
+          widget.settings.voiceTo.add(voiceKey(company, language));
           widget.store.saveSettings(widget.settings);
         },
         onWords: _takeWords,
@@ -897,7 +900,7 @@ class GeneralScreenState extends State<GeneralScreen>
       UpdateNeededReply() ||
       RefusedReply(code: 'upgrade_required') => _Notice.updateNeeded,
       RefusedReply() => _Notice.refused,
-      ChatReply() || BrainReply() || ControlReply() => null,
+      ChatReply() || BrainReply() || ControlReply() || PhonesReply() => null,
       InputReply() || ArtifactReply() || SentReply() || FoundReply() => null,
       UnreachableReply() => null,
     };
@@ -928,7 +931,11 @@ class GeneralScreenState extends State<GeneralScreen>
       : 'quick';
 
   bool get _canSend =>
-      !composer.content.isEmpty && !_unavailable && _stale == null && _fits;
+      !composer.content.isEmpty &&
+      !_unavailable &&
+      _stale == null &&
+      _fits &&
+      composer.content.unsentTranscripts.isEmpty;
 
   /// The files listed beside the text.
   List<Ref> get _attached => [
@@ -980,6 +987,23 @@ class GeneralScreenState extends State<GeneralScreen>
     _Problem line(String words, [List<_Fix> steps = const []]) =>
         (words: words, steps: steps);
     if (_unavailable) return line(t.removeUnavailable);
+    final staleWords = composer.content.unsentTranscripts.firstOrNull;
+    if (staleWords != null) {
+      return line(t.voiceNoteConflict(staleWords.label), [
+        (
+          'clear-words',
+          t.voiceNoteRemove,
+          () {
+            if (identical(staleWords, _item(staleWords.id))) {
+              composer.replaceFile(
+                staleWords.id,
+                staleWords.withoutTranscript(),
+              );
+            }
+          },
+        ),
+      ]);
+    }
     if (!_fits) {
       // Rounded up, so a little too long never reads as exactly the limit.
       String over(int bytes) =>
@@ -1393,6 +1417,51 @@ class GeneralScreenState extends State<GeneralScreen>
     ...composer.refs,
   ].where((ref) => ref.id == id).firstOrNull;
 
+  Future<void> _reviewVoice(Ref file, Transcriber voice) async {
+    final draft = _draft;
+    final generation = widget.settings.authorityGeneration;
+    bool current() =>
+        mounted &&
+        identical(_draft, draft) &&
+        generation == widget.settings.authorityGeneration &&
+        identical(_item(file.id), file);
+    if (!current()) return;
+    final result = await showModalBottomSheet<Ref>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      builder: (sheet) => SingleChildScrollView(
+        padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(sheet).bottom),
+        child: ListenableBuilder(
+          listenable: composer,
+          builder: (context, _) => !current()
+              ? TextButton(
+                  onPressed: () => Navigator.pop(sheet),
+                  child: Text(AppLocalizations.of(sheet).voiceNoteClose),
+                )
+              : VoiceNoteReview(
+                  ref: file,
+                  voice: voice,
+                  bytes: (ref) async {
+                    if (!current()) return null;
+                    final data = await readRecording(ref.handle!, ref.size!);
+                    return current() ? data : null;
+                  },
+                  onUse: (note) =>
+                      Navigator.pop(sheet, file.withTranscript(note)),
+                  onRemove: () =>
+                      Navigator.pop(sheet, file.withoutTranscript()),
+                  onClose: () => Navigator.pop(sheet),
+                ),
+        ),
+      ),
+    );
+    if (!current()) return;
+    _spokenAt = workClock();
+    if (result != null) composer.replaceFile(file.id, result);
+    _focus.requestFocus();
+  }
+
   void _removeFile(String id) {
     final file = _item(id);
     if (file == null) return;
@@ -1799,7 +1868,7 @@ class GeneralScreenState extends State<GeneralScreen>
                     // Capped so large text cannot push the editor off screen.
                     MediaQuery.withClampedTextScaling(
                       maxScaleFactor: 1.4,
-                      child: _header(context),
+                      child: LayoutBuilder(builder: _header),
                     ),
                     // The language menu is attached to the header. Keep the
                     // answers it covers out of the screen reader's choices.
@@ -1953,18 +2022,46 @@ class GeneralScreenState extends State<GeneralScreen>
     }
   }
 
-  Widget _header(BuildContext context) {
+  Widget _header(BuildContext context, BoxConstraints box) {
     final t = AppLocalizations.of(context);
     final c = SandyColors.of(context);
     final text = Theme.of(context).textTheme;
-    final narrow = MediaQuery.sizeOf(context).width <= 480;
+    final kept = _chat.ways.any((way) => way.kept);
+    final ready = _chat.brain?.status == BrainStatus.ready;
+    final buttons = [
+      if (_byClock) t.scheduleTitle,
+      if (kept) t.wayTitle,
+      if (_canFind) t.findTitle,
+      if (ready) t.aiConnected,
+      if (widget.ports.backups != null) t.backup,
+      t.language,
+    ];
+    final scale = MediaQuery.textScalerOf(context);
+    double width(String word, TextStyle? style) => TextPainter.computeWidth(
+      text: TextSpan(text: word, style: style),
+      textDirection: Directionality.of(context),
+      textScaler: scale,
+    );
+    // Leave room for the icons and touch padding before adding labels.
+    final labels = buttons.fold<double>(
+      0,
+      (w, word) => w + width(word, text.labelLarge) + 48,
+    );
+    final caption = width(t.tagline, text.bodySmall);
+    final narrow = box.maxWidth <= 480 || labels + caption + 48 > box.maxWidth;
+    final shortLanguage = narrow && (_canFind || buttons.length > 2);
+    final room = narrow
+        ? 48 * buttons.length +
+              (ready ? scale.scale(32) : 0) +
+              (shortLanguage ? 0 : width(t.language, text.labelLarge))
+        : labels;
+    final showCaption = room + caption + (narrow ? 32 : 48) <= box.maxWidth;
     return Container(
       constraints: const BoxConstraints(minHeight: 60),
-      // The buttons bring 8 of their own.
       padding: EdgeInsetsDirectional.fromSTEB(
-        narrow ? 16 : 24,
+        narrow ? 12 : 24,
         6,
-        narrow ? 8 : 16,
+        narrow ? 4 : 16,
         6,
       ),
       decoration: BoxDecoration(
@@ -1973,81 +2070,97 @@ class GeneralScreenState extends State<GeneralScreen>
       ),
       child: Row(
         children: [
-          Expanded(
-            // A saved request says itself that it waits.
-            child: MergeSemantics(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Semantics(
-                    header: true,
-                    child: Text(
-                      t.appName,
-                      style: text.titleLarge!.copyWith(
-                        fontSize: 20,
-                        height: 1.2,
-                      ),
-                    ),
-                  ),
+          Semantics(
+            header: true,
+            label: '${t.appName}, ${t.tagline}',
+            excludeSemantics: true,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  t.appName,
+                  style: text.titleLarge!.copyWith(fontSize: 20, height: 1.2),
+                ),
+                if (showCaption)
                   Text(
                     t.tagline,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
                     style: text.bodySmall!.copyWith(color: c.muted),
                   ),
-                ],
-              ),
+              ],
             ),
           ),
-          if (_byClock)
-            TextFieldTapRegion(
-              child: _headerAction(
-                context,
-                key: const Key('schedules-open'),
-                icon: Icons.schedule,
-                label: t.scheduleTitle,
-                short: narrow,
-                onPressed: _openSchedules,
-              ),
+          const SizedBox(width: 4),
+          Expanded(
+            child: Wrap(
+              alignment: WrapAlignment.end,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                if (_byClock)
+                  TextFieldTapRegion(
+                    child: _headerAction(
+                      context,
+                      key: const Key('schedules-open'),
+                      icon: Icons.schedule,
+                      label: t.scheduleTitle,
+                      short: narrow,
+                      onPressed: _openSchedules,
+                    ),
+                  ),
+                if (kept)
+                  TextFieldTapRegion(
+                    child: _headerAction(
+                      context,
+                      key: const Key('ways-open'),
+                      icon: Icons.bookmark_border,
+                      label: t.wayTitle,
+                      short: narrow,
+                      onPressed: _openWays,
+                    ),
+                  ),
+                if (_canFind)
+                  // The keyboard comes back to the box when the page closes.
+                  TextFieldTapRegion(
+                    child: _headerAction(
+                      context,
+                      key: const Key('find-open'),
+                      icon: Icons.search,
+                      label: t.findTitle,
+                      short: narrow,
+                      onPressed: _openFind,
+                    ),
+                  ),
+                // Keep the account and settings together when actions wrap.
+                Wrap(
+                  alignment: WrapAlignment.end,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    if (ready) ...[
+                      _brainMenu(
+                        context,
+                        compact: narrow && buttons.length > 2,
+                      ),
+                      if (!narrow) const SizedBox(width: 8),
+                    ],
+                    if (widget.ports.backups != null)
+                      BackupMenu(
+                        narrow: narrow,
+                        ports: widget.ports,
+                        hasChat: () =>
+                            _chat.brain == null ||
+                            _chat.turns.isNotEmpty ||
+                            _noHelper != null,
+                        style: _headerButton(context),
+                      ),
+                    Semantics(
+                      container: true,
+                      child: _languageMenu(context, short: shortLanguage),
+                    ),
+                  ],
+                ),
+              ],
             ),
-          if (_chat.ways.any((way) => way.kept))
-            TextFieldTapRegion(
-              child: _headerAction(
-                context,
-                key: const Key('ways-open'),
-                icon: Icons.bookmark_border,
-                label: t.wayTitle,
-                short: narrow,
-                onPressed: _openWays,
-              ),
-            ),
-          if (_canFind)
-            // The keyboard comes back to the box when the page closes.
-            TextFieldTapRegion(
-              child: _headerAction(
-                context,
-                key: const Key('find-open'),
-                icon: Icons.search,
-                label: t.findTitle,
-                short: narrow,
-                onPressed: _openFind,
-              ),
-            ),
-          if (_chat.brain?.status == BrainStatus.ready) ...[
-            _brainMenu(context),
-            SizedBox(width: narrow ? 0 : 8),
-          ],
-          if (widget.ports.backups != null)
-            BackupMenu(
-              ports: widget.ports,
-              hasChat: () =>
-                  _chat.brain == null ||
-                  _chat.turns.isNotEmpty ||
-                  _noHelper != null,
-              style: _headerButton(context),
-            ),
-          Semantics(container: true, child: _languageMenu(context)),
+          ),
         ],
       ),
     );
@@ -2087,7 +2200,8 @@ class GeneralScreenState extends State<GeneralScreen>
   ButtonStyle _headerButton(BuildContext context) => TextButton.styleFrom(
     foregroundColor: SandyColors.of(context).ink2,
     padding: const EdgeInsets.symmetric(horizontal: 8),
-    minimumSize: const Size(44, 40),
+    minimumSize: const Size(44, 48),
+    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
     textStyle: MediaQuery.sizeOf(context).width <= 480
         ? Theme.of(context).textTheme.labelLarge!.copyWith(fontSize: 13)
         : null,
@@ -2377,6 +2491,14 @@ class GeneralScreenState extends State<GeneralScreen>
       for (final ref in composer.refs)
         if (ref.fold != null) ref,
     ];
+    final recordings = [
+      if (widget.ports.voice != null)
+        for (final file in [...composer.files, ...composer.refs])
+          if (file.handle != null &&
+              file.size != null &&
+              (file.localRecording || file.uploaded && isVoiceNote(file.label)))
+            file,
+    ];
     return [
       if (offer != null)
         line(
@@ -2419,6 +2541,28 @@ class GeneralScreenState extends State<GeneralScreen>
             }),
           ],
         ),
+      if (widget.ports.voice case final voice?)
+        for (final file in recordings)
+          line(
+            recordings.length == 1
+                ? const SizedBox.shrink()
+                : Text(
+                    file.label,
+                    style: text.bodyMedium,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+            [
+              action(
+                'voice-${file.id}',
+                file.reviewedWords == null
+                    ? t.voiceNoteStart
+                    : t.voiceNoteReview,
+                () => _reviewVoice(file, voice),
+              ),
+            ],
+            key: ValueKey(file),
+          ),
       if (_screen case final screen?)
         line(
           key: const Key('screen'),
@@ -3155,7 +3299,7 @@ class GeneralScreenState extends State<GeneralScreen>
     );
   }
 
-  Widget _languageMenu(BuildContext context) {
+  Widget _languageMenu(BuildContext context, {required bool short}) {
     final t = AppLocalizations.of(context);
     final platform = Theme.of(context).platform;
     final chosen = widget.settings.language;
@@ -3251,8 +3395,7 @@ class GeneralScreenState extends State<GeneralScreen>
           key: const Key('language'),
           icon: Icons.language,
           label: t.language,
-          // It makes room for the search.
-          short: MediaQuery.sizeOf(context).width <= 480 && _canFind,
+          short: short,
           onPressed: toggle,
         ),
       ),
@@ -3761,7 +3904,7 @@ class GeneralScreenState extends State<GeneralScreen>
   }
 
   /// Which brain is connected, and the way out.
-  Widget _brainMenu(BuildContext context) {
+  Widget _brainMenu(BuildContext context, {required bool compact}) {
     final t = AppLocalizations.of(context);
     final c = SandyColors.of(context);
     final brain = _chat.brain!;
@@ -3799,9 +3942,9 @@ class GeneralScreenState extends State<GeneralScreen>
         void toggle() => menu.isOpen ? menu.close() : menu.open();
         // Large letters leave no room for all of it on a phone.
         final short =
+            compact ||
             MediaQuery.sizeOf(context).width <
-            MediaQuery.textScalerOf(context)
-                .scale(340 + (_canFind ? 40 : 0) + (_byClock ? 44 : 0));
+                MediaQuery.textScalerOf(context).scale(340);
         return Tooltip(
           message: t.aiConnected,
           child: TextButton.icon(

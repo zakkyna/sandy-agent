@@ -1,7 +1,8 @@
 //! The tool `read_file`: any file of the job as text and pictures.
 use super::{Job, PICTURES, ZIPPED, extension, office, reader};
-use sandy_core::agent::{Outcome, Picture};
+use sandy_core::agent::{Outcome, Picture, Transcripts};
 use sandy_core::ports::Cancellation;
+use sandy_core::protocol::{MAX_INPUT_BYTES, voice_note};
 use serde_json::Value;
 use std::fs;
 use std::io::Read;
@@ -27,6 +28,7 @@ pub(super) fn read_file(
     page: u64,
     offset: usize,
     stop: &dyn Cancellation,
+    transcripts: &Transcripts<'_>,
 ) -> Result<Outcome, String> {
     if paths.is_empty() || paths.len() > MOST_FILES {
         return Err("paths takes 1 to 20 files.".into());
@@ -46,7 +48,12 @@ pub(super) fn read_file(
         }
         let before = (text.len(), pictures.len());
         text.push_str(&format!("== {path}"));
-        if let Err(why) = one(job, &file, look, page, stop, &mut text, &mut pictures) {
+        let read = if voice_note(path) {
+            transcript(job, &file, transcripts, &mut text)
+        } else {
+            one(job, &file, look, page, stop, &mut text, &mut pictures)
+        };
+        if let Err(why) = read {
             text.push_str(&format!("\nIt could not be read: {why}"));
             unread.extend(
                 file.file_name()
@@ -109,6 +116,41 @@ pub(super) fn read_file(
     })
 }
 
+/// Never start a recognizer from a tool call. Only the person can add a
+/// transcript to the message. Verify the chosen copy again when it is read.
+fn transcript(
+    job: &Job,
+    file: &Path,
+    transcripts: &Transcripts<'_>,
+    text: &mut String,
+) -> Result<(), String> {
+    let note = file
+        .strip_prefix(&job.root)
+        .ok()
+        .and_then(Path::to_str)
+        .and_then(|path| transcripts.get(path))
+        .ok_or(
+            "No transcript was supplied with this message. This tool cannot transcribe audio.",
+        )?;
+    let mut bytes = Vec::new();
+    fs::File::open(file)
+        .and_then(|f| f.take(MAX_INPUT_BYTES + 1).read_to_end(&mut bytes))
+        .map_err(|_| "The audio copy could not be checked.")?;
+    if bytes.len() as u64 > MAX_INPUT_BYTES
+        || note
+            .digest
+            .strip_prefix("sha256:")
+            .is_none_or(|digest| crate::files::artifacts::digest(&bytes) != digest)
+    {
+        return Err("The transcript does not match this copy of the voice note.".into());
+    }
+    text.push_str(&format!(
+        " (supplied transcript in {}, possibly edited; the audio was not independently verified)\n{}",
+        note.language, serde_json::Value::String(note.text.clone())
+    ));
+    Ok(())
+}
+
 /// What stands at the end of a text that was cut at `end`.
 pub(crate) fn cut_note(end: usize, total: usize) -> String {
     format!(
@@ -129,6 +171,10 @@ pub(super) fn first(job: &Job, files: &[String]) -> Vec<String> {
 }
 
 fn readable(file: &Path, alone: bool) -> bool {
+    if file.to_str().is_some_and(voice_note) {
+        // Report a missing transcript instead of guessing at the sound.
+        return true;
+    }
     // What only the reader of macOS reads.
     let reader = cfg!(target_os = "macos");
     let extension = extension(file);
@@ -226,6 +272,9 @@ fn not_read(page: &Value) -> bool {
 /// pictures, drawings and the pages of a PDF, for what is no text and for what
 /// was not read whole.
 pub(super) fn lines(file: &Path, stop: &dyn Cancellation) -> Option<Vec<String>> {
+    if file.to_str().is_some_and(voice_note) {
+        return None;
+    }
     let extension = extension(file);
     let extension = extension.as_str();
     if PICTURES.contains(&extension)
