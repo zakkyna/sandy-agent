@@ -1894,6 +1894,7 @@ class GeneralScreenState extends State<GeneralScreen>
   ButtonStyle _headerButton(BuildContext context) => TextButton.styleFrom(
     foregroundColor: SandyColors.of(context).ink2,
     padding: const EdgeInsets.symmetric(horizontal: 8),
+    minimumSize: const Size(44, 40),
     textStyle: MediaQuery.sizeOf(context).width <= 480
         ? Theme.of(context).textTheme.labelLarge!.copyWith(fontSize: 13)
         : null,
@@ -3460,7 +3461,7 @@ class GeneralScreenState extends State<GeneralScreen>
         // Large letters leave no room for all of it on a phone.
         final short =
             MediaQuery.sizeOf(context).width <
-            MediaQuery.textScalerOf(context).scale(340);
+            MediaQuery.textScalerOf(context).scale(_canFind ? 380 : 340);
         return Tooltip(
           message: t.aiConnected,
           child: TextButton.icon(
