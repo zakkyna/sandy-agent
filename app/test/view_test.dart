@@ -860,9 +860,23 @@ void main() {
     tester.view.resetViewInsets();
 
     await open(tester, side, turns);
+    // Autofocus and enterText can both hide a missed tap. Let the talk
+    // paint the box at its new scroll position before tapping it.
+    final focus = tester.widget<TextField>(box).focusNode!;
+    focus.unfocus();
+    await tester.pump();
     await tester.ensureVisible(box);
+    await tester.pump();
+    expect(box.hitTestable(), findsOneWidget);
+    expect(focus.hasFocus, isFalse);
     await tester.tap(box);
-    await below(side, const [40, 80, 120, 160, 200]);
+    await tester.pump();
+    expect(focus.hasPrimaryFocus, isTrue);
+    expect(tester.testTextInput.isVisible, isTrue);
+    expect(
+      await below(side, const [40, 80, 120, 160, 200]),
+      greaterThanOrEqualTo(0),
+    );
     await tester.enterText(box, 'And Sunday off');
     await tester.pump(const Duration(seconds: 1));
     // Two lines may stay free for what is written next.
