@@ -18,12 +18,14 @@ class BackupMenu extends StatefulWidget {
     required this.ports,
     required this.hasChat,
     required this.style,
+    required this.narrow,
   });
   final Ports ports;
 
   /// Something is here that a restore would replace.
   final bool Function() hasChat;
   final ButtonStyle style;
+  final bool narrow;
 
   @override
   State<BackupMenu> createState() => _BackupMenuState();
@@ -73,7 +75,7 @@ class _BackupMenuState extends State<BackupMenu> {
   @override
   Widget build(BuildContext context) {
     final t = AppLocalizations.of(context);
-    final narrow = MediaQuery.sizeOf(context).width <= 480;
+    final narrow = widget.narrow;
     Widget item(String key, String title, String hint, bool restore) =>
         MenuItemButton(
           key: Key(key),
@@ -96,11 +98,7 @@ class _BackupMenuState extends State<BackupMenu> {
     final button = TextButton(
       key: const Key('backup'),
       focusNode: focus,
-      style: narrow
-          ? widget.style.copyWith(
-              minimumSize: const WidgetStatePropertyAll(Size(44, 40)),
-            )
-          : widget.style,
+      style: widget.style,
       onPressed: () => menu.isOpen ? menu.close() : menu.open(),
       child: Row(
         mainAxisSize: MainAxisSize.min,

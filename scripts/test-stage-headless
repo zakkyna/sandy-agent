@@ -1,0 +1,35 @@
+#!/usr/bin/env bash
+# Owner U29. Check image inputs without installing a service or running Docker.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+printf '%s\n' 'void _start(void) {}' >"$work/main.c"
+cc -ffreestanding -fPIC -c "$work/main.c" -o "$work/main.o"
+ld -static -o "$work/static" "$work/main.o"
+ld -pie --no-dynamic-linker -o "$work/pie" "$work/main.o"
+ld -shared -o "$work/lib.so" "$work/main.o"
+ld -pie --dynamic-linker /lib/ld.so -o "$work/dynamic" "$work/main.o"
+ld -pie --no-dynamic-linker -o "$work/shared" "$work/main.o" --no-as-needed "$work/lib.so"
+for name in static pie; do
+  out="$work/$name-image"
+  scripts/stage-headless "$work/$name" "$out"
+  cmp "$work/$name" "$out/sandy-host"
+  cmp packaging/linux/Dockerfile "$out/Dockerfile"
+  test "$(ls -A "$out" | LC_ALL=C sort)" = "$(printf 'Dockerfile\nsandy-host')"
+done
+
+# Misuse. An incomplete image must not be staged or replace another build.
+ln -s "$work/static" "$work/link"
+printf 'invalid' >"$work/bad"
+chmod u+x "$work/bad"
+for name in lib.so dynamic shared link bad; do
+  if scripts/stage-headless "$work/$name" "$work/refused" 2>/dev/null; then
+    echo "unexpectedly accepted $name" >&2
+    exit 1
+  fi
+  test ! -e "$work/refused"
+done
+if scripts/stage-headless "$work/pie" "$work/static-image" 2>/dev/null; then exit 1; fi
+cmp "$work/static" "$work/static-image/sandy-host"
+echo 'Headless image inputs checked.'

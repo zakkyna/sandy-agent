@@ -59,6 +59,24 @@ class LocalFiles implements FileSource {
   Stream<int> get leftOut => const Stream.empty();
 }
 
+/// Local review of a picked recording, without staging it on the host.
+Future<Uint8List?> readRecording(String path, int length) async {
+  if (length <= 0 || length > _largestFile) return null;
+  try {
+    if (await FileSystemEntity.type(path, followLinks: false) !=
+        FileSystemEntityType.file) {
+      return null;
+    }
+    final bytes = BytesBuilder(copy: false);
+    await for (final chunk in File(path).openRead(0, length + 1)) {
+      bytes.add(chunk);
+    }
+    return bytes.length == length ? bytes.takeBytes() : null;
+  } on FileSystemException {
+    return null;
+  }
+}
+
 /// Copies attached files to the work program.
 class HostTransfer implements Transfer {
   HostTransfer(this.host, {this.authority = _first});
@@ -120,6 +138,9 @@ class HostTransfer implements Transfer {
     if (bytes.length != file.size) return tell('failed', detail: 'changed');
     if (bytes.isEmpty) return tell('failed', detail: 'empty');
     final digest = 'sha256:${sha256.convert(bytes)}';
+    if (file.expectedDigest != null && file.expectedDigest != digest) {
+      return tell('failed', detail: 'changed');
+    }
     // The program only shows the name, and refuses these characters in it.
     final name = file.name.replaceAll(RegExp(r'[\x00-\x1f\x7f-\x9f/\\]'), '_');
     var offset = 0;

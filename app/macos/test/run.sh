@@ -9,5 +9,5 @@ out="$(mktemp -d)"
 trap 'rm -rf "$out"' EXIT
 swiftc -o "$out/mac_test" -F "$frameworks" -framework FlutterMacOS \
   -Xlinker -rpath -Xlinker "$frameworks" \
-  "$here/../Runner/SandyMac.swift" "$here/main.swift"
-"$out/mac_test"
+  "$here/../Runner/SandyMac.swift" "$here/../Runner/VoiceNote.swift" "$here/main.swift"
+"$out/mac_test" "$@"

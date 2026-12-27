@@ -1,0 +1,27 @@
+[Unit]
+Description=Sandy isolated headless trial
+StartLimitIntervalSec=60
+StartLimitBurst=3
+
+[Service]
+Type=exec
+User=sandy-trial
+Group=sandy-trial
+StateDirectory=sandy-trial
+StateDirectoryMode=0700
+RuntimeDirectory=sandy-trial
+RuntimeDirectoryMode=0700
+UMask=0077
+ExecStart=/usr/local/libexec/sandy-host serve --headless-trial --workspace /var/lib/sandy-trial/workspace --runtime-dir /run/sandy-trial
+Restart=on-failure
+RestartPreventExitStatus=1 2 3
+RestartSec=5
+TimeoutStopSec=30
+NoNewPrivileges=yes
+PrivateNetwork=yes
+RestrictAddressFamilies=AF_UNIX
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+CapabilityBoundingSet=
+UnsetEnvironment=SANDY_BRAIN_URL SANDY_IDLE_MS
