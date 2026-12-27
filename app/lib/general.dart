@@ -31,6 +31,7 @@ import 'picker.dart';
 import 'plus.dart';
 import 'ports.dart';
 import 'progress.dart';
+import 'review.dart';
 import 'saved.dart';
 import 'schedules.dart';
 import 'simulated_send.dart';
@@ -146,6 +147,11 @@ class GeneralScreenState extends State<GeneralScreen>
 
   /// The open menu was asked for from the keyboard.
   bool _menuByKey = false;
+
+  /// Permission to add a reader is temporary and specific to one draft.
+  /// Excluding that reader is saved with the draft itself.
+  final _once = <String, ReviewOnce>{};
+  bool _reviewBusy = false;
   final _portal = OverlayPortalController();
   late final Previews _previews;
 
@@ -324,13 +330,16 @@ class GeneralScreenState extends State<GeneralScreen>
     if (mounted) setState(() {});
   }
 
-  void _open(DraftScope next) {
+  void _open(DraftScope next, {ReviewChoice? original}) {
     scope = next;
     final loaded = widget.store.load(next);
     if (loaded.preserved != null) _notice = _Notice.preserved;
     final stored = loaded.draft;
     final sent = stored != null && widget.store.alreadySent(stored);
     _draft = stored == null || sent ? _newDraft() : stored;
+    if (original != null && !sent && _draft.firstReaderOnly == null) {
+      _picked = original;
+    }
     // Replaces the file a stopped process left behind.
     if (sent) _touch();
     _load(
@@ -368,7 +377,7 @@ class GeneralScreenState extends State<GeneralScreen>
     final draft = loaded.draft;
     final request = outbox.requests.where((r) => r.id == id).firstOrNull;
     if (draft != null && request != null && outbox.beginEdit(request.key)) {
-      return _open(editScope);
+      return _open(editScope, original: _choiceOf(request));
     }
     // A file that could not be read stays where it was put aside.
     if (loaded.preserved != null) {
@@ -865,10 +874,22 @@ class GeneralScreenState extends State<GeneralScreen>
         widget.store.saveSettings(widget.settings);
         _answerIds.clear();
         _chat.restored();
+        _once.clear();
+      }
+      // A reader swap cannot transfer a one-time choice, even if the host
+      // repeats the old settings revision.
+      final primary = _chat.brain?.maker;
+      if (primary != null &&
+          (primary != reply.brain.maker ||
+              _chat.review?.brain.maker != reply.review?.brain.maker)) {
+        _once.clear();
       }
       // Only for who has the newest message in view.
       final sees = _view == null || !_writes && _seen(_newest, 1);
       _chat.take(reply, newer: outbox.requests.isNotEmpty);
+      // A once made on words that have changed is shown as not chosen. A
+      // single stays: it never widens.
+      _once.removeWhere((_, choice) => _stands(choice) == null);
       _goByClock(back);
       if (_announce() && sees) {
         WidgetsBinding.instance.addPostFrameCallback((_) => _showQuestion());
@@ -929,6 +950,160 @@ class GeneralScreenState extends State<GeneralScreen>
       : widget.settings.careful
       ? 'careful'
       : 'quick';
+
+  /// The second service, only where the local program offers it to a person at
+  /// a desktop, beside a connected first service that is not the test one.
+  Review? get _reviewOffered {
+    final review = _chat.review, brain = _chat.brain;
+    if (review == null ||
+        widget.host == null ||
+        brain == null ||
+        brain.test ||
+        brain.status != BrainStatus.ready ||
+        !isDesktop(Theme.of(context).platform)) {
+      return null;
+    }
+    return review;
+  }
+
+  /// The second service when it can read this request: connected, and not the
+  /// first one again.
+  Review? get _second {
+    final review = _reviewOffered;
+    return review != null &&
+            review.ready &&
+            review.brain.maker != _chat.brain!.maker &&
+            !review.brain.test
+        ? review
+        : null;
+  }
+
+  ReviewChoice? get _picked => _draft.firstReaderOnly == true
+      ? const ReviewSingle()
+      : _once[_draft.draftId];
+
+  set _picked(ReviewChoice? choice) {
+    _draft.firstReaderOnly = choice is ReviewSingle;
+    if (choice is ReviewOnce) {
+      _once[_draft.draftId] = choice;
+    } else {
+      _once.remove(_draft.draftId);
+    }
+  }
+
+  /// [choice] as far as it still stands. A single does: it names the first
+  /// service alone, which no setting can widen. A once stands only on the
+  /// revision it was made on, while the setting is off.
+  ReviewChoice? _stands(ReviewChoice? choice) {
+    if (choice is! ReviewOnce) return choice;
+    final review = _second;
+    return review != null && !review.automatic && review.revision == choice.seen
+        ? choice
+        : null;
+  }
+
+  /// An edit can keep a restriction across a restore, never a one-time grant.
+  ReviewChoice? _choiceOf(SavedRequest request) =>
+      switch (request.json['review']) {
+        {'mode': 'single'} => const ReviewSingle(),
+        {'mode': 'once', 'seen': final String seen}
+            when request.json['authorityGeneration'] ==
+                widget.settings.authorityGeneration =>
+          ReviewOnce(seen),
+        _ => null,
+      };
+
+  /// The choice for the next request, said in full before it is sent.
+  Widget? _reviewRow(BuildContext context) {
+    final picked = _picked;
+    // A single stays on the screen as chosen, whatever else changes.
+    final review = _second ?? (picked is ReviewSingle ? _reviewOffered : null);
+    if (review == null) return null;
+    final t = AppLocalizations.of(context);
+    final c = SandyColors.of(context);
+    final words = reviewChoiceWords(
+      t,
+      picked is ReviewSingle || review.automatic
+          ? const ReviewSingle()
+          : ReviewOnce(review.revision),
+      review: review,
+      primary: _chat.brain!.maker,
+    );
+    if (words == null) return null;
+    final on = picked != null;
+    final draft = _draft;
+    final generation = widget.settings.authorityGeneration;
+    final first = _chat.brain!.maker;
+    return Semantics(
+      // A held press cannot switch from excluding a reader to adding one.
+      key: ValueKey((
+        draft.draftId,
+        generation,
+        review.revision,
+        first,
+        review.brain.maker,
+        review.ready,
+        review.automatic,
+        on,
+        t.localeName,
+      )),
+      container: true,
+      liveRegion: true,
+      checked: on,
+      child: InkWell(
+        key: const Key('review-choice'),
+        borderRadius: BorderRadius.circular(10),
+        onTap: () {
+          if (!mounted ||
+              draft != _draft ||
+              picked != _picked ||
+              generation != widget.settings.authorityGeneration ||
+              review != _chat.review ||
+              first != _chat.brain?.maker ||
+              t.localeName != AppLocalizations.of(context).localeName) {
+            return;
+          }
+          setState(
+            () => _picked = on
+                ? null
+                : review.automatic
+                ? const ReviewSingle()
+                : ReviewOnce(review.revision),
+          );
+          // A press may be the only change since the last keystroke.
+          _touch();
+          flush();
+        },
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 48),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 12),
+                child: Icon(
+                  on ? Icons.check_box : Icons.check_box_outline_blank,
+                  size: 20,
+                  color: on ? c.accent : c.ink2,
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 12),
+                  child: Text(
+                    words,
+                    style: Theme.of(context).textTheme.bodySmall!
+                        .copyWith(color: on ? c.ink : c.ink2),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
 
   bool get _canSend =>
       !composer.content.isEmpty &&
@@ -1107,12 +1282,21 @@ class GeneralScreenState extends State<GeneralScreen>
       if (menu.isOpen) menu.close();
     }
     _focus.requestFocus();
+    final choice = _stands(_picked);
+    if (_picked != null && choice == null) {
+      // What was chosen no longer stands. Nothing leaves on another choice.
+      setState(() => _picked = null);
+      return _stay();
+    }
     final messageId = newId();
-    final frozen = snapshot().freeze(
-      commandId: newId(),
-      authorityGeneration: widget.settings.authorityGeneration,
-      clientMessageId: messageId,
-      pace: _paceName,
+    final frozen = withReview(
+      snapshot().freeze(
+        commandId: newId(),
+        authorityGeneration: widget.settings.authorityGeneration,
+        clientMessageId: messageId,
+        pace: _paceName,
+      ),
+      choice,
     );
     // On disk first, so a stopped process cannot lose the words.
     _touch();
@@ -1127,6 +1311,8 @@ class GeneralScreenState extends State<GeneralScreen>
       return;
     }
     _takenOut.addAll([for (final ref in composer.held) ?ref.handle]);
+    // The choice was for this request alone.
+    _once.remove(_draft.draftId);
     if (editId != null) return _finishEdit();
     // The view goes to what was just sent.
     _first = null;
@@ -1697,6 +1883,7 @@ class GeneralScreenState extends State<GeneralScreen>
           ? null
           : {'kind': 'reply', 'id': request.replyTo},
       content: content,
+      firstReaderOnly: _choiceOf(request) is ReviewSingle ? true : null,
       outputLanguage: request.json['outputLanguage'] as String?,
       selectionBase: content.text.length,
       selectionExtent: content.text.length,
@@ -1711,7 +1898,8 @@ class GeneralScreenState extends State<GeneralScreen>
       return setState(() => _saveFailed = true);
     }
     outbox.beginEdit(request.key);
-    setState(() => _open(editScope));
+    // The change keeps what the request chose, and shows it.
+    setState(() => _open(editScope, original: _stands(_choiceOf(request))));
     _focus.requestFocus();
   }
 
@@ -1726,6 +1914,7 @@ class GeneralScreenState extends State<GeneralScreen>
     widget.settings.editing.remove(channel);
     widget.store.saveSettings(widget.settings);
     outbox.endEdit();
+    _once.remove(_draft.draftId);
     setState(() => _open(_usualScope(channel)));
     _holdEnter = true;
     _focus.requestFocus();
@@ -2929,6 +3118,7 @@ class GeneralScreenState extends State<GeneralScreen>
     final text = Theme.of(context).textTheme;
     final reply = widget.settings.replies[scope.channel] as Map?;
     final problem = _problem();
+    final choice = _reviewRow(context);
     final quiet = text.bodySmall!.copyWith(color: c.ink2);
     final desktop = isDesktop(Theme.of(context).platform);
     final dictation = _dictation;
@@ -2993,7 +3183,8 @@ class GeneralScreenState extends State<GeneralScreen>
           scope.replyId == null &&
               scope.editId == null &&
               problem == null &&
-              _leftOut == 0
+              _leftOut == 0 &&
+              choice == null
           ? null
           : Padding(
               padding: const EdgeInsets.fromLTRB(16, 8, 8, 0),
@@ -3044,6 +3235,7 @@ class GeneralScreenState extends State<GeneralScreen>
                       liveRegion: true,
                       child: Text(t.notAdded(_leftOut), style: quiet),
                     ),
+                  ?choice,
                 ],
               ),
             ),
@@ -3709,6 +3901,51 @@ class GeneralScreenState extends State<GeneralScreen>
     }
   }
 
+  /// Changes the second service, on the words that were seen. The reply is the
+  /// chat; a refusal fetches it again, so that the card shows what is true now.
+  Future<void> _controlReview(
+    Review shown,
+    ReviewControl control, [
+    BrainMaker? maker,
+  ]) async {
+    if (!mounted || _chat.review != shown || _reviewBusy) return;
+    if (control == ReviewControl.signIn && maker == null) return;
+    final generation = widget.settings.authorityGeneration;
+    setState(() => _reviewBusy = true);
+    try {
+      var reply = await widget.host!.exchange(
+        controlReview(
+          control,
+          authorityGeneration: generation,
+          seen: shown.revision,
+          with_: control == ReviewControl.signIn ? maker : null,
+        ),
+      );
+      final answered = reply is ChatReply;
+      if (reply is RefusedReply) {
+        reply = await widget.host!.exchange(getChat);
+      }
+      if (!mounted || widget.settings.authorityGeneration != generation) return;
+      if (reply is ChatReply) {
+        receive(reply);
+        // Only the answer to a press opens anything, and only the maker's own
+        // page.
+        final address = reply.review?.brain.address;
+        if (answered &&
+            control == ReviewControl.signIn &&
+            address != null &&
+            maker != null &&
+            reply.review?.brain.signingInAt(maker) == true) {
+          await widget.ports.browse?.call(Uri.parse(address));
+        }
+      }
+    } on Exception {
+      // The card stays and can be pressed again.
+    } finally {
+      if (mounted) setState(() => _reviewBusy = false);
+    }
+  }
+
   /// The reply is the chat. Why nothing came of it stands on the card.
   Future<bool> _controlWay(Way way, String control, {String? how}) async {
     if (!_chat.wayBusy.add(way.id)) return false;
@@ -3936,6 +4173,21 @@ class GeneralScreenState extends State<GeneralScreen>
             key: const Key('sign-out'),
             onPressed: () => _controlBrain(BrainControl.signOut),
             child: Text(t.signOut),
+          ),
+        if (_reviewOffered case final review?)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(8, 8, 8, 8),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 360),
+              child: ReviewCard(
+                key: ValueKey(widget.settings.authorityGeneration),
+                review: review,
+                primary: brain.maker,
+                pending: _reviewBusy,
+                onControl: (control, [maker]) =>
+                    _controlReview(review, control, maker),
+              ),
+            ),
           ),
       ],
       builder: (context, menu, _) {

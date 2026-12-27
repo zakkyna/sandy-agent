@@ -12,7 +12,9 @@ use sandy_core::protocol::{
     InputState, MessagePart, PROTOCOL, PutInput, Query, RefusalCode, Reply, Request, TransferState,
     decode_request,
 };
-use sandy_core::protocol_chat::{BrainState, ChatView, SearchView};
+use sandy_core::protocol_chat::{
+    BrainControl, BrainState, ChatView, ControlReview, ReviewControl, SearchView,
+};
 use sandy_core::work::state::WorkState;
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
@@ -70,6 +72,8 @@ pub struct Workspace {
     /// Counts what the work loop should look at again.
     signal: Arc<Signal>,
     connection: Connection,
+    pub(crate) reviewer: Connection,
+    review_lock: Mutex<()>,
     /// Where each job has its folder.
     pub(crate) jobs: PathBuf,
     #[cfg(feature = "phone-loopback")]
@@ -260,6 +264,10 @@ fn open(
     let signal = Arc::new(Signal::default());
     let changed = Arc::clone(&signal);
     let connection = connect(&brain, Box::new(move || raise(&changed)))?;
+    let folder = brain.join("review");
+    private_dir(&folder)?;
+    let changed = Arc::clone(&signal);
+    let reviewer = connect(&folder, Box::new(move || raise(&changed)))?;
     Ok(Workspace {
         opened_at,
         clock,
@@ -275,6 +283,8 @@ fn open(
         writing: Writing::default(),
         signal,
         connection,
+        reviewer,
+        review_lock: Mutex::new(()),
         jobs,
         #[cfg(feature = "phone-loopback")]
         phones: std::sync::OnceLock::new(),
@@ -375,6 +385,11 @@ impl Workspace {
             work.writing = Some(words);
         }
         let brain = self.connection.view();
+        let review = self
+            .store
+            .review_access(&brain, self.reviewer.view())?
+            .filter(|_| session.device == "local")
+            .map(|a| a.view);
         let search = SearchView {
             state: self.store.search()?,
             readers: READERS.map(String::from).into(),
@@ -414,6 +429,7 @@ impl Workspace {
             && simulated_sends.is_empty()
             && !send_held
             && brain.state == (BrainState::Missing { problem: None })
+            && review.is_none()
             && search.state == SearchState::Ask
             && schedules.is_empty()
             && ways.is_empty()
@@ -423,6 +439,7 @@ impl Workspace {
             serde_json::to_vec(&(
                 &turns,
                 &brain,
+                &review,
                 &search,
                 &schedules,
                 &ways,
@@ -437,6 +454,7 @@ impl Workspace {
             revision,
             authority_generation,
             brain,
+            review,
             search: Some(search),
             schedules,
             ways,
@@ -595,6 +613,64 @@ impl Workspace {
             Err(code) => Reply::refused(code),
         }
     }
+    pub(crate) fn review_access(
+        &self,
+    ) -> Result<Option<crate::store::review::Access>, RefusalCode> {
+        self.store
+            .review_access(&self.connection.view(), self.reviewer.view())
+    }
+    fn control_review(
+        &self,
+        session: &Session,
+        request: ControlReview,
+    ) -> Result<Reply, RefusalCode> {
+        self.store
+            .authorize(session, &request.authority_generation)?;
+        if session.device != "local" || !session.grants.iter().any(|g| g == "general") {
+            return Err(RefusalCode::Unavailable);
+        }
+        let _guard = self
+            .review_lock
+            .lock()
+            .map_err(|_| RefusalCode::StorageUnavailable)?;
+        let access = self.review_access()?.ok_or(RefusalCode::Unavailable)?;
+        if request.seen != access.view.revision {
+            return Err(RefusalCode::Conflict);
+        }
+        let action = match request.control {
+            ReviewControl::Automatic if access.service.is_none() => {
+                return Err(RefusalCode::Unavailable);
+            }
+            ReviewControl::Automatic | ReviewControl::Off => None,
+            ReviewControl::SignIn => {
+                if !request
+                    .with
+                    .is_some_and(|maker| self.reviewer.view().ways.contains_key(&maker))
+                    || request.with != sandy_core::policy::review::other(&self.connection.state())
+                    || matches!(
+                        access.view.brain,
+                        BrainState::Ready { .. } | BrainState::SigningIn { .. }
+                    )
+                {
+                    return Err(RefusalCode::Unavailable);
+                }
+                Some(BrainControl::SignIn)
+            }
+            ReviewControl::Cancel => Some(BrainControl::Cancel),
+            ReviewControl::SignOut => Some(BrainControl::SignOut),
+        };
+        // Signing in establishes a connection only. Automatic sharing requires
+        // the separate choice naming the current services and their readers.
+        let permit = (request.control == ReviewControl::Automatic).then_some(access.terms.as_str());
+        self.store.change_review(Some(&access.revision), permit)?;
+        if let Some(action) = action {
+            self.reviewer.control(action, request.with);
+        }
+        Ok(Reply::Chat {
+            protocol: PROTOCOL,
+            chat: self.chat(session, "general".into())?,
+        })
+    }
     fn answer(&self, session: &Session, request: Result<Request, RefusalCode>) -> Reply {
         match request {
             Ok(Request::Query(query)) => self.query(session, query),
@@ -607,9 +683,18 @@ impl Workspace {
                 .ok_or(RefusalCode::Unavailable)
                 .and_then(|phones| phones.desktop(self, session, *request))
                 .unwrap_or_else(Reply::refused),
+            Ok(Request::ControlReview(request)) => self
+                .control_review(session, *request)
+                .unwrap_or_else(Reply::refused),
             Ok(Request::ControlBrain(request)) => {
                 match self.store.authorize(session, &request.authority_generation) {
                     Ok(()) => {
+                        let Ok(_guard) = self.review_lock.lock() else {
+                            return Reply::refused(RefusalCode::StorageUnavailable);
+                        };
+                        if let Err(code) = self.store.change_review(None, None) {
+                            return Reply::refused(code);
+                        }
                         self.connection.control(request.control, request.with);
                         Reply::Brain {
                             protocol: PROTOCOL,
@@ -631,7 +716,18 @@ impl Workspace {
                     .ids
                     .id("msg_")
                     .and_then(|message| Ok((message, self.ids.id("chg_")?, self.ids.id("wrk_")?)));
-                match self.store.submit(session, &request, ids, self.clock.now()) {
+                let review = match self.review_access() {
+                    Ok(_) if session.device != "local" => None,
+                    Ok(review) => review,
+                    Err(code) => return Reply::refused(code),
+                };
+                match self.store.submit_with_review(
+                    session,
+                    &request,
+                    ids,
+                    self.clock.now(),
+                    review.as_ref(),
+                ) {
                     Ok(receipt) => Reply::Accepted {
                         protocol: PROTOCOL,
                         receipt,

@@ -9,6 +9,7 @@ pub(crate) mod migrate;
 pub use migrate::Newer;
 mod questions;
 pub(crate) use questions::Response;
+pub(crate) mod review;
 mod schedules;
 pub(crate) mod sends;
 pub use schedules::Schedule;
@@ -363,6 +364,16 @@ impl Store {
         ids: io::Result<(String, String, String)>,
         now: UnixMillis,
     ) -> Result<Receipt, RefusalCode> {
+        self.submit_with_review(session, request, ids, now, None)
+    }
+    pub(crate) fn submit_with_review(
+        &self,
+        session: &Session,
+        request: &SubmitMessage,
+        ids: io::Result<(String, String, String)>,
+        now: UnixMillis,
+        review: Option<&review::Access>,
+    ) -> Result<Receipt, RefusalCode> {
         let body = serde_json::to_value(request).map_err(|_| RefusalCode::InvalidRequest)?;
         let fingerprint = Sha256Fingerprint.fingerprint(&body)?;
         let message_fingerprint = message_fingerprint(request)?;
@@ -399,6 +410,7 @@ impl Store {
                 (&message_id, &work_id),
                 now,
             )?;
+            review::reserve(&tx, &work_id, request, review)?;
             work.extend(work_of(&tx, &message_id)?);
             MessageRef {
                 message_id,
@@ -503,7 +515,7 @@ impl Store {
 
 /// The newest migration that [`quiet`] was checked against. Kept ways stay as
 /// they are: they permit nothing and start nothing.
-pub const QUIET_CHECKED_MIGRATION: i64 = 14;
+pub const QUIET_CHECKED_MIGRATION: i64 = 15;
 
 /// Makes a copy of the workspace safe to open: no permission is left in it and no
 /// job goes on by itself. The person sees what they saw before.
@@ -530,6 +542,10 @@ pub fn quiet(db: &mut Connection, new_authority: &str) -> rusqlite::Result<()> {
         )?;
     }
     tx.execute_batch("UPDATE schedules SET turned_on=0, next=NULL; DELETE FROM lasting; DELETE FROM questions WHERE answer IS NULL OR answer='yes'; UPDATE work SET state='paused', revision=revision+1, trouble=NULL, billing_unknown=0, go_on_at=NULL WHERE state NOT IN ('finished','stopped');")?;
+    tx.execute_batch(
+        "UPDATE review_setting SET revision=hex(randomblob(16)), permitted=NULL;
+                      UPDATE reviews SET status='skipped' WHERE status='pending';",
+    )?;
     tx.execute(
         "UPDATE workspace SET authority_generation=?1, restored=(SELECT COALESCE(MAX(seq),0) FROM messages)",
         [new_authority],

@@ -32,11 +32,19 @@ extension ConnectionChoices on Brain {
       ways.containsKey(way) &&
       !(status == BrainStatus.unavailable && maker == way);
 
+  /// Review controls return the second service state without its catalog.
+  bool signingInAt(BrainMaker way) {
+    final site = _signInSites[way];
+    return status == BrainStatus.signingIn &&
+        site != null &&
+        (address?.startsWith(site) ?? false);
+  }
+
   /// A sign-in reply may have a newer list than the one on screen.
   BrainMaker? get attempt {
-    for (final entry in _signInSites.entries) {
-      if (offers(entry.key) && (address?.startsWith(entry.value) ?? false)) {
-        return entry.key;
+    for (final way in _signInSites.keys) {
+      if (offers(way) && signingInAt(way)) {
+        return way;
       }
     }
     return null;
