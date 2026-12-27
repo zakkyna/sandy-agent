@@ -145,16 +145,19 @@ fn clock_view(clock: &str) -> Result<ClockView, RefusalCode> {
         planned: String,
         sent: String,
         missed: Option<u32>,
+        origin: Option<String>,
     }
     let read = || {
         let Sent {
             planned,
             sent,
             missed,
+            origin,
         } = serde_json::from_str(clock).ok()?;
         let late = late(planned.parse().ok()?, sent.parse().ok()?);
         Some(ClockView {
             planned,
+            origin,
             missed,
             late: late.then_some(sent),
         })

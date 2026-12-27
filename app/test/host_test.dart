@@ -114,9 +114,21 @@ void main() {
   }
 
   setUp(() => dir = Directory('/tmp').createTempSync('sandy'));
-  tearDown(() {
+  tearDown(() async {
     if (File('${dir.path}/workspace/host.lock').existsSync()) {
-      Process.killPid(running());
+      final pid = running();
+      Process.killPid(pid);
+      // Until it has ended, it can still write into the folder. An ended one
+      // stays in the list as Z while these tests run.
+      String state() =>
+          Process.runSync('ps', ['-o', 'stat=', '-p', '$pid']).stdout as String;
+      final waiting = Stopwatch()..start();
+      while (!RegExp(r'^\s*(Z|$)').hasMatch(state())) {
+        if (waiting.elapsed > const Duration(seconds: 5)) {
+          fail('The test host did not shut down.');
+        }
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+      }
     }
     dir.deleteSync(recursive: true);
   });

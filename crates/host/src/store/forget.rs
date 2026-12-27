@@ -154,6 +154,20 @@ pub(crate) fn remove(db: &Connection, id: &str, now: UnixMillis) -> rusqlite::Re
         // What a brain keeps for itself repeats its words.
         db.execute("UPDATE steps SET say=IIF(seq IS ?2,say,''),keep=IIF(keep IN (?3,?4,?5,?6),keep,NULL) WHERE work_id=?1 AND speaker='brain'", params![job, answer, journal::COMPARE, journal::LOOKED, journal::FOUND, journal::AS_IT_IS])?;
     }
+    // Drop waiting copies whenever the original is forgotten, also on restore.
+    // Only the original goes on the permanent list. A run still waiting in one
+    // backup can already have an answer in another.
+    db.execute(
+        "DELETE FROM messages WHERE id IN (
+             SELECT m.id FROM messages gone
+             JOIN messages m ON m.channel_id=gone.channel_id AND m.actor=gone.actor AND m.seq>gone.seq
+             JOIN work w ON w.message_id=m.id
+             LEFT JOIN schedules s ON s.id=m.clock->>'schedule'
+             WHERE gone.id=?1 AND COALESCE(s.message_id,m.clock->>'origin')=gone.id
+             AND w.state NOT IN ('finished','stopped')
+         )",
+        [id],
+    )?;
     db.execute("INSERT OR IGNORE INTO forgotten(id,client_message_id,at) SELECT id,client_message_id,?2 FROM messages WHERE id=?1", params![id, now.0 as i64])?;
     db.execute("DELETE FROM schedules WHERE message_id=?1", [id])?;
     db.execute("DELETE FROM messages WHERE id=?1", [id])?;
