@@ -1,5 +1,6 @@
 import 'dart:ui' show Size;
 
+import 'package:flutter/widgets.dart' show Key;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sandy/draft.dart';
 import 'package:sandy/l10n/app_localizations.dart';
@@ -28,6 +29,10 @@ void main() {
     host.onAnswer = (request) {
       final reply = answer(request) as Map;
       reply['receipt']['work'][0]['state'] = 'needs_permission';
+      // The host removes only the question that was answered.
+      (turn['work']['questions'] as List).removeWhere(
+        (q) => q['questionId'] == request['questionId'],
+      );
       return reply;
     };
     final state = await pumpApp(
@@ -78,10 +83,21 @@ void main() {
     await settle(tester);
     expect(host.answers.single['questionId'], 'qst_1');
     expect(host.answers.single['answer'], 'yes');
-    if (byKey('show-question').evaluate().isNotEmpty) {
-      await press(tester, 'show-question');
-    }
+    // The link scrolls with the draft on a short screen. Bring it into view
+    // before tapping, even when the draft fills the entire viewport.
+    final back = find.byKey(const Key('show-question'), skipOffstage: false);
+    await tester.ensureVisible(back);
+    await tester.pump();
+    expect(byKey('show-question').hitTestable(), findsOneWidget);
+    await tester.tap(byKey('show-question'));
+    await settle(tester);
+    expect(host.answers, hasLength(1));
+    expect(byKey('yes-qst_1'), findsNothing);
     expect(byKey('yes-qst_2'), findsOneWidget);
+    expect(byKey('no-qst_2'), findsOneWidget);
+    await tester.ensureVisible(byKey('no-qst_2'));
+    await tester.pump();
+    expect(byKey('no-qst_2').hitTestable(), findsOneWidget);
     expect(state.composer.content.text, draft);
   });
 
