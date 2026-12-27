@@ -1,7 +1,7 @@
 //! A separate copy of the test process runs the real server with a loopback
 //! connection. No alternate provider switch is linked into the app's CLI.
 use sandy_host::brains::{Connection, Simulation};
-use sandy_host::server::{Outcome, serve_with_connection};
+use sandy_host::server::{Mode, Outcome, serve_with_connection};
 use serde_json::{Value, json};
 use std::io::{BufRead, BufReader, Write};
 use std::path::Path;
@@ -14,6 +14,17 @@ pub fn start(
     runtime: &Path,
     fixture: Simulation,
     url: &str,
+) -> (Child, String) {
+    start_as(command, workspace, runtime, fixture, url, Mode::Desktop)
+}
+
+pub fn start_as(
+    command: &mut Command,
+    workspace: &Path,
+    runtime: &Path,
+    fixture: Simulation,
+    url: &str,
+    mode: Mode,
 ) -> (Child, String) {
     let mut child = command
         .args([
@@ -28,6 +39,7 @@ pub fn start(
         .spawn()
         .unwrap();
     let setup = json!({"workspace": workspace, "runtime": runtime, "url": url,
+                       "headless": mode == Mode::HeadlessTrial,
                        "local": matches!(fixture, Simulation::Local)});
     writeln!(child.stdin.take().unwrap(), "{setup}").unwrap();
     let socket = BufReader::new(child.stdout.take().unwrap())
@@ -57,6 +69,11 @@ fn host() {
         Duration::from_secs(5),
         &|folder, changed| {
             Connection::simulated(folder, fixture, setup["url"].as_str().unwrap(), changed)
+        },
+        if setup["headless"] == true {
+            Mode::HeadlessTrial
+        } else {
+            Mode::Desktop
         },
     )
     .unwrap();

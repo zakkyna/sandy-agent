@@ -20,6 +20,7 @@ fn main() -> ExitCode {
         Some(Path::new("run")),
         Duration::from_secs(5),
         &|folder, changed| Connection::simulated(folder, Simulation::Local, &url, changed),
+        sandy_host::server::Mode::Desktop,
     ) {
         Ok(Outcome::Stopped) => ExitCode::SUCCESS,
         Ok(Outcome::AlreadyRunning(endpoint)) => {

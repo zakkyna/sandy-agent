@@ -735,7 +735,17 @@ fn headless_trial_keeps_the_file_and_receipt_across_restarts() {
         .arg("--headless-trial")
         .env("SANDY_IDLE_MS", "100")
         .env("SANDY_BRAIN_URL", &ai.url);
-    let (mut service, path) = start_command(&mut trial);
+    // Only the test host can use a loopback model. Restart with the shipped
+    // binary to check recovery and the inherited address independently.
+    let (child, path) = process::start_as(
+        Command::new(std::env::current_exe().unwrap()).env("SANDY_IDLE_MS", "100"),
+        workspace.path(),
+        runtime.path(),
+        sandy_host::brains::Simulation::Local,
+        &ai.url,
+        sandy_host::server::Mode::HeadlessTrial,
+    );
+    let mut service = Host(child);
     let (mut app, other) =
         start_command(serve(PROGRAM, desktop.path(), runtime.path()).env("SANDY_IDLE_MS", "100"));
     ended(&mut app);
@@ -759,11 +769,21 @@ fn headless_trial_keeps_the_file_and_receipt_across_restarts() {
         let (next, reopened) = start_command(&mut trial);
         service = next;
         assert_eq!(reopened, path);
+        assert_eq!(chat(&path)["brain"]["state"], "missing");
         assert_eq!(exchange(&path, &proof), receipt);
         assert_eq!(exchange(&path, &message), receipt);
         assert_eq!(chat(&path)["turns"].as_array().unwrap().len(), 1);
         assert_eq!(exchange(&path, &read)["data"], upload::base64(b"Pear"));
     }
+    // Misuse, U23: even after the idle interval, a new request must not
+    // use the inherited address. Only the original file is replayable.
+    let (mut app, _) =
+        start_command(serve(PROGRAM, desktop.path(), runtime.path()).env("SANDY_IDLE_MS", "100"));
+    ended(&mut app);
+    assert!(service.0.try_wait().unwrap().is_none());
+    let next = upload::message("other", "Start a new request.", None);
+    assert_eq!(exchange(&path, &next)["status"], "ok");
+    worked(&path, 1);
     terminate(&mut service, "-INT");
     assert!(!std::path::Path::new(&path).exists());
     assert_eq!(ai.requests().len(), 2);

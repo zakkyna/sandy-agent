@@ -213,16 +213,23 @@ pub fn serve(
     deadline: Duration,
     mode: Mode,
 ) -> io::Result<Outcome> {
-    serve_with_connection(workspace_path, runtime_path, deadline, &Connection::open)
+    serve_with_connection(
+        workspace_path,
+        runtime_path,
+        deadline,
+        &Connection::open,
+        mode,
+    )
 }
 
-/// Inject a connection in a test process. The program always uses `serve`.
+/// Test binaries can supply a loopback connection for either lifetime.
 #[doc(hidden)]
 pub fn serve_with_connection(
     workspace_path: &Path,
     runtime_path: Option<&Path>,
     deadline: Duration,
     connect: &Connect<'_>,
+    mode: Mode,
 ) -> io::Result<Outcome> {
     let runtime = runtime_path
         .map(Path::to_path_buf)
