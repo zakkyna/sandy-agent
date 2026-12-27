@@ -30,6 +30,7 @@ fn trouble(code: &str, go_on_at: Option<i64>) -> Option<Trouble> {
             until: go_on_at.map(|at| UnixMillis(at as u64)),
         },
         "no_credit" => Trouble::NoCredit,
+        "billing_unknown" => Trouble::BillingUnknown,
         "blocked" => Trouble::Blocked,
         "charged" => Trouble::Charged,
         "offline" => Trouble::Offline,
@@ -292,7 +293,7 @@ impl Store {
             Option<String>,
             Option<String>,
         );
-        let mut statement = err(db.prepare("SELECT m.id,m.parts,w.id,w.state,w.revision,w.trouble,w.go_on_at,w.taken,w.stopped_writing,m.clock FROM messages m LEFT JOIN work w ON w.message_id=m.id WHERE m.channel_id=?1 ORDER BY m.seq"))?;
+        let mut statement = err(db.prepare("SELECT m.id,m.parts,w.id,w.state,w.revision,CASE WHEN w.billing_unknown=1 AND w.trouble='no_credit' THEN 'billing_unknown' ELSE w.trouble END,w.go_on_at,w.taken,w.stopped_writing,m.clock FROM messages m LEFT JOIN work w ON w.message_id=m.id WHERE m.channel_id=?1 ORDER BY m.seq"))?;
         let rows: Vec<Row> = err(err(statement.query_map([channel], |r| {
             Ok((
                 r.get(0)?,

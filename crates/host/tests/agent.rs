@@ -1736,6 +1736,7 @@ fn the_answer_asked_for_once_more_survives_a_fault() {
         Trouble::MinuteLimit { until: None },
         Trouble::Busy { until: None },
         Trouble::NoCredit,
+        Trouble::BillingUnknown,
         Trouble::Blocked,
         Trouble::Offline,
         Trouble::Broken,

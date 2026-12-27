@@ -561,6 +561,7 @@ fn a_workspace_of_the_version_before_opens_with_its_files() {
          ALTER TABLE calls DROP COLUMN web; DROP TABLE questions; DROP TABLE lasting;
          ALTER TABLE work DROP COLUMN taken; ALTER TABLE messages DROP COLUMN pace;
          ALTER TABLE steps DROP COLUMN thought;
+         ALTER TABLE work DROP COLUMN billing_unknown;
          ALTER TABLE work DROP COLUMN stopped_writing;
          ALTER TABLE workspace DROP COLUMN restored;
          INSERT INTO messages(id,workspace_id,channel_id,actor,client_message_id,fingerprint,parts,created) SELECT 'm',id,'general','owner','c','f','[]',1 FROM workspace;

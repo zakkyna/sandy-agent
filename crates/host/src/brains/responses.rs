@@ -234,7 +234,7 @@ pub fn now_ms() -> u64 {
 
 /// The failure a status or an error object stands for. Only the status and the
 /// code go to the log: a message can repeat what the person sent.
-pub fn failure(status: Option<u16>, error: &Value, retry_after: Option<u64>) -> Failure {
+pub fn failure(status: Option<u16>, error: &Value, retry_after: Option<u64>, now: u64) -> Failure {
     let word = |key: &str| error[key].as_str().unwrap_or_default();
     let code = [word("code"), word("type")]
         .into_iter()
@@ -247,7 +247,7 @@ pub fn failure(status: Option<u16>, error: &Value, retry_after: Option<u64>) -> 
         .collect();
     eprintln!("brain: request failed, status {status:?}, code {logged}");
     let limit = Failure::Trouble(Trouble::Limit {
-        until: retry_after.map(|s| UnixMillis(now_ms().saturating_add(s.saturating_mul(1000)))),
+        until: retry_after.map(|s| UnixMillis(now.saturating_add(s.saturating_mul(1000)))),
     });
     match (code, status) {
         ("subscription_sharing_user_not_eligible", _) => Failure::NotEligible,
@@ -368,18 +368,23 @@ pub fn answer(response: http::Response, ends: &[&str], heard: &dyn Fn(), words: 
 }
 
 /// The answer of ChatGPT, or of a program on this computer.
-pub fn step(response: http::Response, tools: &[ToolSpec], words: Words) -> Result<Step, Failure> {
+pub fn step(
+    response: http::Response,
+    tools: &[ToolSpec],
+    words: Words,
+    now: u64,
+) -> Result<Step, Failure> {
     let (status, retry) = (response.status, response.retry_after);
     match answer(response, &["response.completed"], &|| {}, words) {
         End::Done(items, response) => whole(items, &response, tools),
-        End::Refused(body) => Err(failure(Some(status), &body["error"], retry)),
+        End::Refused(body) => Err(failure(Some(status), &body["error"], retry, now)),
         End::Failed(event) => {
             let error = if event["error"].is_object() {
                 &event["error"]
             } else {
                 &event
             };
-            Err(failure(None, error, None))
+            Err(failure(None, error, retry, now))
         }
         End::Lost(trouble) => Err(trouble.into()),
     }

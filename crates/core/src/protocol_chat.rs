@@ -357,12 +357,26 @@ pub enum BrainState {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         free: Option<FreeSteps>,
     },
+    /// Still signed in. The last check did not allow sending a request.
+    Unavailable {
+        with: BrainMaker,
+        problem: AvailabilityProblem,
+    },
     /// It was connected and has to be signed in again.
     SignedOut {
         with: BrainMaker,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         problem: Option<SignInProblem>,
     },
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum AvailabilityProblem {
+    /// The maker answered but did not rule out extra charges.
+    BillingUnknown,
+    /// No answer. A later check can try again.
+    Offline,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq, PartialOrd, Ord)]

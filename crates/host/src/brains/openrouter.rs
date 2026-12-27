@@ -4,7 +4,7 @@
 use super::http::{self, Cut, Request, Response, Url};
 use super::responses::{self, End, Way, now_ms};
 use super::sign_in;
-use sandy_core::agent::{Entry, Outcome, Step, ToolSpec, Trouble};
+use sandy_core::agent::{Entry, Outcome, Step, ToolSpec, Trouble, Usage};
 use sandy_core::ports::UnixMillis;
 use sandy_core::protocol_chat::{FreeSteps, Promise, SignInProblem, WayFacts};
 use serde_json::{Value, json};
@@ -238,23 +238,39 @@ fn exchange(base: &str, code: &str, verifier: &str) -> Result<String, SignInProb
     }
 }
 
-/// The free requests of today. None when OpenRouter does not say; Err when it
-/// does not take the key.
-pub fn count(base: &str, key: &str, cut: &Cut) -> Result<Option<FreeSteps>, ()> {
+/// Only the Free plan rules out automatic top-ups and provider-billed keys.
+/// Check today's charges as well, not the historical spend of an old key.
+/// https://openrouter.ai/pricing and https://openrouter.ai/docs/api_reference/limits
+pub fn count(base: &str, key: &str, cut: &Cut) -> Result<FreeSteps, Trouble> {
     let Ok(response) = send(base, "/api/v1/key", None, Some(key), 20, cut) else {
-        return Ok(None);
+        return Err(Trouble::Offline);
     };
     match response.status {
-        401 => Err(()),
+        401 => Err(Trouble::SignedOut),
         200 => {
-            let reply = response.json().unwrap_or_default();
-            let today = &reply["data"]["free_model_daily_requests"];
-            Ok(today["used"]
-                .as_u64()
-                .zip(today["remaining"].as_u64())
-                .map(|(used, left)| FreeSteps { used, left }))
+            let reply = response.json().map_err(|_| Trouble::Offline)?;
+            let data = &reply["data"];
+            // A paid account may omit the daily free count altogether.
+            if data["is_free_tier"] != true
+                || data["usage_daily"].as_f64() != Some(0.0)
+                || data["byok_usage_daily"].as_f64() != Some(0.0)
+            {
+                return Err(Trouble::BillingUnknown);
+            }
+            let today = &data["free_model_daily_requests"];
+            let (Some(used), Some(remaining), Some(limit)) = (
+                today["used"].as_u64(),
+                today["remaining"].as_u64(),
+                today["limit"].as_u64(),
+            ) else {
+                return Err(Trouble::Offline);
+            };
+            Ok(FreeSteps {
+                used,
+                left: remaining.min(limit.saturating_sub(used)),
+            })
         }
-        _ => Ok(None),
+        _ => Err(Trouble::Offline),
     }
 }
 
@@ -308,6 +324,7 @@ pub fn fit(models: &'static [Free], talk: &[Entry], listed: &[String]) -> Vec<&'
     let needed = pictures(talk);
     let mut models: Vec<&Free> = models
         .iter()
+        .filter(|m| m.model.ends_with(":free") && !m.trains)
         .filter(|m| listed.iter().any(|l| l == m.model))
         .collect();
     models.sort_by_key(|m| needed && !m.pictures);
@@ -376,7 +393,7 @@ fn refusal(
     error: &Value,
     retry: Option<u64>,
     reset: Option<u64>,
-    used_up: impl FnOnce() -> bool,
+    used_up: impl FnOnce() -> Result<bool, Trouble>,
 ) -> No {
     let metadata = &error["metadata"];
     // A plain error event, or a failed answer, may say no more than a code.
@@ -419,8 +436,12 @@ fn refusal(
             Some(at) => No::Trouble(Trouble::MinuteLimit {
                 until: Some(UnixMillis(at)),
             }),
-            None if used_up() => No::Trouble(Trouble::Limit { until: tomorrow() }),
-            None => No::Busy(retry),
+            None => match used_up() {
+                Ok(true) => No::Trouble(Trouble::Limit { until: tomorrow() }),
+                Ok(false) => No::Busy(retry),
+                Err(Trouble::SignedOut) => No::Key,
+                Err(trouble) => No::Trouble(trouble),
+            },
         },
         ("not_found", _) | (_, Some(404 | 410)) => No::Gone,
         (_, Some(503)) => No::Busy(retry),
@@ -443,12 +464,15 @@ pub struct Asked<'a> {
     pub tools: &'a [ToolSpec],
     /// The requests this step has cost so far.
     pub requests: Cell<u32>,
+    /// Tokens reported by all attempts, including abandoned answers.
+    pub used: Cell<Usage>,
     /// [`SILENCE`], or what a test put in its place.
     pub silence: (Duration, Duration),
     /// Whether another model can do the job when the one asked now is left.
     pub spare: Cell<bool>,
     /// Whether the person is still connected with this key.
     pub connected: &'a dyn Fn() -> bool,
+    pub reserve: &'a dyn Fn() -> Result<(), No>,
     pub words: responses::Words<'a>,
 }
 
@@ -490,9 +514,13 @@ impl Asked<'_> {
         if !(self.connected)() {
             return Err(No::Trouble(Trouble::NeedsBrain));
         }
+        (self.reserve)()?;
         self.requests.set(self.requests.get() + 1);
         let model = free.model;
-        let mut provider = json!({"max_price":{"prompt":0,"completion":0},
+        // The cap on tokens alone does not cap per-request or image prices.
+        // https://openrouter.ai/docs/guides/routing/provider-selection
+        let mut provider = json!({"max_price":{"prompt":0,"completion":0,"image":0,"request":0},
+            "allow_fallbacks":false,
             "data_collection":"deny","only":[free.slug]});
         if free.days_kept == 0 {
             provider["zdr"] = true.into();
@@ -535,13 +563,33 @@ impl Asked<'_> {
             }
         })?;
         let (status, retry, reset) = (response.status, response.retry_after, response.reset);
-        let used_up = || matches!(count(self.base, self.key, cut), Ok(Some(c)) if c.left == 0);
+        let used_up = || count(self.base, self.key, cut).map(|c| c.left == 0);
         let ends = ["response.completed", "response.done"];
-        match responses::answer(response, &ends, &|| silence.heard(), self.words) {
-            End::Done(items, response) => {
-                if response["usage"]["cost"].as_f64().is_some_and(|c| c > 0.0) {
-                    return Err(No::Charged);
+        let end = responses::answer(response, &ends, &|| silence.heard(), self.words);
+        if let End::Done(_, body) | End::Failed(body) | End::Refused(body) = &end {
+            let prior = self.used.get();
+            let report = responses::usage(body);
+            self.used.set(Usage {
+                input: prior
+                    .input
+                    .saturating_add(report.input)
+                    .min(i64::MAX as u64),
+                output: prior
+                    .output
+                    .saturating_add(report.output)
+                    .min(i64::MAX as u64),
+            });
+            let cost = &body["usage"]["cost"];
+            if !cost.is_null() {
+                match cost.as_f64().or_else(|| cost.as_str()?.parse().ok()) {
+                    Some(0.0) => {}
+                    Some(c) if c > 0.0 => return Err(No::Charged),
+                    _ => return Err(No::Trouble(Trouble::Broken)),
                 }
+            }
+        }
+        match end {
+            End::Done(items, response) => {
                 match response["status"].as_str() {
                     Some("failed") => Err(refusal(None, &response, None, None, used_up)),
                     _ => {

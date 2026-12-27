@@ -389,6 +389,18 @@ void main() {
   }
 
   final states = <String, Future<void> Function(WidgetTester, _Stage)>{
+    // Owner, U08: a new user or a saved plan with no proof against extra costs.
+    for (final saved in [false, true])
+      (saved ? 'plan-paused' : 'start-free'): (tester, stage) async {
+        stage.host.show(
+          brain: {
+            'state': saved ? 'unavailable' : 'missing',
+            if (saved) 'with': 'chatgpt',
+            if (saved) 'problem': 'billing_unknown',
+            'ways': {'openrouter': <String, Object?>{}},
+          },
+        );
+      },
     // Use, U28: a person asks for a word each day and comes back to it.
     for (final name in ['schedule', 'schedule-on', 'schedules'])
       name: (tester, stage) async {

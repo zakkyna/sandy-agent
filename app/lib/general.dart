@@ -2489,6 +2489,8 @@ class GeneralScreenState extends State<GeneralScreen>
     final scale = MediaQuery.textScalerOf(context);
     final cramped = constraints.maxHeight < scale.scale(260);
     final tight = constraints.maxHeight < scale.scale(440);
+    // Leave room for the explanation and the way out below the heading.
+    final stalled = _chat.brain?.status == BrainStatus.unavailable;
     return CustomScrollView(
       slivers: [
         SliverToBoxAdapter(
@@ -2501,7 +2503,8 @@ class GeneralScreenState extends State<GeneralScreen>
                   ? 8
                   : tight || _way != null
                   ? 16
-                  : ((constraints.maxHeight + 60) * .15).clamp(40, 140),
+                  : ((constraints.maxHeight + 60) * (stalled ? .08 : .15))
+                        .clamp(40, 140),
               inset,
               0,
             ),
@@ -2548,7 +2551,7 @@ class GeneralScreenState extends State<GeneralScreen>
                     Padding(
                       padding: const EdgeInsets.only(bottom: 8),
                       child: Text(
-                        t.connectKept,
+                        stalled ? t.unavailableKept : t.connectKept,
                         style: text.bodySmall!.copyWith(color: c.ink2),
                       ),
                     ),
@@ -3406,14 +3409,22 @@ class GeneralScreenState extends State<GeneralScreen>
   /// The way to connect whose facts are on the screen.
   BrainMaker? _way;
 
+  /// Connected but not ready: the other ways are being looked at.
+  bool _options = false;
+
   void _tellConnected() {
-    final status = _chat.brain?.status;
+    final brain = _chat.brain;
+    final status = brain?.status;
     if (status == BrainStatus.signingIn) _signingIn = true;
     if (status == BrainStatus.ready && _signingIn) {
       _signingIn = false;
       _connected = true;
     }
-    if (status == BrainStatus.ready) _way = null;
+    if (status == BrainStatus.ready ||
+        (_way != null && !(brain?.offers(_way!) ?? false))) {
+      _way = null;
+    }
+    if (status != BrainStatus.unavailable) _options = false;
     if (status != BrainStatus.ready) _connected = false;
   }
 
@@ -3425,6 +3436,11 @@ class GeneralScreenState extends State<GeneralScreen>
       brain: brain,
       way: _way,
       onWay: (way) => setState(() => _way = way),
+      options: _options,
+      onOptions: (on) => setState(() {
+        _options = on;
+        _way = null;
+      }),
       onControl: _controlBrain,
       onPage: widget.ports.browse,
       onDismiss: () => setState(() => _connected = false),
@@ -3435,6 +3451,17 @@ class GeneralScreenState extends State<GeneralScreen>
     BrainControl control, [
     BrainMaker maker = BrainMaker.chatgpt,
   ]) async {
+    // A host update or Back can withdraw a choice before the next frame or
+    // while a sign-in is in flight. A late page must not undo that decision.
+    bool stillChosen() {
+      final brain = _chat.brain;
+      return brain != null &&
+          brain.status != BrainStatus.ready &&
+          brain.offers(maker) &&
+          (_way ?? brain.attempt) == maker;
+    }
+
+    if (control == BrainControl.signIn && !stillChosen()) return;
     final HostReply reply;
     try {
       reply = await widget.host!.exchange(
@@ -3449,6 +3476,7 @@ class GeneralScreenState extends State<GeneralScreen>
       return;
     }
     if (!mounted || reply is! BrainReply) return;
+    if (control == BrainControl.signIn && !stillChosen()) return;
     // Changing one's mind goes back to the choice.
     if (control != BrainControl.signIn) _way = null;
     _chat.takeBrain(reply.brain);
@@ -3457,7 +3485,7 @@ class GeneralScreenState extends State<GeneralScreen>
     final address = reply.brain.address;
     if (control == BrainControl.signIn &&
         address != null &&
-        address.startsWith(signInSites[maker]!)) {
+        reply.brain.attempt == maker) {
       await widget.ports.browse?.call(Uri.parse(address));
     }
   }

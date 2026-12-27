@@ -14,6 +14,8 @@ mod maker;
 #[allow(dead_code)]
 #[path = "common/prepared.rs"]
 mod prepared;
+#[path = "common/process.rs"]
+mod process;
 #[path = "common/upload.rs"]
 mod upload;
 
@@ -29,12 +31,7 @@ struct Host {
 }
 impl Host {
     fn start(workspace: &Path, runtime: &Path, brain: &str) -> Self {
-        Self::run(
-            env!("CARGO_BIN_EXE_sandy-host").as_ref(),
-            workspace,
-            runtime,
-            brain,
-        )
+        Self::run(&std::env::current_exe().unwrap(), workspace, runtime, brain)
     }
     fn run(program: &Path, workspace: &Path, runtime: &Path, brain: &str) -> Self {
         Self::run_with(program, workspace, runtime, brain, &std::env::temp_dir())
@@ -47,22 +44,13 @@ impl Host {
         brain: &str,
         temp: &Path,
     ) -> Self {
-        let mut child = Command::new(program)
-            .args(["serve", "--workspace"])
-            .arg(workspace)
-            .arg("--runtime-dir")
-            .arg(runtime)
-            .env("TMPDIR", temp)
-            .env("SANDY_BRAIN_URL", brain)
-            .stdout(Stdio::piped())
-            .spawn()
-            .unwrap();
-        let mut line = String::new();
-        BufReader::new(child.stdout.take().unwrap())
-            .read_line(&mut line)
-            .unwrap();
-        let ready: Value = serde_json::from_str(&line).expect("the host says where it listens");
-        let socket = ready["endpoint"].as_str().unwrap().to_owned();
+        let (child, socket) = process::start(
+            Command::new(program).env("TMPDIR", temp),
+            workspace,
+            runtime,
+            sandy_host::brains::Simulation::Local,
+            brain,
+        );
         Self { child, socket }
     }
     fn send(&self, request: &Value) -> Value {
@@ -264,7 +252,7 @@ fn the_pair_inside_an_app_reads_a_pdf_and_a_picture() {
     std::fs::create_dir_all(&inside).unwrap();
     std::fs::create_dir(&helpers).unwrap();
     let program = inside.join("sandy-host");
-    std::fs::copy(env!("CARGO_BIN_EXE_sandy-host"), &program).unwrap();
+    std::fs::copy(std::env::current_exe().unwrap(), &program).unwrap();
     ran(Command::new(concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/../../native/build.sh"
@@ -327,7 +315,7 @@ fn the_card_of_a_made_pdf_gets_a_picture_of_its_page() {
     let (temp, workspace, runtime) = folders();
     // The reader lies beside the program, as in a build.
     let program = temp.path().join("sandy-host");
-    std::fs::copy(env!("CARGO_BIN_EXE_sandy-host"), &program).unwrap();
+    std::fs::copy(std::env::current_exe().unwrap(), &program).unwrap();
     ran(Command::new(concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/../../native/build.sh"
@@ -376,13 +364,17 @@ fn warming(temp: &Path) -> bool {
 /// A program with a temporary folder of its own, as after an installation:
 /// macOS has not built its model of text recognition for it.
 fn installed(temp: &Path, runtime: &Path, brain: &str) -> Host {
-    Host::run_with(
-        env!("CARGO_BIN_EXE_sandy-host").as_ref(),
-        &temp.join("workspace"),
-        runtime,
-        brain,
-        temp,
-    )
+    // The test executable lives in a different directory from the host
+    // built by Cargo. Keep its reader beside it, just as in the app.
+    let beside = temp.join("program");
+    let program = beside.join("sandy-host");
+    if !program.exists() {
+        std::fs::create_dir(&beside).unwrap();
+        std::fs::copy(std::env::current_exe().unwrap(), &program).unwrap();
+        let reader = Path::new(env!("CARGO_BIN_EXE_sandy-host")).with_file_name("sandy-reader");
+        std::fs::copy(reader, beside.join("sandy-reader")).unwrap();
+    }
+    Host::run_with(&program, &temp.join("workspace"), runtime, brain, temp)
 }
 
 // Use: the first photo of a person after an installation waited for macOS to
