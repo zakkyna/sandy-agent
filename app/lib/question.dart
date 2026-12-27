@@ -15,12 +15,18 @@ import 'theme.dart';
 /// A press that was meant for something else cannot answer a question that just
 /// appeared, or moved, under it.
 class PressDelay {
+  PressDelay({this.onReady});
+
+  final VoidCallback? onReady;
   Timer? _timer;
   bool ready = false;
   void wait() {
     _timer?.cancel();
     ready = false;
-    _timer = Timer(const Duration(milliseconds: 500), () => ready = true);
+    _timer = Timer(const Duration(milliseconds: 500), () {
+      ready = true;
+      onReady?.call();
+    });
   }
 
   void dispose() => _timer?.cancel();

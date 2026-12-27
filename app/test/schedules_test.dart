@@ -421,9 +421,16 @@ void main() {
     host.chat['schedules'][0]['scheduleId'] = 'new';
     await tell(tester, host);
     final before = host.asked.length;
-    await press(tester, 'on', 'new');
+    final button = find.byKey(const Key('schedule-on-new')).last;
+    await tester.ensureVisible(button);
+    await tester.pump();
+    expect(button.hitTestable(), findsNothing);
+    final finger = await tester.startGesture(tester.getCenter(button));
+    await tester.pump(const Duration(milliseconds: 550));
+    expect(button.hitTestable(), findsOneWidget);
+    await finger.up();
+    await tester.pump();
     expect(host.asked.length, before);
-    await tester.pump(const Duration(milliseconds: 500));
     await press(tester, 'on', 'new');
     expect(host.asked.last['scheduleId'], 'new');
   });

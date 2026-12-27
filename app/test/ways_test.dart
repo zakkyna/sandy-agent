@@ -229,6 +229,34 @@ void main() {
     }
   });
 
+  // Fault: the finger lands during the guard and lifts just after it ends.
+  testWidgets('a press begun too soon cannot keep or delete a way', (
+    tester,
+  ) async {
+    for (final action in ['keep', 'delete']) {
+      final host = await _start(tester);
+      final button = find.byKey(Key('way-$action-way_1'));
+      await tester.ensureVisible(button);
+      await tester.pump();
+      host.ways.first['revision'] = 'r3';
+      host.ways.first['how'] = 'Use ten lines.';
+      host.news.add(host.view);
+      await tester.pump();
+      await tester.pump();
+      expect(find.text('Use ten lines.'), findsOneWidget);
+      await tester.pump(const Duration(milliseconds: 450));
+      final finger = await tester.startGesture(tester.getCenter(button));
+      await tester.pump(const Duration(milliseconds: 100));
+      await finger.up();
+      await tester.pumpAndSettle();
+      expect(host.asked, isEmpty);
+      await _press(tester, action);
+      expect(host.asked.single['seen'], 'r3');
+      expect(host.asked.single['control'], action);
+      await tester.pumpWidget(const SizedBox());
+    }
+  });
+
   // Use: Sandy proposes a better one of a name that is kept. The person sees what
   // goes before they press.
   testWidgets('shows the rules that go', (tester) async {

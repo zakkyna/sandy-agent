@@ -45,7 +45,7 @@ class OfferCard extends StatefulWidget {
 }
 
 class _OfferCardState extends State<OfferCard> {
-  final delay = PressDelay();
+  late final delay = PressDelay(onReady: () => setState(() {}));
   Key _controls = UniqueKey();
   @override
   void initState() {
@@ -73,15 +73,19 @@ class _OfferCardState extends State<OfferCard> {
   @override
   Widget build(BuildContext context) {
     final c = SandyColors.of(context), text = Theme.of(context).textTheme;
-    Widget button(OfferButton one) => TextButton(
-      key: Key(one.id),
-      style: questionButtonStyle(context),
-      onPressed: one.onPressed == null
-          ? null
-          : () {
-              if (delay.ready) one.onPressed!();
-            },
-      child: Text(one.label, textAlign: TextAlign.center),
+    // A tap starts on pointer down but onPressed fires on release.
+    Widget button(OfferButton one) => AbsorbPointer(
+      absorbing: !delay.ready,
+      child: TextButton(
+        key: Key(one.id),
+        style: questionButtonStyle(context),
+        onPressed: one.onPressed == null
+            ? null
+            : () {
+                if (delay.ready) one.onPressed!();
+              },
+        child: Text(one.label, textAlign: TextAlign.center),
+      ),
     );
     final first = button(widget.first), second = button(widget.second);
     return Paper([
