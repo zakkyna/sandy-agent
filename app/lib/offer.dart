@@ -39,13 +39,14 @@ class OfferCard extends StatefulWidget {
 
   /// What the buttons are for and which cards stand together. When it changes,
   /// this one may have moved, and a press does not count for a moment.
-  final String place;
+  final Object place;
   @override
   State<OfferCard> createState() => _OfferCardState();
 }
 
 class _OfferCardState extends State<OfferCard> {
   final delay = PressDelay();
+  Key _controls = UniqueKey();
   @override
   void initState() {
     super.initState();
@@ -55,7 +56,12 @@ class _OfferCardState extends State<OfferCard> {
   @override
   void didUpdateWidget(OfferCard old) {
     super.didUpdateWidget(old);
-    if (old.place != widget.place) delay.wait();
+    if (old.place != widget.place) {
+      // A finger may still be down when the delay ends. Only replace the
+      // buttons so an editor keeps its draft and focus.
+      _controls = UniqueKey();
+      delay.wait();
+    }
   }
 
   @override
@@ -120,6 +126,7 @@ class _OfferCardState extends State<OfferCard> {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   LayoutBuilder(
+                    key: _controls,
                     builder: (context, box) =>
                         box.maxWidth <
                             MediaQuery.textScalerOf(context).scale(440)

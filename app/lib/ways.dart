@@ -113,7 +113,18 @@ class _WayCardState extends State<WayCard> {
     return OfferCard(
       icon: Icons.bookmark_border,
       title: way.kept ? way.name : t.wayAsk,
-      place: '${widget.place} ${way.revision} $editing',
+      place: (
+        widget.place,
+        way.id,
+        way.revision,
+        way.name,
+        way.cases,
+        way.how,
+        way.replaces,
+        way.kept,
+        editing,
+        t.localeName,
+      ),
       error: widget.error,
       body: [
         if (!way.kept) ...[

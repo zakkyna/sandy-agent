@@ -198,6 +198,37 @@ void main() {
     }
   });
 
+  // Fault: a replacement arrives while the person is still holding the button.
+  testWidgets('a held press cannot accept or delete a changed way', (
+    tester,
+  ) async {
+    for (final (action, revision) in [
+      ('keep', 'r3'),
+      ('delete', 'r3'),
+      ('keep', 'r2'),
+    ]) {
+      final host = await _start(tester);
+      final button = find.byKey(Key('way-$action-way_1'));
+      await tester.ensureVisible(button);
+      await tester.pump(const Duration(seconds: 1));
+      final finger = await tester.startGesture(tester.getCenter(button));
+      await tester.pump();
+      host.ways.first['how'] = 'Use ten lines.';
+      host.ways.first['revision'] = revision;
+      host.news.add(host.view);
+      await tester.pumpAndSettle();
+      expect(find.text('Use ten lines.'), findsOneWidget);
+      await tester.pump(const Duration(seconds: 1));
+      await finger.up();
+      await tester.pumpAndSettle();
+      expect(host.asked, isEmpty);
+      await _press(tester, action);
+      expect(host.asked.single['seen'], revision);
+      expect(host.asked.single['control'], action);
+      await tester.pumpWidget(const SizedBox());
+    }
+  });
+
   // Use: Sandy proposes a better one of a name that is kept. The person sees what
   // goes before they press.
   testWidgets('shows the rules that go', (tester) async {
