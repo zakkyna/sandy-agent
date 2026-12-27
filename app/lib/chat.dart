@@ -288,6 +288,7 @@ class ChatTurn extends StatelessWidget {
     required this.turn,
     required this.chat,
     required this.onOpen,
+    required this.onGiven,
     required this.onReveal,
     required this.onSave,
     required this.onShow,
@@ -321,6 +322,9 @@ class ChatTurn extends StatelessWidget {
   /// The height the chat and the box share, by which cards are sized.
   final double room;
   final ValueChanged<MadeFile> onOpen;
+
+  /// Opens a file that the person gave.
+  final ValueChanged<Ref> onGiven;
   final ValueChanged<MadeFile> onReveal;
 
   /// Saves one file, or with null all files of the answer. Null where nothing
@@ -383,6 +387,7 @@ class ChatTurn extends StatelessWidget {
             names: chat.names,
             all: chat.unfolded.contains(('said', id)),
             onAll: () => onUnfold(('said', id)),
+            onOpen: onGiven,
           ),
           SizedBox(key: askedEnd),
           if (steps != null)
@@ -734,6 +739,7 @@ class RequestBubble extends StatelessWidget {
     required this.names,
     required this.all,
     required this.onAll,
+    this.onOpen,
   });
   final Content content;
 
@@ -744,6 +750,9 @@ class RequestBubble extends StatelessWidget {
   final bool all;
   final VoidCallback onAll;
 
+  /// Opens a file that the person gave. Null while the program does not have it.
+  final ValueChanged<Ref>? onOpen;
+
   @override
   Widget build(BuildContext context) {
     final c = SandyColors.of(context);
@@ -752,9 +761,9 @@ class RequestBubble extends StatelessWidget {
     final files = [
       for (final ref in [...content.refs, ...content.files])
         if (ref.kind == 'attachment')
-          ref.label
+          (ref.label, onOpen == null ? null : () => onOpen!(ref))
         else if (ref.target == 'result')
-          ?names[ref.id],
+          if (names[ref.id] case final name?) (name, null),
     ];
     final folded = files.length > _filesShown && !all;
     return LayoutBuilder(
@@ -778,10 +787,15 @@ class RequestBubble extends StatelessWidget {
                     spacing: 8,
                     runSpacing: 4,
                     children: [
-                      for (final name in folded ? files.take(1) : files)
-                        Text(
-                          name,
-                          style: text.bodySmall!.copyWith(color: c.ink2),
+                      for (final (name, open) in folded ? files.take(1) : files)
+                        InkWell(
+                          onTap: open,
+                          child: Text(
+                            name,
+                            style: text.bodySmall!.copyWith(
+                              color: open == null ? c.ink2 : c.accent,
+                            ),
+                          ),
                         ),
                     ],
                   ),

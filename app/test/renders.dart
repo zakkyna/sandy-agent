@@ -270,12 +270,14 @@ List<Object?> _nine(bool id) => [
 /// A program with a page of a made file to show.
 class _Program extends FakeHost {
   late Uint8List page;
+  FoundReply? found;
 
   /// Why a request that is sent finds no program, when set.
   NoHelper? gone;
 
   @override
   Future<HostReply> exchange(Map<String, Object?> request) async {
+    if (request['operation'] == 'Find' && found != null) return found!;
     if (gone != null && request['operation'] == 'SubmitMessage') {
       throw const NotSent();
     }
@@ -387,6 +389,98 @@ void main() {
   }
 
   final states = <String, Future<void> Function(WidgetTester, _Stage)>{
+    // Use U01: earlier requests and their files can be found again.
+    for (final state in [
+      'find-files',
+      'find-words',
+      'find-closest',
+      'find-none',
+    ])
+      state: (tester, stage) async {
+        final id = stage.id;
+        stage.host.show(turns: _talk(id));
+        FoundFile made(String name, {int version = 1, int? pages}) =>
+            FoundFile.made(
+              MadeFile(
+                name,
+                name,
+                'application/pdf',
+                version: version,
+                pages: pages,
+              ),
+            );
+        FoundHit hit(
+          int day,
+          FoundBy by,
+          String words, [
+          List<FoundFile> files = const [],
+        ]) => FoundHit(
+          'm$day',
+          DateTime(2026, 12, day).millisecondsSinceEpoch,
+          by,
+          null,
+          words,
+          files,
+        );
+        stage.host.found = FoundReply(
+          [
+            if (state != 'find-none') ...[
+              hit(
+                24,
+                FoundBy.you,
+                id
+                    ? 'Tolong buat undangan untuk semua tamu'
+                    : 'Please make an invitation for all guests',
+                [
+                  made(
+                    id ? 'undangan.pdf' : 'invitation.pdf',
+                    version: 2,
+                    pages: 1,
+                  ),
+                  FoundFile.given(
+                    'guests',
+                    id ? 'daftar tamu.xlsx' : 'guest list.xlsx',
+                    '1',
+                    digestA,
+                    2048,
+                  ),
+                ],
+              ),
+              hit(
+                20,
+                FoundBy.sandy,
+                id
+                    ? 'Jadwal kelas sudah siap, undangan rapat ada di bawahnya'
+                    : 'The class schedule is ready, with the meeting '
+                          'invitation below it',
+                [made(id ? 'jadwal kelas.pdf' : 'class schedule.pdf')],
+              ),
+              if (state != 'find-files')
+                hit(
+                  18,
+                  FoundBy.you,
+                  id
+                      ? 'Berapa lama sebelum acara undangan dikirim?'
+                      : 'How long before a party is an invitation sent?',
+                ),
+            ],
+          ],
+          false,
+          state != 'find-closest',
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('find-open')));
+        await tester.pumpAndSettle();
+        if (state != 'find-files') {
+          await tester.enterText(
+            find.byType(TextField).last,
+            state == 'find-closest'
+                ? (id ? 'undangan nenek' : 'invitation grandmother')
+                : (id ? 'undangan' : 'invitation'),
+          );
+          await tester.pump(const Duration(milliseconds: 250));
+        }
+      },
     // Use U18: the chat is saved in a file and brought back.
     'backup-menu': (tester, stage) =>
         tester.tap(find.byKey(const Key('backup'))),

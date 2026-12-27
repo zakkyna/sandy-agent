@@ -120,6 +120,72 @@ sealed class HostReply {
   bool get operationEnabled => false;
 }
 
+/// Earlier requests with any of [words] in them or their files, the newest first.
+/// Without words those that have files. [before] is the last one already there.
+Map<String, Object?> findRequests(String words, [String? before]) => {
+  'protocol': {'major': 1, 'minor': 0},
+  'operation': 'Find',
+  'channelId': 'general',
+  'words': words,
+  'before': ?before,
+};
+
+/// A file of a found request. [made] is null for one that the person gave.
+class FoundFile {
+  FoundFile.made(MadeFile this.made)
+    : id = made.fileId,
+      name = made.name,
+      version = '${made.version}',
+      size = made.size,
+      digest = null;
+  const FoundFile.given(
+    this.id,
+    this.name,
+    this.version,
+    String this.digest,
+    this.size,
+  ) : made = null;
+  final String id, name, version;
+  final String? digest;
+  final int size;
+  final MadeFile? made;
+}
+
+/// Whose words were found: the person's, Sandy's, or those of a file.
+enum FoundBy { you, sandy, file }
+
+class FoundHit {
+  const FoundHit(
+    this.messageId,
+    this.at,
+    this.by,
+    this.name,
+    this.snippet,
+    this.files,
+  );
+  final String messageId, snippet;
+
+  /// When it was asked, in milliseconds since 1970.
+  final int at;
+  final FoundBy by;
+
+  /// The file whose name was found.
+  final String? name;
+
+  /// What Sandy made, then what the person gave.
+  final List<FoundFile> files;
+}
+
+class FoundReply extends HostReply {
+  const FoundReply(this.hits, this.more, this.all);
+  final List<FoundHit> hits;
+
+  /// [more]: there are older ones. [all]: every word was found.
+  final bool more, all;
+  @override
+  bool get operationEnabled => true;
+}
+
 /// The program holds the request under [messageId].
 class SentReply extends HostReply {
   const SentReply(this.commandId, this.messageId);
@@ -157,11 +223,13 @@ Map<String, Object?> readFile({
   required int offset,
   required int length,
   int? page,
+  String? version,
 }) => {
   'protocol': {'major': 1, 'minor': 0},
   'operation': 'ReadFile',
   'fileId': fileId,
   'page': ?page,
+  'version': ?version,
   'offset': offset,
   'length': length,
 };
@@ -635,6 +703,21 @@ HostReply decodeReply(Object? json) {
         when received >= 0 && (state == 'pending' || state == 'available')) {
       return InputReply(itemId, version, received, state == 'available');
     }
+    if (json case {
+      'status': 'ok',
+      'found': final Map<Object?, Object?> found,
+    }) {
+      return _readable(
+        () => FoundReply(
+          [
+            for (final value in _as<List<Object?>>(found['hits']))
+              _foundHit(value),
+          ],
+          _as<bool>(found['more']),
+          _as<bool>(found['all']),
+        ),
+      );
+    }
     if (json case {'status': 'ok', 'data': final String data}) {
       return _readable(() => ArtifactReply(base64.decode(data)));
     }
@@ -667,6 +750,30 @@ HostReply decodeReply(Object? json) {
     }
   }
   return update;
+}
+
+FoundHit _foundHit(Object? value) {
+  final hit = _as<Map<Object?, Object?>>(value);
+  return FoundHit(
+    _as<String>(hit['messageId']),
+    _as<int>(hit['at']),
+    _as<FoundBy>(FoundBy.values.asNameMap()[hit['by']]),
+    _as<String?>(hit['name']),
+    _as<String>(hit['snippet']),
+    [
+      for (final file in _as<List<Object?>>(hit['files']))
+        FoundFile.made(_file(_as<Map<Object?, Object?>>(file))),
+      for (final file in _as<List<Object?>>(hit['given']))
+        if (_as<Map<Object?, Object?>>(file) case final given)
+          FoundFile.given(
+            _as<String>(given['itemId']),
+            _as<String>(given['name']),
+            _as<String>(given['version']),
+            _as<String>(given['digest']),
+            _as<int>(given['size']),
+          ),
+    ],
+  );
 }
 
 HostReply _readable(HostReply Function() decode) {

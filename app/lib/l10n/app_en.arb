@@ -928,5 +928,25 @@
       "date": {"type": "String"}
     }
   },
-  "workPaused": "Not finished. Press Resume if you still want it."
+  "workPaused": "Not finished. Press Resume if you still want it.",
+  "findTitle": "Search",
+  "findHint": "A word, a name or a topic",
+  "findScope": "Looks through this chat and its files, only on this computer",
+  "findFiles": "Requests with files, newest first",
+  "findShow": "Show in chat",
+  "findUse": "Use again",
+  "findMade": "Made by Sandy",
+  "findGiven": "From you",
+  "findAnswer": "Sandy’s answer",
+  "findInside": "Inside a file",
+  "findClosest": "No request has all these words. These come closest",
+  "findNone": "Nothing found. Try one word, or part of a file name",
+  "findOlder": "Show older ones",
+  "findEmpty": "There are no files in this chat yet. Type a word to look through all requests",
+  "findError": "Could not search",
+  "findClear": "Empty the search box",
+  "findCount": "{n, plural, one{{n} result} other{{n} results}}",
+  "@findCount": {"placeholders": {"n": {"type": "int"}}},
+  "findOpenFile": "Open {name}, {origin}",
+  "@findOpenFile": {"placeholders": {"name": {"type": "String"}, "origin": {"type": "String"}}}
 }

@@ -8,6 +8,7 @@ import 'package:sandy/backup.dart';
 import 'package:sandy/client.dart';
 import 'package:sandy/computer.dart';
 import 'package:sandy/draft.dart';
+import 'package:sandy/find.dart';
 import 'package:sandy/fixtures.dart';
 import 'package:sandy/host.dart';
 import 'package:sandy/launcher.dart';
@@ -215,6 +216,59 @@ void main() {
     await second.timeout(const Duration(seconds: 5));
     expect(host.authorities, ['1', 'restored']);
   });
+
+  // Use U01: a file from an earlier request is found by its name, opened and
+  // sent along again, also when the first file is gone from its folder.
+  test('a given file is found, opened and used again', () async {
+    final host = app();
+    final transfer = HostTransfer(host);
+    final box = Outbox(
+      DraftStore(Directory('${dir.path}/drafts')),
+      transfer: transfer,
+      onSend: (frozen) => submit(host, frozen),
+    );
+    addTearDown(box.dispose);
+    Future<void> send(String id, Ref file) async {
+      final content = Content('$id the guests', [], [], [file]);
+      box.add({
+        'protocol': {'major': 1, 'minor': 0},
+        'operation': 'SubmitMessage',
+        'commandId': id,
+        'authorityGeneration': '1',
+        'channelId': 'general',
+        'clientMessageId': id,
+        'draft': {'draftId': id, 'revision': '1'},
+        'parts': content.parts(),
+      }, content);
+      while (box.requests.any((r) => !r.delivered)) {
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+      }
+    }
+
+    final guests = File('${dir.path}/guests.txt')..writeAsStringSync('Sari');
+    await send(
+      'invite',
+      Ref(
+        kind: 'attachment',
+        id: 'item',
+        version: '1',
+        label: 'guests.txt',
+        size: 4,
+        handle: guests.path,
+      ),
+    );
+    guests.deleteSync();
+    Future<List<FoundHit>> look(String words) async =>
+        (await host.exchange(findRequests(words)) as FoundReply).hits;
+    final file = (await look('guests.txt')).single.files.single;
+    expect(
+      utf8.decode((await readWhole(host, file.id, version: file.version))!),
+      'Sari',
+    );
+    await send('thank', foundRef(file, transfer.computer));
+    final hits = await look('guests.txt');
+    expect(hits.map((hit) => hit.files.single.id), ['item', 'item']);
+  }, timeout: const Timeout(Duration(seconds: 30)));
 
   // Use U18: restore a saved chat and continue in it.
   test('real backup and restore brings back the saved chat', () async {

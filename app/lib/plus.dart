@@ -275,30 +275,7 @@ class _PlusMenuState extends State<PlusMenu> {
     final c = SandyColors.of(context);
     return MenuRow(
       key: Key('result-${file.fileId}'),
-      leading: Container(
-        width: 32,
-        height: 40,
-        clipBehavior: Clip.antiAlias,
-        decoration: BoxDecoration(
-          color: const Color(0xFFFFFFFF),
-          borderRadius: BorderRadius.circular(2),
-          border: Border.all(color: c.line),
-        ),
-        child: switch (earlier.picture) {
-          null => Icon(
-            fileIcon(file.name),
-            size: 20,
-            color: SandyColors.light.accent,
-          ),
-          final picture => Image(
-            image: picture,
-            fit: BoxFit.cover,
-            alignment: Alignment.topCenter,
-            excludeFromSemantics: true,
-            errorBuilder: (_, _, _) => const SizedBox.shrink(),
-          ),
-        },
-      ),
+      leading: FileSheet(name: file.name, picture: earlier.picture),
       label: file.name,
       detail: [
         fileFact(
@@ -344,4 +321,31 @@ class _Switch extends StatelessWidget {
       ),
     );
   }
+}
+
+/// A small white sheet with the first page of a file, or the sign of its kind.
+class FileSheet extends StatelessWidget {
+  const FileSheet({super.key, required this.name, this.picture});
+  final String name;
+  final ImageProvider? picture;
+  @override
+  Widget build(BuildContext context) => Container(
+    width: 32,
+    height: 40,
+    clipBehavior: Clip.antiAlias,
+    decoration: BoxDecoration(
+      color: const Color(0xFFFFFFFF),
+      borderRadius: BorderRadius.circular(2),
+      border: Border.all(color: SandyColors.of(context).line),
+    ),
+    child: picture == null
+        ? Icon(fileIcon(name), size: 20, color: SandyColors.light.accent)
+        : Image(
+            image: picture!,
+            fit: BoxFit.cover,
+            alignment: Alignment.topCenter,
+            excludeFromSemantics: true,
+            errorBuilder: (_, _, _) => const SizedBox.shrink(),
+          ),
+  );
 }

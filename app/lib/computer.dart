@@ -197,6 +197,7 @@ Future<Uint8List?> readWhole(
   HostClient host,
   String fileId, {
   int? page,
+  String? version,
 }) async {
   final bytes = BytesBuilder();
   while (true) {
@@ -206,6 +207,7 @@ Future<Uint8List?> readWhole(
         offset: bytes.length,
         length: _pieceBytes,
         page: page,
+        version: version,
       ),
     );
     // The program was busy: this can be asked again.
@@ -240,6 +242,11 @@ const _openable = {
   ],
   'application/rtf': ['rtf'],
 };
+
+/// Of a file the person gave only the name says its kind.
+bool mayOpenGiven(String name) => _openable.values.any(
+  (endings) => endings.contains(name.split('.').last.toLowerCase()),
+);
 
 /// Both must agree: macOS picks what opens a file by the ending of its name.
 bool mayOpen(MadeFile file) =>
