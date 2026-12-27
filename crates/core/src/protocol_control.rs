@@ -65,3 +65,23 @@ pub struct ControlSchedule {
     pub schedule_id: String,
     pub control: ScheduleControl,
 }
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum WayControl {
+    Keep,
+    Delete,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ControlWay {
+    pub protocol: ProtocolVersion,
+    pub operation: String,
+    pub authority_generation: String,
+    pub way_id: String,
+    pub control: WayControl,
+    /// The rules in the person's own words, when they changed them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub how: Option<String>,
+}

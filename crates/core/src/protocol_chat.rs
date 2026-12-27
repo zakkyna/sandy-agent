@@ -23,6 +23,8 @@ pub struct ChatView {
     pub search: Option<SearchView>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub schedules: Vec<ScheduleView>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ways: Vec<WayView>,
     pub turns: Vec<Turn>,
 }
 
@@ -39,6 +41,18 @@ pub struct ScheduleView {
     pub next: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub left_out: Option<String>,
+}
+/// How the person wants a kind of work done: kept, or only proposed under the
+/// answer of `message_id`.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct WayView {
+    pub way_id: String,
+    pub message_id: String,
+    pub name: String,
+    pub when: String,
+    pub how: String,
+    pub kept: bool,
 }
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 pub struct ClockView {

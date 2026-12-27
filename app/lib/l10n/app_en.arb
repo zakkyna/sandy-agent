@@ -964,6 +964,24 @@
   "freeStepsEmpty": "The free AI is used up for today. Requests are kept and go on at {time}.",
   "@freeSteps": {"placeholders": {"n": {"type": "int"}, "time": {"type": "String"}}},
   "@freeStepsEmpty": {"placeholders": {"time": {"type": "String"}}},
+  "wayAsk": "Keep this way?",
+  "wayFor": "For: {cases}",
+  "@wayFor": {
+    "placeholders": {
+      "cases": {
+        "type": "String"
+      }
+    }
+  },
+  "wayNote": "Sandy does requests like this the same way from now on. You can change or delete it at any time.",
+  "wayKept": "Kept. Sandy follows this for requests like it.",
+  "wayKeep": "Keep",
+  "wayEdit": "Change",
+  "waySave": "Save changes",
+  "wayCancel": "Cancel",
+  "wayRules": "What Sandy should do",
+  "wayTitle": "Kept ways",
+  "wayLimit": "At most 10 ways can be kept. Delete one first.",
   "scheduleTitle": "Schedules",
   "scheduleWork": "What Sandy does",
   "scheduleDaily": "Every day at {time}",

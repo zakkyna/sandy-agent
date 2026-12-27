@@ -8,6 +8,8 @@ pub use migrate::Newer;
 mod questions;
 mod schedules;
 pub use schedules::Schedule;
+mod ways;
+pub use ways::Way;
 
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use sandy_core::ports::{Fingerprint, Session, StoreTx, UnixMillis};
@@ -456,8 +458,9 @@ impl Store {
     }
 }
 
-/// The newest migration that [`quiet`] was checked against.
-pub const QUIET_CHECKED_MIGRATION: i64 = 9;
+/// The newest migration that [`quiet`] was checked against. Kept ways stay as
+/// they are: they permit nothing and start nothing.
+pub const QUIET_CHECKED_MIGRATION: i64 = 10;
 
 /// Makes a copy of the workspace safe to open: no permission is left in it and no
 /// job goes on by itself. The person sees what they saw before.

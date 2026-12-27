@@ -25,6 +25,7 @@ pub enum Request {
     AnswerQuestion(Box<crate::protocol_control::AnswerQuestion>),
     ControlSearch(Box<crate::protocol_control::ControlSearch>),
     ControlSchedule(Box<crate::protocol_control::ControlSchedule>),
+    ControlWay(Box<crate::protocol_control::ControlWay>),
     ControlBrain(Box<ControlBrain>),
 }
 
@@ -531,6 +532,14 @@ pub fn decode_request(bytes: &[u8]) -> Result<Request, RefusalCode> {
                 return Err(RefusalCode::InvalidRequest);
             }
             Ok(Request::ControlSchedule(Box::new(request)))
+        }
+        "ControlWay" => {
+            let request: crate::protocol_control::ControlWay =
+                serde_json::from_value(value).map_err(|_| RefusalCode::InvalidRequest)?;
+            if !valid_id(&request.authority_generation) || !valid_id(&request.way_id) {
+                return Err(RefusalCode::InvalidRequest);
+            }
+            Ok(Request::ControlWay(Box::new(request)))
         }
         "ControlSearch" => {
             let request: crate::protocol_control::ControlSearch =

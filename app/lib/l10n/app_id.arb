@@ -446,6 +446,24 @@
   "shareFile": "Bagikan file",
   "freeSteps": "AI gratis hampir habis untuk hari ini: sisa {n, plural, one{{n} langkah} other{{n} langkah}}. Penuh lagi pukul {time}.",
   "freeStepsEmpty": "AI gratis untuk hari ini habis. Permintaan disimpan dan dilanjutkan pukul {time}.",
+  "wayAsk": "Simpan cara ini?",
+  "wayFor": "Untuk: {cases}",
+  "@wayFor": {
+    "placeholders": {
+      "cases": {
+        "type": "String"
+      }
+    }
+  },
+  "wayNote": "Mulai sekarang Sandy mengerjakan permintaan serupa seperti ini. Bisa diubah atau dihapus kapan saja.",
+  "wayKept": "Tersimpan. Sandy mengikutinya untuk permintaan serupa.",
+  "wayKeep": "Simpan",
+  "wayEdit": "Ubah",
+  "waySave": "Simpan perubahan",
+  "wayCancel": "Batal",
+  "wayRules": "Yang harus Sandy lakukan",
+  "wayTitle": "Cara tersimpan",
+  "wayLimit": "Paling banyak 10 cara bisa disimpan. Hapus satu dulu.",
   "scheduleTitle": "Jadwal",
   "scheduleWork": "Yang Sandy kerjakan",
   "scheduleDaily": "Setiap hari pukul {time}",
