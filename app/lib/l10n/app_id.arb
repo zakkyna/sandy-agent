@@ -639,7 +639,7 @@
   "simEditNote": "Setelah teks disimpan, Sandy akan meminta persetujuan lagi.",
   "simEditLong": "Persingkat pesan hingga {limit} karakter.",
   "simEditBlank": "Tulis sesuatu dulu.",
-  "simEditHidden": "Teks ini memuat {count} karakter tersembunyi, sering sisa dari salin-tempel. Sandy tidak bisa mengirimnya begitu. Ketik ulang bagian itu, atau tempel sebagai teks biasa.",
+  "simEditHidden": "Teks ini memuat {count} karakter tersembunyi yang bisa muncul saat Anda menempelkan teks. Sandy tidak bisa mengirimnya begitu. Ketik ulang bagian itu, atau tempel sebagai teks biasa.",
   "simEditFiles": "{count} file",
   "simReceiptAccepted": "Simulasi selesai. Tidak ada pesan terkirim.",
   "simReceiptDeclined": "Anda menolak simulasi.",
