@@ -180,6 +180,183 @@ fn a_correction_makes_the_next_version_of_the_same_file() {
     assert_eq!(last_outcome(&shown[1]), &done("large", &[]));
 }
 
+fn first_list(desk: &Desk) -> Value {
+    desk.ask("Make a list.", &[]);
+    work(
+        desk,
+        0,
+        &Prepared::new([write("a", "list.txt", "apple"), say("Done.")]),
+        &Bench::default(),
+    )
+}
+
+fn selected_result(file: &Value) -> Value {
+    json!({"kind":"reference","target":"result","id":file["fileId"],"version":file["version"].to_string()})
+}
+
+fn selected_request(number: u64, selected: &[Value]) -> Value {
+    let mut request = desk::message(number, "Read the chosen files.", &[]);
+    request["parts"]
+        .as_array_mut()
+        .unwrap()
+        .extend_from_slice(selected);
+    request
+}
+
+fn selected_text(desk: &Desk) -> String {
+    let brain = Prepared::new([say("Read.")]);
+    run_until_idle(desk.workspace(), &brain, &sandy_host::tools::Toolbox::new());
+    let shown = brain.shown.lock().unwrap();
+    let Outcome::Done { text, .. } = last_outcome(&shown[0]) else {
+        panic!("The selected text did not open.")
+    };
+    text.clone()
+}
+
+// Fault: a newer version arrives while the request for the original is queued.
+#[test]
+fn a_selected_result_stays_the_same_while_waiting_and_after_restart() {
+    let mut desk = Desk::new();
+    let tools = Bench::default();
+    let first = first_list(&desk);
+    let chosen = selected_result(&first["reply"]["files"][0]);
+    desk.ask("Change it.", &[]);
+    let request = selected_request(3, &[chosen]);
+    let accepted = desk.request(&request);
+    assert_eq!(accepted["status"], "ok");
+    assert_eq!(desk.control(2, "pause")["status"], "ok");
+    let second = work(
+        &desk,
+        1,
+        &Prepared::new([write("b", "list.txt", "pear"), say("Done.")]),
+        &tools,
+    );
+    assert_eq!(second["reply"]["files"][0]["version"], 2);
+    desk.reopen();
+    assert_eq!(desk.request(&request), accepted);
+    assert_eq!(desk.control(2, "resume")["status"], "ok");
+    let text = selected_text(&desk);
+    assert!(text.contains("apple") && !text.contains("pear"), "{text}");
+}
+
+// Use: a person selects two versions together. A real folder already has the
+// name Sandy would have used for the older version.
+#[test]
+fn two_selected_results_with_the_same_name_are_read_in_the_chosen_order() {
+    let desk = Desk::new();
+    let first = first_list(&desk);
+    desk.ask("Change it and sort the other list.", &[]);
+    let tools = sorts(&[("list.txt", "pear"), ("v1/list.txt", "cherry")]);
+    let second = work(&desk, 1, &Prepared::new([run("a"), say("Done.")]), &tools);
+    let selected = [
+        selected_result(&second["reply"]["files"][0]),
+        selected_result(&first["reply"]["files"][0]),
+        selected_result(&second["reply"]["files"][1]),
+    ];
+    assert_eq!(
+        desk.request(&selected_request(3, &selected))["status"],
+        "ok"
+    );
+    let text = selected_text(&desk);
+    let positions = ["pear", "apple", "cherry"].map(|word| text.find(word).expect(word));
+    assert!(positions.is_sorted(), "{text}");
+}
+
+// Misuse: a file ID is from another version or is unknown.
+#[test]
+fn a_selected_result_must_match_the_file_id_and_version() {
+    let desk = Desk::new();
+    let first = first_list(&desk);
+    for (key, value) in [("version", "2"), ("version", "01"), ("id", "gone")] {
+        let mut selected = selected_result(&first["reply"]["files"][0]);
+        selected[key] = value.into();
+        let reply = desk.request(&selected_request(2, &[selected]));
+        assert_eq!(reply["code"], "unavailable", "{reply}");
+    }
+    assert_eq!(desk.turns().len(), 1);
+}
+
+// Misuse: even with access to both chats, a result belongs to its own chat.
+#[test]
+fn a_selected_result_must_belong_to_the_same_chat() {
+    let desk = Desk::new();
+    let first = first_list(&desk);
+    desk.db()
+        .execute(
+            "INSERT INTO channels SELECT 'other',id,'Other' FROM workspace",
+            [],
+        )
+        .unwrap();
+    let mut session = sandy_core::ports::Session::owner();
+    session.grants.push("other".into());
+    let mut request = selected_request(2, &[selected_result(&first["reply"]["files"][0])]);
+    request["channelId"] = "other".into();
+    let reply = desk
+        .workspace()
+        .submit(&session, &serde_json::to_vec(&request).unwrap());
+    assert_eq!(serde_json::to_value(reply).unwrap()["code"], "unavailable");
+}
+
+// Fault: a job from a previous host names a version that does not match its ID.
+#[test]
+fn a_queued_selected_result_is_checked_again_before_use() {
+    let desk = Desk::new();
+    let first = first_list(&desk);
+    let request = selected_request(2, &[selected_result(&first["reply"]["files"][0])]);
+    let accepted = desk.request(&request);
+    assert_eq!(accepted["status"], "ok");
+    let id = accepted["receipt"]["message"]["messageId"]
+        .as_str()
+        .unwrap();
+    desk.db()
+        .execute(
+            "UPDATE messages SET parts=json_set(parts, '$[1].version', '2') WHERE id=?1",
+            [id],
+        )
+        .unwrap();
+    let turn = work(&desk, 1, &Prepared::new([]), &Bench::default());
+    assert_eq!(state(&turn), ("needs_review", "broken"));
+}
+
+// Fault: the person forgets the chosen result while another version remains.
+#[test]
+fn a_forgotten_selected_result_stops_the_job_before_calling_the_brain() {
+    let desk = Desk::new();
+    let tools = Bench::default();
+    let first = first_list(&desk);
+    desk.ask("Change it.", &[]);
+    work(
+        &desk,
+        1,
+        &Prepared::new([write("a", "list.txt", "pear"), say("Done.")]),
+        &tools,
+    );
+    let request = selected_request(3, &[selected_result(&first["reply"]["files"][0])]);
+    let accepted = desk.request(&request);
+    assert_eq!(accepted["status"], "ok");
+    let forgotten = desk.request(&json!({"protocol":{"major":1,"minor":0},"operation":"ForgetRequest","authorityGeneration":"1","channelId":"general","messageId":first["messageId"]}));
+    assert_eq!(forgotten["status"], "ok", "{forgotten}");
+    assert_eq!(desk.request(&request), accepted);
+    let turn = work(&desk, 1, &Prepared::new([]), &tools);
+    assert_eq!(state(&turn), ("needs_review", "broken"));
+}
+
+// Fault: the selected result is still listed, but its bytes have gone missing.
+#[test]
+fn a_missing_selected_result_stops_the_job_before_calling_the_brain() {
+    let desk = Desk::new();
+    let first = first_list(&desk);
+    let request = selected_request(2, &[selected_result(&first["reply"]["files"][0])]);
+    assert_eq!(desk.request(&request)["status"], "ok");
+    let object = desk
+        .root()
+        .join("files/objects")
+        .join(desk::upload::hex(b"apple"));
+    std::fs::remove_file(object).unwrap();
+    let turn = work(&desk, 1, &Prepared::new([]), &Bench::default());
+    assert_eq!(state(&turn), ("needs_review", "broken"));
+}
+
 // Use: two different files with one name in a chat keep both names apart.
 #[test]
 fn a_second_file_of_the_same_name_is_numbered() {
