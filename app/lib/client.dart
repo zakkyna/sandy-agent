@@ -506,8 +506,13 @@ class Brain {
     this.problem,
     this.availability,
     this.ways = const {},
+    this.guestOffer,
   });
   final Map<BrainMaker, WayFacts> ways;
+
+  /// The pinned guest offer for this workspace open, only while no AI is
+  /// connected. Null withholds the guest route.
+  final String? guestOffer;
   final BrainStatus status;
 
   /// Where the person signs in, while they do.
@@ -906,8 +911,12 @@ class WorkItem {
     this.until,
     this.goOnAt,
     this.questions = const [],
+    this.guest = false,
   });
   final String workId, state, revision;
+
+  /// Whether this work went out by the one-message guest route.
+  final bool guest;
 
   /// When the job started, and what it has finished since.
   final DateTime? began;
@@ -1307,6 +1316,8 @@ const _problems = {
   'charged': SignInProblem.charged,
 };
 
+final _guestOffer = RegExp(r'^kilo-free-text-v1:[0-9a-f]{32}$');
+
 Brain _brain(Object? json) {
   final brain = _as<Map<Object?, Object?>>(json);
   final status = switch (brain['state']) {
@@ -1318,6 +1329,14 @@ Brain _brain(Object? json) {
     _ => throw const FormatException('unknown state'),
   };
   final free = _as<Map<Object?, Object?>?>(brain['free']);
+  // An unknown version or a malformed value withholds the guest route.
+  final offer = _as<String?>(brain['guestOffer']);
+  final guestOffer =
+      (status == BrainStatus.missing || status == BrainStatus.signedOut) &&
+          offer != null &&
+          _guestOffer.hasMatch(offer)
+      ? offer
+      : null;
   final left = free == null ? null : _as<int>(free['left']);
   final used = free?['used'];
   final limit = free?['limit'];
@@ -1365,6 +1384,7 @@ Brain _brain(Object? json) {
         ? null
         : _problems[brain['problem']] ?? SignInProblem.failed,
     ways: ways,
+    guestOffer: guestOffer,
   );
 }
 
@@ -1533,6 +1553,7 @@ WorkItem _workItem(Map<Object?, Object?> item) {
     until: until == null ? null : DateTime.fromMillisecondsSinceEpoch(until),
     goOnAt: goOnAt == null ? null : DateTime.fromMillisecondsSinceEpoch(goOnAt),
     questions: questions,
+    guest: _as<bool?>(item['guest']) ?? false,
   );
 }
 

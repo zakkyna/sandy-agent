@@ -754,6 +754,7 @@ class Settings {
     this.enterAddsLine = false,
     this.suggestions = true,
     this.careful = false,
+    this.freeAi,
     String? deviceId,
     Map<String, Object?>? replies,
     Map<String, Object?>? editing,
@@ -776,6 +777,10 @@ class Settings {
 
   /// Sandy takes its time for the next request.
   bool careful;
+
+  /// The free route the person said yes to. Empty after "not now" or "turn
+  /// off", null before they were asked.
+  String? freeAi;
   final String deviceId;
 
   /// The companies the person lets have their voice, to turn it into text.
@@ -889,6 +894,7 @@ class DraftStore {
           enterAddsLine: map['enterAddsLine'] as bool? ?? false,
           suggestions: map['suggestions'] as bool? ?? true,
           careful: map['careful'] as bool? ?? false,
+          freeAi: map['freeAi'] as String?,
           deviceId: map['deviceId'] as String?,
           replies: (map['replies'] as Map?)?.cast(),
           editing: (map['editing'] as Map?)?.cast(),
@@ -903,6 +909,7 @@ class DraftStore {
     'enterAddsLine': settings.enterAddsLine,
     'suggestions': settings.suggestions,
     'careful': settings.careful,
+    'freeAi': settings.freeAi,
     'deviceId': settings.deviceId,
     'replies': settings.replies,
     'editing': settings.editing,

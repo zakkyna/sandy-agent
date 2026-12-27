@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 
 import 'client.dart';
 import 'draft.dart';
+import 'guest.dart' show guestRoute;
 import 'ports.dart';
 import 'transcript.dart';
 
@@ -132,6 +133,8 @@ class Outbox extends ChangeNotifier {
     this.onReply,
     this.onGone,
     this.generation,
+    this.freeRoute,
+    this.freeOffer,
   }) {
     requests.addAll(store.outbox().map(SavedRequest.new));
     _subscription = transfer?.updates.listen(_news);
@@ -141,6 +144,9 @@ class Outbox extends ChangeNotifier {
 
   /// The one that the chat named last. See [ChatReply.authorityGeneration].
   final String Function()? generation;
+
+  /// The free route with the person's yes, and the offer of this run.
+  final String? Function()? freeRoute, freeOffer;
   final SendHandler? onSend;
   final void Function(HostReply)? onReply;
 
@@ -372,12 +378,17 @@ class Outbox extends ChangeNotifier {
   /// again, and one that is ready leaves.
   bool resume(String key) {
     final r = _find(key);
-    if (r == null || _locked(r)) return false;
+    if (r == null || _locked(r) || held(r) && !canSignAgain(r)) return false;
     final files = r.files
         .where((f) => copyOf(r, f).state == CopyState.stopped)
         .toList();
     if (files.isEmpty && statusOf(r) != RequestStatus.saved) return false;
-    final json = _renew(_noted(r, true));
+    final noted = _noted(r, true);
+    final json = !isGuest(r)
+        ? _renew(noted)
+        : _spent(r)
+        ? _signed(noted)
+        : noted;
     if (!_write(requests, changed: r, json: json)) return false;
     r.json = json;
     r.wanted = true;
@@ -531,6 +542,52 @@ class Outbox extends ChangeNotifier {
           .map((f) => f.id)
           .toSet()
           .length;
+
+  static bool isGuest(SavedRequest r) => r.json['guest'] != null;
+
+  static String _route(Object? offer) => guestRoute(offer! as String);
+
+  static String _offerOf(SavedRequest r) =>
+      (r.json['guest']! as Map)['offer']! as String;
+
+  /// The program turned the grant down, or it was made for another run or
+  /// before a restore. It never goes again as it is.
+  bool _spent(SavedRequest r) {
+    if (!isGuest(r)) return false;
+    final now = generation?.call(), offer = freeOffer?.call();
+    return r._local['expired'] == true ||
+        now != null && r.json['authorityGeneration'] != now ||
+        // One that may have arrived is asked about under its old grant.
+        !r.handed && offer != null && offer != _offerOf(r);
+  }
+
+  /// The person's yes does not cover it now.
+  bool _off(SavedRequest r) =>
+      isGuest(r) && freeRoute != null && freeRoute!() != _route(_offerOf(r));
+
+  /// A guest message that does not go by itself.
+  bool held(SavedRequest r) => _off(r) || _spent(r);
+
+  /// Whether Send may sign it with this run's offer and let it go.
+  bool canSignAgain(SavedRequest r) {
+    final offer = freeOffer?.call();
+    return !_off(r) && offer != null && _route(offer) == _route(_offerOf(r));
+  }
+
+  /// The same words and message, as a new command under the offer of now.
+  Map<String, Object?> _signed(Map<String, Object?> json) {
+    final local = {...(json['local']! as Map).cast<String, Object?>()}
+      ..remove('expired')
+      ..remove('handed');
+    return {
+      ...json,
+      'commandId': newId(),
+      'authorityGeneration': generation?.call() ?? json['authorityGeneration'],
+      'guest': {...(json['guest']! as Map), 'offer': freeOffer!()},
+      'local': local,
+    };
+  }
+
   RequestStatus statusOf(SavedRequest r) {
     if (_editing != null && r.id == _editing) return RequestStatus.changing;
     if (r.sending) return RequestStatus.sending;
@@ -604,7 +661,10 @@ class Outbox extends ChangeNotifier {
   /// every one before it, as [_dispatch] sends them.
   bool goesWhenBack(SavedRequest request) {
     for (final r in requests) {
-      if (r.channel != request.channel || r.delivered || r.content == null) {
+      if (r.channel != request.channel ||
+          r.delivered ||
+          r.content == null ||
+          held(r)) {
         continue;
       }
       if ((!r.asked && !r.handed) ||
@@ -623,7 +683,7 @@ class Outbox extends ChangeNotifier {
     if (_starting) return;
     final channels = <String>{};
     for (final r in requests.toList()) {
-      if (r.delivered || r.content == null) continue;
+      if (r.delivered || r.content == null || held(r)) continue;
       // Only the first one of a channel that nobody has received may go.
       final first = channels.add(r.channel);
       if (_editing != null && r.id == _editing) continue;
@@ -668,13 +728,14 @@ class Outbox extends ChangeNotifier {
       _write(requests);
     } else if (reply is RefusedReply || reply is UpdateNeededReply) {
       // Written before a restore: nothing is wrong with it, and Send renews it.
-      if (reply case RefusedReply(code: 'expired')) {
-        reply = null;
-      }
+      // A guest grant is noted as spent, see [_spent].
+      final expired = reply is RefusedReply && reply.code == 'expired';
+      if (expired) reply = null;
       r.answer = reply;
       r.json = _marked(r, false);
       // Turned down, it does not go again by itself.
       r.json = _noted(r, false);
+      if (expired && isGuest(r)) (r.json['local']! as Map)['expired'] = true;
       _write(requests);
     } else if (reply != null && reply is! UnreachableReply) {
       final json = _marked(r, true);

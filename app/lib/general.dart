@@ -21,6 +21,7 @@ import 'dictation.dart';
 import 'draft.dart';
 import 'files.dart';
 import 'find.dart';
+import 'guest.dart';
 import 'l10n/app_localizations.dart';
 import 'outbox.dart';
 import 'menus.dart';
@@ -220,6 +221,7 @@ class GeneralScreenState extends State<GeneralScreen>
   TextSelection _seenSelection = const TextSelection.collapsed(offset: -1);
   bool _dirty = false;
   bool _saveFailed = false;
+
   _Notice? _notice;
 
   /// Why the program that does the work is not there. Null while it is.
@@ -238,6 +240,8 @@ class GeneralScreenState extends State<GeneralScreen>
       widget.store,
       transfer: widget.ports.transfer,
       generation: () => widget.settings.authorityGeneration,
+      freeRoute: () => widget.settings.freeAi,
+      freeOffer: () => _chat.brain?.guestOffer,
       onSend:
           widget.onSend ??
           (host == null ? null : (frozen) => submitPaced(host, frozen)),
@@ -1002,6 +1006,9 @@ class GeneralScreenState extends State<GeneralScreen>
   ChatEntry? get _running =>
       _chat.turns.where((turn) => turn.work?.state == 'running').firstOrNull;
 
+  /// No AI is connected and one plain message can be tried without one.
+  bool get _guest => _chat.brain?.guestOffer != null;
+
   /// ChatGPT takes no pace, so none is offered and none goes with a request.
   bool get _paced =>
       _chat.brain?.status != BrainStatus.ready ||
@@ -1350,16 +1357,54 @@ class GeneralScreenState extends State<GeneralScreen>
       setState(() => _picked = null);
       return _stay();
     }
-    final messageId = newId();
     final frozen = withReview(
       snapshot().freeze(
         commandId: newId(),
         authorityGeneration: widget.settings.authorityGeneration,
-        clientMessageId: messageId,
+        clientMessageId: newId(),
         pace: _paceName,
       ),
       choice,
     );
+    final offer = _chat.brain?.guestOffer;
+    if (offer == null) return _queueFrozen(frozen);
+    final text = guestText(frozen);
+    if (text == null) return unawaited(explainGuest(context));
+    if (widget.settings.freeAi != guestRoute(offer)) {
+      unawaited(_askThenSend(offer));
+      return;
+    }
+    _queueFrozen(guestSubmission(frozen, offer, text));
+  }
+
+  /// For who said "not now": the same page, and a yes sends what is written.
+  Future<void> _askThenSend(String offer) async {
+    final yes = await askGuest(context, browse: widget.ports.browse);
+    if (!mounted) return;
+    if (yes == false) _laterFree();
+    if (yes == true && _agreeFree(offer)) send();
+  }
+
+  /// The one yes: kept for this route, and searching goes with it.
+  bool _agreeFree(String offer) {
+    if (!_keepFree(guestRoute(offer))) return false;
+    unawaited(_controlSearch(true));
+    return true;
+  }
+
+  void _laterFree() => _keepFree('');
+
+  bool _keepFree(String route) {
+    final before = widget.settings.freeAi;
+    widget.settings.freeAi = route;
+    final kept = widget.store.saveSettings(widget.settings);
+    if (!kept) widget.settings.freeAi = before;
+    setState(() => _saveFailed = !kept || _saveFailed);
+    return kept;
+  }
+
+  /// Hands the frozen request to the outbox and clears the composer.
+  void _queueFrozen(Map<String, Object?> frozen) {
     // On disk first, so a stopped process cannot lose the words.
     _touch();
     flush();
@@ -1982,6 +2027,16 @@ class GeneralScreenState extends State<GeneralScreen>
     _focus.requestFocus();
   }
 
+  /// The words stand in the box to be checked and sent as a new message.
+  void _putBack(String words) {
+    final at = composer.text.length;
+    if (!composer.text.endsWith(words)) {
+      final gap = at == 0 || composer.text.endsWith('\n') ? '' : '\n';
+      composer.replaceRange(at, at, Content('$gap$words'));
+    }
+    _focus.requestFocus();
+  }
+
   void _quote(SavedRequest request) {
     final quoted = _selected[request.key] ?? '';
     if (quoted.isEmpty) return;
@@ -2484,6 +2539,14 @@ class GeneralScreenState extends State<GeneralScreen>
                 ),
                 _ => t.noConnections,
               }),
+            ),
+          if (brain.guestOffer case final offer?
+              when widget.settings.freeAi == guestRoute(offer))
+            MenuItemButton(
+              key: const Key('free-off'),
+              onPressed: _laterFree,
+              trailingIcon: Text(t.guestOff),
+              child: line(t.guestOn),
             ),
         ],
         builder: (context, menu, _) => _headerAction(
@@ -3038,6 +3101,27 @@ class GeneralScreenState extends State<GeneralScreen>
     final scale = MediaQuery.textScalerOf(context);
     final cramped = constraints.maxHeight < scale.scale(260);
     final tight = constraints.maxHeight < scale.scale(440);
+    final offer = _chat.brain?.guestOffer;
+    final asked = widget.settings.freeAi;
+    if (_freeOnly && asked != '' && asked != guestRoute(offer!)) {
+      return SingleChildScrollView(
+        padding: EdgeInsets.symmetric(
+          horizontal: math.max(24, (constraints.maxWidth - 480) / 2),
+          vertical: 24,
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            ?notice,
+            GuestOnboarding(
+              onAgree: () => _agreeFree(offer),
+              onLater: _laterFree,
+              browse: widget.ports.browse,
+            ),
+          ],
+        ),
+      );
+    }
     // Leave room for the explanation and the way out below the heading.
     final stalled = _chat.brain?.status == BrainStatus.unavailable;
     return CustomScrollView(
@@ -3077,7 +3161,11 @@ class GeneralScreenState extends State<GeneralScreen>
                   if (!tight) ...[
                     const SizedBox(height: 8),
                     Text(
-                      _dictation == null ? t.emptyHelpNoVoice : t.emptyHelp,
+                      _guest
+                          ? t.guestHelp
+                          : _dictation == null
+                          ? t.emptyHelpNoVoice
+                          : t.emptyHelp,
                       style: text.bodyLarge!.copyWith(color: c.ink2),
                     ),
                   ],
@@ -3384,7 +3472,8 @@ class GeneralScreenState extends State<GeneralScreen>
             ),
       tools: [
         _plusButton(context, desktop),
-        if (_paced) _paceButton(),
+        // The guest route takes no pace.
+        if (_paced && !_guest) _paceButton(),
         if (formats) _formatButton(context),
         if (long)
           _tool(
@@ -3923,6 +4012,7 @@ class GeneralScreenState extends State<GeneralScreen>
     onSave: widget.ports.keep == null ? null : (file) => _keep(turn, file),
     onShow: _showSaved,
     onControl: _control,
+    onAgain: _putBack,
     onUnfold: (what) {
       // What is pressed stays under the hand. A long list has its button below
       // it, so when it is folded what follows it stays.
@@ -3984,10 +4074,21 @@ class GeneralScreenState extends State<GeneralScreen>
     if (status != BrainStatus.ready) _connected = false;
   }
 
+  /// The free route is what there is, and no way to connect is being read.
+  bool get _freeOnly {
+    final brain = _chat.brain;
+    return brain?.guestOffer != null &&
+        _way == null &&
+        !_options &&
+        brain!.attempt == null &&
+        brain.problem == null;
+  }
+
   Widget? _connectCard() {
     final brain = _chat.brain;
     if (brain == null) return null;
     if (brain.status == BrainStatus.ready && !_connected) return null;
+    if (_freeOnly) return null;
     return ConnectCard(
       key: _cardKey,
       brain: brain,
@@ -4385,6 +4486,12 @@ class GeneralScreenState extends State<GeneralScreen>
         if (had != text.isNotEmpty) setState(() {});
       },
       onEdit: () => _editRequest(request),
+      // The words are in the box, and saved, before the row goes.
+      onPutBack: () {
+        _putBack(request.content!.text);
+        _removeRequest(request);
+        _focus.requestFocus();
+      },
       onRemove: () => _removeRequest(request),
       node: _node,
       onMenu: _fileMenu,

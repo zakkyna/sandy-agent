@@ -358,6 +358,7 @@ class ChatTurn extends StatelessWidget {
     required this.onSave,
     required this.onShow,
     required this.onControl,
+    this.onAgain,
     required this.onUsage,
     required this.onUnfold,
     required this.onAll,
@@ -419,6 +420,9 @@ class ChatTurn extends StatelessWidget {
   /// Shows a saved place in its folder.
   final ValueChanged<String> onShow;
   final void Function(WorkItem work, WorkControl control) onControl;
+
+  /// Puts the words of a guest message without an answer back into the box.
+  final ValueChanged<String>? onAgain;
 
   /// Asked for where something folded is pressed, named as in [Chat.unfolded].
   final ValueChanged<Object> onUnfold;
@@ -546,7 +550,9 @@ class ChatTurn extends StatelessWidget {
               below(_Sources(sources, onSource), gap: 16),
             below(
               Text(
-                didWords(t, reply.did, reply.web),
+                work?.guest ?? false
+                    ? t.guestDid
+                    : didWords(t, reply.did, reply.web),
                 key: const Key('did'),
                 style: text.bodySmall!.copyWith(color: c.muted),
               ),
@@ -699,6 +705,17 @@ class ChatTurn extends StatelessWidget {
       return WorkLine(t.workPending);
     }
     final stop = ('stop', t.stopWork, () => onControl(work, WorkControl.stop));
+    // A guest message is one plain text part.
+    final again = (
+      'again',
+      t.guestPutBack,
+      () => onAgain?.call(
+        [
+          for (final part in turn.parts)
+            if (part case {'text': final String words}) words,
+        ].join(),
+      ),
+    );
     final place = [
       work.revision,
       for (final q in work.questions) q.questionId,
@@ -711,6 +728,12 @@ class ChatTurn extends StatelessWidget {
       'pending' => WorkLine(t.workPending, steps: [cancel]),
       'pending_inputs' => WorkLine(t.workPendingInputs, steps: [cancel]),
       'interrupted' => WorkLine(t.workInterrupted, steps: [stop]),
+      // The program never resumes or repeats a guest message.
+      'paused' || 'needs_review' when work.guest => WorkLine(
+        t.guestFailed,
+        attention: true,
+        steps: [again],
+      ),
       'paused' => WorkLine(
         t.workPaused,
         steps: [
