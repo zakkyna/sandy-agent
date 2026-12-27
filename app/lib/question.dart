@@ -3,7 +3,9 @@
 library;
 
 import 'dart:async';
+import 'dart:math' as math;
 
+import 'package:flutter/rendering.dart';
 import 'package:intl/intl.dart' show NumberFormat;
 import 'package:material_ui/material_ui.dart';
 
@@ -15,12 +17,18 @@ import 'theme.dart';
 /// A press that was meant for something else cannot answer a question that just
 /// appeared, or moved, under it.
 class PressDelay {
+  PressDelay({this.onReady});
+
+  final VoidCallback? onReady;
   Timer? _timer;
   bool ready = false;
   void wait() {
     _timer?.cancel();
     ready = false;
-    _timer = Timer(const Duration(milliseconds: 500), () => ready = true);
+    _timer = Timer(const Duration(milliseconds: 500), () {
+      ready = true;
+      onReady?.call();
+    });
   }
 
   void dispose() => _timer?.cancel();
@@ -69,7 +77,8 @@ class QuestionCard extends StatefulWidget {
 }
 
 class _QuestionCardState extends State<QuestionCard> {
-  final _delay = PressDelay();
+  late final _delay = PressDelay(onReady: () => setState(() {}));
+  final _scope = GlobalKey();
 
   @override
   void initState() {
@@ -91,6 +100,26 @@ class _QuestionCardState extends State<QuestionCard> {
 
   void _answer(bool yes) {
     if (_delay.ready) widget.onAnswer(yes);
+  }
+
+  /// Tab can arrive from below. Show the scope of consent with the focused
+  /// answer and keep the answer clear of the floating scroll button.
+  void _showScope(bool focused) {
+    if (!focused) return;
+    final button = FocusManager.instance.primaryFocus?.context
+        ?.findRenderObject();
+    final note = _scope.currentContext?.findRenderObject();
+    final scroll = Scrollable.maybeOf(context)?.position;
+    if (button == null || note == null || scroll == null) return;
+    final view = RenderAbstractViewport.of(button);
+    final start = view.getOffsetToReveal(note, 0).offset;
+    final end = view.getOffsetToReveal(button, 1).offset;
+    final top = view.getOffsetToReveal(button, 0).offset;
+    final clear = math.min(top, end + kMinInteractiveDimension + 8);
+    final target = math
+        .max(clear, math.min(scroll.pixels, start))
+        .clamp(scroll.minScrollExtent, scroll.maxScrollExtent);
+    if (target != scroll.pixels) scroll.jumpTo(target);
   }
 
   @override
@@ -153,6 +182,8 @@ class _QuestionCardState extends State<QuestionCard> {
               style: body,
             ),
           ),
+          if (question.why == Why.first)
+            below(Text(t.askedOnce, key: _scope, style: body)),
         ],
       ),
       AddressQuestion() => (
@@ -194,11 +225,18 @@ class _QuestionCardState extends State<QuestionCard> {
     final search = question is SearchQuestion;
     // Both answers look alike: neither is the one Sandy would rather have.
     final style = questionButtonStyle(context);
-    Widget button(bool yes, String word) => TextButton(
-      key: Key('${yes ? 'yes' : 'no'}-${question.questionId}'),
-      style: style,
-      onPressed: widget.resting ? null : () => _answer(yes),
-      child: Text(word, textAlign: TextAlign.center),
+    // Check the start of a press too. Discard a gesture still in progress
+    // when a language change or a different group moves the answers.
+    Widget button(bool yes, String word) => AbsorbPointer(
+      key: ValueKey((yes, widget.place, t.localeName)),
+      absorbing: !_delay.ready,
+      child: TextButton(
+        key: Key('${yes ? 'yes' : 'no'}-${question.questionId}'),
+        style: style,
+        onFocusChange: question.why == Why.first ? _showScope : null,
+        onPressed: widget.resting ? null : () => _answer(yes),
+        child: Text(word, textAlign: TextAlign.center),
+      ),
     );
     final yes = button(true, search ? t.yesSearch : t.yesOpenPage);
     final no = button(false, search ? t.noSearch : t.noOpenPage);
@@ -271,8 +309,6 @@ class _QuestionCardState extends State<QuestionCard> {
                         ),
                         8,
                       ),
-                    if (question.why == Why.first)
-                      below(Text(t.askedOnce, style: muted)),
                     if (question case AddressQuestion(:final address))
                       below(
                         SelectableText(

@@ -281,7 +281,7 @@
   "filesStay": "File Anda tidak dikirim.",
   "yesSearch": "Ya, cari",
   "noSearch": "Tidak, jawab tanpa mencari",
-  "askedOnce": "Setelah Anda jawab ya, Sandy tidak menanyakan ini lagi. Pencarian bisa dimatikan lewat tombol +.",
+  "askedOnce": "Izin untuk layanan ini berlaku di semua obrolan. Matikan pencarian lewat tombol +.",
   "openPageAt": "Buka halaman di {site}?",
   "composedBy": "Alamat ini tidak ada di pesan Anda. Sandy menyusunnya atau membacanya di suatu tempat.",
   "standsIn": "Alamat ini ada di {file}",

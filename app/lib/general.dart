@@ -480,8 +480,14 @@ class GeneralScreenState extends State<GeneralScreen>
   }
 
   void _focused() {
-    if (!_focus.hasFocus) _holdEnter = false;
-    if (!_focus.hasFocus && picker.isOpen) _closePicker();
+    if (_focus.hasFocus) return;
+    _holdEnter = false;
+    if (picker.isOpen) _closePicker();
+    // A touch left the caret in place. Close the menu if the keyboard
+    // moves on, so it cannot operate controls covered by the menu.
+    for (final menu in [_plus, _pace, _format, _menu]) {
+      if (menu.isOpen) menu.close();
+    }
   }
 
   void _touch() {
@@ -1752,7 +1758,14 @@ class GeneralScreenState extends State<GeneralScreen>
                       maxScaleFactor: 1.4,
                       child: _header(context),
                     ),
-                    Expanded(child: main),
+                    // The language menu is attached to the header. Keep the
+                    // answers it covers out of the screen reader's choices.
+                    Expanded(
+                      child: ExcludeSemantics(
+                        excluding: _menu.isOpen,
+                        child: main,
+                      ),
+                    ),
                   ],
                 );
               },
@@ -1969,7 +1982,7 @@ class GeneralScreenState extends State<GeneralScreen>
                   _noHelper != null,
               style: _headerButton(context),
             ),
-          _languageMenu(context),
+          Semantics(container: true, child: _languageMenu(context)),
         ],
       ),
     );
@@ -1985,10 +1998,11 @@ class GeneralScreenState extends State<GeneralScreen>
     required VoidCallback onPressed,
   }) {
     final style = _headerButton(context);
-    final sign = Icon(icon, size: 20);
+    final sign = Icon(icon, size: 20, semanticLabel: short ? label : null);
     return short
         ? Tooltip(
             message: label,
+            excludeFromSemantics: true,
             child: TextButton(
               key: key,
               style: style,
@@ -3134,6 +3148,8 @@ class GeneralScreenState extends State<GeneralScreen>
     // end an active composition just to change the language of the controls.
     return RawMenuAnchor(
       controller: _menu,
+      onOpen: () => setState(() {}),
+      onClose: () => setState(() {}),
       overlayBuilder: (context, info) => MenuPanel(
         info,
         child: SingleChildScrollView(
