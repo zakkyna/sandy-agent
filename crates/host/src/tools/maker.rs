@@ -20,6 +20,8 @@ const LIMIT: Duration = Duration::from_secs(45);
 const LARGEST: u64 = 100_000_000;
 /// The pages of a made PDF that come back as pictures.
 const SHOWN: u64 = 3;
+/// The sheets of a film that come back, twelve to a picture, as the helper draws them.
+const FILM_SHOWN: u64 = 36;
 /// One render at a time: each takes much memory.
 static ONE: Mutex<()> = Mutex::new(());
 /// Said when it was stopped after it had to wait for another page: with the
@@ -185,7 +187,7 @@ fn film(
     sound: Option<&Path>,
     seconds: f64,
     stop: &dyn Cancellation,
-) -> Result<(Value, Vec<u8>), String> {
+) -> Result<(Value, Vec<u8>, Vec<Picture>), String> {
     let program = beside()
         .filter(|p| p.is_file())
         .ok_or("Sandy's maker is missing.")?;
@@ -251,7 +253,16 @@ fn film(
     if !size.is_file() || size.len() > LARGEST {
         return Err("Nothing was made: the file is larger than 100 MB.".into());
     }
-    Ok((info, fs::read(output).map_err(|e| e.to_string())?))
+    let sheets = (0..)
+        .map_while(|i| fs::read(out.join(format!("sheets-{i}.jpg"))).ok())
+        .map(|bytes| Picture {
+            name: String::new(),
+            media_type: "image/jpeg".into(),
+            bytes,
+        })
+        .collect();
+    let bytes = fs::read(output).map_err(|e| e.to_string())?;
+    Ok((info, bytes, sheets))
 }
 
 /// Takes away what a render left when Sandy itself was killed during it.
@@ -449,7 +460,7 @@ pub(super) fn make_document(
         file: &file,
         job: trusted(&job.root, &file),
     };
-    let (info, pdf_or_picture) = render(
+    let (mut info, made) = render(
         page,
         if kind == "mp4" { "pdf" } else { &kind },
         if kind == "mp4" { "Film" } else { paper },
@@ -466,38 +477,44 @@ pub(super) fn make_document(
         }
     })?;
     let pages = info["pages"].as_u64().unwrap_or(1);
-    let (film_info, bytes) = if kind == "mp4" {
+    let (film, bytes) = if kind == "mp4" {
+        // Nobody prints it.
+        info["edge"] = false.into();
         if pages > 200 || (pages as f64) * seconds > 600.0 {
             return Err("Film is limited to 200 sheets and 10 minutes.".into());
         }
-        let (details, bytes) =
-            film(&pdf_or_picture, sound.as_deref(), seconds, stop).map_err(|why| {
+        let (details, bytes, sheets) =
+            film(&made, sound.as_deref(), seconds, stop).map_err(|why| {
                 if fs::symlink_metadata(&path).is_ok_and(|found| found.is_file()) {
                     format!("{why} out/{name} is still the earlier draft, without this change.")
                 } else {
                     why
                 }
             })?;
-        (Some(details), bytes)
+        (Some((details, sheets)), bytes)
     } else {
-        (None, pdf_or_picture.clone())
+        (None, made)
     };
     // Whatever is there, also a link, goes; the new file is not reached through it.
     let _ = fs::remove_file(&path);
     fs::File::create_new(&path)
         .and_then(|mut file| file.write_all(&bytes))
         .map_err(|e| format!("{name} could not be saved: {e}"))?;
-    let what = if let Some(film) = &film_info {
+    let what = if let Some((film, _)) = &film {
+        let (long, heard) = (film["seconds"].as_f64(), film["sound"].as_f64());
+        let (long, heard) = (long.unwrap_or(0.0), heard.unwrap_or(0.0));
+        let sound = if heard == 0.0 {
+            "without sound".to_string()
+        } else if heard > long + 0.5 {
+            format!("with sound: its {heard:.1} seconds fade out where the film ends")
+        } else if heard < long - 0.5 {
+            format!("with sound for the first {heard:.1} seconds, then silent")
+        } else {
+            "with sound from beginning to end".to_string()
+        };
         format!(
-            "{pages} sheets, {} seconds, {} x {} pixels, {}",
-            film["seconds"],
-            film["width"],
-            film["height"],
-            if film["sound"] == true {
-                "with sound"
-            } else {
-                "without sound"
-            }
+            "{pages} sheets, {long} seconds, {} x {} pixels, {sound}",
+            film["width"], film["height"]
         )
     } else if kind == "png" {
         format!("a picture of {} x {} pixels", info["width"], info["height"])
@@ -512,31 +529,32 @@ pub(super) fn make_document(
         )
     };
     let mut text = format!("Saved out/{name}: {what}.{}", wrong(&info));
-    let preview = if kind == "mp4" {
-        tempfile::Builder::new()
-            .suffix(".pdf")
-            .tempfile()
-            .ok()
-            .and_then(|mut file| file.write_all(&pdf_or_picture).ok().map(|()| file))
+    let pictures = if let Some((_, mut sheets)) = film {
+        for (sheet, first) in sheets.iter_mut().zip((1..).step_by(12)) {
+            let last = pages.min(first + 11);
+            sheet.name = format!("out/{name}, sheets {first} to {last}");
+        }
+        text.push_str("\nIts sheets come with this, twelve to a picture in rows from left to right. Check them against what was asked.");
+        if pages > FILM_SHOWN {
+            text.push_str(&format!(
+                "\nSheets {} to {pages} are not shown.",
+                FILM_SHOWN + 1
+            ));
+        }
+        sheets
     } else {
-        None
+        let pictures = looks(job, name, &path, pages.min(SHOWN), stop);
+        if !pictures.is_empty() {
+            text.push_str("\nHow it looks comes with this. Check it against what was asked.");
+        }
+        if pages > SHOWN {
+            text.push_str(&format!(
+                "\nPages {} to {pages} are not shown: read_file with look=true and page=N shows one.",
+                SHOWN + 1
+            ));
+        }
+        pictures
     };
-    let pictures = looks(
-        job,
-        name,
-        preview.as_ref().map_or(path.as_path(), |file| file.path()),
-        pages.min(SHOWN),
-        stop,
-    );
-    if !pictures.is_empty() {
-        text.push_str("\nHow it looks comes with this. Check it against what was asked.");
-    }
-    if pages > SHOWN && kind != "mp4" {
-        text.push_str(&format!(
-            "\nPages {} to {pages} are not shown: read_file with look=true and page=N shows one.",
-            SHOWN + 1
-        ));
-    }
     Ok(Outcome::Done {
         text,
         pictures,

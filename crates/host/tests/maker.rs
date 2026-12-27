@@ -818,10 +818,16 @@ mod mac {
         wav.resize(wav.len() + samples as usize * 2, 0);
         fs::write(job.path("attached/sound.wav"), wav).unwrap();
         let html = "<style>@page{margin:0}body{margin:0}img{width:100%;height:100vh;break-after:page}</style><img src='attached/0.bmp'><img src='attached/1.bmp'><img src='attached/2.bmp'>";
-        for seconds in [2, 4] {
+        for (seconds, sound) in [
+            (
+                2,
+                "with sound: its 14.0 seconds fade out where the film ends",
+            ),
+            (6, "with sound for the first 14.0 seconds, then silent"),
+        ] {
             let (text, pictures, _) = job.done("make_document", json!({"name":"film.mp4", "html":html, "seconds":seconds, "sound":"attached/sound.wav"}));
             assert!(
-                text.contains("3 sheets") && text.contains("with sound"),
+                text.contains("3 sheets") && text.contains(sound) && !text.contains("printer"),
                 "{text}"
             );
             let duration: f64 = text
@@ -834,7 +840,8 @@ mod mac {
                 .parse()
                 .unwrap();
             assert!((duration - f64::from(seconds * 3)).abs() < 0.2, "{text}");
-            assert_eq!(pictures.len(), 3, "{text}");
+            assert_eq!(pictures.len(), 1, "{text}");
+            assert_eq!(pictures[0].name, "out/film.mp4, sheets 1 to 3");
             assert_eq!(
                 Toolbox::new()
                     .open(&job.path("out/film.mp4"), &never())

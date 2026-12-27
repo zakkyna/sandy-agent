@@ -1132,9 +1132,11 @@ func makeFilm(pdf path: String, sound: String, output: String, seconds: Double) 
     var reader: AVAssetReader?
     var audioOutput: AVAssetReaderOutput?
     var audioInput: AVAssetWriterInput?
+    var soundSeconds = 0.0
     if sound != "-" {
         let asset = AVURLAsset(url: URL(fileURLWithPath: sound))
         guard let track = asset.tracks(withMediaType: .audio).first, asset.duration.isNumeric, asset.duration.seconds > 0 else { fail("sound must be a readable sound file") }
+        soundSeconds = asset.duration.seconds
         do { reader = try AVAssetReader(asset: asset) } catch { fail("sound cannot be read") }
         let output = AVAssetReaderAudioMixOutput(audioTracks: [track], audioSettings: [AVFormatIDKey: kAudioFormatLinearPCM, AVSampleRateKey: 44100, AVNumberOfChannelsKey: 2, AVLinearPCMBitDepthKey: 16, AVLinearPCMIsFloatKey: false, AVLinearPCMIsNonInterleaved: false])
         if asset.duration > duration {
@@ -1158,6 +1160,7 @@ func makeFilm(pdf path: String, sound: String, output: String, seconds: Double) 
     var frame = 0
     var lastPage = -1
     var still: CVPixelBuffer?
+    var overviews: [CGContext] = []
     video.requestMediaDataWhenReady(on: videoQueue) {
         while video.isReadyForMoreMediaData && frame < frames {
             let number = min(pdf.pageCount - 1, Int(Double(frame) / 25 / seconds))
@@ -1173,6 +1176,19 @@ func makeFilm(pdf path: String, sound: String, output: String, seconds: Double) 
                 context.scaleBy(x: factor, y: factor)
                 context.translateBy(x: -bounds.origin.x, y: -bounds.origin.y)
                 page.draw(with: .mediaBox, to: context)
+                // Up to twelve sheets on a picture, in rows of three, for a look at them.
+                if number < 36, let image = context.makeImage() {
+                    let row = (number % 12) / 3, gap = 8, cw = 640 * w / 1920, ch = 640 * h / 1920
+                    if number % 12 == 0 {
+                        let rows = (min(12, pdf.pageCount - number) + 2) / 3
+                        guard let overview = CGContext(data: nil, width: 3 * (cw + gap) + gap, height: rows * (ch + gap) + gap, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipFirst.rawValue) else { fail("the sheets cannot be drawn") }
+                        overview.setFillColor(gray: 0.5, alpha: 1); overview.fill(CGRect(x: 0, y: 0, width: overview.width, height: overview.height))
+                        overviews.append(overview)
+                    }
+                    let overview = overviews[number / 12]
+                    overview.interpolationQuality = .high
+                    overview.draw(image, in: CGRect(x: gap + number % 3 * (cw + gap), y: overview.height - (row + 1) * (ch + gap), width: cw, height: ch))
+                }
                 CVPixelBufferUnlockBaseAddress(buffer, [])
                 still = buffer; lastPage = number
             }
@@ -1202,7 +1218,10 @@ func makeFilm(pdf path: String, sound: String, output: String, seconds: Double) 
     guard abs(size.width) >= 2, abs(size.height) >= 2, abs(size.width) <= 1920, abs(size.height) <= 1920, Int(abs(size.width)) % 2 == 0, Int(abs(size.height)) % 2 == 0 else { fail("the finished film has an invalid size") }
     let hasSound = !result.tracks(withMediaType: .audio).isEmpty
     guard sound == "-" || hasSound else { fail("the finished film has no sound track") }
-    let info: [String: Any] = ["seconds": track.timeRange.duration.seconds, "width": abs(size.width), "height": abs(size.height), "sound": hasSound]
+    for (i, overview) in overviews.enumerated() {
+        guard let image = overview.makeImage(), let jpeg = NSBitmapImageRep(cgImage: image).representation(using: .jpeg, properties: [.compressionFactor: 0.8]), (try? jpeg.write(to: url.deletingLastPathComponent().appendingPathComponent("sheets-\(i).jpg"))) != nil else { fail("the sheets cannot be drawn") }
+    }
+    let info: [String: Any] = ["seconds": track.timeRange.duration.seconds, "width": abs(size.width), "height": abs(size.height), "sound": soundSeconds]
     guard let data = try? JSONSerialization.data(withJSONObject: info), let text = String(data: data, encoding: .utf8) else { fail("film information cannot be read") }
     print(text)
 }
