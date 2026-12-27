@@ -95,6 +95,8 @@ Candidate sources include [Codex account limits](https://learn.chatgpt.com/docs/
 
 ### Choose the worker and model
 
+The [implementation plan](../plans/2026-12-27-sandy-agent-orchestration.md) puts installed agent execution in M3, recovery in M4 and individual and combined acceptance checks in M5.
+
 First decide what needs a program, what needs judgment and what needs a capable agent. If Sandy has the tools, a model can suggest actions for Sandy to perform. Choose an external agent when it provides a needed capability and Sandy can enforce its boundaries. Identify the actual app, model, account, data recipients and shared allowance. Keep a reservation against the shared allowance before dispatch. Initially serialize work against each allowance, including retries and reviews. Independent reads on separate copies may run together across independent resources. Give one writer the final result. An agent cannot give itself new helpers, access or budget.
 
 Give each step a job ID, revision, purpose, minimum input, approved scope, usage ceiling, expected result and check. A worker returns a proposed result, evidence and unfinished work. Replacement increments the revision. An unfinished draft remains a draft. A late completion cannot overwrite a newer version. A pending external action with an unknown outcome must be reconciled before it is delegated again.

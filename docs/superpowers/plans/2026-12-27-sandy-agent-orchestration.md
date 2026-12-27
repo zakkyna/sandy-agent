@@ -1,0 +1,96 @@
+# Native AI agent orchestration implementation plan
+
+**Goal.** A person asks once in the main chat. Sandy can run an eligible agent on their computer, check the result, and continue with another authorized agent without asking them to coordinate sessions or repeat the task.
+
+**Architecture.** Sandy owns the conversation, plan, permissions, quota, work journal and final answer. A model may propose a plan. A local agent is a separate process that may use tools of its own. The Rust host must be able to observe, limit and stop that process. Flutter presents the same job in the main chat and in an optional project or channel.
+
+**Stack and scope.** Rust, SQLite, the existing Flutter client and supervised local processes. This is part of [M3](2026-12-23-sandy-agent-m3.md#run-and-coordinate-installed-agents), [M4](2026-12-23-sandy-agent-m4.md#t17-reconcile-uncertainty-across-revisions-and-restores) and [M5](2026-12-23-sandy-agent-m5.md#t21b-expanded-decision). The design references are [coordination](../specs/2026-12-27-sandy-coordination-design.md) and [continuous context](../specs/2026-12-27-sandy-continuous-context.md). Follow the [existing review procedure](2026-12-23-sandy-agent.md#how-to-run-a-task) for each slice.
+
+## What exists and what must change
+
+As of 27 December 2026, the implementation under review at `0482ddb` exposes services, a limited second opinion and allowance information. `Brain::next_at` supplies a model step. `agent::run` advances one job through `once`. A tool call returns to the host for approval and recording. This does not make the service a controllable agent. `BrainMaker::Chatgpt` is not a Codex process. Importing instructions or listing an installed application confers no authority to run it.
+
+The three primary acceptance targets are **Codex, Claude Code and Antigravity**. Implement the common controls once. Verify each route independently, including the account path and model actually used. The order below starts with the interface that exposes explicit turn state and approval requests. It gives no vendor a permanent advantage in automatic selection.
+
+| Target | Connection to implement and evidence to obtain |
+|---|---|
+| Codex | Start [Codex app server](https://learn.chatgpt.com/docs/app-server) over local standard input and output. Correlate thread and turn events, approvals, interruption, actual model and completion. Use a new isolated thread for each new scope. |
+| Claude Code | Evaluate the [programmatic interface](https://code.claude.com/docs/en/headless) under [Anthropic's integration terms](https://code.claude.com/docs/en/legal-and-compliance). Use only an eligible product integration and an enforceable budget. Never collect consumer sign-in tokens, borrow personal sessions or promise subscription reuse. Unavailable under current terms or cost limits is a valid recorded result. |
+| Antigravity | Use the documented [ACP server](https://antigravity.google/docs/ide/extensions/acp/). Check [protocol negotiation](https://agentclientprotocol.com/protocol/initialization), isolated session creation, updates, approvals and cancellation on the installed version. A protocol handshake alone says nothing about tool restrictions. |
+| DeepSeek Harness, Kimi Code and OpenCode | Extend the ACP path only where [the individual implementation](../specs/2026-12-27-sandy-coordination-design.md#choose-the-worker-and-model) supports it. Keep a separate capability and test record per product. Each follows the same promotion criteria. |
+
+**Local interface check on 27 December 2026, outside Sandy.** On one Apple silicon Mac with empty temporary profiles, Codex 0.174.0 answered initialization and Antigravity CLI 1.6.4 answered ACP v1 initialization. Claude Code 2.1.318 listed structured output in help. OpenCode 2.4.2 listed ACP but its server exited before reporting readiness under these restrictions. No prompt, project, account or inference was used. Reproduce with the installed version and help commands, then initialize the two documented local transports in empty profiles and close before creating a session. None of these observations count as a working Sandy integration.
+
+## Rules for every slice
+
+- Ordinary chat remains useful with no connected external agent. Use built-in tools for work they can check directly. The person never needs to pick a team or understand a protocol. Show the reason only if it changes their decision or they open **AI Agents**.
+- Filter by capability and data scope, then cost and available capacity, before ranking. Recheck immediately before each dispatch and effect. The extra-spend default is zero. A logged-in application can still use credits. If the cost cannot be bounded, keep the draft and explain the block.
+- Give the agent a temporary working copy containing only approved inputs. Isolate its environment, configuration, tools, network destinations and descendants. Do not inherit unrelated project hooks, plug-ins, account material or prior sessions. A local executable can send data online. Name the actual recipients before sharing.
+- Sandy must mediate any access beyond that copy and any consequential action. When enforcement is impossible, limit the route to a proven narrower capability or withhold it. The original stays unchanged. Only the host validates and publishes the proposed result. A worker cannot grant access, install helpers, launch another agent or approve delivery. Route an approved tool setup through [T15a](2026-12-23-sandy-agent-m3.md#t15a-find-set-up-and-use-the-right-tools) and verify its actual capability before assigning work.
+- Share the job limits across **all** child work, including planning, retries, review and replacements. All attempts together have at most 60 tool calls and 15 minutes. A new session does not reset either limit. A route whose internal activity cannot be bounded cannot perform tool work.
+- An import, a saved way, a schedule and a connection are four separate things. A routine may reuse the existing grant within its exact scope. A new recipient, project, action or cost needs a new decision. After revocation or restore, invalidate old work before considering a new run.
+
+## Review focus
+
+One remaining shared request must not be spent twice. A late worker must not replace a correction. A new service must not inherit the first recipient's grant. A lost response must not duplicate a delivery. A project lock must survive language changes, restarts and quota exhaustion. The tests below cover these failures.
+
+## M3 implementation order
+
+Each checkbox represents work still to do. Add the named test first, demonstrate the failure, implement the smallest slice, rerun the focused tests and commit the verified change on its own branch. Under `crates/host/tests`, run a named Rust test with `cargo test --locked -p sandy-host --test native_agents <name> -- --exact`. Run the Dart checks from `app` with `flutter test test/agents_test.dart test/limits_test.dart test/language_test.dart`. Keep live trials opt-in and separate from credential-free CI.
+
+### 1. Discover and connect a specific installation
+
+- [ ] In `crates/host/tests/native_agents.rs` add `discovery_does_not_start_work`. Fixtures include an unknown executable, two versions and one signed-out application. Assert zero inference, zero automatic installs and no private profile reads. Duplicate entries must not grant two separate balances.
+- [ ] Add `crates/host/src/agents/mod.rs` and the first discovery adapter in `crates/host/src/agents/codex.rs`. Check trusted installation metadata and version support before any probe. Do not execute arbitrary files found on the search path. Record a connection ID, installation fingerprint, supported capabilities, eligibility, model availability, account scope and allowance reference. Recheck after upgrades, sign-out or removal.
+- [ ] Extend `crates/core/src/protocol_chat.rs`, `crates/host/src/store/control.rs`, `app/lib/client.dart` and `app/lib/general.dart`. Introduce list, add, inspect, reconnect and remove operations. Add language strings in `app/lib/l10n/app_en.arb` and `app/lib/l10n/app_id.arb`. Distinguish detected, connected, eligible, limited and unavailable. Keep the first screen focused on the message.
+- [ ] Add `app/test/agents_test.dart` and extend `app/test/protocol_test.dart`. Verify older clients can read compatible state, unsupported actions fail closed, and changing language preserves the selected installation and unsent draft. Check the rendered 320-wide view at 200% text and a desktop window.
+
+### 2. Make one real Codex run from chat possible
+
+- [ ] Add `one_scoped_turn_produces_one_checked_result` and `denied_access_starts_no_worker`. Use a controlled subprocess in CI. Verify a change to a staged copy, an untouched original, a single accepted result and a journal entry with the actual producer. A denied data transfer must produce zero sends.
+- [ ] In `crates/core/src/agent.rs` define a small worker contract alongside `Brain`. Start with `start(assignment) -> run_id`, `poll(run_id) -> event` and `cancel(run_id)`. An assignment binds the job revision, step, attempt, exact model and connection, grant version, allowed effects, input versions, deadline, allowance reservation and expected check. An event carries a run ID and sequence, with progress, a permission request, usage, proposed output, failure or confirmed exit.
+- [ ] In `crates/host/src/store/journal.rs` and the next ordered migration under `crates/host/src/store/migrations`, atomically record intent and reserve capacity before launch. Bind every event to the current attempt. Persist the last accepted checkpoint, any outstanding effect and its receipt. Keep unresolved usage reserved through restart.
+- [ ] Wire `crates/host/src/agents/codex.rs` into `crates/host/src/agent.rs`. Keep the current loop as the sole coordinator. Require the existing gate before an effect, inspect the actual file or patch independently and present the result in the originating chat. Decline a version that cannot enforce the required restrictions.
+- [ ] Implement `stop_invalidates_a_late_agent_result` and `restart_does_not_repeat_a_started_turn` before a real trial. Invalidate first, interrupt the entire worker, confirm it stopped and reconcile any pending effect. Retain the last checked result. If exit is uncertain, keep further writes blocked. Run the same path with a real eligible Codex installation and a fictional project. Record the diff, check, cancellation and behavior after reopening Sandy.
+
+### 3. Add independent connectors
+
+- [ ] In `crates/host/tests/native_agents.rs`, add `claude_code_honors_the_same_scope` and `antigravity_honors_the_same_scope`. Reuse the previous lifecycle assertions and add wrong model, unexpected tool request, revoked grant, malformed event, closed process and cancellation cases.
+- [ ] Add `crates/host/src/agents/claude_code.rs` for a permitted programmatic path. Validate structured events, actual model and terminal status. A plan that cannot be used for a third-party product remains unavailable. Never fall back to inherited billing.
+- [ ] Add `crates/host/src/agents/acp.rs` for Antigravity. Negotiate the installed protocol, restrict the workspace and approved tools, correlate permission requests and discard messages for a closed session. Test refusal as well as success.
+- [ ] Run the same chat-to-result trial separately for each eligible agent. Then try DeepSeek Harness, Kimi Code and OpenCode individually. Capture unsupported operations and the reason each route is withheld. A failed connector must leave other routes usable. An implementation test double cannot pass the real-agent check.
+
+### 4. Choose a worker and model for each step
+
+- [ ] In `crates/core/src/policy/usage.rs` and new `crates/core/src/policy/selection.rs` add `shared_limit_has_one_winner`, `locked_model_never_falls_back`, `unknown_cost_stops_before_sharing` and `offline_reset_does_not_invent_credit`. Start two attempts against the last shared request. Require exactly one reservation, including after a crash.
+- [ ] Use a deterministic eligibility filter before ranking. Eliminate routes without the required modality, tool controls, account entitlement, data grant, quality floor or enforceable budget. Apply the user's **Lock** to the exact agent or model and **Prefer** only among eligible choices. In automatic mode use observed success on the needed capability, then latency, remaining allowance and total expected cost including retries. Prefer a direct checked operation when that suffices. Before introducing a decision model, compare its candidate ranking with a fixed eligible worker and the deterministic selector. Measure missed capabilities, unnecessary escalation, task completion and total cost. No ranking can widen the eligible set.
+- [ ] Track provider limits by shared allowance and time window across planning, execution, review and all projects. Reserve the enforceable maximum for an attempt before sending. Reconcile actual usage with reliable readings. Unknown quota and known exhaustion are different states. Show a percentage only with a current compatible numerator and denominator. Keep Sandy's own count separate. Do not use a model request to measure capacity.
+- [ ] Save project choices for planning, execution and checking in the host. Extend the AI Agents view from step 1 to add, prefer, lock and return to automatic. Keep the controls optional. In `app/test/agents_test.dart` verify independent project settings, identical model names, missing balances, simultaneous windows, a disconnected locked agent and removal while waiting.
+
+### 5. Hand work over without losing the conversation
+
+- [ ] Add `equivalent_agent_resumes_from_accepted_work`, `no_new_recipient_without_permission` and `correction_beats_late_completion` to the native host tests. Force the first worker to reach a limit halfway through. Assert one result version and no duplicate effect. A lock or missing grant pauses only the affected step.
+- [ ] In `crates/host/src/agent.rs`, `crates/host/src/agent/review.rs` and `crates/host/src/store/journal.rs` record a short plan with dependencies, one checked output per accepted step and a bounded continuation. Carry the current intent, applicable decisions, versioned inputs, verified results, remaining question and next check. Exclude old prompts, unrelated projects, credentials and private agent state. Reopen sources if a fact is uncertain. Apply corrections and forgetting before selecting context.
+- [ ] When a worker stops, reconcile its outstanding actions and usage before assigning a replacement. Increment the attempt revision, recheck permissions and send the minimum continuation. A change of provider requires an existing matching grant or a new decision. On return, show one coherent answer and any remaining limitation in the original conversation.
+- [ ] Allow parallel work only for independent tasks with compatible quotas, on isolated snapshots or disjoint outputs. Give each result one writer and publish through the host. Verify `independent_reads_overlap_but_same_result_has_one_writer` and `shared_capacity_serializes_attempts`. Keep review read-only and optional. A model checking its own work cannot count as an independent service.
+
+## M4 recovery and effects
+
+- [ ] Extend `crates/host/tests/restart.rs`, `restore.rs`, `review.rs` and `simulated_send.rs` with process exit before launch acknowledgment, loss of the response after acceptance, restart during approval and restoration of a snapshot from before revocation. Assert zero repeated effects, no obsolete permissions and no success without a checked receipt. Keep external delivery simulated.
+- [ ] Extend `crates/host/tests/phone.rs` and `app/test/phone_test.dart`. Stop or correct a delegated task from a paired phone in another locale, then reconnect. Both views must show the same revision, grant, result and pending decision. A removed phone cannot make a decision.
+- [ ] Verify a repeatable flow uses only its approved scope. Detecting a pattern can offer a routine. Until acceptance, nothing starts. After acceptance, check permissions and inputs on each run without asking again inside scope. Disable an unavailable or changed tool until revalidated. Record a missing input explicitly.
+
+## M5 acceptance
+
+Run the frozen build from ordinary chat in English and Indonesian. Keep a separate row for each installation and every tested ordered pair in `reports/pilot-readiness.md` for [the expanded assessment](2026-12-23-sandy-agent-m5.md#t21b-expanded-decision). Include build, OS, agent and version, account eligibility, model, language, data scope, quota observations, checked outcome, intervention, cost and reproduction steps. Classify each claim as passed, failed or unverified.
+
+| Claim | Acceptance evidence |
+|---|---|
+| Visible | The installation and its real availability appear. Missing limits stay unknown. |
+| Can run a task | A real installation completes permitted work from chat. Sandy opens or independently checks the result and the source remains intact. Record the test once per named agent. |
+| Can be controlled | Stop, removal, denial, restart and a late completion leave the correct result and no unauthorized effect. |
+| Can coordinate | Two different eligible agents contribute to a single outcome. A forced limit moves unfinished work once to the approved replacement. Repeat with a lock and with an unauthorized recipient. Neither can silently switch. |
+| Can work in parallel | Independent work overlaps, competing writes cannot both publish and two workers sharing the last request cannot both spend it. |
+| Helps the user | Compare with one eligible worker on comparable unseen requests. Record time to a usable revision, repeated instructions, manual actions, total usage and cost, wrong answers and missed context. Report regressions as well as gains. |
+
+The [unseen exam](../../../SANDY-AGENT.md#9-the-exam) and the separate people, language and real-phone requirements still apply. A passing menu, a simulated worker or one passing pair cannot establish general orchestration. Keep missing integrations explicitly open even when the draft-only assessment can be recorded. Do not enable a provider or publish a release through this plan.

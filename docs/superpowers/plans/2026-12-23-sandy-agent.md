@@ -27,7 +27,8 @@ Read [CLAUDE.md](../../../CLAUDE.md), the **Current handoff** in [CONTEXT.txt](.
 3. Backup ([T09](2026-12-23-sandy-agent-m2.md#t09-restore-data-without-reviving-authority)).
 4. My files, search and memory ([T06](2026-12-23-sandy-agent-m1.md#t06-present-the-result-and-the-next-decision), [T07](2026-12-23-sandy-agent-m2.md#t07-enforce-permissions-through-memory-and-search)).
 5. Phone ([T10b](2026-12-23-sandy-agent-m2.md#t10b-pair-revise-and-stop)).
-6. M3, M4, M5.
+6. [Run and coordinate installed agents](2026-12-27-sandy-agent-orchestration.md) within M3. Sandy delegates from ordinary chat. The first acceptance targets are Codex, Claude Code and Antigravity.
+7. Exercise interruption and replacement in M4. Verify each agent and handoff separately in the expanded M5 assessment.
 
 The exam harness ([T08c](2026-12-23-sandy-agent-m2.md#t08c-grade-the-installed-experience)) grows with piece 1. A missing phone, account or person holds only the claim that needs it.
 
@@ -99,8 +100,8 @@ Unit numbers are fixed because the owner's goal counts them. A retired or merged
 | [T10b](2026-12-23-sandy-agent-m2.md#t10b-pair-revise-and-stop), [T10c](2026-12-23-sandy-agent-m2.md#t10c-pair-with-a-fresh-server) | open | Phone, then server pairing |
 | [T11](2026-12-23-sandy-agent-m2.md#t11-observe-first-use-and-an-unaided-return) | open | Never blocks |
 | [T12a](2026-12-23-sandy-agent-m3.md#t12a-transfer-the-workflow-to-a-different-job) | retired | One exam request |
-| [T12b](2026-12-23-sandy-agent-m3.md#t12b-select-a-route-and-reserve-its-cost) | open | Count use, stop at the limit |
-| [T12c](2026-12-23-sandy-agent-m3.md#t12c-connect-one-eligible-service-at-a-time) | moved | Into piece 1 |
+| [T12b](2026-12-23-sandy-agent-m3.md#t12b-select-a-route-and-reserve-its-cost) | open | Share allowance across routes and honor project preferences and locks |
+| [T12c](2026-12-23-sandy-agent-m3.md#t12c-connect-one-eligible-service-at-a-time) | model access moved to piece 1, agent execution open | [Connect and coordinate installed AI agents](2026-12-27-sandy-agent-orchestration.md) |
 | [T12d](2026-12-23-sandy-agent-m3.md#t12d-verify-voice-and-visual-input) | open | Sound reader and dictation |
 | [T13](2026-12-23-sandy-agent-m3.md#t13-add-an-optional-independent-review), [T14](2026-12-23-sandy-agent-m3.md#t14-keep-claims-about-a-second-opinion-honest) | open | Second brain without tools; one honesty check |
 | [T15a](2026-12-23-sandy-agent-m3.md#t15a-find-set-up-and-use-the-right-tools), [T15b](2026-12-23-sandy-agent-m3.md#t15b-schedule-a-draft) | open | Install a missing tool; a clock sends a message |

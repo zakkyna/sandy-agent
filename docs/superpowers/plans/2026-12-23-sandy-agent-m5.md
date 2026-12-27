@@ -57,6 +57,8 @@ Changes: decided on unseen exam results, in `reports/pilot-readiness.md`, with d
 
 ### T21b Expanded decision
 
+Include the [agent acceptance matrix](2026-12-27-sandy-agent-orchestration.md#m5-acceptance). Record Codex, Claude Code, Antigravity, DeepSeek Harness, Kimi Code and OpenCode separately, then each tested handoff. Keep discovery, execution, control, coordination, parallel work and measured benefit distinct. Missing evidence leaves the corresponding claim open. A result from an AI service or a second opinion alone cannot establish agent orchestration.
+
 Repeat T21a on the expanded build with a fresh unseen set. A simulation proves simulated behavior only. Compare chat input with the [reference apps](../../chat-composer.md#how-to-prove-it-feels-right) where somebody who uses them is available, and decide on the server separately with its [evidence](../../self-hosting.md#evidence-for-a-supported-configuration). Give one way to reproduce each claim.
 
 - **Shown.** The dated decision with each claim, how to reproduce it and its result.

@@ -19,6 +19,8 @@ Changes: this is the gate's **install, money and send** rows.
 
 ## T17 Reconcile uncertainty across revisions and restores
 
+Apply the [agent recovery checks](2026-12-27-sandy-agent-orchestration.md#m4-recovery-and-effects) to replacement workers too. A lost acknowledgment must be reconciled before a retry. Never let an old worker publish after a correction or a stop. Delivery remains simulated.
+
 Stays: "begun without an outcome", with a request counter outside the program that the adapter cannot edit.
 
 ### T17a Prove the dispatch boundary
