@@ -13,7 +13,7 @@ use crate::names::one_name;
 use crate::store::guest::{Claim, Talk};
 use crate::store::journal::{
     AS_IT_IS, Asked, Attached, BrokeOff, COMPARE, CUT, CallRow, Handed, Job, LEFT_OUT, LOOKED,
-    NO_CLOSING, NewFile, StepRow,
+    NO_CLOSING, NewFile, StepRow, Wait,
 };
 use crate::tools::search::{NAME as SEARCH_WEB, READERS};
 use crate::tools::{cut_note, one_thing};
@@ -31,12 +31,13 @@ use sandy_core::protocol::{MessagePart, ReferenceTarget, RefusalCode};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::fs::{self, DirBuilder, OpenOptions};
 use std::io::{self, Read, Write};
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 const RULES: &str = include_str!("prompt.txt");
@@ -80,6 +81,11 @@ pub(crate) const SCHEDULE: &str = "schedule";
 const OFFERED: &str = "Nothing is planned until the person presses the button on the card that appears under the answer.";
 const NO_TIME: &str = "Use text of 1 to 2000 characters, at as HH:MM, and days as daily, weekdays, monday to sunday, monthly:1 to monthly:31, or a future date like 2026-12-31.";
 
+/// The tool with which a request waits for what an earlier one makes.
+pub(crate) const WAIT: &str = "wait_for_task";
+const UNDER_WAY: &str =
+    "This is still being worked on, as a task of its own. Nothing came of it yet.";
+
 /// The tool with which Sandy proposes to keep how the person wants something.
 pub(crate) const KEEP_WAY: &str = "keep_way";
 const PROPOSED: &str = "Nothing is kept until the person presses the button on the card that appears under the answer. The card shows all of it, so do not repeat it in the answer.";
@@ -103,27 +109,65 @@ const BAD_FILES: &str = "files";
 const INNER_NAMES: &str = "names";
 const CEILING: &str = "ceiling";
 
-/// Works on jobs until the workspace closes.
-pub fn run(workspace: &Workspace, brain: &dyn Brain, tools: &dyn Tools) {
-    // What a script left running when Sandy was killed ends now.
-    for entry in fs::read_dir(&workspace.jobs)
-        .into_iter()
-        .flatten()
-        .flatten()
+/// The jobs worked on side by side. Each is a request of the person, and they do
+/// not wait for each other unless one needs what another makes.
+pub const WORKERS: usize = 3;
+
+/// What the workers of a workspace share.
+#[derive(Default)]
+pub struct Hands(Mutex<Shared>);
+
+#[derive(Default)]
+struct Shared {
+    /// What scripts left running when Sandy was killed was ended.
+    cleared: bool,
+    /// The jobs being worked on.
+    held: HashSet<String>,
+    /// The connection that was ready when last looked, when one was.
+    was: Option<Option<u64>>,
+    aside: Aside,
+}
+
+impl Hands {
+    fn lock(&self) -> MutexGuard<'_, Shared> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// A job in the hands of this worker, until it is dropped.
+struct Held<'a>(&'a Hands, String);
+
+impl Drop for Held<'_> {
+    fn drop(&mut self) {
+        self.0.lock().held.remove(&self.1);
+    }
+}
+
+/// One worker. Works on jobs until the workspace closes.
+pub fn run(workspace: &Workspace, brain: &dyn Brain, tools: &dyn Tools, hands: &Hands) {
     {
-        if entry.path().is_dir() {
-            tools.end(&entry.path());
+        // Nobody begins a job before what the last program left is ended.
+        let mut shared = hands.lock();
+        if !shared.cleared {
+            for entry in fs::read_dir(&workspace.jobs)
+                .into_iter()
+                .flatten()
+                .flatten()
+            {
+                if entry.path().is_dir() {
+                    tools.end(&entry.path());
+                }
+            }
+            shared.cleared = true;
         }
     }
-    let (mut was, mut aside) = (None, HashMap::new());
     while !workspace.closed() {
         let seen = workspace.signals();
         match once(
             workspace,
             brain,
             tools,
-            &mut was,
-            &mut aside,
+            hands,
             &crate::brains::guest::answer,
         ) {
             Ok(true) => {}
@@ -136,16 +180,9 @@ pub fn run(workspace: &Workspace, brain: &dyn Brain, tools: &dyn Tools) {
 
 /// Works until no job can go on.
 pub fn run_until_idle(workspace: &Workspace, brain: &dyn Brain, tools: &dyn Tools) {
-    let (mut was, mut aside) = (None, HashMap::new());
-    while once(
-        workspace,
-        brain,
-        tools,
-        &mut was,
-        &mut aside,
-        &crate::brains::guest::answer,
-    ) == Ok(true)
-    {}
+    let hands = Hands::default();
+    let guest = &crate::brains::guest::answer;
+    while once(workspace, brain, tools, &hands, guest) == Ok(true) {}
 }
 
 /// Jobs, each at its revision, whose progress could not be written down. Asking
@@ -160,46 +197,22 @@ fn once(
     workspace: &Workspace,
     brain: &dyn Brain,
     tools: &dyn Tools,
-    // The connection that was ready when last looked, when one was.
-    was: &mut Option<Option<u64>>,
-    aside: &mut Aside,
+    hands: &Hands,
     guest: &GuestAnswer,
 ) -> Result<bool, RefusalCode> {
     if workspace.closed() {
         return Ok(false);
     }
-    let store = &workspace.store;
-    store.due(workspace.clock.now())?;
-    // Only when it turns ready or is another connection than before, as when
-    // the person signed out and in while a request was running: a brain that is
-    // ready and still refuses would otherwise be asked without end. A limit ends
-    // early only when the brain was seen away first, as when another account is
-    // signed in.
-    let connection = brain.connection();
-    let now = brain.ready().then_some(connection);
-    let turned = now.is_some() && *was != Some(now);
-    store.wake(
-        workspace.clock.now(),
-        turned,
-        now.is_some() && *was == Some(None),
-    )?;
-    *was = Some(now);
-    // What could not be written down may fit now. A job that is no longer held
-    // is left alone by the write.
-    aside.retain(|_, job| {
-        store
-            .trouble(job, Trouble::Broken, workspace.clock.now())
-            .is_err()
-    });
-    sweep(&workspace.jobs, &store.unfinished()?, tools);
-    workspace.tidy();
-    let Some(job) = store.take(aside, workspace.clock.now())? else {
+    let Some(job) = take(workspace, brain, tools, &mut hands.lock())? else {
         return Ok(false);
     };
+    let held = Held(hands, job.id.clone());
     let folder = workspace.jobs.join(&job.id);
     let turn = Turn {
         lost: Cell::new(false),
         fit: Cell::new(Fit::default()),
+        unseen: RefCell::default(),
+        given: RefCell::default(),
         workspace,
         brain,
         tools,
@@ -209,22 +222,67 @@ fn once(
         folder,
     };
     let worked = turn.work();
-    workspace.writing.end();
+    workspace.writing.end(&turn.job.id);
     if let Err(code) = worked {
         // Going on would ask the brain or run the tool again. Other failures
         // cost nothing to try again.
         if turn.lost.get() && !workspace.closed() {
-            aside.insert((turn.job.id.clone(), turn.job.revision), turn.job.clone());
+            let key = (turn.job.id.clone(), turn.job.revision);
+            hands.lock().aside.insert(key, turn.job.clone());
             // A change this small may fit where the answer did not.
             let _ = turn.trouble(Trouble::Broken);
         }
         return Err(code);
     }
+    drop(held);
     Ok(true)
 }
 
+/// Chooses the next job and puts it in the hands of this worker. One worker at a
+/// time, so that no two take the same job and none loses the folder it has just
+/// made.
+fn take(
+    workspace: &Workspace,
+    brain: &dyn Brain,
+    tools: &dyn Tools,
+    shared: &mut Shared,
+) -> Result<Option<Job>, RefusalCode> {
+    let store = &workspace.store;
+    store.due(workspace.clock.now())?;
+    // Only when it turns ready or is another connection than before, as when
+    // the person signed out and in while a request was running: a brain that is
+    // ready and still refuses would otherwise be asked without end. A limit ends
+    // early only when the brain was seen away first, as when another account is
+    // signed in.
+    let connection = brain.connection();
+    let now = brain.ready().then_some(connection);
+    let turned = now.is_some() && shared.was != Some(now);
+    store.wake(
+        workspace.clock.now(),
+        turned,
+        now.is_some() && shared.was == Some(None),
+    )?;
+    shared.was = Some(now);
+    // What could not be written down may fit now. A job that is no longer held
+    // is left alone by the write.
+    shared.aside.retain(|_, job| {
+        store
+            .trouble(job, Trouble::Broken, workspace.clock.now())
+            .is_err()
+    });
+    let mut needed = store.unfinished()?;
+    needed.extend(shared.held.iter().cloned());
+    sweep(&workspace.jobs, &needed, tools);
+    workspace.tidy();
+    let job = store.take(&shared.held, &shared.aside, workspace.clock.now())?;
+    if let Some(job) = &job {
+        shared.held.insert(job.id.clone());
+    }
+    Ok(job)
+}
+
 /// Removes the folders of jobs that are over.
-fn sweep(jobs: &Path, unfinished: &[String], tools: &dyn Tools) {
+fn sweep(jobs: &Path, needed: &[String], tools: &dyn Tools) {
     let Ok(entries) = fs::read_dir(jobs) else {
         return;
     };
@@ -237,7 +295,7 @@ fn sweep(jobs: &Path, unfinished: &[String], tools: &dyn Tools) {
             .strip_suffix(".json")
             .or_else(|| name.strip_suffix(".kept"))
             .unwrap_or(&name);
-        if !unfinished.iter().any(|job| job == id) {
+        if !needed.iter().any(|job| job == id) {
             let path = entry.path();
             if path.is_dir() {
                 tools.end(&path);
@@ -303,6 +361,12 @@ struct Turn<'a> {
     /// What the shorter talk took once the whole one was refused, which the job
     /// stays with while it is worked on, so that later steps see the same talk.
     fit: Cell<Fit>,
+    /// The earlier jobs that had not ended when this one was taken up. The brain
+    /// is told so for as long as it is in hand, even when they end meanwhile:
+    /// their files are not in the job folder.
+    unseen: RefCell<HashSet<String>>,
+    /// The ids of the handed files that this job knows of.
+    given: RefCell<HashSet<String>>,
 }
 
 /// How much of the earlier talk is kept.
@@ -1092,7 +1156,15 @@ impl Turn<'_> {
             Claim::Expired => return self.trouble(Trouble::Failed),
             Claim::Send(talk) => return self.guest_send(&talk),
         }
+        // Before the files are read, so that none is there without its answer.
+        let asked = store.asked(&self.job, MAX_OLDER + 1)?;
+        let going = asked.into_iter().filter(|past| past.going);
+        *self.unseen.borrow_mut() = going
+            .map(|past| past.work_id)
+            .filter(|id| *id != self.job.id)
+            .collect();
         let (attached, handed) = store.chat_files(&self.job)?;
+        *self.given.borrow_mut() = handed.iter().map(|file| file.id.clone()).collect();
         let current = store.asked(&self.job, 1)?;
         let mut referenced = HashSet::new();
         for (id, version) in current
@@ -1110,9 +1182,11 @@ impl Turn<'_> {
         let paths = paths(&attached, &handed, self.job.seq, &referenced);
         // A folder made for other files than the talk now tells of, because an
         // earlier job went on in the meantime, is made again, and the steps
-        // that rest on it are done again.
+        // that rest on it are done again. One that only lacks new files gets
+        // them, and the steps stay.
         let steps = store.steps(&self.job.id)?;
-        if self.folder.is_dir() && (steps.is_empty() || !self.made_for(&paths.copies)) {
+        let lacks = self.lacks(&paths.copies);
+        if self.folder.is_dir() && (steps.is_empty() || lacks.is_none()) {
             if !self.tools.end(&self.folder) {
                 return self.trouble(Trouble::Broken);
             }
@@ -1122,7 +1196,7 @@ impl Turn<'_> {
             remove_folder(&self.folder);
         }
         // A folder that cannot be made must not hold back the other jobs.
-        let Ok(placed) = self.make_folder(&paths.copies) else {
+        let Ok(placed) = self.make_folder(&paths.copies, &lacks.unwrap_or_default()) else {
             return self.trouble(Trouble::Broken);
         };
         let (paths, unread) = paths.on_disk(&placed);
@@ -1370,9 +1444,16 @@ impl Turn<'_> {
         let shown: Vec<String> = store
             .asked(&self.job, 2)?
             .into_iter()
+            // Those of a job that is still worked on are its own.
+            .filter(|asked| asked.work_id == self.job.id || !self.under_way(asked))
             .map(|asked| asked.work_id)
             .collect();
         store.drop_pictures(&self.job, &shown, MOST_PICTURES, PICTURES_LEFT)
+    }
+
+    /// Whether the brain is told that this earlier job has not ended.
+    fn under_way(&self, past: &Asked) -> bool {
+        past.going || self.unseen.borrow().contains(&past.work_id)
     }
 
     /// Sends a guest message once. It is never sent again, and nothing is written
@@ -1415,10 +1496,16 @@ impl Turn<'_> {
     }
 
     /// Copies of the chat's files for the tools to work on. Made once. A file
-    /// that cannot be copied is left out.
-    fn make_folder(&self, copies: &[Copy]) -> io::Result<Vec<Placed>> {
+    /// that cannot be copied is left out. A folder that is there gets the files it
+    /// `lacks`.
+    fn make_folder(&self, copies: &[Copy], lacks: &[&Copy]) -> io::Result<Vec<Placed>> {
         if self.folder.is_dir() {
-            return Ok(self.manifest().unwrap_or_default());
+            let mut placed = self.manifest().unwrap_or_default();
+            if !lacks.is_empty() {
+                placed.extend(self.place_all(&self.folder, lacks.iter().copied()));
+                self.write_manifest(&placed)?;
+            }
+            return Ok(placed);
         }
         let new = self.folder.with_extension("new");
         if new.exists() {
@@ -1430,26 +1517,33 @@ impl Turn<'_> {
         for name in ["attached", "results", "work", "out"] {
             private.create(new.join(name))?;
         }
-        let placed: Vec<Placed> = copies
-            .iter()
+        let placed = self.place_all(&new, copies.iter());
+        self.write_manifest(&placed)?;
+        fs::rename(new, &self.folder)?;
+        Ok(placed)
+    }
+
+    fn place_all<'c>(&self, into: &Path, copies: impl Iterator<Item = &'c Copy>) -> Vec<Placed> {
+        copies
             .map(|copy| Placed {
                 planned: copy.path.clone(),
                 path: self
                     .workspace
                     .files
                     .open(&copy.artifact)
-                    .and_then(|bytes| place(&new, &copy.path, &bytes))
+                    .and_then(|bytes| place(into, &copy.path, &bytes))
                     .ok(),
                 digest: copy.artifact.digest.clone(),
             })
-            .collect();
-        // Beside the folder, where no tool writes.
+            .collect()
+    }
+
+    /// Beside the folder, where no tool writes.
+    fn write_manifest(&self, placed: &[Placed]) -> io::Result<()> {
         fs::write(
             self.folder.with_extension("json"),
-            serde_json::to_vec(&placed)?,
-        )?;
-        fs::rename(new, &self.folder)?;
-        Ok(placed)
+            serde_json::to_vec(placed)?,
+        )
     }
 
     fn manifest(&self) -> Option<Vec<Placed>> {
@@ -1457,16 +1551,21 @@ impl Turn<'_> {
         serde_json::from_slice(&bytes).ok()
     }
 
-    /// Whether the job folder was made for these files, as they are now.
-    fn made_for(&self, copies: &[Copy]) -> bool {
-        self.manifest().is_some_and(|files| {
-            files
-                .iter()
-                .map(|file| (&file.planned, &file.digest))
-                .eq(copies
-                    .iter()
-                    .map(|copy| (&copy.path, &copy.artifact.digest)))
-        })
+    /// Which of these files the job folder does not have yet. None when it has one
+    /// that is no longer among them, or none was made.
+    fn lacks<'c>(&self, copies: &'c [Copy]) -> Option<Vec<&'c Copy>> {
+        let placed = self.manifest()?;
+        let is = |copy: &Copy, file: &Placed| {
+            copy.path == file.planned && copy.artifact.digest == file.digest
+        };
+        placed
+            .iter()
+            .all(|file| copies.iter().any(|copy| is(copy, file)))
+            .then(|| {
+                let new = copies.iter();
+                new.filter(|copy| !placed.iter().any(|file| is(copy, file)))
+                    .collect()
+            })
     }
 
     fn originals_unchanged(&self) -> bool {
@@ -1509,6 +1608,13 @@ impl Turn<'_> {
                 .is_ok_and(|all| all.len() > 1)
         {
             notes.push(Entry::Sandy(CORRECTED.into()));
+        }
+        if specs.iter().any(|tool| tool.name == WAIT) {
+            let going = self.earlier_tasks().map_err(|_| Trouble::Broken)?;
+            notes.push(Entry::Sandy(format!(
+                "Tasks that have not ended yet, each worked on by itself at the same time as this request:\n{}\nWhen this request needs what one of them makes or finds, or corrects, adds to or continues it, call {WAIT} with its number before anything else. When it stands on its own, do it now and leave the others alone. Never do the work of one of them here.",
+                going.join("\n")
+            )));
         }
         let on: Vec<_> = self
             .workspace
@@ -1570,14 +1676,14 @@ impl Turn<'_> {
         let seen = self.seen(paths, handed);
         let ask = |talk: &[Entry]| {
             writing.begin(&self.job.id, broken_off(steps), seen.clone());
-            let add = |words: Option<&str>| writing.add(words);
+            let add = |words: Option<&str>| writing.add(&self.job.id, words);
             let step = self
                 .brain
                 .next_at(self.job.pace, &rules, talk, specs, self, &add);
             // What led to a tool is no part of the answer, nor are the pieces
             // before it.
             if step.as_ref().is_ok_and(|step| !step.calls.is_empty()) {
-                writing.end();
+                writing.end(&self.job.id);
             }
             step
         };
@@ -1666,18 +1772,21 @@ impl Turn<'_> {
         let mut cut = false;
         for at in (fit.skip..prior).rev() {
             let past = &asked[at];
-            let last = at + 1 == prior;
+            let under_way = self.under_way(past);
+            // What a job still worked on has done so far is no part of the talk.
+            let last = at + 1 == prior && (!under_way || past.waiting);
+            let finished = past.finished && !under_way;
             let files: Vec<String> = handed
                 .iter()
                 .filter(|file| file.work_id == past.work_id)
                 .filter_map(|file| paths.results.get(&file.id).cloned())
                 .collect();
-            let rows = if last || past.finished {
+            let rows = if last || finished {
                 store.steps(&past.work_id)?
             } else {
                 Vec::new()
             };
-            let end = if past.finished {
+            let end = if finished {
                 Entry::Said {
                     text: rows
                         .iter()
@@ -1694,6 +1803,8 @@ impl Turn<'_> {
                         "This was stopped."
                     } else if past.waiting {
                         "This waits for a yes or no of the person."
+                    } else if under_way {
+                        UNDER_WAY
                     } else {
                         "There was no answer."
                     }
@@ -1706,7 +1817,7 @@ impl Turn<'_> {
                 let open = if past.waiting { WAITS } else { NOT_DONE };
                 let mut full = turn.clone();
                 in_full(&rows, &files, false, open, &mut full);
-                if !past.finished {
+                if !finished {
                     full.push(end.clone());
                 }
                 // A job that is only its answer has no steps to leave out.
@@ -1737,12 +1848,39 @@ impl Turn<'_> {
         Ok((talk, left))
     }
 
+    /// The earlier tasks of the chat that have not ended, as the brain is told.
+    fn earlier_tasks(&self) -> Result<Vec<String>, RefusalCode> {
+        let asked = self.workspace.store.asked(&self.job, MAX_OLDER + 1)?;
+        Ok(asked
+            .iter()
+            .filter(|past| past.work_id != self.job.id && self.under_way(past))
+            .map(|past| {
+                let text = words(past, &Paths::default()).0;
+                let start: String = text.chars().take(100).collect();
+                format!("{}: {}", past.seq, start.replace('\n', " "))
+            })
+            .collect())
+    }
+
     /// The tools the brain may ask for now.
     fn offered(&self) -> Result<Vec<ToolSpec>, RefusalCode> {
         let mut specs = self.tools.specs();
         specs.retain(|spec| spec.name != SIMULATE_SEND);
         if self.workspace.store.search()? == SearchState::Off {
             specs.retain(|spec| spec.name != SEARCH_WEB);
+        }
+        if !self.earlier_tasks()?.is_empty() {
+            specs.push(ToolSpec {
+                name: WAIT.into(),
+                description: "Wait until an earlier task of this chat has ended, and then go on with what came of it: its answer and its files. task is its number. Only for a task this request needs. Nothing else is done meanwhile.".into(),
+                parameters: serde_json::json!({
+                    "type": "object",
+                    "properties": {"task": {"type": "integer"}},
+                    "required": ["task"],
+                    "additionalProperties": false,
+                }),
+                kind: Kind::Read,
+            });
         }
         if self.workspace.store.planned_for(&self.job.id)?.is_none() {
             if !self.workspace.store.send_held()? {
@@ -1857,6 +1995,21 @@ impl Turn<'_> {
                     };
                     (outcome, files, None)
                 }
+                Verdict::Run if row.call.tool == WAIT => {
+                    let Some(outcome) = self.wait_for(&row.call)? else {
+                        return Ok(());
+                    };
+                    // Only now: a call that waits has not begun.
+                    let now = self.workspace.clock.now();
+                    let at = (step.seq, row.ordinal);
+                    if store
+                        .begin(&self.job, at.0, at.1, &[], None, now)?
+                        .is_none()
+                    {
+                        return Ok(());
+                    }
+                    (outcome, Vec::new(), None)
+                }
                 Verdict::Run if matches!(&*row.call.tool, SCHEDULE | KEEP_WAY) => {
                     let now = self.workspace.clock.now();
                     let at = (step.seq, row.ordinal);
@@ -1953,6 +2106,37 @@ impl Turn<'_> {
             .map_err(|_| RefusalCode::StorageUnavailable)?;
         store.ask(&self.job, &questions, self.workspace.clock.now())?;
         Ok(())
+    }
+
+    /// Lets the job wait for an earlier one. None when it does now, or was stopped
+    /// or taken over: the call stays open and is asked again when it goes on.
+    fn wait_for(&self, call: &Call) -> Result<Option<Outcome>, RefusalCode> {
+        let task = &call.arguments["task"];
+        let task = task
+            .as_i64()
+            .or_else(|| task.as_str().and_then(|task| task.trim().parse().ok()));
+        let store = &self.workspace.store;
+        let waits = store.wait_for(&self.job, task.unwrap_or_default(), &self.unseen.borrow())?;
+        let text = match waits {
+            None | Some(Wait::Begun) => return Ok(None),
+            Some(Wait::Unknown) => {
+                let words = "No earlier task of this chat has this number.";
+                return Ok(Some(Outcome::Refused(words.into())));
+            }
+            Some(Wait::Over { finished: true }) => {
+                "It has ended. Its answer stands at that request above, and its files are in results/. Go on with this request."
+            }
+            Some(Wait::Over { finished: false }) => {
+                "It is not worked on any more, and nothing came of it. Do what this request allows without it, or tell the person."
+            }
+        };
+        Ok(Some(Outcome::Done {
+            text: text.into(),
+            pictures: Vec::new(),
+            made: Vec::new(),
+            unread: Vec::new(),
+            web: None,
+        }))
     }
 
     /// Writes down a proposal. Only the person turns it on or keeps it.
@@ -2153,6 +2337,7 @@ impl Turn<'_> {
             self.trouble(Trouble::Broken)?;
             return Ok(true);
         }
+        let meanwhile = self.meanwhile()?;
         // Beside the job folder, where no script writes: what is checked here is
         // what is handed over.
         let checked = self.folder.with_extension("check");
@@ -2235,6 +2420,12 @@ impl Turn<'_> {
                         .artifact_lock
                         .lock()
                         .map_err(|_| RefusalCode::StorageUnavailable)?;
+                    // One more task ended since the names were chosen: again.
+                    if self.meanwhile()? != meanwhile {
+                        drop(_guard);
+                        remove_folder_if_there(&checked);
+                        return Ok(false);
+                    }
                     let mut files = Vec::new();
                     for (path, file) in drafts {
                         self.store_file(&path, &file.digest)
@@ -2275,6 +2466,13 @@ impl Turn<'_> {
         handed
     }
 
+    /// The files of the chat that this job does not know of: other tasks handed
+    /// them over while it was worked on.
+    fn meanwhile(&self) -> Result<HashSet<(String, String)>, RefusalCode> {
+        let store = &self.workspace.store;
+        store.names_but(&self.job.channel, &self.given.borrow())
+    }
+
     /// Opens the files in out/, or says what to tell the brain. With `left_out`,
     /// a file that cannot be handed over is named there and the others are.
     fn open_drafts(
@@ -2311,8 +2509,17 @@ impl Turn<'_> {
         for (folder, _) in &earlier {
             as_spelled(folder, &mut spellings);
         }
-        // The names taken in each folder.
+        // The names taken in each folder. A file this job does not know of is not
+        // what it worked on, so none of its own is a next version of that.
         let mut used: HashMap<String, HashSet<String>> = HashMap::new();
+        for (folder, name) in self
+            .meanwhile()
+            .map_err(|_| "The files cannot be stored.".to_string())?
+        {
+            used.entry(one_name(&folder))
+                .or_default()
+                .insert(one_name(&name));
+        }
         let mut files = Vec::new();
         for (number, path) in found.into_iter().enumerate() {
             let own = path.strip_prefix(&out).unwrap_or(&path).display();

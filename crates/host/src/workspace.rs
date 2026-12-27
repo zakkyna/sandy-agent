@@ -378,13 +378,12 @@ impl Workspace {
         self.store
             .audit_tools(session, &channel_id, self.clock.now())?;
         let (authority_generation, mut turns) = self.store.turns(session, &channel_id)?;
-        if let Some((work_id, words)) = writing
-            && let Some(work) = turns
-                .iter_mut()
-                .filter_map(|turn| turn.work.as_mut())
-                .find(|work| work.work_id == work_id && work.state == WorkState::Running)
-        {
-            work.writing = Some(words);
+        for work in turns.iter_mut().filter_map(|turn| turn.work.as_mut()) {
+            if work.state == WorkState::Running
+                && let Some(words) = writing.get(&work.work_id)
+            {
+                work.writing = Some(words.clone());
+            }
         }
         let mut brain = self.connection.view();
         if session.device == "local"
@@ -769,10 +768,7 @@ impl Workspace {
                 match self.store.control_work(
                     session,
                     &request,
-                    shown
-                        .as_ref()
-                        .filter(|(work, _)| *work == request.work_id)
-                        .map(|(_, words)| words.as_str()),
+                    shown.get(&request.work_id).map(String::as_str),
                     self.ids.id("chg_"),
                     self.clock.now(),
                 ) {

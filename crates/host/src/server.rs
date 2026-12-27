@@ -190,7 +190,7 @@ fn listen(path: &Path) -> io::Result<UnixListener> {
 /// Closes the workspace and waits for the loop, however serving ends.
 struct WorkLoop {
     workspace: Arc<Workspace>,
-    thread: Option<thread::JoinHandle<()>>,
+    threads: Vec<thread::JoinHandle<()>>,
     /// The program's own first reading of a picture.
     #[cfg(target_os = "macos")]
     first_reading: Option<thread::JoinHandle<()>>,
@@ -198,7 +198,7 @@ struct WorkLoop {
 impl Drop for WorkLoop {
     fn drop(&mut self) {
         self.workspace.close();
-        if let Some(thread) = self.thread.take() {
+        for thread in self.threads.drain(..) {
             let _ = thread.join();
         }
         #[cfg(target_os = "macos")]
@@ -294,7 +294,7 @@ pub fn serve_with_connection(
         PROTOCOL.major, PROTOCOL.minor
     );
     io::stdout().flush()?;
-    let background = Arc::clone(&workspace);
+    let shared = Arc::new((agent::Hands::default(), Toolbox::new()));
     #[cfg(target_os = "macos")]
     let reading = Arc::clone(&workspace);
     let work = WorkLoop {
@@ -303,20 +303,21 @@ pub fn serve_with_connection(
             crate::tools::warm_up(&crate::workspace::Closing(&reading));
         })),
         workspace: Arc::clone(&workspace),
-        thread: Some(thread::spawn(move || {
-            agent::run(&background, background.brain(), &Toolbox::new());
-        })),
+        threads: (0..agent::WORKERS)
+            .map(|_| {
+                let (workspace, shared) = (Arc::clone(&workspace), Arc::clone(&shared));
+                thread::spawn(move || {
+                    agent::run(&workspace, workspace.brain(), &shared.1, &shared.0);
+                })
+            })
+            .collect(),
     };
     let active = Arc::new(AtomicUsize::new(0));
     let mut workers = Vec::new();
     let mut used = Instant::now();
     let mut looked = used;
     while !stop.load(Ordering::SeqCst) {
-        if work
-            .thread
-            .as_ref()
-            .is_some_and(|thread| thread.is_finished())
-        {
+        if work.threads.iter().any(|thread| thread.is_finished()) {
             return Err(io::Error::other("the work loop stopped"));
         }
         match listener.accept() {

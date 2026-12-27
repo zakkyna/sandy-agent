@@ -136,6 +136,9 @@ pub struct WorkView {
     pub trouble: Option<Trouble>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub go_on_at: Option<crate::ports::UnixMillis>,
+    /// The earlier job whose result this one waits for.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub waits_for: Option<String>,
     /// The request went out as a guest send.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub guest: bool,

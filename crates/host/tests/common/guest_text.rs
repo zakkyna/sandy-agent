@@ -6,7 +6,7 @@ use sandy_core::agent::Trouble;
 use sandy_core::ports::Cancellation;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 
 type Seen = Arc<Mutex<Vec<String>>>;
@@ -50,16 +50,8 @@ fn pump(desk: &Desk, brain: &Prepared, seen: &Seen, answer: fn() -> Result<Strin
         answer()
     };
     let tools = Bench::default();
-    let (mut was, mut aside) = (None, HashMap::new());
-    while super::once(
-        desk.workspace(),
-        brain,
-        &tools,
-        &mut was,
-        &mut aside,
-        &guest,
-    ) == Ok(true)
-    {}
+    let hands = super::Hands::default();
+    while super::once(desk.workspace(), brain, &tools, &hands, &guest) == Ok(true) {}
 }
 
 fn free() -> Result<String, Trouble> {
@@ -251,16 +243,8 @@ fn an_answer_after_stop_is_not_kept() {
         free()
     };
     let tools = Bench::default();
-    let (mut was, mut aside) = (None, HashMap::new());
-    while super::once(
-        desk.workspace(),
-        &brain,
-        &tools,
-        &mut was,
-        &mut aside,
-        &guest,
-    ) == Ok(true)
-    {}
+    let hands = super::Hands::default();
+    while super::once(desk.workspace(), &brain, &tools, &hands, &guest) == Ok(true) {}
     assert_eq!(state(&desk), "stopped");
     assert!(!desk.turn(0).to_string().contains("Bonjour"));
 }
@@ -293,7 +277,11 @@ fn guest_text_does_not_loosen_a_later_question() {
     desk.ask("Plain request", &[]);
     let store = &desk.workspace().store;
     let job = store
-        .take(&HashMap::new(), sandy_core::ports::UnixMillis(1))
+        .take(
+            &HashSet::new(),
+            &HashMap::new(),
+            sandy_core::ports::UnixMillis(1),
+        )
         .unwrap()
         .unwrap();
     assert_eq!(store.known(&job).unwrap().typed, ["Plain request"]);

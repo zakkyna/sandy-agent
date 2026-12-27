@@ -1,6 +1,6 @@
 //! The chat as the person sees it.
 use super::*;
-use crate::agent::{KEEP_WAY, SCHEDULE};
+use crate::agent::{KEEP_WAY, SCHEDULE, WAIT};
 use crate::names::one_name;
 use crate::store::journal::{COMPARE, FOUND, LEFT_OUT, LOOKED, NO_CLOSING, SINCE};
 use crate::store::questions::{add, open_questions, sent, sources, web_view};
@@ -84,10 +84,10 @@ fn did(db: &Connection, work: &str, handed: &[HandedFile]) -> Result<Vec<Did>, R
         // A read of nothing but drafts is not a read of the person's files. A
         // file of theirs that could not be read was looked at all the same. A
         // proposal has a card of its own.
-        "SELECT kind,files,unread FROM calls WHERE work_id=?1 AND refused=0 AND tool NOT IN (?2,?3,?4) AND NOT (tool IN ('read_file','compare_files') AND files='[]' AND instr(replace(arguments,'\"./','\"'),'\"attached/')=0 AND instr(replace(arguments,'\"./','\"'),'\"results/')=0) ORDER BY step,ordinal",
+        "SELECT kind,files,unread FROM calls WHERE work_id=?1 AND refused=0 AND tool NOT IN (?2,?3,?4,?5) AND NOT (tool IN ('read_file','compare_files') AND files='[]' AND instr(replace(arguments,'\"./','\"'),'\"attached/')=0 AND instr(replace(arguments,'\"./','\"'),'\"results/')=0) ORDER BY step,ordinal",
     ))?;
     let calls: Vec<(String, String, String)> = err(err(statement
-        .query_map([work, SCHEDULE, KEEP_WAY, sends::TOOL], |r| {
+        .query_map([work, SCHEDULE, KEEP_WAY, sends::TOOL, WAIT], |r| {
             Ok((r.get(0)?, r.get(1)?, r.get(2)?))
         }))?
     .collect())?;
@@ -196,8 +196,8 @@ fn doing(kind: Kind, files: &[String], web: Web) -> Doing {
 /// The calls of a job that ran to an end. Those that were refused before they
 /// began are none: nothing was done. A proposal has its card.
 fn finished(db: &Connection, work: &str) -> Result<Vec<FinishedStep>, RefusalCode> {
-    let mut statement = err(db.prepare("SELECT s.seq,COALESCE(s.thought,0),c.kind,c.files,c.unread,c.web,c.begun,c.ended,c.refused OR (c.kind='run' AND substr(c.outcome,1,length(?2))<>?2) FROM steps s LEFT JOIN calls c ON c.work_id=s.work_id AND c.step=s.seq AND c.begun IS NOT NULL AND c.ended IS NOT NULL AND c.tool NOT IN (?3,?4,?5) WHERE s.work_id=?1 ORDER BY s.seq,c.ordinal"))?;
-    let mut rows = err(statement.query([work, RAN_WELL, SCHEDULE, KEEP_WAY, sends::TOOL]))?;
+    let mut statement = err(db.prepare("SELECT s.seq,COALESCE(s.thought,0),c.kind,c.files,c.unread,c.web,c.begun,c.ended,c.refused OR (c.kind='run' AND substr(c.outcome,1,length(?2))<>?2) FROM steps s LEFT JOIN calls c ON c.work_id=s.work_id AND c.step=s.seq AND c.begun IS NOT NULL AND c.ended IS NOT NULL AND c.tool NOT IN (?3,?4,?5,?6) WHERE s.work_id=?1 ORDER BY s.seq,c.ordinal"))?;
+    let mut rows = err(statement.query([work, RAN_WELL, SCHEDULE, KEEP_WAY, sends::TOOL, WAIT]))?;
     // Each with all its files.
     let mut steps: Vec<(FinishedStep, Vec<String>)> = Vec::new();
     let (mut seq, mut millis, mut until) = (0, 0, 0);
@@ -304,8 +304,9 @@ impl Store {
             Option<i64>,
             Option<String>,
             Option<String>,
+            Option<String>,
         );
-        let mut statement = err(db.prepare("SELECT m.id,m.parts,w.id,w.state,w.revision,CASE WHEN w.billing_unknown=1 AND w.trouble='no_credit' THEN 'billing_unknown' ELSE w.trouble END,w.go_on_at,w.taken,w.stopped_writing,m.clock FROM messages m LEFT JOIN work w ON w.message_id=m.id WHERE m.channel_id=?1 ORDER BY m.seq"))?;
+        let mut statement = err(db.prepare("SELECT m.id,m.parts,w.id,w.state,w.revision,CASE WHEN w.billing_unknown=1 AND w.trouble='no_credit' THEN 'billing_unknown' ELSE w.trouble END,w.go_on_at,w.taken,w.stopped_writing,m.clock,CASE WHEN w.state='pending' THEN w.waits_for END FROM messages m LEFT JOIN work w ON w.message_id=m.id WHERE m.channel_id=?1 ORDER BY m.seq"))?;
         let rows: Vec<Row> = err(err(statement.query_map([channel], |r| {
             Ok((
                 r.get(0)?,
@@ -318,6 +319,7 @@ impl Store {
                 r.get(7)?,
                 r.get(8)?,
                 r.get(9)?,
+                r.get(10)?,
             ))
         }))?
         .collect())?;
@@ -335,6 +337,7 @@ impl Store {
             taken,
             stopped_writing,
             clock,
+            waits_for,
         ) in rows
         {
             let mut turn = Turn {
@@ -397,6 +400,7 @@ impl Store {
                 };
                 turn.work = Some(WorkView {
                     guest: guest::is_guest(&db, &work_id)?,
+                    waits_for,
                     work_id,
                     // Not from the first time: waiting for a yes, a connection or
                     // tomorrow is no work.

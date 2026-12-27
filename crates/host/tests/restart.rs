@@ -584,6 +584,7 @@ fn a_workspace_of_the_version_before_opens_with_its_files() {
          ALTER TABLE steps DROP COLUMN thought;
          ALTER TABLE work DROP COLUMN billing_unknown;
          ALTER TABLE work DROP COLUMN stopped_writing;
+         ALTER TABLE work DROP COLUMN waits_for;
          ALTER TABLE workspace DROP COLUMN restored;
          INSERT INTO messages(id,workspace_id,channel_id,actor,client_message_id,fingerprint,parts,created) SELECT 'm',id,'general','owner','c','f','[]',1 FROM workspace;
          INSERT INTO work(id,message_id,state) VALUES('w','m','finished');
