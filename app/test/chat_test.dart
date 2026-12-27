@@ -1135,13 +1135,23 @@ void main() {
         turn('m2', 'And when?', work: work('pending')),
       ],
     );
-    expect(find.text('Waiting for its turn'), findsOneWidget);
-    // The one that is worked on stands above the newest.
-    await tester.ensureVisible(
-      find.text('Reading bill.pdf', skipOffstage: false),
+    // The list beside the chat says it too.
+    expect(
+      find.descendant(
+        of: byKey('extras-chat'),
+        matching: find.text('Waiting for its turn'),
+      ),
+      findsOneWidget,
     );
+    // The one that is worked on stands above the newest.
+    final reading = find.descendant(
+      of: byKey('extras-chat'),
+      matching: find.text('Reading bill.pdf', skipOffstage: false),
+      skipOffstage: false,
+    );
+    await tester.ensureVisible(reading);
     await tester.pump();
-    expect(find.text('Reading bill.pdf'), findsOneWidget);
+    expect(reading.hitTestable(), findsOneWidget);
     host.show(turns: [turn('m1', 'How much?', work: work('running'))]);
     await tester.pump();
     expect(find.text('Sandy is thinking'), findsOneWidget);

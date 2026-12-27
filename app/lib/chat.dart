@@ -198,6 +198,8 @@ class Chat extends ChangeNotifier {
     ];
     if (open.length > 1 || together.isNotEmpty) together.addAll(open);
     together.retainAll({for (final turn in turns) turn.messageId});
+    // One whose neighbours were deleted stands alone again.
+    if (together.length < 2) together.clear();
     schedules = next.schedules;
     ways = next.ways;
     brain = next.brain;
@@ -522,16 +524,6 @@ class ChatTurn extends StatelessWidget {
             onOpen: onGiven,
           ),
           SizedBox(key: askedEnd),
-          // Each of several has its own, under its own message.
-          if (running && !idle && chat.together.contains(id))
-            below(
-              WorkingLine(
-                work!.began,
-                about: taskName(turn),
-                onStop: () => onControl(work, WorkControl.stop),
-              ),
-              key: Key('task-line-${work.workId}'),
-            ),
           if (steps != null)
             below(
               Progress(
@@ -609,6 +601,17 @@ class ChatTurn extends StatelessWidget {
               ),
           ] else if (!running && (work?.state != 'finished' || setups.isEmpty))
             below(_standing(context)),
+          // Each of several has its own line at the end of its turn, where its
+          // going away moves nothing that is read.
+          if (running && !idle && chat.together.contains(id))
+            below(
+              WorkingLine(
+                work!.began,
+                about: taskName(turn),
+                onStop: () => onControl(work, WorkControl.stop),
+              ),
+              key: Key('task-line-${work.workId}'),
+            ),
           for (final receipt in chat.simulations)
             if (receipt.messageId == id)
               below(SimulatedReceipt(receipt: receipt)),

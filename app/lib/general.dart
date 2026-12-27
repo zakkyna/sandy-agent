@@ -251,6 +251,7 @@ class GeneralScreenState extends State<GeneralScreen>
           listenable: Listenable.merge([_chat, _helperGone]),
           builder: (_, _) => TaskList(
             _chat,
+            inSheet: true,
             idle: _helperGone.value,
             onShow: (id) {
               Navigator.pop(sheet);
