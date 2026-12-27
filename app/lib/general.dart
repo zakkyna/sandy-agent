@@ -1715,6 +1715,9 @@ class GeneralScreenState extends State<GeneralScreen>
   bool get _canFind =>
       widget.host != null && _noHelper == null && _chat.turns.isNotEmpty;
 
+  /// Whether something is still to come by the clock.
+  bool get _byClock => _chat.schedules.any((one) => one.on);
+
   void _openSchedules() {
     unawaited(
       showDialog<void>(
@@ -1840,7 +1843,7 @@ class GeneralScreenState extends State<GeneralScreen>
               ),
             ),
           ),
-          if (_chat.schedules.any((s) => s.on))
+          if (_byClock)
             TextFieldTapRegion(
               child: _headerAction(
                 context,
@@ -3540,7 +3543,8 @@ class GeneralScreenState extends State<GeneralScreen>
         // Large letters leave no room for all of it on a phone.
         final short =
             MediaQuery.sizeOf(context).width <
-            MediaQuery.textScalerOf(context).scale(_canFind ? 380 : 340);
+            MediaQuery.textScalerOf(context)
+                .scale(340 + (_canFind ? 40 : 0) + (_byClock ? 44 : 0));
         return Tooltip(
           message: t.aiConnected,
           child: TextButton.icon(

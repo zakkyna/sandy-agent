@@ -96,7 +96,6 @@ class ScheduleCard extends StatefulWidget {
   final Schedule schedule;
   final ValueChanged<String> onControl;
 
-
   /// Every run uses the free steps of its day.
   final bool free;
 

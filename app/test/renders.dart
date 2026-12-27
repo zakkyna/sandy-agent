@@ -389,7 +389,7 @@ void main() {
   }
 
   final states = <String, Future<void> Function(WidgetTester, _Stage)>{
-    // Use U28: a person asks for a word each day and comes back to it.
+    // Use, U28: a person asks for a word each day and comes back to it.
     for (final name in ['schedule', 'schedule-on', 'schedules'])
       name: (tester, stage) async {
         final on = name != 'schedule';
@@ -403,11 +403,26 @@ void main() {
         }) => {
           'scheduleId': id,
           'messageId': 'm1',
-          'text': stage.id
-              ? 'Ajarkan satu kata bahasa Indonesia'
-              : 'Teach me one Indonesian word',
+          'text': switch (id) {
+            'ride' =>
+              stage.id
+                  ? 'Lihat cuaca pagi ini di Depok untuk bersepeda, dalam dua kalimat'
+                  : 'Look up this morning’s weather in Depok for a bicycle ride, in two sentences',
+            'rent' =>
+              stage.id
+                  ? 'Ingatkan saya membayar sewa rumah'
+                  : 'Remind me to pay the rent',
+            _ =>
+              stage.id
+                  ? 'Ajarkan satu kata bahasa Jepang, dengan contoh kalimat'
+                  : 'Teach me one Japanese word, with an example',
+          },
           'at': '07:00',
-          'days': 'daily',
+          'days': switch (id) {
+            'ride' => 'weekdays',
+            'rent' => 'monthly:1',
+            _ => 'daily',
+          },
           'on': enabled,
           if (enabled) 'next': moment(7),
           if (missed) 'leftOut': moment(7),
@@ -416,13 +431,13 @@ void main() {
           turn(
             'm1',
             stage.id
-                ? 'Ajarkan satu kata bahasa Indonesia setiap hari'
-                : 'Teach me an Indonesian word every day',
+                ? 'Ajari saya satu kata bahasa Jepang setiap pagi'
+                : 'Teach me a Japanese word every morning',
             work: work('finished'),
             reply: answer(
               stage.id
-                  ? 'Saya bisa mengerjakannya setiap hari.'
-                  : 'I can do that every day.',
+                  ? 'Tekan Nyalakan di bawah, dan mulai besok ada satu kata setiap pagi.'
+                  : 'Press Turn on below, and from tomorrow there is a word every morning.',
             ),
           ),
         ];
@@ -432,13 +447,17 @@ void main() {
             'parts': [
               {
                 'kind': 'text',
-                'text': stage.id ? 'Satu kata hari ini' : 'One word today',
+                'text': stage.id
+                    ? 'Ajarkan satu kata bahasa Jepang, dengan contoh kalimat'
+                    : 'Teach me one Japanese word, with an example',
                 'marks': <Object?>[],
               },
             ],
             'clock': {'planned': moment(7), 'late': moment(9)},
             'reply': answer(
-              stage.id ? 'Kata hari ini: senang.' : 'Today’s word: senang.',
+              stage.id
+                  ? '**Sora** artinya langit. Contoh: Sora ga aoi, langitnya biru.'
+                  : '**Sora** means sky. Example: Sora ga aoi, the sky is blue.',
             ),
           });
         }
@@ -453,8 +472,8 @@ void main() {
               'schedules': [
                 schedule('one', on),
                 if (name == 'schedules') ...[
-                  schedule('two', true, missed: true),
-                  schedule('three', false),
+                  schedule('ride', true, missed: true),
+                  schedule('rent', false),
                 ],
               ],
             },

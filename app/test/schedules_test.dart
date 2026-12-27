@@ -8,6 +8,7 @@ import 'package:sandy/draft.dart';
 import 'package:sandy/l10n/app_localizations.dart';
 import 'package:sandy/schedules.dart';
 
+import 'chat_test.dart';
 import 'support.dart';
 
 Map<String, dynamic> fixtureChat() =>
@@ -53,6 +54,12 @@ class ClockHost implements HostClient {
   }
 }
 
+Future<void> tell(WidgetTester tester, ClockHost host) async {
+  host.news.add(host.view);
+  await tester.pump();
+  await tester.pump();
+}
+
 Future<ClockHost> start(
   WidgetTester tester, {
   bool on = false,
@@ -87,10 +94,18 @@ Future<ClockHost> start(
     languages: [language],
     size: size,
   );
-  host.news.add(host.view);
-  await tester.pump();
+  await tell(tester, host);
+  // Until a press counts.
   await tester.pump(const Duration(seconds: 1));
   return host;
+}
+
+Future<void> press(WidgetTester tester, String control, String id) async {
+  final button = find.byKey(Key('schedule-$control-$id')).last;
+  await tester.ensureVisible(button);
+  await tester.pump();
+  await tester.tap(button);
+  await tester.pump();
 }
 
 void main() {
@@ -145,17 +160,35 @@ void main() {
   testWidgets('turn on and delete', (tester) async {
     final host = await start(tester);
     expect(find.byKey(const Key('schedules-open')), findsNothing);
-    await tester.tap(find.byKey(const Key('schedule-on-sch_1')));
-    await tester.pump();
+    await press(tester, 'on', 'sch_1');
     expect(host.asked.last['scheduleId'], 'sch_1');
     expect(find.textContaining('On. Next:'), findsOneWidget);
     expect(find.byKey(const Key('schedules-open')), findsOneWidget);
     await tester.tap(find.byKey(const Key('schedules-open')));
     await tester.pumpAndSettle();
     await tester.pump(const Duration(milliseconds: 500));
-    await tester.tap(find.byKey(const Key('schedule-off-sch_1')).last);
+    await press(tester, 'off', 'sch_1');
     await tester.pumpAndSettle();
     expect(find.text('Delete'), findsOneWidget);
+    // With the last one the page goes too.
+    await press(tester, 'delete', 'sch_1');
+    await tester.pumpAndSettle();
+    expect(find.byType(SchedulesPage), findsNothing);
+  });
+
+  // Fault, U28: the words of the answer would push a card down that stood there
+  // before them.
+  testWidgets('waits for the end of the answer', (tester) async {
+    final host = await start(tester);
+    final turn = host.chat['turns'][0] as Map<String, dynamic>;
+    final reply = turn.remove('reply');
+    turn['work'] = work('running');
+    await tell(tester, host);
+    expect(find.byType(ScheduleCard), findsNothing);
+    turn['reply'] = reply;
+    turn['work'] = work('finished');
+    await tell(tester, host);
+    expect(find.byType(ScheduleCard), findsOneWidget);
   });
 
   // Fault U04: an unrecorded answer and both reasons for a conflict stay visible.
@@ -165,8 +198,7 @@ void main() {
     final host = await start(tester);
     for (final code in ['conflict', 'unavailable']) {
       host.refusal = code;
-      await tester.tap(find.byKey(const Key('schedule-on-sch_1')));
-      await tester.pump();
+      await press(tester, 'on', 'sch_1');
       expect(
         find.textContaining(
           code == 'conflict' ? 'That time is over' : 'Not saved',
@@ -183,15 +215,13 @@ void main() {
       'planned': '2026-12-28T07:00',
       'late': '2026-12-28T09:12',
     };
-    host.news.add(host.view);
-    await tester.pump();
+    await tell(tester, host);
     expect(find.textContaining('the Mac was asleep or off'), findsOneWidget);
   });
   // Use U28: saying no removes a proposed reminder without turning it on.
   testWidgets('no deletes the offer', (tester) async {
     final host = await start(tester);
-    await tester.tap(find.byKey(const Key('schedule-delete-sch_1')));
-    await tester.pump();
+    await press(tester, 'delete', 'sch_1');
     expect(host.asked.last['control'], 'delete');
     expect(find.byKey(const Key('schedule-delete-sch_1')), findsNothing);
   });
@@ -200,15 +230,12 @@ void main() {
   testWidgets('ignores an early press', (tester) async {
     final host = await start(tester);
     host.chat['schedules'][0]['scheduleId'] = 'new';
-    host.news.add(host.view);
-    await tester.pump();
+    await tell(tester, host);
     final before = host.asked.length;
-    await tester.tap(find.byKey(const Key('schedule-on-new')));
-    await tester.pump();
+    await press(tester, 'on', 'new');
     expect(host.asked.length, before);
     await tester.pump(const Duration(milliseconds: 500));
-    await tester.tap(find.byKey(const Key('schedule-on-new')));
-    await tester.pump();
+    await press(tester, 'on', 'new');
     expect(host.asked.last['scheduleId'], 'new');
   });
 
@@ -228,10 +255,8 @@ void main() {
       ),
     );
     host.refusal = 'conflict';
-    host.news.add(host.view);
-    await tester.pump();
-    await tester.tap(find.byKey(const Key('schedule-on-sch_1')));
-    await tester.pump();
+    await tell(tester, host);
+    await press(tester, 'on', 'sch_1');
     expect(find.textContaining('At most 10 schedules'), findsOneWidget);
   });
 
@@ -261,8 +286,7 @@ void main() {
   ) async {
     final host = await start(tester);
     host.held = Completer<HostReply>();
-    await tester.tap(find.byKey(const Key('schedule-on-sch_1')));
-    await tester.pump();
+    await press(tester, 'on', 'sch_1');
     final on = tester.widget<TextButton>(
       find.byKey(const Key('schedule-on-sch_1')),
     );

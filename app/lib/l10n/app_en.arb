@@ -1015,7 +1015,7 @@
       }
     }
   },
-  "scheduleOffNote": "Your Mac must be on and awake. Otherwise it comes late, and Sandy tells you.",
+  "scheduleOffNote": "Nothing happens until you turn it on. Your Mac must be on and awake. Otherwise it comes late, and Sandy tells you.",
   "scheduleFree": "Each time uses today's free AI steps.",
   "scheduleOn": "On. Next: {day} at {time}",
   "@scheduleOn": {

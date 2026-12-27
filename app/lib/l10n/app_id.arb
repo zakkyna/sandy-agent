@@ -497,7 +497,7 @@
       }
     }
   },
-  "scheduleOffNote": "Mac harus menyala dan tidak tidur. Kalau tidak, hasilnya terlambat dan Sandy memberi tahu.",
+  "scheduleOffNote": "Belum berjalan sampai Anda menyalakannya. Mac harus menyala dan tidak tidur. Kalau tidak, hasilnya terlambat dan Sandy memberi tahu.",
   "scheduleFree": "Setiap kali memakai jatah AI gratis hari itu.",
   "scheduleOn": "Menyala. Berikutnya {day} pukul {time}",
   "@scheduleOn": {
