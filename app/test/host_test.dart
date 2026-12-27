@@ -283,6 +283,7 @@ void main() {
       final said = await backups.restore(archive, kept) as BackupRefused;
       expect((said.why, said.kept), ('no_answer', there));
     }
+    expect((await host.exchange(getChat) as ChatReply).turns, hasLength(1));
   });
 
   // Use: the person opens the app and the chat is there.
