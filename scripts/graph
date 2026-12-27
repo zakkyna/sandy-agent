@@ -1,0 +1,184 @@
+#!/usr/bin/env -S python3 -I
+"""Refresh Sandy's optional local Graphify index from tracked code in this checkout."""
+import base64
+from collections import Counter
+from datetime import datetime, timezone
+import hashlib
+from importlib.metadata import PackageNotFoundError, version
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+import tarfile
+
+# A uv tool has its own interpreter. Do not install anything on a developer's behalf.
+try:
+    installed = version("graphifyy")
+except PackageNotFoundError:
+    binary = shutil.which("graphify")
+    if binary:
+        python = Path(binary).resolve().with_name("python")
+        if python.is_file() and str(python) != sys.executable:
+            os.execv(python, [str(python), "-IB", __file__, *sys.argv[1:]])
+    sys.exit("Install graphifyy 0.5.4 in a virtual environment or as a uv tool.")
+if installed != "0.5.4":
+    sys.exit("Use graphifyy 0.5.4 in an isolated environment for this script.")
+
+from graphify.build import build_from_json
+from graphify.cluster import cluster, score_all
+from graphify.analyze import god_nodes, suggest_questions, surprising_connections
+from graphify.export import to_html, to_json
+from graphify.extract import extract
+from graphify.report import generate
+from graphify.detect import _is_sensitive, count_words, save_manifest
+
+ROOT = Path(__file__).resolve().parents[1]
+OUT = ROOT / "graphify-out"
+PATTERNS = ("crates/*.rs", "app/*.dart", "app/*.swift", "native/*.swift")
+
+
+def tracked_code():
+    # Passing each file explicitly also covers Dart, omitted by collect_files in 0.5.4.
+    names = subprocess.check_output(["git", "ls-files", "-z", "--", *PATTERNS])
+    files = []
+    total = names.count(b"\0")
+    for name in names.decode().split("\0"):
+        path = Path(name)
+        if not name or not path.is_file() or any(s.startswith(".") for s in path.parts):
+            continue
+        if path.resolve() == ROOT / path and not _is_sensitive(path):
+            files.append(path)
+    if len(files) != total:
+        print(f"Skipped {total - len(files)} missing, sensitive or excluded paths.")
+    return files
+
+
+def connect(graph, paths):
+    """Resolve local Dart imports and connect exact wire names across languages."""
+    files = {Path(v["source_file"]): n for n, v in graph.nodes(data=True)
+             if v.get("source_file") and v["label"] == Path(v["source_file"]).name}
+    if set(paths) - files.keys():
+        sys.exit("Incomplete graph. Check the installed language parsers.")
+    for src, dst, edge in list(graph.edges(data=True)):
+        if edge["relation"] != "imports" or not edge["source_file"].endswith(".dart"):
+            continue
+        path = Path(edge["source_file"])
+        if src != files[path]:
+            src, dst = dst, src
+        name = graph.nodes[dst]["label"]
+        target = (Path("app/lib") / name[len("package:sandy/"):]
+                  if name.startswith("package:sandy/") else path.parent / name)
+        if target in files and files[target] != dst:
+            graph.add_edge(src, files[target], **edge)
+            graph.remove_edge(src, dst)
+            if not graph.degree(dst):
+                graph.remove_node(dst)
+
+    protocol = Path("crates/core/src/protocol.rs")
+    ops = set(re.findall(r'^\s+"([A-Z]\w+)" =>', protocol.read_text(), re.M)) if protocol in files else set()
+    types = {v["label"]: n for n, v in graph.nodes(data=True)
+             if v["source_file"].startswith("crates/core/src/protocol") and v["label"] in ops}
+    store = {}
+    for key, node in graph.nodes(data=True):
+        if node["source_file"].startswith("crates/host/src/store/") and "_store_" in key:
+            if node["label"].startswith("."):
+                node["label"] = "Store" + node["label"]
+                name = node["label"][6:-2]
+                store[name] = key if name not in store else None
+
+    def reference(target, relation):
+        if target and not graph.has_edge(files[path], target):
+            graph.add_edge(files[path], target, relation=relation, confidence="INFERRED",
+                           source_file=str(path), source_location=f"L{line_no}", weight=1.0)
+
+    for path in paths:
+        if path.suffix not in (".rs", ".dart"):
+            continue
+        for line_no, line in enumerate(path.read_text().splitlines(), 1):
+            match = re.search(r"""['"]operation['"]\s*:\s*['"](\w+)['"]|(?:Request|Query)::(\w+)""", line)
+            if match:
+                reference(types.get(match[1] or match[2]), "mentions_operation")
+            if path.suffix == ".rs" and (call := re.search(r"\bself\.store\.(\w+)\(", line)):
+                reference(store.get(call[1]), "references_store")
+
+
+def viewer(graph, communities, labels):
+    # Do not give an external script access to a private index.
+    archive = OUT / "vis-network-9.1.9.tgz"
+    page = OUT / "graph.html"
+    if len(graph) > 5000 or not archive.exists():
+        if page.is_file() and '<script src="vis-network.min.js">' in page.read_text():
+            page.unlink()
+        print("HTML skipped. See the local code map section of CONTRIBUTING.md.")
+        return
+    expected = "Ft+hLBVyiLstVYSb69Q1OIQeh3FeUxHJn0WdFcq+BFPqs+Vq1ibMi2sb//cxgq1CP7PH4yOXnHxEH/B2VzpZYA=="
+    if hashlib.sha512(archive.read_bytes()).digest() != base64.b64decode(expected):
+        sys.exit("Unverified vis-network archive.")
+    with tarfile.open(archive) as package:
+        js = package.extractfile("package/standalone/umd/vis-network.min.js").read()
+        (OUT / "vis-network.min.js").write_bytes(js)
+        (OUT / "vis-network.LICENSE").write_bytes(package.extractfile("package/LICENSE-MIT").read())
+    draft = OUT / ".view.html"
+    to_html(graph, communities, str(draft), community_labels=labels)
+    html = draft.read_text().replace("https://unpkg.com/vis-network/standalone/umd/", "")
+    if '<script src="vis-network.min.js">' not in html or '<script src="http' in html:
+        sys.exit("Unexpected Graphify viewer. Refusing to publish an online script.")
+    page.write_text(html.replace(str(draft), "Sandy " + graph.graph["revision"][:10]))
+    draft.unlink()
+
+
+def main():
+    os.chdir(ROOT)
+    if OUT.is_symlink() or any(p.is_symlink() for p in OUT.rglob("*")):
+        sys.exit("An index must stay inside its own checkout.")
+    OUT.mkdir(mode=0o700, exist_ok=True)
+    paths = tracked_code()
+    if not paths:
+        sys.exit("No tracked application code here.")
+    head = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+    status = subprocess.check_output(["git", "status", "--porcelain", "-uno", "--", *PATTERNS])
+    revision = head + (" + tracked changes" if status else "")
+    words = sum(map(count_words, paths))
+    corpus = {"files": {"code": list(map(str, paths))}, "total_files": len(paths), "total_words": words}
+    print(f"Graphify {installed}, {revision}, {len(paths)} files, {words:,} words", flush=True)
+    if len(paths) > 200 or words > 2_000_000:
+        print("Large codebase. Only local structural analysis will run.")
+    data = extract(paths, cache_root=ROOT)
+    # 0.5.4 resolves calls by the last case-insensitive name across all files.
+    # This can route production code to unrelated tests or other languages.
+    data["edges"] = [e for e in data["edges"]
+                     if not (e["relation"] == "calls" and e["confidence"] == "INFERRED")]
+    graph = build_from_json(data)
+    connect(graph, paths)
+    communities = cluster(graph)
+    cohesion = score_all(graph, communities)
+    labels = {}
+    for key, nodes in communities.items():
+        files = Counter(Path(graph.nodes[n]["source_file"]).stem for n in nodes if graph.nodes[n].get("source_file"))
+        labels[key] = " / ".join(name for name, _ in files.most_common(2)) or "External symbols"
+    report = generate(graph, communities, cohesion, labels, god_nodes(graph),
+                      surprising_connections(graph, communities), corpus, {"input": 0, "output": 0},
+                      "Sandy", suggested_questions=suggest_questions(graph, communities, labels))
+    report = (f"Local tracked code at {revision}. New untracked files are excluded. "
+              "Structural extraction only. Model tokens used by the indexer: 0. "
+              "Inferred references and suggested paths require source verification.\n\n" + report)
+    graph.graph["revision"] = revision
+    to_json(graph, communities, str(OUT / "graph.json"), force=True)
+    (OUT / "GRAPH_REPORT.md").write_text(report)
+    (OUT / ".graphify_python").write_text(sys.executable)
+    save_manifest(corpus["files"], str(OUT / "manifest.json"))
+    cost = OUT / "cost.json"
+    ledger = json.loads(cost.read_text()) if cost.exists() else {
+        "runs": [], "total_input_tokens": 0, "total_output_tokens": 0}
+    ledger["runs"].append({"date": datetime.now(timezone.utc).isoformat(),
+                           "input_tokens": 0, "output_tokens": 0, "files": len(paths)})
+    cost.write_text(json.dumps(ledger, indent=2))
+    viewer(graph, communities, labels)
+    print(f"{len(graph)} nodes, {graph.number_of_edges()} edges, {len(communities)} groups in graphify-out/")
+
+
+if __name__ == "__main__":
+    main()

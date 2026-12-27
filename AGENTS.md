@@ -12,6 +12,8 @@ Write repository documentation, including plans and research, in English. Keep t
 
 The **Current handoff** at the top of [CONTEXT.txt](CONTEXT.txt) names the active task, evidence and next action. The [session guide](CONTRIBUTING.md#continuing-a-task) covers solo work, interrupted sessions and optional cross-cli review. The [task index](docs/superpowers/plans/2026-12-23-sandy-agent.md#task-index) links to the detailed checklists.
 
+The optional [local code map](CONTRIBUTING.md#local-code-map) helps trace a change across Flutter and Rust in this checkout. Verify any inferred link in the current source.
+
 ## Code Review Rules
 
 - Every example, scenario and test names its origin as [real cases](docs/real-cases.md) defines it: Use, Fault, Misuse or Owner. Flag one without an origin. It is removed.

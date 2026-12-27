@@ -106,6 +106,29 @@ Claude Code leads the owner’s implementation run. Use one integrator and as ma
 3. Reconstruct each unit as in progress, locally verified, waiting for review, fixing, eligible to merge, merged or waiting on a specific dependency. Git and GitHub are authoritative for revision and integration status. The milestone files hold the evidence. A session summary is a hint.
 4. Take the smallest authorized unfinished step. Follow the [task procedure](docs/superpowers/plans/2026-12-23-sandy-agent.md#how-to-run-a-task). Reuse existing checks, components and setup. If a prerequisite needs a person, device or approval, continue independent in-scope work and identify the specific gap. Never turn a simulated run into participant evidence.
 
+### Local code map
+
+For a change spanning Flutter, Rust or the Mac app, both Codex and Claude Code can use the same optional Graphify index. Each checkout has its own map. It reads tracked Rust, Dart and Swift files, including edits and tests. It skips untracked files, including local build output, and does not scan Sandy profiles or other worktrees. No model, account, Git hook or background service is required. Sandy itself never loads the map.
+
+With [Graphify](https://github.com/Graphify-Labs/graphify) installed as a uv tool (`uv tool install graphifyy==0.5.4`) or in a virtual environment, run these from the checkout you are working on.
+
+```sh
+./scripts/graph
+graphify explain GetChat
+graphify path GetChat 'Store.turns()'
+graphify query SubmitMessage --budget 800
+```
+
+Refresh after a checkout, integration or source edit. Run one refresh at a time per checkout. The script reuses cached parses, passes each Dart file explicitly, resolves local Dart imports and removes name-only call guesses across files. Use `graphify-out/GRAPH_REPORT.md` for the overview and `graphify-out/graph.json` for the source locations. A trace can point at another symbol with the same name. An inferred link means the file mentions a wire operation or a matching store method. Check the actual call site, protocol, SQL migrations and tests before making a claim. The map misses indirect calls and excludes SQL, localized strings and fixtures.
+
+For an optional offline viewer, fetch its pinned browser library once, then refresh. The script checks the archive before using it. Open `graphify-out/graph.html` with its adjacent library. Keep the whole output directory private. Code maps over 5,000 nodes use the report and JSON only.
+
+```sh
+mkdir -p graphify-out
+(cd graphify-out && npm pack --ignore-scripts vis-network@9.1.9)
+./scripts/graph
+```
+
 ### Optional local collaboration
 
 | Situation | How to proceed |
