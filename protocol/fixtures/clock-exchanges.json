@@ -3,7 +3,7 @@
     "name": "turn on a daily word",
     "origin": "Use U28: a person wants one word each day",
     "request": {"protocol":{"major":1,"minor":0},"operation":"ControlSchedule","authorityGeneration":"1","scheduleId":"sch_1","control":"on"},
-    "reply": {"status":"ok","protocol":{"major":1,"minor":0},"chat":{"channelId":"general","revision":"2","authorityGeneration":"1","brain":{"state":"missing"},"schedules":[{"scheduleId":"sch_1","messageId":"msg_1","text":"Teach me an Indonesian word.","at":"07:00","days":"daily","on":true,"next":"2026-12-28T07:00"}],"turns":[{"messageId":"msg_1","parts":[]},{"messageId":"msg_2","parts":[],"clock":{"planned":"2026-12-28T07:00","late":"2026-12-28T09:00"}}]}}
+    "reply": {"status":"ok","protocol":{"major":1,"minor":0},"chat":{"channelId":"general","revision":"2","authorityGeneration":"1","brain":{"state":"missing"},"schedules":[{"scheduleId":"sch_1","messageId":"msg_1","text":"Teach me an Indonesian word.","at":"07:00","days":"daily","on":true,"next":"2026-12-28T07:00"}],"turns":[{"messageId":"msg_1","parts":[]},{"messageId":"msg_2","parts":[],"clock":{"planned":"2026-12-28T07:00","late":"2026-12-28T09:00","missed":3}}]}}
   },
   {
     "name": "forget a request",

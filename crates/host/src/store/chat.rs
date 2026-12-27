@@ -144,12 +144,18 @@ fn clock_view(clock: &str) -> Result<ClockView, RefusalCode> {
     struct Sent {
         planned: String,
         sent: String,
+        missed: Option<u32>,
     }
     let read = || {
-        let Sent { planned, sent } = serde_json::from_str(clock).ok()?;
+        let Sent {
+            planned,
+            sent,
+            missed,
+        } = serde_json::from_str(clock).ok()?;
         let late = late(planned.parse().ok()?, sent.parse().ok()?);
         Some(ClockView {
             planned,
+            missed,
             late: late.then_some(sent),
         })
     };
@@ -387,6 +393,7 @@ impl Store {
                     writing: stopped_writing,
                     since,
                     trouble: code.and_then(|code| trouble(&code, go_on_at)),
+                    go_on_at: go_on_at.map(|at| UnixMillis(at as u64)),
                     questions,
                 });
             }

@@ -100,9 +100,10 @@ class Schedule {
 }
 
 class Clock {
-  const Clock(this.planned, this.late);
+  const Clock(this.planned, this.late, [this.missed]);
   final DateTime planned;
   final DateTime? late;
+  final int? missed;
 }
 
 DateTime? _clockDate(Object? value) =>
@@ -162,7 +163,13 @@ Schedule? _schedule(Object? value) {
 Clock? _clock(Object? value) {
   if (value is! Map) return null;
   final planned = _clockDate(value['planned']);
-  return planned == null ? null : Clock(planned, _clockDate(value['late']));
+  return planned == null
+      ? null
+      : Clock(
+          planned,
+          _clockDate(value['late']),
+          value['missed'] is int ? value['missed'] as int : null,
+        );
 }
 
 Map<String, Object?> putInput({
@@ -584,6 +591,7 @@ class WorkItem {
     this.writing,
     this.trouble,
     this.until,
+    this.goOnAt,
     this.questions = const [],
   });
   final String workId, state, revision;
@@ -605,6 +613,7 @@ class WorkItem {
 
   /// When a limit ends, if the maker says.
   final DateTime? until;
+  final DateTime? goOnAt;
 }
 
 /// A file Sandy made. Every version has its own id.
@@ -1057,6 +1066,7 @@ WorkItem _workItem(Map<Object?, Object?> item) {
   final doing = _as<Map<Object?, Object?>?>(item['doing']);
   final trouble = _as<Map<Object?, Object?>?>(item['trouble']);
   final until = _as<int?>(trouble?['until']);
+  final goOnAt = _as<int?>(item['goOnAt']);
   final since = _as<int?>(item['since']);
   final began = _as<int?>(item['began']);
   final questions = [
@@ -1081,6 +1091,7 @@ WorkItem _workItem(Map<Object?, Object?> item) {
     writing: _as<String?>(item['writing']),
     trouble: trouble == null ? null : _as<Trouble>(_trouble[trouble['code']]),
     until: until == null ? null : DateTime.fromMillisecondsSinceEpoch(until),
+    goOnAt: goOnAt == null ? null : DateTime.fromMillisecondsSinceEpoch(goOnAt),
     questions: questions,
   );
 }
