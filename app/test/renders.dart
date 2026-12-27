@@ -389,6 +389,83 @@ void main() {
   }
 
   final states = <String, Future<void> Function(WidgetTester, _Stage)>{
+    // Use U28: a person asks for a word each day and comes back to it.
+    for (final name in ['schedule', 'schedule-on', 'schedules'])
+      name: (tester, stage) async {
+        final on = name != 'schedule';
+        final today = DateTime.now();
+        String moment(int hour) =>
+            '${today.year.toString().padLeft(4, '0')}-${today.month.toString().padLeft(2, '0')}-${today.day.toString().padLeft(2, '0')}T${hour.toString().padLeft(2, '0')}:00';
+        Map<String, Object?> schedule(
+          String id,
+          bool enabled, {
+          bool missed = false,
+        }) => {
+          'scheduleId': id,
+          'messageId': 'm1',
+          'text': stage.id
+              ? 'Ajarkan satu kata bahasa Indonesia'
+              : 'Teach me one Indonesian word',
+          'at': '07:00',
+          'days': 'daily',
+          'on': enabled,
+          if (enabled) 'next': moment(7),
+          if (missed) 'leftOut': moment(7),
+        };
+        final turns = <Object?>[
+          turn(
+            'm1',
+            stage.id
+                ? 'Ajarkan satu kata bahasa Indonesia setiap hari'
+                : 'Teach me an Indonesian word every day',
+            work: work('finished'),
+            reply: answer(
+              stage.id
+                  ? 'Saya bisa mengerjakannya setiap hari.'
+                  : 'I can do that every day.',
+            ),
+          ),
+        ];
+        if (name == 'schedule-on') {
+          turns.add({
+            'messageId': 'm2',
+            'parts': [
+              {
+                'kind': 'text',
+                'text': stage.id ? 'Satu kata hari ini' : 'One word today',
+                'marks': <Object?>[],
+              },
+            ],
+            'clock': {'planned': moment(7), 'late': moment(9)},
+            'reply': answer(
+              stage.id ? 'Kata hari ini: senang.' : 'Today’s word: senang.',
+            ),
+          });
+        }
+        stage.host.news.add(
+          decodeReply({
+            'protocol': {'major': 1, 'minor': 0},
+            'status': 'ok',
+            'chat': {
+              'revision': '1',
+              'brain': ready,
+              'turns': turns,
+              'schedules': [
+                schedule('one', on),
+                if (name == 'schedules') ...[
+                  schedule('two', true, missed: true),
+                  schedule('three', false),
+                ],
+              ],
+            },
+          }),
+        );
+        await tester.pumpAndSettle();
+        if (name == 'schedules') {
+          await tester.tap(find.byKey(const Key('schedules-open')));
+          await tester.pumpAndSettle();
+        }
+      },
     // Use U01: earlier requests and their files can be found again.
     for (final state in [
       'find-files',

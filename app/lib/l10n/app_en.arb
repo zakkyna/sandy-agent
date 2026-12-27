@@ -963,5 +963,127 @@
   "freeSteps": "Free AI is almost used up for today: {n, plural, one{{n} step} other{{n} steps}} left. Full again at {time}.",
   "freeStepsEmpty": "The free AI is used up for today. Requests are kept and go on at {time}.",
   "@freeSteps": {"placeholders": {"n": {"type": "int"}, "time": {"type": "String"}}},
-  "@freeStepsEmpty": {"placeholders": {"time": {"type": "String"}}}
+  "@freeStepsEmpty": {"placeholders": {"time": {"type": "String"}}},
+  "scheduleTitle": "Schedules",
+  "scheduleWork": "What Sandy does",
+  "scheduleDaily": "Every day at {time}",
+  "@scheduleDaily": {
+    "placeholders": {
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "scheduleWeekdays": "Monday to Friday at {time}",
+  "@scheduleWeekdays": {
+    "placeholders": {
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "scheduleWeekday": "Every {day} at {time}",
+  "@scheduleWeekday": {
+    "placeholders": {
+      "day": {
+        "type": "String"
+      },
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "scheduleMonthly": "Every month on day {day} at {time}",
+  "@scheduleMonthly": {
+    "placeholders": {
+      "day": {
+        "type": "String"
+      },
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "scheduleDate": "{day} at {time}",
+  "@scheduleDate": {
+    "placeholders": {
+      "day": {
+        "type": "String"
+      },
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "scheduleOffNote": "Your Mac must be on and awake. Otherwise it comes late, and Sandy tells you.",
+  "scheduleFree": "Each time uses today's free AI steps.",
+  "scheduleOn": "On. Next: {day} at {time}",
+  "@scheduleOn": {
+    "placeholders": {
+      "day": {
+        "type": "String"
+      },
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "scheduleMissed": "Not done {day} at {time}: the one before was still unfinished.",
+  "@scheduleMissed": {
+    "placeholders": {
+      "day": {
+        "type": "String"
+      },
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "scheduleToday": "today",
+  "scheduleTomorrow": "tomorrow",
+  "scheduleTurnOn": "Turn on",
+  "scheduleTurnOff": "Turn off",
+  "scheduleNo": "No",
+  "scheduleDelete": "Delete",
+  "scheduleLimit": "At most 10 schedules can be on. Turn one off first.",
+  "scheduleExpired": "That time is over. Ask Sandy for a new one.",
+  "scheduleSent": "Sent by a schedule at {time}",
+  "@scheduleSent": {
+    "placeholders": {
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "scheduleLate": "Planned for {day} at {time}, done at {done}: the Mac was asleep or off.",
+  "@scheduleLate": {
+    "placeholders": {
+      "day": {
+        "type": "String"
+      },
+      "time": {
+        "type": "String"
+      },
+      "done": {
+        "type": "String"
+      }
+    }
+  },
+  "scheduleLateOther": "Planned for {day} at {time}, done {doneDay} at {done}: the Mac was asleep or off.",
+  "@scheduleLateOther": {
+    "placeholders": {
+      "day": {
+        "type": "String"
+      },
+      "time": {
+        "type": "String"
+      },
+      "doneDay": {
+        "type": "String"
+      },
+      "done": {
+        "type": "String"
+      }
+    }
+  }
 }

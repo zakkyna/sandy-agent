@@ -18,6 +18,7 @@ import 'ports.dart';
 import 'progress.dart';
 import 'question.dart';
 import 'result.dart';
+import 'schedules.dart';
 import 'theme.dart';
 import 'work.dart';
 
@@ -34,6 +35,13 @@ class Chat extends ChangeNotifier {
   Chat(this.host);
   final HostClient? host;
   List<ChatEntry> turns = const [];
+  List<Schedule> schedules = const [];
+
+  /// Those whose button was pressed and that have no answer yet, and why
+  /// nothing came of a press.
+  final scheduleBusy = <String>{};
+  final scheduleErrors = <String, String>{};
+  void schedulesChanged() => notifyListeners();
 
   /// Null until the program has said.
   Brain? brain;
@@ -130,6 +138,7 @@ class Chat extends ChangeNotifier {
       }
     }
     turns = next.turns;
+    schedules = next.schedules;
     brain = next.brain;
     search = next.search;
     final open = {
@@ -298,6 +307,7 @@ class ChatTurn extends StatelessWidget {
     required this.onAll,
     required this.room,
     required this.onAnswer,
+    this.onSchedule,
     this.onSource,
     this.share,
     this.onShareFile,
@@ -308,6 +318,7 @@ class ChatTurn extends StatelessWidget {
     this.questionKey,
   });
   final void Function(WorkItem work, Question question, bool yes) onAnswer;
+  final void Function(Schedule schedule, String control)? onSchedule;
 
   /// Opens a source in the browser. Null where no page can be opened.
   final ValueChanged<Uri>? onSource;
@@ -368,6 +379,10 @@ class ChatTurn extends StatelessWidget {
     final files = reply?.files ?? const <MadeFile>[];
     final id = turn.messageId;
     final running = work?.state == 'running';
+    final schedules = [
+      for (final one in chat.schedules)
+        if (one.messageId == id) one,
+    ];
     final steps = chat.steps[id];
     final looked = steps?.any((one) => one.what?.kind == ToolKind.internet);
     // Until they are an answer nobody can say which address is a source, only
@@ -388,6 +403,15 @@ class ChatTurn extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          if (turn.clock case final clock?)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: Text(
+                clockWords(t, clock),
+                textAlign: TextAlign.end,
+                style: text.bodySmall!.copyWith(color: c.muted),
+              ),
+            ),
           RequestBubble(
             _said(turn),
             names: chat.names,
@@ -468,6 +492,21 @@ class ChatTurn extends StatelessWidget {
               ),
           ] else if (!running)
             below(_standing(context)),
+          // While the answer is written its words would push them down.
+          if (!running)
+            for (final schedule in schedules)
+              below(
+                ScheduleCard(
+                  key: ValueKey(schedule.id),
+                  schedule: schedule,
+                  place: schedules.map((one) => one.id).join(','),
+                  free: free,
+                  resting: chat.scheduleBusy.contains(schedule.id),
+                  error: scheduleError(t, chat.scheduleErrors[schedule.id]),
+                  onControl: (control) => onSchedule?.call(schedule, control),
+                ),
+                gap: 16,
+              ),
         ],
       ),
     );

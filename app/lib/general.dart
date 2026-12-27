@@ -8,7 +8,6 @@ import 'dart:ui';
 
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
-import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'backups.dart';
@@ -33,6 +32,7 @@ import 'plus.dart';
 import 'ports.dart';
 import 'progress.dart';
 import 'saved.dart';
+import 'schedules.dart';
 import 'sheets.dart';
 import 'theme.dart';
 import 'work.dart';
@@ -1715,6 +1715,15 @@ class GeneralScreenState extends State<GeneralScreen>
   bool get _canFind =>
       widget.host != null && _noHelper == null && _chat.turns.isNotEmpty;
 
+  void _openSchedules() {
+    unawaited(
+      showDialog<void>(
+        context: context,
+        builder: (_) => SchedulesPage(chat: _chat, onControl: _controlSchedule),
+      ),
+    );
+  }
+
   void _openFind() {
     if (!_canFind) return;
     unawaited(
@@ -1831,6 +1840,17 @@ class GeneralScreenState extends State<GeneralScreen>
               ),
             ),
           ),
+          if (_chat.schedules.any((s) => s.on))
+            TextFieldTapRegion(
+              child: _headerAction(
+                context,
+                key: const Key('schedules-open'),
+                icon: Icons.schedule,
+                label: t.scheduleTitle,
+                short: narrow,
+                onPressed: _openSchedules,
+              ),
+            ),
           if (_canFind)
             // The keyboard comes back to the box when the page closes.
             TextFieldTapRegion(
@@ -3247,6 +3267,7 @@ class GeneralScreenState extends State<GeneralScreen>
     askedEnd: newest ? _askedEnd : null,
     filesKey: newest ? _madeFiles : null,
     onAnswer: _answer,
+    onSchedule: _controlSchedule,
     onSource: widget.ports.browse,
     share: widget.ports.share,
     onShareFile: widget.ports.share == null
@@ -3320,6 +3341,39 @@ class GeneralScreenState extends State<GeneralScreen>
         address != null &&
         address.startsWith(signInSites[maker]!)) {
       await widget.ports.browse?.call(Uri.parse(address));
+    }
+  }
+
+  /// The reply is the chat. Why nothing came of it stands on the card.
+  Future<void> _controlSchedule(Schedule schedule, String control) async {
+    if (!_chat.scheduleBusy.add(schedule.id)) return;
+    _chat.scheduleErrors.remove(schedule.id);
+    _chat.schedulesChanged();
+    try {
+      final reply = await widget.host!.exchange(
+        controlSchedule(
+          authorityGeneration: widget.settings.authorityGeneration,
+          scheduleId: schedule.id,
+          control: control,
+        ),
+      );
+      if (reply is ChatReply) {
+        receive(reply);
+      } else if (reply is RefusedReply &&
+          reply.code == 'conflict' &&
+          control == 'on') {
+        _chat.scheduleErrors[schedule.id] =
+            _chat.schedules.where((s) => s.on).length >= 10
+            ? 'limit'
+            : 'expired';
+      } else {
+        _chat.scheduleErrors[schedule.id] = 'lost';
+      }
+    } on Exception {
+      _chat.scheduleErrors[schedule.id] = 'lost';
+    } finally {
+      _chat.scheduleBusy.remove(schedule.id);
+      if (mounted) _chat.schedulesChanged();
     }
   }
 
@@ -3402,7 +3456,7 @@ class GeneralScreenState extends State<GeneralScreen>
   String _fullAgain(AppLocalizations t) {
     final now = DateTime.now().toUtc();
     final next = DateTime.utc(now.year, now.month, now.day + 1);
-    return DateFormat.Hm(t.localeName).format(next.toLocal());
+    return clockTime(t.localeName, next.toLocal());
   }
 
   /// The bytes of made files as the program holds them.
