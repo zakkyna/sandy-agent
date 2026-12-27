@@ -42,7 +42,7 @@ fn plain(answer: &str) -> String {
         let mut line = line.replace("**", "").replace('`', "");
         if line.starts_with('|') {
             let cells = line.trim_matches('|').split('|').map(str::trim);
-            line = cells.collect::<Vec<_>>().join(", ");
+            line = cells.collect::<Vec<_>>().join(", ") + ";";
         }
         // Of a link only its words.
         while let Some(end) = line.find("](http") {
@@ -54,7 +54,7 @@ fn plain(answer: &str) -> String {
         }
         lines.push(line);
     }
-    lines.join("\n")
+    lines.join("\n").trim_end_matches(';').into()
 }
 
 impl Store {

@@ -132,6 +132,7 @@ void main() {
       ),
     );
     await tester.pump();
+    await tester.pump();
     expect(
       find.textContaining('New words', findRichText: true),
       findsOneWidget,
@@ -151,6 +152,14 @@ void main() {
     final state = tester.state<GeneralScreenState>(find.byType(GeneralScreen));
     expect(state.composer.files.where((f) => f.id == 'item').length, 1);
     expect(state.composer.files.single.digest, digestA);
+    // On another computer it would be missing.
+    expect(state.composer.files.single.elsewhere('another'), isTrue);
+    await tester.tap(find.byKey(const Key('find-open')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Use again').first);
+    await tester.pumpAndSettle();
+    final made = state.composer.files.last;
+    expect((made.kind, made.id, made.version), ('reference', 'made', '1'));
   });
 
   // Use U01: the keyboard opens and closes the page.
