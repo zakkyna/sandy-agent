@@ -65,3 +65,13 @@ pub struct ControlSchedule {
     pub schedule_id: String,
     pub control: ScheduleControl,
 }
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ForgetRequest {
+    pub protocol: ProtocolVersion,
+    pub operation: String,
+    pub authority_generation: String,
+    pub channel_id: String,
+    pub message_id: String,
+}

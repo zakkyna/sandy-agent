@@ -9,7 +9,7 @@ use prepared::{Prepared, call, say};
 use sandy_core::agent::Trouble;
 use sandy_core::policy::clock::Moment;
 use sandy_core::ports::UnixMillis;
-use sandy_core::protocol::RefusalCode;
+use sandy_core::protocol::{Query, RefusalCode, Reply};
 use sandy_host::{agent::run_until_idle, local, store::Store};
 use serde_json::{Value, json};
 use std::sync::atomic::Ordering;
@@ -497,6 +497,161 @@ fn offline_retry_is_visible_and_blocks_the_next_run() {
     assert!(desk.turn(1)["work"]["goOnAt"].is_number());
     store.due(day(2)).unwrap();
     assert_eq!(sent(&desk).len(), 1);
+}
+
+fn forget_original(desk: &Desk) {
+    let request = json!({
+        "protocol":{"major":1,"minor":0}, "operation":"ForgetRequest",
+        "authorityGeneration":"1", "channelId":"general", "messageId":desk.turn(0)["messageId"]
+    });
+    assert_eq!(desk.request(&request)["status"], "ok");
+}
+
+// Fault, U07 and U28: a run queued before the original request was deleted
+// must not reach the brain when the computer comes back online.
+#[test]
+fn forgetting_the_request_cancels_the_waiting_run() {
+    for (offline, deleted, legacy) in [
+        (true, false, false),
+        (false, false, true),
+        (true, true, true),
+        (false, true, false),
+    ] {
+        let (mut desk, store) = desk();
+        let id = offer(&desk, &store, "Today's private note.", "daily");
+        store.turn_on(&id, local(day(0))).unwrap();
+        desk.clock.0.store(day(1).0, Ordering::SeqCst);
+        store.due(day(1)).unwrap();
+        let source = desk.turn(0)["messageId"].clone();
+        assert_eq!(desk.turn(1)["clock"]["origin"], source);
+        if legacy {
+            desk.db()
+                .execute("UPDATE messages SET clock=json_remove(clock,'$.origin') WHERE clock IS NOT NULL", [])
+                .unwrap();
+        }
+        if offline {
+            run_until_idle(
+                desk.workspace(),
+                &Prepared::new([Err(Trouble::Offline)]),
+                &Bench::default(),
+            );
+            assert!(desk.turn(1)["work"]["goOnAt"].is_number());
+        }
+        if deleted {
+            store.delete(&id).unwrap();
+            assert_eq!(desk.turn(1)["clock"]["origin"], source);
+        }
+        forget_original(&desk);
+        assert!(store.schedules("general").unwrap().is_empty());
+        drop(store);
+        desk.clock.0.store(day(2).0, Ordering::SeqCst);
+        desk.reopen();
+        let brain = Prepared::new([say("Unexpected")]);
+        run_until_idle(desk.workspace(), &brain, &Bench::default());
+        assert!(
+            brain.shown.lock().unwrap().is_empty(),
+            "offline={offline}, deleted={deleted}"
+        );
+        assert!(desk.turns().is_empty());
+    }
+}
+
+// Use, U07 and U28: earlier answers and unrelated requests stay.
+#[test]
+fn forgetting_a_schedule_keeps_its_answers_and_other_work() {
+    let (desk, store) = desk();
+    let id = offer(&desk, &store, "Teach me a word.", "daily");
+    store.turn_on(&id, local(day(0))).unwrap();
+    desk.clock.0.store(day(1).0, Ordering::SeqCst);
+    run_until_idle(
+        desk.workspace(),
+        &Prepared::new([say("Pagi")]),
+        &Bench::default(),
+    );
+    store.due(day(2)).unwrap();
+    desk.ask("An unrelated request", &[]);
+    forget_original(&desk);
+    assert_eq!(desk.turns().len(), 2);
+    assert_eq!(desk.turn(0)["reply"]["text"], "Pagi");
+    run_until_idle(
+        desk.workspace(),
+        &Prepared::new([say("Done")]),
+        &Bench::default(),
+    );
+    assert_eq!(desk.turn(1)["reply"]["text"], "Done");
+}
+
+// Fault, U07 and U18: a backup made just after the clock sent its message
+// must not put the forgotten request or its pending copy back.
+#[test]
+fn a_backup_does_not_restore_a_forgotten_queue() {
+    let (mut desk, store) = desk();
+    let id = offer(&desk, &store, "Weekly figures", "daily");
+    store.turn_on(&id, local(day(0))).unwrap();
+    store.due(day(1)).unwrap();
+    assert_eq!(desk.turns().len(), 2);
+    let elsewhere = tempfile::tempdir().unwrap();
+    let backup = elsewhere.path().join("queued");
+    sandy_host::backup::copy(&desk.root(), &backup, false).unwrap();
+    forget_original(&desk);
+    drop(store);
+    desk.close();
+    let restored = sandy_host::restore::restore(&desk.root(), &backup, None).unwrap();
+    assert_eq!(restored.info.messages, 0);
+    desk.reopen();
+    let ids: Vec<String> = desk
+        .db()
+        .prepare("SELECT client_message_id FROM forgotten")
+        .unwrap()
+        .query_map([], |row| row.get(0))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    assert_eq!(ids.len(), 1);
+    assert!(!ids[0].starts_with("clock_"));
+}
+
+// Fault, U07 and U18: a backup made while a run waited, then that run was
+// answered and the original forgotten. Restoring the old backup and then the
+// copy of the live chat that was kept must not lose the answer.
+#[test]
+fn a_restored_backup_and_its_keep_file_preserve_an_answered_run() {
+    let (mut desk, store) = desk();
+    let id = offer(&desk, &store, "Weekly figures", "daily");
+    store.turn_on(&id, local(day(0))).unwrap();
+    store.due(day(1)).unwrap();
+    assert_eq!(desk.turns().len(), 2);
+    let elsewhere = tempfile::tempdir().unwrap();
+    let (a, k) = (elsewhere.path().join("a"), elsewhere.path().join("k"));
+    sandy_host::backup::copy(&desk.root(), &a, false).unwrap();
+    desk.clock.0.store(day(1).0, Ordering::SeqCst);
+    run_until_idle(
+        desk.workspace(),
+        &Prepared::new([say("Figures are 42.")]),
+        &Bench::default(),
+    );
+    assert_eq!(desk.turn(1)["reply"]["text"], "Figures are 42.");
+    forget_original(&desk);
+    assert_eq!(desk.turns().len(), 1);
+    assert_eq!(desk.turn(0)["reply"]["text"], "Figures are 42.");
+    drop(store);
+    desk.close();
+    let first = sandy_host::restore::restore(&desk.root(), &a, Some(&k)).unwrap();
+    assert_eq!(first.info.messages, 0);
+    let restored = sandy_host::restore::restore(&desk.root(), &k, None).unwrap();
+    assert_eq!(restored.info.messages, 1);
+    desk.reopen();
+    let session = desk.workspace().local_session().unwrap();
+    let query = Query::GetChat {
+        channel_id: "general".into(),
+    };
+    let Reply::Chat { chat, .. } = desk.workspace().query(&session, query) else {
+        panic!("restored chat missing");
+    };
+    assert_eq!(chat.turns.len(), 1);
+    let answer = &chat.turns[0];
+    assert!(answer.clock.is_some());
+    assert_eq!(answer.reply.as_ref().unwrap().text, "Figures are 42.");
 }
 
 // Fault, U28: a corrected computer clock restores the next daily time.

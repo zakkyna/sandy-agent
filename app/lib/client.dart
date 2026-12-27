@@ -83,6 +83,19 @@ Map<String, Object?> controlSchedule({
   'control': control,
 };
 
+/// Removes one request. The reply is the chat.
+Map<String, Object?> forgetRequest({
+  required String authorityGeneration,
+  required String channelId,
+  required String messageId,
+}) => {
+  'protocol': {'major': 1, 'minor': 0},
+  'operation': 'ForgetRequest',
+  'authorityGeneration': authorityGeneration,
+  'channelId': channelId,
+  'messageId': messageId,
+};
+
 class Schedule {
   const Schedule(
     this.id,
@@ -100,8 +113,11 @@ class Schedule {
 }
 
 class Clock {
-  const Clock(this.planned, this.late, [this.missed]);
+  const Clock(this.planned, this.late, [this.missed, this.origin]);
   final DateTime planned;
+
+  /// The message id of the request that began this run. Older programs send none.
+  final String? origin;
   final DateTime? late;
   final int? missed;
 }
@@ -169,6 +185,7 @@ Clock? _clock(Object? value) {
           planned,
           _clockDate(value['late']),
           value['missed'] is int ? value['missed'] as int : null,
+          value['origin'] is String ? value['origin'] as String : null,
         );
 }
 

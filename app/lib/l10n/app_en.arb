@@ -1091,5 +1091,24 @@
         "type": "String"
       }
     }
+  },
+  "forgetAction": "Delete…",
+  "forgetTitle": "Delete this request for good?",
+  "forgetBody": "Your words, Sandy's answer and {files} go from Sandy. Your own originals, later answers and what you saved elsewhere stay.",
+  "forgetBodyNoFiles": "Your words and Sandy's answer go from Sandy. Your own originals, later answers and what you saved elsewhere stay.",
+  "forgetAI": "The AI service has already received this request. Sandy cannot delete it there.",
+  "forgetBackup": "Backups you made before still hold it.",
+  "forgetSchedule": "This also deletes any schedule from this request and its unfinished tasks.",
+  "forgetDelete": "Delete for good",
+  "forgetKeep": "Keep",
+  "forgetConflict": "Sandy is working. Stop it first, or wait.",
+  "forgetFailed": "Not deleted. Try again.",
+  "forgetDone": "Deleted",
+  "@forgetBody": {
+    "placeholders": {
+      "files": {
+        "type": "String"
+      }
+    }
   }
 }

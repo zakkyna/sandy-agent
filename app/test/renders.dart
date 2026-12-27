@@ -491,9 +491,20 @@ void main() {
       'find-words',
       'find-closest',
       'find-none',
+      'find-delete',
     ])
       state: (tester, stage) async {
         final id = stage.id;
+        if (state == 'find-delete') {
+          stage.host.schedules.add({
+            'scheduleId': 'sch_1',
+            'messageId': 'm24',
+            'text': id ? 'Siapkan undangan' : 'Prepare invitations',
+            'at': '07:00',
+            'days': '2026-12-26',
+            'on': false,
+          });
+        }
         stage.host.show(turns: _talk(id));
         FoundFile made(String name, {int version = 1, int? pages}) =>
             FoundFile.made(
@@ -575,6 +586,12 @@ void main() {
                 : (id ? 'undangan' : 'invitation'),
           );
           await tester.pump(const Duration(milliseconds: 250));
+        }
+        if (state == 'find-delete') {
+          await tester.pumpAndSettle();
+          await tester.ensureVisible(find.byKey(const Key('forget-m24')));
+          await tester.pumpAndSettle();
+          await tester.tap(find.byKey(const Key('forget-m24')));
         }
       },
     // Use U18: the chat is saved in a file and brought back.

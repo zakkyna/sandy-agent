@@ -43,6 +43,9 @@ pub struct ScheduleView {
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 pub struct ClockView {
     pub planned: String,
+    /// The request whose schedule sent this message, when known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub missed: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
