@@ -220,7 +220,7 @@ void main() {
     await tester.tap(find.text('Remove access'));
     await tester.pumpAndSettle();
     expect(find.textContaining('Access removed'), findsOneWidget);
-    expect(find.textContaining('earlier copies'), findsOneWidget);
+    expect(find.textContaining('files Sandy saved earlier'), findsOneWidget);
     expect(owner.steps, isEmpty);
   });
 
