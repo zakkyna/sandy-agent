@@ -224,6 +224,7 @@ Future<Uint8List?> readWhole(
 /// for them. Any other file is only shown in its folder.
 const _openable = {
   'application/pdf': ['pdf'],
+  'video/mp4': ['mp4'],
   'text/plain': ['txt', 'text', 'log'],
   'text/csv': ['csv'],
   'text/markdown': ['md', 'markdown'],

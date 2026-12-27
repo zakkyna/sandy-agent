@@ -384,7 +384,7 @@ fn write_file(job: &Job, name: &str, content: &str) -> Result<Outcome, String> {
     if NOT_TEXT.contains(&kind.as_str()) || PICTURES.contains(&kind.as_str()) {
         let how = if !cfg!(target_os = "macos") {
             "Use"
-        } else if matches!(kind.as_str(), "pdf" | "png") {
+        } else if matches!(kind.as_str(), "pdf" | "png" | "mp4") {
             "Make it with make_document from HTML, or use"
         } else {
             "Make it with run_program, or use"
@@ -526,7 +526,7 @@ impl Tools for Toolbox {
             specs.push(spec(
                 "make_document",
                 Kind::Write,
-                "Make a PDF or a PNG picture in out/ from HTML and CSS: the way to a letter, an invoice, a table, a chart (as inline SVG) or a sheet of pictures. The ending of name, .pdf or .png, chooses which. Give html, or source (an .html or .svg file of the job). File names inside are paths of the job folder, such as attached/photo.jpg; an .svg file, or a page from attached/, cannot load other files. Nothing from the internet loads and scripts do not run. You get it back as pictures, of a PDF the first 3 pages, so do not look at those again. An @page rule with a size or margins counts over paper and landscape. width is of a PNG, in pixels.",
+                "Make a PDF, a PNG picture or a film in out/ from HTML and CSS: the way to a letter, an invoice, a table, a chart (as inline SVG), a sheet of pictures or a film of photos and titles. The ending of name, .pdf, .png or .mp4, chooses which. A film shows one sheet after another, each 1920 by 1080 CSS pixels without margins, for seconds (0.5 to 60, else 4), and plays sound, a sound file of the job. Give html, or source (an .html or .svg file of the job). File names inside are paths of the job folder, such as attached/photo.jpg; an .svg file, or a page from attached/, cannot load other files. Nothing from the internet loads and scripts do not run. You get it back as pictures, of a PDF the first 3 pages, so do not look at those again. An @page rule with a size or margins counts over paper and landscape. width is of a PNG, in pixels.",
                 json!({
                     "name": string,
                     "html": string,
@@ -534,6 +534,8 @@ impl Tools for Toolbox {
                     "paper": {"type": "string", "enum": ["A4", "Letter"]},
                     "landscape": {"type": "boolean"},
                     "width": number,
+                    "seconds": number,
+                    "sound": string,
                 }),
                 &["name"],
             ));
@@ -722,6 +724,12 @@ fn opened(file: &Path, stop: &dyn Cancellation) -> Result<Opened, String> {
     let not = |what: &str| Err(format!("Its name says .{kind}, but it is not {what}."));
     let mut pages = None;
     let media_type = match kind.as_str() {
+        "mp4" => {
+            if head.get(4..8) != Some(b"ftyp") {
+                return not("an MP4 film");
+            }
+            "video/mp4"
+        }
         "pdf" => {
             pages = pdf_pages(file, stop).map_err(|why| {
                 format!("Its name says .pdf, but it is not a PDF that opens. {why}")

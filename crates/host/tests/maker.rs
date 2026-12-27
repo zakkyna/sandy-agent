@@ -40,6 +40,8 @@ mod mac {
     use std::sync::{Arc, Once};
     use std::time::{Duration, Instant};
 
+    static FILM_TESTS: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
     /// Puts the helpers beside this test, where the toolbox looks for them.
     fn helpers() {
         static BUILT: Once = Once::new();
@@ -754,6 +756,195 @@ mod mac {
             page = format!("<div style='columns:2'>a{page}b</div>");
         }
         page
+    }
+
+    // Fault, U37: film-only options and paths outside the job are refused.
+    #[test]
+    fn film_rejects_invalid_options_without_a_draft() {
+        let dir = tempfile::tempdir().unwrap();
+        for folder in ["attached", "results", "work", "out"] {
+            fs::create_dir(dir.path().join(folder)).unwrap();
+        }
+        let job = Job(dir);
+        symlink("/etc/hosts", job.path("attached/outside.wav")).unwrap();
+        for args in [
+            json!({"name":"a.mp4", "html":"x", "seconds":0}),
+            json!({"name":"a.mp4", "html":"x", "seconds":60.1}),
+            json!({"name":"a.mp4", "html":"x", "sound":"attached/outside.wav"}),
+            json!({"name":"a.mp4", "html":"x", "sound":"attached/missing.wav"}),
+            json!({"name":"a.mp4", "html":"x", "sound":"../outside.wav"}),
+            json!({"name":"a.pdf", "html":"x", "sound":"attached/a.wav"}),
+            json!({"name":"a.pdf", "html":"x", "seconds":4}),
+        ] {
+            let why = job.refused(args);
+            assert!(!why.is_empty());
+            assert!(job.drafts().is_empty());
+        }
+    }
+
+    // Use, U37 and U40: three made pictures become a film with longer sound.
+    #[test]
+    fn film_holds_each_picture_and_replaces_a_draft() {
+        let _film = FILM_TESTS.lock().unwrap_or_else(|e| e.into_inner());
+        let job = Job::new();
+        // Tiny BMP photos, each a different colour, made for this test.
+        for (i, color) in [[0u8, 0, 255], [0, 255, 0], [255, 0, 0]].iter().enumerate() {
+            let mut bmp = vec![0u8; 58];
+            bmp[0..2].copy_from_slice(b"BM");
+            bmp[2..6].copy_from_slice(&58u32.to_le_bytes());
+            bmp[10..14].copy_from_slice(&54u32.to_le_bytes());
+            bmp[14..18].copy_from_slice(&40u32.to_le_bytes());
+            bmp[18..22].copy_from_slice(&1u32.to_le_bytes());
+            bmp[22..26].copy_from_slice(&1u32.to_le_bytes());
+            bmp[26..28].copy_from_slice(&1u16.to_le_bytes());
+            bmp[28..30].copy_from_slice(&24u16.to_le_bytes());
+            bmp[54..57].copy_from_slice(color);
+            fs::write(job.path(&format!("attached/{i}.bmp")), bmp).unwrap();
+        }
+        let samples = 44100u32 * 14;
+        let mut wav = Vec::new();
+        wav.extend_from_slice(b"RIFF");
+        wav.extend_from_slice(&(36 + samples * 2).to_le_bytes());
+        wav.extend_from_slice(b"WAVEfmt ");
+        wav.extend_from_slice(&16u32.to_le_bytes());
+        wav.extend_from_slice(&1u16.to_le_bytes());
+        wav.extend_from_slice(&1u16.to_le_bytes());
+        wav.extend_from_slice(&44100u32.to_le_bytes());
+        wav.extend_from_slice(&88200u32.to_le_bytes());
+        wav.extend_from_slice(&2u16.to_le_bytes());
+        wav.extend_from_slice(&16u16.to_le_bytes());
+        wav.extend_from_slice(b"data");
+        wav.extend_from_slice(&(samples * 2).to_le_bytes());
+        wav.resize(wav.len() + samples as usize * 2, 0);
+        fs::write(job.path("attached/sound.wav"), wav).unwrap();
+        let html = "<style>@page{margin:0}body{margin:0}img{width:100%;height:100vh;break-after:page}</style><img src='attached/0.bmp'><img src='attached/1.bmp'><img src='attached/2.bmp'>";
+        for (seconds, sound) in [
+            (
+                2,
+                "with sound: its 14.0 seconds fade out where the film ends",
+            ),
+            (6, "with sound for the first 14.0 seconds, then silent"),
+        ] {
+            let (text, pictures, _) = job.done("make_document", json!({"name":"film.mp4", "html":html, "seconds":seconds, "sound":"attached/sound.wav"}));
+            assert!(
+                text.contains("3 sheets") && text.contains(sound) && !text.contains("printer"),
+                "{text}"
+            );
+            let duration: f64 = text
+                .split("sheets, ")
+                .nth(1)
+                .unwrap()
+                .split(" seconds")
+                .next()
+                .unwrap()
+                .parse()
+                .unwrap();
+            assert!((duration - f64::from(seconds * 3)).abs() < 0.2, "{text}");
+            assert_eq!(pictures.len(), 1, "{text}");
+            assert_eq!(pictures[0].name, "out/film.mp4, sheets 1 to 3");
+            assert_eq!(
+                Toolbox::new()
+                    .open(&job.path("out/film.mp4"), &never())
+                    .unwrap()
+                    .media_type,
+                "video/mp4"
+            );
+        }
+    }
+
+    // Fault, U37: a film longer than ten minutes is refused before encoding.
+    #[test]
+    fn film_over_ten_minutes_is_refused() {
+        let _film = FILM_TESTS.lock().unwrap_or_else(|e| e.into_inner());
+        let job = Job::new();
+        let html = format!(
+            "<style>section{{break-after:page}}</style>{}",
+            "<section>Sheet</section>".repeat(11)
+        );
+        let why = job.refused(json!({"name":"long.mp4", "html":html, "seconds":60}));
+        assert!(why.contains("10 minutes"), "{why}");
+        assert!(job.drafts().is_empty());
+    }
+
+    // Use, U37 and U40: changing the hold time gives the next file version.
+    #[test]
+    fn film_change_is_the_next_version() {
+        let _film = FILM_TESTS.lock().unwrap_or_else(|e| e.into_inner());
+        use crate::desk::Desk;
+        use crate::prepared::{Prepared, call, say};
+        helpers();
+        let desk = Desk::new();
+        let html = "<style>section{break-after:page}</style><section>One</section><section>Two</section><section>Three</section>";
+        for seconds in [2, 4] {
+            desk.ask("Make the film", &[]);
+            let brain = Prepared::new([
+                call(
+                    "film",
+                    "make_document",
+                    json!({"name":"film.mp4", "html":html, "seconds":seconds}),
+                ),
+                say("Here."),
+            ]);
+            run_until_idle(desk.workspace(), &brain, &Toolbox::new());
+        }
+        assert_eq!(desk.turn(0)["reply"]["files"][0]["version"], 1);
+        assert_eq!(desk.turn(1)["reply"]["files"][0]["version"], 2);
+    }
+
+    // Fault, U37: stopping after the film writer starts leaves no draft.
+    #[test]
+    fn stopping_a_film_leaves_no_draft() {
+        let _film = FILM_TESTS.lock().unwrap_or_else(|e| e.into_inner());
+        struct StopFilm {
+            before: Vec<PathBuf>,
+            deadline: Instant,
+            started: std::sync::atomic::AtomicBool,
+        }
+        impl Cancellation for StopFilm {
+            fn cancelled(&self) -> bool {
+                let folder = std::env::temp_dir().join("sandy-film");
+                let started = fs::read_dir(folder)
+                    .into_iter()
+                    .flatten()
+                    .flatten()
+                    .any(|entry| {
+                        !self.before.contains(&entry.path())
+                            && fs::metadata(entry.path().join("out/result.mp4"))
+                                .is_ok_and(|metadata| metadata.len() > 1024)
+                    });
+                if started {
+                    self.started.store(true, Ordering::SeqCst);
+                }
+                started || Instant::now() >= self.deadline
+            }
+        }
+        let job = Job::new();
+        let folder = std::env::temp_dir().join("sandy-film");
+        let before = fs::read_dir(folder)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|e| e.path())
+            .collect();
+        let stop = StopFilm {
+            before,
+            deadline: Instant::now() + Duration::from_secs(30),
+            started: std::sync::atomic::AtomicBool::new(false),
+        };
+        let result = job.call(
+            "make_document",
+            json!({"name":"stopped.mp4", "html":"<p>Film</p>", "seconds":60}),
+            &stop,
+        );
+        assert!(
+            matches!(result, Outcome::Refused(ref why) if why.contains("Stopped")),
+            "{result:?}"
+        );
+        assert!(
+            stop.started.load(Ordering::SeqCst),
+            "encoding did not start"
+        );
+        assert!(job.drafts().is_empty());
     }
 
     // Fault: a page that is never finished, and Stop while it is drawn.
