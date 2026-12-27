@@ -15,7 +15,9 @@ pub use ways::Way;
 
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use sandy_core::ports::{Fingerprint, Session, StoreTx, UnixMillis};
-use sandy_core::protocol::{MessagePart, MessageRef, Pace, Receipt, RefusalCode, SubmitMessage};
+use sandy_core::protocol::{
+    MessagePart, MessageRef, Pace, Receipt, ReferenceTarget, RefusalCode, SubmitMessage,
+};
 use sandy_core::use_cases::{
     get_receipt,
     submit_message::{self, Decision},
@@ -137,6 +139,17 @@ fn add_work(tx: &Transaction<'_>, work_id: &str, message_id: &str) -> Result<(),
     )
 }
 
+pub(crate) fn selected_results(parts: &[MessagePart]) -> impl Iterator<Item = (&str, &str)> {
+    parts.iter().filter_map(|part| match part {
+        MessagePart::Reference {
+            target: ReferenceTarget::Result,
+            id,
+            version,
+        } => Some((id.as_str(), version.as_str())),
+        _ => None,
+    })
+}
+
 fn insert_message(
     tx: &Transaction<'_>,
     store: &Store,
@@ -147,6 +160,16 @@ fn insert_message(
     now: UnixMillis,
 ) -> Result<(), RefusalCode> {
     let (message_id, work_id) = ids;
+    for (id, version) in selected_results(&request.parts) {
+        let present: bool = err(tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM files WHERE id=?1 AND channel_id=?2 AND CAST(version AS TEXT)=?3)",
+            params![id, request.channel_id, version],
+            |row| row.get(0),
+        ))?;
+        if !present {
+            return Err(RefusalCode::Unavailable);
+        }
+    }
     let parts = serde_json::to_string(&request.parts).map_err(|_| RefusalCode::InvalidRequest)?;
     write(
         tx,
