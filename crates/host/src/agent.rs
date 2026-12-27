@@ -66,6 +66,11 @@ const MAX_FOLDER_BYTES: usize = 80;
 /// The folders of a job folder, which the person does not know of.
 pub(crate) const INNER: [&str; 4] = ["attached/", "results/", "work/", "out/"];
 
+/// The tool with which Sandy proposes something for the clock.
+pub(crate) const SCHEDULE: &str = "schedule";
+const OFFERED: &str = "Nothing is planned until the person presses the button on the card that appears under the answer.";
+const NO_TIME: &str = "Use text of 1 to 2000 characters, at as HH:MM, and days as daily, weekdays, monday to sunday, monthly:1 to monthly:31, or a future date like 2026-12-31.";
+
 /// What a call without an outcome came to in a job that ended, and in one that
 /// waits for the person.
 const NOT_DONE: &str = "Not done.";
@@ -1319,6 +1324,24 @@ impl Turn<'_> {
                 "The clock sent this request, as the person arranged. It was planned for {planned}, and it is {now} now. Nobody is here to answer a question."
             )));
         }
+        let on: Vec<_> = self
+            .workspace
+            .store
+            .schedules(&self.job.channel)
+            .map_err(|_| Trouble::Broken)?
+            .into_iter()
+            .filter(|plan| plan.turned_on)
+            .map(|plan| {
+                let start: String = plan.text.chars().take(100).collect();
+                format!("{} at {}: {start}", plan.days, plan.at)
+            })
+            .collect();
+        if !on.is_empty() {
+            notes.push(Entry::Sandy(format!(
+                "Active schedules:\n{}\nOnly the person can turn these off, in the list of schedules. Propose a changed one as a new one.",
+                on.join("\n")
+            )));
+        }
         if !unread.is_empty() {
             notes.push(Entry::Sandy(format!(
                 "These files of this chat are unreadable and not in the job folder: {}",
@@ -1465,6 +1488,23 @@ impl Turn<'_> {
         if self.workspace.store.search()? == SearchState::Off {
             specs.retain(|spec| spec.name != SEARCH_WEB);
         }
+        if self.workspace.store.planned_for(&self.job.id)?.is_none() {
+            specs.push(ToolSpec {
+                name: SCHEDULE.into(),
+                description: format!("Propose that Sandy does something by itself at a time of day. text is a complete request in the person's language, understandable on its own, with every address and name it needs. at is HH:MM as this computer's clock shows it. days is daily, weekdays, monday to sunday, monthly:1 to monthly:31, or one date like 2026-12-31. At most once a day. {OFFERED}"),
+                parameters: serde_json::json!({
+                    "type": "object",
+                    "properties": {
+                        "text": {"type": "string"},
+                        "at": {"type": "string"},
+                        "days": {"type": "string"},
+                    },
+                    "required": ["text", "at", "days"],
+                    "additionalProperties": false,
+                }),
+                kind: Kind::Read,
+            });
+        }
         Ok(specs)
     }
 
@@ -1501,6 +1541,17 @@ impl Turn<'_> {
                 // One that was cut off may have sent something.
                 Verdict::Refuse(words) => {
                     (Outcome::Refused(words), row.files.clone(), row.web.clone())
+                }
+                Verdict::Run if row.call.tool == SCHEDULE => {
+                    let now = self.workspace.clock.now();
+                    let at = (step.seq, row.ordinal);
+                    if store
+                        .begin(&self.job, at.0, at.1, &[], None, now)?
+                        .is_none()
+                    {
+                        return Ok(());
+                    }
+                    (self.offer(&row.call)?, Vec::new(), None)
                 }
                 Verdict::Run => {
                     let mut files = self.tools.about(&self.folder, &row.call);
@@ -1582,6 +1633,24 @@ impl Turn<'_> {
             .map_err(|_| RefusalCode::StorageUnavailable)?;
         store.ask(&self.job, &questions, self.workspace.clock.now())?;
         Ok(())
+    }
+
+    /// Keeps a proposal for the clock. Only the person turns it on.
+    fn offer(&self, call: &Call) -> Result<Outcome, RefusalCode> {
+        let text = |name: &str| call.arguments[name].as_str().unwrap_or_default();
+        let now = crate::local(self.workspace.clock.now());
+        let plan = (text("text"), text("at"), text("days"));
+        match self.workspace.store.offer(&self.job.id, plan, now) {
+            Ok(_) => Ok(Outcome::Done {
+                text: OFFERED.into(),
+                pictures: Vec::new(),
+                made: Vec::new(),
+                unread: Vec::new(),
+                web: None,
+            }),
+            Err(RefusalCode::InvalidRequest) => Ok(Outcome::Refused(NO_TIME.into())),
+            Err(code) => Err(code),
+        }
     }
 
     /// Writes down what came of a call, and says so when it is what came of an

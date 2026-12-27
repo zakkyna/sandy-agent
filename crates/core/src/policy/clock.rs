@@ -116,12 +116,22 @@ impl FromStr for Days {
         }
     }
 }
-fn weekday(m: Moment) -> u8 {
+fn day_count(m: Moment) -> u32 {
     // The first of January of the year 1 was a Monday.
     let years = u32::from(m.year) - 1;
     let months = (1..m.month).map(|month| u32::from(month_days(m.year, month)));
     let days = years * 365 + years / 4 - years / 100 + years / 400 + months.sum::<u32>();
-    ((days + u32::from(m.day) - 1) % 7) as u8
+    days + u32::from(m.day) - 1
+}
+fn weekday(m: Moment) -> u8 {
+    (day_count(m) % 7) as u8
+}
+
+/// Whether the sent time is more than ten minutes after the planned time.
+pub fn late(planned: Moment, sent: Moment) -> bool {
+    let minutes =
+        |m: Moment| i64::from(day_count(m)) * 1440 + i64::from(m.hour) * 60 + i64::from(m.minute);
+    minutes(sent) - minutes(planned) > 10
 }
 fn advance(m: &mut Moment) -> bool {
     if m.day < month_days(m.year, m.month) {

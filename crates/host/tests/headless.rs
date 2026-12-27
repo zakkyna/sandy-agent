@@ -716,3 +716,25 @@ fn restore_stops_connected_host_and_next_host_opens_chat() {
     let result = query(&endpoint);
     assert_eq!(result["chat"]["turns"][0]["parts"][0]["text"], "restored");
 }
+
+// Fault, U28: closing the app must not stop an active schedule.
+#[test]
+fn an_active_schedule_keeps_the_program_running() {
+    let workspace = tempfile::tempdir().unwrap();
+    let runtime = private_runtime();
+    let ai = maker::Maker::serve(|_| answer());
+    let (mut host, path) = start_asking(PROGRAM, workspace.path(), runtime.path(), &ai, "300");
+    let app = UnixStream::connect(&path).unwrap();
+    let db = rusqlite::Connection::open(workspace.path().join("state/workspace.db")).unwrap();
+    db.execute("INSERT INTO schedules(id,channel_id,message_id,actor,text,at,days,turned_on,next) VALUES('sch_test','general','msg_test','owner','Teach me a word.','07:00','daily',1,'9999-12-31T07:00')", []).unwrap();
+    drop(db);
+    drop(app);
+    std::thread::sleep(std::time::Duration::from_millis(2500));
+    assert!(host.0.try_wait().unwrap().is_none());
+    let reply = exchange(
+        &path,
+        &serde_json::json!({"protocol":{"major":1,"minor":0},"operation":"ControlSchedule","authorityGeneration":"1","scheduleId":"sch_test","control":"off"}),
+    );
+    assert_eq!(reply["status"], "ok");
+    ended(&mut host);
+}

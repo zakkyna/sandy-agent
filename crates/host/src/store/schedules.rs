@@ -10,6 +10,7 @@ const AT_MOST: i64 = 10;
 pub struct Schedule {
     pub id: String,
     pub channel: String,
+    pub message_id: String,
     pub actor: String,
     pub text: String,
     pub language: Option<String>,
@@ -22,7 +23,7 @@ pub struct Schedule {
 
 /// The schedules of `which`, oldest first.
 fn read(db: &Connection, which: &str, value: &str) -> Result<Vec<(Schedule, Days)>, RefusalCode> {
-    let mut statement = err(db.prepare(&format!("SELECT id,channel_id,actor,text,language,at,days,turned_on,next,left_out FROM schedules WHERE {which} ORDER BY rowid")))?;
+    let mut statement = err(db.prepare(&format!("SELECT id,channel_id,actor,text,language,at,days,turned_on,next,left_out,message_id FROM schedules WHERE {which} ORDER BY rowid")))?;
     let rows = err(statement.query_map([value], |r| {
         Ok(Schedule {
             id: r.get(0)?,
@@ -35,6 +36,7 @@ fn read(db: &Connection, which: &str, value: &str) -> Result<Vec<(Schedule, Days
             turned_on: r.get(7)?,
             next: r.get(8)?,
             left_out: r.get(9)?,
+            message_id: r.get(10)?,
         })
     }))?;
     rows.map(|row| {
@@ -46,30 +48,25 @@ fn read(db: &Connection, which: &str, value: &str) -> Result<Vec<(Schedule, Days
 }
 
 impl Store {
-    /// Keeps what Sandy proposes in this step of a job. The same step twice is one
-    /// proposal.
+    /// Keeps what Sandy proposes in a job. The same twice is one proposal. A time
+    /// that never comes is refused.
     pub fn offer(
         &self,
         work: &str,
-        (step, ordinal): (i64, i64),
-        text: &str,
-        at: &str,
-        days: &str,
+        (text, at, days): (&str, &str, &str),
+        now: Moment,
     ) -> Result<String, RefusalCode> {
-        let time: Result<Moment, ()> = format!("2000-01-01T{at}").parse();
-        if time.is_err()
-            || days.parse::<Days>().is_err()
-            || !(1..=2000).contains(&text.chars().count())
-        {
+        let comes = days.parse().ok().and_then(|days| next(at, days, now));
+        if comes.is_none() || !(1..=2000).contains(&text.chars().count()) {
             return Err(RefusalCode::InvalidRequest);
         }
         let id = format!(
             "sch_{}",
-            migrate::digest(&format!("{work} {step} {ordinal}"))
+            migrate::digest(&format!("{work} {at} {days} {text}"))
         );
         let mut db = self.db()?;
         let tx = self.write_tx(&mut db)?;
-        err(tx.execute("INSERT INTO schedules(id,channel_id,actor,language,text,at,days) SELECT ?2,m.channel_id,m.actor,m.output_language,?3,?4,?5 FROM work w JOIN messages m ON m.id=w.message_id WHERE w.id=?1 ON CONFLICT(id) DO UPDATE SET text=?3,at=?4,days=?5 WHERE turned_on=0", params![work, id, text, at, days]))?;
+        err(tx.execute("INSERT INTO schedules(id,channel_id,message_id,actor,language,text,at,days) SELECT ?2,m.channel_id,m.id,m.actor,m.output_language,?3,?4,?5 FROM work w JOIN messages m ON m.id=w.message_id WHERE w.id=?1 ON CONFLICT(id) DO NOTHING", params![work, id, text, at, days]))?;
         err(tx.commit())?;
         Ok(id)
     }
@@ -108,6 +105,11 @@ impl Store {
         let tx = self.write_tx(&mut db)?;
         write(&tx, "DELETE FROM schedules WHERE id=?1", [id])?;
         err(tx.commit())
+    }
+    pub(crate) fn schedule(&self, id: &str) -> Result<Option<Schedule>, RefusalCode> {
+        Ok(read(&*self.db()?, "id=?1", id)?
+            .pop()
+            .map(|(schedule, _)| schedule))
     }
     pub fn schedules(&self, channel: &str) -> Result<Vec<Schedule>, RefusalCode> {
         let found = read(&*self.db()?, "channel_id=?1", channel)?;

@@ -3,6 +3,7 @@
 CREATE TABLE schedules (
     id TEXT PRIMARY KEY,
     channel_id TEXT NOT NULL,
+    message_id TEXT NOT NULL,
     -- Who the messages are from.
     actor TEXT NOT NULL,
     text TEXT NOT NULL CHECK (length(text) BETWEEN 1 AND 2000),
