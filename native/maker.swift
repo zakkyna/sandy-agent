@@ -9,6 +9,8 @@
 import AppKit
 import WebKit
 import PDFKit
+import AVFoundation
+import CoreVideo
 
 func fail(_ m: String, _ code: Int32 = 1) -> Never { FileHandle.standardError.write((m + "\n").data(using: .utf8)!); exit(code) }
 
@@ -18,6 +20,7 @@ if let f = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "SetApplicationIsDaemo
 }
 
 let a = CommandLine.arguments
+if a.count == 6 && a[1] == "film" { makeFilm(pdf: a[2], sound: a[3], output: a[4], seconds: Double(a[5]) ?? 0); exit(0) }
 if a.count != 7 { fail("usage: sandy-maker <job> <input> <output> <A4|Letter> <portrait|landscape> <width>", 2) }
 func real(_ p: String) -> String? { guard let r = realpath(p, nil) else { return nil }; defer { free(r) }; return String(cString: r) }
 func jobFolder() -> String { guard let r = real(a[1]) else { fail("no job folder", 2) }; return r }
@@ -28,9 +31,9 @@ let out = URL(fileURLWithPath: a[3])
 let png = out.pathExtension.lowercased() == "png"
 // The sheet of a PDF and its margins, in points. A page may ask for its own.
 let papers: [(String, CGFloat, CGFloat)] = [("A4", 595, 842), ("Letter", 612, 792), ("A3", 842, 1191), ("A5", 420, 595), ("Legal", 612, 1008)]
-var paper = a[4] == "Letter" ? NSSize(width: 612, height: 792) : NSSize(width: 595, height: 842)
+var paper = a[4] == "Film" ? NSSize(width: 1440, height: 810) : a[4] == "Letter" ? NSSize(width: 612, height: 792) : NSSize(width: 595, height: 842)
 if a[5] == "landscape" { paper = NSSize(width: paper.height, height: paper.width) }
-var margins = NSEdgeInsets(top: 40, left: 40, bottom: 40, right: 40)
+var margins = a[4] == "Film" ? NSEdgeInsetsZero : NSEdgeInsets(top: 40, left: 40, bottom: 40, right: 40)
 func room() -> NSSize { NSSize(width: paper.width - margins.left - margins.right, height: paper.height - margins.top - margins.bottom) }
 // One CSS pixel on paper, in points, as browsers print it; less when something
 // too wide makes the whole page smaller.
@@ -855,7 +858,7 @@ final class Maker: NSObject, WKNavigationDelegate, WKUIDelegate {
             if let w = points("width"), let h = points("height") { paper = NSSize(width: min(max(w, 100), 3000), height: min(max(h, 100), 3000)) }
             else if let name = asked["name"] as? String, let known = papers.first(where: { $0.0.lowercased() == name }) { paper = NSSize(width: known.1, height: known.2) }
             if let turned = asked["turned"] as? String, (turned == "landscape") != (paper.width > paper.height) { paper = NSSize(width: paper.height, height: paper.width) }
-            func side(_ name: String, _ of: CGFloat) -> CGFloat { min(max(points(name) ?? 40, 0), of / 3) }
+            func side(_ name: String, _ of: CGFloat) -> CGFloat { min(max(points(name) ?? (a[4] == "Film" ? 0 : 40), 0), of / 3) }
             margins = NSEdgeInsets(top: side("top", paper.height), left: side("left", paper.width), bottom: side("bottom", paper.height), right: side("right", paper.width))
             zoomed = asked["letters"] as? Bool ?? false
             self.resize((room().width / pixel).rounded(.up)) { self.settled() }
@@ -1108,3 +1111,98 @@ let m = Maker(); m.start()
 // helper whose program was killed.
 DispatchQueue.global().asyncAfter(deadline: .now() + 30) { fail("took too long", 4) }
 app.run()
+
+// A separate invocation receives only the rendered PDF and an optional soundtrack.
+func makeFilm(pdf path: String, sound: String, output: String, seconds: Double) {
+    guard seconds.isFinite, (0.5...60).contains(seconds), let pdf = PDFDocument(url: URL(fileURLWithPath: path)), pdf.pageCount > 0, pdf.pageCount <= 200, Double(pdf.pageCount) * seconds <= 600, let first = pdf.page(at: 0) else { fail("film needs 1 to 200 sheets and at most 10 minutes") }
+    let frames = Int((seconds * Double(pdf.pageCount) * 25).rounded())
+    let duration = CMTime(value: Int64(frames), timescale: 25)
+    let box = first.bounds(for: .mediaBox)
+    guard box.width > 0, box.height > 0 else { fail("the PDF has an invalid sheet size") }
+    let scale = 1920 / max(box.width, box.height)
+    let w = max(2, Int(box.width * scale) / 2 * 2), h = max(2, Int(box.height * scale) / 2 * 2)
+    let url = URL(fileURLWithPath: output)
+    let writer: AVAssetWriter
+    do { writer = try AVAssetWriter(outputURL: url, fileType: .mp4) } catch { fail("film writer: \(error)") }
+    let video = AVAssetWriterInput(mediaType: .video, outputSettings: [AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: w, AVVideoHeightKey: h,
+        // Said in the file, or players guess and show other colours.
+        AVVideoColorPropertiesKey: [AVVideoColorPrimariesKey: AVVideoColorPrimaries_ITU_R_709_2, AVVideoTransferFunctionKey: AVVideoTransferFunction_ITU_R_709_2, AVVideoYCbCrMatrixKey: AVVideoYCbCrMatrix_ITU_R_709_2]])
+    let adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: video, sourcePixelBufferAttributes: [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32ARGB, kCVPixelBufferWidthKey as String: w, kCVPixelBufferHeightKey as String: h])
+    guard writer.canAdd(video) else { fail("video cannot be written") }; writer.add(video)
+    var reader: AVAssetReader?
+    var audioOutput: AVAssetReaderOutput?
+    var audioInput: AVAssetWriterInput?
+    if sound != "-" {
+        let asset = AVURLAsset(url: URL(fileURLWithPath: sound))
+        guard let track = asset.tracks(withMediaType: .audio).first, asset.duration.isNumeric, asset.duration.seconds > 0 else { fail("sound must be a readable sound file") }
+        do { reader = try AVAssetReader(asset: asset) } catch { fail("sound cannot be read") }
+        let output = AVAssetReaderAudioMixOutput(audioTracks: [track], audioSettings: [AVFormatIDKey: kAudioFormatLinearPCM, AVSampleRateKey: 44100, AVNumberOfChannelsKey: 2, AVLinearPCMBitDepthKey: 16, AVLinearPCMIsFloatKey: false, AVLinearPCMIsNonInterleaved: false])
+        if asset.duration > duration {
+            let mix = AVMutableAudioMix(), parameters = AVMutableAudioMixInputParameters(track: track)
+            let fade = min(2.0, duration.seconds)
+            parameters.setVolumeRamp(fromStartVolume: 1, toEndVolume: 0, timeRange: CMTimeRange(start: CMTimeSubtract(duration, CMTime(seconds: fade, preferredTimescale: 600)), duration: CMTime(seconds: fade, preferredTimescale: 600)))
+            mix.inputParameters = [parameters]; output.audioMix = mix
+        }
+        guard let reader = reader, reader.canAdd(output) else { fail("sound cannot be read") }
+        reader.add(output); reader.timeRange = CMTimeRange(start: .zero, duration: CMTimeMinimum(asset.duration, duration))
+        let input = AVAssetWriterInput(mediaType: .audio, outputSettings: [AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: 44100, AVNumberOfChannelsKey: 2, AVEncoderBitRateKey: 128000])
+        guard writer.canAdd(input) else { fail("sound cannot be added: \(String(describing: writer.error))") }; writer.add(input)
+        audioOutput = output; audioInput = input
+    }
+    guard writer.startWriting() else { fail("film cannot start: \(String(describing: writer.error))") }
+    guard reader?.startReading() ?? true else { fail("sound cannot start: \(String(describing: reader?.error))") }
+    writer.startSession(atSourceTime: .zero)
+    let group = DispatchGroup()
+    group.enter()
+    let videoQueue = DispatchQueue(label: "film.video")
+    var frame = 0
+    var lastPage = -1
+    var still: CVPixelBuffer?
+    video.requestMediaDataWhenReady(on: videoQueue) {
+        while video.isReadyForMoreMediaData && frame < frames {
+            let number = min(pdf.pageCount - 1, Int(Double(frame) / 25 / seconds))
+            if number != lastPage {
+                var buffer: CVPixelBuffer?
+                guard let pool = adaptor.pixelBufferPool, CVPixelBufferPoolCreatePixelBuffer(nil, pool, &buffer) == kCVReturnSuccess, let buffer = buffer, let page = pdf.page(at: number) else { fail("film frame cannot be made") }
+                CVPixelBufferLockBaseAddress(buffer, [])
+                guard let context = CGContext(data: CVPixelBufferGetBaseAddress(buffer), width: w, height: h, bitsPerComponent: 8, bytesPerRow: CVPixelBufferGetBytesPerRow(buffer), space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipFirst.rawValue) else { fail("film frame cannot be drawn") }
+                context.setFillColor(NSColor.white.cgColor); context.fill(CGRect(x: 0, y: 0, width: w, height: h))
+                let bounds = page.bounds(for: .mediaBox)
+                let factor = min(CGFloat(w) / bounds.width, CGFloat(h) / bounds.height)
+                context.translateBy(x: (CGFloat(w) - bounds.width * factor) / 2, y: (CGFloat(h) - bounds.height * factor) / 2)
+                context.scaleBy(x: factor, y: factor)
+                context.translateBy(x: -bounds.origin.x, y: -bounds.origin.y)
+                page.draw(with: .mediaBox, to: context)
+                CVPixelBufferUnlockBaseAddress(buffer, [])
+                still = buffer; lastPage = number
+            }
+            guard let buffer = still else { fail("film frame cannot be made") }
+            guard adaptor.append(buffer, withPresentationTime: CMTime(value: Int64(frame), timescale: 25)) else { fail("film frame cannot be written") }
+            frame += 1
+        }
+        if frame == frames { video.markAsFinished(); group.leave() }
+    }
+    if let audioInput = audioInput, let audioOutput = audioOutput {
+        group.enter()
+        audioInput.requestMediaDataWhenReady(on: DispatchQueue(label: "film.audio")) {
+            while audioInput.isReadyForMoreMediaData {
+                guard let sample = audioOutput.copyNextSampleBuffer() else { audioInput.markAsFinished(); group.leave(); return }
+                guard audioInput.append(sample) else { fail("sound cannot be written: \(String(describing: writer.error))") }
+            }
+        }
+    }
+    group.wait()
+    writer.endSession(atSourceTime: duration)
+    let finished = DispatchSemaphore(value: 0)
+    writer.finishWriting { finished.signal() }; finished.wait()
+    guard writer.status == .completed, reader == nil || reader?.status != .failed else { fail("film could not be finished") }
+    let result = AVURLAsset(url: url)
+    guard result.isPlayable, let track = result.tracks(withMediaType: .video).first, track.timeRange.duration.isNumeric, track.timeRange.duration.seconds > 0 else { fail("the finished film cannot be opened") }
+    let size = track.naturalSize.applying(track.preferredTransform)
+    guard abs(size.width) >= 2, abs(size.height) >= 2, abs(size.width) <= 1920, abs(size.height) <= 1920, Int(abs(size.width)) % 2 == 0, Int(abs(size.height)) % 2 == 0 else { fail("the finished film has an invalid size") }
+    let hasSound = !result.tracks(withMediaType: .audio).isEmpty
+    guard sound == "-" || hasSound else { fail("the finished film has no sound track") }
+    let info: [String: Any] = ["seconds": track.timeRange.duration.seconds, "width": abs(size.width), "height": abs(size.height), "sound": hasSound]
+    guard let data = try? JSONSerialization.data(withJSONObject: info), let text = String(data: data, encoding: .utf8) else { fail("film information cannot be read") }
+    print(text)
+}

@@ -14,6 +14,7 @@ use std::thread;
 use std::time::{Duration, SystemTime};
 
 const PROFILE: &str = include_str!("maker.sb");
+const FILM_PROFILE: &str = include_str!("film.sb");
 const LIMIT: Duration = Duration::from_secs(45);
 /// The largest file that is taken from the helper.
 const LARGEST: u64 = 100_000_000;
@@ -179,6 +180,80 @@ fn render(
     Ok((info, fs::read(&result).map_err(failed)?))
 }
 
+fn film(
+    pdf: &[u8],
+    sound: Option<&Path>,
+    seconds: f64,
+    stop: &dyn Cancellation,
+) -> Result<(Value, Vec<u8>), String> {
+    let program = beside()
+        .filter(|p| p.is_file())
+        .ok_or("Sandy's maker is missing.")?;
+    let folder = private_folder("sandy-film").map_err(|e| e.to_string())?;
+    let own = tempfile::tempdir_in(folder).map_err(|e| e.to_string())?;
+    let input = own.path().join("input.pdf");
+    let out = own.path().join("out");
+    fs::create_dir(&out).map_err(|e| e.to_string())?;
+    let output = out.join("result.mp4");
+    fs::write(&input, pdf).map_err(|e| e.to_string())?;
+    let silent = own.path().join("silent");
+    let sound_path = sound.unwrap_or(&silent);
+    let number = seconds.to_string();
+    let temporary = out.join("");
+    let ran = run(
+        Run {
+            profile: FILM_PROFILE,
+            params: &[
+                ("PROGRAM", &program),
+                ("PDF", &input),
+                ("SOUND", sound_path),
+                ("OUT", &out),
+            ],
+            command: &[
+                program.as_os_str(),
+                OsStr::new("film"),
+                input.as_os_str(),
+                sound.map_or(OsStr::new("-"), Path::as_os_str),
+                output.as_os_str(),
+                OsStr::new(&number),
+            ],
+            folder: own.path(),
+            env: &[
+                ("HOME", &out),
+                ("CFFIXED_USER_HOME", &out),
+                ("TMPDIR", &temporary),
+            ],
+            limit: Duration::from_secs(900),
+            keep: 100_000,
+            whole: 0,
+            nice: 0,
+        },
+        stop,
+    )
+    .map_err(|e| format!("Film could not start: {e}"))?;
+    match ran.end {
+        End::Code(0) => (),
+        End::Stopped => return Err("Stopped.".into()),
+        End::TimedOut => return Err("Making the film took too long.".into()),
+        _ => {
+            return Err(format!(
+                "Nothing was made: {}",
+                String::from_utf8_lossy(&ran.errors.shown)
+                    .lines()
+                    .last()
+                    .unwrap_or("film could not be made")
+            ));
+        }
+    }
+    let info: Value = serde_json::from_slice(&ran.output.shown)
+        .map_err(|_| "The finished film could not be checked.")?;
+    let size = fs::symlink_metadata(&output).map_err(|e| e.to_string())?;
+    if !size.is_file() || size.len() > LARGEST {
+        return Err("Nothing was made: the file is larger than 100 MB.".into());
+    }
+    Ok((info, fs::read(output).map_err(|e| e.to_string())?))
+}
+
 /// Takes away what a render left when Sandy itself was killed during it.
 fn forget_old(folder: &Path) {
     for entry in fs::read_dir(folder).into_iter().flatten().flatten() {
@@ -307,9 +382,31 @@ pub(super) fn make_document(
 ) -> Result<Outcome, String> {
     let name = draft_name(arguments["name"].as_str().ok_or("name is missing.")?)?;
     let kind = extension(Path::new(name));
-    if kind != "pdf" && kind != "png" {
-        return Err("name ends in .pdf or .png.".into());
+    if kind != "pdf" && kind != "png" && kind != "mp4" {
+        return Err("name ends in .pdf, .png or .mp4.".into());
     }
+    if kind != "mp4" && (arguments.get("seconds").is_some() || arguments.get("sound").is_some()) {
+        return Err("seconds and sound are only allowed with an .mp4 name.".into());
+    }
+    let seconds = match arguments.get("seconds") {
+        None => 4.0,
+        Some(value) => value
+            .as_f64()
+            .filter(|n| (0.5..=60.0).contains(n))
+            .ok_or("seconds must be a number from 0.5 to 60.")?,
+    };
+    let sound = match arguments.get("sound") {
+        None => None,
+        Some(value) => {
+            let path = value
+                .as_str()
+                .ok_or("sound must be a readable sound file of this job.")?;
+            let file = job.file(path)?;
+            fs::File::open(&file)
+                .map_err(|_| "sound must be a readable sound file of this job.")?;
+            Some(file)
+        }
+    };
     let paper = match arguments["paper"].as_str() {
         None => "A4",
         Some(paper @ ("A4" | "Letter")) => paper,
@@ -352,7 +449,15 @@ pub(super) fn make_document(
         file: &file,
         job: trusted(&job.root, &file),
     };
-    let (info, bytes) = render(page, &kind, paper, landscape, width, stop).map_err(|why| {
+    let (info, pdf_or_picture) = render(
+        page,
+        if kind == "mp4" { "pdf" } else { &kind },
+        if kind == "mp4" { "Film" } else { paper },
+        landscape && kind != "mp4",
+        width,
+        stop,
+    )
+    .map_err(|why| {
         // An earlier draft of this name must not pass for what was not made.
         if fs::symlink_metadata(&path).is_ok_and(|found| found.is_file()) {
             format!("{why} out/{name} is still the earlier draft, without this change.")
@@ -360,13 +465,41 @@ pub(super) fn make_document(
             why
         }
     })?;
+    let pages = info["pages"].as_u64().unwrap_or(1);
+    let (film_info, bytes) = if kind == "mp4" {
+        if pages > 200 || (pages as f64) * seconds > 600.0 {
+            return Err("Film is limited to 200 sheets and 10 minutes.".into());
+        }
+        let (details, bytes) =
+            film(&pdf_or_picture, sound.as_deref(), seconds, stop).map_err(|why| {
+                if fs::symlink_metadata(&path).is_ok_and(|found| found.is_file()) {
+                    format!("{why} out/{name} is still the earlier draft, without this change.")
+                } else {
+                    why
+                }
+            })?;
+        (Some(details), bytes)
+    } else {
+        (None, pdf_or_picture.clone())
+    };
     // Whatever is there, also a link, goes; the new file is not reached through it.
     let _ = fs::remove_file(&path);
     fs::File::create_new(&path)
         .and_then(|mut file| file.write_all(&bytes))
         .map_err(|e| format!("{name} could not be saved: {e}"))?;
-    let pages = info["pages"].as_u64().unwrap_or(1);
-    let what = if kind == "png" {
+    let what = if let Some(film) = &film_info {
+        format!(
+            "{pages} sheets, {} seconds, {} x {} pixels, {}",
+            film["seconds"],
+            film["width"],
+            film["height"],
+            if film["sound"] == true {
+                "with sound"
+            } else {
+                "without sound"
+            }
+        )
+    } else if kind == "png" {
         format!("a picture of {} x {} pixels", info["width"], info["height"])
     } else {
         // The page may have asked for a paper of its own.
@@ -379,11 +512,26 @@ pub(super) fn make_document(
         )
     };
     let mut text = format!("Saved out/{name}: {what}.{}", wrong(&info));
-    let pictures = looks(job, name, &path, pages.min(SHOWN), stop);
+    let preview = if kind == "mp4" {
+        tempfile::Builder::new()
+            .suffix(".pdf")
+            .tempfile()
+            .ok()
+            .and_then(|mut file| file.write_all(&pdf_or_picture).ok().map(|()| file))
+    } else {
+        None
+    };
+    let pictures = looks(
+        job,
+        name,
+        preview.as_ref().map_or(path.as_path(), |file| file.path()),
+        pages.min(SHOWN),
+        stop,
+    );
     if !pictures.is_empty() {
         text.push_str("\nHow it looks comes with this. Check it against what was asked.");
     }
-    if pages > SHOWN {
+    if pages > SHOWN && kind != "mp4" {
         text.push_str(&format!(
             "\nPages {} to {pages} are not shown: read_file with look=true and page=N shows one.",
             SHOWN + 1

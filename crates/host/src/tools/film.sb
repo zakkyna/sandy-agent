@@ -1,0 +1,22 @@
+; The confinement of sandy-maker while it turns finished sheets into a film. It
+; reads those and one sound file, writes its output folder, and has no network.
+(version 1)
+(deny default)
+(import "dyld-support.sb")
+(allow process-exec (literal (param "PROGRAM")))
+(allow file-read* file-map-executable (subpath "/usr/lib") (subpath "/System") (subpath "/Library/Apple") (subpath "/Library/Fonts"))
+(deny file-read* file-map-executable (subpath "/System/Volumes"))
+(allow file-read* file-map-executable (subpath "/System/Volumes/Preboot/Cryptexes"))
+(allow file-read* file-map-executable (literal (param "PROGRAM")))
+(allow file-read* (literal "/") (literal "/dev/null") (literal "/dev/urandom") (literal "/dev/random") (literal (param "PDF")) (literal (param "SOUND")))
+(allow file-read-metadata (path-ancestors (param "PROGRAM")) (path-ancestors (param "PDF")) (path-ancestors (param "SOUND")) (path-ancestors (param "OUT")) (literal "/etc") (literal "/tmp") (literal "/var"))
+(allow file-read* file-write* (subpath (param "OUT")))
+(allow sysctl-read)
+; The drawn sheet goes to the encoder as shared graphics memory.
+(allow iokit-open-user-client (iokit-user-client-class "IOSurfaceRootUserClient"))
+; Each of these was found by leaving it out. The encoder itself, and what checks
+; the certificates of its parts: that one can reach the network, but this run
+; holds no page and no script, only the finished sheets and the sound.
+(allow mach-lookup (global-name "com.apple.coremedia.videoencoder") (global-name "com.apple.trustd.agent"))
+; The list of the Mac's own sound formats: AAC is not found without it.
+(allow mach-lookup (global-name "com.apple.audio.AudioComponentRegistrar"))
