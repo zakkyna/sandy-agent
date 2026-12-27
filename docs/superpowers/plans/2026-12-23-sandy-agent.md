@@ -14,7 +14,7 @@
 | [M2 · T07–T11](2026-12-23-sandy-agent-m2.md) | On your own, safely, from the phone |
 | [M3 · T12–T15](2026-12-23-sandy-agent-m3.md) | More brains, more tools, by the clock |
 | [M4 · T16–T17](2026-12-23-sandy-agent-m4.md) | Send |
-| [M5 · T18–T21](2026-12-23-sandy-agent-m5.md) | Ready |
+| [M5 · T18–T21](2026-12-23-sandy-agent-m5.md) | Assess readiness. [Both pilots on hold](../../../reports/pilot-readiness.md) |
 
 ## Where to start or resume
 
@@ -34,7 +34,7 @@ The exam harness ([T08c](2026-12-23-sandy-agent-m2.md#t08c-grade-the-installed-e
 
 ## Next work: the new core
 
-These three pieces take the place of T06, T08a, T08b and T12c as the next work. Piece 1 was built on `feat/ask-anything`, which also carries the joined app and program from `feat/t06-path`. Piece 2 is on `main`. Piece 3 is on `main`. See the handoff for their state.
+The three pieces below replaced T06, T08a, T08b and T12c. They are on `main`. For the remaining work, read the [task index](#task-index) and the [agent implementation plan](2026-12-27-sandy-agent-orchestration.md).
 
 ### Piece 1: ask anything
 
@@ -87,28 +87,28 @@ Unit numbers are fixed because the owner's goal counts them. A retired or merged
 | [T04](2026-12-23-sandy-agent-m1.md#t04-apply-a-decision-and-its-exception-together) | merged | One yes or no at the gate; shared decisions deleted |
 | [T05a](2026-12-23-sandy-agent-m1.md#t05a-check-a-real-document-with-scripted-interpretation) | merged | Retired; code deleted |
 | [T05b](2026-12-23-sandy-agent-m1.md#t05b-handle-stale-work-and-controls) | merged | Stop stays; a state and revision guard replaces leases; price replay deleted |
-| [T06](2026-12-23-sandy-agent-m1.md#t06-present-the-result-and-the-next-decision) | open | Pieces 1 and 2, then my files |
+| [T06](2026-12-23-sandy-agent-m1.md#t06-present-the-result-and-the-next-decision) | local checks | File results and earlier requests. Independent use remains open. |
 | [T06a](2026-12-23-sandy-agent-m1.md#t06a-rehearse-auto-find-the-right-tools) | retired | Covered by piece 3 and T15a |
-| [T07](2026-12-23-sandy-agent-m2.md#t07-enforce-permissions-through-memory-and-search) | open | `find` and `remember` tools |
+| [T07](2026-12-23-sandy-agent-m2.md#t07-enforce-permissions-through-memory-and-search) | partial | Find, forget and saved ways. Broader [conversation continuity](../specs/2026-12-27-sandy-continuous-context.md) is open. |
 | [T08a](2026-12-23-sandy-agent-m2.md#t08a-establish-feasibility-before-spending-on-packaging) | screened | Only a brain that passes the exam |
 | [T08b](2026-12-23-sandy-agent-m2.md#t08b-integrate-the-desktop-without-widening-access) | merged, other Macs unproven | Installable, confined app |
-| [T08c](2026-12-23-sandy-agent-m2.md#t08c-grade-the-installed-experience) | open | Becomes the exam |
+| [T08c](2026-12-23-sandy-agent-m2.md#t08c-grade-the-installed-experience) | runner only | Synthetic inputs exercise the installed host. Both unseen sets are outstanding. |
 | [T08d](2026-12-23-sandy-agent-m2.md#t08d-package-the-optional-linux-host) | open, late | Linux server |
 | [T08e](2026-12-23-sandy-agent-m2.md#t08e-install-a-reviewed-test-package-in-isolation) | merged into T15a | Kind install |
 | [T09](2026-12-23-sandy-agent-m2.md#t09-restore-data-without-reviving-authority) | built | Forgotten text joins with T07, removed phones with T10b |
 | [T10a](2026-12-23-sandy-agent-m2.md#t10a-decide-whether-a-route-is-viable) | screened | Route not proven on phones |
-| [T10b](2026-12-23-sandy-agent-m2.md#t10b-pair-revise-and-stop), [T10c](2026-12-23-sandy-agent-m2.md#t10c-pair-with-a-fresh-server) | open | Phone, then server pairing |
+| [T10b](2026-12-23-sandy-agent-m2.md#t10b-pair-revise-and-stop), [T10c](2026-12-23-sandy-agent-m2.md#t10c-pair-with-a-fresh-server) | local rehearsal | [Revise, reconnect and revoke](../../../reports/m2-phone.md#t10b-flutter-to-rust-loopback-27-december-2026). Real phones and server pairing remain open. |
 | [T11](2026-12-23-sandy-agent-m2.md#t11-observe-first-use-and-an-unaided-return) | open | Never blocks |
 | [T12a](2026-12-23-sandy-agent-m3.md#t12a-transfer-the-workflow-to-a-different-job) | retired | One exam request |
-| [T12b](2026-12-23-sandy-agent-m3.md#t12b-select-a-route-and-reserve-its-cost) | open | Share allowance across routes and honor project preferences and locks |
+| [T12b](2026-12-23-sandy-agent-m3.md#t12b-select-a-route-and-reserve-its-cost) | partial | Free service usage and uncertain costs are guarded. Cross-agent capacity, preferences and locks remain open. |
 | [T12c](2026-12-23-sandy-agent-m3.md#t12c-connect-one-eligible-service-at-a-time) | model access moved to piece 1, agent execution open | [Connect and coordinate installed AI agents](2026-12-27-sandy-agent-orchestration.md) |
-| [T12d](2026-12-23-sandy-agent-m3.md#t12d-verify-voice-and-visual-input) | open | Sound reader and dictation |
-| [T13](2026-12-23-sandy-agent-m3.md#t13-add-an-optional-independent-review), [T14](2026-12-23-sandy-agent-m3.md#t14-keep-claims-about-a-second-opinion-honest) | open | Second brain without tools; one honesty check |
-| [T15a](2026-12-23-sandy-agent-m3.md#t15a-find-set-up-and-use-the-right-tools), [T15b](2026-12-23-sandy-agent-m3.md#t15b-schedule-a-draft) | open | Install a missing tool; a clock sends a message |
-| [T16](2026-12-23-sandy-agent-m4.md#t16-bind-approval-to-one-simulated-action) | open | The gate's install, money and send rows |
-| [T17a–d](2026-12-23-sandy-agent-m4.md#t17-reconcile-uncertainty-across-revisions-and-restores) | open | Lost answers and restores |
-| [T18](2026-12-23-sandy-agent-m5.md#t18-verify-both-languages-and-accessibility), [T19](2026-12-23-sandy-agent-m5.md#t19-prove-both-phone-platforms-away-from-home), [T20](2026-12-23-sandy-agent-m5.md#t20-rehearse-upgrades-and-contributions) | open | Stay |
-| [T21a, T21b](2026-12-23-sandy-agent-m5.md#t21-decide-what-is-ready) | open | Decided on unseen exam results |
+| [T12d](2026-12-23-sandy-agent-m3.md#t12d-verify-voice-and-visual-input) | partial | Local input, review and recording attachment checks. Real-device quality remains open. |
+| [T13](2026-12-23-sandy-agent-m3.md#t13-add-an-optional-independent-review), [T14](2026-12-23-sandy-agent-m3.md#t14-keep-claims-about-a-second-opinion-honest) | scripted | [A second opinion](../../../reports/review-quality.md) without tools. Quality gain unmeasured. |
+| [T15a](2026-12-23-sandy-agent-m3.md#t15a-find-set-up-and-use-the-right-tools), [T15b](2026-12-23-sandy-agent-m3.md#t15b-schedule-a-draft) | restricted trial | [Tool setup](../../../reports/m3-private-tools.md) in a controlled fixture and scheduled drafts. No unrestricted installation. |
+| [T16](2026-12-23-sandy-agent-m4.md#t16-bind-approval-to-one-simulated-action) | simulation | Approval is bound to the current preview. No external delivery. |
+| [T17a–d](2026-12-23-sandy-agent-m4.md#t17-reconcile-uncertainty-across-revisions-and-restores) | simulation | [Recovery](../../../reports/m4-recovery.md) for uncertain outcomes and restores. Replacement of installed agents remains open. |
+| [T18](2026-12-23-sandy-agent-m5.md#t18-verify-both-languages-and-accessibility), [T19](2026-12-23-sandy-agent-m5.md#t19-prove-both-phone-platforms-away-from-home), [T20](2026-12-23-sandy-agent-m5.md#t20-rehearse-upgrades-and-contributions) | partial | [Language, device and upgrade evidence](../../../reports/pilot-readiness.md#t18--english-and-indonesian) with outstanding checks. |
+| [T21a, T21b](2026-12-23-sandy-agent-m5.md#t21-decide-what-is-ready) | hold | [Both assessments](../../../reports/pilot-readiness.md) recorded. No independent exam result yet. |
 
 ## How to run a task
 
