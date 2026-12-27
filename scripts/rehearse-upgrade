@@ -1,8 +1,13 @@
 #!/usr/bin/env python3
-"""Run scripts/rehearse-upgrade OLD_HOST NEW_HOST on two trusted Unix builds.
+"""Run scripts/rehearse-upgrade OLD_FIXTURE NEW_FIXTURE [NEW_HOST] on trusted Unix builds.
 
-Build in that order, with a schema change between them. Requires Python 3
-with SQLite 3.37 or newer. Uses a temporary workspace and a loopback AI.
+Build each fixture in order, with a schema change between revisions:
+    cargo build --locked -p sandy-host --example upgrade-fixture
+Pass the two target/debug/examples/upgrade-fixture paths. For revisions before
+the fixture existed, pass the earlier development host with loopback support.
+Pass the current regular sandy-host as NEW_HOST to verify the upgraded work
+again without the simulation. Production hosts ignore the test AI address.
+Requires Python 3 with SQLite 3.37 or newer. Uses a temporary workspace.
 """
 
 import base64
@@ -44,8 +49,9 @@ def host(binary, ai):
     env = {
         "HOME": os.getcwd(),
         "TMPDIR": os.getcwd(),
-        "SANDY_BRAIN_URL": f"http://127.0.0.1:{ai.getsockname()[1]}",
     }
+    if ai is not None:
+        env["SANDY_BRAIN_URL"] = f"http://127.0.0.1:{ai.getsockname()[1]}"
     args = [binary, "serve", "--workspace", "work", "--runtime-dir", "run"]
     with subprocess.Popen(args, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE) as proc:
         try:
@@ -172,7 +178,7 @@ def pending_write(path, ai):
         yield before, steps, calls
 
 
-def rehearse(old, new, ai):
+def rehearse(old, new, ai, regular):
     # Use U01, U29. A person leaves a finished file and a search refusal.
     with host(old, ai) as first:
         path = endpoint(first)
@@ -239,17 +245,23 @@ def rehearse(old, new, ai):
     with host(new, ai) as current:
         check(verify(endpoint(current), receipts) == both, "restart changed the work")
         check(journal() == (after_steps, after_calls), "restart changed the journal")
+    if regular:
+        with host(regular, None) as current:
+            check(verify(endpoint(current), receipts) == both, "regular host changed the work")
+            check(journal() == (after_steps, after_calls), "regular host changed the journal")
+            print("Regular host reopened both files and receipts without a connected AI")
     check(not select.select([ai], [], [], 0)[0], "unexpected extra AI request")
     print(f"Passed schema {history[-1][0]} -> {upgraded[-1][0]}: interrupted startup, "
           "live handoff, journal, receipts, file versions, permission and downgrade refusal")
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 3:
+    if len(sys.argv) not in (3, 4):
         sys.exit(__doc__)
     if sqlite3.sqlite_version_info < (3, 37, 0):
         sys.exit("Sandy's STRICT tables require Python with SQLite 3.37 or newer.")
-    old, new = (Path(name).resolve(strict=True) for name in sys.argv[1:])
+    old, new = (Path(name).resolve(strict=True) for name in sys.argv[1:3])
+    regular = Path(sys.argv[3]).resolve(strict=True) if len(sys.argv) == 4 else None
     if new.stat().st_mtime_ns // 1_000_000 <= old.stat().st_mtime_ns // 1_000_000:
         sys.exit("For live handoff the new host must have a later build time than the old one.")
     here = Path.cwd()
@@ -259,6 +271,6 @@ if __name__ == "__main__":
         ai.settimeout(TIMEOUT)
         try:
             os.chdir(folder)  # Keep the Unix socket path short even with a long TMPDIR.
-            rehearse(old, new, ai)
+            rehearse(old, new, ai, regular)
         finally:
             os.chdir(here)
