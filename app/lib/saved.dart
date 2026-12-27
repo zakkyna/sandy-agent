@@ -33,6 +33,7 @@ class SavedRequestView extends StatelessWidget {
     required this.selected,
     required this.onSelected,
     required this.onEdit,
+    required this.onPutBack,
     required this.onRemove,
     required this.onQuote,
     required this.onContinue,
@@ -55,6 +56,9 @@ class SavedRequestView extends StatelessWidget {
   final bool selected;
   final ValueChanged<String> onSelected;
   final VoidCallback onEdit;
+
+  /// For a guest message, in place of Edit.
+  final VoidCallback onPutBack;
   final VoidCallback onRemove;
   final VoidCallback onQuote;
   final VoidCallback onContinue;
@@ -236,6 +240,11 @@ class SavedRequestView extends StatelessWidget {
         status == RequestStatus.saved &&
         outbox.onSend != null &&
         outbox.editing == null;
+    // A guest message is changed by putting it back in the box, not by Edit.
+    final guest = Outbox.isGuest(request);
+    final held = outbox.held(request);
+    final dead = held && !outbox.canSignAgain(request);
+    if (dead) (words, attention) = (t.guestExpired, true);
     // Any of these may go on news, so each hands the keyboard to the request.
     final first = request.files.firstOrNull;
     final row = node(
@@ -275,14 +284,17 @@ class SavedRequestView extends StatelessWidget {
                   .copyWith(color: attention ? c.attention : c.muted),
             ),
           ),
-          if (stopped || waiting)
+          if (guest && free && request.content != null)
+            step('putback', t.guestPutBack, onPutBack),
+          if (!dead && (stopped || waiting))
             step(
               stopped ? 'continue' : 'submit',
               stopped ? t.continueCopy : t.send,
               onContinue,
               'continue',
             ),
-          if (free && request.content != null) step('edit', t.edit, onEdit),
+          if (!guest && free && request.content != null)
+            step('edit', t.edit, onEdit),
           if (free) step('remove', t.remove, onRemove),
           // Replying needs the stored message, which nothing sends back yet.
           if (selected &&

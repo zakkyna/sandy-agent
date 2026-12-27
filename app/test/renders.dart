@@ -298,6 +298,76 @@ Future<void> _simulated(WidgetTester tester, _Stage stage, String name) async {
   await tester.pumpAndSettle();
 }
 
+const _guestBrain = {
+  'state': 'missing',
+  'ways': offeredWays,
+  'guestOffer': 'kilo-free-text-v1:0123456789abcdef0123456789abcdef',
+};
+
+/// An everyday request of somebody without an account.
+String _guestWords(bool id) => id
+    ? 'Tolong tuliskan pesan singkat untuk pemilik kontrakan: keran dapur '
+          'bocor sejak dua hari lalu, bisa diperbaiki minggu ini?'
+    : 'Write a short message to my landlord: the kitchen tap has been leaking '
+          'for two days, can it be fixed this week?';
+
+/// Draws a few frames: a line that shows work never is still.
+Future<void> _frames(WidgetTester tester) async {
+  for (var i = 0; i < 4; i++) {
+    await tester.pump(const Duration(milliseconds: 300));
+  }
+}
+
+Future<void> _tap(WidgetTester tester, String key) async {
+  await tester.ensureVisible(byKey(key));
+  await tester.pump(const Duration(milliseconds: 300));
+  await tester.tap(byKey(key));
+  await _frames(tester);
+}
+
+/// The first screen without an account, with or without the yes.
+Future<void> _guest(
+  WidgetTester tester,
+  _Stage stage, {
+  bool agreed = true,
+}) async {
+  stage.host
+    ..search = null
+    ..show(brain: _guestBrain);
+  await tester.pumpAndSettle();
+  if (agreed) await _tap(tester, 'guest-agree');
+}
+
+/// One message without an account in the chat, answered or not.
+Future<void> _guestSent(
+  WidgetTester tester,
+  _Stage stage, {
+  required bool answered,
+}) async {
+  final id = stage.id;
+  await _guest(tester, stage);
+  stage.host.show(
+    turns: [
+      turn(
+        'm1',
+        _guestWords(id),
+        work: {...work(answered ? 'finished' : 'needs_review'), 'guest': true},
+        reply: answered
+            ? answer(
+                id
+                    ? 'Selamat siang, Pak/Bu. Keran dapur bocor sejak dua hari '
+                          'lalu. Apakah bisa diperbaiki minggu ini? Terima '
+                          'kasih.'
+                    : 'Hello, the kitchen tap has been leaking for two days. '
+                          'Could it be fixed this week? Thank you.',
+              )
+            : null,
+      ),
+    ],
+  );
+  await tester.pumpAndSettle();
+}
+
 Future<void> _load(String family, List<String> files) async {
   final loader = FontLoader(family);
   for (final file in files) {
@@ -1139,8 +1209,50 @@ void main() {
           (id, mode, size, scale),
   ];
 
-  for (final MapEntry(key: name, value: show) in states.entries) {
-    for (final (id, mode, size, scale) in looks) {
+  // Owner: use without an account, every state of it.
+  final guest = <String, Future<void> Function(WidgetTester, _Stage)>{
+    'guest-onboarding': (tester, stage) => _guest(tester, stage, agreed: false),
+    'guest-services': (tester, stage) async {
+      await _guest(tester, stage, agreed: false);
+      await _tap(tester, 'guest-services');
+    },
+    'guest-first': (tester, stage) => _guest(tester, stage),
+    'guest-answered': (tester, stage) =>
+        _guestSent(tester, stage, answered: true),
+    'guest-noanswer': (tester, stage) =>
+        _guestSent(tester, stage, answered: false),
+    'guest-agents': (tester, stage) async {
+      await _guest(tester, stage);
+      await _tap(tester, 'agent-options');
+    },
+  };
+
+  final guestLooks = [
+    for (final id in [true, false])
+      for (final (size, scale) in [
+        (const Size(1280, 800), 1.0),
+        (const Size(390, 844), 1.0),
+        (const Size(360, 740), 1.0),
+        (const Size(390, 844), 2.0),
+      ])
+        (id, ThemeMode.light, size, scale),
+  ];
+
+  for (final (MapEntry(key: name, value: show), its) in [
+    for (final state in states.entries) (state, looks),
+    for (final state in guest.entries)
+      (
+        state,
+        [
+          ...guestLooks,
+          // The screen a person decides on, also in the dark.
+          if (state.key == 'guest-onboarding')
+            for (final (id, _, size, scale) in guestLooks)
+              (id, ThemeMode.dark, size, scale),
+        ],
+      ),
+  ]) {
+    for (final (id, mode, size, scale) in its) {
       final file =
           '$name-${size.width.round()}x${size.height.round()}'
           '${scale == 1 ? '' : '-besar'}-${mode.name}-${id ? 'id' : 'en'}';
@@ -1191,6 +1303,7 @@ void main() {
               files: stage.files,
               capture: stage.capture,
               previews: FixturePreviews(pages),
+              browse: name.startsWith('guest-') ? (_) async {} : null,
             ),
           );
           host.show();

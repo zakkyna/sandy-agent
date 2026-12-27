@@ -116,6 +116,138 @@ void main() {
     expect(store.outbox().single['authorityGeneration'], '2');
   });
 
+  const guest = {
+    ...request,
+    'authorityGeneration': '1',
+    'guest': {'offer': 'offer-of-one-run', 'digest': 'sha256:x'},
+  };
+
+  // Fault: the program restarted before the guest message arrived. Its yes was
+  // for the old run, so nothing sends it again.
+  test('an expired guest grant is never sent again', () async {
+    final sent = <Map<String, Object?>>[];
+    final store = DraftStore(tempDir());
+    Outbox open() => Outbox(
+      store,
+      generation: () => '1',
+      onSend: (frozen) async {
+        sent.add(frozen);
+        return const RefusedReply('expired');
+      },
+    );
+    final box = open();
+    addTearDown(box.dispose);
+    box.add(guest, const Content('Hello'));
+    await Future<void>.delayed(Duration.zero);
+    final r = box.requests.single;
+    expect(box.held(r), isTrue);
+    box.reached();
+    expect(box.resume(r.key), isFalse);
+    // Also after the app was closed, and after Remove and Undo.
+    final again = open();
+    addTearDown(again.dispose);
+    final kept = again.requests.single;
+    expect(again.held(kept), isTrue);
+    again.reached();
+    expect(again.remove(kept.key), isTrue);
+    expect(again.undoRemove(), isTrue);
+    expect(again.resume(kept.key), isFalse);
+    await Future<void>.delayed(Duration.zero);
+    expect(sent, hasLength(1));
+    expect(kept.json['commandId'], 'c');
+  });
+
+  // Fault: a restore came between the yes and the sending. The grant is not
+  // signed anew, and the row does not hold back what is written later.
+  test('a restore ends a guest grant', () async {
+    final sent = <Map<String, Object?>>[];
+    final box = Outbox(
+      DraftStore(tempDir()),
+      generation: () => '2',
+      onSend: (frozen) async {
+        sent.add(frozen);
+        return const SentReply('c2', 'message');
+      },
+    );
+    addTearDown(box.dispose);
+    box.add(guest, const Content('Hello'), send: false);
+    final r = box.requests.single;
+    expect(box.held(r), isTrue);
+    expect(box.resume(r.key), isFalse);
+    expect(r.json['authorityGeneration'], '1');
+    box.add({
+      ...request,
+      'commandId': 'c2',
+      'clientMessageId': 'm2',
+      'authorityGeneration': '2',
+    }, const Content('Next'));
+    await Future<void>.delayed(Duration.zero);
+    expect(sent.single['commandId'], 'c2');
+  });
+
+  // Fault: a restart, and the yes still stands. Send signs the same words
+  // with the offer of this run.
+  test('Send signs an expired guest message anew, once', () async {
+    var offer = 'free-v1:one';
+    String? agreed = 'free-v1';
+    final sent = <Map<String, Object?>>[];
+    final box = Outbox(
+      DraftStore(tempDir()),
+      generation: () => '1',
+      freeRoute: () => agreed,
+      freeOffer: () => offer,
+      onSend: (frozen) async {
+        sent.add(frozen);
+        return (frozen['guest']! as Map)['offer'] == 'free-v1:one'
+            ? const RefusedReply('expired')
+            : const SentReply('c2', 'message');
+      },
+    );
+    addTearDown(box.dispose);
+    box.add({
+      ...guest,
+      'guest': {'offer': offer, 'digest': 'sha256:x'},
+    }, const Content('Hello'));
+    await Future<void>.delayed(Duration.zero);
+    final r = box.requests.single;
+    offer = 'free-v1:two';
+    box.reached();
+    expect(sent, hasLength(1));
+    // Turned off, or another route: never.
+    agreed = '';
+    expect(box.resume(r.key), isFalse);
+    agreed = 'free-v1';
+    offer = 'free-v2:one';
+    expect(box.resume(r.key), isFalse);
+    offer = 'free-v1:two';
+    expect(box.resume(r.key), isTrue);
+    await Future<void>.delayed(Duration.zero);
+    expect(sent.last['guest'], {'offer': 'free-v1:two', 'digest': 'sha256:x'});
+    expect(sent.last['commandId'], isNot('c'));
+    expect(sent.last['clientMessageId'], 'm');
+    expect(box.statusOf(r), RequestStatus.sent);
+  });
+
+  // Misuse: turned off while a message still waits.
+  test('a waiting guest message does not leave after Turn off', () async {
+    final sent = <Map<String, Object?>>[];
+    final box = Outbox(
+      DraftStore(tempDir()),
+      generation: () => '1',
+      freeRoute: () => '',
+      onSend: (frozen) async {
+        sent.add(frozen);
+        return null;
+      },
+    );
+    addTearDown(box.dispose);
+    box.add(guest, const Content('Hello'));
+    await Future<void>.delayed(Duration.zero);
+    box.reached();
+    expect(box.resume(box.requests.single.key), isFalse);
+    expect(sent, isEmpty);
+  });
+
   // Fault: the program could not be reached. Saying the request arrived would
   // lose it.
   test('an unreachable program has received nothing', () async {
