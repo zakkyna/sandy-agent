@@ -42,7 +42,9 @@ pub fn start_as(
                        "headless": mode == Mode::HeadlessTrial,
                        "local": matches!(fixture, Simulation::Local)});
     writeln!(child.stdin.take().unwrap(), "{setup}").unwrap();
-    let socket = BufReader::new(child.stdout.take().unwrap())
+    // Keep the pipe open for the test harness's slow-test notice and final
+    // result. Dropping it here kills the test host after 60 s on a busy Mac.
+    let socket = BufReader::new(child.stdout.as_mut().unwrap())
         .lines()
         .map_while(Result::ok)
         .find_map(|line| {
@@ -78,6 +80,4 @@ fn host() {
     )
     .unwrap();
     assert!(matches!(outcome, Outcome::Stopped));
-    // The parent has closed the pipe after reading the address.
-    std::process::exit(0);
 }
