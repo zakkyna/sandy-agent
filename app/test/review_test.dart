@@ -231,8 +231,7 @@ void main() {
     expect(find.byKey(const Key('review-terms')), findsNothing);
   });
 
-  // Owner, U13: the state is the host's. On means off can be asked for, and
-  // the terms are not offered again.
+  // Owner, U13: a stalled reviewer can only be signed out.
   testWidgets('a stalled reviewer offers only sign out', (tester) async {
     final asked = <ReviewControl>[];
     const unavailable = Review(
@@ -254,6 +253,8 @@ void main() {
     expect(asked, [ReviewControl.signOut]);
   });
 
+  // Owner, U13: when the host reports on, off and sign out are offered
+  // and the terms are not.
   testWidgets('on offers off and sign out, and no terms', (tester) async {
     final asked = <ReviewControl>[];
     await show(
