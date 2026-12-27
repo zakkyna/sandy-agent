@@ -47,3 +47,21 @@ pub struct ControlSearch {
     pub authority_generation: String,
     pub allow: bool,
 }
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ScheduleControl {
+    On,
+    Off,
+    Delete,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ControlSchedule {
+    pub protocol: ProtocolVersion,
+    pub operation: String,
+    pub authority_generation: String,
+    pub schedule_id: String,
+    pub control: ScheduleControl,
+}

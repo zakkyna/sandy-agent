@@ -14,7 +14,30 @@ import 'theme.dart';
 
 /// A press that was meant for something else cannot answer a question that just
 /// appeared, or moved, under it.
-const _settle = Duration(milliseconds: 500);
+class PressDelay {
+  Timer? _timer;
+  bool ready = false;
+  void wait() {
+    _timer?.cancel();
+    ready = false;
+    _timer = Timer(const Duration(milliseconds: 500), () => ready = true);
+  }
+
+  void dispose() => _timer?.cancel();
+}
+
+ButtonStyle questionButtonStyle(BuildContext context) {
+  final c = SandyColors.of(context);
+  return TextButton.styleFrom(
+    foregroundColor: c.ink,
+    backgroundColor: c.docket,
+    disabledForegroundColor: c.muted,
+    disabledBackgroundColor: c.docket.withValues(alpha: .5),
+    minimumSize: const Size(64, 48),
+    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+  );
+}
 
 /// How much of a long address is shown below the buttons before the rest is only
 /// counted. What the site gets to read of it stands whole above them.
@@ -46,35 +69,28 @@ class QuestionCard extends StatefulWidget {
 }
 
 class _QuestionCardState extends State<QuestionCard> {
-  Timer? _timer;
-  bool _settled = false;
+  final _delay = PressDelay();
 
   @override
   void initState() {
     super.initState();
-    _wait();
+    _delay.wait();
   }
 
   @override
   void didUpdateWidget(QuestionCard old) {
     super.didUpdateWidget(old);
-    if (old.place != widget.place) _wait();
-  }
-
-  void _wait() {
-    _timer?.cancel();
-    _settled = false;
-    _timer = Timer(_settle, () => _settled = true);
+    if (old.place != widget.place) _delay.wait();
   }
 
   @override
   void dispose() {
-    _timer?.cancel();
+    _delay.dispose();
     super.dispose();
   }
 
   void _answer(bool yes) {
-    if (_settled) widget.onAnswer(yes);
+    if (_delay.ready) widget.onAnswer(yes);
   }
 
   @override
@@ -177,15 +193,7 @@ class _QuestionCardState extends State<QuestionCard> {
 
     final search = question is SearchQuestion;
     // Both answers look alike: neither is the one Sandy would rather have.
-    final style = TextButton.styleFrom(
-      foregroundColor: c.ink,
-      backgroundColor: c.docket,
-      disabledForegroundColor: c.muted,
-      disabledBackgroundColor: c.docket.withValues(alpha: .5),
-      minimumSize: const Size(64, 48),
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-    );
+    final style = questionButtonStyle(context);
     Widget button(bool yes, String word) => TextButton(
       key: Key('${yes ? 'yes' : 'no'}-${question.questionId}'),
       style: style,

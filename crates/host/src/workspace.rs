@@ -373,14 +373,30 @@ impl Workspace {
             state: self.store.search()?,
             readers: READERS.map(String::from).into(),
         };
+        let schedules: Vec<sandy_core::protocol_chat::ScheduleView> = self
+            .store
+            .schedules(&channel_id)?
+            .into_iter()
+            .map(|s| sandy_core::protocol_chat::ScheduleView {
+                schedule_id: s.id,
+                message_id: s.message_id,
+                text: s.text,
+                at: s.at,
+                days: s.days,
+                on: s.turned_on,
+                next: s.next,
+                left_out: s.left_out,
+            })
+            .collect();
         // A device compares revisions to see whether its view changed.
         let revision = if turns.is_empty()
             && brain.state == (BrainState::Missing { problem: None })
             && search.state == SearchState::Ask
+            && schedules.is_empty()
         {
             "0".into()
         } else {
-            serde_json::to_vec(&(&turns, &brain, &search))
+            serde_json::to_vec(&(&turns, &brain, &search, &schedules))
                 .map(|shown| hex(&shown))
                 .map_err(|_| RefusalCode::StorageUnavailable)?
         };
@@ -390,6 +406,7 @@ impl Workspace {
             authority_generation,
             brain,
             search: Some(search),
+            schedules,
             turns,
         })
     }
@@ -563,6 +580,35 @@ impl Workspace {
                 },
                 Err(code) => Reply::refused(code),
             },
+            Ok(Request::ControlSchedule(request)) => {
+                let result = (|| {
+                    self.store
+                        .authorize(session, &request.authority_generation)?;
+                    let schedule = self
+                        .store
+                        .schedule(&request.schedule_id)?
+                        .ok_or(RefusalCode::Unavailable)?;
+                    if !session.grants.contains(&schedule.channel) {
+                        return Err(RefusalCode::Unavailable);
+                    }
+                    use sandy_core::protocol_control::ScheduleControl;
+                    match request.control {
+                        ScheduleControl::On => self
+                            .store
+                            .turn_on(&request.schedule_id, crate::local(self.clock.now()))?,
+                        ScheduleControl::Off => self.store.turn_off(&request.schedule_id)?,
+                        ScheduleControl::Delete => self.store.delete(&request.schedule_id)?,
+                    }
+                    self.chat(session, schedule.channel)
+                })();
+                match result {
+                    Ok(chat) => Reply::Chat {
+                        protocol: PROTOCOL,
+                        chat,
+                    },
+                    Err(code) => Reply::refused(code),
+                }
+            }
             Ok(Request::ControlSearch(request)) => {
                 match self
                     .store

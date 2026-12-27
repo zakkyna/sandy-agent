@@ -96,7 +96,7 @@ Future<_Keeper> _keeping(
     host: host,
     ports: Ports(
       keep: keeper,
-      open: (set, files, {pick, reveal = false}) async {},
+      open: (set, files, {pick, reveal = false, share}) async {},
     ),
     size: const Size(1000, 1400),
   );

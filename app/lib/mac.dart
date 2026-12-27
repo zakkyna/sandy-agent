@@ -168,3 +168,32 @@ class MacCapture implements Capture {
   @override
   void cancel() => _mac.invokeMethod<void>('cancel');
 }
+
+class MacClock implements ClockPort {
+  const MacClock();
+  @override
+  Future<void> stay(bool on) => _mac.invokeMethod<void>('stay', on);
+
+  @override
+  Future<void> askNews() => _mac.invokeMethod<void>('askNews');
+
+  @override
+  Future<void> news(String title, String text) =>
+      _mac.invokeMethod<void>('news', {'title': title, 'text': text});
+
+  @override
+  Future<bool> opensAtStart() async =>
+      await _mac.invokeMethod<bool>('opensAtStart') ?? false;
+
+  @override
+  Future<bool> openAtStart(bool on) async =>
+      await _mac.invokeMethod<bool>('openAtStart', on) ?? false;
+}
+
+/// A [Sharer].
+Future<void> shareOnMac(Rect at, {String? text, String? path}) =>
+    _mac.invokeMethod<void>('share', {
+      'text': text,
+      'path': path,
+      'at': [at.left, at.top, at.width, at.height],
+    });

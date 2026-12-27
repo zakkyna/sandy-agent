@@ -258,7 +258,7 @@ void main() {
     final host = await open(
       tester,
       ports: Ports(
-        open: (set, files, {pick, reveal = false}) async {
+        open: (set, files, {pick, reveal = false, share}) async {
           opened.add((files.single.name, reveal, files.single.bytes));
         },
       ),
@@ -324,7 +324,7 @@ void main() {
       DraftStore(tempDir()),
       host: host,
       ports: Ports(
-        open: (set, files, {pick, reveal = false}) async =>
+        open: (set, files, {pick, reveal = false, share}) async =>
             opened.add('${files.single.folder}/${files.single.name} $reveal'),
       ),
     );

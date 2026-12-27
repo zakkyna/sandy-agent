@@ -24,7 +24,7 @@ class MainFlutterWindow: NSWindow, NSDraggingDestination {
       result(FileManager.default.displayName(atPath: path))
     }
 
-    mac = SandyMac(flutterViewController.engine.binaryMessenger)
+    mac = SandyMac(flutterViewController.engine.binaryMessenger, flutterViewController.view)
     registerForDraggedTypes(DropDesk.types)
 
     super.awakeFromNib()

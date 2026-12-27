@@ -21,7 +21,32 @@ pub struct ChatView {
     /// Missing from a program that cannot search.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub search: Option<SearchView>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub schedules: Vec<ScheduleView>,
     pub turns: Vec<Turn>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ScheduleView {
+    pub schedule_id: String,
+    pub message_id: String,
+    pub text: String,
+    pub at: String,
+    pub days: String,
+    pub on: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub left_out: Option<String>,
+}
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+pub struct ClockView {
+    pub planned: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub missed: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub late: Option<String>,
 }
 
 fn first_authority() -> String {
@@ -41,6 +66,8 @@ pub struct SearchView {
 #[serde(rename_all = "camelCase")]
 pub struct Turn {
     pub message_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clock: Option<ClockView>,
     pub parts: Vec<MessagePart>,
     /// Missing while the message waits behind other work.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -75,6 +102,8 @@ pub struct WorkView {
     pub since: Option<crate::ports::UnixMillis>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub trouble: Option<Trouble>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub go_on_at: Option<crate::ports::UnixMillis>,
     /// What waits for a yes or no, with `needs_permission`. An answered question
     /// is not among them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

@@ -434,5 +434,144 @@
   "findCount": "{n, plural, one{{n} hasil} other{{n} hasil}}",
   "@findCount": {"placeholders": {"n": {"type": "int"}}},
   "findOpenFile": "Buka {name}, {origin}",
-  "@findOpenFile": {"placeholders": {"name": {"type": "String"}, "origin": {"type": "String"}}}
+  "@findOpenFile": {"placeholders": {"name": {"type": "String"}, "origin": {"type": "String"}}},
+  "copyAction": "Salin",
+  "copiedAction": "Tersalin",
+  "shareAction": "Bagikan…",
+  "copyAll": "Salin semua",
+  "copyAnswer": "Salin jawaban",
+  "copyBlock": "Salin blok teks",
+  "shareAnswer": "Bagikan jawaban",
+  "shareBlock": "Bagikan blok teks",
+  "shareFile": "Bagikan file",
+  "freeSteps": "AI gratis hampir habis untuk hari ini: sisa {n, plural, one{{n} langkah} other{{n} langkah}}. Penuh lagi pukul {time}.",
+  "freeStepsEmpty": "AI gratis untuk hari ini habis. Permintaan disimpan dan dilanjutkan pukul {time}.",
+  "scheduleTitle": "Jadwal",
+  "scheduleWork": "Yang Sandy kerjakan",
+  "scheduleDaily": "Setiap hari pukul {time}",
+  "@scheduleDaily": {
+    "placeholders": {
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "scheduleWeekdays": "Setiap Senin sampai Jumat pukul {time}",
+  "@scheduleWeekdays": {
+    "placeholders": {
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "scheduleWeekday": "Setiap {day} pukul {time}",
+  "@scheduleWeekday": {
+    "placeholders": {
+      "day": {
+        "type": "String"
+      },
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "scheduleMonthly": "Setiap tanggal {day} pukul {time}",
+  "@scheduleMonthly": {
+    "placeholders": {
+      "day": {
+        "type": "String"
+      },
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "scheduleDate": "{day} pukul {time}",
+  "@scheduleDate": {
+    "placeholders": {
+      "day": {
+        "type": "String"
+      },
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "scheduleOffNote": "Belum berjalan sampai Anda menyalakannya. Mac harus menyala dan tidak tidur. Kalau tidak, hasilnya terlambat dan Sandy memberi tahu.",
+  "clockReady": "Hasil terjadwal sudah siap",
+  "clockStuck": "Permintaan terjadwal belum berhasil",
+  "openAtStart": "Buka Sandy saat Mac dinyalakan",
+  "openAtStartNote": "Tanpa ini, jadwal menunggu sampai Anda membuka Sandy",
+  "scheduleFree": "Setiap kali memakai jatah AI gratis hari itu.",
+  "scheduleOn": "Menyala. Berikutnya {day} pukul {time}",
+  "@scheduleOn": {
+    "placeholders": {
+      "day": {
+        "type": "String"
+      },
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "scheduleEarlierMissed": "{count, plural, =1{1 jadwal sebelumnya terlewat} other{{count} jadwal sebelumnya terlewat}}: Mac tidur atau mati, atau Sandy belum dibuka.",
+  "@scheduleEarlierMissed": {"placeholders": {"count": {"type": "int"}}},
+  "scheduleMissed": "Dilewati {day} pukul {time}: giliran sebelumnya belum selesai.",
+  "@scheduleMissed": {
+    "placeholders": {
+      "day": {
+        "type": "String"
+      },
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "scheduleToday": "hari ini",
+  "scheduleTomorrow": "besok",
+  "scheduleTurnOn": "Nyalakan",
+  "scheduleTurnOff": "Matikan",
+  "scheduleNo": "Tidak",
+  "scheduleDelete": "Hapus",
+  "scheduleLimit": "Paling banyak 10 jadwal bisa menyala. Matikan satu dulu.",
+  "scheduleExpired": "Waktunya sudah lewat. Minta Sandy menjadwalkan yang baru.",
+  "scheduleSent": "Dikirim jadwal pukul {time}",
+  "@scheduleSent": {
+    "placeholders": {
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "scheduleLate": "Dijadwalkan {day} pukul {time}, dikerjakan pukul {done}: Mac tidur atau mati, atau Sandy belum dibuka.",
+  "@scheduleLate": {
+    "placeholders": {
+      "day": {
+        "type": "String"
+      },
+      "time": {
+        "type": "String"
+      },
+      "done": {
+        "type": "String"
+      }
+    }
+  },
+  "scheduleLateOther": "Dijadwalkan {day} pukul {time}, dikerjakan {doneDay} pukul {done}: Mac tidur atau mati, atau Sandy belum dibuka.",
+  "@scheduleLateOther": {
+    "placeholders": {
+      "day": {
+        "type": "String"
+      },
+      "time": {
+        "type": "String"
+      },
+      "doneDay": {
+        "type": "String"
+      },
+      "done": {
+        "type": "String"
+      }
+    }
+  }
 }

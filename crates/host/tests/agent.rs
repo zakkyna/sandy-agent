@@ -2124,7 +2124,7 @@ fn a_call_that_cannot_run_says_why() {
     };
     assert_eq!(
         words(1),
-        "There is no such tool. The tools are: read_file, write_file, run_program, send_mail, search_web, open_address, post_form."
+        "There is no such tool. The tools are: read_file, write_file, run_program, send_mail, search_web, open_address, post_form, schedule."
     );
     let tail = &unread[unread.len() - 80..];
     assert_eq!(

@@ -329,9 +329,9 @@ impl Store {
             ..Known::default()
         };
         let mut statement =
-            err(db.prepare("SELECT parts,seq>(SELECT restored FROM workspace) FROM messages WHERE channel_id=?1 ORDER BY seq"))?;
+            err(db.prepare("SELECT parts,seq>(SELECT restored FROM workspace) AND clock IS NULL FROM messages WHERE channel_id=?1 ORDER BY seq"))?;
         let messages: Vec<(String, bool)> = err(err(
-            statement.query_map([&job.channel], |r| Ok((r.get(0)?, r.get(1)?)))
+            statement.query_map(params![job.channel], |r| Ok((r.get(0)?, r.get(1)?)))
         )?
         .collect())?;
         for (parts, typed_here) in &messages {

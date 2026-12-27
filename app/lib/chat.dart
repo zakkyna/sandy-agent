@@ -18,6 +18,7 @@ import 'ports.dart';
 import 'progress.dart';
 import 'question.dart';
 import 'result.dart';
+import 'schedules.dart';
 import 'theme.dart';
 import 'work.dart';
 
@@ -34,6 +35,13 @@ class Chat extends ChangeNotifier {
   Chat(this.host);
   final HostClient? host;
   List<ChatEntry> turns = const [];
+  List<Schedule> schedules = const [];
+
+  /// Those whose button was pressed and that have no answer yet, and why
+  /// nothing came of a press.
+  final scheduleBusy = <String>{};
+  final scheduleErrors = <String, String>{};
+  void schedulesChanged() => notifyListeners();
 
   /// Null until the program has said.
   Brain? brain;
@@ -130,6 +138,7 @@ class Chat extends ChangeNotifier {
       }
     }
     turns = next.turns;
+    schedules = next.schedules;
     brain = next.brain;
     search = next.search;
     final open = {
@@ -298,7 +307,10 @@ class ChatTurn extends StatelessWidget {
     required this.onAll,
     required this.room,
     required this.onAnswer,
+    this.onSchedule,
     this.onSource,
+    this.share,
+    this.onShareFile,
     this.free = false,
     this.idle = false,
     this.askedEnd,
@@ -306,9 +318,14 @@ class ChatTurn extends StatelessWidget {
     this.questionKey,
   });
   final void Function(WorkItem work, Question question, bool yes) onAnswer;
+  final void Function(Schedule schedule, String control)? onSchedule;
 
   /// Opens a source in the browser. Null where no page can be opened.
   final ValueChanged<Uri>? onSource;
+
+  /// Hands words to another app. Null where nothing can be shared.
+  final Sharer? share;
+  final void Function(MadeFile file, Rect at)? onShareFile;
 
   /// Put on the first open question and on the made files, to lead the person
   /// there.
@@ -362,6 +379,10 @@ class ChatTurn extends StatelessWidget {
     final files = reply?.files ?? const <MadeFile>[];
     final id = turn.messageId;
     final running = work?.state == 'running';
+    final schedules = [
+      for (final one in chat.schedules)
+        if (one.messageId == id) one,
+    ];
     final steps = chat.steps[id];
     final looked = steps?.any((one) => one.what?.kind == ToolKind.internet);
     // Until they are an answer nobody can say which address is a source, only
@@ -382,8 +403,17 @@ class ChatTurn extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          if (turn.clock case final clock?)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: Text(
+                clockWords(t, clock),
+                textAlign: TextAlign.end,
+                style: text.bodySmall!.copyWith(color: c.muted),
+              ),
+            ),
           RequestBubble(
-            _said(turn),
+            said(turn),
             names: chat.names,
             all: chat.unfolded.contains(('said', id)),
             onAll: () => onUnfold(('said', id)),
@@ -404,8 +434,12 @@ class ChatTurn extends StatelessWidget {
           if (words.trim().isNotEmpty)
             below(
               reply != null
-                  ? AnswerText(words)
-                  : AnswerText.unfinished(words, caret: running && !idle),
+                  ? AnswerText(words, share: share)
+                  : AnswerText.unfinished(
+                      words,
+                      caret: running && !idle,
+                      share: share,
+                    ),
               // They stay the same ones: what is marked in them stays marked.
               key: const ValueKey('words'),
               gap: 16,
@@ -444,8 +478,35 @@ class ChatTurn extends StatelessWidget {
                 style: text.bodySmall!.copyWith(color: c.muted),
               ),
             ),
+            if (words.trim().isNotEmpty && !oneBlock(reply.text))
+              below(
+                // The first sign stands below the first letter of the words.
+                Transform.translate(
+                  offset: const Offset(-8, 0),
+                  child: TextActions(
+                    plainAnswer(reply.text),
+                    all: reply.text.contains('```'),
+                    share: share,
+                  ),
+                ),
+              ),
           ] else if (!running)
             below(_standing(context)),
+          // While the answer is written its words would push them down.
+          if (!running)
+            for (final schedule in schedules)
+              below(
+                ScheduleCard(
+                  key: ValueKey(schedule.id),
+                  schedule: schedule,
+                  place: schedules.map((one) => one.id).join(','),
+                  free: free,
+                  resting: chat.scheduleBusy.contains(schedule.id),
+                  error: scheduleError(t, chat.scheduleErrors[schedule.id]),
+                  onControl: (control) => onSchedule?.call(schedule, control),
+                ),
+                gap: 16,
+              ),
         ],
       ),
     );
@@ -501,6 +562,7 @@ class ChatTurn extends StatelessWidget {
           picture: chat.pictures[file.fileId],
           onOpen: () => onOpen(file),
           onReveal: () => onReveal(file),
+          onShare: onShareFile == null ? null : (at) => onShareFile!(file, at),
           changesOpen: chat.unfolded.contains(('changes', file.fileId)),
           onChanges: () => onUnfold(('changes', file.fileId)),
           onSave: save == null ? null : () => save(file),
@@ -703,7 +765,7 @@ class _Sources extends StatelessWidget {
 }
 
 /// What a sent message says. One that cannot be read says nothing.
-Content _said(ChatEntry turn) {
+Content said(ChatEntry turn) {
   try {
     return Content.fromParts(turn.parts);
   } catch (_) {
@@ -714,7 +776,7 @@ Content _said(ChatEntry turn) {
 /// The name of the folder on this computer for the files of one answer: the
 /// person's own first words, below a part of its own for each message.
 String folderFor(ChatEntry turn) {
-  final words = _said(turn)
+  final words = said(turn)
       .spelled((_) => '')
       .text
       .replaceAll(RegExp(r'[^\p{L}\p{M}\p{N}-]+', unicode: true), ' ')

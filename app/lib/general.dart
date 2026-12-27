@@ -32,6 +32,7 @@ import 'plus.dart';
 import 'ports.dart';
 import 'progress.dart';
 import 'saved.dart';
+import 'schedules.dart';
 import 'sheets.dart';
 import 'theme.dart';
 import 'work.dart';
@@ -95,6 +96,8 @@ class GeneralScreenState extends State<GeneralScreen>
   final _firstKeptEnd = GlobalKey();
 
   /// Questions a screen reader was told of.
+  final _clockNews = <String>{};
+  var _stays = false;
   final _announced = <String>{};
 
   /// The command of each answer, so that the same answer is sent as the same
@@ -668,6 +671,54 @@ class GeneralScreenState extends State<GeneralScreen>
     return arrived;
   }
 
+  /// Keeps Sandy running while something is still to come by the clock, and
+  /// tells who is not looking at it what came of a request the clock sent.
+  /// [back]: what is there already is not news.
+  void _goByClock(bool back) {
+    final clock = widget.ports.clock;
+    if (clock == null) return;
+    final state = WidgetsBinding.instance.lifecycleState;
+    final t = AppLocalizations.of(context);
+    for (final turn in _chat.turns.where((turn) => turn.clock != null)) {
+      final asked = turn.work?.questions.firstOrNull;
+      final news = asked != null
+          ? t.hasQuestion
+          : turn.reply != null
+          ? t.clockReady
+          : turn.work?.state == 'needs_review' && turn.work?.goOnAt == null
+          ? t.clockStuck
+          : null;
+      final kind =
+          asked?.questionId ?? (turn.reply != null ? 'ready' : 'stuck');
+      if (news == null ||
+          !_clockNews.add('${turn.messageId}:$kind') ||
+          back ||
+          state == AppLifecycleState.resumed) {
+        continue;
+      }
+      unawaited(
+        clock.news(
+          news,
+          t.scheduleSent(clockTime(t.localeName, turn.clock!.planned)),
+        ),
+      );
+      // Nobody sees the window, and who opens it now comes for this.
+      if (state == AppLifecycleState.hidden) _showMessage(turn.messageId);
+    }
+    final stays =
+        _byClock ||
+        _chat.turns.any(
+          (turn) =>
+              turn.clock != null &&
+              turn.work != null &&
+              (turn.work!.state != 'finished' &&
+                  turn.work!.state != 'stopped' &&
+                  (turn.work!.state != 'needs_review' ||
+                      turn.work!.goOnAt != null)),
+        );
+    if (stays != _stays) unawaited(clock.stay(_stays = stays));
+  }
+
   void _showQuestion() => _reveal(_openQuestion.currentContext);
 
   /// Brings something of the talk into view, from its start when it is tall.
@@ -768,6 +819,7 @@ class GeneralScreenState extends State<GeneralScreen>
       // Only for who has the newest message in view.
       final sees = _view == null || !_writes && _seen(_newest, 1);
       _chat.take(reply, newer: outbox.requests.isNotEmpty);
+      _goByClock(back);
       if (_announce() && sees) {
         WidgetsBinding.instance.addPostFrameCallback((_) => _showQuestion());
       }
@@ -1714,6 +1766,22 @@ class GeneralScreenState extends State<GeneralScreen>
   bool get _canFind =>
       widget.host != null && _noHelper == null && _chat.turns.isNotEmpty;
 
+  /// Whether something is still to come by the clock.
+  bool get _byClock => _chat.schedules.any((one) => one.on);
+
+  void _openSchedules() {
+    unawaited(
+      showDialog<void>(
+        context: context,
+        builder: (_) => SchedulesPage(
+          chat: _chat,
+          onControl: _controlSchedule,
+          clock: widget.ports.clock,
+        ),
+      ),
+    );
+  }
+
   void _openFind() {
     if (!_canFind) return;
     unawaited(
@@ -1729,11 +1797,14 @@ class GeneralScreenState extends State<GeneralScreen>
     );
   }
 
-  void _showFound(FoundHit hit) {
+  void _showFound(FoundHit hit) => _showMessage(hit.messageId);
+
+  /// Puts this message at the top of the view.
+  void _showMessage(String id) {
     _chatScroll.next = (_, _) => 0;
     setState(() {
       _expanded = false;
-      _first = _key(hit.messageId);
+      _first = _key(id);
     });
   }
 
@@ -1833,6 +1904,17 @@ class GeneralScreenState extends State<GeneralScreen>
               ),
             ),
           ),
+          if (_byClock)
+            TextFieldTapRegion(
+              child: _headerAction(
+                context,
+                key: const Key('schedules-open'),
+                icon: Icons.schedule,
+                label: t.scheduleTitle,
+                short: narrow,
+                onPressed: _openSchedules,
+              ),
+            ),
           if (_canFind)
             // The keyboard comes back to the box when the page closes.
             TextFieldTapRegion(
@@ -2481,6 +2563,17 @@ class GeneralScreenState extends State<GeneralScreen>
         mainAxisSize: _expanded ? MainAxisSize.max : MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          if (_chat.brain case Brain(:final freeLeft?) when freeLeft <= 10)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: Text(
+                freeLeft == 0
+                    ? t.freeStepsEmpty(_fullAgain(t))
+                    : t.freeSteps(freeLeft, _fullAgain(t)),
+                style: Theme.of(context).textTheme.bodySmall!
+                    .copyWith(color: c.muted),
+              ),
+            ),
           // One tree in every mode, so growing keeps an active composition.
           Flexible(
             fit: _expanded ? FlexFit.tight : FlexFit.loose,
@@ -3238,7 +3331,12 @@ class GeneralScreenState extends State<GeneralScreen>
     askedEnd: newest ? _askedEnd : null,
     filesKey: newest ? _madeFiles : null,
     onAnswer: _answer,
+    onSchedule: _controlSchedule,
     onSource: widget.ports.browse,
+    share: widget.ports.share,
+    onShareFile: widget.ports.share == null
+        ? null
+        : (file, at) => _openFiles(turn, file: file, share: at),
     questionKey: turn.messageId == _asking?.messageId ? _openQuestion : null,
     free: _chat.brain?.free ?? false,
     onUsage: widget.ports.browse == null
@@ -3310,6 +3408,40 @@ class GeneralScreenState extends State<GeneralScreen>
     }
   }
 
+  /// The reply is the chat. Why nothing came of it stands on the card.
+  Future<void> _controlSchedule(Schedule schedule, String control) async {
+    if (!_chat.scheduleBusy.add(schedule.id)) return;
+    _chat.scheduleErrors.remove(schedule.id);
+    _chat.schedulesChanged();
+    try {
+      final reply = await widget.host!.exchange(
+        controlSchedule(
+          authorityGeneration: widget.settings.authorityGeneration,
+          scheduleId: schedule.id,
+          control: control,
+        ),
+      );
+      if (reply is ChatReply) {
+        receive(reply);
+        if (control == 'on') unawaited(widget.ports.clock?.askNews());
+      } else if (reply is RefusedReply &&
+          reply.code == 'conflict' &&
+          control == 'on') {
+        _chat.scheduleErrors[schedule.id] =
+            _chat.schedules.where((s) => s.on).length >= 10
+            ? 'limit'
+            : 'expired';
+      } else {
+        _chat.scheduleErrors[schedule.id] = 'lost';
+      }
+    } on Exception {
+      _chat.scheduleErrors[schedule.id] = 'lost';
+    } finally {
+      _chat.scheduleBusy.remove(schedule.id);
+      if (mounted) _chat.schedulesChanged();
+    }
+  }
+
   /// The reply is the chat. A lost one changes nothing here, and the switch
   /// can be pressed again.
   Future<void> _controlSearch(bool allow) async {
@@ -3361,6 +3493,7 @@ class GeneralScreenState extends State<GeneralScreen>
     ChatEntry turn, {
     MadeFile? file,
     bool reveal = false,
+    Rect? share,
   }) async {
     final open = widget.ports.open;
     if (open == null) return;
@@ -3377,10 +3510,18 @@ class GeneralScreenState extends State<GeneralScreen>
             ? null
             : wanted.indexWhere((made) => made.fileId == file.fileId),
         reveal: show,
+        share: share,
       );
     } on Exception {
       messenger.showSnackBar(SnackBar(content: Text(t.openFailed)));
     }
+  }
+
+  /// When the free steps are full again: midnight in UTC, on this clock.
+  String _fullAgain(AppLocalizations t) {
+    final now = DateTime.now().toUtc();
+    final next = DateTime.utc(now.year, now.month, now.day + 1);
+    return clockTime(t.localeName, next.toLocal());
   }
 
   /// The bytes of made files as the program holds them.
@@ -3464,7 +3605,8 @@ class GeneralScreenState extends State<GeneralScreen>
         // Large letters leave no room for all of it on a phone.
         final short =
             MediaQuery.sizeOf(context).width <
-            MediaQuery.textScalerOf(context).scale(_canFind ? 380 : 340);
+            MediaQuery.textScalerOf(context)
+                .scale(340 + (_canFind ? 40 : 0) + (_byClock ? 44 : 0));
         return Tooltip(
           message: t.aiConnected,
           child: TextButton.icon(

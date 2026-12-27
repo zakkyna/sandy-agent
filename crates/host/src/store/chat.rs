@@ -1,13 +1,15 @@
 //! The chat as the person sees it.
 use super::*;
+use crate::agent::SCHEDULE;
 use crate::names::one_name;
 use crate::store::journal::{COMPARE, FOUND, LEFT_OUT, LOOKED, NO_CLOSING, SINCE};
 use crate::store::questions::{add, open_questions, sent, sources, web_view};
 use sandy_core::agent::{RAN_WELL, Trouble, Web};
+use sandy_core::policy::clock::late;
 use sandy_core::policy::gate::Kind;
 use sandy_core::ports::Artifact;
 use sandy_core::protocol_chat::{
-    ChatReply, Did, Doing, FinishedStep, HandedFile, Source, Turn, WorkView,
+    ChatReply, ClockView, Did, Doing, FinishedStep, HandedFile, Source, Turn, WorkView,
 };
 use sandy_core::work::state::WorkState;
 
@@ -70,11 +72,12 @@ pub(super) fn answer_of(db: &Connection, work: &str) -> Result<Option<String>, R
 fn did(db: &Connection, work: &str, handed: &[HandedFile]) -> Result<Vec<Did>, RefusalCode> {
     let mut statement = err(db.prepare(
         // A read of nothing but drafts is not a read of the person's files. A
-        // file of theirs that could not be read was looked at all the same.
-        "SELECT kind,files,unread FROM calls WHERE work_id=?1 AND refused=0 AND NOT (tool IN ('read_file','compare_files') AND files='[]' AND instr(replace(arguments,'\"./','\"'),'\"attached/')=0 AND instr(replace(arguments,'\"./','\"'),'\"results/')=0) ORDER BY step,ordinal",
+        // file of theirs that could not be read was looked at all the same. A
+        // proposal for the clock has a card of its own.
+        "SELECT kind,files,unread FROM calls WHERE work_id=?1 AND refused=0 AND tool<>?2 AND NOT (tool IN ('read_file','compare_files') AND files='[]' AND instr(replace(arguments,'\"./','\"'),'\"attached/')=0 AND instr(replace(arguments,'\"./','\"'),'\"results/')=0) ORDER BY step,ordinal",
     ))?;
     let calls: Vec<(String, String, String)> = err(err(
-        statement.query_map([work], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+        statement.query_map([work, SCHEDULE], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
     )?
     .collect())?;
     let handed: Vec<String> = handed
@@ -135,6 +138,29 @@ fn did(db: &Connection, work: &str, handed: &[HandedFile]) -> Result<Vec<Did>, R
     Ok(done)
 }
 
+/// What the clock wrote down when it sent a message.
+fn clock_view(clock: &str) -> Result<ClockView, RefusalCode> {
+    #[derive(serde::Deserialize)]
+    struct Sent {
+        planned: String,
+        sent: String,
+        missed: Option<u32>,
+    }
+    let read = || {
+        let Sent {
+            planned,
+            sent,
+            missed,
+        } = serde_json::from_str(clock).ok()?;
+        let late = late(planned.parse().ok()?, sent.parse().ok()?);
+        Some(ClockView {
+            planned,
+            missed,
+            late: late.then_some(sent),
+        })
+    };
+    read().ok_or(RefusalCode::StorageUnavailable)
+}
 fn names(files: &str) -> Vec<String> {
     serde_json::from_str(files).unwrap_or_default()
 }
@@ -154,10 +180,10 @@ fn doing(kind: Kind, files: &[String], web: Web) -> Doing {
 }
 
 /// The calls of a job that ran to an end. Those that were refused before they
-/// began are none: nothing was done.
+/// began are none: nothing was done. A proposal for the clock has its card.
 fn finished(db: &Connection, work: &str) -> Result<Vec<FinishedStep>, RefusalCode> {
-    let mut statement = err(db.prepare("SELECT s.seq,COALESCE(s.thought,0),c.kind,c.files,c.unread,c.web,c.begun,c.ended,c.refused OR (c.kind='run' AND substr(c.outcome,1,length(?2))<>?2) FROM steps s LEFT JOIN calls c ON c.work_id=s.work_id AND c.step=s.seq AND c.begun IS NOT NULL AND c.ended IS NOT NULL WHERE s.work_id=?1 ORDER BY s.seq,c.ordinal"))?;
-    let mut rows = err(statement.query([work, RAN_WELL]))?;
+    let mut statement = err(db.prepare("SELECT s.seq,COALESCE(s.thought,0),c.kind,c.files,c.unread,c.web,c.begun,c.ended,c.refused OR (c.kind='run' AND substr(c.outcome,1,length(?2))<>?2) FROM steps s LEFT JOIN calls c ON c.work_id=s.work_id AND c.step=s.seq AND c.begun IS NOT NULL AND c.ended IS NOT NULL AND c.tool<>?3 WHERE s.work_id=?1 ORDER BY s.seq,c.ordinal"))?;
+    let mut rows = err(statement.query([work, RAN_WELL, SCHEDULE]))?;
     // Each with all its files.
     let mut steps: Vec<(FinishedStep, Vec<String>)> = Vec::new();
     let (mut seq, mut millis, mut until) = (0, 0, 0);
@@ -263,8 +289,9 @@ impl Store {
             Option<i64>,
             Option<i64>,
             Option<String>,
+            Option<String>,
         );
-        let mut statement = err(db.prepare("SELECT m.id,m.parts,w.id,w.state,w.revision,w.trouble,w.go_on_at,w.taken,w.stopped_writing FROM messages m LEFT JOIN work w ON w.message_id=m.id WHERE m.channel_id=?1 ORDER BY m.seq"))?;
+        let mut statement = err(db.prepare("SELECT m.id,m.parts,w.id,w.state,w.revision,w.trouble,w.go_on_at,w.taken,w.stopped_writing,m.clock FROM messages m LEFT JOIN work w ON w.message_id=m.id WHERE m.channel_id=?1 ORDER BY m.seq"))?;
         let rows: Vec<Row> = err(err(statement.query_map([channel], |r| {
             Ok((
                 r.get(0)?,
@@ -276,17 +303,29 @@ impl Store {
                 r.get(6)?,
                 r.get(7)?,
                 r.get(8)?,
+                r.get(9)?,
             ))
         }))?
         .collect())?;
         let mut turns = Vec::new();
         // What the requests before found or read on the internet.
         let mut earlier: Vec<Source> = Vec::new();
-        for (message_id, parts, work_id, state, revision, code, go_on_at, taken, stopped_writing) in
-            rows
+        for (
+            message_id,
+            parts,
+            work_id,
+            state,
+            revision,
+            code,
+            go_on_at,
+            taken,
+            stopped_writing,
+            clock,
+        ) in rows
         {
             let mut turn = Turn {
                 message_id,
+                clock: clock.as_deref().map(clock_view).transpose()?,
                 parts: serde_json::from_str(&parts).map_err(|_| RefusalCode::StorageUnavailable)?,
                 work: None,
                 reply: None,
@@ -354,6 +393,7 @@ impl Store {
                     writing: stopped_writing,
                     since,
                     trouble: code.and_then(|code| trouble(&code, go_on_at)),
+                    go_on_at: go_on_at.map(|at| UnixMillis(at as u64)),
                     questions,
                 });
             }

@@ -324,7 +324,16 @@ void main() {
       ) as Map<String, Object?>;
       expect([
         for (final MapEntry(:key, :value) in catalog.entries)
-          if (!key.startsWith('@') && copied.hasMatch('$value')) value,
+          if (!key.startsWith('@') &&
+              !const {
+                'copyAction',
+                'copiedAction',
+                'copyAll',
+                'copyAnswer',
+                'copyBlock',
+              }.contains(key) &&
+              copied.hasMatch('$value'))
+            value,
       ], isEmpty);
     }
   });

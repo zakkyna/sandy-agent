@@ -427,19 +427,20 @@ void _checkNames(List<MadeCopy> files, [String set = '']) {
 }
 
 /// Writes copies of made files below [folder], which only this user may enter,
-/// in the folders they were sorted into, and opens one of them or shows it in
-/// the Finder. It never writes over another file. Copies an earlier run left,
+/// in the folders they were sorted into, and opens one of them, shows it in the
+/// Finder or shares it. It never writes over another file. Copies an earlier run left,
 /// and nobody changed, are removed.
 Opener opensIn(
   Directory folder, {
   Future<void> Function(List<String> arguments)? run,
+  Sharer? sharer,
 }) {
   // What each copy held when it was written, by its place. No copy starts with
   // a dot.
   final written = File('${folder.path}/.sandy.json');
   final copies = <String, String>{};
   _removeUnchanged(folder, written);
-  return (set, files, {pick, reveal = false}) async {
+  return (set, files, {pick, reveal = false, share}) async {
     // An empty set is no name either.
     if (set.isEmpty) throw const FileSystemException('Not the name of a file');
     _checkNames(files, set);
@@ -468,6 +469,7 @@ Opener opensIn(
       places.add(file.path);
     }
     written.writeAsStringSync(jsonEncode(copies), flush: true);
+    if (share != null) return sharer!(share, path: places[pick!]);
     await (run ?? (args) => Process.run('/usr/bin/open', args))([
       if (pick == null)
         '${folder.path}/$set'

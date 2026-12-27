@@ -122,6 +122,7 @@ fn file_is_gone((path, dev, ino): &(PathBuf, u64, u64)) -> bool {
 fn busy(workspace: &Workspace) -> bool {
     matches!(workspace.brain().state(), BrainState::SigningIn { .. })
         || workspace.store.goes_on().unwrap_or(true)
+        || workspace.store.planned().unwrap_or(true)
 }
 
 /// Which program this is, and when it was built. A rebuilt or updated one

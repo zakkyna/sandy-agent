@@ -10,6 +10,7 @@ import 'client.dart';
 import 'computer.dart' show mayOpen;
 import 'files.dart' show fileIcon, formatSize, kindWord;
 import 'l10n/app_localizations.dart';
+import 'markdown.dart' show placeOf;
 import 'ports.dart';
 import 'theme.dart';
 
@@ -24,12 +25,17 @@ class FileCard extends StatelessWidget {
     this.changesOpen = false,
     this.onChanges,
     this.pageHeight = 360,
+    this.onShare,
     this.onSave,
     this.onShow,
     this.kept,
     this.saving = false,
     this.saysOpenOnlyLooks = true,
   });
+
+  /// Hands the file to another app, from the place of the button. Null where
+  /// nothing can be shared.
+  final ValueChanged<Rect>? onShare;
 
   /// Saves the file where the person says. Null where nothing can be saved, and
   /// then the folder of its copy can be opened instead.
@@ -84,6 +90,14 @@ class FileCard extends StatelessWidget {
         button('save', saving ? t.saving : t.save, saving ? null : save, true),
       if (openable) button('open', t.openFile, onOpen, save == null),
       if (save == null) button('reveal', t.showInFinder, onReveal, !openable),
+      if (onShare case final share?)
+        Builder(
+          builder: (context) => TextButton(
+            key: Key('share-${file.fileId}'),
+            onPressed: () => share(placeOf(context)),
+            child: Text(t.shareAction, semanticsLabel: t.shareFile),
+          ),
+        ),
     ];
     // In a low window the page lies beside the name, as tall as that and the
     // buttons, and no mat takes room from them.

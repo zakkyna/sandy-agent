@@ -263,7 +263,7 @@ class _PlusMenuState extends State<PlusMenu> {
             ].join('. '),
           },
           toggled: search.state != SearchState.off,
-          trailing: _Switch(search.state != SearchState.off),
+          trailing: SwitchSign(search.state != SearchState.off),
           onTap: () => widget.onSearch(search.state == SearchState.off),
         ),
       ],
@@ -295,8 +295,8 @@ class _PlusMenuState extends State<PlusMenu> {
   }
 }
 
-class _Switch extends StatelessWidget {
-  const _Switch(this.on);
+class SwitchSign extends StatelessWidget {
+  const SwitchSign(this.on, {super.key});
   final bool on;
 
   @override

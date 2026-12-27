@@ -71,6 +71,107 @@ Map<String, Object?> controlSearch({
   'allow': allow,
 };
 
+Map<String, Object?> controlSchedule({
+  required String authorityGeneration,
+  required String scheduleId,
+  required String control,
+}) => {
+  'protocol': {'major': 1, 'minor': 0},
+  'operation': 'ControlSchedule',
+  'authorityGeneration': authorityGeneration,
+  'scheduleId': scheduleId,
+  'control': control,
+};
+
+class Schedule {
+  const Schedule(
+    this.id,
+    this.messageId,
+    this.text,
+    this.at,
+    this.days,
+    this.on,
+    this.next,
+    this.leftOut,
+  );
+  final String id, messageId, text, at, days;
+  final bool on;
+  final DateTime? next, leftOut;
+}
+
+class Clock {
+  const Clock(this.planned, this.late, [this.missed]);
+  final DateTime planned;
+  final DateTime? late;
+  final int? missed;
+}
+
+DateTime? _clockDate(Object? value) =>
+    value is String ? DateTime.tryParse(value) : null;
+Schedule? _schedule(Object? value) {
+  if (value is! Map) return null;
+  final id = value['scheduleId'],
+      message = value['messageId'],
+      text = value['text'],
+      at = value['at'],
+      days = value['days'],
+      on = value['on'];
+  if (id is! String ||
+      message is! String ||
+      text is! String ||
+      at is! String ||
+      days is! String ||
+      on is! bool) {
+    return null;
+  }
+  final time = RegExp(r'^(\d\d):(\d\d)$').firstMatch(at);
+  if (time == null || int.parse(time[1]!) > 23 || int.parse(time[2]!) > 59) {
+    return null;
+  }
+  final weekdays = [
+    'monday',
+    'tuesday',
+    'wednesday',
+    'thursday',
+    'friday',
+    'saturday',
+    'sunday',
+  ];
+  final monthly = RegExp(r'^monthly:([1-9]|[12][0-9]|3[01])$').hasMatch(days);
+  final date = RegExp(r'^\d{4}-\d\d-\d\d$').hasMatch(days)
+      ? DateTime.tryParse(days)
+      : null;
+  if (days != 'daily' &&
+      days != 'weekdays' &&
+      !weekdays.contains(days) &&
+      !monthly &&
+      (date == null || date.toIso8601String().substring(0, 10) != days)) {
+    return null;
+  }
+  return Schedule(
+    id,
+    message,
+    text,
+    at,
+    days,
+    on,
+    _clockDate(value['next']),
+    _clockDate(value['leftOut']),
+  );
+}
+
+Clock? _clock(Object? value) {
+  if (value is! Map) return null;
+  final planned = _clockDate(value['planned']);
+  return planned == null
+      ? null
+      : Clock(
+          planned,
+          _clockDate(value['late']),
+          value['missed'] is int ? value['missed'] as int : null,
+        );
+}
+
 Map<String, Object?> putInput({
   required String authorityGeneration,
   required String itemId,
@@ -490,6 +591,7 @@ class WorkItem {
     this.writing,
     this.trouble,
     this.until,
+    this.goOnAt,
     this.questions = const [],
   });
   final String workId, state, revision;
@@ -511,6 +613,7 @@ class WorkItem {
 
   /// When a limit ends, if the maker says.
   final DateTime? until;
+  final DateTime? goOnAt;
 }
 
 /// A file Sandy made. Every version has its own id.
@@ -595,10 +698,17 @@ class Answer {
 
 /// One message and what came of it.
 class ChatEntry {
-  const ChatEntry(this.messageId, this.parts, {this.work, this.reply});
+  const ChatEntry(
+    this.messageId,
+    this.parts, {
+    this.work,
+    this.reply,
+    this.clock,
+  });
   final String messageId;
   final List<Object?> parts;
   final WorkItem? work;
+  final Clock? clock;
 
   final Answer? reply;
 }
@@ -611,7 +721,9 @@ class ChatReply extends HostReply {
     this.brain = const Brain(BrainStatus.ready),
     this.turns = const [],
     this.search,
+    this.schedules = const [],
   });
+  final List<Schedule> schedules;
   final String revision;
 
   /// What a new request has to name. A restore changes it, so that nothing from
@@ -741,6 +853,11 @@ HostReply decodeReply(Object? json) {
           brain: _brain(brain),
           turns: [for (final turn in turns) _entry(turn)],
           search: search == null ? null : _search(search),
+          schedules: [
+            for (final item
+                in ((json['chat'] as Map)['schedules'] as List? ?? const []))
+              ?_schedule(item),
+          ],
         ),
       );
     }
@@ -935,6 +1052,7 @@ ChatEntry _entry(Object? json) {
   return ChatEntry(
     _as<String>(turn['messageId']),
     _as<List<Object?>>(turn['parts']),
+    clock: _clock(turn['clock']),
     work: work == null ? null : _workItem(work),
     reply: reply == null ? null : _answer(reply),
   );
@@ -948,6 +1066,7 @@ WorkItem _workItem(Map<Object?, Object?> item) {
   final doing = _as<Map<Object?, Object?>?>(item['doing']);
   final trouble = _as<Map<Object?, Object?>?>(item['trouble']);
   final until = _as<int?>(trouble?['until']);
+  final goOnAt = _as<int?>(item['goOnAt']);
   final since = _as<int?>(item['since']);
   final began = _as<int?>(item['began']);
   final questions = [
@@ -972,6 +1091,7 @@ WorkItem _workItem(Map<Object?, Object?> item) {
     writing: _as<String?>(item['writing']),
     trouble: trouble == null ? null : _as<Trouble>(_trouble[trouble['code']]),
     until: until == null ? null : DateTime.fromMillisecondsSinceEpoch(until),
+    goOnAt: goOnAt == null ? null : DateTime.fromMillisecondsSinceEpoch(goOnAt),
     questions: questions,
   );
 }

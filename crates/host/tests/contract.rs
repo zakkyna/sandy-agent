@@ -265,3 +265,17 @@ fn find_exchanges_match() {
         );
     }
 }
+
+// Use, U28: the app and host agree on schedule controls and clock times.
+#[test]
+fn clock_exchanges_match() {
+    let cases: Vec<Value> = serde_json::from_str(include_str!(
+        "../../../protocol/fixtures/clock-exchanges.json"
+    ))
+    .unwrap();
+    for case in cases {
+        assert!(decode_request(&serde_json::to_vec(&case["request"]).unwrap()).is_ok());
+        let reply: Reply = serde_json::from_value(case["reply"].clone()).unwrap();
+        assert_eq!(serde_json::to_value(reply).unwrap(), case["reply"]);
+    }
+}

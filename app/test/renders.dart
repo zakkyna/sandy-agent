@@ -389,6 +389,102 @@ void main() {
   }
 
   final states = <String, Future<void> Function(WidgetTester, _Stage)>{
+    // Use, U28: a person asks for a word each day and comes back to it.
+    for (final name in ['schedule', 'schedule-on', 'schedules'])
+      name: (tester, stage) async {
+        final on = name != 'schedule';
+        final today = DateTime.now();
+        String moment(int hour) =>
+            '${today.year.toString().padLeft(4, '0')}-${today.month.toString().padLeft(2, '0')}-${today.day.toString().padLeft(2, '0')}T${hour.toString().padLeft(2, '0')}:00';
+        Map<String, Object?> schedule(
+          String id,
+          bool enabled, {
+          bool missed = false,
+        }) => {
+          'scheduleId': id,
+          'messageId': 'm1',
+          'text': switch (id) {
+            'ride' =>
+              stage.id
+                  ? 'Lihat cuaca pagi ini di Depok untuk bersepeda, dalam dua kalimat'
+                  : 'Look up this morning’s weather in Depok for a bicycle ride, in two sentences',
+            'rent' =>
+              stage.id
+                  ? 'Ingatkan saya membayar sewa rumah'
+                  : 'Remind me to pay the rent',
+            _ =>
+              stage.id
+                  ? 'Ajarkan satu kata bahasa Jepang, dengan contoh kalimat'
+                  : 'Teach me one Japanese word, with an example',
+          },
+          'at': '07:00',
+          'days': switch (id) {
+            'ride' => 'weekdays',
+            'rent' => 'monthly:1',
+            _ => 'daily',
+          },
+          'on': enabled,
+          if (enabled) 'next': moment(7),
+          if (missed) 'leftOut': moment(7),
+        };
+        final turns = <Object?>[
+          turn(
+            'm1',
+            stage.id
+                ? 'Ajari saya satu kata bahasa Jepang setiap pagi'
+                : 'Teach me a Japanese word every morning',
+            work: work('finished'),
+            reply: answer(
+              stage.id
+                  ? 'Tekan Nyalakan di bawah, dan mulai besok ada satu kata setiap pagi.'
+                  : 'Press Turn on below, and from tomorrow there is a word every morning.',
+            ),
+          ),
+        ];
+        if (name == 'schedule-on') {
+          turns.add({
+            'messageId': 'm2',
+            'parts': [
+              {
+                'kind': 'text',
+                'text': stage.id
+                    ? 'Ajarkan satu kata bahasa Jepang, dengan contoh kalimat'
+                    : 'Teach me one Japanese word, with an example',
+                'marks': <Object?>[],
+              },
+            ],
+            'clock': {'planned': moment(7), 'late': moment(9)},
+            'reply': answer(
+              stage.id
+                  ? '**Sora** artinya langit. Contoh: Sora ga aoi, langitnya biru.'
+                  : '**Sora** means sky. Example: Sora ga aoi, the sky is blue.',
+            ),
+          });
+        }
+        stage.host.news.add(
+          decodeReply({
+            'protocol': {'major': 1, 'minor': 0},
+            'status': 'ok',
+            'chat': {
+              'revision': '1',
+              'brain': ready,
+              'turns': turns,
+              'schedules': [
+                schedule('one', on),
+                if (name == 'schedules') ...[
+                  schedule('ride', true, missed: true),
+                  schedule('rent', false),
+                ],
+              ],
+            },
+          }),
+        );
+        await tester.pumpAndSettle();
+        if (name == 'schedules') {
+          await tester.tap(find.byKey(const Key('schedules-open')));
+          await tester.pumpAndSettle();
+        }
+      },
     // Use U01: earlier requests and their files can be found again.
     for (final state in [
       'find-files',
@@ -748,6 +844,31 @@ void main() {
         ),
       ),
     ),
+    // Use, U45 and U08: the same message as something to hand on, with few steps
+    // left for today.
+    'words': (tester, stage) async => stage.host.show(
+      brain: {
+        'state': 'ready',
+        'with': 'openrouter',
+        'free': {'used': 43, 'left': 7},
+      },
+      turns: _talk(
+        stage.id,
+        work('finished'),
+        answer(
+          stage.id
+              ? 'Ini pesan untuk grup warga:\n\n```text\nHalo tetangga! 👋\n\n'
+                    'Minggu ini kita kerja bakti bersama.\nSabtu pukul 07.00, '
+                    'kumpul di pos.\nTolong bawa sapu dan sarung tangan.\n```\n\n'
+                    'Titik kumpulnya saya tebak. Betulkan bila lain.'
+              : 'Here is the message for the group:\n\n```text\nHello '
+                    'neighbours! 👋\n\nThis week we clean up together.\n'
+                    'Saturday at 7 am, meet at the gate.\nPlease bring a broom '
+                    'and gloves.\n```\n\n'
+                    'I guessed the meeting place. Change it if it is wrong.',
+        ),
+      ),
+    ),
     // Fault: the three reasons why there is no helper, and what is typed then.
     // It cannot be started, an older Sandy opens newer chats, or Sandy was moved.
     for (final (name, why) in const [
@@ -856,6 +977,8 @@ void main() {
             ports: Ports(
               backups: stage.backups,
               keep: FixtureKeeper(),
+              clock: const _Clock(),
+              share: (at, {text, path}) async {},
               files: stage.files,
               capture: stage.capture,
               previews: FixturePreviews(pages),
@@ -893,4 +1016,18 @@ class _Stage {
 
   /// In Indonesian.
   final bool id;
+}
+
+class _Clock implements ClockPort {
+  const _Clock();
+  @override
+  Future<void> stay(bool on) async {}
+  @override
+  Future<void> askNews() async {}
+  @override
+  Future<void> news(String title, String text) async {}
+  @override
+  Future<bool> opensAtStart() async => true;
+  @override
+  Future<bool> openAtStart(bool on) async => on;
 }

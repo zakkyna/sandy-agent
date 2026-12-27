@@ -35,9 +35,14 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
         "008-restored.sql",
         include_str!("migrations/008-restored.sql"),
     ),
+    (
+        9,
+        "009-schedules.sql",
+        include_str!("migrations/009-schedules.sql"),
+    ),
 ];
 
-fn digest(text: &str) -> String {
+pub(super) fn digest(text: &str) -> String {
     Sha256::digest(text.as_bytes())
         .iter()
         .map(|b| format!("{b:02x}"))

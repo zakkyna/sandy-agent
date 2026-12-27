@@ -223,7 +223,7 @@ fn rejects_bad_and_newer_archives() {
     std::fs::write(&archive, &raw).unwrap();
     alter_database(
         &archive,
-        "INSERT INTO schema_migrations VALUES(9,'future','x',1)",
+        "INSERT INTO schema_migrations VALUES(99,'future','x',1)",
     );
     assert_eq!(command(&dst, &archive, &[])["why"], "newer");
     assert_eq!(
@@ -403,7 +403,10 @@ fn refuses_newer_live_chat_as_newer_chat() {
     make(&dst, "old");
     rusqlite::Connection::open(dst.join("state/workspace.db"))
         .unwrap()
-        .execute("INSERT INTO schema_migrations VALUES(9,'future','x',1)", [])
+        .execute(
+            "INSERT INTO schema_migrations VALUES(99,'future','x',1)",
+            [],
+        )
         .unwrap();
     assert_eq!(command(&dst, &archive, &[])["why"], "newer_chat");
 }

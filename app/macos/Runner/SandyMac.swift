@@ -6,8 +6,10 @@ import Cocoa
 import FlutterMacOS
 import PDFKit
 import QuickLookThumbnailing
+import ServiceManagement
 import Speech
 import UniformTypeIdentifiers
+import UserNotifications
 
 /// Whether Sandy speaks Indonesian to a person with these languages: what comes
 /// before the app itself starts has to choose as the app does.
@@ -573,14 +575,20 @@ private final class Events: NSObject, FlutterStreamHandler {
 
 /// The channels of lib/mac.dart.
 final class SandyMac {
+  /// Something is still to come by the clock: Sandy runs on without its window.
+  static var stays = false
   let drops: DropDesk
   private let inbox = Inbox()
   private let dictation = Dictation()
   private let dropped: Events
   private let captured: Events
   private var screen: Process?
+  private var sharing: NSSharingServicePicker?
+  /// What Flutter draws on.
+  private weak var view: NSView?
 
-  init(_ messenger: FlutterBinaryMessenger) {
+  init(_ messenger: FlutterBinaryMessenger, _ view: NSView) {
+    self.view = view
     drops = DropDesk(inbox)
     dropped = Events("sandy/drops", messenger)
     captured = Events("sandy/capture", messenger)
@@ -599,6 +607,47 @@ final class SandyMac {
   private func handle(_ call: FlutterMethodCall, _ result: @escaping FlutterResult) {
     let text = call.arguments as? String ?? ""
     switch call.method {
+    case "share":
+      guard let asked = call.arguments as? [String: Any], let at = asked["at"] as? [Double],
+            let view else { break }
+      let path = asked["path"] as? String
+      sharing = NSSharingServicePicker(
+        items: [path.map { URL(fileURLWithPath: $0) } ?? asked["text"] ?? ""])
+      let top = view.isFlipped ? at[1] : view.bounds.height - at[1] - at[3]
+      let button = NSRect(x: at[0], y: top, width: at[2], height: at[3])
+      sharing?.show(relativeTo: button, of: view, preferredEdge: .minY)
+    case "stay":
+      Self.stays = call.arguments as? Bool ?? false
+      // The window was closed while a schedule was on, and now none is. The news
+      // of this moment gets the time to reach the Mac.
+      DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
+        let window = NSApp.windows.contains { $0.isVisible || $0.isMiniaturized }
+        if !Self.stays && !NSApp.isHidden && !window { NSApp.terminate(nil) }
+      }
+    case "askNews":
+      UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
+    case "news":
+      guard let words = call.arguments as? [String: String] else { break }
+      let news = UNMutableNotificationContent()
+      news.title = words["title"] ?? ""
+      news.body = words["text"] ?? ""
+      news.sound = .default
+      // Without the person's yes the Mac shows nothing.
+      UNUserNotificationCenter.current().add(
+        UNNotificationRequest(identifier: UUID().uuidString, content: news, trigger: nil))
+    case "opensAtStart":
+      return result(SMAppService.mainApp.status == .enabled)
+    case "openAtStart":
+      let app = SMAppService.mainApp
+      if call.arguments as? Bool == true {
+        try? app.register()
+        // The person turned it off in the Mac's settings, and only there it
+        // goes on again.
+        if app.status == .requiresApproval { SMAppService.openSystemSettingsLoginItems() }
+      } else {
+        try? app.unregister()
+      }
+      return result(app.status == .enabled)
     case "inbox":
       inbox.folder = URL(fileURLWithPath: text, isDirectory: true)
     case "clipboard":
