@@ -1119,7 +1119,7 @@
   "forgetBodyNoFiles": "Your words and Sandy's answer go from Sandy. Your own originals, later answers and what you saved elsewhere stay.",
   "forgetAI": "The AI service has already received this request. Sandy cannot delete it there.",
   "forgetBackup": "Backups you made before still hold it.",
-  "forgetSchedule": "Its schedule goes too.",
+  "forgetSchedule": "This also deletes any schedule from this request and its unfinished tasks.",
   "forgetWay": "The way you kept from it goes too.",
   "forgetDelete": "Delete for good",
   "forgetKeep": "Keep",

@@ -95,6 +95,39 @@ void main() {
     expect(host.asked.where((r) => r['operation'] == 'ForgetRequest'), isEmpty);
   });
 
+  // Fault U07 and U28: a one-off schedule may already be off with its job waiting.
+  testWidgets('explains that waiting work goes with a schedule', (
+    tester,
+  ) async {
+    await openForget(tester, scheduled: true, size: const Size(360, 800));
+    expect(find.textContaining('unfinished'), findsOneWidget);
+  });
+
+  // Fault U07 and U28: the schedule is gone but its run still waits.
+  testWidgets('warns of a waiting run whose schedule is gone', (tester) async {
+    final host = await openForget(tester, runs: [run('r1', 'm1', 'pending')]);
+    expect(find.textContaining('unfinished'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('forget-confirm')));
+    await tester.pumpAndSettle();
+    // The search is asked again, so the run's own row does not linger.
+    expect(host.asked.where((r) => r['operation'] == 'Find').length, 2);
+  });
+
+  // Fault U07: a finished run, or a run of another request, needs no warning.
+  testWidgets('no warning for a finished or unrelated run', (tester) async {
+    await openForget(
+      tester,
+      runs: [run('r1', 'm1', 'finished'), run('r2', 'm9', 'running')],
+    );
+    expect(find.textContaining('unfinished'), findsNothing);
+  });
+
+  // Fault U07: a program that names no origin gives no warning.
+  testWidgets('no warning for an older clock without origin', (tester) async {
+    await openForget(tester, runs: [run('r1', null, 'pending')]);
+    expect(find.textContaining('unfinished'), findsNothing);
+  });
+
   // Fault U07: a working host refuses and the panel remains open.
   testWidgets('shows working refusal', (tester) async {
     final host = await openForget(tester);
@@ -111,7 +144,16 @@ void main() {
 
   // Use U07: large letters on a narrow screen retain the controls.
   testWidgets('fits large text at 360 pixels', (tester) async {
-    await openForget(tester, size: const Size(360, 800), scale: 2);
+    await openForget(
+      tester,
+      size: const Size(360, 800),
+      scale: 2,
+      scheduled: true,
+    );
+    final warning = find.textContaining('unfinished');
+    await tester.ensureVisible(warning);
+    await tester.pumpAndSettle();
+    expect(warning.hitTestable(), findsOneWidget);
     expect(tester.takeException(), isNull);
     expect(find.text('Keep'), findsOneWidget);
     expect(find.byKey(const Key('forget-confirm')), findsOneWidget);
@@ -165,6 +207,12 @@ void main() {
   });
 }
 
+/// A run the clock sent, with the request it began from when that is known.
+Map<String, Object?> run(String id, String? origin, String state) => {
+  ...turn(id, 'Invite guests', work: work(state)),
+  'clock': {'planned': '2026-12-26T07:00:00Z', 'origin': ?origin},
+};
+
 /// A request that gave guests.txt.
 FoundHit invited(String id) => FoundHit(
   id,
@@ -204,6 +252,8 @@ Future<ForgetHost> openForget(
   double scale = 1,
   Directory? dir,
   bool use = false,
+  bool scheduled = false,
+  List<Object?> runs = const [],
   Ports ports = const Ports(),
   List<Object?> ways = const [],
 }) async {
@@ -215,7 +265,17 @@ Future<ForgetHost> openForget(
     addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
   }
   host.ways = ways;
-  host.show(turns: [turn('m1', 'Please invite guests')]);
+  if (scheduled) {
+    host.schedules.add({
+      'scheduleId': 'sch_1',
+      'messageId': 'm1',
+      'text': 'Invite guests',
+      'at': '07:00',
+      'days': '2026-12-26',
+      'on': false,
+    });
+  }
+  host.show(turns: [turn('m1', 'Please invite guests'), ...runs]);
   await tester.pumpAndSettle();
   if (use) {
     await tester.tap(find.byKey(const Key('find-open')));

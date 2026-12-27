@@ -108,6 +108,13 @@ impl Store {
     pub fn delete(&self, id: &str) -> Result<(), RefusalCode> {
         let mut db = self.db()?;
         let tx = self.write_tx(&mut db)?;
+        // Older clocks recorded only the schedule. Keep the link to the request
+        // in case the person deletes that too while a run is still waiting.
+        err(tx.execute(
+            "UPDATE messages SET clock=json_set(clock,'$.origin',(SELECT message_id FROM schedules WHERE id=?1))
+             WHERE clock->>'schedule'=?1 AND clock->>'origin' IS NULL",
+            [id],
+        ))?;
         write(&tx, "DELETE FROM schedules WHERE id=?1", [id])?;
         err(tx.commit())
     }
@@ -186,7 +193,10 @@ impl Store {
         now: UnixMillis,
         missed: u32,
     ) -> Result<(), RefusalCode> {
-        let mut clock = serde_json::json!({"schedule": schedule.id, "planned": planned.to_string(), "sent": local.to_string()});
+        let mut clock = serde_json::json!({
+            "schedule": schedule.id, "origin": schedule.message_id,
+            "planned": planned.to_string(), "sent": local.to_string()
+        });
         if missed > 0 {
             clock["missed"] = missed.into();
         }

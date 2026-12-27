@@ -601,7 +601,7 @@
   "forgetBodyNoFiles": "Tulisan Anda dan jawaban Sandy hilang dari Sandy. File asli Anda, jawaban sesudahnya, dan yang Anda simpan di tempat lain tetap ada.",
   "forgetAI": "Layanan AI sudah menerima permintaan ini. Sandy tidak bisa menghapusnya di sana.",
   "forgetBackup": "Cadangan yang sudah Anda buat masih memuatnya.",
-  "forgetSchedule": "Jadwalnya juga hilang.",
+  "forgetSchedule": "Jadwal dari permintaan ini dan tugasnya yang belum selesai juga akan dihapus.",
   "forgetWay": "Cara yang Anda simpan dari permintaan ini juga hilang.",
   "forgetDelete": "Hapus selamanya",
   "forgetKeep": "Biarkan",

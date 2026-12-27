@@ -582,6 +582,16 @@ void main() {
     ])
       state: (tester, stage) async {
         final id = stage.id;
+        if (state == 'find-delete') {
+          stage.host.schedules.add({
+            'scheduleId': 'sch_1',
+            'messageId': 'm24',
+            'text': id ? 'Siapkan undangan' : 'Prepare invitations',
+            'at': '07:00',
+            'days': '2026-12-26',
+            'on': false,
+          });
+        }
         stage.host.show(turns: _talk(id));
         FoundFile made(String name, {int version = 1, int? pages}) =>
             FoundFile.made(

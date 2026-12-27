@@ -181,8 +181,11 @@ class Schedule {
 }
 
 class Clock {
-  const Clock(this.planned, this.late, [this.missed]);
+  const Clock(this.planned, this.late, [this.missed, this.origin]);
   final DateTime planned;
+
+  /// The message id of the request that began this run. Older programs send none.
+  final String? origin;
   final DateTime? late;
   final int? missed;
 }
@@ -250,6 +253,7 @@ Clock? _clock(Object? value) {
           planned,
           _clockDate(value['late']),
           value['missed'] is int ? value['missed'] as int : null,
+          value['origin'] is String ? value['origin'] as String : null,
         );
 }
 

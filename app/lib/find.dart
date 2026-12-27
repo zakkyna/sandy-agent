@@ -312,6 +312,15 @@ class _FindPageState extends State<FindPage> {
     final turn = widget.chat.turns
         .where((t) => t.messageId == hit.messageId)
         .firstOrNull;
+    // A run that waits can outlive its schedule, so the turns count as well.
+    final hasSchedule =
+        widget.chat.schedules.any((s) => s.messageId == hit.messageId) ||
+        widget.chat.turns.any(
+          (t) =>
+              t.clock?.origin == hit.messageId &&
+              t.work?.state != 'finished' &&
+              t.work?.state != 'stopped',
+        );
     final deleted = await showDialog<bool>(
       context: context,
       builder: (_) => _ForgetDialog(
@@ -323,9 +332,7 @@ class _FindPageState extends State<FindPage> {
             turn?.reply != null ||
             (turn?.work?.steps.isNotEmpty ?? false) ||
             (widget.chat.steps[hit.messageId]?.isNotEmpty ?? false),
-        hasSchedule: widget.chat.schedules.any(
-          (s) => s.on && s.messageId == hit.messageId,
-        ),
+        hasSchedule: hasSchedule,
         hasWay: widget.chat.ways.any(
           (way) => way.kept && way.messageId == hit.messageId,
         ),
@@ -341,7 +348,7 @@ class _FindPageState extends State<FindPage> {
       ];
       _deleted = true;
     });
-    if (_hits!.isEmpty) await _search(_words);
+    if (hasSchedule || _hits!.isEmpty) await _search(_words);
   }
 
   Widget _head(BuildContext context) {
@@ -520,41 +527,40 @@ class _ForgetDialogState extends State<_ForgetDialog> {
       canPop: !_busy,
       child: AlertDialog(
         constraints: const BoxConstraints.tightFor(width: 440),
+        scrollable: true,
         title: Semantics(header: true, child: Text(t.forgetTitle)),
-        content: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            spacing: 8,
-            children: [
-              if (widget.words.isNotEmpty)
-                Text(
-                  widget.words,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(fontWeight: FontWeight.w600),
-                ),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          spacing: 8,
+          children: [
+            if (widget.words.isNotEmpty)
               Text(
-                widget.hit.files.isEmpty
-                    ? t.forgetBodyNoFiles
-                    : t.forgetBody(t.fileCount(widget.hit.files.length)),
+                widget.words,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(fontWeight: FontWeight.w600),
               ),
-              if (widget.hasAnswer) Text(t.forgetAI),
-              if (widget.hasBackups) Text(t.forgetBackup),
-              if (widget.hasSchedule) Text(t.forgetSchedule),
-              if (widget.hasWay) Text(t.forgetWay),
-              if (_failed != null)
-                Semantics(
-                  liveRegion: true,
-                  child: Text(_failed!, style: TextStyle(color: c.error)),
-                ),
-              if (_busy)
-                LinearProgressIndicator(
-                  minHeight: 2,
-                  value: MediaQuery.disableAnimationsOf(context) ? 1 : null,
-                ),
-            ],
-          ),
+            Text(
+              widget.hit.files.isEmpty
+                  ? t.forgetBodyNoFiles
+                  : t.forgetBody(t.fileCount(widget.hit.files.length)),
+            ),
+            if (widget.hasSchedule) Text(t.forgetSchedule),
+            if (widget.hasWay) Text(t.forgetWay),
+            if (widget.hasAnswer) Text(t.forgetAI),
+            if (widget.hasBackups) Text(t.forgetBackup),
+            if (_failed != null)
+              Semantics(
+                liveRegion: true,
+                child: Text(_failed!, style: TextStyle(color: c.error)),
+              ),
+            if (_busy)
+              LinearProgressIndicator(
+                minHeight: 2,
+                value: MediaQuery.disableAnimationsOf(context) ? 1 : null,
+              ),
+          ],
         ),
         actions: [
           TextButton(

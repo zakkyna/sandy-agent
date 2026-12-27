@@ -33,6 +33,7 @@ class FakeHost implements HostClient {
 
   /// Null from a program that cannot search.
   Map<String, Object?>? search;
+  List<Object?> schedules = [];
   List<Object?> turns = const [];
 
   /// Another one after a restore.
@@ -58,6 +59,7 @@ class FakeHost implements HostClient {
       'authorityGeneration': authority,
       'brain': brain,
       'search': ?search,
+      'schedules': schedules,
       'turns': turns,
       'ways': ways,
     },
