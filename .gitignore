@@ -7,3 +7,6 @@
 /app/build/
 coverage/
 .DS_Store
+
+# Local Graphify index and optional offline viewer
+/graphify-out/
