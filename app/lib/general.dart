@@ -2320,7 +2320,7 @@ class GeneralScreenState extends State<GeneralScreen>
           ],
         ),
       // On this computer they go nowhere.
-      if (_attached.isNotEmpty && computer != thisComputer)
+      if (_attached.isNotEmpty && computerName(t, computer) != t.thisComputer)
         line(Text(t.filesGoTo(computer), style: muted), const []),
       if (removed != null)
         line(Text(t.removedFile(removed.file.label), style: muted), [
