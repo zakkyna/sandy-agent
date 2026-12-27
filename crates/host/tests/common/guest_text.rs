@@ -1,7 +1,7 @@
 //! Messages that go to the free AI without an account, with a stubbed provider.
 use crate::desk::{Bench, Desk};
 use crate::prepared::{Prepared, say};
-use crate::store::guest::Talk;
+use crate::store::guest::{Said, Talk};
 use sandy_core::agent::Trouble;
 use sandy_core::ports::Cancellation;
 use serde_json::{Value, json};
@@ -43,11 +43,11 @@ fn approve(desk: &Desk, number: u64, text: &str) -> Value {
 /// Lets a worker run until no job can go on; the stub keeps what it gets.
 fn pump(desk: &Desk, brain: &Prepared, seen: &Seen, answer: fn() -> Result<String, Trouble>) {
     let log = Arc::clone(seen);
-    let guest = move |talk: &Talk, _stop: &dyn Cancellation| -> Result<String, Trouble> {
+    let guest = move |talk: &Talk, _stop: &dyn Cancellation| -> Result<Said, Trouble> {
         let earlier = talk.earlier.iter().map(|(a, b)| format!("{a} > {b} > "));
         let told = earlier.collect::<String>() + &talk.text;
         log.lock().unwrap().push(told);
-        answer()
+        answer().map(Said::Answer)
     };
     let tools = Bench::default();
     let hands = super::Hands::default();
@@ -238,9 +238,9 @@ fn an_answer_after_stop_is_not_kept() {
     let brain = Prepared::new([]);
     approve(&desk, 100, TEXT);
     let presses = Arc::clone(&desk);
-    let guest = move |_: &Talk, _: &dyn Cancellation| -> Result<String, Trouble> {
+    let guest = move |_: &Talk, _: &dyn Cancellation| -> Result<Said, Trouble> {
         assert_eq!(presses.control(0, "stop")["status"], "ok");
-        free()
+        free().map(Said::Answer)
     };
     let tools = Bench::default();
     let hands = super::Hands::default();
@@ -340,4 +340,92 @@ fn a_long_talk_drops_its_oldest_pairs() {
         .filter_map(|t| t.chars().next())
         .collect();
     assert_eq!(told, ['1', '2', '3', '4', '5']);
+}
+
+/// Two workers side by side, until neither finds a job. The first message is
+/// answered only once the second has come to the free AI too.
+fn side_by_side(desk: &Desk, second: impl Fn(&Talk) -> Said + Sync) -> Vec<String> {
+    let (log, brain) = (seen(), Prepared::new([]));
+    let (arrived, both) = (Mutex::new(0), std::sync::Condvar::new());
+    let tools = Bench::default();
+    let hands = super::Hands::default();
+    let guest = |talk: &Talk, _: &dyn Cancellation| -> Result<Said, Trouble> {
+        let earlier = talk.earlier.iter().map(|(a, b)| format!("{a} > {b} > "));
+        let told = earlier.collect::<String>() + &talk.text;
+        log.lock().unwrap().push(told);
+        let mut count = arrived.lock().unwrap();
+        *count += 1;
+        both.notify_all();
+        if talk.text != TEXT {
+            return Ok(second(talk));
+        }
+        let patience = std::time::Duration::from_secs(20);
+        let wait = both.wait_timeout_while(count, patience, |count| *count < 2);
+        assert!(!wait.unwrap().1.timed_out(), "the second never came");
+        free().map(Said::Answer)
+    };
+    std::thread::scope(|scope| {
+        for _ in 0..2 {
+            scope.spawn(|| {
+                while desk.turns().iter().any(|turn| {
+                    ["pending", "running"].contains(&turn["work"]["state"].as_str().unwrap())
+                }) {
+                    super::once(desk.workspace(), &brain, &tools, &hands, &guest).unwrap();
+                }
+            });
+        }
+    });
+    log.lock().unwrap().clone()
+}
+
+// Owner. "I chat in one conversation only, and there are tasks that are worked on in parallel", 28 December 2026.
+#[test]
+fn two_free_messages_are_worked_on_at_the_same_time() {
+    let desk = Desk::new();
+    approve(&desk, 100, TEXT);
+    approve(&desk, 101, "A poem about rain");
+    let told = side_by_side(&desk, |talk| {
+        assert_eq!(talk.going, [(1, TEXT.to_string())]);
+        Said::Answer("Drip.".into())
+    });
+    assert_eq!(told.len(), 2, "{told:?}");
+    assert_eq!(desk.turn(0)["reply"]["text"], "Bonjour");
+    assert_eq!(desk.turn(1)["reply"]["text"], "Drip.");
+}
+
+// Use. A person corrects what is still being written: the correction needs that answer.
+#[test]
+fn a_free_message_can_wait_for_the_answer_it_corrects() {
+    let desk = Desk::new();
+    approve(&desk, 100, TEXT);
+    approve(&desk, 101, "Make it longer");
+    let told = side_by_side(&desk, |talk| match talk.going.first() {
+        Some((seq, _)) => Said::Wait(*seq),
+        None => Said::Answer("Bonjour, mes amis".into()),
+    });
+    let last = format!("{TEXT} > Bonjour > Make it longer");
+    assert_eq!(told.len(), 3, "{told:?}");
+    assert_eq!(told[2], last);
+    assert_eq!(desk.turn(1)["reply"]["text"], "Bonjour, mes amis");
+}
+
+// Fault. Sandy was closed while a message waited for an earlier one. The consent was for that opening, so nothing leaves.
+#[test]
+fn a_waiting_free_message_does_not_leave_after_a_restart() {
+    let mut desk = Desk::new();
+    let (log, brain) = (seen(), Prepared::new([]));
+    approve(&desk, 100, TEXT);
+    approve(&desk, 101, "Make it longer");
+    let store = &desk.workspace().store;
+    let now = sandy_core::ports::UnixMillis(1);
+    let first = store.take(&HashSet::new(), &HashMap::new(), now);
+    let held = HashSet::from([first.unwrap().unwrap().id.clone()]);
+    let second = store.take(&held, &HashMap::new(), now).unwrap().unwrap();
+    store.claim_guest(&second).unwrap();
+    store.wait_guest(&second, 1).unwrap().unwrap();
+    assert_eq!(desk.turn(1)["work"]["state"], "pending");
+    desk.reopen();
+    pump(&desk, &brain, &log, free);
+    assert!(log.lock().unwrap().is_empty());
+    assert_eq!(desk.turn(1)["work"]["state"], "needs_review");
 }

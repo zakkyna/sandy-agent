@@ -43,7 +43,7 @@ pub(crate) struct CallRow {
 
 /// Whether a job `w` has not ended and goes on by itself, or once the person has
 /// answered it.
-const GOING: &str = "(w.state IN ('pending','pending_inputs','running','interrupted','needs_permission') OR w.state='needs_review' AND w.go_on_at IS NOT NULL)";
+pub(super) const GOING: &str = "(w.state IN ('pending','pending_inputs','running','interrupted','needs_permission') OR w.state='needs_review' AND w.go_on_at IS NOT NULL)";
 
 /// What came of asking to wait for an earlier job.
 pub(crate) enum Wait {
@@ -195,14 +195,12 @@ impl Store {
     ) -> Result<Option<Job>, RefusalCode> {
         let mut db = self.db()?;
         let tx = self.write_tx(&mut db)?;
-        // Messages do not wait for each other, but for three cases. A job waits
-        // when it asked for what an earlier one makes. A guest message waits for
-        // the guest messages before it: it carries their answers along. And the
-        // limit of the plan that one job ran into holds for the next. CROSS JOIN
-        // looks at the jobs first: beginning with the messages took seconds in a
-        // long chat.
+        // Messages do not wait for each other, but for two cases. A job waits when
+        // it asked for what an earlier one makes. And the limit of the plan that
+        // one job ran into holds for the next. CROSS JOIN looks at the jobs first:
+        // beginning with the messages took seconds in a long chat.
         let job = {
-            let mut statement = err(tx.prepare(&format!("SELECT j.id,j.revision,m.channel_id,m.seq,m.pace IS ?1 FROM work j CROSS JOIN messages m ON m.id=j.message_id WHERE j.state IN ('pending','interrupted','running') AND NOT EXISTS(SELECT 1 FROM work w WHERE w.id=j.waits_for AND {GOING}) AND NOT EXISTS(SELECT 1 FROM guest_sends own CROSS JOIN guest_sends g JOIN work w ON w.id=g.work_id JOIN messages om ON om.id=w.message_id WHERE own.work_id=j.id AND om.channel_id=m.channel_id AND om.seq<m.seq AND {GOING}) AND (EXISTS(SELECT 1 FROM guest_sends g WHERE g.work_id=j.id) OR NOT EXISTS(SELECT 1 FROM work o CROSS JOIN messages om ON om.id=o.message_id WHERE om.channel_id=m.channel_id AND om.seq<m.seq AND o.trouble='limit' AND o.go_on_at IS NOT NULL)) ORDER BY m.seq")))?;
+            let mut statement = err(tx.prepare(&format!("SELECT j.id,j.revision,m.channel_id,m.seq,m.pace IS ?1 FROM work j CROSS JOIN messages m ON m.id=j.message_id WHERE j.state IN ('pending','interrupted','running') AND NOT EXISTS(SELECT 1 FROM work w WHERE w.id=j.waits_for AND {GOING}) AND (EXISTS(SELECT 1 FROM guest_sends g WHERE g.work_id=j.id) OR NOT EXISTS(SELECT 1 FROM work o CROSS JOIN messages om ON om.id=o.message_id WHERE om.channel_id=m.channel_id AND om.seq<m.seq AND o.trouble='limit' AND o.go_on_at IS NOT NULL)) ORDER BY m.seq")))?;
             let mut waiting = err(statement.query_map([Pace::Quick.as_str()], |r| {
                 Ok(Job {
                     id: r.get(0)?,

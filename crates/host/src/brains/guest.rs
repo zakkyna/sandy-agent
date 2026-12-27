@@ -1,6 +1,7 @@
 // Guest send: a zero-cost, text-only message through Kilo Gateway, without an account.
 use super::http::{self, Cut, Request, Url};
-use crate::store::guest::Talk;
+use crate::agent::{WAIT, WAIT_MEANS, side_by_side, wait_takes};
+use crate::store::guest::{Said, Talk};
 use sandy_core::agent::Trouble;
 use sandy_core::ports::Cancellation;
 use serde_json::{Value, json};
@@ -60,7 +61,7 @@ struct Reply {
 
 /// Sends the message to one free model after the other until one answers, to
 /// each at most once and only while the catalog still shows it as free.
-pub(crate) fn answer(talk: &Talk, stop: &dyn Cancellation) -> Result<String, Trouble> {
+pub(crate) fn answer(talk: &Talk, stop: &dyn Cancellation) -> Result<Said, Trouble> {
     let text = &talk.text;
     if text.trim().is_empty() {
         return Err(Trouble::Failed);
@@ -96,16 +97,16 @@ pub(crate) fn answer(talk: &Talk, stop: &dyn Cancellation) -> Result<String, Tro
         if reply.status == 200 && !reply.plain_json {
             return Err(Trouble::Failed);
         }
-        check_answer(route, reply.status, &parse(&reply.body))
+        check_answer(route, talk, reply.status, &parse(&reply.body))
     })
 }
 
-fn first_answer(
+fn first_answer<T>(
     catalog: &Value,
     until: Instant,
     stop: &dyn Cancellation,
-    mut ask: impl FnMut(&Route) -> Result<String, Trouble>,
-) -> Result<String, Trouble> {
+    mut ask: impl FnMut(&Route) -> Result<T, Trouble>,
+) -> Result<T, Trouble> {
     let mut last = Trouble::BillingUnknown;
     for route in ROUTES.iter().filter(|route| still_free(catalog, route)) {
         // Last look before the text leaves.
@@ -134,19 +135,44 @@ fn parse(bytes: &[u8]) -> Value {
 
 fn request_body(route: &Route, talk: &Talk) -> Value {
     let mut messages = Vec::new();
+    // First, where every model takes a word that is not the person's.
+    if !talk.going.is_empty() {
+        let going = talk.going.iter().map(|(seq, words)| {
+            let words = words.split_whitespace().collect::<Vec<_>>().join(" ");
+            format!("{seq}: {words}")
+        });
+        let note = side_by_side(&going.collect::<Vec<_>>());
+        messages.push(json!({"role": "system", "content": note}));
+    }
     for (asked, answered) in &talk.earlier {
         messages.push(json!({"role": "user", "content": asked}));
         messages.push(json!({"role": "assistant", "content": answered}));
     }
     messages.push(json!({"role": "user", "content": talk.text}));
-    json!({
+    let mut body = json!({
         "model": route.model,
         "stream": false,
         "max_tokens": 4096,
         "provider": {"only": [route.provider], "allow_fallbacks": false,
                      "max_price": {"prompt": 0, "completion": 0}},
         "messages": messages
-    })
+    });
+    if !talk.going.is_empty() {
+        body["tools"] = json!([{"type": "function", "function": {
+            "name": WAIT, "description": WAIT_MEANS, "parameters": wait_takes()}}]);
+    }
+    body
+}
+
+/// The earlier message the model wants to wait for, when that is all it asks.
+fn waits(talk: &Talk, message: &Value) -> Option<i64> {
+    let [call] = &message["tool_calls"].as_array()?[..] else {
+        return None;
+    };
+    let function = &call["function"];
+    let arguments: Value = serde_json::from_str(function["arguments"].as_str()?).ok()?;
+    let task = arguments["task"].as_i64()?;
+    (function["name"] == WAIT && talk.going.iter().any(|(seq, _)| *seq == task)).then_some(task)
 }
 
 fn still_free(catalog: &Value, route: &Route) -> bool {
@@ -175,7 +201,7 @@ fn charged(value: &Value) -> bool {
         .is_some_and(|cost| cost != 0.0)
 }
 
-fn check_answer(route: &Route, status: u16, value: &Value) -> Result<String, Trouble> {
+fn check_answer(route: &Route, talk: &Talk, status: u16, value: &Value) -> Result<Said, Trouble> {
     if status == 429 {
         return Err(Trouble::Crowded { until: None });
     }
@@ -196,16 +222,22 @@ fn check_answer(route: &Route, status: u16, value: &Value) -> Result<String, Tro
     let (choice, message) = (&choices[0], &choices[0]["message"]);
     let clean = |field: &str| message.get(field).is_none_or(Value::is_null);
     let content = message["content"].as_str().unwrap_or_default();
-    let fine = value["model"] == route.model
+    let known = value["model"] == route.model
         && value["provider"] == route.company
-        && choice["finish_reason"] == "stop"
-        && clean("tool_calls")
         && clean("refusal")
-        && clean("function_call")
+        && clean("function_call");
+    if !known {
+        return Err(Trouble::Failed);
+    }
+    if let Some(task) = waits(talk, message) {
+        return Ok(Said::Wait(task));
+    }
+    let fine = choice["finish_reason"] == "stop"
+        && clean("tool_calls")
         && !content.trim().is_empty()
         && content.len() <= MAX_REPLY;
     if fine {
-        Ok(content.to_owned())
+        Ok(Said::Answer(content.to_owned()))
     } else {
         Err(Trouble::Failed)
     }
@@ -278,13 +310,56 @@ mod tests {
                             "message": {"role": "assistant", "content": "Hello there"}}]})
     }
 
+    fn talk(going: &[(i64, &str)]) -> Talk {
+        Talk {
+            earlier: vec![("one".into(), "two".into())],
+            going: going.iter().map(|(seq, w)| (*seq, w.to_string())).collect(),
+            text: "hi".into(),
+        }
+    }
+
+    #[test]
+    // Owner. Several tasks from one chat: the free AI is told which have no answer yet.
+    fn a_request_names_the_tasks_without_an_answer() {
+        let body = request_body(FIRST, &talk(&[(4, "Plan three\ndays"), (6, "A letter")]));
+        let note = body["messages"][0]["content"].as_str().unwrap();
+        assert!(
+            note.contains("\n4: Plan three days\n6: A letter\n"),
+            "{note}"
+        );
+        assert_eq!(body["messages"].as_array().unwrap().len(), 4);
+        assert_eq!(body["tools"][0]["function"]["name"], WAIT);
+    }
+
+    #[test]
+    // Misuse. A model can wait only for a task it was told of, and do nothing else.
+    fn a_model_waits_only_for_a_task_it_was_told_of() {
+        let told = talk(&[(4, "Plan three days")]);
+        let ask = |talk: &Talk, name: &str, arguments: &str, times: usize| {
+            let call = json!({"id": "a", "type": "function",
+                              "function": {"name": name, "arguments": arguments}});
+            let mut v = good();
+            v["choices"][0]["finish_reason"] = json!("tool_calls");
+            v["choices"][0]["message"] =
+                json!({"role": "assistant", "content": null, "tool_calls": vec![call; times]});
+            check_answer(FIRST, talk, 200, &v)
+        };
+        assert_eq!(ask(&told, WAIT, r#"{"task":4}"#, 1), Ok(Said::Wait(4)));
+        for (talk, name, arguments, times) in [
+            (&told, WAIT, r#"{"task":5}"#, 1),
+            (&told, WAIT, "4", 1),
+            (&told, WAIT, r#"{"task":4}"#, 2),
+            (&told, "run_command", r#"{"task":4}"#, 1),
+            (&talk(&[]), WAIT, r#"{"task":4}"#, 1),
+        ] {
+            assert_eq!(ask(talk, name, arguments, times), Err(Trouble::Failed));
+        }
+    }
+
     #[test]
     // Owner. Only the talk with the free AI leaves, on a pinned free route.
     fn request_pins_route_and_text() {
-        let talk = Talk {
-            earlier: vec![("one".into(), "two".into())],
-            text: "hi".into(),
-        };
+        let talk = talk(&[]);
         let body = request_body(FIRST, &talk);
         assert_eq!(
             body["messages"],
@@ -386,7 +461,10 @@ mod tests {
     #[test]
     // Misuse. Anything but a plain, free, finished answer is refused.
     fn answer_validation() {
-        assert_eq!(check_answer(FIRST, 200, &good()).unwrap(), "Hello there");
+        assert_eq!(
+            check_answer(FIRST, &talk(&[]), 200, &good()),
+            Ok(Said::Answer("Hello there".into()))
+        );
         let edit = |path: &str, value: Value| {
             let mut v = good();
             match path {
@@ -396,7 +474,7 @@ mod tests {
                 "tools" => v["choices"][0]["message"]["tool_calls"] = value,
                 _ => v["choices"][0]["message"]["content"] = value,
             }
-            check_answer(FIRST, 200, &v)
+            check_answer(FIRST, &talk(&[]), 200, &v)
         };
         assert!(matches!(edit("cost", json!(0.01)), Err(Trouble::Charged)));
         assert!(matches!(edit("cost", json!("0")), Err(Trouble::Failed)));
@@ -418,11 +496,11 @@ mod tests {
             Err(Trouble::Failed)
         ));
         assert!(matches!(
-            check_answer(FIRST, 429, &json!({})),
+            check_answer(FIRST, &talk(&[]), 429, &json!({})),
             Err(Trouble::Crowded { until: None })
         ));
         assert!(matches!(
-            check_answer(FIRST, 500, &json!({"usage": {"cost": 1}})),
+            check_answer(FIRST, &talk(&[]), 500, &json!({"usage": {"cost": 1}})),
             Err(Trouble::Charged)
         ));
     }

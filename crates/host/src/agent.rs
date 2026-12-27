@@ -10,7 +10,7 @@ mod simulation;
 use crate::store::sends::TOOL as SIMULATE_SEND;
 
 use crate::names::one_name;
-use crate::store::guest::{Claim, Talk};
+use crate::store::guest::{Claim, Said, Talk};
 use crate::store::journal::{
     AS_IT_IS, Asked, Attached, BrokeOff, COMPARE, CUT, CallRow, Handed, Job, LEFT_OUT, LOOKED,
     NO_CLOSING, NewFile, StepRow, Wait,
@@ -83,6 +83,22 @@ const NO_TIME: &str = "Use text of 1 to 2000 characters, at as HH:MM, and days a
 
 /// The tool with which a request waits for what an earlier one makes.
 pub(crate) const WAIT: &str = "wait_for_task";
+pub(crate) const WAIT_MEANS: &str = "Wait until an earlier task of this chat has ended, and then go on with what came of it: its answer and its files. task is its number. Only for a task this request needs. Nothing else is done meanwhile.";
+pub(crate) fn wait_takes() -> Value {
+    serde_json::json!({
+        "type": "object",
+        "properties": {"task": {"type": "integer"}},
+        "required": ["task"],
+        "additionalProperties": false,
+    })
+}
+/// Tells the brain of earlier tasks without an end, each as `number: first words`.
+pub(crate) fn side_by_side(going: &[String]) -> String {
+    format!(
+        "Tasks that have not ended yet, each worked on by itself at the same time as this request:\n{}\nWhen this request needs what one of them makes or finds, or corrects, adds to or continues it, call {WAIT} with its number before anything else. When it stands on its own, do it now and leave the others alone. Never do the work of one of them here.",
+        going.join("\n")
+    )
+}
 const UNDER_WAY: &str =
     "This is still being worked on, as a task of its own. Nothing came of it yet.";
 
@@ -190,7 +206,7 @@ pub fn run_until_idle(workspace: &Workspace, brain: &dyn Brain, tools: &dyn Tool
 type Aside = HashMap<(String, i64), Job>;
 
 /// Sends a guest message to the free AI.
-type GuestAnswer = dyn Fn(&Talk, &dyn Cancellation) -> Result<String, Trouble>;
+type GuestAnswer<'a> = dyn Fn(&Talk, &dyn Cancellation) -> Result<Said, Trouble> + 'a;
 
 /// Works on one job. False when there is none.
 fn once(
@@ -198,7 +214,7 @@ fn once(
     brain: &dyn Brain,
     tools: &dyn Tools,
     hands: &Hands,
-    guest: &GuestAnswer,
+    guest: &GuestAnswer<'_>,
 ) -> Result<bool, RefusalCode> {
     if workspace.closed() {
         return Ok(false);
@@ -352,7 +368,7 @@ struct Turn<'a> {
     workspace: &'a Workspace,
     brain: &'a dyn Brain,
     tools: &'a dyn Tools,
-    guest: &'a GuestAnswer,
+    guest: &'a GuestAnswer<'a>,
     job: Job,
     folder: PathBuf,
     taken: UnixMillis,
@@ -1456,8 +1472,9 @@ impl Turn<'_> {
         past.going || self.unseen.borrow().contains(&past.work_id)
     }
 
-    /// Sends a guest message once. It is never sent again, and nothing is written
-    /// when the job was stopped or taken over.
+    /// Sends a guest message. It is never sent again unless the free AI answered
+    /// that it needs an earlier answer first. Nothing is written when the job was
+    /// stopped or taken over.
     fn guest_send(&self, talk: &Talk) -> Result<(), RefusalCode> {
         if self.cancelled() {
             return Ok(());
@@ -1467,7 +1484,11 @@ impl Turn<'_> {
             return Ok(());
         }
         match answered {
-            Ok(answer) => {
+            Ok(Said::Wait(seq)) => {
+                self.kept(self.workspace.store.wait_guest(&self.job, seq))?;
+                Ok(())
+            }
+            Ok(Said::Answer(answer)) => {
                 let now = self.workspace.clock.now();
                 self.kept(self.workspace.store.finish_guest(&self.job, &answer, now))?;
                 Ok(())
@@ -1611,10 +1632,7 @@ impl Turn<'_> {
         }
         if specs.iter().any(|tool| tool.name == WAIT) {
             let going = self.earlier_tasks().map_err(|_| Trouble::Broken)?;
-            notes.push(Entry::Sandy(format!(
-                "Tasks that have not ended yet, each worked on by itself at the same time as this request:\n{}\nWhen this request needs what one of them makes or finds, or corrects, adds to or continues it, call {WAIT} with its number before anything else. When it stands on its own, do it now and leave the others alone. Never do the work of one of them here.",
-                going.join("\n")
-            )));
+            notes.push(Entry::Sandy(side_by_side(&going)));
         }
         let on: Vec<_> = self
             .workspace
@@ -1872,13 +1890,8 @@ impl Turn<'_> {
         if !self.earlier_tasks()?.is_empty() {
             specs.push(ToolSpec {
                 name: WAIT.into(),
-                description: "Wait until an earlier task of this chat has ended, and then go on with what came of it: its answer and its files. task is its number. Only for a task this request needs. Nothing else is done meanwhile.".into(),
-                parameters: serde_json::json!({
-                    "type": "object",
-                    "properties": {"task": {"type": "integer"}},
-                    "required": ["task"],
-                    "additionalProperties": false,
-                }),
+                description: WAIT_MEANS.into(),
+                parameters: wait_takes(),
                 kind: Kind::Read,
             });
         }
