@@ -159,6 +159,34 @@ fn reconcile(
     Ok(())
 }
 
+/// Whether the live chat is from before sends existed, so it cannot have a
+/// history. Restore has already found it whole, under the workspace lock, so
+/// its version is evidence; a missing table alone would not be. A chat from
+/// another workspace says nothing about the restored one.
+fn predates_sends(live: &Connection, restored: &Connection) -> Result<bool, RefusalCode> {
+    // The migration that added send_checkpoint, not the latest one.
+    const INTRODUCED: i64 = 14;
+    let last: i64 = err(
+        live.query_row("SELECT max(version) FROM schema_migrations", [], |r| {
+            r.get(0)
+        }),
+    )?;
+    if last >= INTRODUCED {
+        return Ok(false);
+    }
+    let computer = |db: &Connection| -> Result<String, RefusalCode> {
+        err(
+            db.query_row("SELECT json_array(id,host_id) FROM workspace", [], |r| {
+                r.get(0)
+            }),
+        )
+    };
+    if computer(live)? != computer(restored)? {
+        return Err(BAD);
+    }
+    Ok(true)
+}
+
 /// Check the live checkpoint before replacing it, then carry all recorded
 /// attempts into the restored chat. A backup can contain a claim of success
 /// but cannot supply the missing receipt for an independent handoff.
@@ -167,11 +195,22 @@ pub(crate) fn restore_history(
     live: Option<&Path>,
     restored: &mut Connection,
 ) -> Result<(), RefusalCode> {
+    let tx = err(restored.transaction())?;
     let read = |path: &Path| {
         let current = err(Connection::open_with_flags(
             path,
             rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
         ))?;
+        if predates_sends(&current, &tx)? {
+            // Both chats have the same ids, so this first empty history is
+            // right for either one if the restore stops before the end.
+            let (history, _) = History::read(&tx, root, true)?;
+            return if history.attempts.is_empty() {
+                Ok((history, Vec::new()))
+            } else {
+                Err(BAD)
+            };
+        }
         if held(&current)? {
             return Err(BAD);
         }
@@ -180,7 +219,6 @@ pub(crate) fn restore_history(
         let channels: Vec<String> = err(err(warnings.query_map([], |r| r.get(0)))?.collect())?;
         Ok((history, channels))
     };
-    let tx = err(restored.transaction())?;
     let checked = live
         .ok_or(BAD)
         .and_then(read)

@@ -557,19 +557,97 @@ fn a_waiting_preview_is_refreshed_after_another_handoff_loses_its_receipt() {
 #[test]
 fn a_pre_simulation_workspace_can_upgrade_after_restore() {
     let mut desk = Desk::new();
+    downgrade_to_schema_13(&mut desk);
+    desk.reopen();
+    assert!(chat(desk.workspace())["sendHeld"].is_null());
+    assert_eq!(new_simulation(desk.workspace())["kind"], "send");
+}
+
+/// Leave the live database as it was before simulations existed.
+fn downgrade_to_schema_13(desk: &mut Desk) {
     desk.close();
     desk.db()
         .execute_batch(
-            "DELETE FROM schema_migrations WHERE version=14;
-         DROP TABLE simulated_sends; DROP TABLE send_checkpoint;
+            "DROP TABLE IF EXISTS reviews;
+         DROP TABLE IF EXISTS review_setting;
+         DELETE FROM schema_migrations WHERE version>=14;
+         DROP TABLE IF EXISTS tool_setups;
+         DROP TABLE simulated_sends;
+         DROP TABLE send_checkpoint;
          DROP TABLE IF EXISTS simulation_warnings;
          UPDATE workspace SET authority_generation='847285';",
         )
         .unwrap();
     std::fs::remove_file(desk.root().join("simulation-history")).unwrap();
+}
+
+// Use U18: restore a backup before the new host first opens either chat.
+#[test]
+fn restoring_over_a_live_pre_simulation_workspace_is_not_held() {
+    let elsewhere = tempfile::tempdir().unwrap();
+    let old = elsewhere.path().join("before");
+    let mut desk = Desk::new();
+    downgrade_to_schema_13(&mut desk);
+    sandy_host::backup::copy(&desk.root(), &old, false).unwrap();
+    let restored = sandy_host::restore::restore(&desk.root(), &old, None).unwrap();
+    assert_eq!(restored.info.messages, 0);
     desk.reopen();
-    assert!(chat(desk.workspace())["sendHeld"].is_null());
-    assert_eq!(new_simulation(desk.workspace())["kind"], "send");
+    let ws = desk.workspace();
+    assert!(chat(ws)["sendHeld"].is_null());
+    let question = new_simulation(ws);
+    assert_eq!(question["kind"], "send");
+    // The restored workspace has a new authority generation, so answer with
+    // a fresh session instead of the desk helpers, which assume generation 1.
+    let session = ws.local_session().unwrap();
+    let work = chat(ws)["turns"].as_array().unwrap().last().unwrap()["work"].clone();
+    let answer = json!({"protocol":{"major":1,"minor":0},"operation":"AnswerQuestion",
+        "commandId":"answer-restored","authorityGeneration":session.authority_generation,
+        "questionId":question["questionId"],"expectedRevision":work["revision"],"answer":"yes"});
+    let reply =
+        serde_json::to_value(ws.submit(&session, &serde_json::to_vec(&answer).unwrap())).unwrap();
+    assert_eq!(reply["status"], "ok", "{reply}");
+    finish(&desk);
+    let view = chat(desk.workspace());
+    assert_eq!(view["simulatedSends"][0]["status"], "accepted", "{view}");
+    assert!(view["sendHeld"].is_null(), "{view}");
+}
+
+// Fault U18: restore must hold sends when a chat that has them lost its
+// history, or when any chat has a history that cannot be read.
+#[test]
+fn restoring_over_a_missing_or_invalid_history_stays_held() {
+    use std::os::unix::fs::PermissionsExt;
+    for (before_sends, damage) in [(false, None), (false, Some("{")), (true, Some("{"))] {
+        let elsewhere = tempfile::tempdir().unwrap();
+        let old = elsewhere.path().join("before");
+        let mut desk = Desk::new();
+        if before_sends {
+            downgrade_to_schema_13(&mut desk);
+        } else {
+            desk.close();
+        }
+        sandy_host::backup::copy(&desk.root(), &old, false).unwrap();
+        let record = desk.root().join("simulation-history");
+        if let Some(text) = damage {
+            // Private, so that only the contents are wrong.
+            std::fs::write(&record, text).unwrap();
+            std::fs::set_permissions(&record, std::fs::Permissions::from_mode(0o600)).unwrap();
+        } else {
+            std::fs::remove_file(&record).unwrap();
+        }
+        sandy_host::restore::restore(&desk.root(), &old, None).unwrap();
+        // Opening an unheld chat would replace a missing record and allow
+        // sends, so only a hold made by the restore itself can pass.
+        let _ = std::fs::remove_file(&record);
+        for _ in 0..2 {
+            desk.reopen();
+            assert_eq!(
+                chat(desk.workspace())["sendHeld"],
+                true,
+                "before sends: {before_sends}, damage: {damage:?}"
+            );
+        }
+    }
 }
 
 // Fault U18: a replacement chat, another computer and a missing end of the
