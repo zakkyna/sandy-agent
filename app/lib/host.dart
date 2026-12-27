@@ -27,7 +27,7 @@ class SocketHost implements HostClient {
 
   /// The chat as it was last told: its revision, and the words of the answer
   /// being written, which the program does not store.
-  (String, String)? _told;
+  (String, String, String)? _told;
   Socket? _socket;
   final _line = BytesBuilder();
   Completer<Uint8List>? _reply;
@@ -49,6 +49,25 @@ class SocketHost implements HostClient {
       _poll();
     }
     return reply;
+  }
+
+  /// Does [work] in its turn. Until it ends nothing here speaks to the program,
+  /// finds one or starts one.
+  Future<T> alone<T>(Future<T> Function() work) {
+    final result = _turn.then((_) async {
+      final socket = _socket;
+      // First, so that this does not count as a lost connection.
+      _socket = null;
+      socket?.destroy();
+      _told = null;
+      try {
+        return await work();
+      } finally {
+        _poll();
+      }
+    });
+    _turn = result.then((_) {}, onError: (_) {});
+    return result;
   }
 
   Future<Object?> _send(Map<String, Object?> request) {
@@ -160,8 +179,8 @@ class SocketHost implements HostClient {
                   turn.work?.state == 'running' ? turn.work!.writing ?? '' : '',
             )
             .join();
-        if ((reply.revision, words) != _told) {
-          _told = (reply.revision, words);
+        if ((reply.revision, words, reply.authorityGeneration) != _told) {
+          _told = (reply.revision, words, reply.authorityGeneration);
           _updates.add(reply);
         }
         // Words that arrive are read along.

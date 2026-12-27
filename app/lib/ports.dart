@@ -219,7 +219,9 @@ class Ports {
     this.keep,
     this.browse,
     this.tidy,
+    this.backups,
   });
+  final Backups? backups;
   final Catalog? catalog;
   final FileSource? files;
   final Previewer? previews;
@@ -237,4 +239,59 @@ class Ports {
   /// Removes the private copies among these [handles] that no saved draft or
   /// waiting request speaks of.
   final void Function(List<String> handles)? tidy;
+}
+
+sealed class BackupAnswer {
+  const BackupAnswer();
+}
+
+/// What is in a backup, when it was made or read.
+class BackupInfo extends BackupAnswer {
+  const BackupInfo(this.messages, this.files, this.leftOut, [this.time]);
+
+  /// [leftOut] files were damaged or gone when it was made.
+  final int messages, files, leftOut;
+
+  /// When it was made. Null for one made just now.
+  final DateTime? time;
+}
+
+class BackupRestored extends BackupAnswer {
+  const BackupRestored(
+    this.info, {
+    required this.kept,
+    required this.keptLeftOut,
+    this.setAside,
+  });
+  final BackupInfo info;
+
+  /// The chat that was here before is in the file of that name.
+  final bool kept;
+
+  /// Files of it that were damaged, so they are not in that file.
+  final int keptLeftOut;
+
+  /// The folder with what could not go into it.
+  final String? setAside;
+}
+
+class BackupRefused extends BackupAnswer {
+  const BackupRefused(this.why, {this.kept = false});
+
+  /// A word of the program, such as `no_room`.
+  final String why;
+
+  /// See [BackupRestored.kept]. Nothing else changed.
+  final bool kept;
+}
+
+/// The whole chat and its files as one file.
+abstract interface class Backups {
+  Future<BackupAnswer> save(String path);
+
+  /// Only reads it.
+  Future<BackupAnswer> check(String path);
+
+  /// Puts it in the place of what is here, which goes to [keepAs] first.
+  Future<BackupAnswer> restore(String path, String keepAs);
 }

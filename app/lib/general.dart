@@ -370,7 +370,7 @@ class GeneralScreenState extends State<GeneralScreen>
         !outbox.add(
           draft.freeze(
             commandId: newId(),
-            authorityGeneration: localAuthority,
+            authorityGeneration: widget.settings.authorityGeneration,
             clientMessageId: newId(),
             pace: _paceName,
           ),
@@ -728,7 +728,7 @@ class GeneralScreenState extends State<GeneralScreen>
       final reply = await host.exchange(
         answerQuestion(
           commandId: _answerIds.putIfAbsent((id, yes), newId),
-          authorityGeneration: localAuthority,
+          authorityGeneration: widget.settings.authorityGeneration,
           questionId: id,
           expectedRevision: work.revision,
           yes: yes,
@@ -757,6 +757,10 @@ class GeneralScreenState extends State<GeneralScreen>
       if (why != _noHelper && mounted) setState(() => _noHelper = why);
     }
     if (reply is ChatReply && mounted) {
+      if (widget.settings.authorityGeneration != reply.authorityGeneration) {
+        widget.settings.authorityGeneration = reply.authorityGeneration;
+        widget.store.saveSettings(widget.settings);
+      }
       // Only for who has the newest message in view.
       final sees = _view == null || !_writes && _seen(_newest, 1);
       _chat.take(reply, newer: outbox.requests.isNotEmpty);
@@ -979,7 +983,7 @@ class GeneralScreenState extends State<GeneralScreen>
     final messageId = newId();
     final frozen = snapshot().freeze(
       commandId: newId(),
-      authorityGeneration: localAuthority,
+      authorityGeneration: widget.settings.authorityGeneration,
       clientMessageId: messageId,
       pace: _paceName,
     );
@@ -3141,7 +3145,7 @@ class GeneralScreenState extends State<GeneralScreen>
       reply = await widget.host!.exchange(
         controlBrain(
           control,
-          authorityGeneration: localAuthority,
+          authorityGeneration: widget.settings.authorityGeneration,
           with_: maker,
         ),
       );
@@ -3168,7 +3172,10 @@ class GeneralScreenState extends State<GeneralScreen>
   Future<void> _controlSearch(bool allow) async {
     try {
       final reply = await widget.host!.exchange(
-        controlSearch(authorityGeneration: localAuthority, allow: allow),
+        controlSearch(
+          authorityGeneration: widget.settings.authorityGeneration,
+          allow: allow,
+        ),
       );
       // A refusal is not about a request that is kept here.
       if (mounted && reply is! RefusedReply) receive(reply);
@@ -3180,9 +3187,10 @@ class GeneralScreenState extends State<GeneralScreen>
   /// Stop, or go on. The revision is asked for now, so the press is never late.
   Future<void> _control(WorkItem work, WorkControl control) async {
     final host = widget.host!;
+    final authority = widget.settings.authorityGeneration;
     try {
       final now = await host.exchange(getChat);
-      if (now is! ChatReply) return;
+      if (now is! ChatReply || now.authorityGeneration != authority) return;
       final fresh = now.turns
           .map((turn) => turn.work)
           .nonNulls
@@ -3192,7 +3200,7 @@ class GeneralScreenState extends State<GeneralScreen>
       await host.exchange(
         controlWork(
           commandId: newId(),
-          authorityGeneration: localAuthority,
+          authorityGeneration: authority,
           workId: fresh.workId,
           expectedRevision: fresh.revision,
           control: control,

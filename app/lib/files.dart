@@ -32,7 +32,9 @@ String failureReason(AppLocalizations t, String? detail) => switch (detail) {
 
 /// The computer's name as the screen says it.
 String computerName(AppLocalizations t, String computer) =>
-    computer == thisComputer ? t.thisComputer : computer;
+    computer == thisComputer || computer.startsWith('$thisComputer:')
+    ? t.thisComputer
+    : computer;
 
 /// Where an item of a draft, or one already on the computer, stands in words.
 String itemState(AppLocalizations t, Ref file, String computer) {

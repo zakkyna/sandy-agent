@@ -13,11 +13,19 @@ pub struct ChatView {
     pub channel_id: String,
     /// Moves when anything shown here moves.
     pub revision: String,
+    /// What a new request has to name. A restore changes it. Missing from a
+    /// program that cannot restore.
+    #[serde(default = "first_authority")]
+    pub authority_generation: String,
     pub brain: BrainView,
     /// Missing from a program that cannot search.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub search: Option<SearchView>,
     pub turns: Vec<Turn>,
+}
+
+fn first_authority() -> String {
+    "1".into()
 }
 
 /// Whether Sandy may search, and the companies that get the words.

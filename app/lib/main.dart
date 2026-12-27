@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:material_ui/material_ui.dart';
 import 'package:path_provider/path_provider.dart';
 
+import 'backup.dart';
 import 'client.dart';
 import 'computer.dart';
 import 'draft.dart';
@@ -26,22 +27,31 @@ Future<void> main() async {
     ),
   );
   final drafts = Directory('${support.path}/drafts');
+  final store = DraftStore(drafts);
+  final settings = store.settings();
   final mac = Platform.isMacOS;
   final inbox = Directory('${support.path}/inbox');
   if (mac) await openInbox(inbox, drafts);
-  runSandy(
-    drafts,
-    host,
-    Ports(
-      files: mac ? MacFiles() : const LocalFiles(),
-      previews: mac ? const MacPreviewer() : null,
-      clipboard: mac ? const MacClipboard() : const SystemClipboard(),
-      capture: mac ? MacCapture() : null,
-      transfer: HostTransfer(host),
-      open: opensIn(Directory('${support.path}/opened')),
-      keep: const LocalKeeper(),
-      browse: (address) => Process.run('/usr/bin/open', ['$address']),
-      tidy: mac ? (handles) => tidyInbox(inbox, drafts, handles) : null,
+  runApp(
+    SandyApp(
+      store: store,
+      settings: settings,
+      host: host,
+      ports: Ports(
+        backups: HostBackups(Directory('${support.path}/chat-workspace'), host),
+        files: mac ? MacFiles() : const LocalFiles(),
+        previews: mac ? const MacPreviewer() : null,
+        clipboard: mac ? const MacClipboard() : const SystemClipboard(),
+        capture: mac ? MacCapture() : null,
+        transfer: HostTransfer(
+          host,
+          authority: () => settings.authorityGeneration,
+        ),
+        open: opensIn(Directory('${support.path}/opened')),
+        keep: const LocalKeeper(),
+        browse: (address) => Process.run('/usr/bin/open', ['$address']),
+        tidy: mac ? (handles) => tidyInbox(inbox, drafts, handles) : null,
+      ),
     ),
   );
 }
@@ -58,6 +68,7 @@ class SandyApp extends StatefulWidget {
   const SandyApp({
     super.key,
     required this.store,
+    this.settings,
     this.host,
     this.onSend,
     this.deviceLanguages,
@@ -66,6 +77,7 @@ class SandyApp extends StatefulWidget {
   });
   final Ports ports;
   final DraftStore store;
+  final Settings? settings;
   final HostClient? host;
   final SendHandler? onSend;
 
@@ -84,7 +96,7 @@ class _SandyAppState extends State<SandyApp> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    _settings = widget.store.settings();
+    _settings = widget.settings ?? widget.store.settings();
     // Keeps the device id stable from the first launch.
     widget.store.saveSettings(_settings);
   }

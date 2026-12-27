@@ -133,6 +133,7 @@ void main() {
   test('every chat reply of the contract is read', () {
     for (final exchange in chats) {
       final reply = decodeReply(exchange['reply']);
+      if (reply is ChatReply) expect(reply.authorityGeneration, '1');
       final refused = (exchange['reply']! as Map)['status'] == 'refused';
       expect(
         describe(reply),

@@ -222,7 +222,12 @@ pub(super) struct LastRead {
 }
 
 impl Store {
-    pub(crate) fn turns(&self, session: &Session, channel: &str) -> Result<Vec<Turn>, RefusalCode> {
+    /// With the authority that a request about them has to name.
+    pub(crate) fn turns(
+        &self,
+        session: &Session,
+        channel: &str,
+    ) -> Result<(String, Vec<Turn>), RefusalCode> {
         let db = self.db()?;
         let authority = ReadTx(&db)
             .authority()
@@ -241,7 +246,7 @@ impl Store {
             && last.channel == channel
             && last.at == at
         {
-            return Ok(last.turns.clone());
+            return Ok((authority, last.turns.clone()));
         }
         type Row = (
             String,
@@ -354,7 +359,7 @@ impl Store {
             at,
             turns: turns.clone(),
         });
-        Ok(turns)
+        Ok((authority, turns))
     }
     /// Where the bytes of a handed file lie.
     pub(crate) fn file(&self, session: &Session, id: &str) -> Result<Artifact, RefusalCode> {

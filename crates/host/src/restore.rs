@@ -134,7 +134,7 @@ pub fn prepare(source: &Path) -> Result<Prepared, Refused> {
     // Every message can be shown.
     let store = Store::open(&path, UnixMillis(0), missing(), Box::new(|_| {})).map_err(damaged)?;
     let session = store.session().map_err(damaged)?;
-    let shown = store.turns(&session, "general").map_err(damaged)?.len();
+    let (_, shown) = store.turns(&session, "general").map_err(damaged)?;
     drop(store);
 
     let mut files = Vec::new();
@@ -154,8 +154,8 @@ pub fn prepare(source: &Path) -> Result<Prepared, Refused> {
         fs::write(folder.path().join(&digest), bytes)?;
         files.push(Artifact { digest, size });
     }
-    if shown as i64 != messages
-        || shown as u64 != info.messages
+    if shown.len() as i64 != messages
+        || shown.len() as u64 != info.messages
         || files.len() as u64 != info.files
         || files.len() + 2 != names.len()
     {

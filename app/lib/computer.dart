@@ -61,13 +61,19 @@ class LocalFiles implements FileSource {
 
 /// Copies attached files to the work program.
 class HostTransfer implements Transfer {
-  HostTransfer(this.host);
+  HostTransfer(this.host, {this.authority = _first});
   final HostClient host;
+
+  /// The one that the chat named last. See [ChatReply.authorityGeneration].
+  final String Function() authority;
+  static String _first() => '1';
   final _updates = StreamController<TransferUpdate>.broadcast();
   final _wanted = <String>{};
 
+  /// Another one after a restore, because the files it had are not there now.
   @override
-  String get computer => thisComputer;
+  String get computer =>
+      authority() == '1' ? thisComputer : '$thisComputer:${authority()}';
 
   @override
   Stream<TransferUpdate> get updates => _updates.stream;
@@ -100,6 +106,7 @@ class HostTransfer implements Transfer {
       );
     }
 
+    final generation = authority();
     final source = File(file.handle);
     final Uint8List bytes;
     try {
@@ -121,7 +128,7 @@ class HostTransfer implements Transfer {
       try {
         reply = await host.exchange(
           putInput(
-            authorityGeneration: localAuthority,
+            authorityGeneration: generation,
             itemId: file.id,
             version: file.version,
             name: name,

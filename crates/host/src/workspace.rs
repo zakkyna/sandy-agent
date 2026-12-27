@@ -344,7 +344,7 @@ impl Workspace {
     fn chat(&self, session: &Session, channel_id: String) -> Result<ChatView, RefusalCode> {
         // Read first: the answer is in the turns before its words are gone here.
         let writing = self.writing.shown();
-        let mut turns = self.store.turns(session, &channel_id)?;
+        let (authority_generation, mut turns) = self.store.turns(session, &channel_id)?;
         if let Some((work_id, words)) = writing
             && let Some(work) = turns
                 .iter_mut()
@@ -372,6 +372,7 @@ impl Workspace {
         Ok(ChatView {
             channel_id,
             revision,
+            authority_generation,
             brain,
             search: Some(search),
             turns,

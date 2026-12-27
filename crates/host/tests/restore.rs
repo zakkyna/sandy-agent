@@ -407,6 +407,16 @@ fn old_authority_is_expired() {
     assert_eq!(command(&dst, &archive, &[])["status"], "ok");
     let workspace = sandy_host::workspace::open_workspace(&dst, TestClock).unwrap();
     let session = workspace.local_session().unwrap();
+    let chat = serde_json::to_value(workspace.submit(
+        &session,
+        br#"{"protocol":{"major":1,"minor":0},"operation":"GetChat","channelId":"general"}"#,
+    ))
+    .unwrap();
+    assert_ne!(session.authority_generation, "1");
+    assert_eq!(
+        chat["chat"]["authorityGeneration"],
+        session.authority_generation
+    );
     let request = serde_json::json!({"protocol":{"major":1,"minor":0},"operation":"SubmitMessage","commandId":"old","authorityGeneration":"1","channelId":"general","clientMessageId":"old","draft":{"draftId":"draft","revision":"1"},"parts":[{"kind":"text","text":"late","marks":[]}]});
     let reply =
         serde_json::to_value(workspace.submit(&session, &serde_json::to_vec(&request).unwrap()))
