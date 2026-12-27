@@ -514,7 +514,7 @@
       }
     }
   },
-  "scheduleMissed": "Tidak dikerjakan {day} pukul {time}: yang sebelumnya belum selesai.",
+  "scheduleMissed": "Dilewati {day} pukul {time}: Sandy masih mengerjakan giliran sebelumnya.",
   "@scheduleMissed": {
     "placeholders": {
       "day": {

@@ -182,7 +182,7 @@ void main() {
     expect(find.byKey(const Key('schedules-open')), findsNothing);
     await press(tester, 'on', 'sch_1');
     expect(host.asked.last['scheduleId'], 'sch_1');
-    expect(find.textContaining('On. Next:'), findsOneWidget);
+    expect(find.textContaining('Turned on. Next:'), findsOneWidget);
     expect(find.byKey(const Key('schedules-open')), findsOneWidget);
     await tester.tap(find.byKey(const Key('schedules-open')));
     await tester.pumpAndSettle();
