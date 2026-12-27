@@ -141,7 +141,8 @@ fn backup_or_restore(command: &str, args: &[OsString]) -> Result<Value, Refused>
         Ok(restored) => {
             let mut answer = about(restored.info);
             answer["kept"] = restored.kept.is_some().into();
-            answer["kept_left_out"] = restored.kept.map_or(0, |kept| kept.left_out.len()).into();
+            answer["kept_left_out"] = restored.kept_left_out.into();
+            answer["kept_gone"] = restored.kept_gone.into();
             answer["set_aside"] = restored.set_aside.into();
             Ok(answer)
         }

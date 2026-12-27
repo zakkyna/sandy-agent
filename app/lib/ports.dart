@@ -261,6 +261,7 @@ class BackupRestored extends BackupAnswer {
     this.info, {
     required this.kept,
     required this.keptLeftOut,
+    this.keptGone = 0,
     this.setAside,
   });
   final BackupInfo info;
@@ -270,6 +271,9 @@ class BackupRestored extends BackupAnswer {
 
   /// Files of it that were damaged, so they are not in that file.
   final int keptLeftOut;
+
+  /// Files already absent from the computer.
+  final int keptGone;
 
   /// The folder with what could not go into it.
   final String? setAside;
@@ -281,7 +285,7 @@ class BackupRefused extends BackupAnswer {
   /// A word of the program, such as `no_room`.
   final String why;
 
-  /// See [BackupRestored.kept]. Nothing else changed.
+  /// See [BackupRestored.kept].
   final bool kept;
 }
 

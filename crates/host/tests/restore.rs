@@ -337,7 +337,8 @@ fn says_what_could_not_be_kept() {
         .unwrap();
     let kept = tmp.path().join("kept");
     let out = command(&dst, &archive, &["--keep-as", kept.to_str().unwrap()]);
-    assert_eq!(out["kept_left_out"], 3, "{out}");
+    assert_eq!(out["kept_left_out"], 1, "{out}");
+    assert_eq!(out["kept_gone"], 1, "{out}");
     // Sandy removes what its database does not name, but not this one.
     drop(sandy_host::workspace::open_workspace(&dst, TestClock).unwrap());
     let aside = dst.join(out["set_aside"].as_str().unwrap());
@@ -358,6 +359,53 @@ fn says_what_could_not_be_kept() {
     std::fs::set_permissions(&staging, std::fs::Permissions::from_mode(0o700)).unwrap();
     assert_eq!(out["status"], "refused");
     assert_eq!(out["kept"], true, "{out}");
+}
+
+// Fault: a missing old object is reported as gone, not as set aside.
+#[test]
+fn reports_only_gone_objects_without_set_aside() {
+    use sha2::{Digest, Sha256};
+    let tmp = tempfile::tempdir().unwrap();
+    let src = tmp.path().join("source");
+    make(&src, "hello");
+    let archive = tmp.path().join("backup");
+    backup(&src, &archive);
+    let dst = tmp.path().join("destination");
+    make(&dst, "old");
+    let digest: String = Sha256::digest(b"gone")
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    rusqlite::Connection::open(dst.join("state/workspace.db"))
+        .unwrap()
+        .execute(
+            "INSERT INTO inputs VALUES('a','gone','1',4,?1,1)",
+            [&digest],
+        )
+        .unwrap();
+    let kept = tmp.path().join("kept");
+    let out = command(&dst, &archive, &["--keep-as", kept.to_str().unwrap()]);
+    assert_eq!(out["status"], "ok", "{out}");
+    assert_eq!(out["kept_left_out"], 0, "{out}");
+    assert_eq!(out["kept_gone"], 1, "{out}");
+    assert!(out["set_aside"].is_null(), "{out}");
+}
+
+// Fault: a newer live chat is reported separately from a newer backup file.
+#[test]
+fn refuses_newer_live_chat_as_newer_chat() {
+    let tmp = tempfile::tempdir().unwrap();
+    let src = tmp.path().join("source");
+    make(&src, "hello");
+    let archive = tmp.path().join("backup");
+    backup(&src, &archive);
+    let dst = tmp.path().join("destination");
+    make(&dst, "old");
+    rusqlite::Connection::open(dst.join("state/workspace.db"))
+        .unwrap()
+        .execute("INSERT INTO schema_migrations VALUES(9,'future','x',1)", [])
+        .unwrap();
+    assert_eq!(command(&dst, &archive, &[])["why"], "newer_chat");
 }
 // Misuse: names in a prepared backup led out of Sandy's folders, to write one file there and to
 // delete a whole folder.

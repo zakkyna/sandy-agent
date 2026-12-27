@@ -25,7 +25,13 @@ pub enum Refused {
     NoWorkspace,
     NotABackup,
     Damaged,
+    /// A newer Sandy made the backup.
     Newer,
+    /// A newer Sandy wrote the chat that is here.
+    NewerChat,
+    /// The backup with this name may be the only good copy of a file that the
+    /// new one would leave out.
+    WouldLose,
     CannotWrite,
     CannotRead,
     /// The disk is full.
@@ -37,6 +43,15 @@ pub enum Refused {
     /// The file to keep them in is there already, perhaps as the only copy of
     /// another chat.
     KeepExists,
+}
+impl Refused {
+    /// Said of the chat that is here, not of a backup.
+    pub(crate) fn here(self) -> Self {
+        match self {
+            Self::Newer => Self::NewerChat,
+            other => other,
+        }
+    }
 }
 impl From<io::Error> for Refused {
     fn from(error: io::Error) -> Self {
@@ -164,9 +179,9 @@ pub fn copy(workspace: &Path, target: &Path, over: bool) -> Result<Saved, Refuse
     fs::set_permissions(&snapshot, fs::Permissions::from_mode(0o600))?;
     let mut db = Connection::open(&snapshot)?;
     db.pragma_update(None, "foreign_keys", true)?;
-    crate::store::migrate::validate(&db).map_err(schema)?;
+    crate::store::migrate::validate(&db).map_err(|e| schema(e).here())?;
     crate::store::migrate::migrate(&mut db, 0, Err(io::Error::other("missing first schema")))
-        .map_err(schema)?;
+        .map_err(|e| schema(e).here())?;
     crate::store::quiet(&mut db, &new_authority()?)?;
     let messages: i64 = db.query_row("SELECT count(*) FROM messages", [], |r| r.get(0))?;
     let named: Vec<(String, i64)> = {
@@ -257,6 +272,9 @@ pub fn copy(workspace: &Path, target: &Path, over: bool) -> Result<Saved, Refuse
     drop(zip);
     // Another one may have come while this was written.
     free()?;
+    if !saved.left_out.is_empty() && target.symlink_metadata().is_ok() {
+        return Err(Refused::WouldLose);
+    }
     output.persist(target).map_err(|e| e.error)?;
     // Some removable and network drives do not support syncing folders; the file itself is already synced.
     let _ = File::open(parent).and_then(|folder| folder.sync_all());

@@ -133,6 +133,8 @@ void main() {
   // Use U18: a new computer has no chat that could be replaced.
   testWidgets('an empty chat is not said to be replaced', (tester) async {
     await open(tester);
+    host.show();
+    await tester.pumpAndSettle();
     await chooseBackup(tester, 'backup-restore');
     await tester.pumpAndSettle();
     expect(find.textContaining('will be replaced'), findsNothing);
@@ -202,7 +204,10 @@ void main() {
       ('cannot_read', 'cannot read that file'),
       ('cannot_write', 'Move the backup to another folder'),
       ('no_room', 'not enough space'),
-      ('busy', 'another backup'),
+      ('busy', 'still finishing something'),
+      ('newer_chat', 'on this computer was made by a newer Sandy'),
+      ('moved', 'moved or removed while it was open'),
+      ('no_answer', 'stopped before it could say how it went'),
       ('new to this app', 'could not complete this'),
     ]) {
       backups.restored = BackupRefused(why, kept: true);
@@ -210,10 +215,79 @@ void main() {
       await tester.pumpAndSettle();
       await go(tester);
       expect(find.textContaining(words), findsOneWidget, reason: why);
-      expect(find.text('What is in Sandy has not changed.'), findsOneWidget);
-      expect(find.textContaining('here now was saved as'), findsOneWidget);
+      expect(
+        find.text('What is in Sandy has not changed.'),
+        why == 'no_answer' ? findsNothing : findsOneWidget,
+      );
+      expect(find.textContaining('saved as “'), findsOneWidget);
       await go(tester);
     }
+  });
+
+  // Fault: a damaged chat and an incomplete replacement need different words.
+  testWidgets('saving says why a backup was refused', (tester) async {
+    await open(tester);
+    for (final (why, words) in [
+      ('damaged', 'on this computer is damaged'),
+      ('would_lose', 'old backup with that name was not replaced'),
+    ]) {
+      backups.saved = BackupRefused(why);
+      await chooseBackup(tester, 'backup-save');
+      await tester.pumpAndSettle();
+      expect(find.textContaining(words), findsOneWidget);
+      await go(tester);
+    }
+  });
+
+  // Fault: missing old files have no damaged folder to show.
+  testWidgets('missing files do not promise a damaged folder', (tester) async {
+    await open(tester);
+    backups.restored = const BackupRestored(
+      BackupInfo(2, 1, 0),
+      kept: true,
+      keptLeftOut: 1,
+      keptGone: 2,
+    );
+    await chooseBackup(tester, 'backup-restore');
+    await tester.pumpAndSettle();
+    await go(tester);
+    expect(
+      find.textContaining('2 old files were already gone'),
+      findsOneWidget,
+    );
+    expect(find.textContaining('Press Show in Finder to see'), findsNothing);
+  });
+
+  // Fault: an extra Enter must not confirm a restore.
+  testWidgets('one Enter too many restores nothing', (tester) async {
+    await open(tester);
+    await chooseBackup(tester, 'backup-restore');
+    await tester.pumpAndSettle();
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+    expect(backups.keptAs, isEmpty);
+    // The keyboard still gets there.
+    for (var i = 0; i < 2; i++) {
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.pump();
+    }
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+    expect(backups.keptAs, hasLength(1));
+  });
+
+  // Fault: no chat answer has arrived when restore is opened.
+  testWidgets('unknown chat is treated as present', (tester) async {
+    backups = FixtureBackups();
+    folderCalled(tester, 'Documents');
+    await pumpApp(
+      tester,
+      DraftStore(tempDir()),
+      ports: Ports(backups: backups),
+    );
+    await chooseBackup(tester, 'backup-restore');
+    await tester.pumpAndSettle();
+    expect(find.textContaining('will be replaced'), findsOneWidget);
   });
 
   // Fault: a damaged chat keeps the helper from starting. That is when a backup
