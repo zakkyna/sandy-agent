@@ -3474,7 +3474,7 @@ class GeneralScreenState extends State<GeneralScreen>
           wayId: way.id,
           control: control,
           how: how,
-          seen: control == 'keep' ? way.revision : null,
+          seen: way.revision,
         ),
       );
       if (reply is ChatReply) {
@@ -3484,7 +3484,9 @@ class GeneralScreenState extends State<GeneralScreen>
         final full = _chat.ways.where((one) => one.kept).length >= 10;
         _chat.wayErrors[way.id] = switch (reply) {
           RefusedReply(code: 'conflict') =>
-            full && !way.kept && way.replaces == null ? 'limit' : 'changed',
+            control == 'keep' && full && !way.kept && way.replaces == null
+                ? 'limit'
+                : 'changed',
           _ => 'lost',
         };
       }

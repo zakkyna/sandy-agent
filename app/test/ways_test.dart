@@ -130,6 +130,7 @@ void main() {
         expect(find.byKey(const Key('ways-open')), findsNothing);
         await _press(tester, yes ? 'keep' : 'delete');
         expect(host.asked.single['control'], yes ? 'keep' : 'delete');
+        expect(host.asked.single['seen'], way['revision']);
         expect(find.byType(WayCard), yes ? findsOneWidget : findsNothing);
         expect(
           find.byKey(const Key('ways-open')),
@@ -178,6 +179,21 @@ void main() {
       await _press(tester, 'keep');
       expect(host.asked.single['seen'], host.ways.first['revision']);
       expect(find.textContaining(why), findsOneWidget);
+      await tester.pumpWidget(const SizedBox());
+    }
+  });
+
+  // Fault: another window changes the way after this card was drawn. No and Delete
+  // still name the card that the person saw.
+  testWidgets('names the card that was shown on No and Delete', (tester) async {
+    for (final kept in [false, true]) {
+      final host = await _start(tester, kept: kept);
+      final shown = host.ways.first['revision'];
+      host.ways.first['revision'] = 'r9';
+      await _press(tester, 'delete');
+      expect(host.asked.single['control'], 'delete');
+      expect(host.asked.single['seen'], shown);
+      expect(host.asked.single['seen'], isNot('r9'));
       await tester.pumpWidget(const SizedBox());
     }
   });

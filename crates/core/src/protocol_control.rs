@@ -84,9 +84,8 @@ pub struct ControlWay {
     /// The rules in the person's own words, when they changed them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub how: Option<String>,
-    /// The revision that was on the card. To keep needs it.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub seen: Option<String>,
+    /// The revision on the card the person kept, declined or deleted.
+    pub seen: String,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]

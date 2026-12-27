@@ -6,9 +6,12 @@ mod desk;
 mod prepared;
 use desk::{Bench, Desk};
 use prepared::{Prepared, call, say};
-use sandy_core::agent::Entry;
+use sandy_core::agent::{Entry, Outcome};
+use sandy_core::protocol::{Query, Reply};
+use sandy_core::protocol_chat::ChatView;
 use sandy_host::agent::run_until_idle;
 use serde_json::{Value, json};
+use std::path::Path;
 
 const RULES: &str = "Singkat saja, langsung ke isi.\nJangan terkesan ditulis AI.";
 
@@ -25,9 +28,7 @@ fn control(desk: &Desk, id: &str, control: &str, how: Option<&str>) -> Value {
 /// A press on the card that showed `seen`.
 fn asking(id: &str, control: &str, how: Option<&str>, seen: &Value) -> Value {
     let mut request = json!({"protocol":{"major":1,"minor":0},"operation":"ControlWay","authorityGeneration":"1","wayId":id,"control":control});
-    if control == "keep" {
-        request["seen"] = seen.clone();
-    }
+    request["seen"] = seen.clone();
     if let Some(how) = how {
         request["how"] = how.into();
     }
@@ -196,6 +197,135 @@ fn an_old_press_overwrites_nothing_newer() {
     assert_eq!(desk.request(&old)["code"], "conflict");
     assert_eq!(desk.chat()["ways"][0]["how"], "Empat baris.");
     assert_eq!(desk.chat()["ways"][1]["replaces"], "Empat baris.");
+}
+
+// Fault: a press of Delete on a card that is old. A proposal was refused here but
+// kept with the same words in another window, and a kept way was removed from a
+// card that showed it before an edit. Neither takes what is newer; a press that
+// names no card is not understood.
+#[test]
+fn an_old_delete_removes_nothing_newer() {
+    let (desk, id) = corrected(RULES);
+    let proposed = desk.chat()["ways"][0]["revision"].clone();
+    let refuse = asking(&id, "delete", None, &proposed);
+    let kept = control(&desk, &id, "keep", None);
+    assert_eq!(kept["chat"]["ways"][0]["how"], RULES);
+    assert_eq!(desk.request(&refuse)["code"], "conflict");
+    assert_eq!(desk.chat()["ways"][0]["kept"], true);
+    assert_eq!(desk.chat()["ways"][0]["how"], RULES);
+
+    let shown_before = desk.chat()["ways"][0]["revision"].clone();
+    let remove = asking(&id, "delete", None, &shown_before);
+    let own = "Paling banyak lima baris.";
+    control(&desk, &id, "keep", Some(own));
+    assert_eq!(desk.request(&remove)["code"], "conflict");
+    assert_eq!(desk.chat()["ways"][0]["how"], own);
+    assert_eq!(desk.chat()["ways"][0]["kept"], true);
+
+    let mut bare = asking(&id, "delete", None, &json!(null));
+    bare.as_object_mut().unwrap().remove("seen");
+    assert_eq!(desk.request(&bare)["code"], "invalid_request");
+    assert_eq!(desk.chat()["ways"][0]["how"], own);
+    // The card as it stands now is deleted.
+    let fresh = desk.chat()["ways"][0]["revision"].clone();
+    let gone = desk.request(&asking(&id, "delete", None, &fresh));
+    assert_eq!(gone["status"], "ok");
+    assert!(desk.chat().get("ways").is_none());
+}
+
+// Fault: a job waits for permission, resumes after restart and repeats a proposal
+// the person decided on. It must not claim a card or displace a newer proposal.
+#[test]
+fn a_replayed_proposal_respects_the_decision_in_its_job() {
+    for decision in ["delete", "keep"] {
+        let mut desk = Desk::new();
+        desk.ask("Singkat saja.", &[]);
+        let first = Prepared::new([
+            call("first", "keep_way", propose(RULES)),
+            call("search", "search_web", json!({"words":"report"})),
+        ]);
+        run_until_idle(desk.workspace(), &first, &Bench::default());
+        assert_eq!(desk.turn(0)["work"]["state"], "needs_permission");
+        let chat = desk.chat();
+        let id = chat["ways"][0]["wayId"].as_str().unwrap();
+        assert_eq!(control(&desk, id, decision, None)["status"], "ok");
+        desk.reopen();
+        assert_eq!(desk.answer(0, "no")["status"], "ok");
+        let later = Prepared::new([
+            call("new", "keep_way", propose("Tiga baris.")),
+            call("repeat", "keep_way", propose(RULES)),
+            say("Beres."),
+        ]);
+        run_until_idle(desk.workspace(), &later, &Bench::default());
+        let chat = desk.chat();
+        let ways = chat["ways"].as_array().unwrap();
+        assert_eq!(ways.len(), if decision == "keep" { 2 } else { 1 });
+        assert_eq!(ways.last().unwrap()["how"], "Tiga baris.");
+        assert_eq!(ways.last().unwrap()["kept"], false);
+        if decision == "keep" {
+            assert_eq!(ways[0]["wayId"], id);
+            assert_eq!(ways[0]["kept"], true);
+        }
+        let seen = later.shown.lock().unwrap();
+        assert!(seen.last().unwrap().iter().any(|entry| matches!(
+            entry, Entry::Outcome { call, outcome: Outcome::Refused(_) } if call == "repeat"
+        )));
+    }
+}
+
+fn restored(desk: &mut Desk, backup: &Path, kept: &Path) -> ChatView {
+    desk.close();
+    sandy_host::restore::restore(&desk.root(), backup, Some(kept)).unwrap();
+    desk.reopen();
+    let session = desk.workspace().local_session().unwrap();
+    let query = Query::GetChat {
+        channel_id: "general".into(),
+    };
+    let Reply::Chat { chat, .. } = desk.workspace().query(&session, query) else {
+        panic!("restored chat missing");
+    };
+    chat
+}
+
+// Fault, U07 and U18: restoring a chat can bring back a rule the person
+// removed here, even though they intentionally kept the original request.
+#[test]
+fn a_deleted_way_stays_deleted_across_restores() {
+    let (mut desk, id) = corrected(RULES);
+    assert_eq!(control(&desk, &id, "keep", None)["status"], "ok");
+    let elsewhere = tempfile::tempdir().unwrap();
+    let backup = elsewhere.path().join("with-way");
+    sandy_host::backup::copy(&desk.root(), &backup, false).unwrap();
+    assert_eq!(control(&desk, &id, "delete", None)["status"], "ok");
+    for name in ["first", "second"] {
+        let chat = restored(&mut desk, &backup, &elsewhere.path().join(name));
+        assert_eq!(chat.turns.len(), 1);
+        assert!(chat.ways.is_empty(), "{name}");
+    }
+}
+
+// Fault, U07 and U18: a replacement was accepted after the backup was made.
+// An identical proposal in another request is a separate decision.
+#[test]
+fn restoring_removes_only_the_replaced_way() {
+    let (mut desk, old) = corrected(RULES);
+    assert_eq!(control(&desk, &old, "keep", None)["status"], "ok");
+    desk.ask("Singkat saja.", &[]);
+    let brain = Prepared::new([call("other", "keep_way", propose(RULES)), say("Beres.")]);
+    run_until_idle(desk.workspace(), &brain, &Bench::default());
+    let chat = desk.chat();
+    let new = chat["ways"][1]["wayId"].as_str().unwrap();
+    assert_ne!(new, old);
+    let elsewhere = tempfile::tempdir().unwrap();
+    let backup = elsewhere.path().join("before-replacement");
+    sandy_host::backup::copy(&desk.root(), &backup, false).unwrap();
+    assert_eq!(control(&desk, new, "keep", None)["status"], "ok");
+    let chat = restored(&mut desk, &backup, &elsewhere.path().join("current"));
+    assert_eq!(chat.turns.len(), 2);
+    assert_eq!(chat.ways.len(), 1);
+    assert_eq!(chat.ways[0].way_id, new);
+    assert!(!chat.ways[0].kept);
+    assert!(chat.ways[0].replaces.is_none());
 }
 
 // Misuse: a file holds letters that nobody sees, or a way is written like the note

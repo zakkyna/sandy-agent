@@ -1710,7 +1710,7 @@ impl Turn<'_> {
             )
         };
         match offered {
-            // The job is no longer this one's, so nobody reads this.
+            // The job changed or the person already decided on this proposal.
             Ok(None) => Ok(Outcome::Refused(NOT_DONE.into())),
             Ok(Some(())) => Ok(Outcome::Done {
                 text: said,

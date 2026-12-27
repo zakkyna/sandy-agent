@@ -286,6 +286,7 @@ pub fn restore_with_hook(
     let mut kept_gone = 0;
     let mut computer = None;
     let mut gone = Vec::new();
+    let mut removed = Vec::new();
     let mut aside = None;
     let mut fresh = None;
     if fs::metadata(&database)?.len() > 0 {
@@ -303,6 +304,7 @@ pub fn restore_with_hook(
                 }
                 computer = Some(id);
                 gone = deleted(&database)?;
+                removed = removed_ways(&database)?;
             }
             // Sandy may still show it, so all of it stays.
             Err(Refused::Damaged) => {
@@ -312,6 +314,7 @@ pub fn restore_with_hook(
                 aside = second_names(directory, UNFINISHED, names)?.0;
                 fresh = Some(private_folder(directory, UNFINISHED)?);
                 gone = deleted(&database).unwrap_or_default();
+                removed = removed_ways(&database).unwrap_or_default();
             }
             Err(refused) => return Err(refused),
         }
@@ -320,7 +323,7 @@ pub fn restore_with_hook(
     if let Some(id) = computer {
         restored.execute("UPDATE workspace SET host_id=?1", [id])?;
     }
-    stay_deleted(&mut restored, &gone)?;
+    stay_deleted(&mut restored, &gone, &removed)?;
     let messages: i64 = restored.query_row("SELECT count(*) FROM messages", [], |r| r.get(0))?;
     info.messages = messages as u64;
     for file in &files {
@@ -401,8 +404,25 @@ fn deleted(database: &Path) -> rusqlite::Result<Vec<(String, String, i64)>> {
         .collect()
 }
 
-/// They do not come back with an older backup.
-fn stay_deleted(restored: &mut Connection, gone: &[(String, String, i64)]) -> rusqlite::Result<()> {
+/// The ways the person removed or replaced here: ids only.
+fn removed_ways(database: &Path) -> rusqlite::Result<Vec<String>> {
+    let db = Connection::open_with_flags(database, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    let table = "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name='deleted_ways')";
+    // A chat of an older Sandy has no such list.
+    if !db.query_row(table, [], |r| r.get(0))? {
+        return Ok(Vec::new());
+    }
+    db.prepare("SELECT id FROM deleted_ways")?
+        .query_map([], |r| r.get(0))?
+        .collect()
+}
+
+/// Deleted requests and ways do not come back with an older backup.
+fn stay_deleted(
+    restored: &mut Connection,
+    gone: &[(String, String, i64)],
+    removed: &[String],
+) -> rusqlite::Result<()> {
     // The whole of it is copied from here on, with the pages nothing names.
     restored.execute_batch("PRAGMA secure_delete=ON; PRAGMA foreign_keys=ON;")?;
     let tx = restored.transaction()?;
@@ -412,6 +432,10 @@ fn stay_deleted(restored: &mut Connection, gone: &[(String, String, i64)]) -> ru
             "INSERT OR IGNORE INTO forgotten(id,client_message_id,at) VALUES(?1,?2,?3)",
             params![id, client, at],
         )?;
+    }
+    for id in removed {
+        tx.execute("DELETE FROM ways WHERE id=?1", [id])?;
+        tx.execute("INSERT OR IGNORE INTO deleted_ways(id) VALUES(?1)", [id])?;
     }
     tx.commit()
 }

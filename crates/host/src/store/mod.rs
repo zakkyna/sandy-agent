@@ -474,7 +474,7 @@ impl Store {
 
 /// The newest migration that [`quiet`] was checked against. Kept ways stay as
 /// they are: they permit nothing and start nothing.
-pub const QUIET_CHECKED_MIGRATION: i64 = 11;
+pub const QUIET_CHECKED_MIGRATION: i64 = 12;
 
 /// Makes a copy of the workspace safe to open: no permission is left in it and no
 /// job goes on by itself. The person sees what they saw before.

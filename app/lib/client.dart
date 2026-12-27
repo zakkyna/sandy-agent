@@ -87,8 +87,8 @@ Map<String, Object?> controlWay({
   required String authorityGeneration,
   required String wayId,
   required String control,
+  required String seen,
   String? how,
-  String? seen,
 }) => {
   'protocol': {'major': 1, 'minor': 0},
   'operation': 'ControlWay',
@@ -96,7 +96,7 @@ Map<String, Object?> controlWay({
   'wayId': wayId,
   'control': control,
   'how': ?how,
-  'seen': ?seen,
+  'seen': seen,
 };
 
 /// How the person wants a kind of work done: kept, or proposed under the answer

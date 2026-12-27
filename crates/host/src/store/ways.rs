@@ -6,6 +6,9 @@ use sandy_core::policy::address::invisible;
 /// All of them go to the brain with every request.
 const AT_MOST: usize = 10;
 
+/// A way the person removed, or one that a newer kept way took the place of.
+const MARK: &str = "INSERT OR IGNORE INTO deleted_ways(id) VALUES(?1)";
+
 #[derive(Clone, Debug)]
 pub struct Way {
     pub id: String,
@@ -67,9 +70,8 @@ fn read(db: &Connection, which: &str, value: &str) -> Result<Vec<Way>, RefusalCo
 }
 
 impl Store {
-    /// Writes down what Sandy proposes in a job, and None when the job is no longer
-    /// its own. The same twice is one proposal, and a job has one of a name: the
-    /// last.
+    /// None if the worker has lost the job or the person has already decided on
+    /// this proposal. Repeating it must not displace a newer card of the same name.
     pub(crate) fn propose_way(
         &self,
         job: &Job,
@@ -83,10 +85,15 @@ impl Store {
         let id = serde_json::json!([job.id, name, cases, how]).to_string();
         let id = format!("way_{}", migrate::digest(&id));
         self.change(job, |tx| {
+            let sql = "SELECT EXISTS(SELECT 1 FROM deleted_ways WHERE id=?1) OR EXISTS(SELECT 1 FROM ways WHERE id=?1 AND kept=1)";
+            if err(tx.query_row(sql, [&id], |r| r.get::<_, bool>(0)))? {
+                return Ok(None);
+            }
             err(tx.execute("DELETE FROM ways WHERE kept=0 AND id<>?2 AND lower(name)=lower(?3) AND message_id=(SELECT message_id FROM work WHERE id=?1)", [&job.id, &id, &name]))?;
             err(tx.execute("INSERT INTO ways(id,channel_id,message_id,name,cases,how) SELECT ?2,m.channel_id,m.id,?3,?4,?5 FROM work w JOIN messages m ON m.id=w.message_id WHERE w.id=?1 ON CONFLICT(id) DO NOTHING", [&job.id, &id, &name, &cases, &how]))?;
-            Ok(())
+            Ok(Some(()))
         })
+        .map(Option::flatten)
     }
     /// The person wants it so, with their own words for `how` when they changed
     /// it. A kept one of the same name goes. `seen` is the revision of the card they
@@ -113,6 +120,7 @@ impl Store {
         }
         if let Some(old) = old {
             write(&tx, "DELETE FROM ways WHERE id=?1", [&old.id])?;
+            write(&tx, MARK, [&old.id])?;
         }
         write(
             &tx,
@@ -121,10 +129,20 @@ impl Store {
         )?;
         err(tx.commit())
     }
-    pub fn delete_way(&self, id: &str) -> Result<(), RefusalCode> {
+    pub fn delete_way(&self, id: &str, seen: &str) -> Result<(), RefusalCode> {
         let mut db = self.db()?;
         let tx = self.write_tx(&mut db)?;
+        let channel = "channel_id=(SELECT channel_id FROM ways WHERE id=?1)";
+        let all = read(&tx, channel, id)?;
+        let way = all
+            .iter()
+            .find(|way| way.id == id)
+            .ok_or(RefusalCode::Unavailable)?;
+        if way.revision(&all) != seen {
+            return Err(RefusalCode::Conflict);
+        }
         write(&tx, "DELETE FROM ways WHERE id=?1", [id])?;
+        write(&tx, MARK, [id])?;
         err(tx.commit())
     }
     pub(crate) fn way(&self, id: &str) -> Result<Option<Way>, RefusalCode> {

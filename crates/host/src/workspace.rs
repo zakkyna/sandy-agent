@@ -665,11 +665,10 @@ impl Workspace {
                     use sandy_core::protocol_control::WayControl;
                     match request.control {
                         WayControl::Keep => {
-                            let seen = request.seen.as_deref();
-                            let seen = seen.ok_or(RefusalCode::InvalidRequest)?;
-                            self.store.keep_way(&way.id, request.how.as_deref(), seen)?
+                            self.store
+                                .keep_way(&way.id, request.how.as_deref(), &request.seen)?
                         }
-                        WayControl::Delete => self.store.delete_way(&way.id)?,
+                        WayControl::Delete => self.store.delete_way(&way.id, &request.seen)?,
                     }
                     self.chat(session, way.channel)
                 })();
