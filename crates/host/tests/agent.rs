@@ -891,6 +891,137 @@ fn a_refused_key_is_not_tried_again_by_itself() {
     assert_eq!(brain.shown.lock().unwrap().len(), 1);
 }
 
+// Fault: a long chat sent every old turn again, however large, with the first request.
+#[test]
+fn old_huge_turns_are_cut_from_the_first_request_but_the_newest_stay() {
+    fn big(marker: &str, fill: &str) -> String {
+        format!("{marker} {}", fill.repeat(7500 - marker.len() - 1))
+    }
+    let desk = Desk::new();
+    let tools = Bench::default();
+    for n in 0..4 {
+        desk.ask(&big(&format!("req-{n}"), "q"), &[]);
+        let brain = Prepared::new([say(&big(&format!("ans-{n}"), "a"))]);
+        assert_eq!(state(&work(&desk, n, &brain, &tools)).0, "finished");
+    }
+    desk.ask("Recent question", &[]);
+    let brain = Prepared::new([run("r"), say("Recent answer")]);
+    work(&desk, 4, &brain, &tools);
+    desk.ask("Please summarize", &[("new.txt", b"data")]);
+    let brain = Prepared::new([say("Summary.")]);
+    let turn = work(&desk, 5, &brain, &tools);
+    assert_eq!(state(&turn).0, "finished");
+
+    let shown = brain.shown.lock().unwrap();
+    assert_eq!(shown.len(), 1);
+    let first = &shown[0];
+    let at = first
+        .iter()
+        .position(|entry| matches!(entry, Entry::Person { text, .. } if text == "Recent question"))
+        .expect("the recent turn is kept");
+    let bytes: usize = first[..at]
+        .iter()
+        .map(|entry| match entry {
+            Entry::Person { text, .. } | Entry::Said { text, .. } => text.len(),
+            _ => 0,
+        })
+        .sum();
+    assert!(bytes <= 32768, "older text weighs {bytes}");
+    assert!(first.iter().any(|entry| matches!(entry, Entry::Sandy(_))));
+    assert!(
+        first[at..]
+            .iter()
+            .any(|entry| matches!(entry, Entry::Call(_)))
+    );
+    assert!(
+        first
+            .iter()
+            .any(|entry| matches!(entry, Entry::Said { text, .. } if text == "Recent answer"))
+    );
+    assert_eq!(
+        first
+            .iter()
+            .rev()
+            .find(|entry| matches!(entry, Entry::Person { .. })),
+        Some(&Entry::Person {
+            text: "Please summarize".into(),
+            files: vec!["attached/new.txt".into()]
+        })
+    );
+    let all = format!("{first:?}");
+    assert!(all.contains("req-3") && all.contains("ans-3"));
+    assert!(!all.contains("req-0") && !all.contains("ans-0"));
+}
+
+// Fault: a plain text conversation had no shorter retry when it did not fit.
+#[test]
+fn a_too_long_plain_chat_is_retried_without_its_oldest_turn() {
+    let desk = Desk::new();
+    let tools = Bench::default();
+    for (n, name) in ["first", "second", "third"].into_iter().enumerate() {
+        desk.ask(&format!("{name}-question"), &[]);
+        let brain = Prepared::new([say(&format!("{name}-answer"))]);
+        work(&desk, n, &brain, &tools);
+    }
+    desk.ask("Current question", &[]);
+    let brain = Prepared::new([Err(Trouble::TooLong), say("Fine.")]);
+    let turn = work(&desk, 3, &brain, &tools);
+    assert_eq!(turn["reply"]["text"], "Fine.");
+
+    let shown = brain.shown.lock().unwrap();
+    assert_eq!(shown.len(), 2);
+    let (full, short) = (format!("{:?}", shown[0]), format!("{:?}", shown[1]));
+    assert!(full.contains("first-question") && full.contains("first-answer"));
+    assert!(!short.contains("first-question") && !short.contains("first-answer"));
+    for kept in [
+        "second-question",
+        "second-answer",
+        "third-question",
+        "third-answer",
+    ] {
+        assert!(short.contains(kept), "lost {kept}");
+    }
+    assert_eq!(
+        shown[1]
+            .iter()
+            .rev()
+            .find(|entry| matches!(entry, Entry::Person { .. })),
+        Some(&Entry::Person {
+            text: "Current question".into(),
+            files: vec![]
+        })
+    );
+}
+
+#[test]
+fn a_crowded_provider_is_not_asked_again_after_older_long_turns() {
+    let desk = Desk::new();
+    let tools = Bench::default();
+    for (n, fill) in ["x", "y"].into_iter().enumerate() {
+        desk.ask(&fill.repeat(5000), &[]);
+        work(&desk, n, &Prepared::new([say("ok")]), &tools);
+    }
+    desk.ask("Fresh question", &[]);
+    let brain = Prepared::new([
+        Err(Trouble::Crowded { until: None }),
+        say("unexpected retry"),
+    ]);
+    let turn = work(&desk, 2, &brain, &tools);
+    assert_eq!(brain.shown.lock().unwrap().len(), 1);
+    assert_ne!(turn["reply"]["text"], "unexpected retry");
+}
+
+#[test]
+fn a_too_long_lone_request_is_not_sent_again() {
+    let desk = Desk::new();
+    let tools = Bench::default();
+    desk.ask("Only question", &[]);
+    let brain = Prepared::new([Err(Trouble::TooLong), say("unexpected retry")]);
+    let turn = work(&desk, 0, &brain, &tools);
+    assert_eq!(brain.shown.lock().unwrap().len(), 1);
+    assert_ne!(turn["reply"]["text"], "unexpected retry");
+}
+
 // Fault: the conversation no longer fits.
 #[test]
 fn a_conversation_too_long_is_sent_once_more_with_less() {
