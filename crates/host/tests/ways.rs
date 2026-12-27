@@ -65,6 +65,28 @@ const NOTE: &str = "How the person wants some kinds of work done.";
 /// Without it a small model corrects its work and proposes nothing.
 const CORRECTED: &str = "first call keep_way";
 
+// Fault, U29: an upgrade after a write added a new instruction to the
+// unfinished request, telling the brain what it should have done first.
+#[test]
+fn the_hint_about_the_first_call_is_not_added_after_a_write() {
+    let desk = Desk::new();
+    shown(&desk, "List rice.");
+    desk.ask("Add tea.", &[]);
+    let brain = Prepared::new([
+        call(
+            "two",
+            "write_file",
+            json!({"name":"list.txt", "text":"rice, tea"}),
+        ),
+        say("Here is the list."),
+    ]);
+    run_until_idle(desk.workspace(), &brain, &Bench::default());
+    let turns = brain.shown.lock().unwrap();
+    assert_eq!(turns.len(), 2);
+    assert!(format!("{:?}", turns[0]).contains(CORRECTED));
+    assert!(!format!("{:?}", turns[1]).contains(CORRECTED));
+}
+
 // Use: a person corrects the report for a client the same way each time. Kept once,
 // it reaches requests that no longer see the correction.
 #[test]

@@ -1335,9 +1335,9 @@ impl Turn<'_> {
                 "The clock sent this request, as the person arranged. It was planned for {planned}, and it is {now} now. Nobody is here to answer a question."
             )));
         }
-        let called = |step: &StepRow| step.calls.iter().any(|row| row.call.tool == KEEP_WAY);
-        if specs.iter().any(|tool| tool.name == KEEP_WAY)
-            && !steps.iter().any(called)
+        // A first-step hint must not change work resumed after an upgrade.
+        if steps.is_empty()
+            && specs.iter().any(|tool| tool.name == KEEP_WAY)
             && self
                 .workspace
                 .store
