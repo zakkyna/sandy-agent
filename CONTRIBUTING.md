@@ -7,6 +7,7 @@ Sandy is in early development. It is built as a Rust host and a shared Flutter a
 - Start with the [M0 reassessment](reports/m0-reassessment.md), [specification](SANDY-AGENT.md) and [comparison protocol](reports/pilot-baseline.md#the-first-task-and-phone-comparison). M0 is open for comparison while development continues. The [task index](docs/superpowers/plans/2026-12-23-sandy-agent.md#task-index) names the owner and prerequisites for each proposed change. The [exam](SANDY-AGENT.md#9-the-exam) is the acceptance test.
 - To pick up work in a fresh session, open the **Current handoff** in [CONTEXT.txt](CONTEXT.txt) and follow [Continuing a task](#continuing-a-task).
 - Use the [recorded mistakes](research_notes/m0/offline-checks.md) to reproduce known failures. Reserve unseen cases for evaluating new models. Compare the delivered file with the approved input and instruction. Keep participant observations separate from model replies and simulations.
+- Begin code work and reviews with the [Graphify lookup](#local-code-map) in your checkout.
 - For module boundaries, read the [architecture map](ARCHITECTURE.md#3-repository-map-and-dependency-rules). For a language contribution, start in the [localization guide](docs/localization.md).
 - Write repository documentation in English. The application offers multiple languages. Preserve names and source links. Keep all examples fictional and safe to publish. Preserve original test languages in raw response data.
 
@@ -108,21 +109,28 @@ Claude Code leads the owner’s implementation run. Use one integrator and as ma
 
 ### Local code map
 
-For a change spanning Flutter, Rust or the Mac app, both Codex and Claude Code can use the same optional Graphify index. Each checkout has its own map. It reads tracked Rust, Dart and Swift files, including edits and tests. It skips untracked files, including local build output, and does not scan Sandy profiles or other worktrees. No model, account, Git hook or background service is required. Sandy itself never loads the map.
+**Everyone working on the codebase uses Graphify first.** This includes contributors, reviewers and coding assistants. The map belongs to one checkout. Sandy users need no developer tools.
 
-With [Graphify](https://github.com/Graphify-Labs/graphify) installed as a uv tool (`uv tool install graphifyy==0.5.4`) or in a virtual environment, run these from the checkout you are working on.
+**Set up once.** Install [Graphify](https://github.com/Graphify-Labs/graphify) with `uv tool install graphifyy==0.5.4` or use a virtual environment with that version. This is a local structural index. Building it needs no AI account, Git hook, watcher or model call.
+
+1. **Locate the change.** Run one focused lookup from the checkout where you will work. Start with a symbol, file or operation from the request. Choose the smallest command that answers the question. Query starts with an approximate budget of 600 tokens. Narrow the name before increasing it. Avoid pasting the graph, the entire report or unrelated modules into an AI session.
+2. **Check the source.** Read the matching definition, caller and relevant tests. For a change across devices also check both ends of the protocol. Look at the underlying SQL, fixtures and translations when affected. A short path joins references, which may belong to different functions in the same file. Verify every inferred edge. A missing edge does not prove that code is unused.
+3. **Check again before review or handoff.** Repeat the lookup on the final changes and after integrating a new base. Let each worker use their own checkout. In the PR or handoff, give a short trace of the affected files, the behavior verified and the test result. Reviewers check that trace against the actual diff and look for affected callers the author missed.
 
 ```sh
-# Owner: trace the chat history request across the app and host.
-./scripts/graph
-graphify explain GetChat
-graphify path GetChat 'Store.turns()'
-graphify query SubmitMessage --budget 800
+# Owner: locate the chat reader, trace it to storage, or inspect a nearby operation.
+./scripts/graph explain GetChat
+./scripts/graph path GetChat 'Store.turns()'
+./scripts/graph query SubmitMessage --budget 400
 ```
 
-Refresh after a checkout, integration or source edit. Run one refresh at a time per checkout. The script reuses cached parses, passes each Dart file explicitly, resolves local Dart imports and removes name-only call guesses across files. Use `graphify-out/GRAPH_REPORT.md` for the overview and `graphify-out/graph.json` for the source locations. A trace can point at another symbol with the same name. An inferred link means the file mentions a wire operation or a matching store method. Check the actual call site, protocol, SQL migrations and tests before making a claim. The map misses indirect calls and excludes SQL, localized strings and fixtures.
+**Keep the map current.** Each command checks the revision and tracked source contents, including uncommitted edits, before answering. An unchanged map is reused. The first run or a change rebuilds relationships and reuses unchanged parses. Use `./scripts/graph` for the index alone and `./scripts/graph --force` to rebuild it. Run one refresh at a time per checkout. The wrapper includes local Dart imports and discards guesses based only on matching names across files. For changes to the wrapper, run `./scripts/test-graph` in addition to a lookup on Sandy.
 
-For an optional offline viewer, fetch its pinned browser library once, then refresh. The script checks the archive before using it. Open `graphify-out/graph.html` with its adjacent library. Keep the whole output directory private. Code maps over 5,000 nodes use the report and JSON only.
+**Know the limits.** Only tracked Rust, Dart and Swift code under `crates/`, `app/` and `native/` is indexed. Check new files directly until staged for the intended commit. Check relevant files outside the index and indirect calls directly. If Graphify is unavailable, record the reason, continue with targeted source search and have a local maintainer run the lookup before accepting a code change. A hosted review may have no local tools. People reporting issues or suggesting wording can do so without a developer setup.
+
+**Keep it private.** Keep `graphify-out/` out of Git, issue attachments and external services. Never index a Sandy profile, private chat, credential or worktree from another task. Use the wrapper for refreshes so the path restrictions stay in effect. The local report is `graphify-out/GRAPH_REPORT.md`.
+
+**Optional offline viewer.** Fetch the pinned browser library once. The wrapper verifies it before use. Open `graphify-out/graph.html` with its adjacent library. Maps above 5,000 nodes use the report and JSON only.
 
 ```sh
 # Owner: inspect the project map in a local browser.

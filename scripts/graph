@@ -1,5 +1,6 @@
 #!/usr/bin/env -S python3 -I
-"""Refresh Sandy's optional local Graphify index from tracked code in this checkout."""
+"""Use this checkout's Graphify map, refreshing it when tracked code changes."""
+import argparse
 import base64
 from collections import Counter
 from datetime import datetime, timezone
@@ -130,8 +131,15 @@ def viewer(graph, communities, labels):
     draft.unlink()
 
 
-def main():
-    os.chdir(ROOT)
+def fingerprint(paths):
+    digest = hashlib.sha256()
+    for path in paths:
+        digest.update(os.fsencode(path) + b"\0")
+        digest.update(hashlib.sha256(path.read_bytes()).digest() if path.is_file() else b"-")
+    return digest.hexdigest()
+
+
+def refresh(force):
     if OUT.is_symlink() or any(p.is_symlink() for p in OUT.rglob("*")):
         sys.exit("An index must stay inside its own checkout.")
     OUT.mkdir(mode=0o700, exist_ok=True)
@@ -141,12 +149,27 @@ def main():
     head = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
     status = subprocess.check_output(["git", "status", "--porcelain", "-uno", "--", *PATTERNS])
     revision = head + (" + tracked changes" if status else "")
+    # Uncommitted changes can share HEAD, size and mtime. Check actual bytes.
+    parsers = [version(name) for name in
+               ("graphifyy", "tree-sitter", "tree-sitter-rust", "tree-sitter-swift")]
+    archive = OUT / "vis-network-9.1.9.tgz"
+    inputs = [Path(__file__), archive, *paths]
+    identity = [revision, *parsers, fingerprint(inputs)]
+    products = [OUT / f for f in ("graph.json", "GRAPH_REPORT.md", "graph.html",
+                                   "vis-network.min.js", "vis-network.LICENSE")]
+    stamp = OUT / ".sandy-map"
+    if not force and stamp.is_file() and stamp.read_text() == json.dumps([identity, fingerprint(products)]):
+        print(f"Graphify up to date at {revision}.")
+        return
+    stamp.unlink(missing_ok=True)
     words = sum(map(count_words, paths))
     corpus = {"files": {"code": list(map(str, paths))}, "total_files": len(paths), "total_words": words}
     print(f"Graphify {installed}, {revision}, {len(paths)} files, {words:,} words", flush=True)
     if len(paths) > 200 or words > 2_000_000:
         print("Large codebase. Only local structural analysis will run.")
-    data = extract(paths, cache_root=ROOT)
+    # Graphify's per-file cache keys omit the parser versions.
+    cache = hashlib.sha256(json.dumps(parsers).encode()).hexdigest()[:16]
+    data = extract(paths, cache_root=OUT / cache)
     # 0.5.4 resolves calls by the last case-insensitive name across all files.
     # This can route production code to unrelated tests or other languages.
     data["edges"] = [e for e in data["edges"]
@@ -177,7 +200,31 @@ def main():
                            "input_tokens": 0, "output_tokens": 0, "files": len(paths)})
     cost.write_text(json.dumps(ledger, indent=2))
     viewer(graph, communities, labels)
+    if fingerprint(inputs) != identity[-1] or paths != tracked_code():
+        sys.exit("Source changed during extraction. Repeat the lookup.")
+    stamp.write_text(json.dumps([identity, fingerprint(products)]))
     print(f"{len(graph)} nodes, {graph.number_of_edges()} edges, {len(communities)} groups in graphify-out/")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--force", action="store_true", help="rebuild the map even if current")
+    parser.add_argument("action", nargs="?", choices=["query", "path", "explain"])
+    parser.add_argument("terms", nargs="*", help="one symbol or quoted question, two endpoints for path")
+    parser.add_argument("--budget", type=int, help="approximate query token limit (default 600)")
+    args = parser.parse_args()
+    if len(args.terms) != {None: 0, "path": 2, "query": 1, "explain": 1}[args.action]:
+        parser.error("use one quoted query or symbol, or two endpoints for a path")
+    if args.budget is not None and (args.action != "query" or args.budget < 1):
+        parser.error("a positive --budget applies to query only")
+    os.chdir(ROOT)
+    refresh(args.force)
+    if args.action:
+        from graphify.__main__ import main as lookup
+        sys.argv = ["graphify", args.action, *args.terms]
+        if args.action == "query":
+            sys.argv += ["--budget", str(args.budget or 600)]
+        lookup()
 
 
 if __name__ == "__main__":

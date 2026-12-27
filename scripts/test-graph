@@ -1,0 +1,61 @@
+#!/usr/bin/env -S python3 -I
+"""Owner: repeated Graphify lookups must be small, local and current."""
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+
+
+def run(*args):
+    return subprocess.check_output(args, cwd=root, text=True)
+
+
+def labels():
+    return {n["label"] for n in json.loads(index.read_text())["nodes"]}
+
+
+# Even when called by Git, the fixture must use its own index and worktree.
+for key in ("GIT_DIR", "GIT_COMMON_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE",
+            "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES"):
+    os.environ.pop(key, None)
+
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    (root / "scripts").mkdir()
+    shutil.copy(Path(__file__).with_name("graph"), root / "scripts/graph")
+    lib = root / "app/lib"
+    lib.mkdir(parents=True)
+    one, two = lib / "one.dart", lib / "two.dart"
+    one.write_text("import 'two.dart';\nclass First {}\n")
+    two.write_text("class Second {}\n")
+    run("git", "init", "-q", "-b", "test/graph")
+    run("git", "add", "app")
+    run("git", "-c", "user.name=Local", "-c", "user.email=local@invalid.test",
+        "commit", "-qm", "Synthetic Graphify fixture")
+    (lib / "local.dart").write_text("class Untracked {}\n")
+    index = root / "graphify-out/graph.json"
+    assert "imports" in run("./scripts/graph", "path", "one.dart", "two.dart")
+    assert "First" in labels() and "Untracked" not in labels()
+    before = index.stat().st_mtime_ns
+    assert "up to date" in run("./scripts/graph", "query", "First", "--budget", "100")
+    assert index.stat().st_mtime_ns == before
+
+    # Fault: a second uncommitted edit keeps the same size and modification time.
+    two.write_text("class Third {}\n")
+    run("./scripts/graph")
+    old = two.stat()
+    two.write_text("class Other {}\n")
+    os.utime(two, ns=(old.st_atime_ns, old.st_mtime_ns))
+    assert "Node: Other" in run("./scripts/graph", "explain", "Other")
+    assert "Third" not in labels()
+    two.unlink()
+    run("./scripts/graph")
+    assert "Other" not in labels()
+
+    # Fault: an incomplete index must not be reused.
+    index.write_text("{}")
+    run("./scripts/graph")
+    assert "First" in labels()
+    print("Graphify lookups, reuse, edits, omissions and recovery passed.")
