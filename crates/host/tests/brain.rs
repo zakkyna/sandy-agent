@@ -8,7 +8,7 @@ use sandy_core::policy::gate::Kind;
 use sandy_core::ports::Cancellation;
 use sandy_core::protocol::Pace;
 use sandy_core::protocol_chat::{BrainMaker, BrainState};
-use sandy_host::brains::Connection;
+use sandy_host::brains::{Connection, Simulation};
 use serde_json::{Value, json};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
@@ -22,7 +22,8 @@ impl Cancellation for Stop {
 
 fn open(url: &str) -> (tempfile::TempDir, Connection) {
     let folder = tempfile::tempdir().unwrap();
-    let brain = Connection::open(folder.path(), Some(url), Box::new(|| {})).unwrap();
+    let brain =
+        Connection::simulated(folder.path(), Simulation::Local, url, Box::new(|| {})).unwrap();
     (folder, brain)
 }
 
@@ -359,8 +360,7 @@ fn stop_cuts_the_connection_at_once() {
         .expect("the server sees the connection end");
 }
 
-// Misuse: something sets SANDY_BRAIN_URL so that chats and files leave the
-// computer.
+// Misuse: the test harness is pointed at a remote service.
 #[test]
 fn a_brain_address_off_this_computer_is_refused() {
     let folder = tempfile::tempdir().unwrap();
@@ -377,13 +377,13 @@ fn a_brain_address_off_this_computer_is_refused() {
         "",
     ] {
         assert!(
-            Connection::open(folder.path(), Some(url), Box::new(|| {})).is_err(),
+            Connection::simulated(folder.path(), Simulation::Local, url, Box::new(|| {})).is_err(),
             "{url}"
         );
     }
     for url in ["http://127.0.0.1:8080", "http://[::1]:8080/"] {
         assert!(
-            Connection::open(folder.path(), Some(url), Box::new(|| {})).is_ok(),
+            Connection::simulated(folder.path(), Simulation::Local, url, Box::new(|| {})).is_ok(),
             "{url}"
         );
     }

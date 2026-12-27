@@ -116,6 +116,7 @@ fn play(seen: &Seen, step: Result<Step, Trouble>) -> Reply {
             | Trouble::NoModel { .. }
             | Trouble::Crowded { .. }
             | Trouble::NoCredit
+            | Trouble::BillingUnknown
             | Trouble::Blocked
             | Trouble::Charged,
         ) => unimplemented!("a trouble of the free models"),

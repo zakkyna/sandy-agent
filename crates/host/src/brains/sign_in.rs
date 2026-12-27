@@ -445,6 +445,14 @@ pub fn refresh(issuer: &str, client_id: &str, token: &str) -> Result<Tokens, Ref
     ]);
     let (status, reply) = ask(&token_address(issuer), Some(&body)).map_err(|_| Refused::Offline)?;
     if status == 200 {
+        // An omitted scope retains the old grant. An explicit one replaces it.
+        if let Some(scope) = reply.get("scope")
+            && !scope
+                .as_str()
+                .is_some_and(|s| s.split(' ').any(|word| word == PLAN))
+        {
+            return Err(Refused::Dead);
+        }
         return tokens(&reply).ok_or(Refused::Other);
     }
     let error = &reply["error"];

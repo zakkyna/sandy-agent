@@ -421,7 +421,11 @@ Map<String, Object?> readFile({
 };
 
 /// The connection to the brain.
-enum BrainStatus { missing, signingIn, ready, signedOut }
+enum BrainStatus { missing, signingIn, ready, unavailable, signedOut }
+
+/// Why a connected brain is not ready: the maker did not rule out extra
+/// charges, or did not answer.
+enum Availability { billingUnknown, offline }
 
 /// Why the last sign-in came to nothing.
 enum SignInProblem {
@@ -471,6 +475,7 @@ class Brain {
     this.maker = BrainMaker.chatgpt,
     this.freeLeft,
     this.problem,
+    this.availability,
     this.ways = const {},
   });
   final Map<BrainMaker, WayFacts> ways;
@@ -486,8 +491,17 @@ class Brain {
   final int? freeLeft;
   final SignInProblem? problem;
 
+  /// Only with [BrainStatus.unavailable]: still connected, not ready.
+  final Availability? availability;
+
   bool get test => maker == BrainMaker.test;
   bool get free => maker == BrainMaker.openrouter;
+
+  /// An explicit retry can use a ready connection or repeat the cost check
+  /// for a connected service the host still offers.
+  bool get canRecheckCost =>
+      status == BrainStatus.ready ||
+      (status == BrainStatus.unavailable && ways.containsKey(maker));
 }
 
 enum BrainControl { signIn, cancel, signOut }
@@ -554,6 +568,7 @@ enum Trouble {
   busy,
   noModel,
   noCredit,
+  billingUnknown,
   blocked,
   charged,
   offline,
@@ -1004,6 +1019,7 @@ const _trouble = {
   'busy': Trouble.busy,
   'no_model': Trouble.noModel,
   'no_credit': Trouble.noCredit,
+  'billing_unknown': Trouble.billingUnknown,
   'blocked': Trouble.blocked,
   'charged': Trouble.charged,
   'offline': Trouble.offline,
@@ -1028,10 +1044,32 @@ Brain _brain(Object? json) {
     'missing' => BrainStatus.missing,
     'signing_in' => BrainStatus.signingIn,
     'ready' => BrainStatus.ready,
+    'unavailable' => BrainStatus.unavailable,
     'signed_out' => BrainStatus.signedOut,
     _ => throw const FormatException('unknown state'),
   };
   final free = _as<Map<Object?, Object?>?>(brain['free']);
+  final ways = {
+    for (final MapEntry(:key, :value)
+        in (_as<Map<Object?, Object?>?>(brain['ways']) ?? const {}).entries)
+      ?BrainMaker.values.asNameMap()[key]: _way(
+        _as<Map<Object?, Object?>>(value),
+      ),
+  };
+  if (status == BrainStatus.unavailable) {
+    // Both fields, each one of the two known values. Nothing is guessed.
+    final maker = switch (brain['with']) {
+      'chatgpt' => BrainMaker.chatgpt,
+      'openrouter' => BrainMaker.openrouter,
+      _ => throw const FormatException('unreadable maker'),
+    };
+    final why = switch (brain['problem']) {
+      'billing_unknown' => Availability.billingUnknown,
+      'offline' => Availability.offline,
+      _ => throw const FormatException('unreadable problem'),
+    };
+    return Brain(status, maker: maker, availability: why, ways: ways);
+  }
   return Brain(
     status,
     address: status == BrainStatus.signingIn
@@ -1044,13 +1082,7 @@ Brain _brain(Object? json) {
     problem: brain['problem'] == null
         ? null
         : _problems[brain['problem']] ?? SignInProblem.failed,
-    ways: {
-      for (final MapEntry(:key, :value)
-          in (_as<Map<Object?, Object?>?>(brain['ways']) ?? const {}).entries)
-        ?BrainMaker.values.asNameMap()[key]: _way(
-          _as<Map<Object?, Object?>>(value),
-        ),
-    },
+    ways: ways,
   );
 }
 
