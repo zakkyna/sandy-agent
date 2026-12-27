@@ -81,10 +81,14 @@ impl Drop for Host {
     }
 }
 
-fn until<T>(what: &str, mut found: impl FnMut() -> Option<T>) -> T {
+fn until<T>(what: &str, found: impl FnMut() -> Option<T>) -> T {
     // Longer than the reader's own limit: the first text recognition on a busy
     // Mac can be slow.
-    let end = Instant::now() + Duration::from_secs(150);
+    until_within(Duration::from_secs(150), what, found)
+}
+
+fn until_within<T>(limit: Duration, what: &str, mut found: impl FnMut() -> Option<T>) -> T {
+    let end = Instant::now() + limit;
     loop {
         if let Some(found) = found() {
             return found;
@@ -380,6 +384,17 @@ fn installed(temp: &Path, runtime: &Path, brain: &str) -> (Host, UnixStream) {
     (host, app)
 }
 
+fn wait_for_warm_reading(path: &Path) {
+    // Warming can retry after 30 s. The usual 150 s stopped the test while a
+    // retry was still running. Budget five observed cold starts of up to 130 s,
+    // the initial delay and four pauses, with a minute to spare on a busy Mac.
+    let budget = Duration::from_secs(5 * 130 + 3 + 4 * 30 + 60);
+    until_within(budget, "it has read its own picture", || {
+        // The file is there a moment before what it says.
+        std::fs::read(path).ok().filter(|said| !said.is_empty())
+    });
+}
+
 // Use: the first photo of a person after an installation waited for macOS to
 // build its model of text recognition, 6 to 130 s on this Mac, and the reader is
 // stopped at 120 s. The program reads a small picture of its own soon after it
@@ -391,10 +406,7 @@ fn a_new_installation_reads_a_picture_of_its_own_once() {
     let maker = Maker::start([]);
     let (host, app) = installed(&temp, runtime.path(), &maker.url);
     let done = temp.join("sandy-reader/warmed");
-    until("it has read its own picture", || {
-        // The file is there a moment before what it says.
-        std::fs::read(&done).ok().filter(|said| !said.is_empty())
-    });
+    wait_for_warm_reading(&done);
     let written = || std::fs::metadata(&done).unwrap().modified().unwrap();
     let first = written();
     drop((app, host));
@@ -418,11 +430,7 @@ fn a_first_reading_that_failed_is_tried_again() {
     // Longer than the program waits before it reads.
     std::thread::sleep(Duration::from_secs(6));
     std::fs::remove_file(&cache).unwrap();
-    until("it has read its own picture", || {
-        std::fs::read(cache.join("warmed"))
-            .ok()
-            .filter(|said| !said.is_empty())
-    });
+    wait_for_warm_reading(&cache.join("warmed"));
     assert!(host.turns().is_empty());
     assert!(maker.requests().is_empty());
 }
@@ -466,9 +474,7 @@ fn a_photo_does_not_wait_for_the_programs_own_picture() {
     let asked = maker.requests()[0].json()["input"].to_string();
     assert!(asked.contains("Invoice total 4815 euro"), "{asked}");
     let done = temp.join("sandy-reader/warmed");
-    until("it has read its own picture", || {
-        done.is_file().then_some(())
-    });
+    wait_for_warm_reading(&done);
 }
 
 // Fault: the program is stopped while it reads its own picture. It goes at once
