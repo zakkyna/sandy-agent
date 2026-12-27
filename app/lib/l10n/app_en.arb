@@ -206,6 +206,15 @@
   "microphoneDenied": "Microphone access was not allowed. Allow it in system settings",
   "screenDenied": "Screen access was not allowed. Allow it in system settings",
   "tagline": "Your AI assistant",
+  "logoCustomize": "Customize Sandy",
+  "@logoCustomize": {"description": "Tooltip and accessible name for the squirrel in the header."},
+  "logoTitle": "Sandy’s display",
+  "logoMotion": "Animate the eyes",
+  "logoReduced": "Motion is off in your device settings",
+  "logoSpeed": "Speed",
+  "logoMessage": "Scrolling text",
+  "logoHint": "While Sandy is idle",
+  "logoSave": "Save",
   "statusNeedsYou": "Not sent. {count, plural, one{{count} file needs you} other{{count} files need you}}",
   "@statusNeedsYou": {
     "placeholders": {
