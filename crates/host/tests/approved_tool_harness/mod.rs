@@ -625,7 +625,7 @@ fn exchange(desk: &Desk, session: &Session, request: &Value) -> Value {
     .unwrap()
 }
 
-// A valid edit from the simulated send screen cannot answer a setup prompt.
+// Misuse. A send edit cannot answer a setup prompt.
 #[test]
 fn revising_a_send_leaves_a_setup_pending() {
     let (desk, source) = workspace();
