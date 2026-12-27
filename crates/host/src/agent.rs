@@ -1703,11 +1703,7 @@ impl Turn<'_> {
         } else {
             let now = crate::local(self.workspace.clock.now());
             let plan = (text("text"), text("at"), text("days"));
-            (
-                store.offer(&self.job.id, plan, now).map(|_| Some(())),
-                OFFERED.into(),
-                NO_TIME,
-            )
+            (store.offer(&self.job, plan, now), OFFERED.into(), NO_TIME)
         };
         match offered {
             // The job changed or the person already decided on this proposal.

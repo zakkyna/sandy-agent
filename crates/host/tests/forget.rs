@@ -519,20 +519,18 @@ fn a_no_still_holds_and_a_yes_is_asked_again() {
     }
 }
 
-// Use, U28: deleting the offering removes its enabled schedule before it is due.
-#[test]
-fn enabled_schedule_does_not_send_after_forgetting() {
-    use sandy_core::ports::UnixMillis;
+fn morning_schedule(
+    desk: &desk::Desk,
+    now: sandy_core::ports::UnixMillis,
+) -> sandy_host::store::Store {
     use sandy_host::{local, store::Store};
-    let desk = desk::Desk::new();
-    let now = UnixMillis(1_800_000_000_000);
     desk.ask("Every morning", &[]);
-    sandy_host::agent::run_until_idle(
-        desk.workspace(),
-        &prepared::Prepared::new([prepared::say("Turn it on")]),
-        &desk::Bench::default(),
-    );
-    let turn = desk.turn(0);
+    let plan = json!({"text":"Good morning","at":"07:00","days":"daily"});
+    let brain = prepared::Prepared::new([
+        prepared::call("p", "schedule", plan),
+        prepared::say("Turn it on"),
+    ]);
+    sandy_host::agent::run_until_idle(desk.workspace(), &brain, &desk::Bench::default());
     let store = Store::open(
         &desk.root().join("state/workspace.db"),
         now,
@@ -540,14 +538,19 @@ fn enabled_schedule_does_not_send_after_forgetting() {
         Box::new(|_| {}),
     )
     .unwrap();
-    let schedule = store
-        .offer(
-            turn["work"]["workId"].as_str().unwrap(),
-            ("Good morning", "07:00", "daily"),
-            local(now),
-        )
-        .unwrap();
-    store.turn_on(&schedule, local(now)).unwrap();
+    let schedule = store.schedules("general").unwrap().remove(0);
+    store.turn_on(&schedule.id, local(now)).unwrap();
+    store
+}
+
+// Use, U28: deleting the offering removes its enabled schedule before it is due.
+#[test]
+fn enabled_schedule_does_not_send_after_forgetting() {
+    use sandy_core::ports::UnixMillis;
+    let desk = desk::Desk::new();
+    let now = UnixMillis(1_800_000_000_000);
+    let store = morning_schedule(&desk, now);
+    let turn = desk.turn(0);
     assert_eq!(
         desk.request(&forget(turn["messageId"].clone()))["status"],
         "ok"
@@ -562,22 +565,11 @@ fn enabled_schedule_does_not_send_after_forgetting() {
 #[test]
 fn a_deleted_message_of_the_clock_is_not_sent_twice() {
     use sandy_core::ports::UnixMillis;
-    use sandy_host::{local, store::Store};
+    use sandy_host::local;
     let desk = desk::Desk::new();
     let now = UnixMillis(1_800_000_000_000);
-    desk.ask("Every morning", &[]);
-    let turn = desk.turn(0);
-    let store = Store::open(
-        &desk.root().join("state/workspace.db"),
-        now,
-        Err(std::io::Error::other("unused")),
-        Box::new(|_| {}),
-    )
-    .unwrap();
-    let work = turn["work"]["workId"].as_str().unwrap();
-    let plan = ("Good morning", "07:00", "daily");
-    let schedule = store.offer(work, plan, local(now)).unwrap();
-    store.turn_on(&schedule, local(now)).unwrap();
+    let store = morning_schedule(&desk, now);
+    let schedule = store.schedules("general").unwrap().remove(0).id;
     let tomorrow = UnixMillis(now.0 + 86_400_000);
     store.due(tomorrow).unwrap();
     assert_eq!(desk.turns().len(), 2);

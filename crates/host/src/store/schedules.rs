@@ -1,4 +1,5 @@
 //! What the person lets Sandy do by the clock.
+use super::journal::Job;
 use super::*;
 use sandy_core::policy::clock::{Days, Moment, next};
 use sandy_core::protocol::{DraftRef, PROTOCOL};
@@ -49,13 +50,13 @@ fn read(db: &Connection, which: &str, value: &str) -> Result<Vec<(Schedule, Days
 
 impl Store {
     /// Keeps what Sandy proposes in a job. The same twice is one proposal. A time
-    /// that never comes is refused.
-    pub fn offer(
+    /// that never comes is refused. Only the worker that still holds the job can propose.
+    pub(crate) fn offer(
         &self,
-        work: &str,
+        job: &Job,
         (text, at, days): (&str, &str, &str),
         now: Moment,
-    ) -> Result<String, RefusalCode> {
+    ) -> Result<Option<()>, RefusalCode> {
         let comes = days.parse().ok().and_then(|days| next(at, days, now));
         if comes.is_none()
             || !(1..=2000).contains(&text.chars().count())
@@ -65,15 +66,15 @@ impl Store {
         {
             return Err(RefusalCode::InvalidRequest);
         }
+        let work = &job.id;
         let id = format!(
             "sch_{}",
             migrate::digest(&format!("{work} {at} {days} {text}"))
         );
-        let mut db = self.db()?;
-        let tx = self.write_tx(&mut db)?;
-        err(tx.execute("INSERT INTO schedules(id,channel_id,message_id,actor,language,text,at,days) SELECT ?2,m.channel_id,m.id,m.actor,m.output_language,?3,?4,?5 FROM work w JOIN messages m ON m.id=w.message_id WHERE w.id=?1 ON CONFLICT(id) DO NOTHING", params![work, id, text, at, days]))?;
-        err(tx.commit())?;
-        Ok(id)
+        self.change(job, |tx| {
+            err(tx.execute("INSERT INTO schedules(id,channel_id,message_id,actor,language,text,at,days) SELECT ?2,m.channel_id,m.id,m.actor,m.output_language,?3,?4,?5 FROM work w JOIN messages m ON m.id=w.message_id WHERE w.id=?1 ON CONFLICT(id) DO NOTHING", params![work, id, text, at, days]))?;
+            Ok(())
+        })
     }
     pub fn turn_on(&self, id: &str, now: Moment) -> Result<(), RefusalCode> {
         let mut db = self.db()?;
