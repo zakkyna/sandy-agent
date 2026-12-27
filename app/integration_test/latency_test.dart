@@ -116,6 +116,7 @@ void main() {
   final binding = IntegrationTestWidgetsFlutterBinding.ensureInitialized();
   binding.framePolicy = LiveTestWidgetsFlutterBindingFramePolicy.fullyLive;
 
+  // Use: typing and sending feel as quick as in other chat apps (U36).
   testWidgets('typing, suggesting and sending stay quick', (tester) async {
     SchedulerBinding.instance.addTimingsCallback((timings) {
       for (final timing in timings) {

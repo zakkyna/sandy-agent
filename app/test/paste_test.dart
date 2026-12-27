@@ -22,6 +22,8 @@ const rich =
     '<pre><code>total = 3 * 12\n  tax  = 0</code></pre></body></html>';
 
 void main() {
+  // Use: a piece of a web page is pasted (U36). Misuse: it carries scripts and
+  // trackers.
   test('rich HTML becomes the safe marks and nothing else', () {
     final content = htmlToContent(rich);
     expect(
@@ -42,6 +44,7 @@ void main() {
     expect(marked('code_block').keys, ['total = 3 * 12\n  tax  = 0']);
   });
 
+  // Use: text is pasted with or without its formatting (U36).
   testWidgets('paste keeps format; plain paste drops it', (tester) async {
     final clipboard = FixtureClipboard(
       const PasteData(text: 'Bread is fresh', html: 'Bread is <b>fresh</b>'),
@@ -64,6 +67,7 @@ void main() {
     expect(state.composer.content.marks, isEmpty);
   }, variant: macOS);
 
+  // Use: a long list is pasted, folded away and sent (U36, U44).
   testWidgets('a long paste folds, unfolds and undoes, byte for byte', (
     tester,
   ) async {
@@ -124,6 +128,7 @@ void main() {
     ]);
   });
 
+  // Use: a folded paste is copied or moved to another place (U36).
   testWidgets('copy and cut of a folded paste carry its complete text', (
     tester,
   ) async {
@@ -164,6 +169,7 @@ void main() {
     }
   });
 
+  // Use: a few lines are pasted (U36).
   testWidgets('a short paste offers nothing', (tester) async {
     final state = await pumpApp(
       tester,

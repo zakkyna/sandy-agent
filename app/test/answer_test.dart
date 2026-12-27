@@ -52,6 +52,55 @@ Future<String?> copied(WidgetTester tester, Offset from, Offset to) async {
 }
 
 void main() {
+  // Fault: from the second look on 26 December 2026. A limit at the start of a
+  // line was taken for a quote, and its sign disappeared.
+  testWidgets('a sign that compares stays as it is written', (tester) async {
+    for (final written in [
+      '>= 90: pujian',
+      '>75: lulus',
+      '>',
+      'Nilai:\n>= 90: pujian\n>75: lulus',
+    ]) {
+      await show(tester, AnswerText(written));
+      expect(words(tester), written);
+      expect(find.byKey(const ValueKey('quote')), findsNothing);
+    }
+    await show(tester, const AnswerText('>\n>'));
+    expect(words(tester), '>\n>');
+  });
+
+  // Fault: from the review of the installable app on 27 December 2026. With a
+  // space after it, the sign disappeared again.
+  testWidgets('a sign before a space and an amount stays too', (tester) async {
+    final quote = find.byKey(const ValueKey('quote'));
+    for (final written in [
+      '> 0',
+      '> 75: lulus',
+      '> -5 derajat: aman',
+      '> Rp 500.000: gratis ongkir',
+      r'> $20: free delivery',
+      'Nilai:\n> 90: pujian\n> 75: lulus',
+    ]) {
+      await show(tester, AnswerText(written));
+      expect(words(tester), written);
+      expect(quote, findsNothing);
+    }
+    await show(tester, const AnswerText('> **75**: lulus'));
+    expect(words(tester), '> 75: lulus');
+    // A quote can hold amounts and numbered lines.
+    for (final (written, read) in [
+      ('> Kita kumpul pukul\n> 7 pagi', 'Kita kumpul pukul\n7 pagi'),
+      ('> 7 orang ikut.\n> Bawa sapu', '7 orang ikut.\nBawa sapu'),
+    ]) {
+      await show(tester, AnswerText(written));
+      expect(words(tester), read);
+      expect(quote, findsOneWidget);
+    }
+    await show(tester, const AnswerText('> 1. Bawa sapu\n> 2. Bawa air'));
+    expect(words(tester), isNot(contains('>')));
+    expect(quote, findsOneWidget);
+  });
+
   // Use: words that are still being written look like the answer and can go
   // away again when a step follows. Fainter, they are seen to be unfinished.
   testWidgets('unfinished words are fainter than an answer', (tester) async {
@@ -139,6 +188,89 @@ void main() {
         text.left,
       );
     }
+  });
+
+  // Use: a message to pass on to the neighbours, which the AI set apart as a
+  // quote. Seen in the trial of the installed app on 26 December 2026: its
+  // marks stood in the text and would be copied into the group.
+  testWidgets('a quote is drawn as one, without its marks', (tester) async {
+    String? copied;
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      SystemChannels.platform,
+      (call) async {
+        if (call.method == 'Clipboard.setData') {
+          copied = (call.arguments as Map)['text'] as String;
+        }
+        return null;
+      },
+    );
+    await show(
+      tester,
+      const AnswerText(
+        'Here it is:\n\n> Halo tetangga!\n>\n> - Sabtu pukul 7\n'
+        '> - Bawa **sapu**\n\nTell me what to change.',
+      ),
+    );
+    expect(words(tester), isNot(contains('>')));
+    // Both paragraphs and the list stand beside one rule.
+    final quote = find.byKey(const ValueKey('quote'));
+    expect(quote, findsOneWidget);
+    for (final inside in ['Halo tetangga!', 'Sabtu pukul 7', 'Bawa sapu']) {
+      expect(
+        find.descendant(
+          of: quote,
+          matching: find.text(inside, findRichText: true),
+        ),
+        findsOneWidget,
+      );
+      expect(find.bySemanticsLabel(inside), findsOneWidget);
+    }
+    final region = tester
+        .state<SelectionAreaState>(find.byType(SelectionArea))
+        .selectableRegion;
+    region.selectAll();
+    await tester.pump();
+    region.contextMenuButtonItems
+        .firstWhere((item) => item.type == ContextMenuButtonType.copy)
+        .onPressed!();
+    await tester.pump();
+    // Fault: from the second look on 26 December 2026. Pasted, the lines of a
+    // quote ran into one another. Each stands on its own, without its mark.
+    expect(
+      copied,
+      'Here it is:\nHalo tetangga!\n• Sabtu pukul 7\n• Bawa sapu\n'
+      'Tell me what to change.',
+    );
+
+    await show(
+      tester,
+      const AnswerText(
+        '> Halo tetangga!\n> Apa kabar?\n>\n> | Hari | Siapa |\n'
+        '> | --- | --- |\n> | Sabtu | Siti |\n>\n> 1. Bawa sapu\n\n'
+        'Salam, Rudi',
+      ),
+    );
+    final again = tester
+        .state<SelectionAreaState>(find.byType(SelectionArea))
+        .selectableRegion;
+    again.selectAll();
+    await tester.pump();
+    again.contextMenuButtonItems
+        .firstWhere((item) => item.type == ContextMenuButtonType.copy)
+        .onPressed!();
+    await tester.pump();
+    expect(
+      copied,
+      'Halo tetangga!\nApa kabar?\nHari\tSiapa\nSabtu\tSiti\n'
+      '1. Bawa sapu\nSalam, Rudi',
+    );
+
+    // While it is still being written, and where no quote is meant.
+    await show(tester, AnswerText.unfinished('> Halo tet', caret: true));
+    expect(words(tester), 'Halo tet');
+    await show(tester, const AnswerText('5 > 3'));
+    expect(words(tester), '5 > 3');
+    expect(quote, findsNothing);
   });
 
   // Use: a message made with Sandy is pasted into a group, and a table into a

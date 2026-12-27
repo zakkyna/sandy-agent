@@ -6,12 +6,15 @@ cd "$SRCROOT/../.."
 
 profile=debug
 flags=()
+remap=
 if [[ "$CONFIGURATION" != Debug ]]; then
   profile=release
   flags=(--release)
+  # A program that is handed out does not name the folder of who built it.
+  remap="--remap-path-prefix=$HOME=/home"
 fi
 # Without Xcode's own variables, which would change what cargo builds.
-env -i HOME="$HOME" PATH="$HOME/.cargo/bin:/usr/bin:/bin" \
+env -i HOME="$HOME" PATH="$HOME/.cargo/bin:/usr/bin:/bin" CARGO_ENCODED_RUSTFLAGS="$remap" \
   cargo build ${flags[@]+"${flags[@]}"} -p sandy-host --locked
 
 program="$TARGET_BUILD_DIR/$EXECUTABLE_FOLDER_PATH/sandy-host"

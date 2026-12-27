@@ -565,9 +565,29 @@ class UpdateNeededReply extends HostReply {
   const UpdateNeededReply();
 }
 
+/// Why no program that does the work is there. The last two are thrown in place
+/// of a start, and nothing can reach the program until Sandy is opened anew.
+enum NoHelper implements Exception {
+  /// It could not be started or reached.
+  failed,
+
+  /// A newer Sandy wrote the chats.
+  newerChats,
+
+  /// The program is no longer where the app was opened from.
+  moved,
+}
+
+/// Thrown in place of a reply when it is certain that not one byte of the
+/// request left: there was no program or no connection to write it to.
+class NotSent implements Exception {
+  const NotSent();
+}
+
 /// The program that does the work could not be started or reached.
 class UnreachableReply extends HostReply {
-  const UnreachableReply();
+  const UnreachableReply([this.why = NoHelper.failed]);
+  final NoHelper why;
 }
 
 /// Decodes a protocol 1.0 reply. Unknown informational fields are ignored.

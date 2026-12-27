@@ -10,6 +10,7 @@ import 'package:sandy/main.dart';
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
 
+  // Use: a half written request is there after the app is opened again (U31).
   testWidgets('type, relaunch from disk and find the draft', (tester) async {
     // A directory of its own, so a real draft is never touched.
     final support = await getApplicationSupportDirectory();

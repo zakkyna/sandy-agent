@@ -3,4 +3,4 @@
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/../app"
 flutter build macos --release
-open build/macos/Build/Products/Release/sandy.app
+open build/macos/Build/Products/Release/Sandy.app

@@ -19,6 +19,7 @@ Future<void> load(WidgetTester tester, state, Content content) async {
 }
 
 void main() {
+  // Fault: more is typed or pasted than one request can hold (U33).
   testWidgets('a request over the text limit cannot be sent and says why', (
     tester,
   ) async {
@@ -41,6 +42,7 @@ void main() {
     expect(find.byKey(const Key('shorten')), findsNothing);
   });
 
+  // Fault: a very long paste is folded away and still too large (U33).
   testWidgets('a folded paste counts with its whole text', (tester) async {
     final state = await pumpApp(tester, DraftStore(tempDir()));
     final long = 'sourdough price line\n' * 3000;
@@ -75,6 +77,8 @@ void main() {
     expect(state.composer.text, placeholder);
   });
 
+  // Fault: a pasted document has more formatting than one request can hold
+  // (U33).
   testWidgets('too many parts and too long a line are refused too', (
     tester,
   ) async {
@@ -104,6 +108,7 @@ void main() {
     expect(find.textContaining('Satu permintaan muat 63,0 KB'), findsOneWidget);
   });
 
+  // Use: large letters on a phone, with the keyboard up (U17).
   testWidgets('the line that explains leaves Send above the keyboard', (
     tester,
   ) async {
@@ -147,6 +152,7 @@ void main() {
     }
   }, variant: TargetPlatformVariant.only(TargetPlatform.android));
 
+  // Owner: the host and the app agree on every message (AGENTS.md).
   test("the limits are the host's", () {
     final protocol = File('../crates/core/src/protocol.rs').readAsStringSync();
     final body = protocol.substring(protocol.indexOf('fn valid_parts'));

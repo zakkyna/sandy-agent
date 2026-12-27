@@ -65,6 +65,7 @@ void main() {
     return (state, transfer);
   }
 
+  // Misuse: a file is taken back while a draft that has it is set aside (U09).
   testWidgets('a revoked file leaves the draft set aside by Edit', (
     tester,
   ) async {
@@ -88,6 +89,7 @@ void main() {
     expect(state.outbox.requests, hasLength(1));
   });
 
+  // Fault: the disk is full when a file is taken back, so it could stay (U09).
   for (final restarted in [false, true]) {
     test('a revocation the list could not take is kept'
         '${restarted ? ' after a restart' : ''}', () {
@@ -114,6 +116,7 @@ void main() {
     });
   }
 
+  // Fault: the disk is full when a file is taken back.
   testWidgets('a revocation the disk refused is written when the app pauses', (
     tester,
   ) async {
@@ -134,6 +137,7 @@ void main() {
     expect(onDisk(dir), isNot(contains('secret.xlsx')));
   });
 
+  // Misuse: something that was taken back is chosen and sent again (U09).
   testWidgets('a revoked skill chosen again is not sent until access returns', (
     tester,
   ) async {
@@ -185,6 +189,7 @@ void main() {
     expect(sent, 1);
   });
 
+  // Fault: a file is taken back after the request arrived (U04, U45).
   testWidgets('a received request never says it was not sent', (tester) async {
     final transfer = _Moving();
     final state = await pumpApp(
@@ -218,6 +223,7 @@ void main() {
     expect(find.byKey(const Key('remove-file-secret')), findsNothing);
   });
 
+  // Fault: no answer came, and an item of the request is taken back (U04, U45).
   testWidgets('a request that may have arrived keeps saying so when an item '
       'of it is taken back', (tester) async {
     final state = await pumpApp(
@@ -243,6 +249,8 @@ void main() {
     );
   });
 
+  // Misuse: a taken back name returns through words that were selected before
+  // (U09).
   testWidgets('Quote does not bring back a revoked name from a selection', (
     tester,
   ) async {

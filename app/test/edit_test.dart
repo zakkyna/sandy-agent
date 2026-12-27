@@ -112,6 +112,8 @@ void main() {
     );
   }
 
+  // Use: a sent request is corrected while another one is half written (U02,
+  // U31).
   testWidgets(
     'Edit opens the request in a draft of its own and the open draft comes '
     'back',
@@ -134,6 +136,8 @@ void main() {
     },
   );
 
+  // Use: Undo is pressed after Edit (U36). Nothing typed there changes what
+  // waits.
   testWidgets('Undo after Edit never touches the list', (tester) async {
     final store = DraftStore(tempDir());
     await open(tester, store);
@@ -147,6 +151,7 @@ void main() {
     expect(words(store), ['Price list']);
   }, variant: macOS);
 
+  // Use: one of several waiting requests is corrected (U02).
   testWidgets('a changed request keeps its place and its reply target and '
       'gets a new identity', (tester) async {
     final store = DraftStore(tempDir());
@@ -180,6 +185,7 @@ void main() {
     expect(state.composer.text, 'a reply in progress');
   });
 
+  // Use: a change is given up (U02).
   testWidgets('Cancel leaves the request as it was', (tester) async {
     final dir = tempDir();
     final state = await open(tester, DraftStore(dir));
@@ -202,6 +208,7 @@ void main() {
     expect(sent, hasLength(1));
   });
 
+  // Use: a second request is not changed while one is open (U02).
   testWidgets('while one request is being changed the others offer no Edit or '
       'Remove', (tester) async {
     final state = await open(tester, DraftStore(tempDir()));
@@ -217,6 +224,7 @@ void main() {
     expect(find.textContaining('Friday menu'), findsNothing);
   });
 
+  // Fault: the app is closed while a request is being changed (U04).
   testWidgets('an open change survives a restart', (tester) async {
     final dir = tempDir();
     await open(tester, DraftStore(dir));
@@ -236,6 +244,7 @@ void main() {
     expect(words(DraftStore(dir)), ['Price list for Friday']);
   });
 
+  // Fault: the power goes while a request is being changed (U04).
   testWidgets('a stop between any two writes leaves the request in one place', (
     tester,
   ) async {
@@ -284,6 +293,7 @@ void main() {
     }
   });
 
+  // Fault: the app stopped with a change whose request is gone (U04).
   testWidgets('a change whose request is gone goes back to the list or is '
       'dropped', (tester) async {
     for (final wasSent in [false, true]) {
@@ -320,6 +330,7 @@ void main() {
     }
   });
 
+  // Use: the words of a request with files are corrected (U02, U33).
   testWidgets(
     'a file that is already on the computer is not copied again after '
     'Edit',
@@ -347,6 +358,7 @@ void main() {
     },
   );
 
+  // Fault: an update of Sandy no longer finds the half written draft (U31).
   test('the keys of existing drafts do not change', () {
     expect(const DraftScope().key, 'WyJsb2NhbCIsImdlbmVyYWwiLG51bGxd');
     final dir = tempDir();
@@ -356,6 +368,7 @@ void main() {
     expect(settings.editing, isEmpty);
   });
 
+  // Fault: the disk is full while a request is changed.
   testWidgets('a save that fails keeps the open draft and the request', (
     tester,
   ) async {

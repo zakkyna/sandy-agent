@@ -9,6 +9,12 @@ import QuickLookThumbnailing
 import Speech
 import UniformTypeIdentifiers
 
+/// Whether Sandy speaks Indonesian to a person with these languages: what comes
+/// before the app itself starts has to choose as the app does.
+func speaksIndonesian(_ languages: [String]) -> Bool {
+  Bundle.preferredLocalizations(from: ["en", "id"], forPreferences: languages).first == "id"
+}
+
 /// The private folder of the app for files that have no place of their own:
 /// a pasted picture, a picture of the screen, a promised file.
 final class Inbox {

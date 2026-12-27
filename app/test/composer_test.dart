@@ -34,6 +34,7 @@ class _FailingStore extends DraftStore {
 }
 
 void main() {
+  // Use: the language is switched while a reply is half written (U16, U31).
   testWidgets('keeps the intended reply during a locale change', (
     tester,
   ) async {
@@ -81,6 +82,8 @@ void main() {
     expect(sent, isEmpty);
   });
 
+  // Use: a half written request with a reply and files is left and taken up
+  // again, offline (U31).
   testWidgets('restores a formatted reply offline, then accepts choices', (
     tester,
   ) async {
@@ -117,6 +120,7 @@ void main() {
     );
   });
 
+  // Use: a long draft is left and found where it was (U31).
   testWidgets('the scroll position comes back', (tester) async {
     final dir = tempDir();
     var state = await pumpApp(tester, DraftStore(dir));
@@ -137,6 +141,7 @@ void main() {
     expect(state.composer.selection.extentOffset, 0);
   });
 
+  // Use: the box is used with a screen reader or large touch targets (U17).
   testWidgets('controls are labelled and large enough to touch', (
     tester,
   ) async {
@@ -156,6 +161,7 @@ void main() {
     semantics.dispose();
   }, variant: TargetPlatformVariant.only(TargetPlatform.android));
 
+  // Misuse: a file that was taken back is still named or sent (U09).
   testWidgets('a revoked reference keeps the sentence without its name', (
     tester,
   ) async {
@@ -181,6 +187,7 @@ void main() {
     expect(state.outbox.requests, isEmpty);
   });
 
+  // Fault: the draft on disk is one this version cannot read.
   testWidgets('an older draft format is preserved byte for byte', (
     tester,
   ) async {
@@ -199,6 +206,7 @@ void main() {
     expect(store.load(const DraftScope()).draft!.content.text, 'new text');
   });
 
+  // Fault: a draft that a newer Sandy wrote is saved again by an older one.
   test('unknown newer fields survive a round trip', () {
     final json = jsonDecode(
       jsonEncode((fixture('first-split.json')! as Map)['draft']),
@@ -217,6 +225,8 @@ void main() {
     );
   });
 
+  // Use: a message with emoji and accented letters is changed beside a file
+  // (U16, U36).
   testWidgets('emoji and combining characters beside a reference', (
     tester,
   ) async {
@@ -248,6 +258,7 @@ void main() {
     expect(parts.last['text'], '🧾');
   });
 
+  // Use: a file in the text is deleted, brought back, cut and pasted (U36).
   testWidgets('atomic delete, undo and redo', (tester) async {
     final state = await pumpApp(tester, DraftStore(tempDir()));
     final c = state.composer;
@@ -310,6 +321,8 @@ void main() {
     expect(identities(c.content), ['attachment:a1@1']);
   }, variant: macOS);
 
+  // Use: Enter is pressed as in other chat apps, also while an input method
+  // writes (U36).
   testWidgets('desktop Enter rules', (tester) async {
     final sent = <Map<String, Object?>>[];
     final state = await pumpApp(
@@ -371,6 +384,7 @@ void main() {
     expect(sent, hasLength(2));
   }, variant: macOS);
 
+  // Use: a message is written and sent on a phone (U36).
   testWidgets('touch Return is a newline and Send reads current text', (
     tester,
   ) async {
@@ -402,6 +416,7 @@ void main() {
     expect(field.controller!.text, '');
   }, variant: TargetPlatformVariant.only(TargetPlatform.android));
 
+  // Fault: the app is closed right after Send (U04).
   testWidgets('a sent request is still there after restart', (tester) async {
     final dir = tempDir();
     await pumpApp(tester, DraftStore(dir));
@@ -414,6 +429,7 @@ void main() {
     expect(find.textContaining('Not sent yet'), findsOneWidget);
   });
 
+  // Fault: the draft cannot be written, as with a full disk.
   testWidgets('a failed save keeps the text and says so', (tester) async {
     final file = File('${tempDir().path}/blocked')..writeAsStringSync('');
     final state = await pumpApp(tester, DraftStore(Directory(file.path)));
@@ -427,6 +443,7 @@ void main() {
     expect(state.composer.text, 'keep me', reason: 'never drop unsaved text');
   });
 
+  // Fault: the app stops between Send and clearing the box (U04).
   testWidgets('a crash after Send never offers the same request again', (
     tester,
   ) async {
@@ -458,6 +475,7 @@ void main() {
     expect(state.composer.text, 'Another');
   });
 
+  // Fault: the app stopped after only the sent part was kept (U04).
   testWidgets('text typed after Send stays when only the sent part was kept', (
     tester,
   ) async {
@@ -479,6 +497,7 @@ void main() {
     expect(state.composer.text, 'Price list, please');
   });
 
+  // Fault: the draft cannot be written when a reply is chosen.
   testWidgets('a failed save keeps the reply target where the text is', (
     tester,
   ) async {
@@ -502,6 +521,7 @@ void main() {
     expect(state.composer.text, 'keep me');
   });
 
+  // Fault: the app is put aside or closed while something is typed (U04, U31).
   testWidgets('saves within half a second and flushes on pause', (
     tester,
   ) async {
@@ -522,6 +542,8 @@ void main() {
     expect(store.load(const DraftScope()).draft?.content.text, 'abcd');
   });
 
+  // Use: the next thing is typed while the sent request is still on its way
+  // (U34).
   test('frozen request equals the fixture and later typing leaves it', () {
     final split = fixture('first-split.json')! as Map<String, Object?>;
     final draft = ComposerDraft.fromJson((split['draft']! as Map).cast());
@@ -544,6 +566,8 @@ void main() {
     expect(frozen, split['frozenRequest']);
   });
 
+  // Misuse: typing or pasting a link sends something out though nothing was
+  // sent.
   testWidgets('opening, typing, pasting and restoring uses no network', (
     tester,
   ) async {

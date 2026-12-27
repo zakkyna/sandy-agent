@@ -289,6 +289,7 @@ class ChatTurn extends StatelessWidget {
     required this.onAnswer,
     this.onSource,
     this.free = false,
+    this.idle = false,
     this.askedEnd,
     this.filesKey,
     this.questionKey,
@@ -331,6 +332,9 @@ class ChatTurn extends StatelessWidget {
 
   /// The free models are the way in use, so the words are theirs.
   final bool free;
+
+  /// There is no helper, so a running job does not go on.
+  final bool idle;
 
   /// Everything stands in the order in which it came, so that nothing is ever
   /// put between what is being read: the message, what was done for it, the
@@ -376,6 +380,7 @@ class ChatTurn extends StatelessWidget {
               Progress(
                 steps,
                 work: work,
+                idle: idle,
                 all: chat.unfolded.contains(('steps', id)),
                 onAll: () => onUnfold(('steps', id)),
               ),
@@ -385,7 +390,7 @@ class ChatTurn extends StatelessWidget {
             below(
               reply != null
                   ? AnswerText(words)
-                  : AnswerText.unfinished(words, caret: running),
+                  : AnswerText.unfinished(words, caret: running && !idle),
               // They stay the same ones: what is marked in them stays marked.
               key: const ValueKey('words'),
               gap: 16,

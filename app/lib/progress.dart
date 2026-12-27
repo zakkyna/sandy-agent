@@ -17,11 +17,15 @@ class Progress extends StatelessWidget {
     this.steps, {
     super.key,
     this.work,
+    this.idle = false,
     required this.all,
     required this.onAll,
   });
   final List<DoneStep> steps;
   final WorkItem? work;
+
+  /// Nothing goes on: only what was done until now stands.
+  final bool idle;
 
   /// Whether the older steps are shown too, and how that is asked for.
   final bool all;
@@ -123,7 +127,7 @@ class Progress extends StatelessWidget {
             ),
             step.took == null ? null : time(step.took!),
           ),
-        if (work?.state == 'running')
+        if (work?.state == 'running' && !idle)
           row(
             Container(
               width: 9,
@@ -138,6 +142,8 @@ class Progress extends StatelessWidget {
               child: Text(
                 work!.writing != null && work.doing == null
                     ? t.doingAnswer
+                    : work.doing == null && steps.isNotEmpty
+                    ? t.doingStillThinking
                     : doingWords(t, work.doing),
                 style: text.bodyLarge!.copyWith(fontWeight: FontWeight.w600),
               ),

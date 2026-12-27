@@ -632,19 +632,19 @@ void main() {
 
   // Use: a person saves a list and then presses Open beside "Saved in". What
   // opens is not the saved file, and the card goes on saying so.
-  testWidgets('after Save the card still says that Open is only for a look', (
+  testWidgets('after Save the card still says that View is only for a look', (
     tester,
   ) async {
     for (final (files, language, said) in [
       (
         [file('a.csv', 'text/csv')],
         'en-US',
-        'Open is only for a look. Changes made there do not reach the saved file',
+        'View is only for a look. Changes made there do not reach the saved file',
       ),
       (
         [file('a.csv', 'text/csv')],
         'id-ID',
-        'Buka hanya untuk melihat. Perubahan di situ tidak masuk ke file yang disimpan',
+        '“Lihat isinya” hanya untuk melihat. Perubahan di situ tidak masuk ke file yang disimpan',
       ),
       (
         [file('a.csv', 'text/csv'), file('b.csv', 'text/csv')],
@@ -837,9 +837,9 @@ void main() {
     tester,
   ) async {
     for (final (size, language, first, open) in const [
-      (Size(800, 600), 'en-US', 'Here is your invoice.', 'Open'),
-      (Size(800, 600), 'id-ID', 'Ini tagihan Anda.', 'Buka'),
-      (Size(390, 844), 'en-US', 'Here is your invoice.', 'Open'),
+      (Size(800, 600), 'en-US', 'Here is your invoice.', 'View'),
+      (Size(800, 600), 'id-ID', 'Ini tagihan Anda.', 'Lihat isinya'),
+      (Size(390, 844), 'en-US', 'Here is your invoice.', 'View'),
     ]) {
       await start(
         tester,

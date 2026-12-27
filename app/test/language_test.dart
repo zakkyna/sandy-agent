@@ -11,6 +11,7 @@ import 'package:sandy/main.dart';
 import 'support.dart';
 
 void main() {
+  // Use: the app opens in the language of the device, or the one chosen (U16).
   test('resolveLocale', () {
     const table = <(String?, List<String>, String)>[
       (null, ['id-ID'], 'id'),
@@ -40,6 +41,7 @@ void main() {
     expect(resolveLocale(null, ['pt-PT'], ['en', 'pt-BR']), 'en');
   });
 
+  // Owner: English and Indonesian are first-class (docs/localization.md).
   test('both catalogs have the same keys and placeholders', () {
     Map<String, List<String>> catalog(String code) {
       final json = jsonDecode(
@@ -58,6 +60,8 @@ void main() {
     expect(catalog('id'), catalog('en'));
   });
 
+  // Use: the language is switched in one window while a request is half written
+  // (U16).
   testWidgets('switching one of two views keeps the draft as it was', (
     tester,
   ) async {
@@ -112,6 +116,7 @@ void main() {
     expect(find.text('Asisten AI Anda'), findsNothing);
   });
 
+  // Owner: more languages follow (docs/localization.md).
   testWidgets('a long mixed-direction request renders', (tester) async {
     await pumpApp(tester, DraftStore(tempDir()), size: const Size(320, 640));
     const mixed =

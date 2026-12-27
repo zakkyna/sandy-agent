@@ -80,6 +80,10 @@ fn main() {
             std::process::exit(3);
         }
         Err(error) => {
+            // The app says this in the person's language.
+            if error.get_ref().is_some_and(|e| e.is::<sandy_host::Newer>()) {
+                println!("{{\"status\":\"newer_workspace\"}}");
+            }
             eprintln!("host: {error}");
             std::process::exit(1);
         }

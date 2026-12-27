@@ -84,6 +84,10 @@ class SavedRequest {
 
   Map<Object?, Object?> get _local => json['local'] as Map? ?? const {};
 
+  /// The person pressed Send or Continue on it, so it goes by itself as soon
+  /// as it can, also after the app was closed.
+  bool get asked => _local['asked'] == true;
+
   /// It left for the host, which may or may not have it.
   bool get handed => _local['handed'] == true;
 
@@ -149,6 +153,13 @@ class Outbox extends ChangeNotifier {
     return json;
   }
 
+  /// [r] with or without the note that the person wants it sent.
+  Map<String, Object?> _noted(SavedRequest r, bool asked) {
+    final local = {...r._local.cast<String, Object?>()};
+    asked ? local['asked'] = true : local.remove('asked');
+    return {...r.json, 'local': local};
+  }
+
   /// [json] as a new request. It keeps the IDs that [old] may already have
   /// reached the host under.
   Map<String, Object?> _successor(
@@ -187,6 +198,7 @@ class Outbox extends ChangeNotifier {
       : _copies[(r.key, f.id)]?.value ?? const FileCopy(CopyState.stopped);
   bool add(Map<String, Object?> frozen, Content content, {bool send = true}) {
     final r = SavedRequest(_content(frozen, content));
+    if (send) r.json = _noted(r, true);
     if (!_write([...requests, r])) return false;
     requests.add(r);
     r.wanted = send;
@@ -297,6 +309,7 @@ class Outbox extends ChangeNotifier {
     final next = SavedRequest(_content(frozen, content))..wanted = true;
     final index = requests.indexWhere((r) => r.id == id);
     next.json = _successor(index < 0 ? null : requests[index], next.json);
+    next.json = _noted(next, true);
     final all = [...requests];
     index < 0 ? all.add(next) : all[index] = next;
     if (!_write(all)) return false;
@@ -334,7 +347,9 @@ class Outbox extends ChangeNotifier {
         .where((f) => copyOf(r, f).state == CopyState.stopped)
         .toList();
     if (files.isEmpty && statusOf(r) != RequestStatus.saved) return false;
-    if (!_write(requests)) return false;
+    final json = _noted(r, true);
+    if (!_write(requests, changed: r, json: json)) return false;
+    r.json = json;
     r.wanted = true;
     _starting = true;
     for (final f in files) {
@@ -412,6 +427,8 @@ class Outbox extends ChangeNotifier {
     if (old == null) return false;
     final all = [...requests]
       ..insert(old.index.clamp(0, requests.length), old.request);
+    // Taken back, so it waits for Send.
+    old.request.json = _noted(old.request, false);
     if (!_write(all)) return false;
     old.request.wanted = false;
     old.request.answer = null;
@@ -512,13 +529,12 @@ class Outbox extends ChangeNotifier {
   }
 
   /// The program answers, so what was on its way to it goes again, under the
-  /// same IDs.
+  /// same IDs, and what was to go after that follows.
   void reached() {
     var any = false;
     for (final r in requests) {
-      if (r.handed && !r.delivered && !r.sending && r.answer == null) {
-        any = r.wanted = true;
-      }
+      if (r.delivered || r.sending || r.answer != null) continue;
+      if (r.handed || r.asked && !r.wanted) any = r.wanted = true;
     }
     if (any) _changed();
   }
@@ -530,6 +546,25 @@ class Outbox extends ChangeNotifier {
     }
   }
 
+  /// Whether this request goes without the person once a helper is there: it and
+  /// every one before it, as [_dispatch] sends them.
+  bool goesWhenBack(SavedRequest request) {
+    for (final r in requests) {
+      if (r.channel != request.channel || r.delivered || r.content == null) {
+        continue;
+      }
+      if ((!r.asked && !r.handed) ||
+          r.answer != null ||
+          _editing != null && r.id == _editing ||
+          needsYouCount(r) > 0 ||
+          r.files.any((f) => copyOf(r, f).state != CopyState.ready)) {
+        return false;
+      }
+      if (identical(r, request)) return true;
+    }
+    return false;
+  }
+
   void _dispatch() {
     if (_starting) return;
     final channels = <String>{};
@@ -537,6 +572,7 @@ class Outbox extends ChangeNotifier {
       if (r.delivered || r.content == null) continue;
       // Only the first one of a channel that nobody has received may go.
       final first = channels.add(r.channel);
+      if (_editing != null && r.id == _editing) continue;
       // One that may have arrived goes again only when [reached] asked for it.
       final again = r.handed && r.wanted;
       if (!again && statusOf(r) != RequestStatus.behind) continue;
@@ -550,26 +586,37 @@ class Outbox extends ChangeNotifier {
 
   void _handOver(SavedRequest r) {
     r.wanted = false;
+    // One that left once may have arrived, whatever becomes of this try.
+    final before = r.handed;
     // On disk before it leaves, so a lost answer is never read as not sent.
     final json = _marked(r, true);
     if (!_write(requests, changed: r, json: json)) return;
     r.json = json;
     r.sending = true;
-    _send(r);
+    _send(r, before);
   }
 
-  Future<void> _send(SavedRequest r) async {
+  Future<void> _send(SavedRequest r, bool before) async {
     HostReply? reply;
+    var unsent = false;
     try {
       reply = await onSend!(r.frozen);
+    } on NotSent {
+      unsent = !before;
     } catch (_) {
       reply = null;
     }
     if (_disposed) return;
     r.sending = false;
-    if (reply is RefusedReply || reply is UpdateNeededReply) {
+    if (unsent) {
+      // Not one byte left, so it waits like one that was never handed over.
+      r.json = _marked(r, false);
+      _write(requests);
+    } else if (reply is RefusedReply || reply is UpdateNeededReply) {
       r.answer = reply;
       r.json = _marked(r, false);
+      // Turned down, it does not go again by itself.
+      r.json = _noted(r, false);
       _write(requests);
     } else if (reply != null && reply is! UnreachableReply) {
       final json = _marked(r, true);

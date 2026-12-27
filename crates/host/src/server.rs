@@ -6,6 +6,7 @@ use nix::sys::signal::{Signal, kill};
 use nix::unistd::{Pid, Uid};
 use sandy_core::ports::{Clock, UnixMillis};
 use sandy_core::protocol::{PROTOCOL, RefusalCode, Reply};
+use sandy_core::protocol_chat::BrainState;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::fs::{self};
@@ -101,6 +102,28 @@ impl Drop for Endpoint {
     }
 }
 
+/// How long the program goes on with no app connected and nothing left to do.
+const IDLE: Duration = Duration::from_secs(60);
+
+/// Where this program's file lies, and which file that is.
+fn own_file() -> io::Result<(PathBuf, u64, u64)> {
+    let path = std::env::current_exe()?;
+    let meta = fs::metadata(&path)?;
+    Ok((path, meta.dev(), meta.ino()))
+}
+
+/// Deleted or replaced, as when the app was dragged to the Bin or updated.
+fn file_is_gone((path, dev, ino): &(PathBuf, u64, u64)) -> bool {
+    !fs::metadata(path).is_ok_and(|meta| (meta.dev(), meta.ino()) == (*dev, *ino))
+}
+
+/// Whether work goes on here with nobody there: a sign-in in the browser, or a
+/// job. What cannot be read counts as work.
+fn busy(workspace: &Workspace) -> bool {
+    matches!(workspace.brain().state(), BrainState::SigningIn { .. })
+        || workspace.store.goes_on().unwrap_or(true)
+}
+
 /// Which program this is, and when it was built. A rebuilt or updated one
 /// differs and is later.
 fn build() -> io::Result<(String, u64)> {
@@ -180,7 +203,13 @@ pub fn serve(
     let runtime = runtime_path
         .map(Path::to_path_buf)
         .unwrap_or_else(default_runtime);
+    let program = own_file()?;
     let build = build()?;
+    // Tests wait less.
+    let idle = std::env::var("SANDY_IDLE_MS")
+        .ok()
+        .and_then(|ms| ms.parse().ok())
+        .map_or(IDLE, Duration::from_millis);
     let brain_url = std::env::var("SANDY_BRAIN_URL").ok();
     let open = || open_workspace_with_brain(workspace_path, SystemClock, brain_url.as_deref());
     let held = |error: &io::Error| error.kind() == io::ErrorKind::WouldBlock;
@@ -234,6 +263,8 @@ pub fn serve(
     };
     let active = Arc::new(AtomicUsize::new(0));
     let mut workers = Vec::new();
+    let mut used = Instant::now();
+    let mut looked = used;
     while !stop.load(Ordering::SeqCst) {
         if work
             .thread
@@ -274,7 +305,23 @@ pub fn serve(
             Err(e) => return Err(e),
         }
         workers.retain(|worker| !worker.is_finished());
+        if active.load(Ordering::SeqCst) > 0 {
+            used = Instant::now();
+        }
+        // At once: the reader and the maker went with it, and work done without
+        // them would be stored as a failure.
+        if file_is_gone(&program) {
+            stop.store(true, Ordering::SeqCst);
+        }
+        if looked.elapsed() >= Duration::from_secs(1) {
+            looked = Instant::now();
+            if used.elapsed() >= idle && !busy(&workspace) {
+                stop.store(true, Ordering::SeqCst);
+            }
+        }
     }
+    // Before the connections are waited for, so that no job begins meanwhile.
+    workspace.close();
     drop(listener);
     for worker in workers {
         let _ = worker.join();
@@ -331,6 +378,9 @@ fn connection(
                                 Ok(session) => workspace.submit(&session, &bytes),
                                 Err(code) => Reply::refused(code),
                             };
+                            if workspace.closed() && matches!(reply, Reply::Refused { .. }) {
+                                break 'connection;
+                            }
                             send(&mut stream, &reply)?;
                             started = None;
                         }

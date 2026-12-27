@@ -763,17 +763,17 @@ void main() {
       final store = DraftStore(tempDir());
       await open(tester, store: store);
       // Quick comes first.
-      expect(find.text('Quick'), findsOneWidget);
+      expect(find.text('Quick answer'), findsOneWidget);
       await press(tester, 'pace');
       await press(tester, 'pace-careful');
       await say(tester, 'Read the contract');
       expect(lastSent(host)['pace'], 'careful');
-      expect(find.text('Careful'), findsOneWidget);
+      expect(find.text('Careful answer'), findsOneWidget);
       await tester.pumpWidget(const SizedBox());
 
       host = FakeHost()..brain = free;
       await open(tester, store: DraftStore(store.directory));
-      expect(find.text('Careful'), findsOneWidget);
+      expect(find.text('Careful answer'), findsOneWidget);
       await say(tester, 'Compare the offers');
       expect(
         [
@@ -782,6 +782,35 @@ void main() {
         ].last,
         'careful',
       );
+    });
+
+    // Fault: a first-time reader on 27 December 2026 did not understand the
+    // one word on the button. A phone and large letters have no room for more.
+    testWidgets('the button says more than one word where there is room', (
+      tester,
+    ) async {
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      for (final (size, scale, language, words) in [
+        (const Size(900, 640), 1.0, 'en-US', 'Quick answer'),
+        (const Size(900, 640), 1.0, 'id-ID', 'Jawab cepat'),
+        (const Size(900, 640), 2.0, 'id-ID', 'Cepat'),
+        (const Size(390, 844), 1.0, 'en-US', 'Quick'),
+        (const Size(360, 740), 1.0, 'id-ID', 'Cepat'),
+      ]) {
+        tester.platformDispatcher.textScaleFactorTestValue = scale;
+        await pumpApp(
+          tester,
+          DraftStore(tempDir()),
+          size: size,
+          languages: [language],
+          host: FakeHost()..brain = free,
+        );
+        expect(
+          find.descendant(of: byKey('pace'), matching: find.text(words)),
+          findsOneWidget,
+          reason: '$size $scale $language',
+        );
+      }
     });
 
     // Fault: the app is newer than the program, which refuses a field it does
@@ -1125,7 +1154,7 @@ void main() {
       capture.hear('and the third');
       await tester.pump();
       await chooseLanguage(tester, 'id');
-      expect(find.text('Teliti', skipOffstage: false), findsOneWidget);
+      expect(find.text('Jawab teliti', skipOffstage: false), findsOneWidget);
       expect(find.text('Pakai tulisan ini'), findsOneWidget);
       expect(
         find.textContaining('and the third', findRichText: true),
@@ -1211,6 +1240,45 @@ void main() {
       await tester.tap(byKey('stop'));
       await tester.pump();
       expect(host.controls, ['stop']);
+    });
+
+    // Fault: Sandy is moved or removed while a job runs. Seen in the second
+    // look on 26 December 2026: nothing worked any more, and the window still
+    // counted the seconds beside a Stop that did nothing.
+    testWidgets('without a helper nothing says that Sandy works', (
+      tester,
+    ) async {
+      for (final why in NoHelper.values) {
+        await open(
+          tester,
+          turns: [
+            turn(
+              'm1',
+              'Make the rota',
+              work: running(steps: steps, writing: 'Week one'),
+            ),
+          ],
+        );
+        host.news.add(UnreachableReply(why));
+        await tester.pumpAndSettle();
+        for (final gone in [
+          find.byType(WorkingLine),
+          find.byType(TextCaret),
+          byKey('stop'),
+          find.text('Writing the answer'),
+          find.text('Sandy is thinking'),
+        ]) {
+          expect(gone, findsNothing, reason: '$why');
+        }
+        // What was done until then stays as it stood.
+        expect(find.text('Making Rota.pdf'), findsOneWidget);
+        expect(find.text('9 seconds'), findsOneWidget);
+        expect(find.text('Week one', findRichText: true), findsOneWidget);
+        host.show();
+        await tester.pumpAndSettle();
+        expect(find.byType(WorkingLine), findsOneWidget, reason: '$why');
+        expect(find.text('Writing the answer'), findsOneWidget);
+      }
     });
 
     // Fault: the drive of 26 December 2026. The steps went when the answer was

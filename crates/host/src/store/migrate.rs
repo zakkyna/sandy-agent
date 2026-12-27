@@ -39,6 +39,16 @@ fn digest(text: &str) -> String {
         .collect()
 }
 
+/// The database was written by a newer Sandy. It is not damaged.
+#[derive(Debug)]
+pub struct Newer;
+impl std::fmt::Display for Newer {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("workspace of a newer Sandy")
+    }
+}
+impl std::error::Error for Newer {}
+
 pub fn validate(db: &Connection) -> io::Result<()> {
     let exists: bool = db.query_row("SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='schema_migrations')", [], |r| r.get(0)).map_err(io::Error::other)?;
     if !exists {
@@ -56,6 +66,10 @@ pub fn validate(db: &Connection) -> io::Result<()> {
             .iter()
             .any(|(v, n, sql)| *v == version && *n == name && digest(sql) == applied)
         {
+            // A newer program only ever adds later steps.
+            if MIGRATIONS.iter().all(|(v, ..)| *v < version) {
+                return Err(io::Error::other(Newer));
+            }
             return Err(io::Error::other("incompatible workspace schema"));
         }
     }

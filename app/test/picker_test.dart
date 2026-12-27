@@ -63,6 +63,7 @@ void main() {
     ports: Ports(catalog: catalog),
   );
 
+  // Fault: newer results arrive while a choice is being made.
   testWidgets(
     'keeps the highlighted choice when results arrive in another order',
     (tester) async {
@@ -95,6 +96,7 @@ void main() {
     variant: macOS,
   );
 
+  // Use: an address, a path or a quote with @ or / in it is typed (U36).
   testWidgets('only deliberate typing at a token boundary opens it', (
     tester,
   ) async {
@@ -157,6 +159,7 @@ void main() {
     }
   });
 
+  // Use: something is chosen for a request by typing a part of its name, or with the plus button (U36).
   testWidgets('groups, narrowing, aliases, duplicates and empty results', (
     tester,
   ) async {
@@ -200,6 +203,7 @@ void main() {
     expect(offered(state), ['tool:review@1'], reason: 'every language');
   });
 
+  // Use: a choice is made with the keyboard (U17).
   testWidgets('arrows, Enter and Escape never send or move the caret', (
     tester,
   ) async {
@@ -230,6 +234,7 @@ void main() {
     expect(tester.widget<TextField>(field).focusNode!.hasFocus, isTrue);
   }, variant: macOS);
 
+  // Use: a choice is made with a screen reader (U17).
   testWidgets('screen readers hear the option, its group and the count', (
     tester,
   ) async {
@@ -250,6 +255,7 @@ void main() {
     semantics.dispose();
   }, variant: macOS);
 
+  // Fault: the list is slow, while an input method is still writing (U16).
   testWidgets('delayed results and results during composition', (tester) async {
     catalog = FixtureCatalog(bakerySnapshot, delay: const Duration(seconds: 2));
     final state = await open(tester);
@@ -271,6 +277,7 @@ void main() {
     expect(state.composer.value.composing, const TextRange(start: 1, end: 5));
   });
 
+  // Use: something is chosen for a request by typing a part of its name, or with the plus button (U36).
   testWidgets('Create and Skills lead to their own choices', (tester) async {
     final state = await open(tester);
     await typeKeys(tester, state, '/');
@@ -292,6 +299,7 @@ void main() {
     expect(find.text('Create PDF'), findsOneWidget);
   }, variant: macOS);
 
+  // Use: something is added by touch with the plus button (U36).
   testWidgets('the plus menu picks the same things by touch', (tester) async {
     final state = await open(tester, size: const Size(360, 780));
     await tester.enterText(field, 'Use  today');
@@ -331,27 +339,6 @@ void main() {
     );
   }, variant: TargetPlatformVariant.only(TargetPlatform.android));
 
-  testWidgets('on desktop the plus menu is anchored to its button', (
-    tester,
-  ) async {
-    final state = await open(tester);
-    await tester.tap(find.byKey(const Key('add')));
-    await tester.pumpAndSettle();
-    expect(find.byType(BottomSheet), findsNothing);
-    final menu = tester.getRect(find.byKey(const Key('menu-list')));
-    final button = tester.getRect(find.byKey(const Key('add')));
-    // Against the button, on whichever side has the room.
-    expect(
-      menu.top - button.bottom < 80 || button.top - menu.bottom < 80,
-      isTrue,
-    );
-    expect(menu.overlaps(button), isFalse);
-    await press(tester, LogicalKeyboardKey.escape);
-    expect(find.byKey(const Key('menu-list')), findsNothing);
-    expect(tester.widget<TextField>(field).focusNode!.hasFocus, isTrue);
-    expect(state.composer.text, isEmpty);
-  }, variant: macOS);
-
   // What was chosen stands against what the host lists now.
 
   Ref menu(String version) =>
@@ -366,6 +353,7 @@ void main() {
     await tester.pumpAndSettle();
   }
 
+  // Fault: something that was chosen is gone before the request is sent.
   testWidgets(
     'a removed skill is marked and blocks Send, also after a restart',
     (tester) async {
@@ -396,6 +384,7 @@ void main() {
     },
   );
 
+  // Fault: something that was chosen changed before the request is sent.
   testWidgets('a changed skill is sent only in the version the person keeps', (
     tester,
   ) async {
@@ -452,6 +441,7 @@ void main() {
     );
   });
 
+  // Fault: something that was chosen is renamed before the request is sent.
   testWidgets('a renamed item keeps its identity and shows the new name', (
     tester,
   ) async {
@@ -480,6 +470,7 @@ void main() {
     expect(state.composer.refs.single.label, 'Menu design');
   });
 
+  // Fault: the list has not arrived.
   testWidgets('an empty catalog judges nothing', (tester) async {
     final state = await open(tester);
     catalog.push(const CatalogSnapshot());
@@ -487,50 +478,5 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Menu layout'), findsOneWidget);
     expect(canSend(tester), isTrue);
-  });
-
-  testWidgets('one line at a time in the header, in both languages', (
-    tester,
-  ) async {
-    for (final (language, unavailable, length, changed) in [
-      (
-        'en-US',
-        'Remove the unavailable item to send.',
-        'One request can hold',
-        'Menu layout has changed since you chose it',
-      ),
-      (
-        'id-ID',
-        'Hapus item yang tidak tersedia agar bisa mengirim.',
-        'Satu permintaan muat',
-        'Menu layout sudah berubah sejak Anda pilih',
-      ),
-    ]) {
-      final state = await open(tester, languages: [language]);
-      final long = 'a' * (maxTextBytes + 1);
-      state.composer.load(
-        Content('$placeholder $placeholder $long', const [], [
-          menu('1'),
-          const Ref.reference('skill', 'skill-stock', '1', 'Stock count'),
-        ]),
-      );
-      state.revoke('skill-stock', '1');
-      await tester.pumpAndSettle();
-      expect(find.text(unavailable), findsOneWidget);
-      expect(find.textContaining(length), findsNothing);
-      expect(find.text(changed), findsNothing);
-
-      state.composer.removeReference(state.composer.refs.last);
-      await tester.pumpAndSettle();
-      expect(find.text(unavailable), findsNothing);
-      expect(find.textContaining(length), findsOneWidget);
-      expect(find.text(changed), findsNothing);
-
-      final at = state.composer.text.length - long.length;
-      state.composer.replaceRange(at, at + long.length, const Content('ok'));
-      await tester.pumpAndSettle();
-      expect(find.textContaining(length), findsNothing);
-      expect(find.text(changed), findsOneWidget);
-    }
   });
 }

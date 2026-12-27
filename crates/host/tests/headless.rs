@@ -6,6 +6,9 @@ use std::process::{Child, Command, Stdio};
 #[path = "common/upload.rs"]
 mod upload;
 
+#[path = "common/maker.rs"]
+mod maker;
+
 #[test]
 fn smoke_reports_an_empty_general_view() {
     let output = Command::new(env!("CARGO_BIN_EXE_sandy-host"))
@@ -74,10 +77,10 @@ fn start_program(
     workspace: &std::path::Path,
     runtime: &std::path::Path,
 ) -> (Host, String) {
-    let mut child = serve(program, workspace, runtime)
-        .stdout(Stdio::piped())
-        .spawn()
-        .unwrap();
+    start_command(&mut serve(program, workspace, runtime))
+}
+fn start_command(command: &mut Command) -> (Host, String) {
+    let mut child = command.stdout(Stdio::piped()).spawn().unwrap();
     let stdout = child.stdout.take().unwrap();
     let child = Host(child);
     let mut line = String::new();
@@ -476,4 +479,191 @@ fn the_host_survives_a_closed_reader() {
     exchange(&path, &upload::message("one", "Hello", None));
     worked(&path, 1);
     assert!(host.0.try_wait().unwrap().is_none());
+}
+
+/// Waits until the program ends by itself, and says that it ended well.
+fn ended(host: &mut Host) {
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    loop {
+        if let Some(status) = host.0.try_wait().unwrap() {
+            assert!(status.success());
+            return;
+        }
+        assert!(std::time::Instant::now() < until, "the program went on");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+}
+
+fn answer() -> maker::Reply {
+    let item = serde_json::json!({"type":"message","role":"assistant",
+        "content":[{"type":"output_text","text":"Banana bread costs Rp45000."}]});
+    maker::Reply::Events(maker::events(&[item], 1, 1))
+}
+
+/// Starts a program that asks the pretend AI, and after `idle` with nobody there
+/// ends.
+fn start_asking(
+    program: &str,
+    workspace: &std::path::Path,
+    runtime: &std::path::Path,
+    ai: &maker::Maker,
+    idle: &str,
+) -> (Host, String) {
+    let mut command = serve(program, workspace, runtime);
+    command
+        .env("SANDY_BRAIN_URL", &ai.url)
+        .env("SANDY_IDLE_MS", idle);
+    start_command(&mut command)
+}
+
+fn asked(ai: &maker::Maker, times: usize) {
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while ai.requests().len() < times {
+        assert!(std::time::Instant::now() < until, "the AI was not asked");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+}
+
+fn finished(socket: &str) {
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while chat(socket)["turns"][0]["work"]["state"] != "finished" {
+        assert!(std::time::Instant::now() < until, "{}", chat(socket));
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+}
+
+// Fault: the app is dragged to the Bin, or replaced, while a job runs.
+#[test]
+fn a_program_whose_file_is_removed_ends_and_the_job_goes_on_later() {
+    let programs = tempfile::tempdir().unwrap();
+    let program = another_build(programs.path(), "installed");
+    let workspace = tempfile::tempdir().unwrap();
+    let runtime = private_runtime();
+    let (left, gone) = std::sync::mpsc::channel();
+    let first = std::sync::atomic::AtomicBool::new(true);
+    let ai = maker::Maker::serve(move |_| {
+        if first.swap(false, std::sync::atomic::Ordering::SeqCst) {
+            maker::Reply::Hold(Vec::new(), left.clone())
+        } else {
+            answer()
+        }
+    });
+    let (mut host, path) = start_asking(&program, workspace.path(), runtime.path(), &ai, "600000");
+    exchange(&path, &upload::message("one", "Hello", None));
+    asked(&ai, 1);
+    std::fs::remove_file(&program).unwrap();
+    ended(&mut host);
+    gone.recv_timeout(std::time::Duration::from_secs(5))
+        .unwrap();
+    assert_eq!(ai.requests().len(), 1, "nothing more is asked");
+    let (_next, path) = start_asking(PROGRAM, workspace.path(), runtime.path(), &ai, "600000");
+    finished(&path);
+    assert_eq!(ai.requests().len(), 2);
+}
+
+// Fault: the same. The reader and the maker go with the app, so work done in the
+// meantime would be stored as a failure.
+#[test]
+fn a_program_whose_file_is_removed_ends_at_once() {
+    let programs = tempfile::tempdir().unwrap();
+    let program = another_build(programs.path(), "installed");
+    let workspace = tempfile::tempdir().unwrap();
+    let runtime = private_runtime();
+    let ai = maker::Maker::serve(|_| answer());
+    let (mut host, _path) = start_asking(&program, workspace.path(), runtime.path(), &ai, "600000");
+    // Just past a second, so that a look made once a second is a long way off.
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    let removed = std::time::Instant::now();
+    std::fs::remove_file(&program).unwrap();
+    ended(&mut host);
+    let took = removed.elapsed();
+    // Looked for once a second it takes about 950 ms. A busy computer has
+    // taken more than 500 ms for the look at once.
+    assert!(took < std::time::Duration::from_millis(800), "{took:?}");
+}
+
+// Fault: from the third look on 27 December 2026. What was sent while Sandy was
+// being replaced was said to be not accepted, and did not go by itself any more.
+#[test]
+fn an_ending_program_refuses_nothing() {
+    for replace in [true, false] {
+        let programs = tempfile::tempdir().unwrap();
+        let program = another_build(programs.path(), "installed");
+        let workspace = tempfile::tempdir().unwrap();
+        let runtime = private_runtime();
+        let (mut host, path) = start_program(&program, workspace.path(), runtime.path());
+        let senders: Vec<_> = (0..8)
+            .map(|_| {
+                let mut stream = UnixStream::connect(&path).unwrap();
+                stream
+                    .set_read_timeout(Some(std::time::Duration::from_secs(5)))
+                    .unwrap();
+                let mut reader = BufReader::new(stream.try_clone().unwrap());
+                stream.write_all(&request("general")).unwrap();
+                assert_eq!(read_reply(&mut reader)["chat"]["channelId"], "general");
+                std::thread::spawn(move || {
+                    while stream.write_all(&request("general")).is_ok() {
+                        let mut line = String::new();
+                        if reader.read_line(&mut line).unwrap_or(0) == 0 {
+                            break;
+                        }
+                        let reply: Value = serde_json::from_str(&line).unwrap();
+                        assert_eq!(reply["chat"]["channelId"], "general", "{reply}");
+                    }
+                })
+            })
+            .collect();
+        if replace {
+            let replacement = another_build(programs.path(), "replacement");
+            std::fs::rename(replacement, &program).unwrap();
+        } else {
+            assert!(
+                Command::new("kill")
+                    .args(["-TERM", &host.0.id().to_string()])
+                    .status()
+                    .unwrap()
+                    .success()
+            );
+        }
+        ended(&mut host);
+        for sender in senders {
+            sender.join().unwrap();
+        }
+    }
+}
+
+// Use: a person quits the app and nothing is left to do.
+#[test]
+fn ends_when_the_app_is_closed_and_nothing_is_left_to_do() {
+    let workspace = tempfile::tempdir().unwrap();
+    let runtime = private_runtime();
+    let ai = maker::Maker::serve(|_| answer());
+    let (mut host, path) = start_asking(PROGRAM, workspace.path(), runtime.path(), &ai, "300");
+    let app = UnixStream::connect(&path).unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(2500));
+    assert!(host.0.try_wait().unwrap().is_none(), "the app is open");
+    drop(app);
+    ended(&mut host);
+    assert!(!std::path::Path::new(&path).exists());
+}
+
+// Use: a person quits the app while Sandy still works for them.
+#[test]
+fn finishes_the_job_before_it_ends_with_the_app_closed() {
+    let workspace = tempfile::tempdir().unwrap();
+    let runtime = private_runtime();
+    let ai = maker::Maker::serve(|_| {
+        let maker::Reply::Events(events) = answer() else {
+            unreachable!()
+        };
+        maker::Reply::Paced(events, std::time::Duration::from_millis(1500))
+    });
+    let (mut host, path) = start_asking(PROGRAM, workspace.path(), runtime.path(), &ai, "300");
+    exchange(&path, &upload::message("one", "Hello", None));
+    asked(&ai, 1);
+    std::thread::sleep(std::time::Duration::from_millis(2000));
+    assert!(host.0.try_wait().unwrap().is_none(), "the job still runs");
+    ended(&mut host);
+    let (_next, path) = start(workspace.path(), runtime.path());
+    assert_eq!(chat(&path)["turns"][0]["work"]["state"], "finished");
 }

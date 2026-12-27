@@ -688,18 +688,18 @@ void main() {
     for (final (language, open, version, did) in [
       (
         'en-US',
-        'Open',
+        'View',
         'Version 2',
         'What Sandy did: read notes.txt and ran a small program 2 times, '
-            'making Ana.pdf. Nothing was sent to anyone except the AI you connected',
+            'making Ana.pdf. Nothing was sent to anyone but the AI service you use',
       ),
       (
         'id-ID',
-        'Buka',
+        'Lihat isinya',
         'Versi 2',
         'Yang Sandy lakukan: membaca notes.txt dan menjalankan program kecil 2 '
             'kali untuk membuat Ana.pdf. Tidak ada yang dikirim ke siapa pun '
-            'selain AI yang Anda hubungkan',
+            'selain layanan AI yang Anda pakai',
       ),
     ]) {
       final (_, opened) = await start(
@@ -771,7 +771,7 @@ void main() {
         ),
       ],
     );
-    expect(find.text('Open'), findsNothing);
+    expect(find.text('View'), findsNothing);
     expect(find.text('Open its folder'), findsNWidgets(3));
   });
 
@@ -863,6 +863,24 @@ void main() {
     host.show(turns: [turn('m1', 'How much?', work: work('running'))]);
     await tester.pump();
     expect(find.text('Sandy is thinking'), findsOneWidget);
+    // Fault: a first-time reader on 27 December 2026 could not tell this
+    // thinking from the one before the step that was done.
+    final read = {'kind': 'read', 'file': 'bill.pdf', 'millis': 1200};
+    host.show(
+      turns: [
+        turn(
+          'm1',
+          'How much?',
+          work: {
+            ...work('running'),
+            'steps': [read],
+          },
+        ),
+      ],
+    );
+    await tester.pump();
+    expect(find.text('Sandy is still thinking'), findsOneWidget);
+    expect(find.text('Sandy is thinking'), findsNothing);
     await tester.tap(byKey('stop'));
     await tester.pump();
     expect(host.controls, ['stop']);

@@ -90,6 +90,7 @@ class GeneralScreenState extends State<GeneralScreen>
   /// message ends, and where the talk does.
   final _openQuestion = GlobalKey(), _madeFiles = GlobalKey();
   final _talk = GlobalKey(), _askedEnd = GlobalKey(), _talkEnd = GlobalKey();
+  final _firstKeptEnd = GlobalKey();
 
   /// Questions a screen reader was told of.
   final _announced = <String>{};
@@ -202,8 +203,11 @@ class GeneralScreenState extends State<GeneralScreen>
   bool _saveFailed = false;
   _Notice? _notice;
 
-  /// The program that does the work could not be started.
-  bool _helperDown = false;
+  /// Why the program that does the work is not there. Null while it is.
+  NoHelper? _noHelper;
+
+  /// Nothing can reach that program until Sandy is opened anew.
+  bool get _nothingArrives => _noHelper != null && _noHelper != NoHelper.failed;
 
   @override
   void initState() {
@@ -595,7 +599,15 @@ class GeneralScreenState extends State<GeneralScreen>
   double _newestTop(double height) {
     if (_newest == null) return 0;
     final talk = _talk.currentContext!.findRenderObject()! as RenderBox;
-    return math.max(_top(_newest!, talk), _top(_askedEnd, talk) - height / 3);
+    final top = _top(_newest!, talk), asked = _top(_askedEnd, talk);
+    // Where nothing can arrive nothing comes after it, so it needs no room
+    // below: one that fits stands whole.
+    if (_noHelper != null &&
+        outbox.requests.isNotEmpty &&
+        asked - top <= height) {
+      return top;
+    }
+    return math.max(top, asked - height / 3);
   }
 
   /// Where a view of this [height] has the end of the talk at its foot, and the
@@ -671,7 +683,8 @@ class GeneralScreenState extends State<GeneralScreen>
       if (!mounted || _view == null) return;
       // What is looked at is not moved by what still changes: an earlier answer
       // that is being written, there or below it, or the box somebody writes in.
-      final row = _keys[(_running ?? _asking)?.messageId];
+      final going = outbox.requests.where(_onItsWay).firstOrNull;
+      final row = _keys[(_running ?? _asking)?.messageId ?? going?.key];
       final piece = row?.currentContext?.findRenderObject() as RenderBox?;
       final first = _writes && _seen(_composerKey, 1)
           ? _boxEnd
@@ -737,9 +750,11 @@ class GeneralScreenState extends State<GeneralScreen>
 
   /// Takes a host update. It never touches what is being written.
   void receive(HostReply reply) {
+    // The first news since the app opened or since there was no helper.
+    final back = _noHelper != null || _chat.brain == null;
     if (reply is UnreachableReply || reply is ChatReply) {
-      final down = reply is UnreachableReply;
-      if (down != _helperDown && mounted) setState(() => _helperDown = down);
+      final why = reply is UnreachableReply ? reply.why : null;
+      if (why != _noHelper && mounted) setState(() => _noHelper = why);
     }
     if (reply is ChatReply && mounted) {
       // Only for who has the newest message in view.
@@ -758,6 +773,18 @@ class GeneralScreenState extends State<GeneralScreen>
         ..shown(reply.turns.map((turn) => turn.messageId))
         ..reached();
       _tellConnected();
+      // What was kept goes now, one after another: the view stands on the one
+      // that goes, and those not sent yet stand below it.
+      final kept = outbox.requests;
+      if (back && sees && kept.length > 1 && _onItsWay(kept.first)) {
+        _first = _key(kept.first.key);
+        _chatScroll.next = (height, _) {
+          final end = _firstKeptEnd.currentContext;
+          if (end == null) return 0;
+          final talk = _talk.currentContext!.findRenderObject()! as RenderBox;
+          return math.max(0, _top(_firstKeptEnd, talk) - height / 3);
+        };
+      }
     }
     final notice = switch (reply) {
       UpdateNeededReply() ||
@@ -1787,7 +1814,8 @@ class GeneralScreenState extends State<GeneralScreen>
         : _filesAway && made != null && made.isNotEmpty
         ? ReadyLine(made, onShow: () => _reveal(_madeFiles.currentContext))
         : null;
-    final running = _running;
+    // Without a helper nothing is at work.
+    final running = _noHelper == null ? _running : null;
     final above = [
       if (leadBack != null)
         Padding(padding: const EdgeInsets.only(bottom: 8), child: leadBack),
@@ -2864,22 +2892,31 @@ class GeneralScreenState extends State<GeneralScreen>
 
   Widget? _noticeView(BuildContext context) {
     final notice = _notice;
-    if (notice == null && !_helperDown) return null;
+    final gone = _noHelper;
+    if (notice == null && gone == null) return null;
     final t = AppLocalizations.of(context);
     final c = SandyColors.of(context);
-    final message = _helperDown
-        ? t.helperDown
-        : switch (notice!) {
-            _Notice.preserved => t.preservedDraft,
-            _Notice.updateNeeded => t.updateNeeded,
-            _Notice.refused => t.refused,
-          };
+    final message = switch (gone) {
+      NoHelper.failed => t.helperDown,
+      NoHelper.newerChats => t.newerChats,
+      NoHelper.moved => t.helperMoved,
+      null => switch (notice!) {
+        _Notice.preserved => t.preservedDraft,
+        _Notice.updateNeeded => t.updateNeeded,
+        _Notice.refused => t.refused,
+      },
+    };
     return Semantics(
       liveRegion: true,
       container: true,
       child: Container(
         margin: const EdgeInsets.only(top: 8),
-        padding: const EdgeInsetsDirectional.fromSTEB(12, 4, 4, 4),
+        padding: EdgeInsetsDirectional.fromSTEB(
+          12,
+          4,
+          _nothingArrives ? 12 : 4,
+          4,
+        ),
         decoration: BoxDecoration(
           color: c.attentionGround,
           borderRadius: BorderRadius.circular(10),
@@ -2896,13 +2933,13 @@ class GeneralScreenState extends State<GeneralScreen>
                 ),
               ),
             ),
-            if (_helperDown)
+            if (gone == NoHelper.failed)
               TextButton(
                 style: TextButton.styleFrom(foregroundColor: c.attention),
                 onPressed: _tryHelperAgain,
                 child: Text(t.retry),
               )
-            else
+            else if (gone == null)
               IconButton(
                 tooltip: t.dismiss,
                 color: c.attention,
@@ -2922,6 +2959,7 @@ class GeneralScreenState extends State<GeneralScreen>
       padding: const EdgeInsets.only(top: 4),
       child: Wrap(
         alignment: WrapAlignment.end,
+        spacing: 8,
         crossAxisAlignment: WrapCrossAlignment.center,
         children: [
           Text(
@@ -2943,7 +2981,7 @@ class GeneralScreenState extends State<GeneralScreen>
   /// Sandy is at work on it as far as the person can tell.
   bool _onItsWay(SavedRequest request) =>
       widget.host != null &&
-      !_helperDown &&
+      _noHelper == null &&
       const {
         RequestStatus.copying,
         RequestStatus.sending,
@@ -2974,7 +3012,13 @@ class GeneralScreenState extends State<GeneralScreen>
             all: _chat.unfolded.contains(('said', request.key)),
             onAll: () => _chat.toggle(('said', request.key)),
           ),
-          SizedBox(key: newest ? _askedEnd : null),
+          SizedBox(
+            key: newest
+                ? _askedEnd
+                : _first == _key(request.key)
+                ? _firstKeptEnd
+                : null,
+          ),
           if (copying.isNotEmpty)
             _Late(
               child: Padding(
@@ -3024,6 +3068,7 @@ class GeneralScreenState extends State<GeneralScreen>
   }) => ChatTurn(
     turn: turn,
     chat: _chat,
+    idle: _noHelper != null,
     room: room,
     onOpen: (file) => _openFiles(turn, file: file),
     onReveal: (file) => _openFiles(turn, file: file, reveal: true),
@@ -3296,6 +3341,7 @@ class GeneralScreenState extends State<GeneralScreen>
       key: ValueKey(request.key),
       outbox: outbox,
       request: request,
+      noHelper: _noHelper != null,
       index: index,
       selected: (_selected[request.key] ?? '').isNotEmpty,
       onSelected: (text) {

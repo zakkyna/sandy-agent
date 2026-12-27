@@ -269,11 +269,18 @@ List<Object?> _nine(bool id) => [
 class _Program extends FakeHost {
   late Uint8List page;
 
+  /// Why a request that is sent finds no program, when set.
+  NoHelper? gone;
+
   @override
-  Future<HostReply> exchange(Map<String, Object?> request) async =>
-      request['operation'] == 'ReadFile' && request['page'] != null
-      ? ArtifactReply(Uint8List.sublistView(page, request['offset']! as int))
-      : super.exchange(request);
+  Future<HostReply> exchange(Map<String, Object?> request) async {
+    if (gone != null && request['operation'] == 'SubmitMessage') {
+      throw const NotSent();
+    }
+    return request['operation'] == 'ReadFile' && request['page'] != null
+        ? ArtifactReply(Uint8List.sublistView(page, request['offset']! as int))
+        : super.exchange(request);
+  }
 }
 
 Future<void> _load(String family, List<String> files) async {
@@ -509,6 +516,16 @@ void main() {
     },
     // Use: a long answer while it is written, with the way down to its end.
     'writing': (tester, stage) async => stage.host.show(turns: writes(stage)),
+    // Fault: a first-time reader on 27 December 2026. A step is done and Sandy
+    // thinks about the next one.
+    'still': (tester, stage) async => stage.host.show(
+      turns: _talk(stage.id, {
+        ...work('running'),
+        'began': now.millisecondsSinceEpoch - 16000,
+        'since': now.millisecondsSinceEpoch - 7000,
+        'steps': _steps,
+      }),
+    ),
     // Use: a job of many steps is watched.
     'nine': (tester, stage) async =>
         stage.host.show(turns: writes(stage, _nine(stage.id))),
@@ -578,6 +595,64 @@ void main() {
         answer(_dues(stage.id), did: const []),
       ),
     ),
+    // Use: a message to pass on to the neighbours, set apart as a quote. Seen in
+    // the trial of the installed app on 26 December 2026.
+    'quote': (tester, stage) async => stage.host.show(
+      turns: _talk(
+        stage.id,
+        work('finished'),
+        answer(
+          stage.id
+              ? 'Ini pesan untuk grup warga:\n\n> Halo tetangga! Minggu ini '
+                    'kita **kerja bakti** bersama.\n>\n> - Sabtu pukul 07.00\n'
+                    '> - Bawa sapu dan sarung tangan\n\n'
+                    'Mau dibuat lebih pendek?'
+              : 'Here is the message for the group:\n\n> Hello neighbours! '
+                    'This week we **clean up** together.\n>\n> - Saturday at '
+                    '7 am\n> - Bring a broom and gloves\n\n'
+                    'Should it be shorter?',
+        ),
+      ),
+    ),
+    // Fault: the three reasons why there is no helper, and what is typed then.
+    // It cannot be started, an older Sandy opens newer chats, or Sandy was moved.
+    for (final (name, why) in const [
+      ('failed', NoHelper.failed),
+      ('newer', NoHelper.newerChats),
+      ('moved', NoHelper.moved),
+    ])
+      name: (tester, stage) async {
+        // A newer Sandy's chats cannot be read, so none is shown.
+        if (why != NoHelper.newerChats) {
+          stage.host.show(turns: _talk(stage.id));
+        }
+        stage.host
+          ..gone = why
+          ..news.add(UnreachableReply(why));
+        await tester.pumpAndSettle();
+        await tester.enterText(
+          find.byKey(const Key('composer')),
+          stage.id ? 'Buat lebih pendek' : 'Make it shorter',
+        );
+        await tester.pump();
+        // With large letters the box stands in the talk.
+        await tester.ensureVisible(find.byKey(const Key('send')));
+        await tester.pump();
+        await tester.tap(find.byKey(const Key('send')));
+      },
+    // Fault: Sandy is moved while a job runs. Seen in the second look on 26
+    // December 2026: what was done stands, nothing works.
+    'moved-working': (tester, stage) async {
+      stage.host.show(
+        turns: _talk(stage.id, {
+          ...work('running'),
+          'began': DateTime.now().millisecondsSinceEpoch - 11000,
+          'steps': _steps,
+        }),
+      );
+      await tester.pumpAndSettle();
+      stage.host.news.add(const UnreachableReply(NoHelper.moved));
+    },
     // Use: somebody turned the search off and looks for the switch.
     'search': (tester, stage) async {
       stage.host

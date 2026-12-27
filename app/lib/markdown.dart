@@ -16,6 +16,16 @@ import 'work.dart' show TextCaret;
 // spaces can be split in one way only. The same holds for the link below.
 final _item = RegExp(r'^(\s*)([-*+•]|\d{1,9}[.)])\s+(\S.*)?$');
 final _divider = RegExp('^\\s*([-*_])(\\s*\\1){2,}\\s*$_caret?\$');
+// The mark of a quoted line. Deeper than [_deepest], marks are shown as written.
+// Before a digit or '=' it compares, as in ">= 90".
+final _quoted = RegExp(r'^\s*>(?![=\d])[ \t]?');
+// With a space before the amount it can be either, as in "> 75" or "> Rp 500".
+// The number of a list is no amount.
+final _amount = RegExp(
+  r'^\s*>[ \t]+(?:\*\*)?[-+−]?(?:(?:\p{Sc}|Rp\.?)[ \t]?)?(?!\d{1,9}[.)]\s)\d',
+  unicode: true,
+);
+const _deepest = 3;
 final _heading = RegExp(r'^#{1,6}\s+(\S.*)?$');
 // A table draws a cell for every column of its head in every row, also where
 // the row is empty, so the cells of one answer are counted together. What is
@@ -130,13 +140,11 @@ class AnswerText extends StatefulWidget {
     if (!finished) style = style.copyWith(color: c.muted);
     final strong = style.copyWith(fontWeight: FontWeight.w600);
     final mono = style.copyWith(fontFamily: monoFamily, fontSize: 13);
-    final blocks = <Widget>[];
     final lines = source.replaceAll('\r\n', '\n').split('\n');
-    final paragraph = <String>[];
     var room = _maxCells;
     // One width for every number of the answer, wide enough for the longest.
     final longest = lines.fold('', (longest, line) {
-      final mark = _item.firstMatch(line)?[2] ?? '';
+      final mark = _item.firstMatch(line.replaceFirst(_quoted, ''))?[2] ?? '';
       return mark.length > longest.length && mark.startsWith(RegExp(r'\d'))
           ? mark
           : longest;
@@ -171,12 +179,6 @@ class AnswerText extends StatefulWidget {
         ),
       ),
     );
-    void flush() {
-      if (paragraph.isEmpty) return;
-      blocks.add(rich(paragraph.join('\n'), style));
-      paragraph.clear();
-    }
-
     List<String> cells(String line) {
       var row = line.trim();
       if (row.startsWith('|')) row = row.substring(1);
@@ -193,108 +195,159 @@ class AnswerText extends StatefulWidget {
       child: Text(code.join('\n').replaceAll(_caret, ''), style: mono),
     );
 
-    for (var i = 0; i < lines.length; i++) {
-      final line = lines[i];
-      if (line.trimLeft().startsWith('```')) {
-        flush();
-        final code = <String>[];
-        for (i++; i < lines.length; i++) {
-          if (lines[i].trimLeft().startsWith('```')) break;
-          code.add(lines[i]);
-        }
-        blocks.add(plain(code));
-      } else if (line.contains('|') &&
-          i + 1 < lines.length &&
-          lines[i + 1].contains('|') &&
-          lines[i + 1].contains('-') &&
-          _rule.hasMatch(lines[i + 1])) {
-        flush();
-        final head = cells(line);
-        final rows = <List<String>>[head];
-        final start = i;
-        for (i += 2; i < lines.length && lines[i].contains('|'); i++) {
-          rows.add(cells(lines[i]));
-        }
-        i--;
-        final size = head.length * rows.length;
-        if (size > room) {
-          blocks.add(plain(lines.sublist(start, i + 1)));
-          continue;
-        }
-        room -= size;
-        blocks.add(
-          _WideTable(
-            Table(
-              defaultColumnWidth: const IntrinsicColumnWidth(),
-              border: TableBorder(
-                horizontalInside: BorderSide(color: c.line),
-                bottom: BorderSide(color: c.line),
-              ),
-              children: [
-                for (final (r, row) in rows.indexed)
-                  TableRow(
-                    children: [
-                      for (var n = 0; n < head.length; n++)
-                        Padding(
-                          padding: const EdgeInsetsDirectional.fromSTEB(
-                            0,
-                            6,
-                            20,
-                            6,
-                          ),
-                          child: rich(
-                            // Nothing at all cannot be marked, and its column
-                            // would be missing where the table is copied.
-                            n < row.length && row[n] != '' ? row[n] : ' ',
-                            r == 0 ? strong : style,
-                          ),
-                        ),
-                    ],
-                  ),
-              ],
-            ),
-          ),
-        );
-      } else if (_divider.hasMatch(line)) {
-        flush();
-        blocks.add(
-          const Padding(
-            padding: EdgeInsets.symmetric(vertical: 8),
-            child: Divider(),
-          ),
-        );
-      } else if (_item.firstMatch(line) case final match?) {
-        flush();
-        final mark = match[2]!;
-        final number = RegExp(r'^\d').hasMatch(mark);
-        blocks.add(
-          Padding(
-            padding: EdgeInsetsDirectional.only(
-              start: match[1]!.length >= 2 ? 24 : 0,
-            ),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                SizedBox(
-                  width: number ? column : 24,
-                  child: Text(number ? mark : '•', style: style),
-                ),
-                Expanded(child: rich(match[3] ?? '', style)),
-              ],
-            ),
-          ),
-        );
-      } else if (_heading.firstMatch(line) case final match?) {
-        flush();
-        blocks.add(rich(match[1] ?? '', strong));
-      } else if (line.trim().isEmpty) {
-        flush();
-      } else {
-        paragraph.add(line);
+    List<Widget> read(List<String> lines, int depth) {
+      final blocks = <Widget>[];
+      final paragraph = <String>[];
+      void flush() {
+        if (paragraph.isEmpty) return;
+        blocks.add(rich(paragraph.join('\n'), style));
+        paragraph.clear();
       }
+
+      for (var i = 0; i < lines.length; i++) {
+        final line = lines[i];
+        if (line.trimLeft().startsWith('```')) {
+          flush();
+          final code = <String>[];
+          for (i++; i < lines.length; i++) {
+            if (lines[i].trimLeft().startsWith('```')) break;
+            code.add(lines[i]);
+          }
+          blocks.add(plain(code));
+        } else if (depth < _deepest && _quoted.hasMatch(line)) {
+          final quoted = [line.replaceFirst(_quoted, '')];
+          var end = i + 1;
+          while (end < lines.length && _quoted.hasMatch(lines[end])) {
+            quoted.add(lines[end++].replaceFirst(_quoted, ''));
+          }
+          final written = lines.sublist(i, end);
+          // Marks without a word quote nothing, and before amounts alone they
+          // may compare, so they are shown.
+          final words = written.any(
+            (line) =>
+                line.replaceFirst(_quoted, '').trim().isNotEmpty &&
+                !_amount.hasMatch(line),
+          );
+          if (!words) paragraph.addAll(written);
+          i = end - 1;
+          if (!words) continue;
+          flush();
+          blocks.add(
+            Container(
+              key: const ValueKey('quote'),
+              padding: const EdgeInsetsDirectional.only(start: 12),
+              decoration: BoxDecoration(
+                border: BorderDirectional(
+                  start: BorderSide(color: c.muted, width: 2),
+                ),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  for (final (n, block) in read(quoted, depth + 1).indexed)
+                    Padding(
+                      padding: EdgeInsets.only(top: n == 0 ? 0 : 8),
+                      child: block,
+                    ),
+                ],
+              ),
+            ),
+          );
+        } else if (line.contains('|') &&
+            i + 1 < lines.length &&
+            lines[i + 1].contains('|') &&
+            lines[i + 1].contains('-') &&
+            _rule.hasMatch(lines[i + 1])) {
+          flush();
+          final head = cells(line);
+          final rows = <List<String>>[head];
+          final start = i;
+          for (i += 2; i < lines.length && lines[i].contains('|'); i++) {
+            rows.add(cells(lines[i]));
+          }
+          i--;
+          final size = head.length * rows.length;
+          if (size > room) {
+            blocks.add(plain(lines.sublist(start, i + 1)));
+            continue;
+          }
+          room -= size;
+          blocks.add(
+            _WideTable(
+              Table(
+                defaultColumnWidth: const IntrinsicColumnWidth(),
+                border: TableBorder(
+                  horizontalInside: BorderSide(color: c.line),
+                  bottom: BorderSide(color: c.line),
+                ),
+                children: [
+                  for (final (r, row) in rows.indexed)
+                    TableRow(
+                      children: [
+                        for (var n = 0; n < head.length; n++)
+                          Padding(
+                            padding: const EdgeInsetsDirectional.fromSTEB(
+                              0,
+                              6,
+                              20,
+                              6,
+                            ),
+                            child: rich(
+                              // Nothing at all cannot be marked, and its column
+                              // would be missing where the table is copied.
+                              n < row.length && row[n] != '' ? row[n] : ' ',
+                              r == 0 ? strong : style,
+                            ),
+                          ),
+                      ],
+                    ),
+                ],
+              ),
+            ),
+          );
+        } else if (_divider.hasMatch(line)) {
+          flush();
+          blocks.add(
+            const Padding(
+              padding: EdgeInsets.symmetric(vertical: 8),
+              child: Divider(),
+            ),
+          );
+        } else if (_item.firstMatch(line) case final match?) {
+          flush();
+          final mark = match[2]!;
+          final number = RegExp(r'^\d').hasMatch(mark);
+          blocks.add(
+            Padding(
+              padding: EdgeInsetsDirectional.only(
+                start: match[1]!.length >= 2 ? 24 : 0,
+              ),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  SizedBox(
+                    width: number ? column : 24,
+                    child: Text(number ? mark : '•', style: style),
+                  ),
+                  Expanded(child: rich(match[3] ?? '', style)),
+                ],
+              ),
+            ),
+          );
+        } else if (_heading.firstMatch(line) case final match?) {
+          flush();
+          blocks.add(rich(match[1] ?? '', strong));
+        } else if (line.trim().isEmpty) {
+          flush();
+        } else {
+          paragraph.add(line);
+        }
+      }
+      flush();
+      return blocks;
     }
-    flush();
-    return blocks;
+
+    return read(lines, 0);
   }
 
   static List<InlineSpan> _spans(String words, TextStyle mono, bool caret) {

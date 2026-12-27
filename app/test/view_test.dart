@@ -67,6 +67,34 @@ Map<String, Object?> running({
   Map<String, Object?>? doing,
 }) => {...work('running', doing: doing), 'steps': done, 'writing': ?writing};
 
+/// A program that is not there while [gone] says why, and then takes each
+/// request that reaches it.
+class _Later extends FakeHost {
+  NoHelper? gone;
+  final receipts = <(String, Completer<HostReply>)>[];
+
+  /// The words of the requests that reached it, in their order.
+  List<String> get got => [for (final (words, _) in receipts) words];
+
+  @override
+  Future<HostReply> exchange(Map<String, Object?> request) async {
+    if (gone case final why?) {
+      news.add(UnreachableReply(why));
+      throw const NotSent();
+    }
+    if (request['operation'] != 'SubmitMessage') return super.exchange(request);
+    final answer = Completer<HostReply>();
+    receipts.add((
+      ((request['parts']! as List).single as Map)['text']! as String,
+      answer,
+    ));
+    return answer.future;
+  }
+
+  /// The newest request that reached it is stored as [id].
+  void take(String id) => receipts.last.$2.complete(SentReply('c-$id', id));
+}
+
 /// So many finished steps, of three kinds in turn.
 List<Object?> finished(int count) => [
   for (var i = 0; i < count; i++)
@@ -925,6 +953,233 @@ void main() {
       await say(tester, 'Twelve tips');
       await open(tester, size, talk(), store: DraftStore(store.directory));
       expect(under(tester), closeTo(place!, .01), reason: '$size');
+    }
+  });
+
+  // Fault: the trial of the installed app on 26 December 2026. After an update
+  // the chat opened on an older, long answer, so the last request and what
+  // became of it looked lost.
+  testWidgets('a job that goes on by itself is seen after a long answer', (
+    tester,
+  ) async {
+    final older = [
+      turn(
+        'm0',
+        'Request 0',
+        work: work('finished'),
+        reply: answer(words('old', 40)),
+      ),
+    ];
+    List<Object?> now(String id, Map<String, Object?> work, [Object? reply]) =>
+        [
+          ...older,
+          {...turn(id, 'Twelve tips', work: work), 'reply': ?reply},
+        ];
+    Future<void> follows(Size size, String id, String why) async {
+      for (final next in [
+        now(id, work('running')),
+        now(id, work('finished'), answer(words('plan', 9))),
+      ]) {
+        host.show(turns: next);
+        await tester.pump();
+        await tester.pump(const Duration(seconds: 1));
+        expect(under(tester), inInclusiveRange(16, 48), reason: why);
+      }
+      expect(part(0).hitTestable(), findsOneWidget, reason: why);
+    }
+
+    for (final size in sizes) {
+      for (final how in const ['interrupted', 'pending']) {
+        await open(tester, size, now('m1', work(how)));
+        expect(under(tester), inInclusiveRange(16, 48), reason: '$how $size');
+        await follows(size, 'm1', '$how $size');
+      }
+      // A request that is kept goes out just after opening.
+      final store = DraftStore(tempDir());
+      host.receipt = Completer();
+      await open(tester, size, older, store: store);
+      await say(tester, 'Twelve tips');
+      host.receipt = Completer();
+      await open(tester, size, older, store: DraftStore(store.directory));
+      final request = host.asked.lastWhere(
+        (r) => r['operation'] == 'SubmitMessage',
+      );
+      host.receipt.complete(SentReply('${request['commandId']}', 'h1'));
+      await tester.pump();
+      expect(under(tester), inInclusiveRange(16, 48), reason: 'kept $size');
+      await follows(size, 'h1', 'kept $size');
+    }
+  });
+
+  // Fault: the second look on 26 December 2026. Two messages were typed while
+  // nothing could receive them. With the helper there, the first went and was
+  // answered out of sight above the second, which waited for a press.
+  testWidgets('messages kept without a helper go one after another, and the '
+      'view stands on the one at work', (tester) async {
+    const second = 'And the dues';
+    Future<void> settle() async {
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pump();
+    }
+
+    for (final size in sizes) {
+      for (final older in [<Object?>[], talk()]) {
+        // Opened anew, or in the same window once the helper has started.
+        for (final anew in const [true, false]) {
+          final why = '$size, ${older.length} older, anew: $anew';
+          final store = DraftStore(tempDir());
+          var later = _Later()..gone = NoHelper.failed;
+          await pumpApp(tester, store, size: size, host: later);
+          later.news.add(const UnreachableReply(NoHelper.failed));
+          await tester.pumpAndSettle();
+          await say(tester, 'Twelve tips');
+          await settle();
+          await say(tester, second);
+          await settle();
+          if (anew) {
+            await tester.pumpWidget(const SizedBox());
+            later = _Later();
+            await pumpApp(
+              tester,
+              DraftStore(store.directory),
+              size: size,
+              host: later,
+            );
+          }
+          later
+            ..gone = null
+            ..show(turns: older);
+          await settle();
+          void stands(String when) {
+            expect(under(tester), inInclusiveRange(16, 48), reason: when);
+            expect(
+              top(tester, find.text(second)),
+              greaterThan(top(tester, sent)),
+              reason: when,
+            );
+            expect(
+              find.text(second).hitTestable(),
+              findsOneWidget,
+              reason: when,
+            );
+          }
+
+          expect(later.got, ['Twelve tips'], reason: why);
+          stands('on its way, $why');
+          later.take('h1');
+          await settle();
+          // The second goes by itself once the first is stored.
+          expect(later.got, ['Twelve tips', second], reason: why);
+          later.show(
+            turns: [
+              ...older,
+              turn('h1', 'Twelve tips', work: running(done: const [])),
+            ],
+          );
+          await settle();
+          stands('at work, $why');
+          later.show(
+            turns: [
+              ...older,
+              turn(
+                'h1',
+                'Twelve tips',
+                work: running(writing: words('plan', 1)),
+              ),
+            ],
+          );
+          await settle();
+          stands('being answered, $why');
+        }
+      }
+    }
+  });
+
+  // Fault: from the third look on 27 December 2026. The first of the messages
+  // that were kept was long. When it went, the view stood on its first lines,
+  // and what Sandy did with it was cut off below.
+  testWidgets('of a long kept message the end is seen when it goes', (
+    tester,
+  ) async {
+    final long = List.filled(
+      20,
+      'A long line of the first request.',
+    ).join('\n');
+    Future<void> settle() async {
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pump();
+    }
+
+    for (final older in [<Object?>[], talk()]) {
+      final later = _Later()..gone = NoHelper.failed;
+      await pumpApp(
+        tester,
+        DraftStore(tempDir()),
+        size: const Size(800, 632),
+        host: later,
+      );
+      later.news.add(const UnreachableReply(NoHelper.failed));
+      await tester.pumpAndSettle();
+      for (final words in [long, 'Second request']) {
+        await tester.enterText(byKey('composer'), words);
+        // The view follows the box, and Send with it.
+        await tester.pumpAndSettle();
+        await tester.tap(byKey('send'));
+        await settle();
+      }
+      later
+        ..gone = null
+        ..show(turns: older);
+      await settle();
+      expect(later.got, [long]);
+      later.take('h1');
+      await settle();
+      later.show(
+        turns: [
+          ...older,
+          turn('h1', long, work: running(done: const [])),
+        ],
+      );
+      await settle();
+      final view = tester.getRect(chat);
+      final line = tester.getRect(find.textContaining('thinking').first);
+      expect(line.top, greaterThan(view.top));
+      expect(line.bottom, lessThan(view.bottom));
+    }
+  });
+
+  // Fault: the second look on 26 December 2026. The first message, typed on the
+  // empty start screen while nothing could receive it, landed with the top of
+  // its bubble above the view and the whole talk empty below it.
+  testWidgets('the first message stands whole when nothing can receive it', (
+    tester,
+  ) async {
+    final asked = List.filled(4, 'Make the second heading shorter.').join('\n');
+    for (final why in NoHelper.values) {
+      for (final size in [...sizes, const Size(360, 640)]) {
+        for (final language in const ['en-US', 'id-ID']) {
+          final later = _Later()..gone = why;
+          await pumpApp(
+            tester,
+            DraftStore(tempDir()),
+            size: size,
+            host: later,
+            languages: [language],
+          );
+          later.news.add(UnreachableReply(why));
+          await tester.pumpAndSettle();
+          await say(tester, asked);
+          await tester.pump(const Duration(seconds: 1));
+          await tester.pump();
+          expect(
+            top(tester, find.text(asked)),
+            greaterThan(top(tester, chat) + 16),
+            reason: '$why $size $language',
+          );
+        }
+      }
     }
   });
 

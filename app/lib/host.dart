@@ -54,7 +54,8 @@ class SocketHost implements HostClient {
   Future<Object?> _send(Map<String, Object?> request) {
     final lost = _lost;
     final answer = _turn.then((_) {
-      if (lost != _lost) throw const SocketException('The connection was lost');
+      // It waited behind one that lost the connection, and was never written.
+      if (lost != _lost) throw const NotSent();
       return _roundTrip(request);
     });
     _turn = answer.then((_) {}, onError: (_) {});
@@ -62,7 +63,12 @@ class SocketHost implements HostClient {
   }
 
   Future<Object?> _roundTrip(Map<String, Object?> request) async {
-    final socket = _socket ?? await _connect();
+    final Socket socket;
+    try {
+      socket = _socket ?? await _connect();
+    } catch (_) {
+      throw const NotSent();
+    }
     final reply = _reply = Completer<Uint8List>();
     socket.add(utf8.encode('${jsonEncode(request)}\n'));
     try {
@@ -77,11 +83,15 @@ class SocketHost implements HostClient {
   Future<Socket> _connect() async {
     final Socket socket;
     try {
-      socket = await _reach(await launch());
-    } catch (_) {
+      socket = await _reach();
+    } catch (error) {
       // So that the next news is told, even if nothing changed.
       _told = null;
-      if (_updates.hasListener) _updates.add(const UnreachableReply());
+      if (_updates.hasListener) {
+        _updates.add(
+          UnreachableReply(error is NoHelper ? error : NoHelper.failed),
+        );
+      }
       rethrow;
     }
     _socket = socket;
@@ -96,14 +106,19 @@ class SocketHost implements HostClient {
     return socket;
   }
 
-  /// A program that was just found may still be opening its socket.
-  Future<Socket> _reach(String path) async {
-    final address = InternetAddress(path, type: InternetAddressType.unix);
-    final until = DateTime.now().add(const Duration(seconds: 5));
+  /// A program that was just found may still be opening its socket, or end a
+  /// moment later, so it is asked for again on each try.
+  Future<Socket> _reach() async {
+    DateTime? until;
     while (true) {
+      final address = InternetAddress(
+        await launch(),
+        type: InternetAddressType.unix,
+      );
       try {
         return await Socket.connect(address, 0);
       } on SocketException {
+        until ??= DateTime.now().add(const Duration(seconds: 5));
         if (DateTime.now().isAfter(until)) rethrow;
         await Future<void>.delayed(const Duration(milliseconds: 100));
       }
@@ -124,6 +139,7 @@ class SocketHost implements HostClient {
     if (socket != _socket) return;
     _socket = null;
     _lost++;
+    _told = null;
     socket.destroy();
     if (_reply?.isCompleted == false) {
       _reply!.completeError(const SocketException('The connection was lost'));
