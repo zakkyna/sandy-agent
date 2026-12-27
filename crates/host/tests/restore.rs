@@ -329,9 +329,15 @@ fn says_what_could_not_be_kept() {
     std::fs::remove_file(objects.join(lost)).unwrap();
     let odd = add_object(&dst, b"odd file");
     std::fs::set_permissions(objects.join(&odd), std::fs::Permissions::from_mode(0o600)).unwrap();
+    // Misuse: a prepared backup named one file with two sizes, and nothing could be restored
+    // over it any more.
+    rusqlite::Connection::open(dst.join("state/workspace.db"))
+        .unwrap()
+        .execute("INSERT INTO inputs VALUES('a','again','1',99,?1,1)", [&odd])
+        .unwrap();
     let kept = tmp.path().join("kept");
     let out = command(&dst, &archive, &["--keep-as", kept.to_str().unwrap()]);
-    assert_eq!(out["kept_left_out"], 2, "{out}");
+    assert_eq!(out["kept_left_out"], 3, "{out}");
     // Sandy removes what its database does not name, but not this one.
     drop(sandy_host::workspace::open_workspace(&dst, TestClock).unwrap());
     let aside = dst.join(out["set_aside"].as_str().unwrap());
@@ -369,6 +375,10 @@ fn names_that_lead_elsewhere_are_refused() {
         file("/Library", "evil.plist"),
         file("reports", ".."),
         file("reports", "../../evil.plist"),
+        format!(
+            "INSERT INTO inputs VALUES('a','i','1',1,'{}evil',1)",
+            "../".repeat(20)
+        ),
     ] {
         let tmp = tempfile::tempdir().unwrap();
         let src = tmp.path().join("source");
@@ -478,6 +488,14 @@ fn crash_at_swap_keeps_whole_chat() {
     }
 }
 
+fn set_aside(workspace: &Path) -> Vec<std::path::PathBuf> {
+    std::fs::read_dir(workspace)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| path.to_string_lossy().contains("d-"))
+        .collect()
+}
+
 fn killed_at(root: &Path, point: &str) {
     let status = Command::new(std::env::current_exe().unwrap())
         .args(["--exact", "crash_at_swap_keeps_whole_chat", "--nocapture"])
@@ -488,10 +506,11 @@ fn killed_at(root: &Path, point: &str) {
     assert!(!status.success());
 }
 
-// Fault: killed over a damaged chat, a restore left an empty chat, or copies that nothing removed.
+// Fault: killed over a damaged chat, a restore left copies that nothing removed, or the damaged
+// chat under a name that the next restore removes.
 #[test]
 fn killed_over_a_damaged_chat_leaves_one_chat_and_no_copies() {
-    for point in ["after_files", "after_exchange"] {
+    for point in ["after_files", "after_swap"] {
         let tmp = tempfile::tempdir().unwrap();
         let src = tmp.path().join("source");
         let dst = tmp.path().join("destination");
@@ -511,18 +530,18 @@ fn killed_over_a_damaged_chat_leaves_one_chat_and_no_copies() {
                 .query_row("SELECT parts FROM messages", [], |r| r.get(0))
                 .unwrap();
             assert!(parts.contains("new"), "{parts}");
+            // Whatever the next restore can read of it.
+            let [aside] = &set_aside(&dst)[..] else {
+                panic!("not one folder")
+            };
+            assert!(aside.to_string_lossy().contains("damaged-"), "{aside:?}");
         }
 
         let kept = tmp.path().join("kept");
         let out = command(&dst, &archive, &["--keep-as", kept.to_str().unwrap()]);
         assert_eq!(out["status"], "ok", "{out}");
-        let aside: Vec<_> = std::fs::read_dir(&dst)
-            .unwrap()
-            .map(|entry| entry.unwrap().path())
-            .filter(|path| path.to_string_lossy().contains("d-"))
-            .collect();
-        let [aside] = &aside[..] else {
-            panic!("{point}: {aside:?}")
+        let [aside] = &set_aside(&dst)[..] else {
+            panic!("{point}: not one folder")
         };
         assert_eq!(
             std::fs::read(aside.join("state/workspace.db")).unwrap(),
