@@ -22,6 +22,8 @@ const LARGEST: u64 = 100_000_000;
 const SHOWN: u64 = 3;
 /// The sheets of a film that come back, twelve to a picture, as the helper draws them.
 const FILM_SHOWN: u64 = 36;
+const FILM_LIMIT: Duration = Duration::from_secs(900);
+const TOO_LARGE: &str = "Nothing was made: the file is larger than 100 MB.";
 /// One render at a time: each takes much memory.
 static ONE: Mutex<()> = Mutex::new(());
 /// Said when it was stopped after it had to wait for another page: with the
@@ -103,7 +105,7 @@ fn render(
     };
     let failed = |e: std::io::Error| format!("It could not be drawn: {e}");
     let folder = private_folder("sandy-maker").map_err(failed)?;
-    forget_old(&folder);
+    forget_old(&folder, LIMIT * 4);
     // A cache and an output of its own for this render, gone after it.
     let own = tempfile::tempdir_in(&folder).map_err(failed)?;
     let [cache, out, empty] = ["cache", "out", "job"].map(|name| own.path().join(name));
@@ -177,7 +179,7 @@ fn render(
     }
     let size = fs::symlink_metadata(&result).map_err(failed)?;
     if !size.is_file() || size.len() > LARGEST {
-        return Err("Nothing was made: the file is larger than 100 MB.".into());
+        return Err(TOO_LARGE.into());
     }
     Ok((info, fs::read(&result).map_err(failed)?))
 }
@@ -192,6 +194,7 @@ fn film(
         .filter(|p| p.is_file())
         .ok_or("Sandy's maker is missing.")?;
     let folder = private_folder("sandy-film").map_err(|e| e.to_string())?;
+    forget_old(&folder, FILM_LIMIT * 2);
     let own = tempfile::tempdir_in(folder).map_err(|e| e.to_string())?;
     let input = own.path().join("input.pdf");
     let out = own.path().join("out");
@@ -225,16 +228,17 @@ fn film(
                 ("CFFIXED_USER_HOME", &out),
                 ("TMPDIR", &temporary),
             ],
-            limit: Duration::from_secs(900),
+            limit: FILM_LIMIT,
             keep: 100_000,
             whole: 0,
             nice: 0,
         },
-        stop,
+        &Room { stop, out: &out },
     )
     .map_err(|e| format!("Film could not start: {e}"))?;
     match ran.end {
         End::Code(0) => (),
+        End::Stopped if !stop.cancelled() => return Err(TOO_LARGE.into()),
         End::Stopped => return Err("Stopped.".into()),
         End::TimedOut => return Err("Making the film took too long.".into()),
         _ => {
@@ -251,29 +255,59 @@ fn film(
         .map_err(|_| "The finished film could not be checked.")?;
     let size = fs::symlink_metadata(&output).map_err(|e| e.to_string())?;
     if !size.is_file() || size.len() > LARGEST {
-        return Err("Nothing was made: the file is larger than 100 MB.".into());
+        return Err(TOO_LARGE.into());
     }
-    let sheets = (0..)
-        .map_while(|i| fs::read(out.join(format!("sheets-{i}.jpg"))).ok())
+    let bytes = fs::read(output).map_err(|e| e.to_string())?;
+    Ok((info, bytes, sheets(&out)))
+}
+
+/// The pictures of the sheets of a film that the helper left in `out`.
+fn sheets(out: &Path) -> Vec<Picture> {
+    (0..FILM_SHOWN.div_ceil(12))
+        .map(|i| out.join(format!("sheets-{i}.jpg")))
+        // A link could lead to a file that the helper itself may not read.
+        .take_while(|sheet| fs::symlink_metadata(sheet).is_ok_and(|m| m.is_file()))
+        .map_while(|sheet| fs::read(sheet).ok())
         .map(|bytes| Picture {
             name: String::new(),
             media_type: "image/jpeg".into(),
             bytes,
         })
-        .collect();
-    let bytes = fs::read(output).map_err(|e| e.to_string())?;
-    Ok((info, bytes, sheets))
+        .collect()
+}
+
+/// Stops the film when the person does, or when it fills the disk.
+struct Room<'a> {
+    stop: &'a dyn Cancellation,
+    out: &'a Path,
+}
+impl Cancellation for Room<'_> {
+    fn cancelled(&self) -> bool {
+        self.stop.cancelled() || used(self.out) > LARGEST * 2
+    }
+}
+
+/// How many bytes lie in a folder.
+fn used(folder: &Path) -> u64 {
+    let entries = fs::read_dir(folder).into_iter().flatten().flatten();
+    entries
+        .map(|entry| match entry.metadata() {
+            Ok(meta) if meta.is_dir() => used(&entry.path()),
+            Ok(meta) => meta.len(),
+            Err(_) => 0,
+        })
+        .sum()
 }
 
 /// Takes away what a render left when Sandy itself was killed during it.
-fn forget_old(folder: &Path) {
+fn forget_old(folder: &Path, after: Duration) {
     for entry in fs::read_dir(folder).into_iter().flatten().flatten() {
         let old = entry
             .metadata()
             .and_then(|m| m.modified())
             .ok()
             .and_then(|at| SystemTime::now().duration_since(at).ok())
-            .is_some_and(|age| age > LIMIT * 4);
+            .is_some_and(|age| age > after);
         if old {
             let _ = fs::remove_dir_all(entry.path());
         }
@@ -613,7 +647,44 @@ pub(super) fn picture(
 
 #[cfg(test)]
 mod tests {
-    use super::is_svg;
+    use super::*;
+
+    // Misuse: a sound file that took over the helper left a link instead of a picture,
+    // and the file that it led to went to the AI.
+    #[test]
+    fn a_link_is_no_sheet_of_a_film() {
+        let out = tempfile::tempdir().unwrap();
+        let sheet = |i: u64| out.path().join(format!("sheets-{i}.jpg"));
+        for i in 0..5 {
+            fs::write(sheet(i), "sheet").unwrap();
+        }
+        assert_eq!(sheets(out.path()).len(), 3);
+        fs::remove_file(sheet(1)).unwrap();
+        std::os::unix::fs::symlink(sheet(0), sheet(1)).unwrap();
+        assert_eq!(sheets(out.path()).len(), 1);
+    }
+
+    // Fault: a film went on for its whole time while it filled the disk.
+    #[test]
+    fn a_film_that_fills_the_disk_is_stopped() {
+        struct Never;
+        impl Cancellation for Never {
+            fn cancelled(&self) -> bool {
+                false
+            }
+        }
+        let out = tempfile::tempdir().unwrap();
+        fs::create_dir(out.path().join("in")).unwrap();
+        let file = fs::File::create(out.path().join("in/film")).unwrap();
+        let room = Room {
+            stop: &Never,
+            out: out.path(),
+        };
+        file.set_len(LARGEST).unwrap();
+        assert!(!room.cancelled());
+        file.set_len(LARGEST * 3).unwrap();
+        assert!(room.cancelled());
+    }
 
     // Use: drawings as programs and drawing apps write them, and web pages.
     #[test]

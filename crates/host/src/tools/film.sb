@@ -15,8 +15,9 @@
 ; The drawn sheet goes to the encoder as shared graphics memory.
 (allow iokit-open-user-client (iokit-user-client-class "IOSurfaceRootUserClient"))
 ; Each of these was found by leaving it out. The encoder itself, and what checks
-; the certificates of its parts: that one can reach the network, but this run
-; holds no page and no script, only the finished sheets and the sound.
+; the certificates of its parts. That one can reach the network, so a sound file
+; that took over the decoder could send out the sheets of this film through it.
+; It can read nothing else of the person.
 (allow mach-lookup (global-name "com.apple.coremedia.videoencoder") (global-name "com.apple.trustd.agent"))
 ; The list of the Mac's own sound formats: AAC is not found without it.
 (allow mach-lookup (global-name "com.apple.audio.AudioComponentRegistrar"))

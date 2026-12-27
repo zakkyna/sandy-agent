@@ -1114,6 +1114,8 @@ app.run()
 
 // A separate invocation receives only the rendered PDF and an optional soundtrack.
 func makeFilm(pdf path: String, sound: String, output: String, seconds: Double) {
+    // It also ends a helper whose program was killed.
+    DispatchQueue.global().asyncAfter(deadline: .now() + 900) { fail("took too long", 4) }
     guard seconds.isFinite, (0.5...60).contains(seconds), let pdf = PDFDocument(url: URL(fileURLWithPath: path)), pdf.pageCount > 0, pdf.pageCount <= 200, Double(pdf.pageCount) * seconds <= 600, let first = pdf.page(at: 0) else { fail("film needs 1 to 200 sheets and at most 10 minutes") }
     let frames = Int((seconds * Double(pdf.pageCount) * 25).rounded())
     let duration = CMTime(value: Int64(frames), timescale: 25)
