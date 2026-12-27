@@ -373,16 +373,19 @@ fn warming(temp: &Path) -> bool {
         .success()
 }
 
-/// A program with a temporary folder of its own, as after an installation:
-/// macOS has not built its model of text recognition for it.
-fn installed(temp: &Path, runtime: &Path, brain: &str) -> Host {
-    Host::run_with(
+/// A fresh installation with the app open. Like SocketHost, the app keeps its
+/// connection between requests. Without it the idle host quits after a minute,
+/// sometimes in the middle of the first reading or its retry.
+fn installed(temp: &Path, runtime: &Path, brain: &str) -> (Host, UnixStream) {
+    let host = Host::run_with(
         env!("CARGO_BIN_EXE_sandy-host").as_ref(),
         &temp.join("workspace"),
         runtime,
         brain,
         temp,
-    )
+    );
+    let app = UnixStream::connect(&host.socket).unwrap();
+    (host, app)
 }
 
 // Use: the first photo of a person after an installation waited for macOS to
@@ -394,7 +397,7 @@ fn a_new_installation_reads_a_picture_of_its_own_once() {
     let (temp, _, runtime) = folders();
     let temp = temp.path().canonicalize().unwrap();
     let maker = Maker::start([]);
-    let host = installed(&temp, runtime.path(), &maker.url);
+    let (host, app) = installed(&temp, runtime.path(), &maker.url);
     let done = temp.join("sandy-reader/warmed");
     until("it has read its own picture", || {
         // The file is there a moment before what it says.
@@ -402,8 +405,8 @@ fn a_new_installation_reads_a_picture_of_its_own_once() {
     });
     let written = || std::fs::metadata(&done).unwrap().modified().unwrap();
     let first = written();
-    drop(host);
-    let _host = installed(&temp, runtime.path(), &maker.url);
+    drop((app, host));
+    let (_host, _app) = installed(&temp, runtime.path(), &maker.url);
     // Longer than the program waits before it reads.
     std::thread::sleep(Duration::from_secs(6));
     assert_eq!(written(), first);
@@ -419,13 +422,17 @@ fn a_first_reading_that_failed_is_tried_again() {
     let maker = Maker::start([]);
     let cache = temp.join("sandy-reader");
     std::fs::write(&cache, "in the way").unwrap();
-    let _host = installed(&temp, runtime.path(), &maker.url);
+    let (host, _app) = installed(&temp, runtime.path(), &maker.url);
     // Longer than the program waits before it reads.
     std::thread::sleep(Duration::from_secs(6));
     std::fs::remove_file(&cache).unwrap();
     until("it has read its own picture", || {
-        cache.join("warmed").exists().then_some(())
+        std::fs::read(cache.join("warmed"))
+            .ok()
+            .filter(|said| !said.is_empty())
     });
+    assert!(host.turns().is_empty());
+    assert!(maker.requests().is_empty());
 }
 
 // Fault: a person adds a photo while the program still reads its own picture.
@@ -445,7 +452,7 @@ fn a_photo_does_not_wait_for_the_programs_own_picture() {
         .arg(&png));
     let bytes = std::fs::read(&png).unwrap();
     let maker = Maker::start([say("Read.")]);
-    let host = installed(&temp, runtime.path(), &maker.url);
+    let (host, _app) = installed(&temp, runtime.path(), &maker.url);
     until("it reads its own picture", || warming(&temp).then_some(()));
     for offset in (0..bytes.len()).step_by(32768) {
         let end = bytes.len().min(offset + 32768);
@@ -479,7 +486,7 @@ fn reading_its_own_picture_does_not_hold_up_a_stop() {
     let (temp, _, runtime) = folders();
     let temp = temp.path().canonicalize().unwrap();
     let maker = Maker::start([]);
-    let mut host = installed(&temp, runtime.path(), &maker.url);
+    let (mut host, _app) = installed(&temp, runtime.path(), &maker.url);
     until("it reads its own picture", || warming(&temp).then_some(()));
     let stopped = Instant::now();
     ran(Command::new("/bin/kill").arg(host.child.id().to_string()));
