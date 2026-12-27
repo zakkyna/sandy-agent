@@ -5,10 +5,31 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:sandy/draft.dart';
 import 'package:sandy/general.dart';
+import 'package:sandy/l10n/app_localizations_en.dart';
+import 'package:sandy/l10n/app_localizations_id.dart';
 import 'package:sandy/locale.dart';
 import 'package:sandy/main.dart';
 
 import 'support.dart';
+
+// gen-l10n checks syntax. Opening braces alternate between arguments
+// and branch text, including when a branch refers to another argument.
+Set<String> _arguments(String message) {
+  final names = <String>{};
+  final name = RegExp(r'\s*(\w+)');
+  var depth = 0;
+  for (var i = 0; i < message.length; i++) {
+    if (message[i] == '{') {
+      if (depth.isEven) {
+        names.add(name.matchAsPrefix(message, i + 1)![1]!);
+      }
+      depth++;
+    } else if (message[i] == '}') {
+      depth--;
+    }
+  }
+  return names;
+}
 
 void main() {
   // Use: the app opens in the language of the device, or the one chosen (U16).
@@ -43,21 +64,60 @@ void main() {
 
   // Owner: English and Indonesian are first-class (docs/localization.md).
   test('both catalogs have the same keys and placeholders', () {
-    Map<String, List<String>> catalog(String code) {
-      final json = jsonDecode(
-        File('lib/l10n/app_$code.arb').readAsStringSync(),
-      ) as Map<String, Object?>;
-      return {
-        for (final e in json.entries)
-          if (!e.key.startsWith('@'))
-            e.key: [
-              for (final m in RegExp(r'\{(\w+)').allMatches(e.value! as String))
-                m[1]!,
-            ]..sort(),
-      };
+    Map<String, Object?> load(String c) =>
+        jsonDecode(File('lib/l10n/app_$c.arb').readAsStringSync())
+            as Map<String, Object?>;
+    Set<String> keys(Map<String, Object?> m) => {
+      for (final k in m.keys)
+        if (!k.startsWith('@')) k,
+    };
+    Object? types(Map<String, Object?> m, String k) =>
+        ((m['@$k'] as Map?)?['placeholders'] as Map?)?.map(
+          (n, p) => MapEntry(n, (p as Map)['type']),
+        );
+    final en = load('en'), id = load('id');
+    expect(keys(id), keys(en));
+    for (final k in keys(en)) {
+      expect(
+        _arguments(id[k]! as String),
+        _arguments(en[k]! as String),
+        reason: k,
+      );
+      if (id['@$k'] != null && en['@$k'] != null) {
+        expect(types(id, k), types(en, k), reason: k);
+      }
     }
+  });
 
-    expect(catalog('id'), catalog('en'));
+  // Fault: a name used inside just one plural branch must still be checked.
+  test('catalog checks distinguish branch text from arguments', () {
+    expect(_arguments('{n, plural, one{Word} other{{who} said {n} words}}'), {
+      'n',
+      'who',
+    });
+    expect(
+      _arguments('{n, plural, one{Word} other{{n} words}}'),
+      _arguments('{n} kata'),
+    );
+  });
+
+  // Use: both languages show the actual number even with different plural rules.
+  test('simulation counts in English and Indonesian', () {
+    final en = AppLocalizationsEn();
+    final id = AppLocalizationsId();
+    for (final count in [0, 1, 2, 27]) {
+      final people = count == 1 ? 'person' : 'people';
+      final suffix = count == 1 ? '' : 's';
+      expect(en.simYes(count), 'Simulate sending to $count $people');
+      expect(id.simYes(count), 'Simulasikan ke $count orang');
+      expect(
+        en.simEditHidden(count),
+        contains('$count hidden character$suffix'),
+      );
+      expect(id.simEditHidden(count), contains('$count karakter tersembunyi'));
+      expect(en.simEditFiles(count), '$count file$suffix');
+      expect(id.simEditFiles(count), '$count file');
+    }
   });
 
   // Use: the language is switched in one window while a request is half written
