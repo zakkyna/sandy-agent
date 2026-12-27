@@ -485,6 +485,93 @@ void main() {
           await tester.pumpAndSettle();
         }
       },
+    // Use: a person corrects the report for a client the same way each time.
+    for (final name in ['way', 'way-better', 'way-kept', 'ways', 'ways-edit'])
+      name: (tester, stage) async {
+        final id = stage.id;
+        Map<String, Object?> way(
+          String key,
+          (String, String, String) words, {
+          required bool kept,
+        }) => {
+          'wayId': key,
+          'messageId': key == 'report' ? 'm1' : 'm0',
+          'name': words.$1,
+          'when': words.$2,
+          'how': words.$3,
+          'kept': kept,
+          'revision': key,
+          if (name == 'way-better')
+            'replaces': id
+                ? 'Satu baris untuk tiap perubahan.'
+                : 'One line for each change.',
+        };
+        stage.host.news.add(
+          decodeReply({
+            'protocol': {'major': 1, 'minor': 0},
+            'status': 'ok',
+            'chat': {
+              'revision': '1',
+              'brain': ready,
+              'turns': [
+                turn(
+                  'm1',
+                  id
+                      ? 'Yang singkat saja, untuk saya laporkan ke klien. Jangan terkesan AI'
+                      : 'Keep it short, I send this to the client. It should not sound like AI',
+                  work: work('finished'),
+                  reply: answer(
+                    id
+                        ? 'Update hari ini:\n\n- Jadwal bisa dikirim otomatis\n- Berkas lama bisa dicari lagi\n- Login yang kadang gagal sudah beres'
+                        : 'Done today:\n\n- Schedules can be sent on their own\n- Old files can be found again\n- The login that sometimes failed works',
+                  ),
+                ),
+              ],
+              'ways': [
+                if (name.startsWith('ways'))
+                  way(
+                    'meeting',
+                    id
+                        ? (
+                            'Catatan rapat',
+                            'Merapikan catatan rapat',
+                            'Keputusan dulu, lalu siapa mengerjakan apa.',
+                          )
+                        : (
+                            'Meeting notes',
+                            'Tidying notes of a meeting',
+                            'Decisions first, then who does what.',
+                          ),
+                    kept: true,
+                  ),
+                way(
+                  'report',
+                  id
+                      ? (
+                          'Laporan ke klien',
+                          'Laporan perubahan yang dikirim ke klien',
+                          'Singkat, langsung ke isi.\nSatu baris untuk tiap perubahan.\nBahasa sehari-hari, jangan terkesan ditulis AI.',
+                        )
+                      : (
+                          'Report to the client',
+                          'Reports of what changed, sent to the client',
+                          'Short, straight to the point.\nOne line for each change.\nEveryday words, nothing that sounds like AI.',
+                        ),
+                  kept: !{'way', 'way-better'}.contains(name),
+                ),
+              ],
+            },
+          }),
+        );
+        await tester.pumpAndSettle();
+        if (!name.startsWith('ways')) return;
+        await tester.tap(find.byKey(const Key('ways-open')));
+        await tester.pumpAndSettle();
+        if (name == 'ways') return;
+        await tester.pump(const Duration(seconds: 1));
+        await tester.tap(find.byKey(const Key('way-edit-report')).last);
+        await tester.pumpAndSettle();
+      },
     // Use U01: earlier requests and their files can be found again.
     for (final state in [
       'find-files',

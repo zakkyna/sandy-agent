@@ -205,6 +205,48 @@ fn what_an_answer_still_quotes_is_asked_about() {
     assert_eq!(desk.turn(1)["work"]["state"], "needs_permission");
 }
 
+fn way(how: &str) -> Value {
+    json!({"name":"Letter","when":"Letters","how":how})
+}
+/// The person presses Keep on the card `at`.
+fn keep(desk: &desk::Desk, at: usize) {
+    let way = desk.chat()["ways"][at].clone();
+    let reply = desk.request(&json!({"protocol":{"major":1,"minor":0},"operation":"ControlWay","authorityGeneration":"1","wayId":way["wayId"],"control":"keep","seen":way["revision"]}));
+    assert_eq!(reply["status"], "ok", "{reply}");
+}
+
+// Use, U07: what the person kept from a deleted request goes with it. What they kept
+// from a later one, and what that one still proposes, stays as its answer does.
+#[test]
+fn a_kept_way_goes_with_its_request() {
+    let desk = desk::Desk::new();
+    for text in ["First", "Second", "Third"] {
+        desk.ask(text, &[]);
+        let brain = prepared::Prepared::new([
+            prepared::call(
+                "k",
+                "keep_way",
+                json!({"name":text,"when":"Letters","how":text}),
+            ),
+            prepared::say("Done"),
+        ]);
+        sandy_host::agent::run_until_idle(desk.workspace(), &brain, &desk::Bench::default());
+    }
+    keep(&desk, 0);
+    keep(&desk, 1);
+    let id = desk.turn(0)["messageId"].clone();
+    assert_eq!(desk.request(&forget(id))["status"], "ok");
+    let ways = desk.chat()["ways"].clone();
+    let left = |at: usize| {
+        (
+            ways[at]["name"].as_str().unwrap(),
+            ways[at]["kept"].as_bool().unwrap(),
+        )
+    };
+    assert_eq!([left(0), left(1)], [("Second", true), ("Third", false)]);
+    assert!(ways.get(2).is_none());
+}
+
 fn forget(id: Value) -> Value {
     json!({"protocol":{"major":1,"minor":0},"operation":"ForgetRequest","authorityGeneration":"1","channelId":"general","messageId":id})
 }
@@ -409,7 +451,11 @@ fn waiting_question_is_asked_again() {
     let plan = json!({"text":"Do the first again","at":"07:00","days":"daily"});
     sandy_host::agent::run_until_idle(
         desk.workspace(),
-        &prepared::Prepared::new([prepared::call("p", "schedule", plan), search()]),
+        &prepared::Prepared::new([
+            prepared::call("p", "schedule", plan),
+            prepared::call("k", "keep_way", way("First")),
+            search(),
+        ]),
         &desk::Bench::default(),
     );
     let old = desk.answer_to(1, 0, "yes");
@@ -420,7 +466,7 @@ fn waiting_question_is_asked_again() {
     let again = desk.turn(0);
     assert_eq!(again["work"]["state"], "pending");
     assert!(again["work"].get("questions").is_none(), "{again}");
-    let steps = "SELECT (SELECT COUNT(*) FROM steps)+(SELECT COUNT(*) FROM questions)+(SELECT COUNT(*) FROM schedules)";
+    let steps = "SELECT (SELECT COUNT(*) FROM steps)+(SELECT COUNT(*) FROM questions)+(SELECT COUNT(*) FROM schedules)+(SELECT COUNT(*) FROM ways)";
     let steps: i64 = desk.db().query_row(steps, [], |r| r.get(0)).unwrap();
     assert_eq!(steps, 0);
     assert_eq!(desk.request(&old)["status"], "refused");
@@ -473,20 +519,18 @@ fn a_no_still_holds_and_a_yes_is_asked_again() {
     }
 }
 
-// Use, U28: deleting the offering removes its enabled schedule before it is due.
-#[test]
-fn enabled_schedule_does_not_send_after_forgetting() {
-    use sandy_core::ports::UnixMillis;
+fn morning_schedule(
+    desk: &desk::Desk,
+    now: sandy_core::ports::UnixMillis,
+) -> sandy_host::store::Store {
     use sandy_host::{local, store::Store};
-    let desk = desk::Desk::new();
-    let now = UnixMillis(1_800_000_000_000);
     desk.ask("Every morning", &[]);
-    sandy_host::agent::run_until_idle(
-        desk.workspace(),
-        &prepared::Prepared::new([prepared::say("Turn it on")]),
-        &desk::Bench::default(),
-    );
-    let turn = desk.turn(0);
+    let plan = json!({"text":"Good morning","at":"07:00","days":"daily"});
+    let brain = prepared::Prepared::new([
+        prepared::call("p", "schedule", plan),
+        prepared::say("Turn it on"),
+    ]);
+    sandy_host::agent::run_until_idle(desk.workspace(), &brain, &desk::Bench::default());
     let store = Store::open(
         &desk.root().join("state/workspace.db"),
         now,
@@ -494,14 +538,19 @@ fn enabled_schedule_does_not_send_after_forgetting() {
         Box::new(|_| {}),
     )
     .unwrap();
-    let schedule = store
-        .offer(
-            turn["work"]["workId"].as_str().unwrap(),
-            ("Good morning", "07:00", "daily"),
-            local(now),
-        )
-        .unwrap();
-    store.turn_on(&schedule, local(now)).unwrap();
+    let schedule = store.schedules("general").unwrap().remove(0);
+    store.turn_on(&schedule.id, local(now)).unwrap();
+    store
+}
+
+// Use, U28: deleting the offering removes its enabled schedule before it is due.
+#[test]
+fn enabled_schedule_does_not_send_after_forgetting() {
+    use sandy_core::ports::UnixMillis;
+    let desk = desk::Desk::new();
+    let now = UnixMillis(1_800_000_000_000);
+    let store = morning_schedule(&desk, now);
+    let turn = desk.turn(0);
     assert_eq!(
         desk.request(&forget(turn["messageId"].clone()))["status"],
         "ok"
@@ -516,22 +565,11 @@ fn enabled_schedule_does_not_send_after_forgetting() {
 #[test]
 fn a_deleted_message_of_the_clock_is_not_sent_twice() {
     use sandy_core::ports::UnixMillis;
-    use sandy_host::{local, store::Store};
+    use sandy_host::local;
     let desk = desk::Desk::new();
     let now = UnixMillis(1_800_000_000_000);
-    desk.ask("Every morning", &[]);
-    let turn = desk.turn(0);
-    let store = Store::open(
-        &desk.root().join("state/workspace.db"),
-        now,
-        Err(std::io::Error::other("unused")),
-        Box::new(|_| {}),
-    )
-    .unwrap();
-    let work = turn["work"]["workId"].as_str().unwrap();
-    let plan = ("Good morning", "07:00", "daily");
-    let schedule = store.offer(work, plan, local(now)).unwrap();
-    store.turn_on(&schedule, local(now)).unwrap();
+    let store = morning_schedule(&desk, now);
+    let schedule = store.schedules("general").unwrap().remove(0).id;
     let tomorrow = UnixMillis(now.0 + 86_400_000);
     store.due(tomorrow).unwrap();
     assert_eq!(desk.turns().len(), 2);
@@ -550,8 +588,13 @@ fn a_restored_backup_brings_nothing_deleted_back() {
     let word = "uniqueforgetword";
     desk.ask(word, &[("given.txt", word.as_bytes())]);
     desk.ask("Another request", &[]);
-    let brain = prepared::Prepared::new([prepared::say(word), prepared::say("Other answer")]);
+    let brain = prepared::Prepared::new([
+        prepared::call("k", "keep_way", way(word)),
+        prepared::say(word),
+        prepared::say("Other answer"),
+    ]);
     sandy_host::agent::run_until_idle(desk.workspace(), &brain, &desk::Bench::default());
+    keep(&desk, 0);
     let id = desk.turn(0)["messageId"].clone();
     let (root, elsewhere) = (desk.root(), tempfile::tempdir().unwrap());
     let backup = elsewhere.path().join("backup");
@@ -631,4 +674,6 @@ fn a_restored_backup_brings_nothing_deleted_back() {
         (1, 1)
     );
     assert_eq!(count(&other, "messages"), 2);
+    // What the person had kept from it goes with it, and only there.
+    assert_eq!((count(&root, "ways"), count(&other, "ways")), (0, 1));
 }

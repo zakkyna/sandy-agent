@@ -25,11 +25,6 @@ fn desk() -> (Desk, Store) {
     let desk = Desk::new();
     desk.clock.0.store(START, Ordering::SeqCst);
     desk.ask("Please do this for me from now on.", &[]);
-    run_until_idle(
-        desk.workspace(),
-        &Prepared::new([say("Turn it on below.")]),
-        &Bench::default(),
-    );
     let store = open(&desk, |_| {});
     (desk, store)
 }
@@ -39,10 +34,10 @@ fn open(desk: &Desk, hook: impl Fn(&str) + Send + Sync + 'static) -> Store {
     Store::open(&database, UnixMillis(1), unused, Box::new(hook)).unwrap()
 }
 fn offer(desk: &Desk, store: &Store, text: &str, days: &str) -> String {
-    let work = desk.turn(0)["work"]["workId"].as_str().unwrap().to_owned();
-    store
-        .offer(&work, (text, "07:00", days), local(day(0)))
-        .unwrap()
+    let plan = json!({"text":text,"at":"07:00","days":days});
+    let brain = Prepared::new([call("p", "schedule", plan), say("Turn it on below.")]);
+    run_until_idle(desk.workspace(), &brain, &Bench::default());
+    store.schedules("general").unwrap().remove(0).id
 }
 /// What the clock has sent.
 fn sent(desk: &Desk) -> Vec<Value> {
@@ -182,17 +177,69 @@ fn an_address_of_a_schedule_opens_nothing_later() {
     assert!(tools.ran().is_empty());
 }
 
+struct Ids;
+impl sandy_core::ports::IdSource for Ids {
+    fn id(&self, prefix: &str) -> std::io::Result<String> {
+        Ok(format!("{prefix}one"))
+    }
+}
+
+// Fault, U28: the person presses Stop just before a proposal is written down.
+#[test]
+fn a_stopped_job_proposes_nothing() {
+    cancelled_proposal("stopped");
+}
+
+// Fault, U28: a worker was still writing as the person paused the job.
+#[test]
+fn a_paused_job_proposes_nothing() {
+    cancelled_proposal("paused");
+}
+
+fn cancelled_proposal(state: &'static str) {
+    let folder = tempfile::tempdir().unwrap();
+    let root = folder.path().join("workspace");
+    let database = root.join("state/workspace.db");
+    let clock = desk::TestClock(Default::default());
+    let stop = move |at: &str| {
+        if at == "after_begun" {
+            let db = rusqlite::Connection::open(&database).unwrap();
+            let stop = "UPDATE work SET state=?1,revision=revision+1";
+            db.execute(stop, [state]).unwrap();
+        }
+    };
+    let workspace =
+        sandy_host::workspace::open_workspace_with_hook(&root, clock, Ids, stop).unwrap();
+    desk::exchange(&workspace, &desk::message(1, "Teach me a word a day.", &[]));
+    let plan = json!({"text":"Teach me a word.","at":"07:00","days":"daily"});
+    let brain = Prepared::new([call("p", "schedule", plan), say("Turn it on below.")]);
+    run_until_idle(&workspace, &brain, &Bench::default());
+    let chat =
+        json!({"protocol":{"major":1,"minor":0},"operation":"GetChat","channelId":"general"});
+    let chat = desk::exchange(&workspace, &chat)["chat"].clone();
+    assert_eq!(chat["turns"][0]["work"]["state"], state);
+    assert!(chat.get("schedules").is_none(), "{chat}");
+}
+
 // Use, U28: only what the person turned on is sent, and not after they turned it
 // off or deleted it. The free steps of a day bear ten.
 #[test]
 fn only_what_is_turned_on_is_sent() {
     let (desk, store) = desk();
-    let work = desk.turn(0)["work"]["workId"].as_str().unwrap().to_owned();
-    let offer = |text: &str, at, days| store.offer(&work, (text, at, days), local(day(0)));
-    let word = |n| offer(&format!("Teach me {n} words."), "07:00", "daily").unwrap();
-    let ids: Vec<_> = (0..11).map(word).collect();
-    assert_eq!(word(3), ids[3]);
-    assert_eq!(store.schedules("general").unwrap().len(), 11);
+    let plans = (0..11).chain([3]).enumerate().map(|(i, n)| {
+        let plan = json!({"text":format!("Teach me {n} words."),"at":"07:00","days":"daily"});
+        call(&format!("p{i}"), "schedule", plan)
+    });
+    let brain = Prepared::new(plans.chain([say("Choose below.")]));
+    run_until_idle(desk.workspace(), &brain, &Bench::default());
+    let ids: Vec<_> = store
+        .schedules("general")
+        .unwrap()
+        .into_iter()
+        .map(|s| s.id)
+        .collect();
+    assert_eq!(ids.len(), 11);
+    assert_eq!(desk.turn(0)["work"]["state"], "finished");
     store.due(day(1)).unwrap();
     assert!(!store.planned().unwrap());
 
@@ -209,12 +256,6 @@ fn only_what_is_turned_on_is_sent() {
     }
     store.due(day(1)).unwrap();
     assert!(sent(&desk).is_empty() && !store.planned().unwrap());
-
-    let refused = Err(RefusalCode::InvalidRequest);
-    assert_eq!(offer("", "07:00", "daily"), refused);
-    assert_eq!(offer("A word", "7", "daily"), refused);
-    assert_eq!(offer("A word", "07:00", "later"), refused);
-    assert_eq!(offer("A word", "07:00", "2020-01-01"), refused);
 }
 
 // Use, U28: a reminder for one date comes once, also when the computer was off.
@@ -326,6 +367,11 @@ fn invalid_offers_are_returned_to_the_brain() {
     desk.clock.0.store(START, Ordering::SeqCst);
     desk.ask("Remind me about rent.", &[]);
     let brain = Prepared::new([
+        call(
+            "empty",
+            "schedule",
+            json!({"text":"","at":"07:00","days":"daily"}),
+        ),
         call(
             "bad_text",
             "schedule",
@@ -680,11 +726,6 @@ fn scheduled_address_needs_permission() {
         } else {
             desk.ask("Help me.", &[]);
         }
-        run_until_idle(
-            desk.workspace(),
-            &Prepared::new([say("Ready.")]),
-            &Bench::default(),
-        );
         let store = open(&desk, |_| {});
         let address = "https://example.com/route123";
         let id = offer(&desk, &store, &format!("Read {address}"), "daily");

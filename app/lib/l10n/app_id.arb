@@ -446,6 +446,27 @@
   "shareFile": "Bagikan file",
   "freeSteps": "AI gratis hampir habis untuk hari ini: sisa {n, plural, one{{n} langkah} other{{n} langkah}}. Penuh lagi pukul {time}.",
   "freeStepsEmpty": "AI gratis untuk hari ini habis. Permintaan disimpan dan dilanjutkan pukul {time}.",
+  "wayAsk": "Simpan cara ini?",
+  "wayFor": "Untuk: {cases}",
+  "@wayFor": {
+    "placeholders": {
+      "cases": {
+        "type": "String"
+      }
+    }
+  },
+  "wayNote": "Aturan ini ditulis AI, jadi baca dulu. Setelah disimpan, Sandy mengikutinya untuk permintaan serupa. Bisa diubah atau dihapus kapan saja.",
+  "wayKept": "Tersimpan. Sandy mengikutinya untuk permintaan serupa.",
+  "wayKeep": "Simpan",
+  "wayEdit": "Ubah",
+  "waySave": "Simpan perubahan",
+  "wayCancel": "Batal",
+  "wayRules": "Yang harus Sandy lakukan",
+  "wayTitle": "Cara tersimpan",
+  "wayLimit": "Paling banyak 10 cara bisa disimpan. Hapus satu dulu.",
+  "wayReplaces": "Menggantikan yang tersimpan sekarang:",
+  "wayChanged": "Cara ini baru saja berubah. Periksa lagi, lalu tekan sekali lagi.",
+  "wayTooLong": "Paling banyak 800 karakter.",
   "scheduleTitle": "Jadwal",
   "scheduleWork": "Yang Sandy kerjakan",
   "scheduleDaily": "Setiap hari pukul {time}",
@@ -581,6 +602,7 @@
   "forgetAI": "Layanan AI sudah menerima permintaan ini. Sandy tidak bisa menghapusnya di sana.",
   "forgetBackup": "Cadangan yang sudah Anda buat masih memuatnya.",
   "forgetSchedule": "Jadwal dari permintaan ini dan tugasnya yang belum selesai juga akan dihapus.",
+  "forgetWay": "Cara yang Anda simpan dari permintaan ini juga hilang.",
   "forgetDelete": "Hapus selamanya",
   "forgetKeep": "Biarkan",
   "forgetConflict": "Sandy sedang bekerja. Hentikan dulu, atau tunggu.",

@@ -33,6 +33,7 @@ import 'ports.dart';
 import 'progress.dart';
 import 'saved.dart';
 import 'schedules.dart';
+import 'ways.dart';
 import 'sheets.dart';
 import 'theme.dart';
 import 'work.dart';
@@ -1769,6 +1770,17 @@ class GeneralScreenState extends State<GeneralScreen>
   /// Whether something is still to come by the clock.
   bool get _byClock => _chat.schedules.any((one) => one.on);
 
+  /// All kept ways, with the words of [edit] open.
+  void _openWays([Way? edit]) {
+    unawaited(
+      showDialog<void>(
+        context: context,
+        builder: (_) =>
+            WaysPage(chat: _chat, onControl: _controlWay, edit: edit?.id),
+      ),
+    );
+  }
+
   void _openSchedules() {
     unawaited(
       showDialog<void>(
@@ -1942,6 +1954,17 @@ class GeneralScreenState extends State<GeneralScreen>
                 label: t.scheduleTitle,
                 short: narrow,
                 onPressed: _openSchedules,
+              ),
+            ),
+          if (_chat.ways.any((way) => way.kept))
+            TextFieldTapRegion(
+              child: _headerAction(
+                context,
+                key: const Key('ways-open'),
+                icon: Icons.bookmark_border,
+                label: t.wayTitle,
+                short: narrow,
+                onPressed: _openWays,
               ),
             ),
           if (_canFind)
@@ -3361,6 +3384,8 @@ class GeneralScreenState extends State<GeneralScreen>
     filesKey: newest ? _madeFiles : null,
     onAnswer: _answer,
     onSchedule: _controlSchedule,
+    onWay: _controlWay,
+    onEditWay: _openWays,
     onSource: widget.ports.browse,
     share: widget.ports.share,
     onShareFile: widget.ports.share == null
@@ -3435,6 +3460,43 @@ class GeneralScreenState extends State<GeneralScreen>
         address.startsWith(signInSites[maker]!)) {
       await widget.ports.browse?.call(Uri.parse(address));
     }
+  }
+
+  /// The reply is the chat. Why nothing came of it stands on the card.
+  Future<bool> _controlWay(Way way, String control, {String? how}) async {
+    if (!_chat.wayBusy.add(way.id)) return false;
+    _chat.wayErrors.remove(way.id);
+    _chat.schedulesChanged();
+    try {
+      final reply = await widget.host!.exchange(
+        controlWay(
+          authorityGeneration: widget.settings.authorityGeneration,
+          wayId: way.id,
+          control: control,
+          how: how,
+          seen: way.revision,
+        ),
+      );
+      if (reply is ChatReply) {
+        receive(reply);
+        return true;
+      } else {
+        final full = _chat.ways.where((one) => one.kept).length >= 10;
+        _chat.wayErrors[way.id] = switch (reply) {
+          RefusedReply(code: 'conflict') =>
+            control == 'keep' && full && !way.kept && way.replaces == null
+                ? 'limit'
+                : 'changed',
+          _ => 'lost',
+        };
+      }
+    } on Exception {
+      _chat.wayErrors[way.id] = 'lost';
+    } finally {
+      _chat.wayBusy.remove(way.id);
+      if (mounted) _chat.schedulesChanged();
+    }
+    return false;
   }
 
   /// The reply is the chat. Why nothing came of it stands on the card.

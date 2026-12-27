@@ -19,6 +19,7 @@ import 'progress.dart';
 import 'question.dart';
 import 'result.dart';
 import 'schedules.dart';
+import 'ways.dart';
 import 'theme.dart';
 import 'work.dart';
 
@@ -36,11 +37,14 @@ class Chat extends ChangeNotifier {
   final HostClient? host;
   List<ChatEntry> turns = const [];
   List<Schedule> schedules = const [];
+  List<Way> ways = const [];
 
   /// Those whose button was pressed and that have no answer yet, and why
   /// nothing came of a press.
   final scheduleBusy = <String>{};
   final scheduleErrors = <String, String>{};
+  final wayBusy = <String>{};
+  final wayErrors = <String, String>{};
   void schedulesChanged() => notifyListeners();
 
   /// Null until the program has said.
@@ -139,6 +143,7 @@ class Chat extends ChangeNotifier {
     }
     turns = next.turns;
     schedules = next.schedules;
+    ways = next.ways;
     brain = next.brain;
     search = next.search;
     final open = {
@@ -308,6 +313,8 @@ class ChatTurn extends StatelessWidget {
     required this.room,
     required this.onAnswer,
     this.onSchedule,
+    this.onWay,
+    this.onEditWay,
     this.onSource,
     this.share,
     this.onShareFile,
@@ -319,6 +326,8 @@ class ChatTurn extends StatelessWidget {
   });
   final void Function(WorkItem work, Question question, bool yes) onAnswer;
   final void Function(Schedule schedule, String control)? onSchedule;
+  final ControlWay? onWay;
+  final void Function(Way way)? onEditWay;
 
   /// Opens a source in the browser. Null where no page can be opened.
   final ValueChanged<Uri>? onSource;
@@ -381,6 +390,10 @@ class ChatTurn extends StatelessWidget {
     final running = work?.state == 'running';
     final schedules = [
       for (final one in chat.schedules)
+        if (one.messageId == id) one,
+    ];
+    final ways = [
+      for (final one in chat.ways)
         if (one.messageId == id) one,
     ];
     final steps = chat.steps[id];
@@ -504,6 +517,21 @@ class ChatTurn extends StatelessWidget {
                   resting: chat.scheduleBusy.contains(schedule.id),
                   error: scheduleError(t, chat.scheduleErrors[schedule.id]),
                   onControl: (control) => onSchedule?.call(schedule, control),
+                ),
+                gap: 16,
+              ),
+          if (!running)
+            for (final way in ways)
+              below(
+                WayCard(
+                  key: ValueKey(way.id),
+                  way: way,
+                  place: ways.map((one) => one.id).join(','),
+                  resting: chat.wayBusy.contains(way.id),
+                  error: wayError(t, chat.wayErrors[way.id]),
+                  onControl: (way, control, {how}) async =>
+                      await onWay?.call(way, control, how: how) ?? false,
+                  onEdit: () => onEditWay?.call(way),
                 ),
                 gap: 16,
               ),

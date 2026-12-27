@@ -193,13 +193,10 @@ fn a_second_file_of_the_same_name_is_numbered() {
     ]);
     work(&desk, 1, &brain, &Bench::default());
     let shown = brain.shown.lock().unwrap();
-    assert_eq!(
-        shown[0].last(),
-        Some(&Entry::Person {
-            text: "Two".into(),
-            files: vec!["attached/bill (2).txt".into()]
-        })
-    );
+    assert!(shown[0].contains(&Entry::Person {
+        text: "Two".into(),
+        files: vec!["attached/bill (2).txt".into()]
+    }));
     assert_eq!(last_outcome(&shown[1]), &done("second", &[]));
 }
 
@@ -2124,7 +2121,7 @@ fn a_call_that_cannot_run_says_why() {
     };
     assert_eq!(
         words(1),
-        "There is no such tool. The tools are: read_file, write_file, run_program, send_mail, search_web, open_address, post_form, schedule."
+        "There is no such tool. The tools are: read_file, write_file, run_program, send_mail, search_web, open_address, post_form, schedule, keep_way."
     );
     let tail = &unread[unread.len() - 80..];
     assert_eq!(

@@ -388,15 +388,30 @@ impl Workspace {
                 left_out: s.left_out,
             })
             .collect();
+        let all = self.store.ways(&channel_id)?;
+        let ways: Vec<_> = all
+            .iter()
+            .map(|way| sandy_core::protocol_chat::WayView {
+                way_id: way.id.clone(),
+                message_id: way.message_id.clone(),
+                name: way.name.clone(),
+                when: way.cases.clone(),
+                how: way.how.clone(),
+                kept: way.kept,
+                revision: way.revision(&all),
+                replaces: way.replaces(&all).map(|old| old.how.clone()),
+            })
+            .collect();
         // A device compares revisions to see whether its view changed.
         let revision = if turns.is_empty()
             && brain.state == (BrainState::Missing { problem: None })
             && search.state == SearchState::Ask
             && schedules.is_empty()
+            && ways.is_empty()
         {
             "0".into()
         } else {
-            serde_json::to_vec(&(&turns, &brain, &search, &schedules))
+            serde_json::to_vec(&(&turns, &brain, &search, &schedules, &ways))
                 .map(|shown| hex(&shown))
                 .map_err(|_| RefusalCode::StorageUnavailable)?
         };
@@ -407,6 +422,7 @@ impl Workspace {
             brain,
             search: Some(search),
             schedules,
+            ways,
             turns,
         })
     }
@@ -628,6 +644,33 @@ impl Workspace {
                         ScheduleControl::Delete => self.store.delete(&request.schedule_id)?,
                     }
                     self.chat(session, schedule.channel)
+                })();
+                match result {
+                    Ok(chat) => Reply::Chat {
+                        protocol: PROTOCOL,
+                        chat,
+                    },
+                    Err(code) => Reply::refused(code),
+                }
+            }
+            Ok(Request::ControlWay(request)) => {
+                let result = (|| {
+                    self.store
+                        .authorize(session, &request.authority_generation)?;
+                    let way = self.store.way(&request.way_id)?;
+                    let way = way.ok_or(RefusalCode::Unavailable)?;
+                    if !session.grants.contains(&way.channel) {
+                        return Err(RefusalCode::Unavailable);
+                    }
+                    use sandy_core::protocol_control::WayControl;
+                    match request.control {
+                        WayControl::Keep => {
+                            self.store
+                                .keep_way(&way.id, request.how.as_deref(), &request.seen)?
+                        }
+                        WayControl::Delete => self.store.delete_way(&way.id, &request.seen)?,
+                    }
+                    self.chat(session, way.channel)
                 })();
                 match result {
                     Ok(chat) => Reply::Chat {

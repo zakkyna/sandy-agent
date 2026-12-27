@@ -83,6 +83,74 @@ Map<String, Object?> controlSchedule({
   'control': control,
 };
 
+Map<String, Object?> controlWay({
+  required String authorityGeneration,
+  required String wayId,
+  required String control,
+  required String seen,
+  String? how,
+}) => {
+  'protocol': {'major': 1, 'minor': 0},
+  'operation': 'ControlWay',
+  'authorityGeneration': authorityGeneration,
+  'wayId': wayId,
+  'control': control,
+  'how': ?how,
+  'seen': seen,
+};
+
+/// How the person wants a kind of work done: kept, or proposed under the answer
+/// of [messageId].
+class Way {
+  const Way(
+    this.id,
+    this.messageId,
+    this.name,
+    this.cases,
+    this.how, {
+    required this.kept,
+    required this.revision,
+    this.replaces,
+  });
+  final String id, messageId, name, how;
+
+  /// Names what is shown of it. A press counts only for what the person saw.
+  final String revision;
+
+  /// The rules of a kept one of the same name, which go when this one is kept.
+  final String? replaces;
+
+  /// The requests it is for.
+  final String cases;
+  final bool kept;
+}
+
+Way? _keptWay(Object? value) => switch (value) {
+  {
+    'wayId': final String id,
+    'messageId': final String message,
+    'name': final String name,
+    'when': final String cases,
+    'how': final String how,
+    'kept': final bool kept,
+    'revision': final String revision,
+  } =>
+    Way(
+      id,
+      message,
+      name,
+      cases,
+      how,
+      kept: kept,
+      revision: revision,
+      replaces: switch (value) {
+        {'replaces': final String old} => old,
+        _ => null,
+      },
+    ),
+  _ => null,
+};
+
 /// Removes one request. The reply is the chat.
 Map<String, Object?> forgetRequest({
   required String authorityGeneration,
@@ -739,8 +807,10 @@ class ChatReply extends HostReply {
     this.turns = const [],
     this.search,
     this.schedules = const [],
+    this.ways = const [],
   });
   final List<Schedule> schedules;
+  final List<Way> ways;
   final String revision;
 
   /// What a new request has to name. A restore changes it, so that nothing from
@@ -874,6 +944,11 @@ HostReply decodeReply(Object? json) {
             for (final item
                 in ((json['chat'] as Map)['schedules'] as List? ?? const []))
               ?_schedule(item),
+          ],
+          ways: [
+            for (final item
+                in ((json['chat'] as Map)['ways'] as List? ?? const []))
+              ?_keptWay(item),
           ],
         ),
       );

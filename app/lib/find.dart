@@ -333,6 +333,9 @@ class _FindPageState extends State<FindPage> {
             (turn?.work?.steps.isNotEmpty ?? false) ||
             (widget.chat.steps[hit.messageId]?.isNotEmpty ?? false),
         hasSchedule: hasSchedule,
+        hasWay: widget.chat.ways.any(
+          (way) => way.kept && way.messageId == hit.messageId,
+        ),
         hasBackups: widget.hasBackups,
         onForget: widget.onForget,
       ),
@@ -474,6 +477,7 @@ class _ForgetDialog extends StatefulWidget {
     required this.words,
     required this.hasAnswer,
     required this.hasSchedule,
+    required this.hasWay,
     required this.hasBackups,
     required this.onForget,
   });
@@ -481,7 +485,7 @@ class _ForgetDialog extends StatefulWidget {
 
   /// What was asked, to know the request by.
   final String words;
-  final bool hasAnswer, hasSchedule, hasBackups;
+  final bool hasAnswer, hasSchedule, hasWay, hasBackups;
   final Future<HostReply> Function(FoundHit) onForget;
   @override
   State<_ForgetDialog> createState() => _ForgetDialogState();
@@ -543,6 +547,7 @@ class _ForgetDialogState extends State<_ForgetDialog> {
                   : t.forgetBody(t.fileCount(widget.hit.files.length)),
             ),
             if (widget.hasSchedule) Text(t.forgetSchedule),
+            if (widget.hasWay) Text(t.forgetWay),
             if (widget.hasAnswer) Text(t.forgetAI),
             if (widget.hasBackups) Text(t.forgetBackup),
             if (_failed != null)

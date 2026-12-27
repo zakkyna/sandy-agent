@@ -71,8 +71,8 @@ impl Store {
     }
 }
 
-/// Deletes a request with its answer, its files and its schedules, and what newer
-/// jobs of the chat took from it, since those saw its words and could read its
+/// Deletes a request with its answer, its files, its schedules and its ways, and what
+/// newer jobs of the chat took from it, since those saw its words and could read its
 /// files. One that is not over begins anew. One that is over keeps its answer, its
 /// files, what it sent and which steps it took, but not what those steps held.
 pub(crate) fn remove(db: &Connection, id: &str, now: UnixMillis) -> rusqlite::Result<()> {
@@ -112,8 +112,9 @@ pub(crate) fn remove(db: &Connection, id: &str, now: UnixMillis) -> rusqlite::Re
                 "DELETE FROM steps WHERE work_id=?1 AND NOT (speaker='sandy' AND keep IS ?2)",
                 [&*job, journal::SENT],
             )?;
-            // It proposes them again. One that the person turned on is theirs.
+            // It proposes them again. One that the person turned on or kept is theirs.
             db.execute("DELETE FROM schedules WHERE turned_on=0 AND message_id=(SELECT message_id FROM work WHERE id=?1)", [&job])?;
+            db.execute("DELETE FROM ways WHERE kept=0 AND message_id=(SELECT message_id FROM work WHERE id=?1)", [&job])?;
             db.execute("UPDATE work SET state=IIF(state='needs_permission','pending',state),revision=revision+1 WHERE id=?1", [&job])?;
             continue;
         }
@@ -170,6 +171,7 @@ pub(crate) fn remove(db: &Connection, id: &str, now: UnixMillis) -> rusqlite::Re
     )?;
     db.execute("INSERT OR IGNORE INTO forgotten(id,client_message_id,at) SELECT id,client_message_id,?2 FROM messages WHERE id=?1", params![id, now.0 as i64])?;
     db.execute("DELETE FROM schedules WHERE message_id=?1", [id])?;
+    db.execute("DELETE FROM ways WHERE message_id=?1", [id])?;
     db.execute("DELETE FROM messages WHERE id=?1", [id])?;
     Ok(())
 }

@@ -8,10 +8,9 @@ import 'package:material_ui/material_ui.dart';
 import 'client.dart';
 import 'chat.dart';
 import 'l10n/app_localizations.dart';
+import 'offer.dart';
 import 'plus.dart';
 import 'ports.dart';
-import 'question.dart';
-import 'result.dart';
 import 'theme.dart';
 
 String clockTime(String locale, DateTime time) =>
@@ -91,7 +90,7 @@ String clockWords(AppLocalizations t, Clock clock) {
   return missed == null ? words : '$words ${t.scheduleEarlierMissed(missed)}';
 }
 
-class ScheduleCard extends StatefulWidget {
+class ScheduleCard extends StatelessWidget {
   const ScheduleCard({
     super.key,
     required this.schedule,
@@ -118,195 +117,55 @@ class ScheduleCard extends StatefulWidget {
   /// Which cards stand together. When it changes, this one may have moved.
   final String place;
   @override
-  State<ScheduleCard> createState() => _ScheduleCardState();
-}
-
-class _ScheduleCardState extends State<ScheduleCard> {
-  final delay = PressDelay();
-  @override
-  void initState() {
-    super.initState();
-    delay.wait();
-  }
-
-  @override
-  void didUpdateWidget(ScheduleCard old) {
-    super.didUpdateWidget(old);
-    if (old.schedule.id != widget.schedule.id ||
-        old.page != widget.page ||
-        old.place != widget.place) {
-      delay.wait();
-    }
-  }
-
-  @override
-  void dispose() {
-    delay.dispose();
-    super.dispose();
-  }
-
-  @override
   Widget build(BuildContext context) {
     final t = AppLocalizations.of(context), c = SandyColors.of(context);
-    final text = Theme.of(context).textTheme, s = widget.schedule;
-    Widget button(String label, String action) => TextButton(
-      key: Key('schedule-$action-${s.id}'),
-      style: questionButtonStyle(context),
-      onPressed: widget.resting
-          ? null
-          : () {
-              if (delay.ready) widget.onControl(action);
-            },
-      child: Text(label, textAlign: TextAlign.center),
+    final text = Theme.of(context).textTheme, s = schedule;
+    OfferButton button(String label, String action) => OfferButton(
+      'schedule-$action-${s.id}',
+      label,
+      resting ? null : () => onControl(action),
     );
-    final first = button(
-      s.on ? t.scheduleTurnOff : t.scheduleTurnOn,
-      s.on ? 'off' : 'on',
-    );
-    final second = button(
-      s.on || widget.page ? t.scheduleDelete : t.scheduleNo,
-      'delete',
-    );
-    return Paper([
-      Material(
-        color: c.raised,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(20, 16, 20, 16),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      if (MediaQuery.textScalerOf(context).scale(10) < 15)
-                        Padding(
-                          padding: const EdgeInsetsDirectional.only(end: 12),
-                          child: Icon(
-                            Icons.schedule,
-                            size: 24,
-                            color: c.accent,
-                          ),
-                        ),
-                      Expanded(
-                        child: Semantics(
-                          header: true,
-                          child: Text(
-                            whenWords(t, t.localeName, s.days, s.at),
-                            style: text.titleMedium,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 12),
-                  Container(
-                    padding: const EdgeInsets.fromLTRB(12, 8, 12, 10),
-                    decoration: BoxDecoration(
-                      color: c.docket,
-                      borderRadius: BorderRadius.circular(8),
-                    ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        Text(
-                          t.scheduleWork,
-                          style: text.bodySmall!.copyWith(color: c.ink2),
-                        ),
-                        const SizedBox(height: 2),
-                        Text(s.text, style: text.titleMedium),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                  if (!s.on)
-                    Text(
-                      [
-                        t.scheduleOffNote,
-                        if (widget.free) t.scheduleFree,
-                      ].join(' '),
-                      style: text.bodyMedium!.copyWith(color: c.ink2),
-                    ),
-                  if (s.on && s.next != null)
-                    Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Icon(Icons.check, size: 20, color: c.accent),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: Text(
-                            t.scheduleOn(
-                              clockDay(t, s.next!),
-                              clockTime(t.localeName, s.next!),
-                            ),
-                            style: text.bodyMedium!.copyWith(color: c.ink2),
-                          ),
-                        ),
-                      ],
-                    ),
-                  if (s.leftOut != null)
-                    Padding(
-                      padding: const EdgeInsets.only(top: 8),
-                      child: Text(
-                        t.scheduleMissed(
-                          clockDay(t, s.leftOut!),
-                          clockTime(t.localeName, s.leftOut!),
-                        ),
-                        style: text.bodySmall!.copyWith(color: c.muted),
-                      ),
-                    ),
-                ],
-              ),
-            ),
-            CustomPaint(
-              size: const Size.fromHeight(1),
-              painter: TearLine(c.muted),
-            ),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(20, 16, 20, 16),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  LayoutBuilder(
-                    builder: (context, box) =>
-                        box.maxWidth <
-                            MediaQuery.textScalerOf(context).scale(440)
-                        ? Column(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            children: [
-                              first,
-                              const SizedBox(height: 8),
-                              second,
-                            ],
-                          )
-                        : Row(
-                            children: [
-                              Expanded(child: first),
-                              const SizedBox(width: 8),
-                              Expanded(child: second),
-                            ],
-                          ),
-                  ),
-                  if (widget.error != null)
-                    Padding(
-                      padding: const EdgeInsets.only(top: 8),
-                      child: Semantics(
-                        liveRegion: true,
-                        child: Text(
-                          widget.error!,
-                          style: text.bodyMedium!.copyWith(color: c.attention),
-                        ),
-                      ),
-                    ),
-                ],
-              ),
-            ),
-          ],
-        ),
+    return OfferCard(
+      icon: Icons.schedule,
+      title: whenWords(t, t.localeName, s.days, s.at),
+      place: '${s.id} $page $place',
+      error: error,
+      first: button(
+        s.on ? t.scheduleTurnOff : t.scheduleTurnOn,
+        s.on ? 'off' : 'on',
       ),
-    ]);
+      second: button(s.on || page ? t.scheduleDelete : t.scheduleNo, 'delete'),
+      body: [
+        OfferWords(
+          heading: t.scheduleWork,
+          child: Text(s.text, style: text.titleMedium),
+        ),
+        const SizedBox(height: 12),
+        if (!s.on)
+          Text(
+            [t.scheduleOffNote, if (free) t.scheduleFree].join(' '),
+            style: text.bodyMedium!.copyWith(color: c.ink2),
+          ),
+        if (s.on && s.next != null)
+          OfferDone(
+            t.scheduleOn(
+              clockDay(t, s.next!),
+              clockTime(t.localeName, s.next!),
+            ),
+          ),
+        if (s.leftOut != null)
+          Padding(
+            padding: const EdgeInsets.only(top: 8),
+            child: Text(
+              t.scheduleMissed(
+                clockDay(t, s.leftOut!),
+                clockTime(t.localeName, s.leftOut!),
+              ),
+              style: text.bodySmall!.copyWith(color: c.muted),
+            ),
+          ),
+      ],
+    );
   }
 }
 
@@ -328,80 +187,39 @@ class SchedulesPage extends StatelessWidget {
   final ClockPort? clock;
   final Future<void> Function(Schedule, String) onControl;
   @override
-  Widget build(BuildContext context) {
-    final wide = MediaQuery.sizeOf(context).width >= 600;
-    return Dialog(
-      insetPadding: wide ? const EdgeInsets.all(24) : EdgeInsets.zero,
-      shape: wide ? null : const RoundedRectangleBorder(),
-      clipBehavior: Clip.antiAlias,
-      child: SizedBox(
-        width: 640,
-        height: wide ? 640 : double.infinity,
-        child: SafeArea(
-          child: AnimatedBuilder(
-            animation: chat,
-            builder: (context, _) {
-              final t = AppLocalizations.of(context);
-              final all = [
-                ...chat.schedules.where((s) => s.on),
-                ...chat.schedules.where((s) => !s.on),
-              ];
-              return Column(
-                children: [
-                  Row(
-                    children: [
-                      IconButton(
-                        onPressed: () => Navigator.pop(context),
-                        icon: const Icon(Icons.arrow_back),
-                        tooltip: MaterialLocalizations.of(context)
-                            .backButtonTooltip,
-                      ),
-                      Expanded(
-                        child: Text(
-                          t.scheduleTitle,
-                          style: Theme.of(context).textTheme.titleLarge,
-                        ),
-                      ),
-                    ],
-                  ),
-                  Expanded(
-                    child: ListView(
-                      padding: const EdgeInsets.fromLTRB(24, 8, 24, 24),
-                      children: [
-                        for (final (i, s) in all.indexed)
-                          Padding(
-                            padding: EdgeInsets.only(top: i == 0 ? 0 : 16),
-                            child: ScheduleCard(
-                              key: ValueKey(s.id),
-                              schedule: s,
-                              page: true,
-                              place: all.map((s) => s.id).join(','),
-                              free: chat.brain?.free ?? false,
-                              resting: chat.scheduleBusy.contains(s.id),
-                              error: scheduleError(
-                                t,
-                                chat.scheduleErrors[s.id],
-                              ),
-                              onControl: (control) async {
-                                await onControl(s, control);
-                                if (context.mounted && chat.schedules.isEmpty) {
-                                  Navigator.pop(context);
-                                }
-                              },
-                            ),
-                          ),
-                      ],
-                    ),
-                  ),
-                  if (clock case final clock?) OpenAtStart(clock),
-                ],
-              );
+  Widget build(BuildContext context) => OfferPage(
+    changes: chat,
+    title: AppLocalizations.of(context).scheduleTitle,
+    foot: switch (clock) {
+      final clock? => OpenAtStart(clock),
+      null => null,
+    },
+    cards: (context) {
+      final t = AppLocalizations.of(context);
+      final all = [
+        ...chat.schedules.where((s) => s.on),
+        ...chat.schedules.where((s) => !s.on),
+      ];
+      return [
+        for (final s in all)
+          ScheduleCard(
+            key: ValueKey(s.id),
+            schedule: s,
+            page: true,
+            place: all.map((s) => s.id).join(','),
+            free: chat.brain?.free ?? false,
+            resting: chat.scheduleBusy.contains(s.id),
+            error: scheduleError(t, chat.scheduleErrors[s.id]),
+            onControl: (control) async {
+              await onControl(s, control);
+              if (context.mounted && chat.schedules.isEmpty) {
+                Navigator.pop(context);
+              }
             },
           ),
-        ),
-      ),
-    );
-  }
+      ];
+    },
+  );
 }
 
 /// Whether Sandy opens when the computer starts: until it is open after that,

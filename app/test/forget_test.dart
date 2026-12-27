@@ -63,6 +63,28 @@ void main() {
     expect(find.textContaining('There are no files'), findsNothing);
   });
 
+  // Use U07: the person learns that what they kept from it goes too. One that is
+  // only proposed is no loss.
+  testWidgets('says that a kept way goes', (tester) async {
+    for (final (from, kept) in [('m1', true), ('m1', false), ('m2', true)]) {
+      final way = {
+        'wayId': 'way_1',
+        'messageId': from,
+        'name': 'Letter',
+        'when': 'Letters',
+        'how': 'Short.',
+        'kept': kept,
+        'revision': 'r1',
+      };
+      await openForget(tester, ways: [way]);
+      expect(
+        find.textContaining('way you kept'),
+        from == 'm1' && kept ? findsOneWidget : findsNothing,
+      );
+      await tester.pumpWidget(const SizedBox());
+    }
+  });
+
   // Use U07: keeping leaves the request in place.
   testWidgets('keeps the request', (tester) async {
     final host = await openForget(tester);
@@ -233,6 +255,7 @@ Future<ForgetHost> openForget(
   bool scheduled = false,
   List<Object?> runs = const [],
   Ports ports = const Ports(),
+  List<Object?> ways = const [],
 }) async {
   final host = ForgetHost();
   final store = DraftStore(dir ?? tempDir());
@@ -241,6 +264,7 @@ Future<ForgetHost> openForget(
     tester.platformDispatcher.textScaleFactorTestValue = scale;
     addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
   }
+  host.ways = ways;
   if (scheduled) {
     host.schedules.add({
       'scheduleId': 'sch_1',
