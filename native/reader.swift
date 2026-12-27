@@ -1,7 +1,8 @@
 // Sandy's eyes: what macOS can already read. It reads the one file named and
 // writes one JSON object to standard output. sandy-host runs it confined.
 //
-// usage: sandy-reader pdf|text|picture|size <file> | sandy-reader look|page <file> <page>
+// usage: sandy-reader pdf|text|picture|size|film <file> | sandy-reader look|page <file> <page>
+import AVFoundation
 import AppKit
 import ImageIO
 import PDFKit
@@ -146,7 +147,7 @@ if let found = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "SetApplicationIsD
 }
 
 let arguments = CommandLine.arguments
-if arguments.count < 3 { fail("usage: sandy-reader pdf|text|picture|size|look|page <file> [page]") }
+if arguments.count < 3 { fail("usage: sandy-reader pdf|text|picture|size|film|look|page <file> [page]") }
 let url = URL(fileURLWithPath: arguments[2])
 let answer: [String: Any]
 switch arguments[1] {
@@ -216,6 +217,21 @@ case "picture", "size":
             "width": width, "height": height, "picture": jpeg(flat),
             "stored": tag > 1 ? stored : "",
         ]) { _, new in new }
+case "film":
+    // It goes through every stored picture without drawing it: a film that was cut
+    // off can still name all of them at its start.
+    let film = AVURLAsset(url: url)
+    guard film.isPlayable, let track = film.tracks(withMediaType: .video).first,
+        let reader = try? AVAssetReader(asset: film)
+    else { fail("no film that plays") }
+    let pictures = AVAssetReaderTrackOutput(track: track, outputSettings: nil)
+    reader.add(pictures)
+    var count = 0
+    if reader.startReading() {
+        while let next = pictures.copyNextSampleBuffer() { count += CMSampleBufferGetNumSamples(next) }
+    }
+    if count == 0 || reader.status != .completed { fail("it is cut off") }
+    answer = ["pictures": count]
 case "look":
     let number = arguments.count > 3 ? Int(arguments[3]) ?? 1 : 1
     if url.pathExtension.lowercased() == "pdf" {
