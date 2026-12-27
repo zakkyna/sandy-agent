@@ -152,6 +152,39 @@ fn a_first_read_survives_a_kill() {
     }
 }
 
+// Use U42. A long file can be omitted on a later turn with a note.
+#[test]
+fn an_oversized_read_is_left_out_of_the_next_talk_with_a_note() {
+    let desk = Desk::new();
+    let long = "word ".repeat(20_000);
+    ask_long(&desk, "Sum it up", "long.txt", long.as_bytes());
+    let first = Prepared::new([say("Short summary.")]);
+    assert_eq!(work(&desk, 0, &first)["reply"]["text"], "Short summary.");
+    assert!(last_text(&first.shown.lock().unwrap()[0]).len() > 90_000);
+
+    desk.ask("And the title?", &[]);
+    let second = Prepared::new([say("Title.")]);
+    assert_eq!(work(&desk, 1, &second)["reply"]["text"], "Title.");
+
+    let shown = second.shown.lock().unwrap();
+    let talk = &shown[0];
+    let has_person = |t: &str| {
+        talk.iter()
+            .any(|e| matches!(e, Entry::Person { text, .. } if text == t))
+    };
+    assert!(has_person("Sum it up") && has_person("And the title?"));
+    assert!(
+        talk.iter()
+            .any(|e| matches!(e, Entry::Said { text, .. } if text == "Short summary."))
+    );
+    assert!(
+        talk.iter()
+            .all(|e| !matches!(e, Entry::Call(_) | Entry::Outcome { .. }))
+    );
+    assert!(talk.iter().any(|e| matches!(e, Entry::Sandy(_))));
+    assert_eq!(desk.turn(0)["reply"]["text"], "Short summary.");
+}
+
 // Fault: what was read first is more than the model takes. It is sent once
 // more cut, with how to read on, and the job stays with the shorter talk, so
 // that no request is spent on the long one again.

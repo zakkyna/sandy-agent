@@ -176,7 +176,7 @@ fn once(
     let folder = workspace.jobs.join(&job.id);
     let turn = Turn {
         lost: Cell::new(false),
-        short: Cell::new(false),
+        fit: Cell::new(Fit::default()),
         workspace,
         brain,
         tools,
@@ -275,9 +275,67 @@ struct Turn<'a> {
     taken: UnixMillis,
     /// What the brain or a tool said could not be written down.
     lost: Cell<bool>,
-    /// The whole talk was refused and the shorter one taken, which the job stays
-    /// with while it is worked on.
-    short: Cell<bool>,
+    /// What the shorter talk took once the whole one was refused, which the job
+    /// stays with while it is worked on, so that later steps see the same talk.
+    fit: Cell<Fit>,
+}
+
+/// How much of the earlier talk is kept.
+#[derive(Clone, Copy, Default)]
+struct Fit {
+    /// The turn before is only its answer, and the long outcomes of this one are cut.
+    short: bool,
+    /// The earlier turns are held to `PAST_SHORT`, not `PAST_BYTES`.
+    tight: bool,
+    /// How many of the oldest earlier turns go.
+    skip: usize,
+}
+
+/// The most bytes (UTF-8, a proxy for size and not tokens) of the turns before
+/// the current one, and the most once the whole talk was refused.
+const PAST_BYTES: usize = 32_768;
+const PAST_SHORT: usize = 8_192;
+/// Said when earlier turns, or the steps of the turn before, are left out of
+/// what the brain is shown.
+const OMITTED: &str =
+    "Some history is missing. Ask if needed. Do not assume success or permission.";
+
+/// The bytes of what the brain is shown in these entries.
+fn weight(talk: &[Entry]) -> usize {
+    talk.iter()
+        .map(|entry| match entry {
+            Entry::Person { text, files } => {
+                text.len() + files.iter().map(String::len).sum::<usize>()
+            }
+            Entry::Said { text, files, keep } => {
+                text.len()
+                    + files.iter().map(String::len).sum::<usize>()
+                    + keep.as_ref().map_or(0, String::len)
+            }
+            Entry::Call(call) => call.id.len() + call.tool.len() + call.arguments.to_string().len(),
+            Entry::Outcome { call, outcome } => {
+                call.len()
+                    + match outcome {
+                        Outcome::Done {
+                            text,
+                            pictures,
+                            made,
+                            unread,
+                            ..
+                        } => {
+                            text.len()
+                                + pictures
+                                    .iter()
+                                    .map(|p| p.name.len() + p.media_type.len() + p.bytes.len())
+                                    .sum::<usize>()
+                                + made.iter().chain(unread).map(String::len).sum::<usize>()
+                        }
+                        Outcome::Refused(words) => words.len(),
+                    }
+            }
+            Entry::Sandy(words) => words.len(),
+        })
+        .sum()
 }
 
 impl Cancellation for Turn<'_> {
@@ -1446,9 +1504,9 @@ impl Turn<'_> {
         if self.workspace.store.search() == Ok(SearchState::Off) {
             notes.push(Entry::Sandy(SEARCH_OFF.into()));
         }
-        let talk = |short: bool| {
-            let mut talk = self
-                .talk(paths, handed, steps, short)
+        let talk = |fit: Fit| -> Result<(Vec<Entry>, usize), Trouble> {
+            let (mut talk, gone) = self
+                .talk(paths, handed, steps, fit)
                 .map_err(|_| Trouble::Broken)?;
             // Before the steps of this job, which they must not come between.
             let at = talk
@@ -1456,7 +1514,7 @@ impl Turn<'_> {
                 .rposition(|entry| matches!(entry, Entry::Person { .. }))
                 .map_or(0, |at| at + 1);
             talk.splice(at..at, notes.iter().cloned());
-            Ok(talk)
+            Ok((talk, gone))
         };
         let writing = &self.workspace.writing;
         let seen = self.seen(paths, handed);
@@ -1473,16 +1531,31 @@ impl Turn<'_> {
             }
             step
         };
-        let short = self.short.get();
-        let first = talk(short)?;
+        let fit = self.fit.get();
+        let (first, left) = talk(fit)?;
         let mut step = ask(&first);
         // The shorter talk first, and only then the wait. The same talk again
-        // would only be refused again.
-        if !short && matches!(step, Err(Trouble::TooLong | Trouble::Crowded { .. })) {
-            let shorter = talk(true)?;
+        // would only be refused again, and a wait that saves nothing is not
+        // retried. Only a talk that was too long is held to the tighter bound.
+        if !fit.short && matches!(step, Err(Trouble::TooLong | Trouble::Crowded { .. })) {
+            let tight = matches!(step, Err(Trouble::TooLong));
+            let mut less = Fit {
+                short: true,
+                tight,
+                skip: left,
+            };
+            let mut shorter = talk(less)?.0;
+            // Nothing else would change: the oldest earlier turn goes whole. With
+            // none left to drop, the talk stays the same and is not sent again.
+            if tight && shorter == first {
+                less.skip += 1;
+                shorter = talk(less)?.0;
+            }
             if shorter != first {
                 step = ask(&shorter);
-                self.short.set(step.is_ok());
+                if step.is_ok() {
+                    self.fit.set(less);
+                }
             }
         }
         match step {
@@ -1520,49 +1593,53 @@ impl Turn<'_> {
     }
 
     /// The conversation: the job before this one in full, older ones as request,
-    /// answer and file names. `short` makes the one before short too, and cuts
-    /// the long outcomes of this one.
+    /// answer and file names, from the newest back for as long as whole jobs fit.
+    /// `short` leaves out the steps of the one before too, and cuts the long
+    /// outcomes of this one. Return how many of the oldest jobs were left out.
     fn talk(
         &self,
         paths: &Paths,
         handed: &[Handed],
         steps: &[StepRow],
-        short: bool,
-    ) -> Result<Vec<Entry>, RefusalCode> {
+        fit: Fit,
+    ) -> Result<(Vec<Entry>, usize), RefusalCode> {
         let store = &self.workspace.store;
         let asked = store.asked(&self.job, MAX_OLDER + 1)?;
-        let mut talk = Vec::new();
-        for (at, past) in asked.iter().enumerate() {
-            person(past, paths, &mut talk);
-            if past.work_id == self.job.id {
-                in_full(steps, &[], short, NOT_DONE, &mut talk);
-                continue;
-            }
+        let prior = asked
+            .iter()
+            .position(|past| past.work_id == self.job.id)
+            .ok_or(RefusalCode::Unavailable)?;
+        let cap = if fit.tight { PAST_SHORT } else { PAST_BYTES };
+        // Whole earlier jobs, the newest first.
+        let mut older: Vec<Vec<Entry>> = Vec::new();
+        let mut used = 0;
+        let mut cut = false;
+        for at in (fit.skip..prior).rev() {
+            let past = &asked[at];
+            let last = at + 1 == prior;
             let files: Vec<String> = handed
                 .iter()
                 .filter(|file| file.work_id == past.work_id)
                 .filter_map(|file| paths.results.get(&file.id).cloned())
                 .collect();
-            let before = at + 2 == asked.len() && !short;
-            if before {
-                let open = if past.waiting { WAITS } else { NOT_DONE };
-                in_full(&store.steps(&past.work_id)?, &files, false, open, &mut talk);
-            }
-            if past.finished && !before {
-                let text = store
-                    .steps(&past.work_id)?
-                    .into_iter()
-                    .rev()
-                    .find(|step| !step.sandy && !look::compares(step))
-                    .map(|step| step.say)
-                    .unwrap_or_default();
-                talk.push(Entry::Said {
-                    text,
-                    files,
+            let rows = if last || past.finished {
+                store.steps(&past.work_id)?
+            } else {
+                Vec::new()
+            };
+            let end = if past.finished {
+                Entry::Said {
+                    text: rows
+                        .iter()
+                        .rev()
+                        .find(|step| !step.sandy && !look::compares(step))
+                        .map(|step| step.say.clone())
+                        .unwrap_or_default(),
+                    files: files.clone(),
                     keep: None,
-                });
-            } else if !past.finished {
-                talk.push(Entry::Sandy(
+                }
+            } else {
+                Entry::Sandy(
                     if past.stopped {
                         "This was stopped."
                     } else if past.waiting {
@@ -1571,10 +1648,43 @@ impl Turn<'_> {
                         "There was no answer."
                     }
                     .into(),
-                ));
+                )
+            };
+            let mut turn = Vec::new();
+            person(past, paths, &mut turn);
+            if last {
+                let open = if past.waiting { WAITS } else { NOT_DONE };
+                let mut full = turn.clone();
+                in_full(&rows, &files, false, open, &mut full);
+                if !past.finished {
+                    full.push(end.clone());
+                }
+                // A job that is only its answer has no steps to leave out.
+                let more = full.len() > turn.len() + 1;
+                if !fit.short && weight(&full) <= cap {
+                    turn = full;
+                } else {
+                    turn.push(end);
+                    cut = more;
+                }
+            } else {
+                turn.push(end);
             }
+            used += weight(&turn);
+            if used > cap {
+                break;
+            }
+            older.push(turn);
         }
-        Ok(talk)
+        let left = prior - older.len();
+        let mut talk: Vec<Entry> = older.into_iter().rev().flatten().collect();
+        person(&asked[prior], paths, &mut talk);
+        // Said before the steps of this job, which it must not come between.
+        if left > 0 || cut {
+            talk.push(Entry::Sandy(OMITTED.into()));
+        }
+        in_full(steps, &[], fit.short, NOT_DONE, &mut talk);
+        Ok((talk, left))
     }
 
     /// The tools the brain may ask for now.
