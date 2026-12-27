@@ -89,13 +89,19 @@ typedef MadeCopy = ({String folder, String name, Uint8List bytes});
 
 /// Puts copies of files of one answer on this computer, in their folders, below
 /// one folder called [set]. Then opens the file at [pick], or with [reveal]
-/// shows it in its folder. Without [pick] it shows the folder [set].
+/// shows it in its folder, or with [share] shows the share menu for it there.
+/// Without [pick] it shows the folder [set].
 typedef Opener = Future<void> Function(
   String set,
   List<MadeCopy> files, {
   int? pick,
   bool reveal,
+  Rect? share,
 });
+
+/// Shows the share menu of the computer at [at] of the window, for words or for
+/// the file at [path]. The person chooses there who gets it.
+typedef Sharer = Future<void> Function(Rect at, {String? text, String? path});
 
 /// Where saved files went: the name of the folder as the person knows it, the
 /// files that got another name than they were made with, each as it is called
@@ -216,6 +222,7 @@ class Ports {
     this.capture,
     this.suggester,
     this.open,
+    this.share,
     this.keep,
     this.browse,
     this.tidy,
@@ -230,6 +237,7 @@ class Ports {
   final Capture? capture;
   final Suggester? suggester;
   final Opener? open;
+  final Sharer? share;
   final Keeper? keep;
 
   /// Opens an address in the person's web browser: the sign-in and usage pages

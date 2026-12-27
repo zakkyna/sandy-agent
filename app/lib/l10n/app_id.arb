@@ -434,5 +434,16 @@
   "findCount": "{n, plural, one{{n} hasil} other{{n} hasil}}",
   "@findCount": {"placeholders": {"n": {"type": "int"}}},
   "findOpenFile": "Buka {name}, {origin}",
-  "@findOpenFile": {"placeholders": {"name": {"type": "String"}, "origin": {"type": "String"}}}
+  "@findOpenFile": {"placeholders": {"name": {"type": "String"}, "origin": {"type": "String"}}},
+  "copyAction": "Salin",
+  "copiedAction": "Tersalin",
+  "shareAction": "Bagikan…",
+  "copyAll": "Salin semua",
+  "copyAnswer": "Salin jawaban",
+  "copyBlock": "Salin blok teks",
+  "shareAnswer": "Bagikan jawaban",
+  "shareBlock": "Bagikan blok teks",
+  "shareFile": "Bagikan file",
+  "freeSteps": "AI gratis hampir habis untuk hari ini: sisa {n, plural, one{{n} langkah} other{{n} langkah}}. Penuh lagi pukul {time}.",
+  "freeStepsEmpty": "AI gratis untuk hari ini habis. Permintaan disimpan dan dilanjutkan pukul {time}."
 }

@@ -168,3 +168,11 @@ class MacCapture implements Capture {
   @override
   void cancel() => _mac.invokeMethod<void>('cancel');
 }
+
+/// A [Sharer].
+Future<void> shareOnMac(Rect at, {String? text, String? path}) =>
+    _mac.invokeMethod<void>('share', {
+      'text': text,
+      'path': path,
+      'at': [at.left, at.top, at.width, at.height],
+    });

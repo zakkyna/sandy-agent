@@ -748,6 +748,31 @@ void main() {
         ),
       ),
     ),
+    // Use, U45 and U08: the same message as something to hand on, with few steps
+    // left for today.
+    'words': (tester, stage) async => stage.host.show(
+      brain: {
+        'state': 'ready',
+        'with': 'openrouter',
+        'free': {'used': 43, 'left': 7},
+      },
+      turns: _talk(
+        stage.id,
+        work('finished'),
+        answer(
+          stage.id
+              ? 'Ini pesan untuk grup warga:\n\n```text\nHalo tetangga! 👋\n\n'
+                    'Minggu ini kita kerja bakti bersama.\nSabtu pukul 07.00, '
+                    'kumpul di pos.\nTolong bawa sapu dan sarung tangan.\n```\n\n'
+                    'Titik kumpulnya saya tebak. Betulkan bila lain.'
+              : 'Here is the message for the group:\n\n```text\nHello '
+                    'neighbours! 👋\n\nThis week we clean up together.\n'
+                    'Saturday at 7 am, meet at the gate.\nPlease bring a broom '
+                    'and gloves.\n```\n\n'
+                    'I guessed the meeting place. Change it if it is wrong.',
+        ),
+      ),
+    ),
     // Fault: the three reasons why there is no helper, and what is typed then.
     // It cannot be started, an older Sandy opens newer chats, or Sandy was moved.
     for (final (name, why) in const [
@@ -856,6 +881,7 @@ void main() {
             ports: Ports(
               backups: stage.backups,
               keep: FixtureKeeper(),
+              share: (at, {text, path}) async {},
               files: stage.files,
               capture: stage.capture,
               previews: FixturePreviews(pages),

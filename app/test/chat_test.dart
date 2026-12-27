@@ -184,7 +184,7 @@ class Opened {
 
   Ports get ports => Ports(
     browse: (address) async => pages.add(address),
-    open: (set, copies, {pick, reveal = false}) async {
+    open: (set, copies, {pick, reveal = false, share}) async {
       sets.add((
         set,
         [
@@ -551,6 +551,127 @@ void main() {
       findsOneWidget,
     );
     expect(find.textContaining('requests a day'), findsNothing);
+  });
+
+  // Use, U45: a finished answer can be copied or shared; writing cannot.
+  testWidgets('answer actions hand on plain words only after completion', (
+    tester,
+  ) async {
+    String? copied, shared;
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      SystemChannels.platform,
+      (call) async {
+        if (call.method == 'Clipboard.setData') {
+          copied = (call.arguments as Map)['text'] as String?;
+        }
+        return null;
+      },
+    );
+    addTearDown(
+      () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.platform,
+        null,
+      ),
+    );
+    final host = FakeHost()
+      ..turns = [
+        turn(
+          'm1',
+          'Show the times',
+          work: {...work('running'), 'writing': 'Still writing'},
+        ),
+      ];
+    await pumpApp(
+      tester,
+      DraftStore(tempDir()),
+      host: host,
+      size: const Size(1000, 1400),
+      ports: Ports(
+        share: (at, {text, path}) async {
+          shared = text;
+        },
+      ),
+    );
+    host.show();
+    await tester.pump();
+    expect(find.byType(TextActions), findsNothing);
+    host.show(
+      turns: [
+        turn(
+          'm1',
+          'Show the times',
+          work: work('finished'),
+          reply: answer(
+            '# Times\n\n| Day | Time |\n| --- | --- |\n| **Monday** | 7:30 |',
+          ),
+        ),
+      ],
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Copy'));
+    await tester.pump();
+    expect(copied, 'Times\n\nDay\tTime\nMonday\t7:30');
+    await tester.tap(find.text('Share…'));
+    expect(shared, copied);
+    await tester.pump(const Duration(seconds: 2));
+  });
+
+  // Use, U45: the share menu opens where the button of the file is.
+  testWidgets('a made file is shared from its card', (tester) async {
+    final asked = <Object?>[];
+    final host = FakeHost()
+      ..turns = [
+        turn(
+          'm1',
+          'Running times',
+          work: work('finished'),
+          reply: answer('Here.', files: [file('times.csv', 'text/csv')]),
+        ),
+      ];
+    await pumpApp(
+      tester,
+      DraftStore(tempDir()),
+      host: host,
+      size: const Size(1000, 1400),
+      ports: Ports(
+        open: (set, files, {pick, reveal = false, share}) async =>
+            asked.addAll([files[pick!].name, reveal, share]),
+        share: (at, {text, path}) async {},
+      ),
+    );
+    host.show();
+    await tester.pumpAndSettle();
+    final button = find.byKey(const Key('share-file_times.csv'));
+    await tester.ensureVisible(button);
+    await tester.tap(button);
+    await tester.pumpAndSettle();
+    expect(asked, ['times.csv', false, tester.getRect(button)]);
+  });
+
+  // Use, U08: the free limit appears before it interrupts a request.
+  testWidgets('free steps near the message box', (tester) async {
+    final (host, _) = await start(tester);
+    for (final left in [11, 10, 0]) {
+      host.show(
+        brain: {
+          'state': 'ready',
+          'with': 'openrouter',
+          'free': {'used': 50 - left, 'left': left},
+        },
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.textContaining('left. Full again at'),
+        left == 10 ? findsOneWidget : findsNothing,
+      );
+      expect(
+        find.textContaining('Requests are kept and go on at'),
+        left == 0 ? findsOneWidget : findsNothing,
+      );
+    }
+    host.show(brain: ready);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Requests are kept and go on at'), findsNothing);
   });
 
   // Use: a person starts free, sees what is left of the day, and signs out.
@@ -1573,6 +1694,23 @@ void main() {
     await tester.pumpAndSettle();
     expect(opened.files.last, ('b.csv', true));
     expect(opened.sets.last.$2, ['a.csv', 'b.csv']);
+  });
+
+  // Use, U45: the file is handed on under its own name, and nothing opens.
+  test('a shared file is the copy that would be opened', () async {
+    final folder = Directory('${tempDir().path}/opened');
+    final did = <Object?>[];
+    final open = opensIn(
+      folder,
+      run: (arguments) async => did.add(arguments),
+      sharer: (at, {text, path}) async => did.addAll([at, path]),
+    );
+    final bytes = Uint8List.fromList([0, 1, 240, 255]);
+    const at = Rect.fromLTWH(10, 20, 80, 32);
+    final times = (folder: '', name: 'times.csv', bytes: bytes);
+    await open('Run', [times], pick: 0, share: at);
+    expect(did, [at, '${folder.path}/Run/times.csv']);
+    expect(File('${did.last}').readAsBytesSync(), bytes);
   });
 
   // Use: the sorted files go onto the computer, twice.

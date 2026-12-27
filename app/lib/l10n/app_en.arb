@@ -950,5 +950,18 @@
   "findCount": "{n, plural, one{{n} result} other{{n} results}}",
   "@findCount": {"placeholders": {"n": {"type": "int"}}},
   "findOpenFile": "Open {name}, {origin}",
-  "@findOpenFile": {"placeholders": {"name": {"type": "String"}, "origin": {"type": "String"}}}
+  "@findOpenFile": {"placeholders": {"name": {"type": "String"}, "origin": {"type": "String"}}},
+  "copyAction": "Copy",
+  "copiedAction": "Copied",
+  "shareAction": "Share…",
+  "copyAll": "Copy all",
+  "copyAnswer": "Copy answer",
+  "copyBlock": "Copy text block",
+  "shareAnswer": "Share answer",
+  "shareBlock": "Share text block",
+  "shareFile": "Share file",
+  "freeSteps": "Free AI is almost used up for today: {n, plural, one{{n} step} other{{n} steps}} left. Full again at {time}.",
+  "freeStepsEmpty": "The free AI is used up for today. Requests are kept and go on at {time}.",
+  "@freeSteps": {"placeholders": {"n": {"type": "int"}, "time": {"type": "String"}}},
+  "@freeStepsEmpty": {"placeholders": {"time": {"type": "String"}}}
 }

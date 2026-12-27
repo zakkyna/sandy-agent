@@ -4,10 +4,13 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:sandy/markdown.dart';
+import 'package:sandy/l10n/app_localizations.dart';
 import 'package:sandy/theme.dart';
 
 Future<void> show(WidgetTester tester, Widget answer) => tester.pumpWidget(
   MaterialApp(
+    localizationsDelegates: AppLocalizations.localizationsDelegates,
+    supportedLocales: AppLocalizations.supportedLocales,
     theme: sandyTheme(Brightness.light),
     home: Scaffold(
       body: Align(
@@ -52,6 +55,100 @@ Future<String?> copied(WidgetTester tester, Offset from, Offset to) async {
 }
 
 void main() {
+  // Use, U45: the message and running times can be pasted elsewhere.
+  test('plain answer keeps words and separates table cells', () {
+    expect(
+      plainAnswer(
+        '# Run\n\n| Day | Time |\n| --- | --- |\n| **Monday** | 7:30 |\n\n> See [route](https://example.org)\n\n```text\nHi neighbour 🏃\nYour parcel is here.\n```',
+      ),
+      'Run\n\nDay\tTime\nMonday\t7:30\n\nSee route (https://example.org)\n\nHi neighbour 🏃\nYour parcel is here.',
+    );
+  });
+
+  // Use, U45: a message stands apart in the answer. It can be handed on once it
+  // is written, and what follows it does not move then.
+  testWidgets('a block keeps the room of its buttons while it is written', (
+    tester,
+  ) async {
+    const words = '```text\nHello\n```\n```dart\nprint(1)\n```\nThat is all.';
+    await show(tester, AnswerText.unfinished(words, caret: true));
+    expect(find.text('Copy').hitTestable(), findsNothing);
+    final end = tester.getTopLeft(find.text('print(1)'));
+    await show(tester, const AnswerText(words));
+    expect(find.text('Copy').hitTestable(), findsNWidgets(2));
+    expect(tester.getTopLeft(find.text('print(1)')), end);
+    TextStyle style(String words) =>
+        tester.widget<Text>(find.text(words)).style!;
+    expect(style('Hello').fontFamily, isNot(monoFamily));
+    expect(style('print(1)').fontFamily, monoFamily);
+  });
+
+  // Use, U45: a neighbour's message keeps its lines and emoji on the clipboard.
+  testWidgets('copy and share a block as written', (tester) async {
+    String? clipboard, shared;
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      SystemChannels.platform,
+      (call) async {
+        if (call.method == 'Clipboard.setData') {
+          clipboard = (call.arguments as Map)['text'] as String?;
+        }
+        return null;
+      },
+    );
+    addTearDown(
+      () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.platform,
+        null,
+      ),
+    );
+    await show(
+      tester,
+      AnswerText(
+        '```text\nHi neighbour 👋\nYour parcel is here.\n```',
+        share: (at, {text, path}) async {
+          shared = text;
+        },
+      ),
+    );
+    await tester.tap(find.text('Copy'));
+    await tester.pump();
+    expect(clipboard, 'Hi neighbour 👋\nYour parcel is here.');
+    expect(find.text('Copied'), findsOneWidget);
+    await tester.tap(find.text('Share…'));
+    expect(shared, clipboard);
+    await tester.pump(const Duration(seconds: 2));
+    expect(find.text('Copy'), findsOneWidget);
+    await show(tester, const AnswerText('```text\nHello\n```'));
+    expect(find.text('Share…'), findsNothing);
+  });
+
+  // Use, U45: the actions remain usable with large Indonesian text on a phone.
+  testWidgets('actions fit a narrow screen with large letters', (tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        locale: const Locale('id'),
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        theme: sandyTheme(Brightness.light),
+        home: MediaQuery(
+          data: const MediaQueryData(
+            size: Size(360, 780),
+            textScaler: TextScaler.linear(2),
+          ),
+          child: Scaffold(
+            body: SizedBox(
+              width: 360,
+              child: TextActions('Pesan', share: (at, {text, path}) async {}),
+            ),
+          ),
+        ),
+      ),
+    );
+    expect(find.text('Salin'), findsOneWidget);
+    expect(find.text('Bagikan…'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   // Fault: from the second look on 26 December 2026. A limit at the start of a
   // line was taken for a quote, and its sign disappeared.
   testWidgets('a sign that compares stays as it is written', (tester) async {
