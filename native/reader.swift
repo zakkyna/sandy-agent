@@ -1,7 +1,7 @@
 // Sandy's eyes: what macOS can already read. It reads the one file named and
 // writes one JSON object to standard output. sandy-host runs it confined.
 //
-// usage: sandy-reader pdf|text|picture|size|film <file> | sandy-reader look|page <file> <page>
+// usage: sandy-reader pdf|text|picture|thumbnail|size|film <file> | sandy-reader look|page <file> <page>
 import AVFoundation
 import AppKit
 import ImageIO
@@ -147,7 +147,7 @@ if let found = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "SetApplicationIsD
 }
 
 let arguments = CommandLine.arguments
-if arguments.count < 3 { fail("usage: sandy-reader pdf|text|picture|size|film|look|page <file> [page]") }
+if arguments.count < 3 { fail("usage: sandy-reader pdf|text|picture|thumbnail|size|film|look|page <file> [page]") }
 let url = URL(fileURLWithPath: arguments[2])
 let answer: [String: Any]
 switch arguments[1] {
@@ -184,10 +184,10 @@ case "page":
     answer = ["pages": pdf.pageCount, "picture": data.base64EncodedString()]
 case "text":
     answer = ["text": sound(written(url).string)]
-case "picture", "size":
+case "picture", "thumbnail", "size":
     // As a viewer shows it: turned the way the camera held it. "size" still
     // decodes a small one, to know that the file opens.
-    let whole = arguments[1] == "picture"
+    let whole = arguments[1] != "size"
     guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
         let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
         var width = properties[kCGImagePropertyPixelWidth] as? Int,
@@ -212,7 +212,8 @@ case "picture", "size":
     let context = sheet(size, scale: 1)
     context.draw(image, in: CGRect(origin: .zero, size: size))
     let flat = context.makeImage()!
-    answer = recognised(flat).merging(
+    let text = arguments[1] == "picture" ? recognised(flat) : [:]
+    answer = text.merging(
         [
             "width": width, "height": height, "picture": jpeg(flat),
             "stored": tag > 1 ? stored : "",
