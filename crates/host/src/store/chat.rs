@@ -74,10 +74,10 @@ fn did(db: &Connection, work: &str, handed: &[HandedFile]) -> Result<Vec<Did>, R
         // A read of nothing but drafts is not a read of the person's files. A
         // file of theirs that could not be read was looked at all the same. A
         // proposal has a card of its own.
-        "SELECT kind,files,unread FROM calls WHERE work_id=?1 AND refused=0 AND tool NOT IN (?2,?3) AND NOT (tool IN ('read_file','compare_files') AND files='[]' AND instr(replace(arguments,'\"./','\"'),'\"attached/')=0 AND instr(replace(arguments,'\"./','\"'),'\"results/')=0) ORDER BY step,ordinal",
+        "SELECT kind,files,unread FROM calls WHERE work_id=?1 AND refused=0 AND tool NOT IN (?2,?3,?4) AND NOT (tool IN ('read_file','compare_files') AND files='[]' AND instr(replace(arguments,'\"./','\"'),'\"attached/')=0 AND instr(replace(arguments,'\"./','\"'),'\"results/')=0) ORDER BY step,ordinal",
     ))?;
     let calls: Vec<(String, String, String)> = err(err(statement
-        .query_map([work, SCHEDULE, KEEP_WAY], |r| {
+        .query_map([work, SCHEDULE, KEEP_WAY, sends::TOOL], |r| {
             Ok((r.get(0)?, r.get(1)?, r.get(2)?))
         }))?
     .collect())?;
@@ -183,8 +183,8 @@ fn doing(kind: Kind, files: &[String], web: Web) -> Doing {
 /// The calls of a job that ran to an end. Those that were refused before they
 /// began are none: nothing was done. A proposal has its card.
 fn finished(db: &Connection, work: &str) -> Result<Vec<FinishedStep>, RefusalCode> {
-    let mut statement = err(db.prepare("SELECT s.seq,COALESCE(s.thought,0),c.kind,c.files,c.unread,c.web,c.begun,c.ended,c.refused OR (c.kind='run' AND substr(c.outcome,1,length(?2))<>?2) FROM steps s LEFT JOIN calls c ON c.work_id=s.work_id AND c.step=s.seq AND c.begun IS NOT NULL AND c.ended IS NOT NULL AND c.tool NOT IN (?3,?4) WHERE s.work_id=?1 ORDER BY s.seq,c.ordinal"))?;
-    let mut rows = err(statement.query([work, RAN_WELL, SCHEDULE, KEEP_WAY]))?;
+    let mut statement = err(db.prepare("SELECT s.seq,COALESCE(s.thought,0),c.kind,c.files,c.unread,c.web,c.begun,c.ended,c.refused OR (c.kind='run' AND substr(c.outcome,1,length(?2))<>?2) FROM steps s LEFT JOIN calls c ON c.work_id=s.work_id AND c.step=s.seq AND c.begun IS NOT NULL AND c.ended IS NOT NULL AND c.tool NOT IN (?3,?4,?5) WHERE s.work_id=?1 ORDER BY s.seq,c.ordinal"))?;
+    let mut rows = err(statement.query([work, RAN_WELL, SCHEDULE, KEEP_WAY, sends::TOOL]))?;
     // Each with all its files.
     let mut steps: Vec<(FinishedStep, Vec<String>)> = Vec::new();
     let (mut seq, mut millis, mut until) = (0, 0, 0);
@@ -335,7 +335,7 @@ impl Store {
                 let state = WorkState::parse(&state).ok_or(RefusalCode::StorageUnavailable)?;
                 let sent = sent(&db, &work_id)?;
                 let doing = if state == WorkState::Running {
-                    err(db.query_row("SELECT kind,files,web FROM calls WHERE work_id=?1 AND begun IS NOT NULL AND ended IS NULL ORDER BY step DESC,ordinal LIMIT 1", [&work_id], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, Option<String>>(2)?))).optional())?
+                    err(db.query_row("SELECT kind,files,web FROM calls WHERE work_id=?1 AND kind<>'send' AND begun IS NOT NULL AND ended IS NULL ORDER BY step DESC,ordinal LIMIT 1", [&work_id], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, Option<String>>(2)?))).optional())?
                         .and_then(|(kind, files, web)| {
                             Some(doing(Kind::parse(&kind)?, &names(&files), web_of(web)))
                         })

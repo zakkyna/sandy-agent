@@ -287,6 +287,17 @@ class _Program extends FakeHost {
   }
 }
 
+/// Shows the chat of a named exchange of protocol/fixtures/send-exchanges.json.
+Future<void> _simulated(WidgetTester tester, _Stage stage, String name) async {
+  final exchange = (fixture('send-exchanges.json')! as List<Object?>)
+      .cast<Map<String, Object?>>()
+      .firstWhere((e) => e['name'] == name);
+  stage.host.news.add(
+    decodeReply(Map<String, Object?>.from(exchange['reply']! as Map)),
+  );
+  await tester.pumpAndSettle();
+}
+
 Future<void> _load(String family, List<String> files) async {
   final loader = FontLoader(family);
   for (final file in files) {
@@ -1010,6 +1021,32 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('add')));
     },
+    // Use U45: a simulated send waits for a yes, with the words as typed.
+    // Nothing is sent, the addresses are invented.
+    'sim-send': (tester, stage) =>
+        _simulated(tester, stage, 'the original simulation in Indonesian'),
+    // Use U45: the words are changed before the yes.
+    'sim-send-edit': (tester, stage) async {
+      await _simulated(tester, stage, 'the original simulation in Indonesian');
+      await tester.ensureVisible(find.byKey(const Key('sim-edit-qst_1')));
+      await tester.pump();
+      await tester.tap(find.byKey(const Key('sim-edit-qst_1')));
+      await tester.pump();
+    },
+    // Fault U04: the lower part, an earlier try may have gone, and the yes
+    // below it. It is brought into view as a thumb would scroll.
+    'sim-send-warning': (tester, stage) async {
+      await _simulated(
+        tester,
+        stage,
+        'a new approval warns of the earlier uncertainty',
+      );
+      await tester.ensureVisible(find.byKey(const Key('sim-yes-qst_3')));
+      await tester.pump();
+    },
+    // Fault U18: an older backup is back and Sandy cannot confirm the send.
+    'sim-send-restored': (tester, stage) =>
+        _simulated(tester, stage, 'an older backup lacks the message'),
   };
 
   final looks = [
@@ -1084,7 +1121,12 @@ void main() {
           passed = Duration.zero;
           await show(tester, stage);
           // What moves on its own never settles.
-          if (const ['voice', 'sent', 'backup-working'].contains(name)) {
+          if (const [
+            'voice',
+            'sent',
+            'backup-working',
+            'sim-send-edit',
+          ].contains(name)) {
             await tester.pump(const Duration(seconds: 1));
           } else {
             await settle(tester);

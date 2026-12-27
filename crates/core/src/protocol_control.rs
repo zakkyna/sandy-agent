@@ -37,6 +37,19 @@ pub struct AnswerQuestion {
     pub answer: Answer,
 }
 
+/// A new preview, never a yes. The old question cannot be answered afterwards.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ReviseSend {
+    pub protocol: ProtocolVersion,
+    pub operation: String,
+    pub command_id: String,
+    pub authority_generation: String,
+    pub question_id: String,
+    pub expected_revision: String,
+    pub text: String,
+}
+
 /// Turns searching on or off for good. It has no command id: repeating one is
 /// harmless.
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]

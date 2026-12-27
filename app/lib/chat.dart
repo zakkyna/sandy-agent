@@ -19,6 +19,7 @@ import 'progress.dart';
 import 'question.dart';
 import 'result.dart';
 import 'schedules.dart';
+import 'simulated_send.dart';
 import 'ways.dart';
 import 'theme.dart';
 import 'work.dart';
@@ -38,6 +39,20 @@ class Chat extends ChangeNotifier {
   List<ChatEntry> turns = const [];
   List<Schedule> schedules = const [];
   List<Way> ways = const [];
+  ChatReply? _latest;
+  List<SimulatedSend> get simulations => _latest?.simulatedSends ?? const [];
+  bool get sendHeld => _latest?.sendHeld ?? false;
+
+  /// A callback from a replaced card or an earlier workspace cannot answer.
+  bool current(WorkItem work, PendingQuestion question) =>
+      _latest?.turns.any(
+        (turn) =>
+            identical(turn.work, work) && work.questions.contains(question),
+      ) ??
+      false;
+
+  bool mayApproveSend(SendQuestion question) =>
+      _latest?.mayApproveSend(question, DateTime.now()) ?? false;
 
   /// Those whose button was pressed and that have no answer yet, and why
   /// nothing came of a press.
@@ -78,6 +93,7 @@ class Chat extends ChangeNotifier {
   /// A backup took the place of the chat. A job in it has yet to do again what
   /// was seen here, a question waits again, and a damaged file may be whole.
   void restored() {
+    _latest = null;
     steps.clear();
     answering.clear();
     lost.clear();
@@ -141,6 +157,7 @@ class Chat extends ChangeNotifier {
         steps[id] = work.steps;
       }
     }
+    _latest = next;
     turns = next.turns;
     schedules = next.schedules;
     ways = next.ways;
@@ -148,7 +165,7 @@ class Chat extends ChangeNotifier {
     search = next.search;
     final open = {
       for (final turn in turns)
-        for (final asked in turn.work?.questions ?? const <Question>[])
+        for (final asked in turn.work?.questions ?? const <PendingQuestion>[])
           asked.questionId,
     };
     answering.retainAll(open);
@@ -312,6 +329,7 @@ class ChatTurn extends StatelessWidget {
     required this.onAll,
     required this.room,
     required this.onAnswer,
+    required this.onRevise,
     this.onSchedule,
     this.onWay,
     this.onEditWay,
@@ -324,7 +342,10 @@ class ChatTurn extends StatelessWidget {
     this.filesKey,
     this.questionKey,
   });
-  final void Function(WorkItem work, Question question, bool yes) onAnswer;
+  final void Function(WorkItem work, PendingQuestion question, bool yes)
+  onAnswer;
+  final void Function(WorkItem work, SendQuestion question, String text)
+  onRevise;
   final void Function(Schedule schedule, String control)? onSchedule;
   final ControlWay? onWay;
   final void Function(Way way)? onEditWay;
@@ -505,6 +526,9 @@ class ChatTurn extends StatelessWidget {
               ),
           ] else if (!running)
             below(_standing(context)),
+          for (final receipt in chat.simulations)
+            if (receipt.messageId == id)
+              below(SimulatedReceipt(receipt: receipt)),
           // While the answer is written its words would push them down.
           if (!running)
             for (final schedule in schedules)
@@ -620,6 +644,10 @@ class ChatTurn extends StatelessWidget {
       return WorkLine(t.workPending);
     }
     final stop = ('stop', t.stopWork, () => onControl(work, WorkControl.stop));
+    final place = [
+      work.revision,
+      for (final q in work.questions) q.questionId,
+    ].join(' ');
     // It has not begun, so this takes back the message, not the running work.
     final cancel = ('stop', t.cancelMessage, stop.$3);
     WorkStep retry() =>
@@ -651,13 +679,28 @@ class ChatTurn extends StatelessWidget {
               padding: EdgeInsets.only(top: i == 0 ? 0 : 16),
               child: KeyedSubtree(
                 key: i == 0 ? questionKey : null,
-                child: QuestionCard(
-                  question: asked,
-                  place: work.questions.map((q) => q.questionId).join(' '),
-                  resting: chat.answering.contains(asked.questionId),
-                  lost: chat.lost.contains(asked.questionId),
-                  onAnswer: (yes) => onAnswer(work, asked, yes),
-                ),
+                child: switch (asked) {
+                  Question() => QuestionCard(
+                    question: asked,
+                    place: place,
+                    resting: chat.answering.contains(asked.questionId),
+                    lost: chat.lost.contains(asked.questionId),
+                    onAnswer: (yes) => onAnswer(work, asked, yes),
+                  ),
+                  SendQuestion() => SimulatedQuestion(
+                    key: ValueKey((
+                      chat._latest?.authorityGeneration,
+                      work.workId,
+                    )),
+                    question: asked,
+                    place: place,
+                    held: chat.sendHeld,
+                    resting: chat.answering.contains(asked.questionId),
+                    lost: chat.lost.contains(asked.questionId),
+                    onAnswer: (yes) => onAnswer(work, asked, yes),
+                    onRevise: (text) => onRevise(work, asked, text),
+                  ),
+                },
               ),
             ),
           const SizedBox(height: 4),

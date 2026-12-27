@@ -317,10 +317,13 @@ pub fn restore_with_hook(
         }
     }
     let mut restored = Connection::open(folder.path().join("workspace.db"))?;
+    let live = computer.as_ref().map(|_| database.as_path());
     if let Some(id) = computer {
         restored.execute("UPDATE workspace SET host_id=?1", [id])?;
     }
     stay_deleted(&mut restored, &gone)?;
+    store::sends::restore_history(directory, live, &mut restored)
+        .map_err(|_| Refused::CannotWrite)?;
     let messages: i64 = restored.query_row("SELECT count(*) FROM messages", [], |r| r.get(0))?;
     info.messages = messages as u64;
     for file in &files {
