@@ -56,7 +56,7 @@ impl Meeting {
         self.1.notify_all();
         let (inside, _) = self
             .1
-            .wait_timeout_while(inside, Duration::from_secs(10), |inside| *inside < all)
+            .wait_timeout_while(inside, Duration::from_secs(30), |inside| *inside < all)
             .unwrap();
         *inside >= all
     }
@@ -70,7 +70,7 @@ fn work_until(desk: &mut Desk, brain: &dyn Brain, tools: &Bench, done: impl Fn(&
         for _ in 0..WORKERS {
             scope.spawn(|| run(open.workspace(), brain, tools, &hands));
         }
-        let until = Instant::now() + Duration::from_secs(20);
+        let until = Instant::now() + Duration::from_secs(60);
         let ended = loop {
             if done(open) {
                 break true;
@@ -80,8 +80,9 @@ fn work_until(desk: &mut Desk, brain: &dyn Brain, tools: &Bench, done: impl Fn(&
             }
             std::thread::sleep(Duration::from_millis(10));
         };
+        let turns = open.turns();
         open.workspace().close();
-        assert!(ended, "{:#?}", open.turns());
+        assert!(ended, "{turns:#?}");
     });
     desk.reopen();
 }

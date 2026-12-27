@@ -534,7 +534,7 @@ impl Store {
 
 /// The newest migration that [`quiet`] was checked against. Kept ways stay as
 /// they are: they permit nothing and start nothing.
-pub const QUIET_CHECKED_MIGRATION: i64 = 17;
+pub const QUIET_CHECKED_MIGRATION: i64 = 18;
 
 /// Makes a copy of the workspace safe to open: no permission is left in it and no
 /// job goes on by itself. The person sees what they saw before.
@@ -569,7 +569,7 @@ pub fn quiet(db: &mut Connection, new_authority: &str) -> rusqlite::Result<()> {
             params![job, journal::SENT],
         )?;
     }
-    tx.execute_batch("UPDATE schedules SET turned_on=0, next=NULL; DELETE FROM lasting; DELETE FROM questions WHERE answer IS NULL OR answer='yes'; UPDATE work SET state='paused', revision=revision+1, trouble=NULL, billing_unknown=0, go_on_at=NULL WHERE state NOT IN ('finished','stopped');")?;
+    tx.execute_batch("UPDATE schedules SET turned_on=0, next=NULL; DELETE FROM lasting; DELETE FROM questions WHERE answer IS NULL OR answer='yes'; UPDATE work SET state='paused', revision=revision+1, trouble=NULL, billing_unknown=0, go_on_at=NULL, waits_for=NULL WHERE state NOT IN ('finished','stopped');")?;
     tx.execute_batch(
         "UPDATE review_setting SET revision=hex(randomblob(16)), permitted=NULL;
                       UPDATE reviews SET status='skipped' WHERE status='pending';",
