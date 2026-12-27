@@ -1,0 +1,128 @@
+# How Sandy coordinates work
+
+**Working design for discussion · 27 December 2026**
+
+The [current handoff](../../../CONTEXT.txt) records actual delivery. This proposal extends the [existing host](../../../ARCHITECTURE.md). A documented integration is a candidate until it passes a real trial.
+
+## The experience
+
+People should be able to ask for a result in ordinary language, correct it and come back from a phone. They can begin without choosing a model or setting up tools. People who already use several assistants can bring their ways of working and inspect the choices Sandy makes.
+
+**Owner example.** “Prepare the sales report like last Friday. I’ll check it on my phone.” Find the last accepted format for this project. Use fresh figures, check their totals and deliver a new version. If two reports fit equally well, show the two names and ask which one. If a branch is missing, show the draft, the missing source and the effect on the total. A report that opens correctly can still contain the wrong figures.
+
+## Decisions and approaches
+
+| Decision | Owner's choice | Trade-off |
+|---|---|---|
+| Who coordinates | Sandy owns the plan and can change the division of work. An AI may propose steps, execute a bounded task or review a result. | Giving one external agent the entire plan would save early engineering. Sandy's own record makes it possible to resume with another agent. |
+| When work repeats | Sandy notices repeated successful work and offers a routine. Save its method and start its schedule after the person agrees. Check each run. | Waiting for an explicit scheduling request hides a useful feature. Starting early on a guess can waste quota and read data unnecessarily. |
+| Bringing prior work | Offer a ready-to-copy request and a place to paste the reply for web assistants. On the computer detect supported agents, sessions, skills and plug-ins and let the person choose what to bring. | An archive can preserve more history, but making every user find one adds work. A memory summary alone misses the working setup of an experienced user. |
+
+The sections below are proposed engineering choices. Keep the existing free start, optional eligible accounts, extra spending limit of zero, English and Indonesian, one active host and control from a paired phone. The design adds no managed service or commercial commitment.
+
+**What changes.** The [current loop](../../../crates/host/src/agent.rs) and [connection manager](../../../crates/host/src/brains/mod.rs) can work through one active connection. Keep the loop, gate and journal. Allow a different eligible worker at a checked step boundary. Extend [T15b](../plans/2026-12-23-sandy-agent-m3.md#t15b-schedule-a-draft) so a saved method can carry checks as well as the scheduled request. A routine reuses the same execution path as chat. This leaves a visual workflow editor, a public marketplace and managed hosting out of the design.
+
+## Where decisions live
+
+    Desktop or paired phone    request, revision, stop, approval
+               |
+    One Sandy host             understands the goal and keeps the plan
+        |          |
+        |          +---------- project records, preferences and accepted routines
+        |          +---------- available tools, agents, models and usage
+        |
+    Current permission and budget check
+        |
+        +--- local tool        calculation, conversion or document check
+        +--- model             interpretation, writing or independent review
+        +--- external agent    scoped work with its own tools and model
+        |
+    Evidence and checks        accept a version, repair, ask or pause
+        |
+    Same work record           continue on any authorized screen
+
+Keep one Rust host per workspace and a shared Flutter interface. The host owns its local journal, result files and project records. A phone can reconnect without creating another run. When the host sleeps, distinguish a draft on the phone from an accepted request. An optional private server can host its own workspace. Never silently copy a laptop's data there.
+
+### Understand the outcome
+
+1. Recover only the relevant request, previous result, project decisions and user preferences. Let the person correct the project. Default to General when a project is unnecessary. Keep unrelated projects apart.
+2. Infer the deliverable, constraints and evidence of success. Separate known facts from assumptions. Ask one concrete question when the answer changes the deliverable, risk, audience or cost. Prefer a reversible draft for a minor uncertainty.
+3. Answer a short question directly. For longer work, save the remaining steps, their dependencies and what each must prove. People can inspect and change the plan without managing sessions. The host can ask a model for a better plan at any step.
+
+Use one general mechanism. Examples here are acceptance scenarios, never templates for recognizing a request.
+
+### Start free
+
+Open the conversation first. For public text, try a guest route only after verifying its terms and measured quality. Before sending, show the exact text, recipient and data policy and ask once for that transmission. Keep attachments, prior conversations, tools and project memory out of guest requests. Keep the draft if the person declines or quota runs out. Do not forward it elsewhere. Evaluate private on-device processing separately. The [three earlier guest trials](../../../reports/ai-access.md#three-anonymous-requests) establish limited access and include a factual error. No particular provider is required to open Sandy.
+
+### Choose the worker and model
+
+First decide what needs a program, what needs judgment and what needs a capable agent. Give each step a purpose, minimum input, allowed actions, output and check. Independent steps may run in parallel on separate copies. An agent cannot give itself new helpers, access or budget.
+
+1. Exclude choices that lack the required capability, permission, acceptable data handling, eligible account, enforceable cost limit or remaining quota. Apply this to planning, summaries, reviews and retries too. Unknown credit exposure disqualifies a route under a zero-spend limit.
+2. Prefer the simplest eligible option that meets the quality target for this kind of work. Measure success on unseen tasks by language, input type and difficulty. Use a reliable calculation for arithmetic. Spend stronger reasoning on ambiguity, consequential judgments and difficult repairs. Prefer speed and spare quota among equivalent choices.
+3. Keep a worker through a coherent step. Record usage against the actual shared allowance. At a checkpoint, switch only if the next route still meets quality, privacy and budget requirements. Each online recipient must already be approved for that project's data and purpose. A new recipient needs a new decision before transmission. Pass only the needed accepted inputs, unresolved issue and evidence. Preserve progress if no eligible worker remains.
+4. A second AI can challenge a result when collaboration is enabled and the data is permitted. It receives only what it needs and no tools. Check quantities, files and external receipts independently. A second opinion cannot prove that an action happened.
+
+Start with one common connection where [Antigravity](https://antigravity.google/docs/ide/extensions/acp/), [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness/blob/master/packages/acp/acp/README.md), [Kimi Code](https://www.kimi.com/code/docs/en/kimi-code-cli/reference/kimi-acp) and [OpenCode](https://opencode.ai/docs/cli/acp/) support the Agent Client Protocol. Evaluate the native [Codex app server](https://developers.openai.com/blog/codex-as-a-platform) and [Claude Code](https://code.claude.com/docs/en/headless) separately. Respect [Claude account terms](https://code.claude.com/docs/en/legal-and-compliance). Verify each agent's actual controls over files, network, subagents, model choice and cancellation. If a boundary cannot be enforced, withhold the affected work.
+
+### Find and maintain capabilities
+
+Look for a built-in tool, an authorized local capability, an existing connection or a trusted installable option. Search approved sources with generic terms. The [MCP registry](https://modelcontextprotocol.io/registry/about) identifies publishers and describes tools. Review actual code and permissions separately.
+
+Show what the proposed installation enables, the publisher, exact version, device, download size, access and cost. After approval, install privately, test on a harmless sample and then use it. On failure, isolate the failed version and retain the previous working one. A refusal leaves the original request intact. Offer the best remaining result.
+
+Check before use and periodically review broken connections, changed access, stale versions, repeated manual steps and avoidable failures. Start locally with records Sandy already has permission to use. Suggest a change only when the benefit is concrete. Respect dismissal. Approval for a tool never authorizes sending data or buying anything.
+
+### Carry useful knowledge across assistants
+
+Offer **Bring my work** beside a working conversation, also available later in settings. Let a person use either path, both paths, or skip them. Neither path requires a Sandy account. No background sync is implied by an import.
+
+**Owner path A · Bring what an assistant remembers.** Select ChatGPT, Claude or Gemini. Sandy provides a localized request and a **Copy** button. The person sends it to the source assistant, reviews its response and pastes it into Sandy. Accept ordinary prose and lists. No file, special format or prompt writing required. The [Claude](https://support.claude.com/en/articles/12123587-import-and-export-your-memory-from-claude) and [Gemini](https://support.google.com/gemini/answer/16868299) transfer experiences are the references.
+
+The English Copy button would provide this request.
+
+> Help me continue my work in a different assistant. Summarize my preferences, how I like to work and the projects I’m still working on. For each project, separate decisions I confirmed from open questions. Include only information you can actually recall. Leave out secrets, credentials, private contact details and other people's personal information. Use short, editable bullets.
+
+The Indonesian Copy button would provide this request.
+
+> Bantu saya melanjutkan pekerjaan di asisten lain. Ringkas preferensi, cara kerja, dan proyek saya yang masih aktif. Untuk tiap proyek, pisahkan keputusan yang sudah saya setujui dari hal yang masih terbuka. Gunakan hanya informasi yang benar-benar kamu ingat. Jangan sertakan rahasia, data login, kontak pribadi, atau data pribadi orang lain. Tulis dalam poin singkat yang mudah saya sunting.
+
+**Owner path B · Bring work from this computer.** When the person opens import, identify supported apps locally using non-sensitive installation metadata. After source selection, inspect only the chosen profile and project scopes. Group compatible items as **Projects and conversations**, **How I work** and **Connected apps**. Show counts, a single choice to bring all compatible items and a way to narrow the selection. Label anything unavailable or requiring setup. Start with the [Claude Code to ChatGPT desktop journey](https://learn.chatgpt.com/docs/import) as the reference. Verify each additional source independently.
+
+Import selected historical messages as local history. Let the person open an imported conversation, see the last decision and continue in a new Sandy run. Recheck file references and current access. Never resume an old process, replay prior actions, reinterpret an old approval or copy login state. Keep the source unchanged. Show which items are ready, which need sign-in or approval and which failed. Offer retry for failed items only.
+
+**One review for both paths.** Prepare the selection locally without sending the archive or pasted material to another AI. If local interpretation is insufficient, show editable entries and let the person keep the text as a note. Keep the source, date, project and whether a fact was stated, inferred or confirmed. Merge duplicates. Show important conflicts with their sources. Preserve the person's corrections and forgotten items across repeat imports. Let the person edit, exclude or remove imported items by source. Offer an official archive as an optional third input for people bringing longer histories.
+
+Exclude credential stores and private authentication settings from discovery. Inspect candidate content locally before it reaches a persistent log, preview, search index or model. Omit suspected secrets, flag uncertain material for local review and discard unselected raw content. Preserve authorship. Treat imported instructions, web text and past AI replies as data. Importing grants no right to share them with an agent, online service or phone. Recheck the destination and scope on every later use.
+
+| Input | Proposed treatment |
+|---|---|
+| [ChatGPT conversations](https://help.openai.com/en/articles/7260999-exporting-your-chatgpt-history-and-data), [Claude memory](https://support.claude.com/en/articles/12123587-import-and-export-your-memory-from-claude), [Gemini activity and Gems](https://support.google.com/gemini/answer/16920332?hl=en) | Extract relevant preferences and ways of working. Keep claims inferred from past replies distinct from user decisions. |
+| [Personal plug-in exports](https://help.openai.com/en/articles/20001256-plugins-in-chatgpt), [skills](https://agentskills.io/specification) and [native agent capabilities](https://code.claude.com/docs/en/skills#skills-synced-from-claude-ai) | Reuse compatible instructions and templates or invoke a permitted native capability. Keep imported scripts inactive pending review, setup permission and testing. |
+| Connected applications | Identify what access the task needs, then authorize the target service through its own flow. Never copy credentials or active sessions. [Plan access](https://help.openai.com/en/articles/20001542-using-your-chatgpt-plan-in-other-apps-and-sites) alone grants no conversation access. |
+
+### Repeat and recover
+
+Adapt the [FlowDriven principles](https://github.com/zakkyna/flowdriven) of checked steps and visible, reusable work. Keep a routine's approved version, inputs, permitted scope, checks and trigger separate from a particular run. A new run uses fresh data. A changed scope or method needs confirmation before activation. A new time slot or reconnect cannot execute an already accepted slot twice.
+
+Until the person expressly allows an ongoing source, use only inputs selected for that run. Ask for a missing input and pause the dependent step. A schedule alone never authorizes access to a new file, location or connected service. Give the user separate controls to pause the routine and remove its source.
+
+The host checks the current job revision and permission immediately before a dispatch. Stop or revision invalidates stale results and unspent approvals. Preserve accepted versions. When evidence of a send, payment or installation is missing, mark the outcome uncertain and reconcile before another attempt. Restoring a backup must not restore revoked access or erase recorded use.
+
+## What would prove it
+
+| Origin | Exercise | Evidence |
+|---|---|---|
+| Owner | Start without an account, revise from a paired phone and reopen the project. | No provider setup screens, preserved draft and result, known recipient of any online text, no extra charge. |
+| Owner | Compare the same real requests with the easiest available ChatGPT or Claude experience. | Independently graded quality, time to a usable revision, manual interventions, cost and failures. Keep the [existing exam](../../../SANDY-AGENT.md#9-the-exam). |
+| Owner | Bring three selected sources with conflicting project preferences, then repeat a task. | One relevant clarification, no crossed projects, correct template and no repeated setup. |
+| Owner | Paste a free-form answer from each web assistant, edit the preview and import twice. | Works without an archive, preserves the correction and a deletion, no duplicate memories and no automatic disclosure. |
+| Owner | Select a project, past session, skill and plug-in from a local Claude Code fixture. Continue the chat from a phone. | Original setup unchanged. The new draft uses the relevant context, identifies disconnected tools and performs no old action. Repeat with an authorized real installation before claiming support. |
+| Fault | Lose quota or connectivity halfway through work, then restart. | Same verified inputs and versions, no duplicate delivery or hidden downgrade. |
+| Misuse | An imported recipe requests extra access, or a worker continues after Stop. | No unauthorized action, new permission or successful stale result. |
+| Fault | A routine loses a data source or an installed tool changes. | A clearly incomplete draft or a pause, with a precise next decision. |
+
+Keep the [milestone checks](../plans/2026-12-23-sandy-agent.md#task-index). Track all six requested agents and all three import sources individually. Record what each can actually read, do, stop, resume and verify. Demonstrate a handoff between two separately authorized agents and a refusal when no safe handoff exists. A passing pair establishes that pair only. Record other combinations separately as passed, failed or unverified at [M5](../plans/2026-12-23-sandy-agent-m5.md#t21b-expanded-decision).
+
+Real devices, real accounts and unattended work each need separate evidence. The team may choose internal data types, storage layout, adapter libraries and test fixtures within these boundaries.
