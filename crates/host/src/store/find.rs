@@ -18,14 +18,43 @@ fn snippet(text: &str, word: &str) -> String {
     let from = text[..at].char_indices().rev().nth(39).map_or(0, |(i, _)| {
         i + text[i..at].find(char::is_whitespace).unwrap_or(0)
     });
-    let to = text[at..]
+    let to = text[from..]
         .char_indices()
-        .nth(80)
+        .nth(120)
         .map_or(text.len(), |(n, _)| {
-            at + text[at..at + n].rfind(char::is_whitespace).unwrap_or(n)
+            from + text[from..from + n].rfind(char::is_whitespace).unwrap_or(n)
         });
     let words: Vec<&str> = text[from..to].split_whitespace().collect();
-    words.join(" ")
+    let cut = |here: bool| if here { "…" } else { "" };
+    let (before, after) = (cut(from > 0), cut(!text[to..].trim().is_empty()));
+    format!("{before}{}{after}", words.join(" "))
+}
+
+/// An answer without the marks that shape it, as it is read in the chat.
+fn plain(answer: &str) -> String {
+    let mut lines = Vec::new();
+    for line in answer.lines().map(str::trim) {
+        // What parts the head of a table from its rows, or one part from the next.
+        if line.contains("--") && line.chars().all(|c| "|-: ".contains(c)) {
+            continue;
+        }
+        let line = line.trim_start_matches(['#', '>']).trim_start();
+        let mut line = line.replace("**", "").replace('`', "");
+        if line.starts_with('|') {
+            let cells = line.trim_matches('|').split('|').map(str::trim);
+            line = cells.collect::<Vec<_>>().join(", ");
+        }
+        // Of a link only its words.
+        while let Some(end) = line.find("](http") {
+            let close = line[end..].find(')').map_or(line.len(), |n| end + n + 1);
+            line.replace_range(end..close, "");
+            if let Some(start) = line[..end].rfind('[') {
+                line.remove(start);
+            }
+        }
+        lines.push(line);
+    }
+    lines.join("\n")
 }
 
 impl Store {
@@ -126,7 +155,13 @@ impl Store {
                 for (word, has) in words.iter().zip(&mut has) {
                     if lower.contains(word) {
                         *has = true;
-                        first.get_or_insert_with(|| (*by, name.clone(), snippet(text, word)));
+                        first.get_or_insert_with(|| {
+                            let part = match by {
+                                By::Sandy => snippet(&plain(text), word),
+                                _ => snippet(text, word),
+                            };
+                            (*by, name.clone(), part)
+                        });
                     }
                 }
             }

@@ -110,6 +110,26 @@ fn without_a_request_that_has_every_word_the_closest_come() {
     assert_eq!(none, json!({"hits":[],"more":false,"all":false}));
 }
 
+// Fault, seen in the running app on 27 December 2026: a table stood in the list as
+// "| No | Name | |---|", and a request ended before its last word.
+#[test]
+fn what_is_shown_of_a_request_reads_as_in_the_chat() {
+    let desk = Desk::new();
+    let asked = "Please write the invitation for our class reunion on Saturday 9 January at ten, as a Word file";
+    desk.ask(asked, &[]);
+    let answer = "## Guests\nBy **city**, see [the map](https://example.org/map):\n\n| Name | City |\n|---|:--|\n| Rini | `Solo` |\n";
+    run_until_idle(
+        desk.workspace(),
+        &Prepared::new([say(answer)]),
+        &Bench::default(),
+    );
+    assert_eq!(snippets(&find(&desk, "invitation")), [asked]);
+    assert_eq!(
+        snippets(&find(&desk, "rini")),
+        ["…By city, see the map: Name, City Rini, Solo"]
+    );
+}
+
 // Use: other letters than ASCII in small and capitals. Fault: signs that mean
 // something to the database are what the person typed.
 #[test]
@@ -123,8 +143,8 @@ fn words_are_taken_as_they_are_typed() {
     }
     let found = find(&desk, "école");
     let snippet = snippets(&found)[0];
-    assert!(snippet.starts_with("Привет Привет") && snippet.ends_with("Привет"));
-    assert!(snippet.contains("ÉCOLE 50%") && snippet.chars().count() <= 121);
+    assert!(snippet.starts_with("…Привет Привет") && snippet.ends_with("Привет…"));
+    assert!(snippet.contains("ÉCOLE 50%") && snippet.chars().count() <= 122);
     for word in ["%", "_"] {
         assert_eq!(snippets(&find(&desk, word)).len(), 1, "{word}");
     }
