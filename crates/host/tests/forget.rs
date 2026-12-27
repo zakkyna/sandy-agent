@@ -337,6 +337,7 @@ fn a_restored_backup_brings_nothing_deleted_back() {
             .unwrap();
         let reply: Value = serde_json::from_slice(&host.stdout).unwrap();
         assert_eq!(reply["status"], "ok", "{reply}");
+        reply
     };
     let word_of = |text: &'static str| std::ffi::OsStr::new(text);
     let (workspace, to) = (word_of("--workspace"), backup.as_os_str());
@@ -350,7 +351,7 @@ fn a_restored_backup_brings_nothing_deleted_back() {
     assert_eq!(desk.request(&forget(id))["status"], "ok");
     desk.close();
     let keep = elsewhere.path().join("keep");
-    host(&[
+    let back = host(&[
         word_of("restore"),
         workspace,
         root.as_os_str(),
@@ -359,6 +360,7 @@ fn a_restored_backup_brings_nothing_deleted_back() {
         word_of("--keep-as"),
         keep.as_os_str(),
     ]);
+    assert_eq!((&back["messages"], &back["files"]), (&json!(1), &json!(0)));
     assert_no_bytes(&root.join("state"), word.as_bytes());
     let clock = desk::TestClock(std::sync::Arc::new(1_000_000.into()));
     drop(sandy_host::workspace::open_workspace(&root, clock).unwrap());

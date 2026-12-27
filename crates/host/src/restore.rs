@@ -269,7 +269,7 @@ pub fn restore_with_hook(
 ) -> Result<Restored, Refused> {
     let Prepared {
         folder,
-        info,
+        mut info,
         files,
     } = prepare(source)?;
     let _lock = take(directory)?;
@@ -318,9 +318,12 @@ pub fn restore_with_hook(
         restored.execute("UPDATE workspace SET host_id=?1", [id])?;
         stay_deleted(&restored, &database)?;
     }
+    let messages: i64 = restored.query_row("SELECT count(*) FROM messages", [], |r| r.get(0))?;
+    info.messages = messages as u64;
     for file in &files {
         let named = "SELECT EXISTS(SELECT 1 FROM files WHERE digest=?1) OR EXISTS(SELECT 1 FROM inputs WHERE digest=?1)";
         if !restored.query_row(named, [&file.digest], |r| r.get(0))? {
+            info.files -= 1;
             continue;
         }
         objects.put_back(objects.stage(&fs::read(folder.path().join(&file.digest))?)?)?;
