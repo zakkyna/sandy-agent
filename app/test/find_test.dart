@@ -291,7 +291,7 @@ void main() {
 
   // Use U01: a request in the middle of a long chat stands at the top, also
   // when the message box covers the chat.
-  for (final full in [false, true])
+  for (final full in [false, true]) {
     testWidgets('shows a far request in the chat, full editor: $full', (
       tester,
     ) async {
@@ -313,6 +313,7 @@ void main() {
       final request = tester.getRect(said('Request number 30'));
       expect(request.top, inInclusiveRange(chat.top, chat.top + 60));
     });
+  }
 
   // Use U01: the file a person sent is opened where it stands in the chat.
   testWidgets('a given file is opened from the chat', (tester) async {
