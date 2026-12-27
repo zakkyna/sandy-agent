@@ -587,11 +587,17 @@ impl Workspace {
             .strip_prefix("sha256:")
             .ok_or(RefusalCode::InvalidRequest)?;
         if let Some((size, stored)) = self.store.input(session, request)? {
-            return if size == request.size && stored == digest {
-                Ok(state(size, TransferState::Available))
-            } else {
-                Err(RefusalCode::Conflict)
+            if size != request.size || stored != digest {
+                return Err(RefusalCode::Conflict);
+            }
+            let artifact = Artifact {
+                digest: stored,
+                size,
             };
+            // One that is gone or damaged is taken again.
+            if self.files.open(&artifact).is_ok() {
+                return Ok(state(size, TransferState::Available));
+            }
         }
         let key = serde_json::to_vec(&(
             &session.actor,
@@ -622,7 +628,7 @@ impl Workspace {
                 .lock()
                 .map_err(|_| RefusalCode::StorageUnavailable)?;
             let staged = self.files.stage(&bytes).map_err(storage)?;
-            self.files.promote(staged).map_err(storage)?;
+            self.files.put_back(staged).map_err(storage)?;
             self.store.hook("after_input_promote");
             self.store
                 .record_input(&session.actor, request, digest, self.clock.now())?;

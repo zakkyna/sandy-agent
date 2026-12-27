@@ -3,17 +3,15 @@ use crate::backup::{self, Refused, Saved, private_folder};
 use crate::files::artifacts::Files;
 use crate::store::{self, Store};
 use crate::workspace;
-use nix::libc;
 use rusqlite::backup::{Backup, StepResult};
 use rusqlite::{Connection, OpenFlags};
 use sandy_core::ports::{Artifact, Artifacts, UnixMillis};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use std::collections::HashSet;
-use std::ffi::{CString, OsString};
+use std::ffi::OsString;
 use std::fs::{self, File};
 use std::io::{self, Read, Write};
-use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 use std::time::{Duration, Instant};
 use tempfile::TempDir;
@@ -93,7 +91,10 @@ pub fn prepare(source: &Path) -> Result<Prepared, Refused> {
     backup::clear_left_behind(None);
     let folder = private_folder(&std::env::temp_dir(), "sandy-restore-")?;
     let disk = nix::sys::statvfs::statvfs(folder.path()).map_err(io::Error::from)?;
-    if size > u64::from(disk.blocks_available()).saturating_mul(disk.fragment_size()) {
+    // 32 bits on a Mac, 64 on Linux.
+    #[allow(clippy::useless_conversion)]
+    let blocks = u64::from(disk.blocks_available());
+    if size > blocks.saturating_mul(disk.fragment_size()) {
         return Err(Refused::NoRoom);
     }
 
@@ -285,7 +286,7 @@ pub fn restore_with_hook(
     let mut kept_gone = 0;
     let mut computer = None;
     let mut aside = None;
-    let mut broken = false;
+    let mut fresh = None;
     if fs::metadata(&database)?.len() > 0 {
         match current(&database) {
             Ok((messages, id)) => {
@@ -307,7 +308,7 @@ pub fn restore_with_hook(
                     .map(|object| Ok(object?.file_name()))
                     .collect::<io::Result<_>>()?;
                 aside = second_names(directory, UNFINISHED, names)?.0;
-                broken = true;
+                fresh = Some(private_folder(directory, UNFINISHED)?);
             }
             Err(refused) => return Err(refused),
         }
@@ -320,12 +321,13 @@ pub fn restore_with_hook(
         objects.put_back(objects.stage(&fs::read(folder.path().join(&file.digest))?)?)?;
     }
     hook("after_files");
-    // The only moment of change: all of it, or nothing.
-    let beside = aside.as_ref().filter(|_| broken);
-    let mut live = Connection::open(match beside {
-        Some(aside) => workspace::database(aside.path())?,
-        None => database,
-    })?;
+    // The only moment of change: all of it, or nothing. Over a damaged database
+    // the new one is written beside it first.
+    let written = match &fresh {
+        Some(fresh) => workspace::database(fresh.path())?,
+        None => database.clone(),
+    };
+    let mut live = Connection::open(&written)?;
     live.execute_batch(
         "PRAGMA synchronous=FULL; PRAGMA fullfsync=ON; PRAGMA checkpoint_fullfsync=ON;",
     )?;
@@ -337,13 +339,32 @@ pub fn restore_with_hook(
     if let Some(aside) = aside {
         let name = aside.path().file_name().unwrap_or_default();
         let name = name.to_string_lossy().replace(UNFINISHED, DAMAGED);
-        let lasting = directory.join(&name);
-        // Before the exchange, because after it this is the only copy.
-        fs::rename(aside.keep(), &lasting)?;
-        if broken {
-            exchange(&directory.join("state"), &lasting.join("state"))?;
+        let state = directory.join("state");
+        if fresh.is_some() {
+            let copy = aside.path().join("state");
+            fs::create_dir(&copy)?;
+            for entry in fs::read_dir(&state)? {
+                let entry = entry?;
+                fs::hard_link(entry.path(), copy.join(entry.file_name()))?;
+            }
+            File::open(&copy)?.sync_all()?;
+            File::open(aside.path())?.sync_all()?;
         }
+        // Before the damaged one goes, because then this is the only copy.
+        fs::rename(aside.keep(), directory.join(&name))?;
         File::open(directory)?.sync_all()?;
+        if fresh.is_some() {
+            // What belongs to the damaged one must not be read into the new one.
+            for entry in fs::read_dir(&state)? {
+                let path = entry?.path();
+                if path != database {
+                    fs::remove_file(path)?;
+                }
+            }
+            hook("before_swap");
+            fs::rename(&written, &database)?;
+            File::open(&state)?.sync_all()?;
+        }
         set_aside = Some(name);
     }
     hook("after_swap");
@@ -392,35 +413,4 @@ fn second_names(
         }
     }
     Ok((any.then_some(aside), kept, gone))
-}
-
-/// Each of the two folders gets the name of the other, in one step where the
-/// disk can do that.
-fn exchange(here: &Path, there: &Path) -> io::Result<()> {
-    let a = CString::new(here.as_os_str().as_bytes())?;
-    let b = CString::new(there.as_os_str().as_bytes())?;
-    // SAFETY: both point to strings that end with a NUL and live until the end.
-    #[cfg(target_os = "macos")]
-    let done = unsafe { libc::renamex_np(a.as_ptr(), b.as_ptr(), libc::RENAME_SWAP) };
-    // SAFETY: as above.
-    #[cfg(target_os = "linux")]
-    let done = unsafe {
-        let cwd = libc::AT_FDCWD;
-        libc::renameat2(cwd, a.as_ptr(), cwd, b.as_ptr(), libc::RENAME_EXCHANGE)
-    };
-    if done == 0 {
-        return Ok(());
-    }
-    let error = io::Error::last_os_error();
-    // Mac OS Extended, for one, does not know it.
-    if !matches!(error.raw_os_error(), Some(libc::ENOTSUP | libc::EINVAL)) {
-        return Err(error);
-    }
-    let between = there.with_extension("old");
-    fs::rename(here, &between)?;
-    if let Err(error) = fs::rename(there, here) {
-        fs::rename(&between, here)?;
-        return Err(error);
-    }
-    fs::rename(between, there)
 }
