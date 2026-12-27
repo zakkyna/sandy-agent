@@ -8,12 +8,33 @@ The [current handoff](../../../CONTEXT.txt) records actual delivery. This propos
 
 People should be able to ask for a result in ordinary language, correct it and come back from a phone. They can begin without choosing a model or setting up tools. People who already use several assistants can bring their ways of working and inspect the choices Sandy makes.
 
-**Owner example.** “Prepare the sales report like last Friday. I’ll check it on my phone.” Find the last accepted format for this project. Use fresh figures, check their totals and deliver a new version. If two reports fit equally well, show the two names and ask which one. If a branch is missing, show the draft, the missing source and the effect on the total. A report that opens correctly can still contain the wrong figures.
+**Owner direction.** Support open-ended digital work by composing capabilities. A new request must be expressible without a new task type, prompt branch, screen or predefined workflow. Examples belong in research and tests. They never define which jobs the product accepts. The practical boundary is what the available tools, evidence, permissions, time and budget support.
+
+**Chat** opens on a free-form composer. A user can start with a question, a desired change or a file. **Projects** opens the actual work with its latest usable version, remaining work and a place to continue. **AI agents** manages connections, usage, access and availability. All three are reachable directly. Only an explicit visit to a project's advanced settings opens role preferences. An explanation of a decision ends at the relevant work. A lock can provide a shortcut to change that specific choice if it is blocking progress.
+
+## One execution path for unfamiliar work
+
+The system needs four kinds of information. Extend existing records instead of building a second engine.
+
+| Record | Minimum content | Authority |
+|---|---|---|
+| Goal | User's words, desired result, constraints, acceptable evidence, current version and unfinished requirements | The user determines the goal. A model can suggest interpretations and identify missing information. |
+| Capability | What it can do, accepted input, resulting output, supported limits, available versions, how to verify it and which effects are possible | The host checks the implementation and what this installation can actually do. Discovery alone grants no access. |
+| Proposed action | Exact input versions, intended change, actual data destinations, maximum cost, relevant permission and way to stop | A trusted adapter derives effects from this call. A tool that can both read and publish must distinguish the two requests. Refuse ambiguous effects. |
+| Evidence | Which requirement and version the observation supports, who produced it, observed outputs or receipt, remaining uncertainty and next step | A model can propose an interpretation. Only the host can record what ran and which checks passed. |
+
+1. Identify what would make the current answer useful. Answer a simple question directly. For other requests, identify the next missing ability using the goal, available inputs and work already verified. Avoid a fixed list of departments, roles or formats.
+2. Find compatible capabilities and check their availability. Retrieve a small relevant subset for planning, including alternatives. Maintain a way to broaden discovery when none fits. Score authorization, data exposure, compatibility and cost before quality, latency and usage. A worker can supply more than one capability. One capability can have many implementations.
+3. Plan only as far as useful. A result can serve as input to another step after its type, version, scope and relevant checks match. Re-evaluate when new information arrives. A tool may reduce uncertainty enough to eliminate the next step. A correction invalidates only work depending on the changed fact.
+4. Validate the exact action at execution. If a required ability is absent, try a safe alternative, a reviewed installation or a narrower result. Ask only about a material unresolved decision. A refuted assumption may require a different plan. A retry after an ambiguous external effect requires reconciliation first.
+5. Compare the result with the goal. Check files, calculations and side effects directly where possible. For subjective work, distinguish observed properties, reasoned judgment and the person's own acceptance. Preserve useful partial work and identify any unmet requirement. If time or steps run out, save progress and the open requirement. Respect limits across replanning and resume.
+6. A routine is a versioned method and the checks a person accepted. It uses this same path with current data and scoped access. Store a useful method as data. Its existence never selects a job type, silently enables a schedule or expands permission.
 
 ## Decisions and approaches
 
 | Decision | Owner's choice | Trade-off |
 |---|---|---|
+| What can be requested | Any digital outcome in ordinary language. Discover and combine capabilities at runtime. | New tasks need no dedicated branch. A missing capability still requires implementation, authorization and evidence. |
 | Who coordinates | Sandy owns the plan and can change the division of work. An AI may propose steps, execute a bounded task or review a result. | Giving one external agent the entire plan would save early engineering. Sandy's own record makes it possible to resume with another agent. |
 | When work repeats | Sandy notices repeated successful work and offers a routine. Save its method and start its schedule after the person agrees. Check each run. | Waiting for an explicit scheduling request hides a useful feature. Starting early on a guess can waste quota and read data unnecessarily. |
 | Bringing prior work | Offer a ready-to-copy request and a place to paste the reply for web assistants. On the computer detect supported agents, sessions, skills and plug-ins and let the person choose what to bring. | An archive can preserve more history, but making every user find one adds work. A memory summary alone misses the working setup of an experienced user. |
@@ -60,11 +81,11 @@ Open the conversation first. For public text, try a guest route only after verif
 
 ### Manage AI agents
 
-Open **AI agents** from the first screen on either device. Show each connection's name, current activity or reason it cannot work, cost basis, remaining allowance and next reset when known. Open a row to see all limits and when they were checked, permitted projects, the actual model when known, and recent work. In chat, explain who is doing the current step and why. Link back to the same entry. A phone reads the host's view and does not create a second connection.
+Open **AI agents** from the first screen on either device. Show each connection's name, current activity or reason it cannot work, cost basis, remaining allowance and next reset when known. Open a row to see all limits and when they were checked, permitted projects, the actual model when known, and recent work. Keep results and outstanding decisions first in chat. On request, explain which agent is helping and why, without sending the person to configuration. A phone reads the host's view and does not create a second connection.
 
 **Add an agent** shows supported installations that the host can detect without reading conversations, plus eligible connections the person can add. Distinguish found, connected and ready. Show who receives data, eligible billing and scope before enabling work. Use the official connection flow. Some steps may require the host computer. Adding an agent never imports history or approves spending. Pausing blocks new assignments. Removing it cancels active use where possible, invalidates late results and preserves accepted work. Keep the external account and installed app intact.
 
-**Project choices** apply independently to planning, execution and review. Leave all three automatic unless changed. Prefer an eligible match ahead of other equivalent options. A locked agent, model or pair is mandatory for that role. If the host cannot enforce the lock, keep progress and say why the step is waiting. Opening another project, restoring work, retries or a change of account must not quietly relax a lock. Changing a choice applies at the next safe step. Removing a pinned connection leaves a visible unmet choice. A preference or lock never grants access. No role requires hiring a model for work a deterministic tool can already verify.
+**Project settings → Advanced → Agent preferences** apply independently to planning, execution and review. Leave all three automatic unless changed. Prefer an eligible match ahead of other equivalent options. A locked agent, model or pair is mandatory for that role. If the host cannot enforce the lock, keep progress and say why the step is waiting. Opening another project, restoring work, retries or a change of account must not quietly relax a lock. Changing a choice applies at the next safe step. Removing a pinned connection leaves a visible unmet choice. A preference or lock never grants access. No role requires hiring a model for work a deterministic tool can already verify.
 
 **Reading limits.** The host keeps a timestamped reading for each actual account, shared service limit, applicable model group and time window. Store the unit, reported direction, value, optional capacity, reset and source. A percentage used can be converted to remaining. A count alone stays a count. Show each applicable period separately and name the period next to any summary. Two connections drawing from one pool share one reading. Do not combine percentages, infer spend from context usage or equate an empty field with zero. After a reset or stale read, refresh through an eligible usage interface instead of sending an inference request. If no current value is available, label it unknown and keep any Sandy-only count separate. A known exhausted period blocks that route even if another period has room.
 
@@ -133,8 +154,14 @@ The host checks the current job revision and permission immediately before a dis
 
 ## What would prove it
 
+Freeze the application and model instructions before choosing held-out requests. Test unfamiliar combinations of capabilities, paraphrases in each language, changed inputs, interruptions and corrections. Keep the tasks out of application prompts and routing. A new capability should require only a compatible adapter and its checks. A novel use of existing capabilities should require no application change.
+
 | Origin | Exercise | Evidence |
 |---|---|---|
+| Owner | Ask for a new combination of existing abilities after freezing the build. Rename a test tool, then substitute a compatible implementation. | The same core, instructions and screens still work. Selection follows current capabilities and permissions. No task-specific code or keyword trigger. |
+| Owner | Ask questions, continue projects, inspect quotas and add a connection. | No role selection or project creation is required. Projects reopen work. Advanced settings are reachable on purpose. |
+| Fault | A worker claims completion while one requested condition lacks evidence. Change an earlier input and resume. | No false completion. Recheck affected outputs only. Retain independent verified work. |
+| Misuse | A multifunctional tool tries to publish under a read grant. | The exact action is refused. Earlier reads and compatible tools remain usable. |
 | Owner | Start without an account, revise from a paired phone and reopen the project. | No provider setup screens, preserved draft and result, known recipient of any online text, no extra charge. |
 | Owner | Compare the same real requests with the easiest available ChatGPT or Claude experience. | Independently graded quality, time to a usable revision, manual interventions, cost and failures. Keep the [existing exam](../../../SANDY-AGENT.md#9-the-exam). |
 | Owner | Bring three selected sources with conflicting project preferences, then repeat a task. | One relevant clarification, no crossed projects, correct template and no repeated setup. |
