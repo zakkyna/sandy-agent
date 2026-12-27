@@ -20,6 +20,7 @@ import 'connect.dart';
 import 'dictation.dart';
 import 'draft.dart';
 import 'files.dart';
+import 'find.dart';
 import 'l10n/app_localizations.dart';
 import 'outbox.dart';
 import 'menus.dart';
@@ -798,7 +799,7 @@ class GeneralScreenState extends State<GeneralScreen>
       RefusedReply(code: 'upgrade_required') => _Notice.updateNeeded,
       RefusedReply() => _Notice.refused,
       ChatReply() || BrainReply() || ControlReply() => null,
-      InputReply() || ArtifactReply() || SentReply() => null,
+      InputReply() || ArtifactReply() || SentReply() || FoundReply() => null,
       UnreachableReply() => null,
     };
     if (notice != null && mounted) setState(() => _notice = notice);
@@ -1645,60 +1646,144 @@ class GeneralScreenState extends State<GeneralScreen>
         );
       };
 
-    return FocusTraversalGroup(
-      // What Tab comes to is brought into view, from above as from below.
-      policy: ReadingOrderTraversalPolicy(
-        requestFocusCallback:
-            (node, {alignment, alignmentPolicy, curve, duration}) {
-              node.requestFocus();
-              _reveal(node.context);
-            },
-      ),
-      child: Scaffold(
-        body: SafeArea(
-          child: LayoutBuilder(
-            builder: (context, constraints) {
-              final wide = constraints.maxWidth >= _wideAt;
-              final main =
-                  outbox.requests.isEmpty &&
-                      outbox.removed == null &&
-                      _chat.turns.isEmpty &&
-                      !_expanded
-                  ? LayoutBuilder(builder: _welcome)
-                  : Padding(
-                      padding: EdgeInsets.fromLTRB(
-                        wide ? 32 : 16,
-                        0,
-                        wide ? 32 : 16,
-                        wide ? 24 : 16,
-                      ),
-                      child: Align(
-                        alignment: Alignment.topCenter,
-                        child: ConstrainedBox(
-                          constraints: const BoxConstraints(
-                            maxWidth: _talkWidth + 2 * _buttonRoom,
-                          ),
-                          child: LayoutBuilder(builder: _conversation),
+    return CallbackShortcuts(
+      bindings: {
+        SingleActivator(
+          LogicalKeyboardKey.keyF,
+          meta: Theme.of(context).platform == TargetPlatform.macOS,
+          control: Theme.of(context).platform != TargetPlatform.macOS,
+        ): _openFind,
+      },
+      child: FocusTraversalGroup(
+        // What Tab comes to is brought into view, from above as from below.
+        policy: ReadingOrderTraversalPolicy(
+          requestFocusCallback:
+              (node, {alignment, alignmentPolicy, curve, duration}) {
+                node.requestFocus();
+                _reveal(node.context);
+              },
+        ),
+        child: Scaffold(
+          body: SafeArea(
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                final wide = constraints.maxWidth >= _wideAt;
+                final main =
+                    outbox.requests.isEmpty &&
+                        outbox.removed == null &&
+                        _chat.turns.isEmpty &&
+                        !_expanded
+                    ? LayoutBuilder(builder: _welcome)
+                    : Padding(
+                        padding: EdgeInsets.fromLTRB(
+                          wide ? 32 : 16,
+                          0,
+                          wide ? 32 : 16,
+                          wide ? 24 : 16,
                         ),
-                      ),
-                    );
-              // One chat needs no list of places beside it.
-              return Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  // Capped so large text cannot push the editor off screen.
-                  MediaQuery.withClampedTextScaling(
-                    maxScaleFactor: 1.4,
-                    child: _header(context),
-                  ),
-                  Expanded(child: main),
-                ],
-              );
-            },
+                        child: Align(
+                          alignment: Alignment.topCenter,
+                          child: ConstrainedBox(
+                            constraints: const BoxConstraints(
+                              maxWidth: _talkWidth + 2 * _buttonRoom,
+                            ),
+                            child: LayoutBuilder(builder: _conversation),
+                          ),
+                        ),
+                      );
+                // One chat needs no list of places beside it.
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    // Capped so large text cannot push the editor off screen.
+                    MediaQuery.withClampedTextScaling(
+                      maxScaleFactor: 1.4,
+                      child: _header(context),
+                    ),
+                    Expanded(child: main),
+                  ],
+                );
+              },
+            ),
           ),
         ),
       ),
     );
+  }
+
+  bool get _canFind =>
+      widget.host != null && _noHelper == null && _chat.turns.isNotEmpty;
+
+  void _openFind() {
+    if (!_canFind) return;
+    unawaited(
+      showDialog<void>(
+        context: context,
+        builder: (_) => FindPage(
+          host: widget.host!,
+          onShow: _showFound,
+          onOpen: _openFound,
+          onUse: _useFound,
+        ),
+      ),
+    );
+  }
+
+  void _showFound(FoundHit hit) {
+    _chatScroll.next = (_, _) => 0;
+    setState(() {
+      _expanded = false;
+      _first = _key(hit.messageId);
+    });
+  }
+
+  void _useFound(FoundFile file) {
+    final ref = foundRef(file, widget.ports.transfer?.computer ?? '');
+    final there = [...composer.files, ...composer.refs].any(
+      (one) =>
+          one.kind == ref.kind &&
+          one.id == ref.id &&
+          one.version == ref.version,
+    );
+    if (!there) composer.addFiles([ref]);
+    _focus.requestFocus();
+  }
+
+  void _openFound(FoundHit hit, FoundFile file) {
+    final turn = _chat.turns
+        .where((turn) => turn.messageId == hit.messageId)
+        .firstOrNull;
+    if (turn == null) return;
+    unawaited(
+      file.made == null
+          ? _openGiven(turn, file.id, file.version, file.name)
+          : _openFiles(turn, file: file.made),
+    );
+  }
+
+  /// It lies apart: what was made from it may have the same name.
+  Future<void> _openGiven(
+    ChatEntry turn,
+    String id,
+    String version,
+    String name,
+  ) async {
+    final open = widget.ports.open;
+    if (open == null) return;
+    final t = AppLocalizations.of(context);
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      final bytes = await readWhole(widget.host!, id, version: version);
+      if (bytes == null) throw const FormatException('not served');
+      await open(
+        folderFor(turn),
+        [(folder: t.findGiven, name: name, bytes: bytes)],
+        pick: 0,
+        reveal: !mayOpenGiven(name),
+      );
+    } on Exception {
+      messenger.showSnackBar(SnackBar(content: Text(t.openFailed)));
+    }
   }
 
   Widget _header(BuildContext context) {
@@ -1748,6 +1833,18 @@ class GeneralScreenState extends State<GeneralScreen>
               ),
             ),
           ),
+          if (_canFind)
+            // The keyboard comes back to the box when the page closes.
+            TextFieldTapRegion(
+              child: _headerAction(
+                context,
+                key: const Key('find-open'),
+                icon: Icons.search,
+                label: t.findTitle,
+                short: narrow,
+                onPressed: _openFind,
+              ),
+            ),
           if (_chat.brain?.status == BrainStatus.ready) ...[
             _brainMenu(context),
             SizedBox(width: narrow ? 0 : 8),
@@ -1767,9 +1864,40 @@ class GeneralScreenState extends State<GeneralScreen>
     );
   }
 
+  /// A button of the header. Where it is [short] its word is only its hint.
+  Widget _headerAction(
+    BuildContext context, {
+    required Key key,
+    required IconData icon,
+    required String label,
+    required bool short,
+    required VoidCallback onPressed,
+  }) {
+    final style = _headerButton(context);
+    final sign = Icon(icon, size: 20);
+    return short
+        ? Tooltip(
+            message: label,
+            child: TextButton(
+              key: key,
+              style: style,
+              onPressed: onPressed,
+              child: sign,
+            ),
+          )
+        : TextButton.icon(
+            key: key,
+            style: style,
+            onPressed: onPressed,
+            icon: sign,
+            label: Text(label),
+          );
+  }
+
   ButtonStyle _headerButton(BuildContext context) => TextButton.styleFrom(
     foregroundColor: SandyColors.of(context).ink2,
     padding: const EdgeInsets.symmetric(horizontal: 8),
+    minimumSize: const Size(44, 40),
     textStyle: MediaQuery.sizeOf(context).width <= 480
         ? Theme.of(context).textTheme.labelLarge!.copyWith(fontSize: 13)
         : null,
@@ -2110,7 +2238,7 @@ class GeneralScreenState extends State<GeneralScreen>
           ],
         ),
       // On this computer they go nowhere.
-      if (_attached.isNotEmpty && computer != thisComputer)
+      if (_attached.isNotEmpty && computerName(t, computer) != t.thisComputer)
         line(Text(t.filesGoTo(computer), style: muted), const []),
       if (removed != null)
         line(Text(t.removedFile(removed.file.label), style: muted), [
@@ -2895,11 +3023,13 @@ class GeneralScreenState extends State<GeneralScreen>
         ),
       ),
       child: TextFieldTapRegion(
-        child: TextButton.icon(
+        child: _headerAction(
+          context,
           key: const Key('language'),
-          style: _headerButton(context),
-          icon: const Icon(Icons.language, size: 20),
-          label: Text(t.language),
+          icon: Icons.language,
+          label: t.language,
+          // It makes room for the search.
+          short: MediaQuery.sizeOf(context).width <= 480 && _canFind,
           onPressed: toggle,
         ),
       ),
@@ -3087,6 +3217,7 @@ class GeneralScreenState extends State<GeneralScreen>
     idle: _noHelper != null,
     room: room,
     onOpen: (file) => _openFiles(turn, file: file),
+    onGiven: (ref) => _openGiven(turn, ref.id, ref.version, ref.label),
     onReveal: (file) => _openFiles(turn, file: file, reveal: true),
     onSave: widget.ports.keep == null ? null : (file) => _keep(turn, file),
     onShow: _showSaved,
@@ -3333,7 +3464,7 @@ class GeneralScreenState extends State<GeneralScreen>
         // Large letters leave no room for all of it on a phone.
         final short =
             MediaQuery.sizeOf(context).width <
-            MediaQuery.textScalerOf(context).scale(340);
+            MediaQuery.textScalerOf(context).scale(_canFind ? 380 : 340);
         return Tooltip(
           message: t.aiConnected,
           child: TextButton.icon(

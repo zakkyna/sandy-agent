@@ -10,6 +10,7 @@ import 'support.dart';
 void main() {
   String describe(HostReply reply) => switch (reply) {
     ChatReply() => 'ok',
+    FoundReply() => 'ok',
     BrainReply() => 'ok',
     ControlReply() => 'ok',
     InputReply() => 'ok',

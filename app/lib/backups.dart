@@ -39,7 +39,8 @@ class _BackupMenuState extends State<BackupMenu> {
     super.dispose();
   }
 
-  Future<void> open(bool restore) async {
+  /// [another] is wanted, because the first name could not be used.
+  Future<void> open(bool restore, {bool another = false}) async {
     menu.close();
     final t = AppLocalizations.of(context);
     final locale = Localizations.localeOf(context).toString();
@@ -47,10 +48,15 @@ class _BackupMenuState extends State<BackupMenu> {
     final path = restore
         ? await port.pick()
         : await port.place(
-            t.backupName(DateFormat('d MMMM y', locale).format(DateTime.now())),
+            t.backupName(
+              DateFormat(
+                another ? 'd MMMM y HH.mm' : 'd MMMM y',
+                locale,
+              ).format(DateTime.now()),
+            ),
           );
     if (!mounted || path == null) return;
-    await showDialog<void>(
+    final again = await showDialog<bool>(
       context: context,
       builder: (_) => _BackupDialog(
         ports: widget.ports,
@@ -59,7 +65,9 @@ class _BackupMenuState extends State<BackupMenu> {
         hasChat: widget.hasChat(),
       ),
     );
-    if (mounted) focus.requestFocus();
+    if (!mounted) return;
+    if (again ?? false) return open(restore, another: true);
+    focus.requestFocus();
   }
 
   @override
@@ -298,6 +306,11 @@ class _BackupDialogState extends State<_BackupDialog> {
       BackupRestored(kept: true) => '$beside/$kept',
       _ => null,
     };
+    // Another place would do.
+    final another =
+        !widget.restore &&
+        said is BackupRefused &&
+        const {'would_lose', 'cannot_write'}.contains(said.why);
     final quiet = Theme.of(context).textTheme.bodyMedium!
         .copyWith(color: c.ink2);
     return PopScope(
@@ -337,18 +350,21 @@ class _BackupDialogState extends State<_BackupDialog> {
               onPressed: () => widget.ports.keep!.show(show),
               child: Text(t.backupShow),
             ),
-          if (asks)
+          if (asks || another)
             TextButton(
               onPressed: () => Navigator.pop(context),
-              child: Text(t.cancel),
+              child: Text(asks ? t.cancel : t.dismiss),
             ),
           if (said != null)
             FilledButton(
               key: const Key('backup-go'),
               autofocus: !asks,
-              onPressed: asks ? _restore : () => Navigator.pop(context),
+              onPressed: asks
+                  ? _restore
+                  : () => Navigator.pop(context, another),
               child: Text(switch (said) {
                 _ when asks => t.backupRestoreButton,
+                _ when another => t.backupElsewhere,
                 BackupRefused() => t.dismiss,
                 _ => t.backupDone,
               }),

@@ -1,0 +1,190 @@
+[
+  {
+    "name": "older requests with files",
+    "origin": "Use U01: the person looks through their files",
+    "request": {
+      "protocol": {
+        "major": 1,
+        "minor": 0
+      },
+      "operation": "Find",
+      "channelId": "general",
+      "words": "",
+      "before": "msg_2"
+    },
+    "reply": {
+      "status": "ok",
+      "protocol": {
+        "major": 1,
+        "minor": 0
+      },
+      "found": {
+        "hits": [
+          {
+            "messageId": "msg_1",
+            "at": 1000,
+            "by": "you",
+            "snippet": "Please invite them all",
+            "given": [
+              {
+                "itemId": "item_1",
+                "name": "guests.txt",
+                "version": "1",
+                "digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+                "size": 11
+              }
+            ],
+            "files": [
+              {
+                "fileId": "file_1",
+                "name": "invitation.pdf",
+                "version": 1,
+                "mediaType": "application/pdf",
+                "size": 123,
+                "pages": 1,
+                "folder": "cards"
+              }
+            ]
+          }
+        ],
+        "more": true,
+        "all": true
+      }
+    }
+  },
+  {
+    "name": "found in a name",
+    "origin": "Use U01: the person knows a part of the name",
+    "request": {
+      "protocol": {
+        "major": 1,
+        "minor": 0
+      },
+      "operation": "Find",
+      "channelId": "general",
+      "words": "guest"
+    },
+    "reply": {
+      "status": "ok",
+      "protocol": {
+        "major": 1,
+        "minor": 0
+      },
+      "found": {
+        "hits": [
+          {
+            "messageId": "msg_1",
+            "at": 1000,
+            "by": "file",
+            "name": "guests.txt",
+            "snippet": "guests.txt",
+            "given": [
+              {
+                "itemId": "item_1",
+                "name": "guests.txt",
+                "version": "1",
+                "digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+                "size": 11
+              }
+            ],
+            "files": [
+              {
+                "fileId": "file_1",
+                "name": "invitation.pdf",
+                "version": 1,
+                "mediaType": "application/pdf",
+                "size": 123,
+                "pages": 1,
+                "folder": "cards"
+              }
+            ]
+          }
+        ],
+        "more": false,
+        "all": true
+      }
+    }
+  },
+  {
+    "name": "the closest",
+    "origin": "Use U01: the person remembers one word wrongly",
+    "request": {
+      "protocol": {
+        "major": 1,
+        "minor": 0
+      },
+      "operation": "Find",
+      "channelId": "general",
+      "words": "ready tomorrow"
+    },
+    "reply": {
+      "status": "ok",
+      "protocol": {
+        "major": 1,
+        "minor": 0
+      },
+      "found": {
+        "hits": [
+          {
+            "messageId": "msg_1",
+            "at": 1000,
+            "by": "sandy",
+            "snippet": "The invitations are ready.",
+            "given": [],
+            "files": []
+          }
+        ],
+        "more": false,
+        "all": false
+      }
+    }
+  },
+  {
+    "name": "nothing found",
+    "origin": "Use U01: the person remembers it wrongly",
+    "request": {
+      "protocol": {
+        "major": 1,
+        "minor": 0
+      },
+      "operation": "Find",
+      "channelId": "general",
+      "words": "plane"
+    },
+    "reply": {
+      "status": "ok",
+      "protocol": {
+        "major": 1,
+        "minor": 0
+      },
+      "found": {
+        "hits": [],
+        "more": false,
+        "all": false
+      }
+    }
+  },
+  {
+    "name": "open a given file",
+    "origin": "Use U01: the person opens a file that they gave",
+    "request": {
+      "protocol": {
+        "major": 1,
+        "minor": 0
+      },
+      "operation": "ReadFile",
+      "fileId": "item_1",
+      "version": "1",
+      "offset": 0,
+      "length": 11
+    },
+    "reply": {
+      "status": "ok",
+      "protocol": {
+        "major": 1,
+        "minor": 0
+      },
+      "data": "R3Vlc3QgbmFtZXM="
+    }
+  }
+]
