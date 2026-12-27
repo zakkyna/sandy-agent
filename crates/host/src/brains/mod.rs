@@ -54,13 +54,15 @@ impl OpenAi {
     /// quota cannot provide it. Only the unit tests simulate such a contract.
     fn no_extra_cost(&self) -> bool {
         #[cfg(test)]
-        if self.simulated_plan
-            && local("issuer", &self.issuer).is_ok()
-            && local("api", &self.api).is_ok()
         {
-            return true;
+            self.simulated_plan
+                && local("issuer", &self.issuer).is_ok()
+                && local("api", &self.api).is_ok()
         }
-        false
+        #[cfg(not(test))]
+        {
+            false
+        }
     }
 
     fn unavailable(&self, account: &Account) -> Option<AvailabilityProblem> {
@@ -371,7 +373,10 @@ impl Connection {
             }
             BrainState::Ready {
                 with: BrainMaker::Openrouter,
-                free: state.quota.as_ref().and_then(Quota::available),
+                free: state
+                    .quota
+                    .as_ref()
+                    .and_then(|quota| quota.available((self.inner.usage_time)())),
             }
         } else if state.free.signed_out {
             BrainState::SignedOut {
@@ -869,7 +874,7 @@ impl Inner {
                 state
                     .quota
                     .as_ref()
-                    .and_then(Quota::available)
+                    .and_then(|quota| quota.available((inner.usage_time)()))
                     .is_none_or(|today| today.left >= openrouter::AT_MOST.into()),
             )
         };

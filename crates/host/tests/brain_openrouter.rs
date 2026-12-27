@@ -1408,6 +1408,31 @@ fn quota_preserves_the_file_and_the_job_across_a_restart() {
     assert_eq!(desk.file_bytes(&turn["reply"]["files"][0]), b"rice");
 }
 
+// Fault, U08: leaving the app open overnight showed yesterday's count under
+// today's reset time, even before the provider had reported a new allowance.
+#[test]
+fn quota_yesterdays_count_is_not_shown_as_todays_allowance() {
+    let openrouter = Pretend::new();
+    let day = 86_400_000;
+    let clock = Arc::new(std::sync::atomic::AtomicU64::new(day - 1));
+    let now = clock.clone();
+    let brain = openrouter.open_with_clock(move || now.load(Ordering::SeqCst));
+    openrouter.connect(&brain);
+    assert_eq!(brain.state(), ready(3, 47));
+    clock.store(day, Ordering::SeqCst);
+    assert_eq!(
+        brain.state(),
+        BrainState::Ready {
+            with: BrainMaker::Openrouter,
+            free: None
+        }
+    );
+    assert!(openrouter.requests().is_empty());
+    openrouter.answer(|_| hi());
+    ask(&brain).unwrap();
+    assert_eq!(brain.state(), ready(4, 46));
+}
+
 // Fault, U04: an answer that did not arrive still used a request. Two jobs
 // cannot both take the last one, including after a sign-out and sign-in.
 #[test]

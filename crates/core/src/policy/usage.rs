@@ -78,8 +78,10 @@ impl Quota {
         }
     }
 
-    pub fn available(&self) -> Option<FreeSteps> {
-        self.provider
+    /// Crossing a day boundary hides the old count. Only a fresh report can
+    /// establish today's allowance, even if the app never closed.
+    pub fn available(&self, now: u64) -> Option<FreeSteps> {
+        self.provider.filter(|_| now / DAY == self.day)
     }
 
     pub fn pause(&mut self, limit: Trouble) {
@@ -161,7 +163,10 @@ mod tests {
         let later = 2 * DAY + MINUTE;
         quota.observe(later, FreeSteps { used: 0, left: 50 });
         assert_eq!(quota.reserve(later), Ok(()));
-        assert_eq!(quota.available(), Some(FreeSteps { used: 1, left: 49 }));
+        assert_eq!(
+            quota.available(later),
+            Some(FreeSteps { used: 1, left: 49 })
+        );
     }
 
     // Fault, U08: an old count arrives after midnight. Later reports must not
@@ -171,7 +176,7 @@ mod tests {
         let mut quota = Quota::default();
         let plenty = FreeSteps { used: 0, left: 50 };
         assert!(quota.reserve_checked(DAY - 1, DAY, plenty).is_err());
-        assert_eq!(quota.available(), None);
+        assert_eq!(quota.available(DAY), None);
         quota.observe(DAY, FreeSteps { used: 1, left: 0 });
         quota.observe(DAY, FreeSteps { used: 50, left: 0 });
         assert_eq!(quota.reserve_checked(DAY, DAY, plenty), Ok(()));
@@ -182,7 +187,7 @@ mod tests {
                 until: Some(UnixMillis(2 * DAY)),
             })
         );
-        assert_eq!(quota.available(), Some(FreeSteps { used: 1, left: 0 }));
+        assert_eq!(quota.available(now), Some(FreeSteps { used: 1, left: 0 }));
     }
 
     // Fault, U08: a real zero remains a refusal. Recheck only at the two
@@ -206,7 +211,7 @@ mod tests {
             quota.pause(err);
         }
         quota.observe(DAY + RESET_WINDOW + 1, FreeSteps { used: 0, left: 50 });
-        assert_eq!(quota.available(), Some(empty));
+        assert_eq!(quota.available(DAY + RESET_WINDOW + 1), Some(empty));
     }
 
     // Fault, U04: a delayed answer, restart and the clock moving backwards.
@@ -220,7 +225,8 @@ mod tests {
         let mut quota: Quota = serde_json::from_slice(&saved).unwrap();
         for now in [DAY + 1, DAY - 1, DAY + 2] {
             quota.observe(now, report);
-            assert_eq!(quota.available().unwrap().left, 0);
+            assert_eq!(quota.available(DAY).unwrap().left, 0);
+            assert_eq!(quota.available(now).is_some(), now >= DAY);
             assert_eq!(
                 quota.reserve(now),
                 Err(Trouble::Limit {
