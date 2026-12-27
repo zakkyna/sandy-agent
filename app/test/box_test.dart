@@ -873,7 +873,7 @@ void main() {
         now = now.add(time);
 
     // Owner: the person hears who gets the voice before the first recording,
-    // and once on this device.
+    // and once per language on this device.
     testWidgets('who gets the voice is said before the first recording', (
       tester,
     ) async {
@@ -899,9 +899,18 @@ void main() {
       state.composer.load(const Content());
       await tester.pumpWidget(const SizedBox());
 
-      await open(tester, store: DraftStore(store.directory));
+      await open(tester, store: DraftStore(store.directory), language: 'id-ID');
       await press(tester, 'mic');
       expect(started.last, CapturePhase.recording);
+      await press(tester, 'dictation-cancel');
+
+      // The same device has no consent for speech in another language.
+      await tester.pumpWidget(const SizedBox());
+      await open(tester, store: DraftStore(store.directory), language: 'en-US');
+      final before = started.length;
+      await press(tester, 'mic');
+      expect(find.textContaining('Apple'), findsOneWidget);
+      expect(started, hasLength(before));
       await press(tester, 'dictation-cancel');
 
       // Another company is another question.

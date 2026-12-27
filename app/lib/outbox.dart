@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'client.dart';
 import 'draft.dart';
 import 'ports.dart';
+import 'transcript.dart';
 
 typedef SendHandler = Future<HostReply?> Function(Map<String, Object?> frozen);
 
@@ -43,6 +44,8 @@ extension on Ref {
     detail: detail,
     handle: handle,
     fold: fold,
+    // Words belong to the bytes they were confirmed for.
+    transcript: transcript?.digest == digest ? transcript : null,
     extra: {...extra, 'computer': computer},
   );
 }
@@ -80,7 +83,15 @@ class SavedRequest {
     if (content != null) ...content!.refs.where((r) => r.kind == 'attachment'),
     if (content != null) ...content!.files.where((r) => r.kind == 'attachment'),
   ];
-  Map<String, Object?> get frozen => {...json}..remove('local');
+
+  /// What goes to the host. A transcript saved here goes only if it still
+  /// belongs to its file, whatever the saved list says.
+  Map<String, Object?> get frozen {
+    final sent = {...json}..remove('local');
+    final parts = sent['parts'];
+    if (parts is List) sent['parts'] = confirmedParts(parts);
+    return sent;
+  }
 
   Map<Object?, Object?> get _local => json['local'] as Map? ?? const {};
 
@@ -246,6 +257,7 @@ class Outbox extends ChangeNotifier {
           f.handle!,
           id: f.id,
           version: f.version,
+          expectedDigest: f.transcript?.digest,
         ),
       );
     }
@@ -269,13 +281,21 @@ class Outbox extends ChangeNotifier {
         c.value = FileCopy(CopyState.copying, progress: u.progress.clamp(0, 1));
       } else if ((u.state == 'available' || u.state == 'readable') &&
           u.digest != null) {
+        final file = r.files.firstWhere((f) => f.id == e.key.$2);
+        if (file.transcript != null && file.transcript!.digest != u.digest) {
+          c.value = const FileCopy(CopyState.failed, reason: 'changed');
+          _changed();
+          return;
+        }
         final content = r.content!.mapped(
           (f) => f.id == e.key.$2
               ? f.onComputer(c.computer, u.state, u.digest!, u.detail)
               : f,
         );
         final json = _content(r.json, content);
-        if (_write(requests, changed: r, json: json)) {
+        if (content.unsentTranscripts.isNotEmpty) {
+          c.value = const FileCopy(CopyState.failed, reason: 'changed');
+        } else if (_write(requests, changed: r, json: json)) {
           r.json = json;
           r.content = content;
           _copies.remove(e.key);
@@ -397,6 +417,18 @@ class Outbox extends ChangeNotifier {
   }
 
   bool replaceFile(String key, String id, Ref next) => _edit(key, id, next);
+
+  /// Puts confirmed words on an uploaded file of a request that did not leave
+  /// yet, or takes them off when [note] is null. False when they do not belong
+  /// to that file.
+  bool setTranscript(String key, String id, Transcript? note) {
+    final file = _find(key)?.files.where((f) => f.id == id).firstOrNull;
+    final next = note == null
+        ? file?.withoutTranscript()
+        : file?.withTranscript(note);
+    return next != null && _edit(key, id, next);
+  }
+
   bool removeFile(String key, String id) => _edit(key, id, null);
   bool _edit(String key, String id, Ref? next) {
     final r = _find(key);

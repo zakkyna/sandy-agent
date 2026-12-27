@@ -2,7 +2,7 @@
 use crate::policy::gate::Kind;
 use crate::policy::internet::Reach;
 use crate::ports::{Cancellation, UnixMillis};
-use crate::protocol::Pace;
+use crate::protocol::{Pace, Transcript};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::path::Path;
@@ -161,6 +161,10 @@ pub struct ToolSpec {
     pub kind: Kind,
 }
 
+/// Only this message's accepted transcripts, keyed by path of the verified copy.
+/// A model cannot add one to the arguments of a tool call.
+pub type Transcripts<'a> = std::collections::HashMap<&'a str, &'a Transcript>;
+
 /// The general tools. The loop asks the gate first, so a tool only guards its
 /// paths: everything it touches lies in the job folder.
 pub trait Tools: Send + Sync {
@@ -193,6 +197,17 @@ pub trait Tools: Send + Sync {
     /// Runs one call. When `stop` is set it ends everything it started and
     /// returns. The outcome is then not used.
     fn run(&self, folder: &Path, call: &Call, stop: &dyn Cancellation) -> Outcome;
+
+    /// Provide reviewed file contents separately from the model's arguments.
+    fn run_with_transcripts(
+        &self,
+        folder: &Path,
+        call: &Call,
+        stop: &dyn Cancellation,
+        _transcripts: &Transcripts<'_>,
+    ) -> Outcome {
+        self.run(folder, call, stop)
+    }
 
     /// Opens a made file before the person gets it. The error is for the brain.
     fn open(&self, file: &Path, stop: &dyn Cancellation) -> Result<Opened, String>;
