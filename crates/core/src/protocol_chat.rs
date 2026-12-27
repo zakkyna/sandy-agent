@@ -44,6 +44,8 @@ pub struct ScheduleView {
 pub struct ClockView {
     pub planned: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub missed: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub late: Option<String>,
 }
 
@@ -100,6 +102,8 @@ pub struct WorkView {
     pub since: Option<crate::ports::UnixMillis>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub trouble: Option<Trouble>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub go_on_at: Option<crate::ports::UnixMillis>,
     /// What waits for a yes or no, with `needs_permission`. An answered question
     /// is not among them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

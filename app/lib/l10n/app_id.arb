@@ -514,7 +514,9 @@
       }
     }
   },
-  "scheduleMissed": "Dilewati {day} pukul {time}: Sandy masih mengerjakan giliran sebelumnya.",
+  "scheduleEarlierMissed": "{count, plural, =1{1 jadwal sebelumnya terlewat} other{{count} jadwal sebelumnya terlewat}}: Mac tidur atau mati, atau Sandy belum dibuka.",
+  "@scheduleEarlierMissed": {"placeholders": {"count": {"type": "int"}}},
+  "scheduleMissed": "Dilewati {day} pukul {time}: giliran sebelumnya belum selesai.",
   "@scheduleMissed": {
     "placeholders": {
       "day": {

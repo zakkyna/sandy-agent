@@ -136,6 +136,7 @@ void main() {
     ) as ChatReply;
     expect(reply.schedules.single.id, 'sch_1');
     expect(reply.turns.last.clock!.late, DateTime(2026, 12, 28, 9));
+    expect(reply.turns.last.clock!.missed, 3);
     final json = fixtureChat();
     json['schedules'].add({...json['schedules'][0], 'days': 'unknown'});
     json['schedules'].add({...json['schedules'][0], 'at': '25:00'});
@@ -145,6 +146,29 @@ void main() {
       'chat': json,
     }) as ChatReply;
     expect(read.schedules.length, 1);
+  });
+
+  // Fault, U28: missed counts use the right singular and plural in both languages.
+  testWidgets('names missed times in both languages', (tester) async {
+    for (final language in ['en-US', 'id-ID']) {
+      await pumpApp(tester, DraftStore(tempDir()), languages: [language]);
+      final t = AppLocalizations.of(
+        tester.element(find.byType(Scaffold).first),
+      );
+      final indonesian = language.startsWith('id');
+      expect(
+        t.scheduleEarlierMissed(1),
+        indonesian
+            ? '1 jadwal sebelumnya terlewat: Mac tidur atau mati, atau Sandy belum dibuka.'
+            : '1 earlier time was missed: the Mac was asleep or off, or Sandy was not open yet.',
+      );
+      expect(
+        t.scheduleEarlierMissed(3),
+        indonesian
+            ? '3 jadwal sebelumnya terlewat: Mac tidur atau mati, atau Sandy belum dibuka.'
+            : '3 earlier times were missed: the Mac was asleep or off, or Sandy was not open yet.',
+      );
+    }
   });
 
   // Use U28: daily, weekdays, one weekday, rent day and one date in both languages.
@@ -254,8 +278,8 @@ void main() {
     turns.add(sent('stuck', {'work': work('needs_review')}));
     await tell(tester, host);
     expect(clock.told, [
-      'A scheduled result is ready: Teach me a word',
-      'A scheduled request did not work out: Teach me a word',
+      'A scheduled result is ready: Sent by a schedule at 07:00',
+      'A scheduled request did not work out: Sent by a schedule at 07:00',
     ]);
     clock.told.clear();
     host.chat['schedules'][0]['on'] = false;
@@ -268,6 +292,49 @@ void main() {
     await tester.pumpAndSettle();
     final newest = find.text('Teach me a word').last;
     expect(tester.getTopLeft(newest).dy, inInclusiveRange(60, 300));
+  });
+
+  // Fault, U28: a retry stays quiet; its later result is news before stopping.
+  testWidgets('waits for retry and reports the final result before leaving', (
+    tester,
+  ) async {
+    final clock = FakeClock();
+    final host = await start(tester, on: true, clock: clock);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+    final turns = host.chat['turns'] as List;
+    final turn = <String, dynamic>{
+      'messageId': 'retry',
+      'parts': [
+        {'kind': 'text', 'text': 'Private request', 'marks': <Object?>[]},
+      ],
+      'clock': {'planned': '2026-12-28T07:00'},
+      'work': {
+        ...work('needs_review', trouble: {'code': 'offline'}),
+        'goOnAt': 2000000000000,
+      },
+    };
+    turns.add(turn);
+    host.chat['schedules'][0]['on'] = false;
+    clock.told.clear();
+    await tell(tester, host);
+    expect(clock.told, isEmpty);
+    turn['work'] = work('needs_review');
+    await tell(tester, host);
+    expect(clock.told, [
+      'A scheduled request did not work out: Sent by a schedule at 07:00',
+      'stay false',
+    ]);
+    turn['work'] = work('running');
+    await tell(tester, host);
+    turn['work'] = work('finished');
+    turn['reply'] = host.chat['turns'][0]['reply'];
+    await tell(tester, host);
+    expect(clock.told.sublist(2), [
+      'stay true',
+      'A scheduled result is ready: Sent by a schedule at 07:00',
+      'stay false',
+    ]);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
   });
 
   // Fault, U28: what came while Sandy was closed is in the chat, not news.
@@ -330,9 +397,13 @@ void main() {
     host.chat['turns'][0]['clock'] = {
       'planned': '2026-12-28T07:00',
       'late': '2026-12-28T09:12',
+      'missed': 3,
     };
     await tell(tester, host);
-    expect(find.textContaining('the Mac was asleep or off'), findsOneWidget);
+    expect(find.textContaining('3 earlier times were missed'), findsOneWidget);
+    host.chat['turns'][0]['clock'].remove('late');
+    await tell(tester, host);
+    expect(find.textContaining('3 earlier times were missed'), findsOneWidget);
   });
   // Use U28: saying no removes a proposed reminder without turning it on.
   testWidgets('no deletes the offer', (tester) async {

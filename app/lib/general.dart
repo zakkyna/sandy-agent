@@ -677,7 +677,6 @@ class GeneralScreenState extends State<GeneralScreen>
   void _goByClock(bool back) {
     final clock = widget.ports.clock;
     if (clock == null) return;
-    if (_byClock != _stays) unawaited(clock.stay(_stays = _byClock));
     final state = WidgetsBinding.instance.lifecycleState;
     final t = AppLocalizations.of(context);
     for (final turn in _chat.turns.where((turn) => turn.clock != null)) {
@@ -686,19 +685,38 @@ class GeneralScreenState extends State<GeneralScreen>
           ? t.hasQuestion
           : turn.reply != null
           ? t.clockReady
-          : turn.work?.state == 'needs_review'
+          : turn.work?.state == 'needs_review' && turn.work?.goOnAt == null
           ? t.clockStuck
           : null;
+      final kind =
+          asked?.questionId ?? (turn.reply != null ? 'ready' : 'stuck');
       if (news == null ||
-          !_clockNews.add(asked?.questionId ?? turn.messageId) ||
+          !_clockNews.add('${turn.messageId}:$kind') ||
           back ||
           state == AppLifecycleState.resumed) {
         continue;
       }
-      unawaited(clock.news(news, said(turn).text));
+      unawaited(
+        clock.news(
+          news,
+          t.scheduleSent(clockTime(t.localeName, turn.clock!.planned)),
+        ),
+      );
       // Nobody sees the window, and who opens it now comes for this.
       if (state == AppLifecycleState.hidden) _showMessage(turn.messageId);
     }
+    final stays =
+        _byClock ||
+        _chat.turns.any(
+          (turn) =>
+              turn.clock != null &&
+              turn.work != null &&
+              (turn.work!.state != 'finished' &&
+                  turn.work!.state != 'stopped' &&
+                  (turn.work!.state != 'needs_review' ||
+                      turn.work!.goOnAt != null)),
+        );
+    if (stays != _stays) unawaited(clock.stay(_stays = stays));
   }
 
   void _showQuestion() => _reveal(_openQuestion.currentContext);
