@@ -56,7 +56,7 @@ impl Store {
             // The new revision shuts out whoever still works on the job.
             write(
                 &tx,
-                "UPDATE work SET state=?2,revision=revision+1,trouble=NULL,go_on_at=NULL WHERE id=?1",
+                "UPDATE work SET state=?2,revision=revision+1,trouble=NULL,billing_unknown=0,go_on_at=NULL WHERE id=?1",
                 params![request.work_id, next.as_str()],
             )?;
         }

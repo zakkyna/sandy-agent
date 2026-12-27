@@ -1,6 +1,5 @@
-//! The way to the brain: free models through OpenRouter, the person's own
-//! ChatGPT account, or for development and tests a program on this computer. One
-//! way is connected at a time.
+//! One connection at a time. Only routes with a known cost boundary are
+//! offered. A previously connected account can still be signed out.
 pub(crate) mod http;
 mod mend;
 mod openrouter;
@@ -12,10 +11,12 @@ pub use openrouter::Free as FreeModel;
 
 use responses::{Failure, Way, Words};
 use sandy_core::agent::{Brain, Entry, Step, ToolSpec, Trouble};
+use sandy_core::policy::usage::{self, Quota};
 use sandy_core::ports::{Cancellation, UnixMillis};
 use sandy_core::protocol::Pace;
 use sandy_core::protocol_chat::{
-    BrainControl, BrainMaker, BrainState, BrainView, FreeSteps, Promise, SignInProblem, WayFacts,
+    AvailabilityProblem, BrainControl, BrainMaker, BrainState, BrainView, FreeSteps, Promise,
+    SignInProblem, WayFacts,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -29,9 +30,11 @@ use std::time::{Duration, Instant};
 
 /// Where OpenAI is. Tests stand a pretend one in its place.
 #[derive(Clone, Debug)]
-pub struct OpenAi {
-    pub issuer: String,
-    pub api: String,
+struct OpenAi {
+    issuer: String,
+    api: String,
+    #[cfg(test)]
+    simulated_plan: bool,
 }
 
 impl Default for OpenAi {
@@ -39,11 +42,39 @@ impl Default for OpenAi {
         Self {
             issuer: "https://auth.openai.com".into(),
             api: "https://api.openai.com".into(),
+            #[cfg(test)]
+            simulated_plan: false,
         }
     }
 }
 
-/// The only thing kept in the private folder.
+impl OpenAi {
+    /// There is no documented request-level guarantee against using credits
+    /// or automatic reloads on this route. Login, a saved plan, and remaining
+    /// quota cannot provide it. Only the unit tests simulate such a contract.
+    fn no_extra_cost(&self) -> bool {
+        #[cfg(test)]
+        {
+            self.simulated_plan
+                && local("issuer", &self.issuer).is_ok()
+                && local("api", &self.api).is_ok()
+        }
+        #[cfg(not(test))]
+        {
+            false
+        }
+    }
+
+    fn unavailable(&self, account: &Account) -> Option<AvailabilityProblem> {
+        if self.no_extra_cost() {
+            account.unavailable
+        } else {
+            Some(AvailabilityProblem::BillingUnknown)
+        }
+    }
+}
+
+/// An existing ChatGPT connection, including any sign-outs yet to confirm.
 #[derive(Clone, Default, Deserialize, Serialize)]
 struct Account {
     host_id: String,
@@ -57,10 +88,27 @@ struct Account {
     /// The person said no to the use of their plan.
     ask_consent: bool,
     model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    unavailable: Option<AvailabilityProblem>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    limit: Option<Trouble>,
+    /// A local wait is not a reset promised by the service. It must never
+    /// schedule a job to resume by itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    unknown_limit_until: Option<u64>,
     /// Sessions to end at OpenAI, as client and refresh token, until it says
     /// that it did.
     #[serde(default)]
     to_revoke: Vec<(String, String)>,
+}
+
+impl Account {
+    fn active_limit(&self, now: u64) -> Option<Trouble> {
+        if self.unknown_limit_until.is_some_and(|end| end > now) {
+            return Some(Trouble::Limit { until: None });
+        }
+        usage::active(self.limit, now)
+    }
 }
 
 /// A free model at rest.
@@ -83,23 +131,36 @@ const SILENT_REST: u64 = 10 * 60_000;
 const PATIENT: u64 = 30 * 60_000;
 
 /// What is kept of the free way, in a file of its own.
-#[derive(Clone, Default, Deserialize, Serialize)]
+#[derive(Clone, Default, Deserialize, Serialize, PartialEq, Eq)]
 struct Free {
     key: Option<String>,
     /// OpenRouter stopped taking the key.
     signed_out: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    unavailable: Option<AvailabilityProblem>,
+}
+
+fn unavailable(trouble: Trouble) -> Option<AvailabilityProblem> {
+    match trouble {
+        Trouble::BillingUnknown => Some(AvailabilityProblem::BillingUnknown),
+        Trouble::Offline => Some(AvailabilityProblem::Offline),
+        _ => None,
+    }
 }
 
 #[derive(Default)]
 struct State {
     free: Free,
+    /// A check at startup must not overwrite what a later request learned.
+    checked_for_request: bool,
     /// The free models that may be asked, and those for a quick request.
     models: &'static [openrouter::Free],
     quick: &'static [openrouter::Free],
     /// The silences of them that are waited for.
     silence: (Duration, Duration),
-    /// The free requests of today, as last read.
-    counted: Option<FreeSteps>,
+    /// Kept across sign-outs and out of chat backups.
+    /// None if the stored count was unreadable. Other work stays available.
+    quota: Option<Quota>,
     /// The public list of models, read once after the program starts.
     listed: Option<Vec<String>>,
     /// What each free model did with a picture, so that it is not found out
@@ -133,6 +194,9 @@ struct State {
 struct Inner {
     file: PathBuf,
     free_file: PathBuf,
+    usage_file: PathBuf,
+    /// Wall clock for the persisted usage limits, in milliseconds since 1970.
+    usage_time: Box<dyn Fn() -> u64 + Send + Sync>,
     openai: OpenAi,
     openrouter: String,
     test: Option<String>,
@@ -146,44 +210,87 @@ pub struct Connection {
     inner: Arc<Inner>,
 }
 
+/// Hosts choose a connection factory in code. No protocol or configuration
+/// field can select a different factory.
+pub type Connect<'a> = dyn Fn(&Path, Box<dyn Fn() + Send + Sync>) -> io::Result<Connection> + 'a;
+
+/// A loopback fixture. Never constructed by the installed application.
+#[doc(hidden)]
+#[derive(Clone, Copy)]
+pub enum Simulation {
+    Local,
+    Services,
+    #[cfg(test)]
+    IncludedPlan,
+}
+
 impl Connection {
-    /// `folder` is a private folder for the account and nothing else. `test_url`
-    /// is the value of SANDY_BRAIN_URL and stands in for the account. Anything
-    /// but http on 127.0.0.1 or [::1] is an error. `changed` is called when the
-    /// state moves by itself.
-    pub fn open(
-        folder: &Path,
-        test_url: Option<&str>,
-        changed: Box<dyn Fn() + Send + Sync>,
-    ) -> io::Result<Self> {
-        let openrouter = match std::env::var("SANDY_OPENROUTER_URL") {
-            Ok(url) => local("SANDY_OPENROUTER_URL", &url)?,
-            Err(_) => openrouter::BASE.into(),
-        };
-        Self::open_with(folder, test_url, OpenAi::default(), &openrouter, changed)
+    /// Production connections never inherit provider addresses from the
+    /// environment.
+    pub fn open(folder: &Path, changed: Box<dyn Fn() + Send + Sync>) -> io::Result<Self> {
+        Self::create(
+            folder,
+            None,
+            OpenAi::default(),
+            openrouter::BASE,
+            changed,
+            responses::now_ms,
+        )
     }
 
     #[doc(hidden)]
-    pub fn open_with(
+    pub fn simulated(
         folder: &Path,
-        test_url: Option<&str>,
+        fixture: Simulation,
+        url: &str,
+        changed: Box<dyn Fn() + Send + Sync>,
+    ) -> io::Result<Self> {
+        Self::simulated_with_clock(folder, fixture, url, changed, responses::now_ms)
+    }
+
+    /// Tests can move past a quota boundary without changing the system clock.
+    #[doc(hidden)]
+    pub fn simulated_with_clock(
+        folder: &Path,
+        fixture: Simulation,
+        url: &str,
+        changed: Box<dyn Fn() + Send + Sync>,
+        usage_time: impl Fn() -> u64 + Send + Sync + 'static,
+    ) -> io::Result<Self> {
+        let url = local("simulated service", url)?;
+        let openai = OpenAi {
+            issuer: url.clone(),
+            api: url.clone(),
+            #[cfg(test)]
+            simulated_plan: matches!(fixture, Simulation::IncludedPlan),
+        };
+        let test = matches!(fixture, Simulation::Local).then(|| url.clone());
+        Self::create(folder, test, openai, &url, changed, usage_time)
+    }
+
+    fn create(
+        folder: &Path,
+        test: Option<String>,
         openai: OpenAi,
         openrouter: &str,
         changed: Box<dyn Fn() + Send + Sync>,
+        usage_time: impl Fn() -> u64 + Send + Sync + 'static,
     ) -> io::Result<Self> {
-        let test = test_url
-            .map(|url| local("SANDY_BRAIN_URL", url))
-            .transpose()?;
         std::fs::create_dir_all(folder)?;
         std::fs::set_permissions(folder, std::fs::Permissions::from_mode(0o700))?;
         let file = folder.join("account.json");
         // A file that cannot be read counts as no account: signing in writes a
         // new one.
-        let account = match std::fs::read(&file) {
+        let mut account: Account = match std::fs::read(&file) {
             Ok(bytes) => serde_json::from_slice(&bytes).unwrap_or_default(),
             Err(error) if error.kind() == io::ErrorKind::NotFound => Account::default(),
             Err(error) => return Err(error),
         };
+        // Older versions saved an untimed refusal forever. Its job already
+        // waits for an explicit resume, and the service gave no deadline.
+        if matches!(account.limit, Some(Trouble::Limit { until: None })) {
+            account.limit = None;
+        }
         let free_file = folder.join("openrouter.json");
         let free: Free = match std::fs::read(&free_file) {
             Ok(bytes) => serde_json::from_slice(&bytes).unwrap_or_default(),
@@ -192,10 +299,14 @@ impl Connection {
         };
         let unconfirmed = test.is_none() && !account.to_revoke.is_empty();
         let counting = test.is_none() && free.key.is_some();
+        let usage_file = folder.join("usage.json");
+        let quota = load(&usage_file).ok();
         let connection = Self {
             inner: Arc::new(Inner {
                 file,
                 free_file,
+                usage_file,
+                usage_time: Box::new(usage_time),
                 openai,
                 openrouter: openrouter.to_owned(),
                 test,
@@ -203,6 +314,7 @@ impl Connection {
                 state: Mutex::new(State {
                     account,
                     free,
+                    quota,
                     models: openrouter::MODELS,
                     quick: openrouter::QUICK,
                     silence: openrouter::SILENCE,
@@ -253,9 +365,18 @@ impl Connection {
                 address: address.clone(),
             }
         } else if state.free.key.is_some() {
+            if let Some(problem) = state.free.unavailable {
+                return BrainState::Unavailable {
+                    with: BrainMaker::Openrouter,
+                    problem,
+                };
+            }
             BrainState::Ready {
                 with: BrainMaker::Openrouter,
-                free: state.counted,
+                free: state
+                    .quota
+                    .as_ref()
+                    .and_then(|quota| quota.available((self.inner.usage_time)())),
             }
         } else if state.free.signed_out {
             BrainState::SignedOut {
@@ -273,6 +394,12 @@ impl Connection {
                 problem,
             }
         } else if state.account.refresh_token.is_some() {
+            if let Some(problem) = self.inner.openai.unavailable(&state.account) {
+                return BrainState::Unavailable {
+                    with: BrainMaker::Chatgpt,
+                    problem,
+                };
+            }
             BrainState::Ready {
                 with: BrainMaker::Chatgpt,
                 free: None,
@@ -288,10 +415,13 @@ impl Connection {
             let state = self.inner.lock();
             [state.models, state.quick].concat()
         };
-        let ways = [
-            (BrainMaker::Openrouter, openrouter::facts(&free)),
+        let mut ways = std::collections::BTreeMap::new();
+        if self.inner.test.is_none() {
+            ways.insert(BrainMaker::Openrouter, openrouter::facts(&free));
+        }
+        if self.inner.test.is_none() && self.inner.openai.no_extra_cost() {
             // OpenAI's pages do not say clearly what a plan keeps or learns.
-            (
+            ways.insert(
                 BrainMaker::Chatgpt,
                 WayFacts {
                     readers: vec!["OpenAI".into()],
@@ -301,15 +431,11 @@ impl Connection {
                     kept_days: None,
                     sees_pictures: None,
                 },
-            ),
-        ];
+            );
+        }
         BrainView {
             state: self.state(),
-            ways: if self.inner.test.is_some() {
-                Default::default()
-            } else {
-                ways.into()
-            },
+            ways,
         }
     }
 
@@ -320,7 +446,14 @@ impl Connection {
                 BrainControl::SignIn if with == Some(BrainMaker::Openrouter) => {
                     Inner::sign_in_free(&self.inner)
                 }
-                BrainControl::SignIn => Inner::sign_in(&self.inner),
+                BrainControl::SignIn
+                    if with == Some(BrainMaker::Chatgpt) && self.inner.openai.no_extra_cost() =>
+                {
+                    Inner::sign_in(&self.inner)
+                }
+                // Older clients still offer ChatGPT. Preserve any other
+                // connection, and do not open the browser or start an attempt.
+                BrainControl::SignIn => {}
                 BrainControl::Cancel => {
                     if let Some((_, cancel)) = self.inner.lock().attempt.take() {
                         cancel.store(true, Ordering::SeqCst);
@@ -485,12 +618,11 @@ impl Inner {
             let Some(result) = openrouter::finish(attempt, &inner.openrouter, &cancel) else {
                 return;
             };
-            let mut counted = None;
-            if let Ok(key) = &result {
-                counted = openrouter::count(&inner.openrouter, key, &http::Cut::default())
-                    .ok()
-                    .flatten();
-            }
+            let checked = (inner.usage_time)();
+            let result = result.map(|key| {
+                let counted = openrouter::count(&inner.openrouter, &key, &http::Cut::default());
+                (key, counted)
+            });
             let mut state = inner.lock();
             if cancel.load(Ordering::SeqCst) {
                 // The key was already made; only the person can delete it.
@@ -502,15 +634,10 @@ impl Inner {
             state.attempt = None;
             let mut ends = false;
             match result {
-                Ok(key) => {
+                Ok((key, counted)) => {
                     // One way at a time: a ChatGPT session is ended.
                     ends = inner.end_session(&mut state);
-                    state.free = Free {
-                        key: Some(key),
-                        signed_out: false,
-                    };
-                    state.counted = counted;
-                    write(&inner.free_file, &state.free);
+                    inner.checked_key(&mut state, key, checked, counted);
                 }
                 Err(problem) => state.problem = Some(problem),
             }
@@ -520,6 +647,33 @@ impl Inner {
                 Inner::revoke_in_background(&inner);
             }
         });
+    }
+
+    /// Signing in and reopening a saved connection use the same check.
+    fn checked_key(
+        &self,
+        state: &mut State,
+        key: String,
+        checked: u64,
+        counted: Result<FreeSteps, Trouble>,
+    ) {
+        if counted == Err(Trouble::SignedOut) {
+            self.forget_free(state, true);
+            state.problem = None;
+            return;
+        }
+        let free = Free {
+            key: Some(key),
+            signed_out: false,
+            unavailable: counted.err().and_then(unavailable),
+        };
+        if state.free != free {
+            state.free = free;
+            write(&self.free_file, &state.free);
+        }
+        if let (Some(quota), Ok(counted)) = (&mut state.quota, counted) {
+            quota.observe(checked, counted);
+        }
     }
 
     /// Forgets the free way. False when it was not the one in use.
@@ -542,8 +696,8 @@ impl Inner {
         state.free = Free {
             key: None,
             signed_out,
+            unavailable: None,
         };
-        state.counted = None;
         state.epoch += 1;
         write(&self.free_file, &state.free);
     }
@@ -560,6 +714,35 @@ impl Inner {
         (self.changed)();
     }
 
+    /// Save only the reason the current connection cannot be used. A late
+    /// answer must not change the next account or restore a signed-out one.
+    fn availability(&self, epoch: u64, problem: Option<AvailabilityProblem>) {
+        let mut state = self.lock();
+        if state.epoch != epoch {
+            return;
+        }
+        if state.free.key.is_some() {
+            if state.free.unavailable == problem {
+                return;
+            }
+            state.free.unavailable = problem;
+            write(&self.free_file, &state.free);
+        } else if state.account.refresh_token.is_some() && !state.account.signed_out {
+            // A successful reply to an earlier request is not a cost check.
+            if state.account.unavailable == problem
+                || state.account.unavailable == Some(AvailabilityProblem::BillingUnknown)
+            {
+                return;
+            }
+            state.account.unavailable = problem;
+            self.save(&state.account);
+        } else {
+            return;
+        }
+        drop(state);
+        (self.changed)();
+    }
+
     fn count_in_background(inner: &Arc<Self>) {
         let inner = inner.clone();
         std::thread::spawn(move || {
@@ -570,19 +753,56 @@ impl Inner {
             let Some(key) = key else {
                 return;
             };
-            match openrouter::count(&inner.openrouter, &key, &http::Cut::default()) {
-                Err(()) => inner.end_free(epoch, true, None),
-                Ok(Some(counted)) => {
-                    let mut state = inner.lock();
-                    if state.epoch == epoch && state.counted != Some(counted) {
-                        state.counted = Some(counted);
-                        drop(state);
-                        (inner.changed)();
-                    }
-                }
-                Ok(None) => {}
+            let checked = (inner.usage_time)();
+            let counted = openrouter::count(&inner.openrouter, &key, &http::Cut::default());
+            let mut state = inner.lock();
+            if state.epoch == epoch && !state.checked_for_request {
+                inner.checked_key(&mut state, key, checked, counted);
+                drop(state);
+                (inner.changed)();
             }
         });
+    }
+
+    /// Every inference POST costs a free request, including a new shape of the
+    /// same picture or a second model. A missing count never allows a call.
+    fn reserve(&self, epoch: u64, key: &str, cut: &http::Cut) -> Result<(), openrouter::No> {
+        use openrouter::No;
+        {
+            let mut state = self.lock();
+            if state.epoch != epoch || cut.is_cut() {
+                return Err(No::Trouble(Trouble::NeedsBrain));
+            }
+            state.checked_for_request = true;
+        }
+        let checked = (self.usage_time)();
+        let count =
+            openrouter::count(&self.openrouter, key, cut).map_err(|trouble| match trouble {
+                Trouble::SignedOut => No::Key,
+                trouble => No::Trouble(trouble),
+            })?;
+        let mut state = self.lock();
+        if state.epoch != epoch || cut.is_cut() {
+            return Err(No::Trouble(Trouble::NeedsBrain));
+        }
+        let now = (self.usage_time)();
+        let stored = state.quota.as_mut().ok_or(No::Trouble(Trouble::Broken))?;
+        let mut quota = stored.clone();
+        let result = quota.reserve_checked(checked, now, count);
+        let reserved = quota != *stored;
+        if reserved {
+            persist(&self.usage_file, &quota).map_err(|_| No::Trouble(Trouble::Broken))?;
+            *stored = quota;
+        }
+        let recovered = state.free.unavailable.take().is_some();
+        if recovered {
+            write(&self.free_file, &state.free);
+        }
+        if recovered || reserved {
+            drop(state);
+            (self.changed)();
+        }
+        result.map_err(No::Trouble)
     }
 
     /// A step from a free model. When none gives one, those that were left
@@ -652,7 +872,9 @@ impl Inner {
                 // With the last requests of the day nobody is left: there may be
                 // none for another, or to come back.
                 state
-                    .counted
+                    .quota
+                    .as_ref()
+                    .and_then(|quota| quota.available((inner.usage_time)()))
                     .is_none_or(|today| today.left >= openrouter::AT_MOST.into()),
             )
         };
@@ -701,12 +923,14 @@ impl Inner {
         let connected = || inner.lock().epoch == epoch;
         let asked = openrouter::Asked {
             connected: &connected,
+            reserve: &|| inner.reserve(epoch, &key, cut),
             base: &inner.openrouter,
             key: &key,
             rules,
             talk,
             tools,
             requests: Default::default(),
+            used: Default::default(),
             silence,
             spare: Default::default(),
             words,
@@ -749,7 +973,7 @@ impl Inner {
                 words(None);
             }
             match result {
-                Ok((step, sight)) => {
+                Ok((mut step, sight)) => {
                     let mut state = inner.lock();
                     if let Some(sight) = sight {
                         state.sight.insert(model, sight);
@@ -763,8 +987,8 @@ impl Inner {
                         state.note_failure(model);
                     }
                     drop(state);
-                    Self::count_in_background(inner);
                     if !broken {
+                        step.used = asked.used.get();
                         return Ok(step);
                     }
                     broke = Some(step);
@@ -811,7 +1035,21 @@ impl Inner {
                 }
                 // Another model may have more room.
                 Err(openrouter::No::Trouble(Trouble::TooLong)) => long.push(model),
-                Err(openrouter::No::Trouble(trouble)) => return Err(trouble),
+                Err(openrouter::No::Trouble(trouble)) => {
+                    if let Some(problem) = unavailable(trouble) {
+                        inner.availability(epoch, Some(problem));
+                    }
+                    if matches!(trouble, Trouble::Limit { .. } | Trouble::MinuteLimit { .. }) {
+                        let mut state = inner.lock();
+                        if state.epoch == epoch
+                            && let Some(quota) = &mut state.quota
+                        {
+                            quota.pause(trouble);
+                            persist(&inner.usage_file, quota).map_err(|_| Trouble::Broken)?;
+                        }
+                    }
+                    return Err(trouble);
+                }
                 // The model that sees pictures is asked first. When it refuses
                 // the request, the text model is still to be asked.
                 Err(openrouter::No::Shape) if pictures => refused.push(model),
@@ -826,7 +1064,8 @@ impl Inner {
             }
         }
         // The loop goes on from what did arrive.
-        if let Some(step) = broke {
+        if let Some(mut step) = broke {
+            step.used = asked.used.get();
             return Ok(step);
         }
         if failed {
@@ -932,6 +1171,9 @@ impl Inner {
                     account.signed_out = false;
                     account.ask_consent = false;
                     account.model = None;
+                    account.unavailable = None;
+                    account.limit = None;
+                    account.unknown_limit_until = None;
                     if state.free.key.is_some() || state.free.signed_out {
                         inner.forget_free(&mut state, false);
                     }
@@ -988,6 +1230,9 @@ impl Inner {
         account.expires_at = 0;
         account.signed_out = false;
         account.model = None;
+        account.unavailable = None;
+        account.limit = None;
+        account.unknown_limit_until = None;
         let session = account.client_id.clone().zip(token);
         let ends = session.is_some();
         account.to_revoke.extend(session);
@@ -1032,16 +1277,35 @@ impl Inner {
         (self.changed)();
     }
 
+    /// Checked before refresh, model discovery, and each submission. A stale
+    /// account or an earlier successful reply cannot authorize another call.
+    fn check_chatgpt(&self, state: &State, epoch: u64) -> Result<(), Trouble> {
+        if state.epoch != epoch || state.not_eligible {
+            return Err(Trouble::NeedsBrain);
+        }
+        if state.account.signed_out {
+            return Err(Trouble::SignedOut);
+        }
+        if state.account.refresh_token.is_none() {
+            return Err(Trouble::NeedsBrain);
+        }
+        if self.openai.unavailable(&state.account) == Some(AvailabilityProblem::BillingUnknown) {
+            return Err(Trouble::BillingUnknown);
+        }
+        if let Some(limit) = state.account.active_limit((self.usage_time)()) {
+            return Err(limit);
+        }
+        Ok(())
+    }
+
     /// The token to send, refreshed when it is about to end or when `rejected`
     /// is the one in use.
-    fn token(&self, rejected: Option<&str>) -> Result<String, Trouble> {
+    fn token(&self, epoch: u64, rejected: Option<&str>) -> Result<String, Trouble> {
         let _one = self.refreshing.lock().unwrap();
-        let (epoch, client, refresh) = {
+        let (client, refresh) = {
             let state = self.lock();
+            self.check_chatgpt(&state, epoch)?;
             let account = &state.account;
-            if account.signed_out {
-                return Err(Trouble::SignedOut);
-            }
             let (Some(access), Some(refresh), Some(client)) = (
                 &account.access_token,
                 &account.refresh_token,
@@ -1052,7 +1316,7 @@ impl Inner {
             if account.expires_at > sign_in::now() + 60 && rejected != Some(access.as_str()) {
                 return Ok(access.clone());
             }
-            (state.epoch, client.clone(), refresh.clone())
+            (client.clone(), refresh.clone())
         };
         let answer = sign_in::refresh(&self.openai.issuer, &client, &refresh);
         let mut state = self.lock();
@@ -1126,29 +1390,47 @@ impl Inner {
                 },
             );
         }
-        let epoch = {
-            let state = self.lock();
-            if state.not_eligible {
-                return Err(Trouble::NeedsBrain);
-            }
-            state.epoch
-        };
-        let mut token = self.token(None)?;
+        let epoch = self.lock().epoch;
+        let mut token = self.token(epoch, None)?;
         let mut again = true;
         loop {
             let result = self.model(&token, epoch, cut).and_then(|model| {
+                self.check_chatgpt(&self.lock(), epoch)?;
                 body["model"] = model.into();
                 self.post(&self.openai.api, &body, Some(&token), tools, cut, words)
             });
             return match result {
-                Ok(step) => Ok(step),
+                Ok(step) => {
+                    self.availability(epoch, None);
+                    Ok(step)
+                }
                 // What an account that was left is told says nothing about the
                 // present one.
                 Err(_) if !cut.is_cut() && self.lock().epoch != epoch => Err(Trouble::NeedsBrain),
-                Err(Failure::Trouble(trouble)) => Err(trouble),
+                Err(Failure::Trouble(trouble)) => {
+                    if !cut.is_cut()
+                        && let Some(problem) = unavailable(trouble)
+                    {
+                        self.availability(epoch, Some(problem));
+                    }
+                    if let Trouble::Limit { until } = trouble {
+                        let mut state = self.lock();
+                        if state.epoch == epoch {
+                            if until.is_some() {
+                                state.account.limit =
+                                    Some(usage::longer(state.account.limit, trouble));
+                            } else {
+                                let end = (self.usage_time)().saturating_add(15 * 60_000);
+                                state.account.unknown_limit_until = Some(end);
+                            }
+                            self.save(&state.account);
+                        }
+                    }
+                    Err(trouble)
+                }
                 Err(Failure::Unauthorized) if again => {
                     again = false;
-                    token = self.token(Some(&token))?;
+                    token = self.token(epoch, Some(&token))?;
                     continue;
                 }
                 Err(Failure::Unauthorized) => {
@@ -1203,7 +1485,7 @@ impl Inner {
                 Trouble::Offline
             }
         })?;
-        responses::step(response, tools, words)
+        responses::step(response, tools, words, (self.usage_time)())
     }
 
     /// The chosen model. The list is read once after the program starts; the
@@ -1211,6 +1493,7 @@ impl Inner {
     fn model(&self, token: &str, epoch: u64, cut: &http::Cut) -> Result<String, Failure> {
         let chosen = {
             let state = self.lock();
+            self.check_chatgpt(&state, epoch)?;
             match &state.account.model {
                 Some(model) if state.model_listed => return Ok(model.clone()),
                 model => model.clone(),
@@ -1230,7 +1513,12 @@ impl Inner {
         let (status, retry) = (response.status, response.retry_after);
         let list = response.json().map_err(|_| Trouble::Offline)?;
         if status != 200 {
-            return Err(responses::failure(Some(status), &list["error"], retry));
+            return Err(responses::failure(
+                Some(status),
+                &list["error"],
+                retry,
+                (self.usage_time)(),
+            ));
         }
         // OpenAI's pages name no mark for a default: the server's order is kept.
         let visible: Vec<&str> = list["models"]
@@ -1254,17 +1542,27 @@ impl Inner {
     }
 }
 
+/// Only a new workspace may start its count from zero.
+fn load(path: &Path) -> io::Result<Quota> {
+    match std::fs::read(path) {
+        Ok(bytes) => Ok(serde_json::from_slice(&bytes)?),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Quota::default()),
+        Err(error) => Err(error),
+    }
+}
+
 /// Writes what is private, readable by its owner only, whole or not at all.
+fn persist(path: &Path, value: &impl Serialize) -> io::Result<()> {
+    let folder = path.parent().ok_or(io::ErrorKind::NotFound)?;
+    let mut file = tempfile::NamedTempFile::new_in(folder)?;
+    file.write_all(&serde_json::to_vec(value)?)?;
+    file.as_file().sync_all()?;
+    file.persist(path)?;
+    std::fs::File::open(folder)?.sync_all()
+}
+
 fn write(path: &Path, value: &impl Serialize) {
-    let write = || -> io::Result<()> {
-        let folder = path.parent().ok_or(io::ErrorKind::NotFound)?;
-        let mut file = tempfile::NamedTempFile::new_in(folder)?;
-        file.write_all(&serde_json::to_vec(value)?)?;
-        file.as_file().sync_all()?;
-        file.persist(path)?;
-        std::fs::File::open(folder)?.sync_all()
-    };
-    if let Err(error) = write() {
+    if let Err(error) = persist(path, value) {
         eprintln!("brain: the account could not be saved: {}", error.kind());
     }
 }

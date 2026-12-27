@@ -1,6 +1,5 @@
-/// The one step before Sandy can work: connecting free models through
-/// OpenRouter, or the person's ChatGPT. Before anything is sent, each way says
-/// who gets it and whether it may be kept.
+/// The ways the host offers to connect. Before anything is sent, each way
+/// says who gets it and whether it may be kept.
 library;
 
 import 'package:material_ui/material_ui.dart';
@@ -20,10 +19,29 @@ final _openRouterRules = Uri.parse('https://openrouter.ai/privacy');
 final _openAiRules = Uri.parse('https://openai.com/policies/privacy-policy/');
 
 /// The only places a sign-in address may lead to.
-const signInSites = {
+const _signInSites = {
   BrainMaker.chatgpt: 'https://auth.openai.com/',
   BrainMaker.openrouter: 'https://openrouter.ai/auth?',
 };
+
+extension ConnectionChoices on Brain {
+  /// Only offer ways the host lists and this app can explain. A stalled
+  /// connection is already signed in and is not an alternative to itself.
+  bool offers(BrainMaker way) =>
+      _signInSites.containsKey(way) &&
+      ways.containsKey(way) &&
+      !(status == BrainStatus.unavailable && maker == way);
+
+  /// A sign-in reply may have a newer list than the one on screen.
+  BrainMaker? get attempt {
+    for (final entry in _signInSites.entries) {
+      if (offers(entry.key) && (address?.startsWith(entry.value) ?? false)) {
+        return entry.key;
+      }
+    }
+    return null;
+  }
+}
 
 class ConnectCard extends StatelessWidget {
   const ConnectCard({
@@ -34,10 +52,16 @@ class ConnectCard extends StatelessWidget {
     this.way,
     this.onPage,
     this.onDismiss,
+    this.options = false,
+    this.onOptions,
   });
   final Brain brain;
 
-  /// The way whose facts are being read. Null while the two are offered.
+  /// Connected but not ready: whether the other ways are being looked at.
+  final bool options;
+  final ValueChanged<bool>? onOptions;
+
+  /// The way whose facts are being read. Null before choosing.
   final BrainMaker? way;
   final ValueChanged<BrainMaker?> onWay;
   final void Function(BrainControl control, [BrainMaker maker]) onControl;
@@ -52,7 +76,7 @@ class ConnectCard extends StatelessWidget {
   /// costs, what happens to the person's files and what they need.
   List<(IconData, String)> _facts(AppLocalizations t, BrainMaker way) {
     final free = way == BrainMaker.openrouter;
-    final facts = brain.ways[way] ?? const WayFacts();
+    final facts = brain.ways[way]!;
     final names = facts.readers;
     // The free way goes through OpenRouter, to one of the companies named.
     final sent = !free
@@ -103,17 +127,25 @@ class ConnectCard extends StatelessWidget {
     final text = Theme.of(context).textTheme;
     final ready = brain.status == BrainStatus.ready;
     final waiting = brain.status == BrainStatus.signingIn;
-    // The host gives the address of the attempt under way, whichever it is.
-    final attempt =
-        brain.address?.startsWith(signInSites[BrainMaker.openrouter]!) ?? false
-        ? BrainMaker.openrouter
-        : BrainMaker.chatgpt;
+    final choices = brain.ways.keys.where(brain.offers);
+    final selected = choices.contains(way) ? way : null;
+    final attempt = way == null || way == brain.attempt ? brain.attempt : null;
+    final stalled = brain.status == BrainStatus.unavailable;
+    final maker = brain.maker == BrainMaker.openrouter
+        ? 'OpenRouter'
+        : 'ChatGPT';
     final title = switch (brain.status) {
-      BrainStatus.missing || BrainStatus.signedOut when way != null =>
-        way == BrainMaker.openrouter ? t.connectFree : t.planButton,
+      BrainStatus.missing || BrainStatus.signedOut || BrainStatus.unavailable
+          when selected != null =>
+        selected == BrainMaker.openrouter ? t.connectFree : t.planButton,
       BrainStatus.ready when brain.free => t.connectedFreeTitle,
       BrainStatus.ready => t.connectedTitle,
-      BrainStatus.signingIn => t.waitingBrowser,
+      BrainStatus.unavailable => t.unavailableTitle(maker),
+      BrainStatus.signingIn =>
+        attempt == null ? t.problemFailed : t.waitingBrowser,
+      BrainStatus.missing ||
+      BrainStatus.signedOut when choices.isEmpty => t.noConnections,
+      BrainStatus.signedOut when !brain.offers(brain.maker) => t.connectTitle,
       BrainStatus.signedOut when brain.free => t.signedOutFreeTitle,
       BrainStatus.signedOut => t.signedOutTitle,
       BrainStatus.missing => t.connectTitle,
@@ -210,21 +242,23 @@ class ConnectCard extends StatelessWidget {
             if (brain.problem == SignInProblem.keyRemains)
               page(t.openKeys, freeKeysPage, key: const Key('keys')),
             if (waiting) ...[
-              Padding(
-                padding: const EdgeInsets.only(top: 8),
-                child: Text(t.finishInBrowser, style: text.bodyMedium),
-              ),
+              if (attempt != null)
+                Padding(
+                  padding: const EdgeInsets.only(top: 8),
+                  child: Text(t.finishInBrowser, style: text.bodyMedium),
+                ),
               const SizedBox(height: 12),
               Wrap(
                 spacing: 8,
                 runSpacing: 4,
                 children: [
-                  FilledButton(
-                    key: const Key('sign-in'),
-                    // A second one gives the address of the sign-in under way.
-                    onPressed: () => onControl(BrainControl.signIn, attempt),
-                    child: Text(t.openPageAgain),
-                  ),
+                  if (attempt != null)
+                    FilledButton(
+                      key: const Key('sign-in'),
+                      // A second one gives the address of the sign-in under way.
+                      onPressed: () => onControl(BrainControl.signIn, attempt),
+                      child: Text(t.openPageAgain),
+                    ),
                   TextButton(
                     key: const Key('cancel-sign-in'),
                     onPressed: () => onControl(BrainControl.cancel),
@@ -232,8 +266,9 @@ class ConnectCard extends StatelessWidget {
                   ),
                 ],
               ),
-            ] else if (way case final way?) ...[
+            ] else if (selected case final way?) ...[
               for (final (icon, words) in _facts(t, way)) fact(icon, words),
+              if (stalled) fact(Icons.swap_horiz, t.switchAccount(maker)),
               const SizedBox(height: 4),
               page(
                 way == BrainMaker.openrouter ? t.readOpenRouter : t.readOpenAi,
@@ -261,9 +296,63 @@ class ConnectCard extends StatelessWidget {
                   ),
                 ],
               ),
-            ] else ...[
+            ] else if (stalled && (!options || choices.isEmpty)) ...[
+              Padding(
+                padding: const EdgeInsets.only(top: 8),
+                child: Container(
+                  key: const Key('unavailable'),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 8,
+                  ),
+                  decoration: BoxDecoration(
+                    color: c.attentionGround,
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: Text(
+                    brain.availability == Availability.offline
+                        ? t.unavailableOffline(maker)
+                        : brain.free
+                        ? t.unavailableBilling
+                        : t.unavailablePlanBilling,
+                    style: text.bodyMedium!.copyWith(color: c.attention),
+                  ),
+                ),
+              ),
               const SizedBox(height: 12),
-              _Ways(onWay: onWay),
+              _Stacked(
+                children: [
+                  if (choices.isNotEmpty)
+                    OutlinedButton(
+                      key: const Key('other-ways'),
+                      style: OutlinedButton.styleFrom(
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        side: BorderSide(color: c.accent),
+                      ),
+                      onPressed: () => onOptions?.call(true),
+                      child: Text(t.unavailableOptions),
+                    ),
+                  TextButton(
+                    key: const Key('sign-out'),
+                    onPressed: () => onControl(BrainControl.signOut),
+                    child: Text(t.signOut),
+                  ),
+                ],
+              ),
+            ] else if (choices.isNotEmpty) ...[
+              const SizedBox(height: 12),
+              _Ways(choices: choices, onWay: onWay),
+              if (stalled)
+                Align(
+                  alignment: AlignmentDirectional.centerStart,
+                  child: TextButton(
+                    key: const Key('options-back'),
+                    onPressed: () => onOptions?.call(false),
+                    child: Text(t.back),
+                  ),
+                ),
             ],
           ],
         ],
@@ -272,9 +361,28 @@ class ConnectCard extends StatelessWidget {
   }
 }
 
-/// The two ways, each a short button with one line under it.
+/// Buttons side by side, or one under the other where large letters leave no
+/// room.
+class _Stacked extends StatelessWidget {
+  const _Stacked({required this.children});
+  final List<Widget> children;
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, constraints) =>
+        constraints.maxWidth < MediaQuery.textScalerOf(context).scale(440)
+        ? Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: children,
+          )
+        : Wrap(spacing: 8, runSpacing: 4, children: children),
+  );
+}
+
+/// Available connections, each a short button with one line under it.
 class _Ways extends StatelessWidget {
-  const _Ways({required this.onWay});
+  const _Ways({required this.choices, required this.onWay});
+  final Iterable<BrainMaker> choices;
   final ValueChanged<BrainMaker?> onWay;
 
   @override
@@ -313,6 +421,8 @@ class _Ways extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: children,
     );
+    if (!choices.contains(BrainMaker.chatgpt)) return column(free);
+    if (!choices.contains(BrainMaker.openrouter)) return column(plan);
     return LayoutBuilder(
       builder: (context, constraints) =>
           constraints.maxWidth < MediaQuery.textScalerOf(context).scale(440)

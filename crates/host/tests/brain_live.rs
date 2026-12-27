@@ -3,7 +3,7 @@
 use sandy_core::agent::{Brain, Entry, Outcome, ToolSpec};
 use sandy_core::policy::gate::Kind;
 use sandy_core::ports::Cancellation;
-use sandy_host::brains::Connection;
+use sandy_host::brains::{Connection, Simulation};
 use serde_json::json;
 
 struct Never;
@@ -19,7 +19,8 @@ impl Cancellation for Never {
 fn a_real_model_calls_a_tool_and_reads_what_came_of_it() {
     let url = std::env::var("SANDY_BRAIN_URL").expect("SANDY_BRAIN_URL");
     let folder = tempfile::tempdir().unwrap();
-    let brain = Connection::open(folder.path(), Some(&url), Box::new(|| {})).unwrap();
+    let brain =
+        Connection::simulated(folder.path(), Simulation::Local, &url, Box::new(|| {})).unwrap();
     let tools = [ToolSpec {
         name: "read_file".into(),
         description: "Returns the text of files the person attached.".into(),

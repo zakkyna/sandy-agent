@@ -1,4 +1,4 @@
-use crate::brains::Connection;
+use crate::brains::{Connect, Connection};
 use crate::files::artifacts::{Files, private_dir};
 use crate::store::Store;
 use crate::tools::search::READERS;
@@ -149,22 +149,21 @@ pub fn open_workspace_with_hook(
         Box::new(clock),
         Box::new(ids),
         Box::new(hook),
-        None,
+        &Connection::open,
     )
 }
 
-/// As the program opens it. `brain_url` is the value of SANDY_BRAIN_URL.
-pub fn open_workspace_with_brain(
+pub(crate) fn open_workspace_with_brain(
     directory: &Path,
     clock: impl Clock + Send + Sync + 'static,
-    brain_url: Option<&str>,
+    connect: &Connect<'_>,
 ) -> Result<Workspace, OpenError> {
     open(
         directory,
         Box::new(clock),
         Box::new(RandomIds),
         Box::new(|_| {}),
-        brain_url,
+        connect,
     )
 }
 
@@ -233,7 +232,7 @@ fn open(
     clock: Box<dyn Clock + Send + Sync>,
     ids: Box<dyn IdSource>,
     hook: Box<dyn Fn(&str) + Send + Sync>,
-    brain_url: Option<&str>,
+    connect: &Connect<'_>,
 ) -> Result<Workspace, OpenError> {
     let lock = lock(directory)?;
     let path = database(directory)?;
@@ -257,7 +256,7 @@ fn open(
     private_dir(&brain)?;
     let signal = Arc::new(Signal::default());
     let changed = Arc::clone(&signal);
-    let connection = Connection::open(&brain, brain_url, Box::new(move || raise(&changed)))?;
+    let connection = connect(&brain, Box::new(move || raise(&changed)))?;
     Ok(Workspace {
         opened_at,
         clock,

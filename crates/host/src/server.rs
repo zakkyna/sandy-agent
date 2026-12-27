@@ -1,4 +1,5 @@
 use crate::agent;
+use crate::brains::{Connect, Connection};
 use crate::frames::{Frame, Input};
 use crate::tools::Toolbox;
 use crate::workspace::{Workspace, open_workspace_with_brain};
@@ -205,6 +206,17 @@ pub fn serve(
     runtime_path: Option<&Path>,
     deadline: Duration,
 ) -> io::Result<Outcome> {
+    serve_with_connection(workspace_path, runtime_path, deadline, &Connection::open)
+}
+
+/// Inject a connection in a test process. The program always uses `serve`.
+#[doc(hidden)]
+pub fn serve_with_connection(
+    workspace_path: &Path,
+    runtime_path: Option<&Path>,
+    deadline: Duration,
+    connect: &Connect<'_>,
+) -> io::Result<Outcome> {
     let runtime = runtime_path
         .map(Path::to_path_buf)
         .unwrap_or_else(default_runtime);
@@ -215,8 +227,7 @@ pub fn serve(
         .ok()
         .and_then(|ms| ms.parse().ok())
         .map_or(IDLE, Duration::from_millis);
-    let brain_url = std::env::var("SANDY_BRAIN_URL").ok();
-    let open = || open_workspace_with_brain(workspace_path, SystemClock, brain_url.as_deref());
+    let open = || open_workspace_with_brain(workspace_path, SystemClock, connect);
     let held = |error: &io::Error| error.kind() == io::ErrorKind::WouldBlock;
     let mut opened = open();
     if opened.as_ref().is_err_and(held) && stop_older_build(&holder(workspace_path), &build) {
