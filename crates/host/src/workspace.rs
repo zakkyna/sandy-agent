@@ -580,6 +580,26 @@ impl Workspace {
                 },
                 Err(code) => Reply::refused(code),
             },
+            Ok(Request::ForgetRequest(request)) => {
+                let result = self
+                    .store
+                    .authorize(session, &request.authority_generation)
+                    .and_then(|_| self.store.forget(session, &request, self.clock.now()))
+                    .and_then(|()| self.chat(session, request.channel_id.clone()));
+                if let Ok(mut picture) = self.picture.lock() {
+                    *picture = None;
+                }
+                if let Ok(mut given_out) = self.given_out.lock() {
+                    *given_out = None;
+                }
+                match result {
+                    Ok(chat) => Reply::Chat {
+                        protocol: PROTOCOL,
+                        chat,
+                    },
+                    Err(code) => Reply::refused(code),
+                }
+            }
             Ok(Request::ControlSchedule(request)) => {
                 let result = (|| {
                     self.store
@@ -627,6 +647,21 @@ impl Workspace {
     }
     /// Stores one chunk of an attached file. The file counts as available only
     /// once its whole digest matches.
+    /// Removes from the disk what the person deleted. The work loop asks for it, and
+    /// asks again until it is done.
+    pub(crate) fn tidy(&self) {
+        if !self.store.untidy() {
+            return;
+        }
+        let Ok(_guard) = self.artifact_lock.lock() else {
+            return;
+        };
+        let (objects, all) = (&self.files.objects, UnixMillis(u64::MAX));
+        let _ = self
+            .store
+            .collect_orphans(&[objects], all, Duration::ZERO)
+            .and_then(|_| self.store.empty_log());
+    }
     fn put_input(&self, session: &Session, request: &PutInput) -> Result<InputState, RefusalCode> {
         let data = decode_base64(&request.data)
             .filter(|data| {

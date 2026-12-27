@@ -1,6 +1,7 @@
 mod chat;
 mod control;
 mod find;
+mod forget;
 mod inputs;
 pub(crate) mod journal;
 pub(crate) mod migrate;
@@ -19,6 +20,7 @@ use sandy_core::use_cases::{
 use sha2::{Digest, Sha256};
 use std::io;
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, MutexGuard};
 
 pub struct Store {
@@ -27,6 +29,8 @@ pub struct Store {
     workspace_id: String,
     hook: Box<dyn Fn(&str) + Send + Sync>,
     last_read: Mutex<Option<chat::LastRead>>,
+    /// Whether deleted words may still stand on the disk.
+    untidy: AtomicBool,
 }
 struct ReadTx<'a>(&'a Connection);
 
@@ -248,7 +252,8 @@ impl Store {
         )
         .map_err(io::Error::other)?;
         // Old pages in the log may still hold what was deleted.
-        db.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()))
+        let busy: bool = db
+            .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |r| r.get(0))
             .map_err(io::Error::other)?;
         let (workspace_id, ownership_generation) = db
             .query_row(
@@ -263,6 +268,7 @@ impl Store {
             workspace_id,
             hook,
             last_read: Mutex::default(),
+            untidy: AtomicBool::new(busy),
         })
     }
     fn db(&self) -> Result<MutexGuard<'_, Connection>, RefusalCode> {
@@ -457,7 +463,7 @@ impl Store {
 }
 
 /// The newest migration that [`quiet`] was checked against.
-pub const QUIET_CHECKED_MIGRATION: i64 = 9;
+pub const QUIET_CHECKED_MIGRATION: i64 = 10;
 
 /// Makes a copy of the workspace safe to open: no permission is left in it and no
 /// job goes on by itself. The person sees what they saw before.

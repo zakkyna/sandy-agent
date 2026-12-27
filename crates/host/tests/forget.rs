@@ -1,0 +1,319 @@
+use serde_json::{Value, json};
+
+#[allow(dead_code)]
+#[path = "common/desk.rs"]
+mod desk;
+#[allow(dead_code)]
+#[path = "common/prepared.rs"]
+mod prepared;
+
+// Use, U07: deleting a completed request removes its words and its files.
+#[test]
+fn forgotten_request_leaves_no_words_in_the_workspace() {
+    use sandy_host::agent::run_until_idle;
+
+    let desk = desk::Desk::new();
+    let word = "uniqueforgetword";
+    desk.ask(
+        word,
+        &[
+            ("given.txt", word.as_bytes()),
+            ("shared.txt", b"shared content"),
+        ],
+    );
+    let brain = prepared::Prepared::new([
+        prepared::call("a", "write_file", json!({"name":"made.txt","text":word})),
+        prepared::say(word),
+    ]);
+    run_until_idle(desk.workspace(), &brain, &desk::Bench::default());
+    let id = desk.turn(0)["messageId"].clone();
+    desk.ask(
+        "Another request",
+        &[
+            ("shared.txt", b"shared content"),
+            ("own.txt", b"own content"),
+        ],
+    );
+    let other = prepared::Prepared::new([
+        prepared::call(
+            "b",
+            "write_file",
+            json!({"name":"other.txt","text":"other result"}),
+        ),
+        prepared::say("Other answer"),
+    ]);
+    run_until_idle(desk.workspace(), &other, &desk::Bench::default());
+    let reply = desk.request(&json!({"protocol":{"major":1,"minor":0},"operation":"ForgetRequest","authorityGeneration":"1","channelId":"general","messageId":id}));
+    assert_eq!(reply["status"], "ok", "{reply}");
+    idle(&desk);
+    assert_no_bytes(&desk.root(), word.as_bytes());
+    assert_eq!(desk.turns().len(), 1);
+    let file = desk.turn(0)["reply"]["files"][0].clone();
+    assert_eq!(desk.file_bytes(&file), b"other result");
+    for (item, bytes) in [
+        ("item2-0", b"shared content".as_slice()),
+        ("item2-1", b"own content".as_slice()),
+    ] {
+        let reply = desk.request(&json!({"protocol":{"major":1,"minor":0},"operation":"ReadFile","fileId":item,"version":"1","offset":0,"length":100}));
+        assert_eq!(reply["data"], desk::upload::base64(bytes));
+    }
+}
+
+fn forget(id: Value) -> Value {
+    json!({"protocol":{"major":1,"minor":0},"operation":"ForgetRequest","authorityGeneration":"1","channelId":"general","messageId":id})
+}
+
+/// The program looks once more whether there is something to do.
+fn idle(desk: &desk::Desk) {
+    let brain = prepared::Prepared::new([]);
+    sandy_host::agent::run_until_idle(desk.workspace(), &brain, &desk::Bench::default());
+}
+
+fn assert_no_bytes(path: &std::path::Path, word: &[u8]) {
+    for entry in std::fs::read_dir(path).unwrap() {
+        let entry = entry.unwrap();
+        if entry.file_type().unwrap().is_dir() {
+            assert_no_bytes(&entry.path(), word);
+        } else if entry.file_type().unwrap().is_file() {
+            assert!(
+                !std::fs::read(entry.path())
+                    .unwrap()
+                    .windows(word.len())
+                    .any(|part| part == word),
+                "{}",
+                entry.path().display()
+            );
+        }
+    }
+}
+
+// Fault, U04: a crash at each boundary leaves the old request or removes it fully.
+#[test]
+fn crash_at_each_forget_boundary() {
+    use sandy_core::ports::Session;
+    use std::sync::{Arc, atomic::AtomicU64};
+    if let Ok(root) = std::env::var("SANDY_FORGET_ROOT") {
+        let point = std::env::var("SANDY_FORGET_POINT").unwrap();
+        let id = std::env::var("SANDY_FORGET_ID").unwrap();
+        struct Ids;
+        impl sandy_core::ports::IdSource for Ids {
+            fn id(&self, prefix: &str) -> std::io::Result<String> {
+                Ok(format!("{prefix}unused"))
+            }
+        }
+        let workspace = sandy_host::workspace::open_workspace_with_hook(
+            std::path::Path::new(&root),
+            desk::TestClock(Arc::new(AtomicU64::new(1_000_000))),
+            Ids,
+            move |name| {
+                if name == point {
+                    std::process::abort();
+                }
+            },
+        )
+        .unwrap();
+        workspace.submit(
+            &Session::owner(),
+            &serde_json::to_vec(&forget(json!(id))).unwrap(),
+        );
+        panic!("kill point was not reached");
+    }
+    for point in ["forget_before_commit", "forget_after_commit"] {
+        let mut desk = desk::Desk::new();
+        let word = "crashuniqueforgetword";
+        desk.ask(word, &[("secret.txt", word.as_bytes())]);
+        sandy_host::agent::run_until_idle(
+            desk.workspace(),
+            &prepared::Prepared::new([prepared::say(word)]),
+            &desk::Bench::default(),
+        );
+        let first = desk.turn(0);
+        desk.ask("other", &[]);
+        let other = desk.turn(1);
+        let job = other["work"]["workId"].as_str().unwrap();
+        let folder = desk.root().join("jobs").join(job);
+        std::fs::create_dir(&folder).unwrap();
+        std::fs::write(folder.join("draft"), word).unwrap();
+        std::fs::write(desk.root().join("jobs").join(format!("{job}.json")), word).unwrap();
+        std::fs::write(desk.root().join("jobs").join(format!("{job}.kept")), word).unwrap();
+        // It goes on only when the person says so.
+        let pause = "UPDATE work SET state='paused' WHERE id=?1";
+        desk.db().execute(pause, [job]).unwrap();
+        let root = desk.root();
+        desk.close();
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "crash_at_each_forget_boundary"])
+            .env("SANDY_FORGET_ROOT", &root)
+            .env("SANDY_FORGET_POINT", point)
+            .env("SANDY_FORGET_ID", first["messageId"].as_str().unwrap())
+            .status()
+            .unwrap();
+        assert!(!status.success(), "{point}");
+        desk.reopen();
+        if point == "forget_before_commit" {
+            assert_eq!(desk.turns().len(), 2);
+            assert!(folder.exists());
+        } else {
+            assert_eq!(desk.turns().len(), 1);
+            idle(&desk);
+            assert!(!folder.exists());
+            assert!(!root.join("jobs").join(format!("{job}.json")).exists());
+            assert!(!root.join("jobs").join(format!("{job}.kept")).exists());
+            assert_no_bytes(&root, word.as_bytes());
+        }
+    }
+}
+
+// Use, U07: a running job blocks deletion; retries and authority are checked.
+#[test]
+fn running_retries_and_authority() {
+    let desk = desk::Desk::new();
+    desk.ask("first", &[]);
+    let id = desk.turn(0)["messageId"].clone();
+    let (started, ready) = std::sync::mpsc::channel();
+    let (release, proceed) = std::sync::mpsc::channel();
+    let proceed = std::sync::Mutex::new(proceed);
+    let tools = desk::Bench::running(move |_, _, _| {
+        started.send(()).unwrap();
+        proceed.lock().unwrap().recv().unwrap();
+        Some(desk::done("done", &[]))
+    });
+    let brain = prepared::Prepared::new([
+        prepared::call("run", "run_program", json!({})),
+        prepared::say("Done"),
+    ]);
+    std::thread::scope(|scope| {
+        scope.spawn(|| sandy_host::agent::run_until_idle(desk.workspace(), &brain, &tools));
+        ready.recv().unwrap();
+        let reply = desk.request(&forget(id.clone()));
+        release.send(()).unwrap();
+        assert_eq!(reply["code"], "conflict");
+    });
+    let db = desk.db();
+    let mut wrong = forget(id.clone());
+    wrong["authorityGeneration"] = json!("2");
+    assert_eq!(desk.request(&wrong)["code"], "expired");
+    let stranger = sandy_core::ports::Session {
+        actor: "other".into(),
+        ..sandy_core::ports::Session::owner()
+    };
+    let reply = desk
+        .workspace()
+        .submit(&stranger, &serde_json::to_vec(&forget(id.clone())).unwrap());
+    assert_eq!(serde_json::to_value(reply).unwrap()["code"], "unavailable");
+    db.execute(
+        "INSERT INTO channels SELECT 'other',id,'Other' FROM workspace",
+        [],
+    )
+    .unwrap();
+    db.execute("UPDATE messages SET channel_id='other'", [])
+        .unwrap();
+    assert_eq!(desk.request(&forget(id.clone()))["code"], "unavailable");
+    db.execute("UPDATE messages SET channel_id='general'", [])
+        .unwrap();
+    assert_eq!(desk.request(&forget(id.clone()))["status"], "ok");
+    assert_eq!(desk.request(&forget(id))["status"], "ok");
+}
+
+// Fault, U04: a reader prevents truncating the log until it releases its snapshot.
+#[test]
+fn busy_log_is_truncated_when_idle() {
+    let desk = desk::Desk::new();
+    let word = "busyuniqueforgetword";
+    desk.ask(word, &[("given.txt", word.as_bytes())]);
+    let brain = prepared::Prepared::new([
+        prepared::call("a", "write_file", json!({"name":"made.txt","text":word})),
+        prepared::say(word),
+    ]);
+    sandy_host::agent::run_until_idle(desk.workspace(), &brain, &desk::Bench::default());
+    let id = desk.turn(0)["messageId"].clone();
+    let reader = desk.db();
+    reader
+        .execute_batch("BEGIN; SELECT * FROM messages;")
+        .unwrap();
+    assert_eq!(desk.request(&forget(id))["status"], "ok");
+    idle(&desk);
+    let wal = std::fs::read(desk.root().join("state/workspace.db-wal")).unwrap();
+    assert!(wal.windows(word.len()).any(|part| part == word.as_bytes()));
+    reader.execute_batch("COMMIT").unwrap();
+    idle(&desk);
+    assert_no_bytes(&desk.root(), word.as_bytes());
+}
+
+// Fault, U04: an unanswered permission is asked again after the earlier request goes.
+#[test]
+fn waiting_question_is_asked_again() {
+    let desk = desk::Desk::new();
+    desk.ask("First", &[]);
+    sandy_host::agent::run_until_idle(
+        desk.workspace(),
+        &prepared::Prepared::new([prepared::say("Done")]),
+        &desk::Bench::default(),
+    );
+    let id = desk.turn(0)["messageId"].clone();
+    desk.ask("Second", &[]);
+    let search = || prepared::call("s", "search_web", json!({"words":"weather"}));
+    sandy_host::agent::run_until_idle(
+        desk.workspace(),
+        &prepared::Prepared::new([search()]),
+        &desk::Bench::default(),
+    );
+    let old = desk.answer_to(1, 0, "yes");
+    let job = desk.turn(1)["work"]["workId"].as_str().unwrap().to_owned();
+    let draft = desk.root().join("jobs").join(job).join("draft.txt");
+    std::fs::write(&draft, "First").unwrap();
+    assert_eq!(desk.request(&forget(id))["status"], "ok");
+    let again = desk.turn(0);
+    assert_eq!(again["work"]["state"], "pending");
+    assert!(again["work"].get("questions").is_none(), "{again}");
+    let steps = "SELECT (SELECT COUNT(*) FROM steps)+(SELECT COUNT(*) FROM questions)";
+    let steps: i64 = desk.db().query_row(steps, [], |r| r.get(0)).unwrap();
+    assert_eq!(steps, 0);
+    assert_eq!(desk.request(&old)["status"], "refused");
+    sandy_host::agent::run_until_idle(
+        desk.workspace(),
+        &prepared::Prepared::new([search()]),
+        &desk::Bench::default(),
+    );
+    assert_eq!(desk.turn(0)["work"]["state"], "needs_permission");
+    assert!(!draft.exists() && draft.parent().unwrap().exists());
+    assert_ne!(desk.answer_to(0, 0, "yes")["questionId"], old["questionId"]);
+}
+
+// Use, U28: deleting the offering removes its enabled schedule before it is due.
+#[test]
+fn enabled_schedule_does_not_send_after_forgetting() {
+    use sandy_core::ports::UnixMillis;
+    use sandy_host::{local, store::Store};
+    let desk = desk::Desk::new();
+    let now = UnixMillis(1_800_000_000_000);
+    desk.ask("Every morning", &[]);
+    sandy_host::agent::run_until_idle(
+        desk.workspace(),
+        &prepared::Prepared::new([prepared::say("Turn it on")]),
+        &desk::Bench::default(),
+    );
+    let turn = desk.turn(0);
+    let store = Store::open(
+        &desk.root().join("state/workspace.db"),
+        now,
+        Err(std::io::Error::other("unused")),
+        Box::new(|_| {}),
+    )
+    .unwrap();
+    let schedule = store
+        .offer(
+            turn["work"]["workId"].as_str().unwrap(),
+            ("Good morning", "07:00", "daily"),
+            local(now),
+        )
+        .unwrap();
+    store.turn_on(&schedule, local(now)).unwrap();
+    assert_eq!(
+        desk.request(&forget(turn["messageId"].clone()))["status"],
+        "ok"
+    );
+    assert!(store.schedules("general").unwrap().is_empty());
+    store.due(UnixMillis(now.0 + 86_400_000)).unwrap();
+    assert_eq!(desk.turns().len(), 0);
+}

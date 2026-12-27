@@ -154,6 +154,7 @@ fn once(
             .is_err()
     });
     sweep(&workspace.jobs, &store.unfinished()?, tools);
+    workspace.tidy();
     let Some(job) = store.take(aside, workspace.clock.now())? else {
         return Ok(false);
     };
