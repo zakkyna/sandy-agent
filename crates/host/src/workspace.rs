@@ -939,8 +939,12 @@ impl Workspace {
                     if !session.grants.iter().any(|channel| channel == "general") {
                         return Err(RefusalCode::Unavailable);
                     }
-                    self.store
-                        .remember(request.source, &request.text, self.clock.now())?;
+                    let now = self.clock.now();
+                    match &request.id {
+                        Some(id) if request.text.is_empty() => self.store.forget_note(id, now)?,
+                        Some(_) => return Err(RefusalCode::InvalidRequest),
+                        None => self.store.remember(request.source, &request.text, now)?,
+                    }
                     self.chat(session, "general".into())
                 })();
                 match result {

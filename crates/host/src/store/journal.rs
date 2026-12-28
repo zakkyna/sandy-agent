@@ -61,6 +61,7 @@ pub(crate) enum Wait {
 pub(crate) struct Asked {
     /// The number of the message, which names its job to the brain.
     pub seq: i64,
+    pub at: UnixMillis,
     pub work_id: String,
     pub stopped: bool,
     pub finished: bool,
@@ -751,7 +752,7 @@ impl Store {
     /// messages and their answers are not told to an ordinary brain.
     pub(crate) fn asked(&self, job: &Job, limit: usize) -> Result<Vec<Asked>, RefusalCode> {
         let db = self.db()?;
-        let mut statement = err(db.prepare(&format!("SELECT w.id,w.state,m.parts,m.output_language,{GOING},m.seq FROM work w JOIN messages m ON m.id=w.message_id WHERE m.channel_id=?1 AND m.seq<=?2 AND NOT EXISTS(SELECT 1 FROM guest_sends g WHERE g.work_id=w.id) ORDER BY m.seq DESC LIMIT ?3")))?;
+        let mut statement = err(db.prepare(&format!("SELECT w.id,w.state,m.parts,m.output_language,{GOING},m.seq,m.created FROM work w JOIN messages m ON m.id=w.message_id WHERE m.channel_id=?1 AND m.seq<=?2 AND NOT EXISTS(SELECT 1 FROM guest_sends g WHERE g.work_id=w.id) ORDER BY m.seq DESC LIMIT ?3")))?;
         let mut asked: Vec<Asked> = err(err(statement.query_map(
             params![job.channel, job.seq, limit as i64],
             |r| {
@@ -764,6 +765,7 @@ impl Store {
                     waiting: state == "needs_permission",
                     going: r.get(4)?,
                     seq: r.get(5)?,
+                    at: UnixMillis(r.get::<_, i64>(6)? as u64),
                     parts: serde_json::from_str(&parts).unwrap_or_default(),
                     language: r.get(3)?,
                 })

@@ -122,6 +122,10 @@ pub(crate) fn remove(db: &Connection, id: &str, now: UnixMillis) -> rusqlite::Re
             // It proposes them again. One that the person turned on or kept is theirs.
             db.execute("DELETE FROM schedules WHERE turned_on=0 AND message_id=(SELECT message_id FROM work WHERE id=?1)", [&job])?;
             db.execute("DELETE FROM ways WHERE kept=0 AND message_id=(SELECT message_id FROM work WHERE id=?1)", [&job])?;
+            db.execute(
+                "DELETE FROM remembered WHERE message_id=(SELECT message_id FROM work WHERE id=?1)",
+                [&job],
+            )?;
             db.execute("UPDATE work SET state=IIF(state='needs_permission','pending',state),revision=revision+1 WHERE id=?1", [&job])?;
             continue;
         }
@@ -179,6 +183,7 @@ pub(crate) fn remove(db: &Connection, id: &str, now: UnixMillis) -> rusqlite::Re
     db.execute("INSERT OR IGNORE INTO forgotten(id,client_message_id,at) SELECT id,client_message_id,?2 FROM messages WHERE id=?1", params![id, now.0 as i64])?;
     db.execute("DELETE FROM schedules WHERE message_id=?1", [id])?;
     db.execute("DELETE FROM ways WHERE message_id=?1", [id])?;
+    db.execute("DELETE FROM remembered WHERE message_id=?1", [id])?;
     db.execute(
         "INSERT OR IGNORE INTO simulation_warnings(channel_id)
          SELECT s.channel_id FROM simulated_sends s JOIN work w ON w.id=s.work_id

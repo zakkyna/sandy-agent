@@ -1,6 +1,6 @@
 //! The chat as the person sees it.
 use super::*;
-use crate::agent::{KEEP_WAY, SCHEDULE, WAIT};
+use crate::agent::{KEEP_WAY, LOOK_BACK, REMEMBER, SCHEDULE, WAIT};
 use crate::names::one_name;
 use crate::store::journal::{COMPARE, FOUND, LEFT_OUT, LOOKED, NO_CLOSING, SINCE};
 use crate::store::questions::{add, open_questions, sent, sources, web_view};
@@ -75,6 +75,12 @@ fn activity(name: &str) -> Option<Kind> {
     }
 }
 
+/// The tools that touch nothing of the person's, as JSON. What is to be seen of
+/// them has a place of its own.
+fn own_tools() -> String {
+    serde_json::json!([SCHEDULE, KEEP_WAY, sends::TOOL, WAIT, REMEMBER, LOOK_BACK]).to_string()
+}
+
 /// What ran, from the journal: one entry for each kind, without the internet,
 /// which [`web_view`] tells of. Of the made files it
 /// names those of the answer, `handed`: others were moved or removed on the way,
@@ -84,10 +90,10 @@ fn did(db: &Connection, work: &str, handed: &[HandedFile]) -> Result<Vec<Did>, R
         // A read of nothing but drafts is not a read of the person's files. A
         // file of theirs that could not be read was looked at all the same. A
         // proposal has a card of its own.
-        "SELECT kind,files,unread FROM calls WHERE work_id=?1 AND refused=0 AND tool NOT IN (?2,?3,?4,?5) AND NOT (tool IN ('read_file','compare_files') AND files='[]' AND instr(replace(arguments,'\"./','\"'),'\"attached/')=0 AND instr(replace(arguments,'\"./','\"'),'\"results/')=0) ORDER BY step,ordinal",
+        "SELECT kind,files,unread FROM calls WHERE work_id=?1 AND refused=0 AND tool NOT IN (SELECT value FROM json_each(?2)) AND NOT (tool IN ('read_file','compare_files') AND files='[]' AND instr(replace(arguments,'\"./','\"'),'\"attached/')=0 AND instr(replace(arguments,'\"./','\"'),'\"results/')=0) ORDER BY step,ordinal",
     ))?;
     let calls: Vec<(String, String, String)> = err(err(statement
-        .query_map([work, SCHEDULE, KEEP_WAY, sends::TOOL, WAIT], |r| {
+        .query_map([work, &own_tools()], |r| {
             Ok((r.get(0)?, r.get(1)?, r.get(2)?))
         }))?
     .collect())?;
@@ -208,8 +214,8 @@ fn side_by_side(db: &Connection, work: &str) -> Result<Option<u32>, RefusalCode>
 /// The calls of a job that ran to an end. Those that were refused before they
 /// began are none: nothing was done. A proposal has its card.
 fn finished(db: &Connection, work: &str) -> Result<Vec<FinishedStep>, RefusalCode> {
-    let mut statement = err(db.prepare("SELECT s.seq,COALESCE(s.thought,0),c.kind,c.files,c.unread,c.web,c.begun,c.ended,c.refused OR (c.kind='run' AND substr(c.outcome,1,length(?2))<>?2) FROM steps s LEFT JOIN calls c ON c.work_id=s.work_id AND c.step=s.seq AND c.begun IS NOT NULL AND c.ended IS NOT NULL AND c.tool NOT IN (?3,?4,?5,?6) WHERE s.work_id=?1 ORDER BY s.seq,c.ordinal"))?;
-    let mut rows = err(statement.query([work, RAN_WELL, SCHEDULE, KEEP_WAY, sends::TOOL, WAIT]))?;
+    let mut statement = err(db.prepare("SELECT s.seq,COALESCE(s.thought,0),c.kind,c.files,c.unread,c.web,c.begun,c.ended,c.refused OR (c.kind='run' AND substr(c.outcome,1,length(?2))<>?2) FROM steps s LEFT JOIN calls c ON c.work_id=s.work_id AND c.step=s.seq AND c.begun IS NOT NULL AND c.ended IS NOT NULL AND c.tool NOT IN (SELECT value FROM json_each(?3)) WHERE s.work_id=?1 ORDER BY s.seq,c.ordinal"))?;
+    let mut rows = err(statement.query([work, RAN_WELL, &own_tools()]))?;
     // Each with all its files.
     let mut steps: Vec<(FinishedStep, Vec<String>)> = Vec::new();
     let (mut seq, mut millis, mut until) = (0, 0, 0);

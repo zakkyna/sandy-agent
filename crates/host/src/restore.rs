@@ -288,6 +288,7 @@ pub fn restore_with_hook(
     let mut gone = Vec::new();
     let mut removed = Vec::new();
     let mut remembered = Vec::new();
+    let mut noted = Vec::new();
     let mut aside = None;
     let mut fresh = None;
     if fs::metadata(&database)?.len() > 0 {
@@ -307,6 +308,7 @@ pub fn restore_with_hook(
                 gone = deleted(&database)?;
                 removed = removed_ways(&database)?;
                 remembered = memory(&database)?;
+                noted = notes(&database)?;
             }
             // Sandy may still show it, so all of it stays.
             Err(Refused::Damaged) => {
@@ -318,6 +320,7 @@ pub fn restore_with_hook(
                 gone = deleted(&database).unwrap_or_default();
                 removed = removed_ways(&database).unwrap_or_default();
                 remembered = memory(&database).unwrap_or_default();
+                noted = notes(&database).unwrap_or_default();
             }
             Err(refused) => return Err(refused),
         }
@@ -334,6 +337,15 @@ pub fn restore_with_hook(
              ON CONFLICT(source) DO UPDATE SET text=excluded.text, at=excluded.at
              WHERE excluded.at>at",
             params![source, text, at],
+        )?;
+    }
+    for (id, message, text, at) in noted {
+        restored.execute(
+            "INSERT INTO remembered(id,message_id,text,at)
+             VALUES(?1,(SELECT id FROM messages WHERE id=?2),?3,?4)
+             ON CONFLICT(id) DO UPDATE SET message_id=excluded.message_id, text=excluded.text, at=excluded.at
+             WHERE excluded.at>at",
+            params![id, message, text, at],
         )?;
     }
     store::sends::restore_history(directory, live, &mut restored)
@@ -441,6 +453,20 @@ fn memory(database: &Path) -> rusqlite::Result<Vec<(String, String, i64)>> {
     }
     db.prepare("SELECT source,text,at FROM memory")?
         .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+        .collect()
+}
+
+/// What Sandy noted here, by the same rule. One whose request is not in the backup
+/// stays without it.
+type Note = (String, Option<String>, String, i64);
+fn notes(database: &Path) -> rusqlite::Result<Vec<Note>> {
+    let db = Connection::open_with_flags(database, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    let table = "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name='remembered')";
+    if !db.query_row(table, [], |r| r.get(0))? {
+        return Ok(Vec::new());
+    }
+    db.prepare("SELECT id,message_id,text,at FROM remembered")?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
         .collect()
 }
 

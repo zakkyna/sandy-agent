@@ -84,6 +84,9 @@ pub struct ControlMemory {
     pub operation: String,
     pub authority_generation: String,
     pub source: crate::protocol_chat::MemorySource,
+    /// The note of Sandy to forget. Its text is empty.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
     pub text: String,
 }
 

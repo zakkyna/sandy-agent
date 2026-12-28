@@ -81,11 +81,19 @@ pub enum MemorySource {
     Claude,
     Gemini,
     Other,
+    /// Sandy noted it from a request.
+    Chat,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
 pub struct MemoryView {
     pub source: MemorySource,
+    /// Names a note of Sandy, and the request it is from.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message_id: Option<String>,
     pub text: String,
     /// When the person last changed it, in milliseconds.
     pub at: i64,
