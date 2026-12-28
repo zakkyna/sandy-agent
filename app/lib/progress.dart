@@ -67,7 +67,7 @@ class Progress extends StatelessWidget {
         children: [
           // As high as a line of the words beside it.
           SizedBox(
-            width: 20,
+            width: MediaQuery.textScalerOf(context).scale(20),
             height: MediaQuery.textScalerOf(context).scale(21),
             child: Center(child: mark),
           ),
