@@ -358,6 +358,27 @@ void main() {
   });
 
   // Use: the answer appears while the person waits for it.
+  // Owner: the app and the program agree on what is brought from another AI.
+  test('the program keeps and forgets what another AI knows', () async {
+    final host = app();
+    Future<List<Memory>?> keep(String text) async {
+      final reply = await host.exchange(
+        controlMemory(
+          authorityGeneration: '1',
+          source: MemorySource.gemini,
+          text: text,
+        ),
+      );
+      return (reply as ChatReply).memory;
+    }
+
+    expect((await host.exchange(getChat) as ChatReply).memory, isEmpty);
+    expect(await keep('- Suka teh'), [
+      (source: MemorySource.gemini, text: '- Suka teh'),
+    ]);
+    expect(await keep(''), isEmpty);
+  });
+
   test('the chat is asked for again and told only when it changed', () async {
     final path = '${dir.path}/chat.sock';
     final server = await ServerSocket.bind(
