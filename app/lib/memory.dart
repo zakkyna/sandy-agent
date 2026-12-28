@@ -445,6 +445,11 @@ class _MemoryNoteState extends State<MemoryNote> {
         const SizedBox(width: 8),
         TextButton(
           key: Key('forget-${note.id}'),
+          // As high on every device, beside the first line of the words.
+          style: TextButton.styleFrom(
+            minimumSize: const Size(48, 48),
+            visualDensity: VisualDensity.standard,
+          ),
           onPressed: _busy || widget.onForget == null ? null : _forget,
           child: Text(
             t.memoryForget,
