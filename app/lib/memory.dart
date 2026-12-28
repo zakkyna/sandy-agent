@@ -21,10 +21,11 @@ String _name(AppLocalizations t, MemorySource source) => switch (source) {
   MemorySource.other => t.memoryOther,
 };
 
-/// Where the person asks it. The first two open with [request] written already.
-Uri? _page(MemorySource source, String request) => switch (source) {
-  MemorySource.chatgpt => Uri.https('chatgpt.com', '/', {'q': request}),
-  MemorySource.claude => Uri.https('claude.ai', '/new', {'q': request}),
+/// Where the person asks it. The request is pasted there: Claude's page did not
+/// take it from the address when tried on 28 December 2026.
+Uri? _page(MemorySource source) => switch (source) {
+  MemorySource.chatgpt => Uri.https('chatgpt.com', '/'),
+  MemorySource.claude => Uri.https('claude.ai', '/new'),
   MemorySource.gemini => Uri.https('gemini.google.com', '/app'),
   MemorySource.other => null,
 };
@@ -75,7 +76,7 @@ class _MemoryPageState extends State<MemoryPage> {
   Future<void> _ask(MemorySource source) async {
     final request = AppLocalizations.of(context).memoryRequest;
     await Clipboard.setData(ClipboardData(text: request));
-    final page = _page(source, request);
+    final page = _page(source);
     if (page != null) await widget.browse?.call(page);
   }
 

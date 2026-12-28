@@ -264,7 +264,7 @@
   "memoryClose": "Selesai",
   "memoryAsk": "Tanya {name}",
   "memoryFrom": "Ingatan dari {name}",
-  "memoryThen": "Pesannya sudah disalin. Kirim, lalu salin jawabannya.",
+  "memoryThen": "Pesannya sudah disalin. Tempel di sana, lalu salin jawabannya.",
   "memoryRead": "Hapus yang tidak perlu Sandy tahu.",
   "memoryHere": "Jawabannya di sini",
   "memoryPaste": "Tempel jawaban",

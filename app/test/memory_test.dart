@@ -69,10 +69,9 @@ void main() {
     await _press(tester, 'guest-agree');
     expect(byKey('memory'), findsOneWidget);
     await _press(tester, 'memory-chatgpt');
-    // The request is written there already, and copied in case it is not.
-    final page = opened.pages.single;
-    expect(page.host, 'chatgpt.com');
-    expect(page.queryParameters['q'], _copied);
+    // The request is copied, to be pasted there.
+    expect(opened.pages, [Uri.parse('https://chatgpt.com/')]);
+    expect(_copied, startsWith('Help me continue my work'));
     // Fault: pasting before the answer was copied would keep the request.
     await _press(tester, 'memory-paste');
     expect(find.text('Copy the answer first.'), findsOneWidget);

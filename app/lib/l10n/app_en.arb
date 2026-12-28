@@ -511,7 +511,7 @@
   "@memoryAsk": {"placeholders": {"name": {"type": "String"}}},
   "memoryFrom": "Memory from {name}",
   "@memoryFrom": {"placeholders": {"name": {"type": "String"}}},
-  "memoryThen": "The message is copied. Send it, then copy the answer.",
+  "memoryThen": "The message is copied. Paste it there, then copy the answer.",
   "memoryRead": "Remove what you do not want Sandy to know.",
   "memoryHere": "The answer goes here",
   "memoryPaste": "Paste the answer",
