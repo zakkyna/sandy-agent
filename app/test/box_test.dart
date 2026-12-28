@@ -159,6 +159,11 @@ void main() {
   // pixel width"), in both languages and with large letters.
   testWidgets('the controls of the box fit a phone', (tester) async {
     addTearDown(tester.platformDispatcher.clearAllTestValues);
+    host.search = {
+      'state': 'on',
+      'readers': ['Parallel', 'Exa'],
+      'research': true,
+    };
     for (final language in ['en-US', 'id-ID']) {
       for (final (width, scale) in [
         (360.0, 1.0),
@@ -172,7 +177,7 @@ void main() {
         final reason = '$language $width x$scale';
         expect(tester.takeException(), isNull, reason: reason);
         final bar = tester.getRect(byKey('toolbar'));
-        for (final key in ['add', 'pace', 'mic', 'send']) {
+        for (final key in ['add', 'pace', 'research', 'mic', 'send']) {
           final at = tester.getRect(byKey(key));
           expect(
             at.left >= bar.left && at.right <= bar.right,
@@ -183,6 +188,16 @@ void main() {
           if (width == 360 && scale == 1) {
             expect(at.center.dy, closeTo(bar.center.dy, 1), reason: key);
           }
+        }
+        if (width == 360 && scale == 1) {
+          // The longer word of the two.
+          await press(tester, 'pace');
+          await press(tester, 'pace-careful');
+          expect(
+            tester.getCenter(byKey('research')).dy,
+            closeTo(tester.getCenter(byKey('send')).dy, 1),
+            reason: reason,
+          );
         }
       }
     }
