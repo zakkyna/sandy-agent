@@ -401,6 +401,7 @@ mod linked {
             cases()[0]["request"].clone(),
             cases()[1]["request"].clone(),
             json!({"protocol":PROTOCOL,"operation":"ControlBrain","authorityGeneration":"1","control":"sign_in","with":"openrouter"}),
+            json!({"protocol":PROTOCOL,"operation":"ControlBrain","authorityGeneration":"1","control":"open_sign_in","assistants":["grok"]}),
             json!({"protocol":PROTOCOL,"operation":"Backup"}),
             json!({"protocol":PROTOCOL,"operation":"Restore"}),
             json!({"protocol":PROTOCOL,"operation":"GetChat","channelId":"another"}),

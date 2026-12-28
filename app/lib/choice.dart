@@ -13,70 +13,36 @@ import 'l10n/app_localizations.dart';
 import 'sandy_logo.dart';
 import 'theme.dart';
 
-/// What the person calls it, how its own program is opened to sign in, and the
-/// maker's page to get it from. Without [command] it is an app with a window.
-const _known = <Assistant, ({String name, String? command, String page})>{
+/// What the person calls it, and the maker's page to get it from.
+const _known = <Assistant, ({String name, String page})>{
   Assistant.chatgpt: (
     name: 'ChatGPT',
-    command: 'codex',
     page: 'https://developers.openai.com/codex/cli',
   ),
   Assistant.claude: (
     name: 'Claude',
-    command: 'claude',
     page: 'https://claude.com/product/claude-code',
   ),
-  Assistant.gemini: (
-    name: 'Gemini',
-    command: 'agy',
-    page: 'https://antigravity.google/',
-  ),
+  Assistant.gemini: (name: 'Gemini', page: 'https://antigravity.google/'),
   Assistant.copilot: (
     name: 'GitHub Copilot',
-    command: 'copilot',
     page: 'https://github.com/features/copilot/cli',
   ),
-  Assistant.grok: (name: 'Grok', command: 'grok', page: 'https://x.ai/cli'),
+  Assistant.grok: (name: 'Grok', page: 'https://x.ai/cli'),
   Assistant.meta: (
     name: 'Meta AI (Muse)',
-    command: 'muse',
     page: 'https://dev.meta.ai/docs/muse-code',
   ),
-  Assistant.deepseek: (
-    name: 'DeepSeek',
-    command: null,
-    page: 'https://www.deepseek.com/',
-  ),
-  Assistant.kimi: (
-    name: 'Kimi',
-    command: 'kimi',
-    page: 'https://www.kimi.com/code',
-  ),
-  Assistant.qwen: (
-    name: 'Qwen',
-    command: 'qwen',
-    page: 'https://qwen.ai/qwencode',
-  ),
-  Assistant.cursor: (
-    name: 'Cursor',
-    command: 'cursor-agent',
-    page: 'https://cursor.com/cli',
-  ),
+  Assistant.deepseek: (name: 'DeepSeek', page: 'https://www.deepseek.com/'),
+  Assistant.kimi: (name: 'Kimi', page: 'https://www.kimi.com/code'),
+  Assistant.qwen: (name: 'Qwen', page: 'https://qwen.ai/qwencode'),
+  Assistant.cursor: (name: 'Cursor', page: 'https://cursor.com/cli'),
   Assistant.mistral: (
     name: 'Mistral',
-    command: 'vibe',
     page: 'https://mistral.ai/products/vibe',
   ),
-  Assistant.goose: (
-    name: 'Goose',
-    command: 'goose configure',
-    page: 'https://goose-docs.ai/',
-  ),
-  Assistant.kiro: (
-    name: 'Kiro',
-    command: 'kiro-cli login',
-    page: 'https://kiro.dev/cli/',
-  ),
+  Assistant.goose: (name: 'Goose', page: 'https://goose-docs.ai/'),
+  Assistant.kiro: (name: 'Kiro', page: 'https://kiro.dev/cli/'),
 };
 
 String assistantName(Assistant one) => _known[one]!.name;
@@ -94,6 +60,7 @@ class AiChoice extends StatefulWidget {
     required this.onChoose,
     required this.onLater,
     required this.onLook,
+    required this.onOpen,
     this.onSignIn,
     this.browse,
   });
@@ -117,6 +84,9 @@ class AiChoice extends StatefulWidget {
   onChoose;
   final VoidCallback onLater, onLook;
 
+  /// Opens the program's own sign-in. Whether it opened.
+  final Future<bool> Function(Assistant one) onOpen;
+
   /// Signs in to ChatGPT in the browser, without a program of its own.
   final VoidCallback? onSignIn;
   final Future<void> Function(Uri address)? browse;
@@ -134,7 +104,12 @@ class _AiChoiceState extends State<AiChoice> {
 
   /// One program takes too long. The others need not wait for it.
   bool _late = false;
-  Assistant? _how;
+
+  /// The person signs in to it elsewhere. It is looked for again when they come
+  /// back, and used from then on: that is what they signed in for.
+  Assistant? _signing;
+  bool _notOpened = false;
+  late final AppLifecycleListener _back;
 
   List<AssistantView> get _all => widget.brain.assistants ?? const [];
 
@@ -142,9 +117,46 @@ class _AiChoiceState extends State<AiChoice> {
       _all.isEmpty || _all.any((one) => one.state == AssistantState.checking);
 
   @override
+  void initState() {
+    super.initState();
+    _back = AppLifecycleListener(
+      onResume: () {
+        if (_signing != null && !_looking) widget.onLook();
+      },
+    );
+  }
+
+  @override
+  void dispose() {
+    _back.dispose();
+    super.dispose();
+  }
+
+  @override
   void didUpdateWidget(AiChoice oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (!_looking) _late = false;
+    if (_looking) return;
+    _late = false;
+    for (final one in _all) {
+      if (one.assistant != _signing || !_usable(one)) continue;
+      _signing = null;
+      if (!_chosen.contains(one.assistant)) {
+        _order = [..._chosen, one.assistant];
+      }
+    }
+  }
+
+  Future<void> _signIn(Assistant one) async {
+    setState(() {
+      _signing = one;
+      _notOpened = false;
+    });
+    final opened = await widget.onOpen(one);
+    if (!mounted || opened) return;
+    setState(() {
+      _signing = null;
+      _notOpened = true;
+    });
   }
 
   bool _usable(AssistantView one) =>
@@ -354,10 +366,13 @@ class _AiChoiceState extends State<AiChoice> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         const SizedBox(height: 12),
-        if (_failed)
+        if (_failed || _notOpened)
           Padding(
             padding: const EdgeInsets.only(bottom: 8),
-            child: Text(t.aiFailed, style: small.copyWith(color: c.error)),
+            child: Text(
+              _failed ? t.aiFailed : t.aiNotOpened,
+              style: small.copyWith(color: c.error),
+            ),
           ),
         Text(
           '${_free ? t.aiLeavesFree : t.aiLeaves} ${t.guestAdult}',
@@ -404,7 +419,7 @@ class _AiChoiceState extends State<AiChoice> {
     List<Assistant> chosen,
   ) {
     final t = AppLocalizations.of(context);
-    final (:name, :command, page: _) = _known[one.assistant]!;
+    final name = assistantName(one.assistant);
     final browser = one.assistant == Assistant.chatgpt ? widget.onSignIn : null;
     final signedOut =
         one.state == AssistantState.signedOut ||
@@ -419,11 +434,7 @@ class _AiChoiceState extends State<AiChoice> {
         AssistantState.unclear => t.aiUnclear,
         AssistantState.missing => t.aiBrowser,
         AssistantState.signedOut =>
-          _how != one.assistant
-              ? t.aiSignedOut
-              : command == null
-              ? t.aiHowApp(name)
-              : t.aiHow(command),
+          _signing == one.assistant ? t.aiSigningIn : t.aiSignedOut,
         AssistantState.ready => switch (one.cost) {
           AssistantCost.plan => t.aiPlan,
           AssistantCost.perUse => t.aiPerUse,
@@ -433,12 +444,12 @@ class _AiChoiceState extends State<AiChoice> {
       warns:
           one.state == AssistantState.ready && one.cost == AssistantCost.perUse,
       onPressed: _usable(one) ? () => _press(one.assistant) : null,
-      trailing: !signedOut || (browser == null && _how == one.assistant)
+      trailing: !signedOut
           ? null
           : TextButton(
               key: Key('ai-sign-in-${one.assistant.name}'),
-              onPressed: browser ?? () => setState(() => _how = one.assistant),
-              child: Text(browser == null ? t.aiHowButton : t.aiSignIn),
+              onPressed: browser ?? () => _signIn(one.assistant),
+              child: Text(t.aiSignIn, semanticsLabel: '${t.aiSignIn} $name'),
             ),
     );
   }

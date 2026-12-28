@@ -3,15 +3,16 @@
 //! Each only decides the next step: Sandy runs the tools, so nothing happens
 //! twice when another one is asked the same.
 use super::{Connection, Inner, http, mend, responses, sign_in};
-use crate::agents::{self, Answer, Asked, Codesign, Installation, State as Found};
+use crate::agents::{self, Answer, Asked, Codesign, Door, Installation, State as Found};
 use sandy_core::agent::{Call, Entry, Step, ToolSpec, Trouble};
 use sandy_core::protocol_chat::{Assistant, AssistantCost, AssistantState, AssistantView};
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::fs;
-use std::io;
-use std::os::unix::fs::MetadataExt;
-use std::path::PathBuf;
+use std::io::{self, Write};
+use std::os::unix::fs::{MetadataExt, PermissionsExt};
+use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::time::Duration;
 
 /// A step may think long, but not for ever.
@@ -138,6 +139,55 @@ impl Connection {
         });
     }
 
+    /// Opens the sign-in of one program: a Terminal window that has already
+    /// started it, or its own app. The person does the rest there.
+    pub fn open_sign_in(&self, one: Assistant) -> io::Result<()> {
+        let opened = Command::new("/usr/bin/open")
+            .arg(self.sign_in_door(one)?)
+            .status()?;
+        opened
+            .success()
+            .then_some(())
+            .ok_or_else(|| io::ErrorKind::Other.into())
+    }
+
+    /// What is opened. A test looks at it instead of opening it.
+    #[doc(hidden)]
+    pub fn sign_in_door(&self, one: Assistant) -> io::Result<PathBuf> {
+        let installation = self.inner.program(one).ok_or(io::ErrorKind::NotFound)?;
+        let (program, words) = match agents::door(&installation) {
+            Some(Door::App(app)) => return Ok(app),
+            Some(Door::Terminal(program, words)) => (program, words),
+            None => return Err(io::ErrorKind::NotFound.into()),
+        };
+        // Sandy comes back to the front when it went well. Else the window stays
+        // with what the program said.
+        let back = std::env::current_exe().ok().and_then(|host| {
+            let app = host.ancestors().nth(3)?.to_path_buf();
+            (app.extension()? == "app").then_some(app)
+        });
+        let mut text = String::from("#!/bin/zsh\nclear\n");
+        text += "PATH=\"$PATH:/opt/homebrew/bin:/usr/local/bin\"\n";
+        text += &quoted(&program)?;
+        for word in words {
+            text += " ";
+            text += word;
+        }
+        if let Some(app) = back {
+            text += " && /usr/bin/open ";
+            text += &quoted(&app)?;
+        }
+        text += "\n";
+        let folder = self.inner.file.parent().ok_or(io::ErrorKind::NotFound)?;
+        let mut file = tempfile::NamedTempFile::new_in(folder)?;
+        file.write_all(text.as_bytes())?;
+        file.as_file()
+            .set_permissions(fs::Permissions::from_mode(0o700))?;
+        let path = folder.join("sign-in.command");
+        file.persist(&path)?;
+        Ok(path)
+    }
+
     /// Uses these from now on, the first one first.
     pub fn choose(&self, chosen: Vec<Assistant>) -> io::Result<()> {
         super::persist(&self.inner.programs_file, &chosen)?;
@@ -156,6 +206,12 @@ impl Connection {
     pub fn on_computer(&self, home: PathBuf, root: PathBuf) {
         self.inner.lock().programs.computer = Some((home, root));
     }
+}
+
+/// For a shell, whatever is in the name.
+fn quoted(path: &Path) -> io::Result<String> {
+    let text = path.to_str().ok_or(io::ErrorKind::InvalidInput)?;
+    Ok(format!("'{}'", text.replace('\'', r"'\''")))
 }
 
 fn views(state: impl Fn(Assistant) -> AssistantState) -> Vec<AssistantView> {

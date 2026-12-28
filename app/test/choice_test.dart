@@ -97,9 +97,6 @@ void main() {
     expect(_number(tester, 'ai-gemini'), null);
     expect(_number(tester, 'ai-qwen'), null);
     expect(_number(tester, 'ai-free'), '3');
-    // One that is not signed in says how instead.
-    await _press(tester, 'ai-sign-in-grok');
-    expect(find.textContaining('type grok'), findsOneWidget);
     // The order is that of the presses.
     await _press(tester, 'ai-gemini');
     await _press(tester, 'ai-chatgpt');
@@ -177,6 +174,41 @@ void main() {
     expect(_number(tester, 'ai-chatgpt'), '1');
     expect(_number(tester, 'ai-claude'), null);
     expect(byKey('guest-later'), findsOneWidget);
+  });
+
+  // Owner, after the trial of 28 December 2026: the setup acts instead of giving
+  // instructions. One press opens the sign-in; coming back is enough for the rest.
+  testWidgets('a press opens the sign-in and coming back uses it', (
+    tester,
+  ) async {
+    final host = await _open(tester);
+    await _press(tester, 'ai-sign-in-grok');
+    expect(host.asked.last['control'], 'open_sign_in');
+    expect(host.asked.last['assistants'], ['grok']);
+    expect(find.text('Waiting for your sign-in'), findsOneWidget);
+    host.programs = [
+      for (final one in _programs)
+        one['assistant'] == 'grok' ? _one('grok', 'ready') : one,
+    ];
+    void now(AppLifecycleState state) =>
+        tester.binding.handleAppLifecycleStateChanged(state);
+    now(AppLifecycleState.inactive);
+    await _wait(tester);
+    expect(_number(tester, 'ai-grok'), null);
+    now(AppLifecycleState.resumed);
+    await _wait(tester);
+    expect(find.text('Waiting for your sign-in'), findsNothing);
+    expect(_number(tester, 'ai-grok'), '3');
+    expect(_number(tester, 'ai-free'), '4');
+  });
+
+  // Fault: the program was removed since it was found.
+  testWidgets('a sign-in that does not open is said', (tester) async {
+    final host = await _open(tester);
+    host.opensSignIn = false;
+    await _press(tester, 'ai-sign-in-grok');
+    expect(find.textContaining('didn’t open'), findsOneWidget);
+    expect(find.text('Waiting for your sign-in'), findsNothing);
   });
 
   // Misuse: a yes to nothing.

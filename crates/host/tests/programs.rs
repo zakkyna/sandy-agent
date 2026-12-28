@@ -192,6 +192,30 @@ fn the_next_chosen_program_stands_in() {
     assert_eq!(next(&again), Err(Trouble::Limit { until: None }));
 }
 
+// Owner, 28 December 2026: the setup acts instead of giving instructions. What
+// is opened starts the program itself, at its sign-in.
+#[test]
+fn the_sign_in_is_opened_ready_to_use() {
+    let computer = Computer::new();
+    let connection = computer.connection();
+    let missing = connection.sign_in_door(Assistant::Goose);
+    assert_eq!(missing.unwrap_err().kind(), std::io::ErrorKind::NotFound);
+    let program = computer.path("home/.local/bin/goose");
+    fs::create_dir_all(program.parent().unwrap()).unwrap();
+    let told = computer.path("told");
+    let text = format!("#!/bin/sh\necho \"$@\" > '{}'\n", told.display());
+    fs::write(&program, text).unwrap();
+    fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
+    let door = connection.sign_in_door(Assistant::Goose).unwrap();
+    assert_eq!(door.extension().unwrap(), "command");
+    let mode = fs::metadata(&door).unwrap().permissions().mode();
+    assert_eq!(mode & 0o777, 0o700);
+    assert!(!told.exists(), "it was started before the person saw it");
+    let ran = std::process::Command::new(&door).status().unwrap();
+    assert!(ran.success());
+    assert_eq!(fs::read_to_string(told).unwrap(), "configure\n");
+}
+
 // Fault: the person was signed out of the only one chosen. The work waits for
 // them instead of failing over and over.
 #[test]

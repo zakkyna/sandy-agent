@@ -1526,6 +1526,8 @@ class GeneralScreenState extends State<GeneralScreen>
       onChoose: onChoose,
       onLater: onLater,
       onLook: () => unawaited(_lookForAi()),
+      onOpen: (one) =>
+          _controlBrain(BrainControl.openSignIn, BrainMaker.installed, [one]),
       onSignIn:
           brain.status != BrainStatus.ready && brain.offers(BrainMaker.chatgpt)
           ? () => onSignIn(BrainMaker.chatgpt)
@@ -4385,7 +4387,8 @@ class GeneralScreenState extends State<GeneralScreen>
     );
   }
 
-  Future<void> _controlBrain(
+  /// Whether the program did it.
+  Future<bool> _controlBrain(
     BrainControl control, [
     BrainMaker maker = BrainMaker.chatgpt,
     List<Assistant> assistants = const [],
@@ -4400,7 +4403,7 @@ class GeneralScreenState extends State<GeneralScreen>
           (_way ?? brain.attempt) == maker;
     }
 
-    if (control == BrainControl.signIn && !stillChosen()) return;
+    if (control == BrainControl.signIn && !stillChosen()) return false;
     final HostReply reply;
     try {
       reply = await widget.host!.exchange(
@@ -4413,12 +4416,14 @@ class GeneralScreenState extends State<GeneralScreen>
       );
     } on Exception {
       // The card stays and can be pressed again.
-      return;
+      return false;
     }
-    if (!mounted || reply is! BrainReply) return;
-    if (control == BrainControl.signIn && !stillChosen()) return;
+    if (!mounted || reply is! BrainReply) return false;
+    if (control == BrainControl.signIn && !stillChosen()) return false;
     // Changing one's mind goes back to the choice.
-    if (control != BrainControl.signIn && control != BrainControl.look) {
+    if (control != BrainControl.signIn &&
+        control != BrainControl.look &&
+        control != BrainControl.openSignIn) {
       _way = null;
     }
     _chat.takeBrain(reply.brain);
@@ -4430,6 +4435,7 @@ class GeneralScreenState extends State<GeneralScreen>
         reply.brain.attempt == maker) {
       await widget.ports.browse?.call(Uri.parse(address));
     }
+    return true;
   }
 
   /// Changes the second service, on the words that were seen. The reply is the

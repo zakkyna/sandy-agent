@@ -39,6 +39,9 @@ class FakeHost implements HostClient {
   /// The AI programs on the computer. Null as for a phone, which is refused.
   List<Object?>? programs;
 
+  /// Whether the sign-in of a program can be opened.
+  bool opensSignIn = true;
+
   /// Null from a program that cannot search.
   Map<String, Object?>? search;
   List<Object?> schedules = [];
@@ -104,6 +107,11 @@ class FakeHost implements HostClient {
           if (programs == null) return const RefusedReply('unavailable');
           brain = {...brain, 'assistants': programs};
           return BrainReply((_chat() as ChatReply).brain);
+        }
+        if (request['control'] == 'open_sign_in') {
+          return opensSignIn
+              ? BrainReply((_chat() as ChatReply).brain)
+              : const RefusedReply('unavailable');
         }
         if (request['assistants'] case final List<Object?> chosen) {
           brain = {

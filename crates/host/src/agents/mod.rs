@@ -5,7 +5,7 @@ mod ask;
 mod catalog;
 
 pub use ask::{Answer, Asked, ask, probe};
-use catalog::{ADAPTERS, Adapter};
+use catalog::{ADAPTERS, Adapter, SignIn};
 use sandy_core::protocol_chat::Assistant;
 use sha2::{Digest, Sha256};
 use std::fs;
@@ -52,6 +52,32 @@ pub struct Installation {
     place: PathBuf,
     /// Its name in the catalogue.
     name: &'static str,
+}
+
+/// What is opened for the person to sign in.
+pub enum Door {
+    /// The program with its words, for a Terminal window.
+    Terminal(PathBuf, &'static [&'static str]),
+    App(PathBuf),
+}
+
+pub fn door(installation: &Installation) -> Option<Door> {
+    let adapter = ADAPTERS
+        .iter()
+        .find(|adapter| adapter.name == installation.name)?;
+    let app = |path: &Path| {
+        path.ancestors()
+            .filter(|part| part.extension().is_some_and(|end| end == "app"))
+            .last()
+            .map(Path::to_path_buf)
+    };
+    Some(match adapter.sign_in {
+        SignIn::Here(words) => Door::Terminal(installation.path.clone(), words),
+        SignIn::Beside(name, words) => {
+            Door::Terminal(program(&installation.place.with_file_name(name))?, words)
+        }
+        SignIn::Window => Door::App(app(&installation.path)?),
+    })
 }
 
 /// Whether a file is signed as required, asked without running it.

@@ -19,6 +19,17 @@ pub(super) struct Adapter {
     /// What it keeps for itself in the home folder. It can write nowhere else
     /// there.
     pub own: &'static [&'static str],
+    pub sign_in: SignIn,
+}
+
+/// How the person signs in to it.
+pub(super) enum SignIn {
+    /// In a Terminal window: the program itself, asked this.
+    Here(&'static [&'static str]),
+    /// In a Terminal window: another program of the same folder.
+    Beside(&'static str, &'static [&'static str]),
+    /// In the window of the app it is a part of.
+    Window,
 }
 
 pub(super) enum Speaks {
@@ -66,6 +77,7 @@ pub(super) const ADAPTERS: [Adapter; 14] = [
         npm: None,
         speaks: Speaks::Codex,
         own: &["~/.codex"],
+        sign_in: SignIn::Here(&["login"]),
     },
     Adapter {
         assistant: Assistant::Claude,
@@ -79,6 +91,7 @@ pub(super) const ADAPTERS: [Adapter; 14] = [
         npm: None,
         speaks: Speaks::Claude,
         own: &["~/.claude", "~/.claude.json"],
+        sign_in: SignIn::Here(&["auth", "login"]),
     },
     Adapter {
         assistant: Assistant::Gemini,
@@ -88,6 +101,7 @@ pub(super) const ADAPTERS: [Adapter; 14] = [
         npm: None,
         speaks: acp(&["acp"]),
         own: &["~/.gemini", "~/.antigravity"],
+        sign_in: SignIn::Here(&[]),
     },
     Adapter {
         assistant: Assistant::Gemini,
@@ -97,6 +111,7 @@ pub(super) const ADAPTERS: [Adapter; 14] = [
         npm: Some("gemini"),
         speaks: acp(&["--acp"]),
         own: &["~/.gemini"],
+        sign_in: SignIn::Here(&[]),
     },
     Adapter {
         assistant: Assistant::Copilot,
@@ -113,6 +128,7 @@ pub(super) const ADAPTERS: [Adapter; 14] = [
             "--no-remote",
         ]),
         own: &["~/.copilot"],
+        sign_in: SignIn::Here(&["login"]),
     },
     Adapter {
         assistant: Assistant::Grok,
@@ -122,6 +138,7 @@ pub(super) const ADAPTERS: [Adapter; 14] = [
         npm: None,
         speaks: acp(&["agent", "--no-leader", "stdio"]),
         own: &["~/.grok"],
+        sign_in: SignIn::Here(&["login"]),
     },
     Adapter {
         assistant: Assistant::Meta,
@@ -134,6 +151,7 @@ pub(super) const ADAPTERS: [Adapter; 14] = [
             env: &[("MUSE_EXPERIMENTAL_ACP", "on")],
         },
         own: &["~/.muse", "~/.config/muse"],
+        sign_in: SignIn::Here(&[]),
     },
     Adapter {
         assistant: Assistant::Deepseek,
@@ -143,6 +161,7 @@ pub(super) const ADAPTERS: [Adapter; 14] = [
         npm: None,
         speaks: acp(&["--profile", "acp"]),
         own: &["~/.dsh", "~/Library/Application Support/DeepSeek Harness"],
+        sign_in: SignIn::Window,
     },
     Adapter {
         assistant: Assistant::Kimi,
@@ -152,6 +171,7 @@ pub(super) const ADAPTERS: [Adapter; 14] = [
         npm: Some("kimi"),
         speaks: acp(&["acp"]),
         own: &["~/.kimi", "~/.kimi-code"],
+        sign_in: SignIn::Here(&[]),
     },
     Adapter {
         assistant: Assistant::Qwen,
@@ -161,6 +181,7 @@ pub(super) const ADAPTERS: [Adapter; 14] = [
         npm: Some("qwen"),
         speaks: acp(&["--acp"]),
         own: &["~/.qwen"],
+        sign_in: SignIn::Here(&["auth"]),
     },
     Adapter {
         assistant: Assistant::Cursor,
@@ -170,6 +191,7 @@ pub(super) const ADAPTERS: [Adapter; 14] = [
         npm: None,
         speaks: acp(&["acp"]),
         own: &["~/.cursor", "~/.config/cursor"],
+        sign_in: SignIn::Here(&["login"]),
     },
     Adapter {
         assistant: Assistant::Mistral,
@@ -179,6 +201,7 @@ pub(super) const ADAPTERS: [Adapter; 14] = [
         npm: None,
         speaks: acp(&[]),
         own: &["~/.vibe"],
+        sign_in: SignIn::Beside("vibe", &["--setup"]),
     },
     Adapter {
         assistant: Assistant::Goose,
@@ -188,6 +211,7 @@ pub(super) const ADAPTERS: [Adapter; 14] = [
         npm: None,
         speaks: acp(&["acp"]),
         own: &["~/.config/goose", "~/.local/share/goose"],
+        sign_in: SignIn::Here(&["configure"]),
     },
     Adapter {
         assistant: Assistant::Kiro,
@@ -197,5 +221,6 @@ pub(super) const ADAPTERS: [Adapter; 14] = [
         npm: None,
         speaks: acp(&["acp"]),
         own: &["~/.kiro", "~/Library/Application Support/kiro-cli"],
+        sign_in: SignIn::Here(&["login"]),
     },
 ];

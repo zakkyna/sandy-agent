@@ -709,8 +709,10 @@ impl Workspace {
             Ok(Request::ControlBrain(request)) => {
                 match self.store.authorize(session, &request.authority_generation) {
                     Ok(()) => {
-                        let programs =
-                            matches!(request.control, BrainControl::Look | BrainControl::Choose);
+                        let programs = matches!(
+                            request.control,
+                            BrainControl::Look | BrainControl::Choose | BrainControl::OpenSignIn
+                        );
                         // What is on this computer is for who sits at it.
                         if programs && session.device != "local" {
                             return Reply::refused(RefusalCode::Unavailable);
@@ -720,6 +722,16 @@ impl Workspace {
                             return Reply::Brain {
                                 protocol: PROTOCOL,
                                 brain: self.connection.view(),
+                            };
+                        }
+                        if request.control == BrainControl::OpenSignIn {
+                            let one = request.assistants.iter().flatten().next();
+                            return match one.map(|one| self.connection.open_sign_in(*one)) {
+                                Some(Ok(())) => Reply::Brain {
+                                    protocol: PROTOCOL,
+                                    brain: self.connection.view(),
+                                },
+                                _ => Reply::refused(RefusalCode::Unavailable),
                             };
                         }
                         let Ok(_guard) = self.review_lock.lock() else {

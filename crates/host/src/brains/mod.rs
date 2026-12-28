@@ -496,7 +496,10 @@ impl Connection {
                 }
                 // Older clients still offer ChatGPT. Preserve any other
                 // connection, and do not open the browser or start an attempt.
-                BrainControl::SignIn | BrainControl::Look | BrainControl::Choose => {}
+                BrainControl::SignIn
+                | BrainControl::Look
+                | BrainControl::Choose
+                | BrainControl::OpenSignIn => {}
                 BrainControl::Cancel => {
                     if let Some((_, cancel)) = self.inner.lock().attempt.take() {
                         cancel.store(true, Ordering::SeqCst);
