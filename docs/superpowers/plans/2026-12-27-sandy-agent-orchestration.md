@@ -40,6 +40,8 @@ Owner, 28 December 2026: the first start asks which AI Sandy works with, several
 | Kimi, Muse (Meta), Cursor, Mistral, Goose, Kiro, Gemini CLI | Not installed. The entry follows their documents and is untested |
 | OpenCode | Left out. Its protocol mode starts a shared service that keeps running |
 
+The built app was opened on an empty profile the same day. The page came up by itself, named the seven programs found within 20 seconds and let a third be added. This also showed a fault that no test had: an empty chat never told the window what was found. It is repaired and has a test. **Agree and start** was not pressed, because it accepts terms in the owner's name.
+
 **Open.** Pictures do not reach these programs. Windows and Linux have no such sandbox yet, so nothing is offered there. The free AI takes over when no chosen program is ready, not when one has used up its allowance. Anthropic does not let another product offer a Claude sign-in or pass on its credentials. Whether Sandy may start the person's own Claude Code needs an answer before any release.
 
 ## Rules for every slice
