@@ -164,20 +164,48 @@ Map<String, Object?> controlMemory({
   'text': text,
 };
 
-/// Which skills there are on this computer. With [keep] Sandy first takes those
-/// along and lets go of the others.
+/// Which skills and plugins there are on this computer. With [keep] Sandy first
+/// takes those along and lets go of the others.
 Map<String, Object?> controlSkills({
   required String authorityGeneration,
-  List<String>? keep,
+  List<Skill>? keep,
 }) => {
   'protocol': {'major': 1, 'minor': 0},
   'operation': 'ControlSkills',
   'authorityGeneration': authorityGeneration,
-  'keep': ?keep,
+  if (keep != null) ...{
+    'keep': [
+      for (final one in keep)
+        if (!one.isPlugin) one.name,
+    ],
+    'keepPlugins': [
+      for (final one in keep)
+        if (one.isPlugin) one.name,
+    ],
+  },
 };
 
-/// A skill of an AI program on this computer, or one that Sandy has.
-typedef Skill = ({String name, String about, bool kept, bool tooBig});
+/// A skill or a plugin of an AI program on this computer, or one that Sandy has.
+typedef Skill = ({
+  String name,
+  String about,
+  bool kept,
+  bool tooBig,
+
+  /// How many skills there are in a plugin. Null for a skill.
+  int? holds,
+
+  /// The plugin also has a connection to a service, which stays behind.
+  bool connects,
+});
+
+extension SkillKind on Skill {
+  bool get isPlugin => holds != null;
+  bool get canCome => !tooBig && holds != 0;
+
+  /// A skill and a plugin can have the same name.
+  String get id => isPlugin ? 'plugin-$name' : 'skill-$name';
+}
 
 List<Memory>? _memory(Object? value) => value is! List
     ? null
@@ -1369,6 +1397,21 @@ HostReply decodeReply(Object? json) {
     if (json case {'status': 'ok', 'skills': final List<Object?> skills}) {
       return _readable(
         () => SkillsReply([
+          for (final one in _as<List<Object?>?>(json['plugins']) ?? const [])
+            if (one case {
+              'name': final String name,
+              'about': final String about,
+              'kept': final bool kept,
+              'skills': final int holds,
+            })
+              (
+                name: name,
+                about: about,
+                kept: kept,
+                tooBig: one['tooBig'] == true,
+                holds: holds,
+                connects: one['connects'] == true,
+              ),
           for (final one in skills)
             if (one case {
               'name': final String name,
@@ -1380,6 +1423,8 @@ HostReply decodeReply(Object? json) {
                 about: about,
                 kept: kept,
                 tooBig: one['tooBig'] == true,
+                holds: null,
+                connects: false,
               ),
         ]),
       );

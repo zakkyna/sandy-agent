@@ -362,6 +362,7 @@ pub enum Reply {
     Skills {
         protocol: ProtocolVersion,
         skills: Vec<crate::protocol_chat::SkillView>,
+        plugins: Vec<crate::protocol_chat::PluginView>,
     },
     #[serde(rename = "ok")]
     Phones {

@@ -348,7 +348,11 @@ String didWords(
   final unread = web?.unread ?? const <String>[];
   final passed = web?.passed ?? const <String>[];
   final parts = [
-    if (skills.isNotEmpty) t.didSkill(_joined(t, skills)),
+    // One in a plugin is called plugin:skill.
+    if (skills.isNotEmpty)
+      t.didSkill(
+        _joined(t, {for (final one in skills) one.split(':').last}.toList()),
+      ),
     for (final entry in did)
       [
         // Nothing opened is not "looked at files" beside what would not.

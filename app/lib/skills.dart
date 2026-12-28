@@ -1,5 +1,5 @@
-/// The page that brings the skills of the other AI programs on this computer into
-/// Sandy. All of them are chosen at first; one press takes them along.
+/// The page that brings the skills and plugins of the other AI programs on this
+/// computer into Sandy. All of them are chosen at first; one press takes them along.
 library;
 
 import 'package:material_ui/material_ui.dart';
@@ -31,7 +31,7 @@ class SkillsPage extends StatefulWidget {
   final LogoSettings logo;
 
   /// Sandy has these from now on and no others. Null when it did not work.
-  final Future<List<Skill>?> Function(List<String> names) onKeep;
+  final Future<List<Skill>?> Function(List<Skill> chosen) onKeep;
   final VoidCallback onDone;
 
   @override
@@ -42,6 +42,9 @@ class _SkillsPageState extends State<SkillsPage> {
   /// Null until the person changed it.
   Set<String>? _changed;
   final _find = TextEditingController();
+
+  /// The kinds the person opened or closed: true for plugins.
+  final _open = <bool, bool>{};
   bool _busy = false;
   String? _error;
 
@@ -53,32 +56,36 @@ class _SkillsPageState extends State<SkillsPage> {
 
   Set<String> get _before => {
     for (final one in widget.skills ?? const <Skill>[])
-      if (one.kept || (widget.first && !one.tooBig)) one.name,
+      if (one.kept || (widget.first && one.canCome)) one.id,
   };
 
   Set<String> get _chosen => _changed ?? _before;
 
-  void _set(Iterable<String> names, bool chosen) => setState(() {
+  void _set(Iterable<String> ids, bool chosen) => setState(() {
     _error = null;
-    _changed = chosen
-        ? {..._chosen, ...names}
-        : _chosen.difference(names.toSet());
+    _changed = chosen ? {..._chosen, ...ids} : _chosen.difference(ids.toSet());
   });
 
   Future<void> _keep() async {
     final t = AppLocalizations.of(context);
-    final chosen = _chosen;
+    final chosen = [
+      for (final one in widget.skills!)
+        if (_chosen.contains(one.id)) one,
+    ];
     setState(() {
       _busy = true;
       _error = null;
     });
-    final now = await widget.onKeep(chosen.toList());
+    final now = await widget.onKeep(chosen);
     if (!mounted) return;
     final kept = {
       for (final one in now ?? const <Skill>[])
-        if (one.kept) one.name,
+        if (one.kept) one.id,
     };
-    final missing = chosen.difference(kept);
+    final missing = [
+      for (final one in chosen)
+        if (!kept.contains(one.id)) one.name,
+    ];
     if (now != null && missing.isEmpty) return widget.onDone();
     setState(() {
       _busy = false;
@@ -101,11 +108,17 @@ class _SkillsPageState extends State<SkillsPage> {
       for (final one in all)
         if ('${one.name} ${one.about}'.toLowerCase().contains(words)) one,
     ];
-    final can = [
-      for (final one in shown)
-        if (!one.tooBig) one.name,
+    final rows = <Widget>[
+      for (final plugins in [true, false])
+        ..._group(t, plugins, [
+          for (final one in shown)
+            if (one.isPlugin == plugins) one,
+        ]),
     ];
-    final count = can.where(chosen.contains).length;
+    final ofPlugins = [
+      for (final one in all)
+        if (one.isPlugin && chosen.contains(one.id)) one,
+    ].length;
     final changed =
         widget.first ||
         chosen.length != _before.length ||
@@ -178,24 +191,10 @@ class _SkillsPageState extends State<SkillsPage> {
                     )
                   : ListView.separated(
                       shrinkWrap: true,
-                      itemCount: shown.length + 1,
+                      itemCount: rows.length,
                       separatorBuilder: (_, _) =>
                           Divider(height: 1, color: c.line),
-                      itemBuilder: (context, at) => at == 0
-                          ? _Row(
-                              key: const Key('skill-all'),
-                              name: t.skillAll,
-                              about: null,
-                              chosen: count == 0
-                                  ? false
-                                  : count == can.length
-                                  ? true
-                                  : null,
-                              onPressed: can.isEmpty
-                                  ? null
-                                  : () => _set(can, count < can.length),
-                            )
-                          : _one(t, shown[at - 1], chosen),
+                      itemBuilder: (_, at) => rows[at],
                     ),
             ),
           ),
@@ -228,8 +227,9 @@ class _SkillsPageState extends State<SkillsPage> {
                       onPressed: widget.first && chosen.isEmpty ? null : _keep,
                       child: Text(
                         widget.first
-                            ? t.skillTake(chosen.length)
+                            ? _take(t, ofPlugins, chosen.length - ofPlugins)
                             : t.memoryKeep,
+                        textAlign: TextAlign.center,
                       ),
                     )
                   : FilledButton(
@@ -244,15 +244,61 @@ class _SkillsPageState extends State<SkillsPage> {
     );
   }
 
-  Widget _one(AppLocalizations t, Skill one, Set<String> chosen) => _Row(
-    key: Key('skill-${one.name}'),
-    name: one.name,
-    about: one.tooBig ? t.skillTooBig : one.about,
-    chosen: chosen.contains(one.name),
-    onPressed: one.tooBig
-        ? null
-        : () => _set([one.name], !chosen.contains(one.name)),
-  );
+  String _take(AppLocalizations t, int plugins, int skills) => plugins == 0
+      ? t.skillTake(skills)
+      : skills == 0
+      ? t.pluginTake(plugins)
+      : t.bothTake(t.pluginCount(plugins), t.skillCount(skills));
+
+  /// The line for all of one kind, and those of it when it is open. With both kinds
+  /// they are closed at first, so that both can be seen.
+  List<Widget> _group(AppLocalizations t, bool plugins, List<Skill> shown) {
+    if (shown.isEmpty) return const [];
+    final both = {for (final one in widget.skills!) one.isPlugin}.length == 2;
+    final open = _find.text.trim().isNotEmpty || (_open[plugins] ?? !both);
+    final chosen = _chosen;
+    final can = [
+      for (final one in shown)
+        if (one.canCome) one.id,
+    ];
+    final count = can.where(chosen.contains).length;
+    return [
+      _Group(
+        kind: plugins ? 'plugin' : 'skill',
+        name: plugins ? t.pluginAll : t.skillAll,
+        count: count,
+        holds: shown.map((one) => one.name).join(', '),
+        open: open,
+        chosen: count == 0
+            ? false
+            : count == can.length
+            ? true
+            : null,
+        onChosen: can.isEmpty ? null : () => _set(can, count < can.length),
+        onOpen: () => setState(() => _open[plugins] = !open),
+      ),
+      if (open)
+        for (final one in shown)
+          _Row(
+            key: Key(one.id),
+            name: one.name,
+            about: one.tooBig
+                ? t.skillTooBig
+                : one.holds == 0
+                ? t.pluginEmpty
+                : one.isPlugin
+                ? [
+                    t.skillCount(one.holds!),
+                    if (one.connects) t.pluginAlone,
+                  ].join(', ')
+                : one.about,
+            chosen: chosen.contains(one.id),
+            onPressed: one.canCome
+                ? () => _set([one.id], !chosen.contains(one.id))
+                : null,
+          ),
+    ];
+  }
 
   Widget _wait(BuildContext context, String line) {
     final moving = Semantics(
@@ -279,7 +325,97 @@ class _SkillsPageState extends State<SkillsPage> {
   }
 }
 
-/// One skill, or all of them. The whole row is the box to tick.
+/// All of one kind: the box is for all of them, the rest shows them.
+class _Group extends StatelessWidget {
+  const _Group({
+    required this.kind,
+    required this.name,
+    required this.count,
+    required this.holds,
+    required this.open,
+    required this.chosen,
+    required this.onChosen,
+    required this.onOpen,
+  });
+  final String kind, name, holds;
+  final int count;
+  final bool open;
+
+  /// Null when only some of them are.
+  final bool? chosen;
+  final VoidCallback? onChosen;
+  final VoidCallback onOpen;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = SandyColors.of(context), text = Theme.of(context).textTheme;
+    return Padding(
+      padding: const EdgeInsets.only(left: 4),
+      child: Row(
+        children: [
+          Checkbox(
+            key: Key('$kind-all'),
+            semanticLabel: name,
+            value: chosen,
+            tristate: chosen == null,
+            onChanged: onChosen == null ? null : (_) => onChosen!(),
+          ),
+          Expanded(
+            child: Semantics(
+              button: true,
+              expanded: open,
+              child: InkWell(
+                key: Key('$kind-open'),
+                onTap: onOpen,
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(minHeight: 64),
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(4, 8, 16, 8),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(name, style: text.titleMedium),
+                              if (!open)
+                                Text(
+                                  holds,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: text.bodySmall!.copyWith(
+                                    color: c.muted,
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        Text(
+                          '$count',
+                          style: text.titleMedium!.copyWith(color: c.ink2),
+                        ),
+                        const SizedBox(width: 8),
+                        Icon(
+                          open ? Icons.expand_less : Icons.expand_more,
+                          size: 20,
+                          color: c.ink2,
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// One of them. The whole row is the box to tick.
 class _Row extends StatelessWidget {
   const _Row({
     super.key,
@@ -289,10 +425,8 @@ class _Row extends StatelessWidget {
     required this.onPressed,
   });
   final String name;
-  final String? about;
-
-  /// Null when only some of them are.
-  final bool? chosen;
+  final String about;
+  final bool chosen;
   final VoidCallback? onPressed;
 
   @override
@@ -305,12 +439,11 @@ class _Row extends StatelessWidget {
         child: ConstrainedBox(
           constraints: const BoxConstraints(minHeight: 56),
           child: Padding(
-            padding: const EdgeInsets.fromLTRB(4, 8, 16, 8),
+            padding: const EdgeInsets.fromLTRB(28, 8, 16, 8),
             child: Row(
               children: [
                 Checkbox(
                   value: chosen,
-                  tristate: chosen == null,
                   onChanged: can ? (_) => onPressed!() : null,
                 ),
                 const SizedBox(width: 4),
@@ -324,13 +457,12 @@ class _Row extends StatelessWidget {
                           color: can ? c.ink : c.ink2,
                         ),
                       ),
-                      if (about != null)
-                        Text(
-                          about!,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: text.bodySmall!.copyWith(color: c.muted),
-                        ),
+                      Text(
+                        about,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: text.bodySmall!.copyWith(color: c.muted),
+                      ),
                     ],
                   ),
                 ),

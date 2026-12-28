@@ -1723,6 +1723,8 @@ impl Turn<'_> {
         let memory = memory.map_err(|_| Trouble::Broken)?;
         let skills = self.workspace.store.skills();
         let skills = skills.map_err(|_| Trouble::Broken)?;
+        let plugins = self.workspace.store.plugins();
+        let plugins = plugins.map_err(|_| Trouble::Broken)?;
         if !unread.is_empty() {
             notes.push(Entry::Sandy(format!(
                 "These files of this chat are unreadable and not in the job folder: {}",
@@ -1743,7 +1745,8 @@ impl Turn<'_> {
                 .map_or(0, |at| at + 1);
             // What a small brain has no room for would take the request with it.
             let known = (!memory.is_empty() && !fit.tight).then(|| known(&memory));
-            let skills = (!skills.is_empty() && !fit.tight).then(|| skills::listed(&skills));
+            let any = !skills.is_empty() || !plugins.is_empty();
+            let skills = (any && !fit.tight).then(|| skills::listed(&skills, &plugins));
             let known = known.into_iter().chain(skills);
             talk.splice(at..at, known.chain(notes.iter().cloned()));
             Ok((talk, gone))
@@ -1961,7 +1964,8 @@ impl Turn<'_> {
         if self.left.get() > 0 {
             specs.push(recall::look_back_spec());
         }
-        if !self.workspace.store.skills()?.is_empty() {
+        let store = &self.workspace.store;
+        if !store.skills()?.is_empty() || !store.plugins()?.is_empty() {
             specs.push(skills::spec());
         }
         if self.workspace.store.planned_for(&self.job.id)?.is_none() {

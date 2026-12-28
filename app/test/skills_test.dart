@@ -6,8 +6,20 @@ import 'chat_test.dart' hide main;
 
 const _claude = {'assistant': 'claude', 'state': 'ready', 'cost': 'plan'};
 
-Skill _skill(String name, {bool kept = false, bool tooBig = false}) =>
-    (name: name, about: 'What $name is for.', kept: kept, tooBig: tooBig);
+Skill _skill(
+  String name, {
+  bool kept = false,
+  bool tooBig = false,
+  int? holds,
+  bool connects = false,
+}) => (
+  name: name,
+  about: 'What $name is for.',
+  kept: kept,
+  tooBig: tooBig,
+  holds: holds,
+  connects: connects,
+);
 
 Future<void> _wait(WidgetTester tester) async {
   for (var i = 0; i < 4; i++) {
@@ -97,6 +109,45 @@ void main() {
     await _press(tester, 'skill-keep');
     expect(_kept(host).last, isEmpty);
     expect(byKey('skills'), findsNothing);
+  });
+
+  // Owner, 28 December: "lanjut impor plugin, taruh di onboarding disatukan dengan
+  // skill import".
+  testWidgets('plugins come on the same page, by one press', (tester) async {
+    final host = await _chosen(tester, [
+      _skill('basis-data', holds: 0, connects: true),
+      _skill('hukum', holds: 9, connects: true),
+      _skill('surat', holds: 1),
+      _skill('laporan'),
+      _skill('surat'),
+    ]);
+    await _press(tester, 'memory-done');
+    // Both kinds can be seen, and neither is a long list yet.
+    expect(find.text('basis-data, hukum, surat'), findsOneWidget);
+    expect(find.text('laporan, surat'), findsOneWidget);
+    expect(byKey('plugin-hukum'), findsNothing);
+    expect(find.text('Bring 2 plugins, 2 skills'), findsOneWidget);
+    await _press(tester, 'plugin-open');
+    expect(find.text('9 skills, no connection'), findsOneWidget);
+    expect(find.text('Not supported yet'), findsOneWidget);
+    await _press(tester, 'plugin-basis-data');
+    expect(find.text('Bring 2 plugins, 2 skills'), findsOneWidget);
+    // A skill of the same name is another one.
+    await _press(tester, 'plugin-surat');
+    await _press(tester, 'skill-all');
+    await _press(tester, 'skill-open');
+    await _press(tester, 'skill-surat');
+    expect(find.text('Bring 1 plugin, 1 skill'), findsOneWidget);
+    await _press(tester, 'skill-keep');
+    final asked = host.asked.lastWhere((one) => one['keep'] != null);
+    expect(
+      [asked['keepPlugins'], asked['keep']],
+      [
+        ['hukum'],
+        ['surat'],
+      ],
+    );
+    expect(byKey('composer'), findsOneWidget);
   });
 
   // Owner: it can be skipped, and a computer without any is not asked about them.

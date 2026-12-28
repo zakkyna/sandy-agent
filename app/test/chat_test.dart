@@ -143,14 +143,21 @@ class FakeHost implements HostClient {
       case 'ControlSkills':
         final all = skills;
         if (all == null) return const RefusedReply('unavailable');
-        if (request['keep'] case final List<Object?> keep) {
+        if (request case {
+          'keep': final List<Object?> keep,
+          'keepPlugins': final List<Object?> plugins,
+        }) {
           skills = [
             for (final one in all)
               (
                 name: one.name,
                 about: one.about,
-                kept: one.name != unreadable && keep.contains(one.name),
+                kept:
+                    one.name != unreadable &&
+                    (one.isPlugin ? plugins : keep).contains(one.name),
                 tooBig: one.tooBig,
+                holds: one.holds,
+                connects: one.connects,
               ),
           ];
         }

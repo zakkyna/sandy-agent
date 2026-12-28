@@ -1,9 +1,9 @@
 use crate::brains::{Connect, Connection};
 use crate::files::artifacts::{Files, private_dir};
-use crate::skills;
 use crate::store::{Response, Store};
 use crate::tools::search::READERS;
 use crate::writing::Writing;
+use crate::{plugins, skills};
 use nix::unistd::Uid;
 use sandy_core::policy::internet::SearchState;
 #[cfg(target_os = "macos")]
@@ -14,7 +14,8 @@ use sandy_core::protocol::{
     decode_request,
 };
 use sandy_core::protocol_chat::{
-    BrainControl, BrainState, ChatView, ControlReview, ReviewControl, SearchView, SkillView,
+    BrainControl, BrainState, ChatView, ControlReview, PluginView, ReviewControl, SearchView,
+    SkillView,
 };
 use sandy_core::work::state::WorkState;
 use sha2::{Digest, Sha256};
@@ -421,6 +422,56 @@ impl Workspace {
         Ok(all)
     }
 
+    /// The same for plugins.
+    fn plugins(&self, keep: Option<&[String]>) -> Result<Vec<PluginView>, RefusalCode> {
+        let home = self.connection.home();
+        let found = home.map(|home| plugins::find(&home)).unwrap_or_default();
+        if let Some(keep) = keep {
+            let now = self.clock.now();
+            let wanted = |name: &str| keep.iter().any(|one| one.eq_ignore_ascii_case(name));
+            for (name, ..) in self.store.plugins()? {
+                if !wanted(&name) {
+                    self.store.remove_plugin(&name, now)?;
+                }
+            }
+            for one in found.iter().filter(|one| wanted(&one.name)) {
+                if one.too_big || one.holds.is_empty() {
+                    continue;
+                }
+                if let Ok(pack) = skills::pack(&one.folder) {
+                    self.store.keep_plugin(one, &pack, now)?;
+                }
+            }
+        }
+        let mut kept = self.store.plugins()?;
+        let mut all: Vec<_> = found
+            .into_iter()
+            .map(|one| {
+                let before = kept.len();
+                kept.retain(|(name, ..)| !name.eq_ignore_ascii_case(&one.name));
+                PluginView {
+                    kept: kept.len() < before,
+                    name: one.name,
+                    about: one.about,
+                    skills: one.holds.len() as u32,
+                    connects: one.connects,
+                    too_big: one.too_big,
+                }
+            })
+            .collect();
+        // Its own copy stays when the original is gone.
+        all.extend(kept.into_iter().map(|(name, about, holds)| PluginView {
+            name,
+            about,
+            skills: holds.len() as u32,
+            connects: false,
+            kept: true,
+            too_big: false,
+        }));
+        all.sort_by_key(|one| one.name.to_lowercase());
+        Ok(all)
+    }
+
     fn chat(&self, session: &Session, channel_id: String) -> Result<ChatView, RefusalCode> {
         // Read first: the answer is in the turns before its words are gone here.
         let writing = self.writing.shown();
@@ -484,7 +535,7 @@ impl Workspace {
             .collect();
         let memory = self.store.memory()?;
         let skills = match &*session.device {
-            "local" => Some(self.store.skills()?.len() as u32),
+            "local" => Some((self.store.skills()?.len() + self.store.plugins()?.len()) as u32),
             _ => None,
         };
         // A device compares revisions to see whether its view changed.
@@ -1019,12 +1070,14 @@ impl Workspace {
                     if session.device != "local" {
                         return Err(RefusalCode::Unavailable);
                     }
-                    self.skills(request.keep.as_deref())
+                    let skills = self.skills(request.keep.as_deref())?;
+                    Ok((skills, self.plugins(request.keep_plugins.as_deref())?))
                 })();
                 match result {
-                    Ok(skills) => Reply::Skills {
+                    Ok((skills, plugins)) => Reply::Skills {
                         protocol: PROTOCOL,
                         skills,
+                        plugins,
                     },
                     Err(code) => Reply::refused(code),
                 }

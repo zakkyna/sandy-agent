@@ -114,6 +114,23 @@ pub struct SkillView {
     pub too_big: bool,
 }
 
+/// A plugin of an AI program on this computer, or one that Sandy has.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct PluginView {
+    pub name: String,
+    pub about: String,
+    /// How many Sandy can take from it. Without any it cannot be brought.
+    pub skills: u32,
+    /// It also has a connection to a service, which stays behind.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub connects: bool,
+    pub kept: bool,
+    /// It cannot be brought.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub too_big: bool,
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 pub struct ClockView {
     pub planned: String,

@@ -290,6 +290,7 @@ pub fn restore_with_hook(
     let mut remembered = Vec::new();
     let mut noted = Vec::new();
     let mut brought = Vec::new();
+    let mut plugged = Vec::new();
     let mut aside = None;
     let mut fresh = None;
     if fs::metadata(&database)?.len() > 0 {
@@ -311,6 +312,7 @@ pub fn restore_with_hook(
                 remembered = memory(&database)?;
                 noted = notes(&database)?;
                 brought = skills(&database)?;
+                plugged = plugins(&database)?;
             }
             // Sandy may still show it, so all of it stays.
             Err(Refused::Damaged) => {
@@ -324,6 +326,7 @@ pub fn restore_with_hook(
                 remembered = memory(&database).unwrap_or_default();
                 noted = notes(&database).unwrap_or_default();
                 brought = skills(&database).unwrap_or_default();
+                plugged = plugins(&database).unwrap_or_default();
             }
             Err(refused) => return Err(refused),
         }
@@ -357,6 +360,14 @@ pub fn restore_with_hook(
              ON CONFLICT(name) DO UPDATE SET about=excluded.about, pack=excluded.pack, at=excluded.at
              WHERE excluded.at>at",
             params![name, about, pack, at],
+        )?;
+    }
+    for (name, about, holds, pack, at) in plugged {
+        restored.execute(
+            "INSERT INTO plugins(name,about,holds,pack,at) VALUES(?1,?2,?3,?4,?5)
+             ON CONFLICT(name) DO UPDATE SET about=excluded.about, holds=excluded.holds, pack=excluded.pack, at=excluded.at
+             WHERE excluded.at>at",
+            params![name, about, holds, pack, at],
         )?;
     }
     store::sends::restore_history(directory, live, &mut restored)
@@ -491,6 +502,21 @@ fn skills(database: &Path) -> rusqlite::Result<Vec<Brought>> {
     }
     db.prepare("SELECT name,about,pack,at FROM skills")?
         .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
+        .collect()
+}
+
+/// The plugins, by the same rule.
+type Plugged = (String, String, String, Option<Vec<u8>>, i64);
+fn plugins(database: &Path) -> rusqlite::Result<Vec<Plugged>> {
+    let db = Connection::open_with_flags(database, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    let table = "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name='plugins')";
+    if !db.query_row(table, [], |r| r.get(0))? {
+        return Ok(Vec::new());
+    }
+    db.prepare("SELECT name,about,holds,pack,at FROM plugins")?
+        .query_map([], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
+        })?
         .collect()
 }
 

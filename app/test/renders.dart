@@ -1437,6 +1437,14 @@ void main() {
     },
     // Owner: "lanjut impor skill, taruh di onboarding setelah impor memory".
     'skills': (tester, stage) => _skills(tester, stage),
+    // Owner: "lanjut impor plugin, taruh di onboarding disatukan dengan skill
+    // import".
+    'skills-plugins': (tester, stage) => _skills(tester, stage, plugins: true),
+    'skills-plugins-open': (tester, stage) async {
+      await _skills(tester, stage, plugins: true);
+      await _tap(tester, 'plugin-open');
+      await _tap(tester, 'plugin-finance');
+    },
     'skills-some': (tester, stage) async {
       await _skills(tester, stage);
       await _tap(tester, 'skill-all');
@@ -1580,6 +1588,7 @@ void main() {
             'memory',
             'memory-read',
             'skills',
+            'skills-plugins',
           }.contains(state.key))
             for (final (id, _, size, scale) in guestLooks)
               (id, ThemeMode.dark, size, scale),
@@ -1678,8 +1687,37 @@ Future<void> _memory(WidgetTester tester, _Stage stage) async {
   await _tap(tester, 'guest-agree');
 }
 
-Future<void> _skills(WidgetTester tester, _Stage stage) async {
-  stage.host.skills = _someSkills(stage.id);
+/// Use: some of what the owner has on in Claude Code and on claude.ai.
+List<Skill> _somePlugins() => [
+  for (final (name, holds, connects) in const [
+    ('basecamp', 1, false),
+    ('data', 10, true),
+    ('design', 7, true),
+    ('figma', 17, true),
+    ('finance', 8, true),
+    ('firebase', 0, true),
+    ('legal', 9, true),
+    ('superpowers', 15, false),
+  ])
+    (
+      name: name,
+      about: '',
+      kept: false,
+      tooBig: false,
+      holds: holds,
+      connects: connects,
+    ),
+];
+
+Future<void> _skills(
+  WidgetTester tester,
+  _Stage stage, {
+  bool plugins = false,
+}) async {
+  stage.host.skills = [
+    if (plugins) ..._somePlugins(),
+    ..._someSkills(stage.id),
+  ];
   await _memory(tester, stage);
   await _tap(tester, 'memory-done');
 }
@@ -1717,6 +1755,8 @@ List<Skill> _someSkills(bool id, {int kept = 0}) {
         about: one.value,
         kept: at < kept,
         tooBig: one.key == 'pustaka-foto',
+        holds: null,
+        connects: false,
       ),
   ];
 }

@@ -91,8 +91,8 @@ pub struct ControlMemory {
 }
 
 /// Tells which skills there are. With `keep` Sandy first copies those with these
-/// names as they are now, and lets go of the others it has. It has no command id:
-/// repeating one is harmless.
+/// names as they are now, and lets go of the others it has. `keepPlugins` does the
+/// same for plugins. It has no command id: repeating one is harmless.
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ControlSkills {
@@ -101,6 +101,8 @@ pub struct ControlSkills {
     pub authority_generation: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub keep: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub keep_plugins: Option<Vec<String>>,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]

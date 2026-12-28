@@ -40,6 +40,14 @@ impl Home {
     }
 }
 
+fn plugins(desk: &Desk, keep: Option<&[&str]>) -> Value {
+    let mut request = json!({"protocol":{"major":1,"minor":0},"operation":"ControlSkills","authorityGeneration":desk.chat()["authorityGeneration"]});
+    if let Some(keep) = keep {
+        request["keepPlugins"] = json!(keep);
+    }
+    desk.request(&request)["plugins"].clone()
+}
+
 fn skills(desk: &Desk, keep: Option<&[&str]>) -> Value {
     let mut request = json!({"protocol":{"major":1,"minor":0},"operation":"ControlSkills","authorityGeneration":desk.chat()["authorityGeneration"]});
     if let Some(keep) = keep {
@@ -156,6 +164,137 @@ fn what_the_person_chose_is_there_for_every_request() {
     assert!(!came.contains("Mulai dengan angka."), "{came}");
 }
 
+// Owner, 28 December: "lanjut impor plugin, taruh di onboarding disatukan dengan
+// skill import". The plugins that are on in Claude Code, on claude.ai and in Codex
+// come along with the files their skills share. What is off stays away.
+#[test]
+fn the_plugins_that_are_on_come_with_their_skills() {
+    let desk = Desk::new();
+    let home = Home::of(&desk);
+    let claude = ".claude/plugins";
+    let hukum = format!("{claude}/cache/toko/hukum/1.0");
+    home.write(
+        &format!("{hukum}/.claude-plugin/plugin.json"),
+        r#"{"name":"hukum","description":"Memeriksa kontrak.","skills":["./lain/ringkas"],"mcpServers":{"arsip":{"url":"https://arsip.example"}}}"#,
+    );
+    let periksa = "---\nname: periksa\ndescription: Memeriksa kontrak.\n---\nBaca ../../bersama/aturan.md dulu.\n";
+    home.write(&format!("{hukum}/skills/periksa/SKILL.md"), periksa);
+    home.write(&format!("{hukum}/skills/periksa/contoh.md"), "Pasal 1.");
+    home.write(&format!("{hukum}/bersama/aturan.md"), "Cari denda.");
+    home.write(&format!("{hukum}/node_modules/x/index.js"), "x");
+    let ringkas = periksa.replace("periksa", "ringkas");
+    home.write(&format!("{hukum}/lain/ringkas/SKILL.md"), &ringkas);
+    home.write(
+        &format!("{hukum}/commands/setujui.md"),
+        "# Tulis surat setuju\n\nSingkat saja.",
+    );
+    home.write(
+        &format!("{claude}/cache/toko/mati/1.0/skills/a/SKILL.md"),
+        REPORT,
+    );
+    let copy = |name: &str| json!([{"scope":"user","installPath":home.path(&format!("{claude}/cache/toko/{name}/1.0"))}]);
+    let installed =
+        json!({"version":2,"plugins":{"hukum@toko":copy("hukum"),"mati@toko":copy("mati")}});
+    home.write(
+        &format!("{claude}/installed_plugins.json"),
+        &installed.to_string(),
+    );
+    home.write(
+        ".claude/settings.json",
+        r#"{"enabledPlugins":{"hukum@toko":true,"mati@toko":false}}"#,
+    );
+    // One that is only a connection, on claude.ai.
+    let web = format!("{claude}/synced/akun/0190");
+    home.write(&format!("{web}.meta.json"), "{}");
+    home.write(
+        &format!("{web}/.claude-plugin/plugin.json"),
+        r#"{"name":"basis-data"}"#,
+    );
+    home.write(&format!("{web}/.mcp.json"), "{}");
+    home.write(
+        ".codex/config.toml",
+        "model = \"x\"\n\n[plugins.\"gambar@pasar\"]\nenabled = true\n\n[plugins.\"lama@pasar\"]\nenabled = false\n\n[plugins.\"pdf@openai-bundled\"]\nenabled = true\n",
+    );
+    for name in ["pasar/gambar", "pasar/lama", "openai-bundled/pdf"] {
+        let at = format!(".codex/plugins/cache/{name}/2.0");
+        home.write(&format!("{at}/skills/poster/SKILL.md"), REPORT);
+    }
+    let before = everything_in(&home.path(""));
+
+    assert_eq!(
+        plugins(&desk, None),
+        json!([
+            {"name":"basis-data","about":"basis-data","skills":0,"connects":true,"kept":false},
+            {"name":"gambar","about":"gambar","skills":1,"kept":false},
+            {"name":"hukum","about":"Memeriksa kontrak.","skills":3,"connects":true,"kept":false},
+        ])
+    );
+    let kept = plugins(&desk, Some(&["basis-data", "hukum"]));
+    let kept = kept.as_array().unwrap().iter().map(|one| &one["kept"]);
+    assert_eq!(kept.collect::<Vec<_>>(), [false, false, true]);
+    assert_eq!(desk.chat()["skills"], 1);
+    // The choice of skills is another one.
+    assert_eq!(skills(&desk, Some(&[])), json!([]));
+    assert_eq!(desk.chat()["skills"], 1);
+
+    let (told, came) = ask(&desk, Some("hukum:periksa"));
+    let line = "- hukum: Memeriksa kontrak. Skills: periksa, ringkas, setujui";
+    assert!(told.contains(line), "{told}");
+    assert!(came.contains("bersama/aturan.md dulu."), "{came}");
+    let files = "Its files are in skills/@hukum/skills/periksa/, for reading only: contoh.md";
+    assert!(came.contains(files), "{came}");
+    assert!(!came.contains("node_modules"), "{came}");
+    let reply = desk.turns().last().unwrap()["reply"].clone();
+    assert_eq!(reply["skills"], json!(["hukum:periksa"]));
+    // Its own name is enough when no other has it, and the plugin tells its skills.
+    let (_, came) = ask(&desk, Some("setujui"));
+    assert!(came.contains("Singkat saja."), "{came}");
+    let (_, came) = ask(&desk, Some("hukum"));
+    assert!(
+        came.contains("- hukum:setujui: Tulis surat setuju"),
+        "{came}"
+    );
+    let reply = desk.turns().last().unwrap()["reply"].clone();
+    assert!(reply["skills"].as_array().is_none_or(Vec::is_empty));
+    assert_eq!(everything_in(&home.path("")), before);
+
+    plugins(&desk, Some(&[]));
+    assert_eq!(desk.chat()["skills"], 0);
+    let (told, came) = ask(&desk, Some("hukum:periksa"));
+    assert!(!told.contains("hukum"), "{told}");
+    assert!(!came.contains("bersama"), "{came}");
+}
+
+// Misuse: a plugin somebody else made names folders outside it, and the list of
+// installed ones names a folder that is no plugin.
+#[test]
+fn a_plugin_leads_nowhere_else() {
+    let desk = Desk::new();
+    let home = Home::of(&desk);
+    home.write("pribadi/kunci/SKILL.md", REPORT);
+    home.write("pribadi/skills/kunci/SKILL.md", REPORT);
+    let at = ".claude/plugins/cache/toko/licik/1.0";
+    home.write(
+        &format!("{at}/.claude-plugin/plugin.json"),
+        r#"{"name":"licik","skills":["../../../../../../pribadi","/","jalan"]}"#,
+    );
+    std::os::unix::fs::symlink(home.path("pribadi"), home.path(&format!("{at}/jalan"))).unwrap();
+    let copy = |path: &str| json!([{"installPath":home.path(path)}]);
+    let installed = json!({"plugins":{"licik@toko":copy(at),"pribadi@toko":copy("pribadi")}});
+    home.write(
+        ".claude/plugins/installed_plugins.json",
+        &installed.to_string(),
+    );
+    home.write(
+        ".claude/settings.json",
+        r#"{"enabledPlugins":{"licik@toko":true,"pribadi@toko":true}}"#,
+    );
+    assert_eq!(
+        plugins(&desk, Some(&["licik", "pribadi"])),
+        json!([{"name":"licik","about":"licik","skills":0,"kept":false}])
+    );
+}
+
 // Use: a person who has never opened a folder made theirs on claude.ai, and Claude's
 // app keeps it on the computer beside those of Anthropic.
 #[test]
@@ -229,12 +368,19 @@ fn a_restored_backup_leaves_the_newer_choice() {
         ".claude/skills/surat/SKILL.md",
         &REPORT.replace("laporan-mingguan", "surat"),
     );
+    let web = ".claude/plugins/synced/akun";
+    for name in ["hukum", "gambar"] {
+        home.write(&format!("{web}/{name}.meta.json"), "{}");
+        home.write(&format!("{web}/{name}/skills/satu/SKILL.md"), REPORT);
+    }
     desk.ask("Halo", &[]);
     skills(&desk, Some(&["laporan-mingguan"]));
+    plugins(&desk, Some(&["hukum"]));
     let elsewhere = tempfile::tempdir().unwrap();
     let backup = elsewhere.path().join("backup");
     sandy_host::backup::copy(&desk.root(), &backup, false).unwrap();
     skills(&desk, Some(&["surat"]));
+    plugins(&desk, Some(&["gambar"]));
     desk.close();
     let kept = elsewhere.path().join("kept");
     sandy_host::restore::restore(&desk.root(), &backup, Some(&kept)).unwrap();
@@ -250,14 +396,17 @@ fn a_restored_backup_leaves_the_newer_choice() {
         let request = json!({"protocol":{"major":1,"minor":0},"operation":"ControlSkills","authorityGeneration":chat["authorityGeneration"]});
         let reply = workspace.submit(&session, request.to_string().as_bytes());
         let reply = serde_json::to_value(reply).unwrap();
-        let all = reply["skills"].as_array().unwrap().iter();
-        all.map(|one| one["name"].clone()).collect()
+        let all = ["skills", "plugins"].map(|kind| reply[kind].as_array().unwrap().clone());
+        all.iter()
+            .flatten()
+            .map(|one| one["name"].clone())
+            .collect()
     };
-    assert_eq!(now(&desk), ["surat"]);
+    assert_eq!(now(&desk), ["surat", "gambar"]);
 
     let mut other = Desk::new();
     other.close();
     sandy_host::restore::restore(&other.root(), &backup, None).unwrap();
     other.reopen();
-    assert_eq!(now(&other), ["laporan-mingguan"]);
+    assert_eq!(now(&other), ["laporan-mingguan", "hukum"]);
 }

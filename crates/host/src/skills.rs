@@ -6,6 +6,7 @@ use std::fs;
 use std::io::{self, Cursor, Read, Write};
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 use zip::write::SimpleFileOptions;
 
 /// Where each program keeps the person's own, below their home folder. `.agents` is
@@ -43,7 +44,7 @@ pub struct Skill {
 
 /// All of them by name. Of two with one name it is the one changed last.
 pub fn find(home: &Path) -> Vec<Skill> {
-    let mut found: Vec<(Skill, std::time::SystemTime)> = Vec::new();
+    let mut found: Vec<(Skill, SystemTime)> = Vec::new();
     let own = PLACES.iter().flat_map(|place| within(&home.join(place)));
     for path in own.chain(synced(home)) {
         let called = path.file_name().unwrap_or_default().to_string_lossy();
@@ -67,7 +68,7 @@ pub fn find(home: &Path) -> Vec<Skill> {
     all
 }
 
-fn within(folder: &Path) -> Vec<PathBuf> {
+pub(crate) fn within(folder: &Path) -> Vec<PathBuf> {
     let entries = fs::read_dir(folder).into_iter().flatten().flatten();
     entries.map(|entry| entry.path()).collect()
 }
@@ -94,21 +95,32 @@ fn synced(home: &Path) -> Vec<PathBuf> {
     all
 }
 
-fn read(folder: &Path, called: &str) -> Option<(Skill, std::time::SystemTime)> {
-    let words = folder.join(WORDS);
-    let meta = fs::symlink_metadata(&words).ok()?;
-    if !meta.is_file() || meta.len() > LONGEST {
-        return None;
-    }
-    let text = fs::read_to_string(&words).ok()?;
-    let name = field(&text, "name").filter(|name| can_be_named(name));
+fn read(folder: &Path, called: &str) -> Option<(Skill, SystemTime)> {
+    let (name, about, at) = words(folder, called)?;
     let skill = Skill {
-        name: name.or_else(|| can_be_named(called).then(|| called.into()))?,
-        about: field(&text, "description").filter(|about| !about.is_empty())?,
+        name,
+        about,
         too_big: files(folder).is_err(),
         folder: folder.into(),
     };
-    Some((skill, meta.modified().ok()?))
+    Some((skill, at))
+}
+
+/// The name of the skill in this folder, what it is for and when that was written.
+pub(crate) fn words(folder: &Path, called: &str) -> Option<(String, String, SystemTime)> {
+    let words = folder.join(WORDS);
+    let text = text(&words)?;
+    let name = field(&text, "name").filter(|name| can_be_named(name));
+    let name = name.or_else(|| can_be_named(called).then(|| called.into()))?;
+    let about = field(&text, "description").filter(|about| !about.is_empty())?;
+    Some((name, about, fs::metadata(words).ok()?.modified().ok()?))
+}
+
+/// What a file says, unless it is a link or too long.
+pub(crate) fn text(path: &Path) -> Option<String> {
+    let meta = fs::symlink_metadata(path).ok()?;
+    let fits = meta.is_file() && meta.len() <= LONGEST;
+    fits.then(|| fs::read_to_string(path).ok())?
 }
 
 /// It becomes the name of a folder.
@@ -123,7 +135,7 @@ pub(crate) fn can_be_named(name: &str) -> bool {
 
 /// One field of the lines between the two `---` a skill begins with, as one line. A
 /// value there is plain, in quotes, or goes on in the lines further in.
-fn field(text: &str, key: &str) -> Option<String> {
+pub(crate) fn field(text: &str, key: &str) -> Option<String> {
     let mut lines = text.trim_start_matches('\u{feff}').lines();
     (lines.next()?.trim_end() == "---").then_some(())?;
     let head: Vec<_> = lines
@@ -157,12 +169,17 @@ fn field(text: &str, key: &str) -> Option<String> {
         (_, Some(words)) => words.replace("''", "'"),
         _ => whole,
     };
-    Some(plain.chars().filter(|c| !invisible(*c)).collect())
+    Some(seen(&plain))
+}
+
+/// The words as the person would see them.
+pub(crate) fn seen(words: &str) -> String {
+    words.chars().filter(|c| !invisible(*c)).collect()
 }
 
 /// Its files with their paths in it. What is hidden stays behind, and so does a
-/// link: it may lead anywhere.
-fn files(folder: &Path) -> io::Result<Vec<(String, PathBuf)>> {
+/// link: it may lead anywhere. What npm fetched is for a program Sandy does not run.
+pub(crate) fn files(folder: &Path) -> io::Result<Vec<(String, PathBuf)>> {
     let too_big = || io::Error::other("too big");
     let mut all = Vec::new();
     let mut size = 0;
@@ -172,7 +189,11 @@ fn files(folder: &Path) -> io::Result<Vec<(String, PathBuf)>> {
             let entry = entry?;
             let kind = entry.file_type()?;
             let name = entry.file_name().into_string().unwrap_or_default();
-            if name.is_empty() || name.starts_with('.') || name.contains('\\') {
+            if name.is_empty()
+                || name.starts_with('.')
+                || name.contains('\\')
+                || name == "node_modules"
+            {
                 continue;
             }
             let name = format!("{within}{name}");

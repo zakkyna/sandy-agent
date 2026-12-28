@@ -536,9 +536,9 @@ impl Store {
     }
 }
 
-/// The newest migration that [`quiet`] was checked against. Kept ways, skills and
-/// what Sandy remembers stay as they are: they permit nothing and start nothing.
-pub const QUIET_CHECKED_MIGRATION: i64 = 22;
+/// The newest migration that [`quiet`] was checked against. Kept ways, skills,
+/// plugins and what Sandy remembers stay as they are: they permit nothing and start nothing.
+pub const QUIET_CHECKED_MIGRATION: i64 = 23;
 
 /// Makes a copy of the workspace safe to open: no permission is left in it and no
 /// job goes on by itself. The person sees what they saw before.

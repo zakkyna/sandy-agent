@@ -1550,7 +1550,7 @@ class GeneralScreenState extends State<GeneralScreen>
   /// Null while Sandy looks for them.
   List<Skill>? _skills;
 
-  Future<List<Skill>?> _controlSkills([List<String>? keep]) async {
+  Future<List<Skill>?> _controlSkills([List<Skill>? keep]) async {
     try {
       final reply = await widget.host!.exchange(
         controlSkills(
