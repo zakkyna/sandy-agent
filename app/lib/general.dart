@@ -3361,7 +3361,10 @@ class GeneralScreenState extends State<GeneralScreen>
     ];
     // A keyboard and large text leave no room for a heading and Send together.
     final scale = MediaQuery.textScalerOf(context);
-    final cramped = constraints.maxHeight < scale.scale(260);
+    // Larger letters also give the heading a second line, and the bar a row.
+    final cramped =
+        constraints.maxHeight <
+        (scale.scale(1) > 1 ? 320 + scale.scale(100) : 260);
     final tight = constraints.maxHeight < scale.scale(440);
     final offer = _chat.brain?.guestOffer;
     final asked = widget.settings.freeAi;

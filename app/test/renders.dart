@@ -1450,6 +1450,7 @@ void main() {
         (const Size(1280, 800), 1.0),
         (const Size(390, 844), 1.0),
         (const Size(360, 740), 1.0),
+        (const Size(1280, 800), 2.0),
         (const Size(390, 844), 2.0),
       ])
         (id, ThemeMode.light, size, scale),

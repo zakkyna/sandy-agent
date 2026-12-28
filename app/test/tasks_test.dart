@@ -284,7 +284,7 @@ void main() {
   testWidgets('with large text the list leaves the chat its width', (
     tester,
   ) async {
-    await open(tester, three(), scale: 2);
+    await open(tester, three(), size: const Size(1100, 800), scale: 2);
     expect(list, findsNothing);
     expect(byKey('tasks-line'), findsOneWidget);
     await tester.tap(byKey('tasks-line'));

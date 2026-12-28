@@ -907,7 +907,8 @@ void main() {
       for (final (size, scale, language, words) in [
         (const Size(900, 640), 1.0, 'en-US', 'Quick answer'),
         (const Size(900, 640), 1.0, 'id-ID', 'Jawab cepat'),
-        (const Size(900, 640), 2.0, 'id-ID', 'Cepat'),
+        (const Size(900, 640), 2.0, 'id-ID', 'Jawab cepat'),
+        (const Size(700, 640), 2.0, 'id-ID', 'Cepat'),
         (const Size(390, 844), 1.0, 'en-US', 'Quick'),
         (const Size(360, 740), 1.0, 'id-ID', 'Cepat'),
       ]) {

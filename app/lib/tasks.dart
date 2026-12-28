@@ -196,7 +196,8 @@ class _TaskRow extends StatelessWidget {
     final working = work?.state == 'running' && !idle;
     final name = taskName(turn);
     final quiet = text.bodySmall!.copyWith(color: c.ink2);
-    final line = MediaQuery.textScalerOf(context).scale(21);
+    final scale = MediaQuery.textScalerOf(context);
+    final line = scale.scale(21);
     final (icon, size, color) = switch (kind) {
       TaskKind.question => (Icons.help_outline, 20.0, c.attention),
       TaskKind.stuck => (Icons.error_outline, 20.0, c.attention),
@@ -229,7 +230,7 @@ class _TaskRow extends StatelessWidget {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         SizedBox(
-                          width: 20,
+                          width: scale.scale(20),
                           height: line,
                           child: Center(
                             child: Icon(icon, size: size, color: color),
@@ -281,7 +282,9 @@ class _TaskRow extends StatelessWidget {
             if (work != null && kind != TaskKind.ended && !idle)
               // How long, and the way to stop it, share the last line.
               Padding(
-                padding: const EdgeInsetsDirectional.only(start: 36),
+                padding: EdgeInsetsDirectional.only(
+                  start: 16 + scale.scale(20),
+                ),
                 child: Row(
                   children: [
                     Expanded(
