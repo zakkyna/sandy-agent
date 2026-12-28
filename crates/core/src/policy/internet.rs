@@ -108,6 +108,8 @@ pub struct Known {
     /// How often the request at work now went out to the internet, in the steps it
     /// still has.
     pub used: usize,
+    /// The person asked for research, which goes out more often.
+    pub research: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -124,6 +126,7 @@ pub const MOST_AT_ONCE: usize = 3;
 /// In one request: the most times something goes out, the most addresses that
 /// are asked about, and the noes after which nothing more is asked.
 const MOST_USES: usize = 12;
+const MOST_RESEARCH_USES: usize = 60;
 const MOST_ADDRESSES: usize = 5;
 const MOST_NOES: usize = 2;
 /// A date has eight digits, an account or a telephone more.
@@ -149,7 +152,12 @@ pub fn decide(reach: &Reach, known: &Known) -> Verdict {
             "The person said no to this address: Sandy showed it to them on a card and they pressed No. This is newer than anything they typed. Do not ask for it again. Go on without it and say what you did not look up because they said no."
         });
     }
-    if known.used >= MOST_USES {
+    let most = if known.research {
+        MOST_RESEARCH_USES
+    } else {
+        MOST_USES
+    };
+    if known.used >= most {
         return refuse(
             "Not done: the limit of the internet for one request is reached. Answer with what you have and say what you could not look up.",
         );

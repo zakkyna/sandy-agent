@@ -773,6 +773,42 @@ void main() {
     expect(tidied, isEmpty, reason: 'the box holds it');
   });
 
+  // Owner (28 December 2026): research, "built in Sandy". It is for the one
+  // message it was chosen for, shows until then and can be taken off again.
+  testWidgets('research goes with the next message alone', (tester) async {
+    const search = {
+      'state': 'on',
+      'readers': ['Parallel', 'Exa'],
+    };
+    for (final sent in [true, false]) {
+      host = FakeHost()..search = {...search, 'research': true};
+      await open(tester);
+      expect(byKey('research-on'), findsNothing);
+      await press(tester, 'research');
+      expect(byKey('research-on'), findsOneWidget);
+      if (!sent) {
+        await tester.tap(find.byTooltip('Without research'));
+        await tester.pumpAndSettle();
+      }
+      await say(tester, 'Compare the electric scooters sold here');
+      expect(lastSent(host)['research'], sent ? true : null);
+      expect(byKey('research-on'), findsNothing);
+      await tester.pumpWidget(const SizedBox());
+    }
+
+    // Fault: an older program refuses what it does not know, and with search
+    // turned off there is nothing to look into.
+    for (final without in [
+      search,
+      {...search, 'state': 'off', 'research': true},
+    ]) {
+      host = FakeHost()..search = without;
+      await open(tester);
+      expect(byKey('research'), findsNothing);
+      await tester.pumpWidget(const SizedBox());
+    }
+  });
+
   group('pace', () {
     // Use: a difficult job is asked for, and the next message about it too.
     testWidgets('the chosen pace goes with every request, also later', (

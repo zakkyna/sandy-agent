@@ -64,7 +64,15 @@ pub(super) fn search_state(db: &Connection) -> Result<SearchState, RefusalCode> 
 pub(super) fn sent(db: &Connection, work: &str) -> Result<Vec<Web>, RefusalCode> {
     let mut statement = err(db.prepare("SELECT web,step AS at,ordinal FROM calls WHERE work_id=?1 AND web IS NOT NULL AND ended IS NOT NULL UNION ALL SELECT say,seq,0 FROM steps WHERE work_id=?1 AND speaker='sandy' AND keep=?2 ORDER BY at,ordinal"))?;
     let rows: Vec<String> = err(err(statement.query_map([work, SENT], |r| r.get(0)))?.collect())?;
-    rows.iter().map(|web| stored(web)).collect()
+    let mut sent = Vec::new();
+    for web in rows {
+        let web: Web = stored(&web)?;
+        match web.question {
+            Some(_) => sent.extend(web.more),
+            None => sent.push(web),
+        }
+    }
+    Ok(sent)
 }
 
 /// Notes what was sent before the steps that sent it are thrown away.
@@ -345,10 +353,11 @@ impl Store {
             ))?,
             // Without the steps that were thrown away: what those found is gone.
             used: err(db.query_row(
-                "SELECT COUNT(*) FROM calls WHERE work_id=?1 AND web IS NOT NULL AND ended IS NOT NULL",
+                "SELECT COALESCE(SUM(MAX(1,COALESCE(json_array_length(web,'$.more'),0))),0) FROM calls WHERE work_id=?1 AND web IS NOT NULL AND ended IS NOT NULL",
                 [&job.id],
                 |r| r.get::<_, i64>(0),
             ))? as usize,
+            research: job.research,
             ..Known::default()
         };
         let mut statement =
@@ -383,7 +392,7 @@ impl Store {
         for work in &jobs {
             let searches = sent(&db, work)?
                 .into_iter()
-                .filter(|web| web.words.is_some());
+                .filter(|web| web.words.is_some() && web.by.is_none());
             let found = searches.flat_map(|web| web.pages);
             known
                 .found

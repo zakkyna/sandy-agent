@@ -187,10 +187,22 @@ fn doing(kind: Kind, files: &[String], web: Web) -> Doing {
         kind,
         count: (files.len() > 1).then_some(files.len() as u32),
         file: files.first().cloned(),
-        words: web.words,
+        words: web.words.or_else(|| web.question.clone()),
         // The last one that was dialled is the one whose page it is.
         site: web.hosts.into_iter().next_back(),
+        research: web.question.is_some(),
+        by: web.by,
     }
+}
+
+/// How many questions of a job are looked into now, when more than one.
+fn side_by_side(db: &Connection, work: &str) -> Result<Option<u32>, RefusalCode> {
+    let count: u32 = err(db.query_row(
+        "SELECT COUNT(*) FROM calls WHERE work_id=?1 AND begun IS NOT NULL AND ended IS NULL AND json_extract(web,'$.question') IS NOT NULL",
+        [work],
+        |r| r.get(0),
+    ))?;
+    Ok((count > 1).then_some(count))
 }
 
 /// The calls of a job that ran to an end. Those that were refused before they
@@ -231,7 +243,13 @@ fn finished(db: &Connection, work: &str) -> Result<Vec<FinishedStep>, RefusalCod
             let web = web.clone();
             let millis = std::mem::take(&mut millis) as u64;
             match steps.last_mut() {
-                Some((last, all)) if last.what.kind == kind && last.failed == failed => {
+                // Every question that was looked into is told of.
+                Some((last, all))
+                    if last.what.kind == kind
+                        && last.failed == failed
+                        && !last.what.research
+                        && web.question.is_none() =>
+                {
                     for file in files {
                         add(all, file);
                     }
@@ -355,6 +373,13 @@ impl Store {
                         .and_then(|(kind, files, web)| {
                             Some(doing(activity(&kind)?, &names(&files), web_of(web)))
                         })
+                        .map(|mut doing| {
+                            if doing.research {
+                                doing.count = side_by_side(&db, &work_id)?;
+                            }
+                            Ok(doing)
+                        })
+                        .transpose()?
                 } else {
                     None
                 };

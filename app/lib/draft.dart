@@ -700,6 +700,7 @@ class ComposerDraft {
     required String authorityGeneration,
     required String clientMessageId,
     String? pace,
+    bool research = false,
   }) => {
     'protocol': {'major': 1, 'minor': 0},
     'operation': 'SubmitMessage',
@@ -711,6 +712,7 @@ class ComposerDraft {
     'replyTo': ?replyTo?['id'],
     'outputLanguage': ?outputLanguage,
     'pace': ?pace,
+    if (research) 'research': true,
     // Recovery can freeze an orphaned edit before any reader is connected.
     if (firstReaderOnly == true) 'review': {'mode': 'single'},
     'parts': content.parts(forHost: true),

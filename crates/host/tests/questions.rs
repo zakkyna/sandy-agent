@@ -113,7 +113,7 @@ fn the_first_search_asks_once_and_the_answer_has_its_source() {
     desk.ask("Berapa kurs dolar hari ini?", &[]);
     assert_eq!(
         desk.chat()["search"],
-        json!({"state":"ask","readers":["Parallel","Exa"]})
+        json!({"state":"ask","readers":["Parallel","Exa"],"research":true})
     );
     let brain = Prepared::new([
         search("s1", "kurs dolar hari ini"),

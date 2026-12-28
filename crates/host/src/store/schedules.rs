@@ -220,6 +220,7 @@ impl Store {
             reply_to: None,
             output_language: schedule.language,
             intent: None,
+            research: None,
             pace: None,
             review: None,
             guest: None,

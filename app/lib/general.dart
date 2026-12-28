@@ -152,6 +152,9 @@ class GeneralScreenState extends State<GeneralScreen>
   final _menu = MenuController();
   final _plus = MenuController();
   final _pace = MenuController();
+
+  /// The next message asks for research.
+  bool _research = false;
   final _format = MenuController();
 
   /// The open menu was asked for from the keyboard.
@@ -463,6 +466,7 @@ class GeneralScreenState extends State<GeneralScreen>
     _seenVersion = composer.version;
     _seenSelection = composer.selection;
     // What belonged to the previous draft goes with it.
+    _research = false;
     _offer = null;
     _removedFile = null;
     _leftOut = 0;
@@ -1082,6 +1086,12 @@ class GeneralScreenState extends State<GeneralScreen>
         BrainMaker.installed,
       }.contains(_chat.brain?.maker);
 
+  /// The guest route takes one plain message.
+  bool get _researchOffered =>
+      !_guest &&
+      _chat.search?.research == true &&
+      _chat.search?.state != SearchState.off;
+
   String? get _paceName => !_paced
       ? null
       : widget.settings.careful
@@ -1431,6 +1441,7 @@ class GeneralScreenState extends State<GeneralScreen>
         authorityGeneration: widget.settings.authorityGeneration,
         clientMessageId: newId(),
         pace: _paceName,
+        research: _research && _researchOffered,
       ),
       choice,
     );
@@ -3757,7 +3768,25 @@ class GeneralScreenState extends State<GeneralScreen>
       tools: [
         _plusButton(context, desktop),
         // The guest route takes no pace.
-        if (_paced && !_guest) _paceButton(),
+        // Research takes its own time.
+        if (_paced && !_guest && !(_research && _researchOffered))
+          _paceButton(),
+        if (_researchOffered)
+          _research
+              ? InputChip(
+                  key: const Key('research-on'),
+                  avatar: Icon(Icons.travel_explore, size: 18, color: c.accent),
+                  label: Text(t.research),
+                  deleteButtonTooltipMessage: t.researchStop,
+                  onDeleted: () => setState(() => _research = false),
+                )
+              : _tool(
+                  context,
+                  'research',
+                  Icons.travel_explore,
+                  t.research,
+                  () => setState(() => _research = true),
+                ),
         if (formats) _formatButton(context),
         if (long)
           _tool(

@@ -741,15 +741,30 @@ class BrainReply extends HostReply {
 enum ToolKind { read, write, run, internet }
 
 class Doing {
-  const Doing(this.kind, [this.file, this.count, this.words, this.site]);
+  const Doing(
+    this.kind, [
+    this.file,
+    this.count,
+    this.words,
+    this.site,
+    this.research = false,
+    this.by,
+  ]);
   final ToolKind kind;
   final String? file;
 
   /// The words that are searched for, or the site whose page is read.
   final String? words, site;
 
-  /// How many files it is about, when more than one.
+  /// How many files it is about, or questions looked into at once, when more
+  /// than one.
   final int? count;
+
+  /// The words are a question that is looked into.
+  final bool research;
+
+  /// The AI that looks into it with a research of its own.
+  final String? by;
 }
 
 /// One finished step of a job at work.
@@ -903,9 +918,12 @@ class SimulatedSend {
 enum SearchState { ask, on, off }
 
 class Search {
-  const Search(this.state, this.readers);
+  const Search(this.state, this.readers, {this.research = false});
   final SearchState state;
   final List<String> readers;
+
+  /// A message may ask this program for research.
+  final bool research;
 }
 
 /// One search and the companies that were sent its words, none when they had
@@ -1542,6 +1560,7 @@ Search _search(Object? json) {
   return Search(
     _as<SearchState>(SearchState.values.asNameMap()[search['state']]),
     _strings(search['readers']),
+    research: search['research'] == true,
   );
 }
 
@@ -1810,6 +1829,8 @@ Doing _doing(Map<Object?, Object?> doing) => Doing(
   _as<int?>(doing['count']),
   _as<String?>(doing['words']),
   _as<String?>(doing['site']),
+  doing['research'] == true,
+  _as<String?>(doing['by']),
 );
 
 DoneStep _step(Map<Object?, Object?> step) => DoneStep(

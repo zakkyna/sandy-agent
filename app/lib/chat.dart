@@ -294,6 +294,12 @@ String doingWords(AppLocalizations t, Doing? doing) => switch (doing) {
   Doing(kind: ToolKind.write, :final file?) => t.doingWrite(file),
   Doing(kind: ToolKind.write) => t.doingWriteFile,
   Doing(kind: ToolKind.run) => t.doingRun,
+  Doing(research: true, :final count?) => t.doingResearchMany(count),
+  Doing(research: true, :final words?, :final by?) => t.doingResearchBy(
+    by,
+    words,
+  ),
+  Doing(research: true, :final words?) => t.doingResearch(words),
   Doing(kind: ToolKind.internet, :final words?) => t.doingSearch(words),
   Doing(kind: ToolKind.internet, :final site?) => t.doingRead(site),
   Doing(kind: ToolKind.internet) => t.doingInternet,

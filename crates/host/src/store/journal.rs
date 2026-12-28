@@ -17,6 +17,8 @@ pub(crate) struct Job {
     /// The place of its message in the order of all messages.
     pub seq: i64,
     pub pace: Pace,
+    /// The person asked for research.
+    pub research: bool,
 }
 
 /// One step of the journal. The marks of tries that brought no step, and of what
@@ -200,18 +202,20 @@ impl Store {
         // one job ran into holds for the next. CROSS JOIN looks at the jobs first:
         // beginning with the messages took seconds in a long chat.
         let job = {
-            let mut statement = err(tx.prepare(&format!("SELECT j.id,j.revision,m.channel_id,m.seq,m.pace IS ?1 FROM work j CROSS JOIN messages m ON m.id=j.message_id WHERE j.state IN ('pending','interrupted','running') AND NOT EXISTS(SELECT 1 FROM work w WHERE w.id=j.waits_for AND {GOING}) AND (EXISTS(SELECT 1 FROM guest_sends g WHERE g.work_id=j.id) OR NOT EXISTS(SELECT 1 FROM work o CROSS JOIN messages om ON om.id=o.message_id WHERE om.channel_id=m.channel_id AND om.seq<m.seq AND o.trouble='limit' AND o.go_on_at IS NOT NULL)) ORDER BY m.seq")))?;
+            let mut statement = err(tx.prepare(&format!("SELECT j.id,j.revision,m.channel_id,m.seq,m.pace IS ?1,m.research IS 1 FROM work j CROSS JOIN messages m ON m.id=j.message_id WHERE j.state IN ('pending','interrupted','running') AND NOT EXISTS(SELECT 1 FROM work w WHERE w.id=j.waits_for AND {GOING}) AND (EXISTS(SELECT 1 FROM guest_sends g WHERE g.work_id=j.id) OR NOT EXISTS(SELECT 1 FROM work o CROSS JOIN messages om ON om.id=o.message_id WHERE om.channel_id=m.channel_id AND om.seq<m.seq AND o.trouble='limit' AND o.go_on_at IS NOT NULL)) ORDER BY m.seq")))?;
             let mut waiting = err(statement.query_map([Pace::Quick.as_str()], |r| {
                 Ok(Job {
                     id: r.get(0)?,
                     revision: r.get(1)?,
                     channel: r.get(2)?,
                     seq: r.get(3)?,
-                    pace: if r.get(4)? {
+                    // Research takes its time.
+                    pace: if r.get(4)? && !r.get(5)? {
                         Pace::Quick
                     } else {
                         Pace::Careful
                     },
+                    research: r.get(5)?,
                 })
             }))?;
             err(waiting
@@ -387,6 +391,23 @@ impl Store {
         })?;
         self.hook("after_begun");
         Ok(begun)
+    }
+    /// Notes what a call under way has sent so far.
+    pub(crate) fn going_on(
+        &self,
+        job: &Job,
+        step: i64,
+        ordinal: i64,
+        web: &Web,
+    ) -> Result<Option<()>, RefusalCode> {
+        let web = serde_json::json!(web).to_string();
+        self.change(job, |tx| {
+            write(
+                tx,
+                "UPDATE calls SET web=?4 WHERE work_id=?1 AND step=?2 AND ordinal=?3 AND begun IS NOT NULL AND ended IS NULL",
+                params![job.id, step, ordinal, web],
+            )
+        })
     }
     /// Writes what came of a call, which is named by its step and its place there.
     /// `files` replaces the call's files, and `web` what it was about to send.

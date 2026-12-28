@@ -362,6 +362,9 @@ fn title_of(page: &str) -> (String, String) {
 /// is there already keeps the name it has, so that the same page opened again
 /// comes to the same.
 fn save(job: &Job, ending: &str, bytes: &[u8]) -> Option<String> {
+    // Questions looked into side by side save into the same folder.
+    static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
+    let _one = ONE_AT_A_TIME.lock();
     let work = job.folder_in("work").ok()?;
     let taken = |n: &u32| {
         ["txt", "pdf"]

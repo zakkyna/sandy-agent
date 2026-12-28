@@ -4,7 +4,7 @@
 mod ask;
 mod catalog;
 
-pub use ask::{Answer, Asked, ask, probe};
+pub use ask::{Answer, Asked, ask, probe, research, researches};
 use catalog::{ADAPTERS, Adapter, SignIn};
 use sandy_core::protocol_chat::Assistant;
 use sha2::{Digest, Sha256};

@@ -603,6 +603,18 @@ impl Brain for Connection {
         Err(Trouble::Broken)
     }
 
+    fn researcher(&self) -> Option<String> {
+        #[cfg(test)]
+        if let Some((_, brain)) = &self.inner.lock().prepared {
+            return brain.researcher();
+        }
+        self.inner.researcher()
+    }
+
+    fn research(&self, question: &str, stop: &dyn Cancellation) -> Result<String, Trouble> {
+        self.inner.research(question, &|| stop.cancelled())
+    }
+
     fn ready(&self) -> bool {
         matches!(self.state(), BrainState::Ready { .. })
     }

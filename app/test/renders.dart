@@ -963,6 +963,70 @@ void main() {
       await tester.tap(find.byKey(const Key('add')));
       await tester.pumpAndSettle();
     },
+    // Owner (28 December 2026): research, "built in Sandy, and combined".
+    'research': (tester, stage) async {
+      stage.host
+        ..brain = {'state': 'ready', 'with': 'openrouter'}
+        ..search = {..._asking, 'state': 'on', 'research': true}
+        ..show();
+      await tester.pumpAndSettle();
+    },
+    'research-on': (tester, stage) async {
+      stage.host
+        ..search = {..._asking, 'state': 'on', 'research': true}
+        ..show();
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('research')));
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.byKey(const Key('composer')),
+        stage.id
+            ? 'Panel surya untuk rumah 1.300 watt: berapa biayanya dan kapan '
+                  'balik modal'
+            : 'Solar panels for a small house: what do they cost and when do '
+                  'they pay off',
+      );
+    },
+    'research-working': (tester, stage) async {
+      final id = stage.id;
+      Map<String, Object?> looked(String words, int millis) => {
+        'kind': 'internet',
+        'research': true,
+        'words': words,
+        'millis': millis,
+      };
+      stage.host.show(
+        turns: _talk(id, {
+          'workId': 'w1',
+          'revision': 'r1',
+          'state': 'running',
+          'steps': [
+            looked(
+              id
+                  ? 'Berapa harga pasang panel surya atap 1.300 watt di '
+                        'Indonesia tahun 2026, termasuk inverter dan pemasangan?'
+                  : 'What does a 1,300 watt rooftop solar system cost in 2026, '
+                        'with inverter and installation?',
+              94000,
+            ),
+            looked(
+              id
+                  ? 'Apa aturan PLN terbaru untuk panel surya atap?'
+                  : 'What are the newest grid rules for rooftop solar?',
+              12000,
+            ),
+          ],
+          'doing': {
+            'kind': 'internet',
+            'research': true,
+            'by': 'Claude',
+            'count': 3,
+            'words': id ? 'Panel surya 1.300 watt' : 'Solar for a small house',
+          },
+        }),
+      );
+      await tester.pumpAndSettle();
+    },
     // Owner: a quick and a careful pace, from the same pictures.
     'pace': (tester, stage) async {
       // Only a program that can take a pace offers one.

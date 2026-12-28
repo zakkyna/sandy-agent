@@ -60,7 +60,7 @@ pub fn ask(asked: &Asked, prompt: &str, stopped: &dyn Fn() -> bool) -> Result<An
                 "--system-prompt",
                 "You decide the next step for Sandy, as the text you are given says.",
             ];
-            let (_, lines) = whole(asked, adapter, &args, Some(prompt), until, stopped)?;
+            let (_, lines) = whole(asked, adapter, &args, &[], Some(prompt), until, stopped)?;
             claude(&lines.join("\n"))
         }
         Speaks::Codex => {
@@ -75,10 +75,65 @@ pub fn ask(asked: &Asked, prompt: &str, stopped: &dyn Fn() -> bool) -> Result<An
                 "read-only",
                 "-",
             ];
-            let (_, lines) = whole(asked, adapter, &args, Some(prompt), until, stopped)?;
+            let (_, lines) = whole(asked, adapter, &args, &[], Some(prompt), until, stopped)?;
             codex(&lines)
         }
     }
+}
+
+/// The name of a program that has a research of its own.
+pub fn researches(installation: &Installation) -> Option<&'static str> {
+    match adapter(installation)?.speaks {
+        Speaks::Claude => Some("Claude"),
+        // Codex and the programs of the protocol have no command for one.
+        Speaks::Codex | Speaks::Acp { .. } => None,
+    }
+}
+
+/// Lets it do its own research on `question` and gives its report. It searches
+/// and reads pages by itself, in the same fence and without any other tool.
+/// <https://code.claude.com/docs/en/workflows>
+pub fn research(
+    asked: &Asked,
+    question: &str,
+    stopped: &dyn Fn() -> bool,
+) -> Result<Answer, Trouble> {
+    let adapter = adapter(asked.installation).ok_or(Trouble::Failed)?;
+    if !matches!(adapter.speaks, Speaks::Claude) {
+        return Err(Trouble::Failed);
+    }
+    let tools = "Workflow,WebSearch,WebFetch";
+    let args = [
+        "-p",
+        "--model",
+        "sonnet",
+        // One line an event, as it works in the background and ends twice.
+        "--output-format",
+        "stream-json",
+        "--verbose",
+        "--tools",
+        tools,
+        "--allowedTools",
+        tools,
+        "--setting-sources",
+        "",
+        "--strict-mcp-config",
+        "--no-session-persistence",
+        "--append-system-prompt",
+        "Your last message is the whole report, in the language of the question: every finding with the full address of its source, and what stays uncertain. Name no file.",
+    ];
+    // It ends background work after ten minutes unless told otherwise.
+    let wait = asked.limit.as_millis().to_string();
+    let env = [("CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS", wait.as_str())];
+    let until = Instant::now() + asked.limit;
+    let prompt = format!("/deep-research {question}");
+    let (_, lines) = whole(asked, adapter, &args, &env, Some(&prompt), until, stopped)?;
+    let end = lines
+        .iter()
+        .rev()
+        .find(|line| line.contains(r#""type":"result""#))
+        .ok_or(Trouble::Failed)?;
+    claude(end)
 }
 
 /// Whether it can be used, asked without sending anything to an AI.
@@ -89,7 +144,7 @@ pub fn probe(asked: &Asked) -> (AssistantState, AssistantCost) {
     };
     let until = Instant::now() + asked.limit;
     let never = || false;
-    let said = |args: &[&str]| whole(asked, adapter, args, None, until, &never).ok();
+    let said = |args: &[&str]| whole(asked, adapter, args, &[], None, until, &never).ok();
     match adapter.speaks {
         Speaks::Claude => {
             let Some((_, lines)) = said(&["auth", "status", "--json"]) else {
@@ -216,12 +271,13 @@ fn whole(
     asked: &Asked,
     adapter: &Adapter,
     args: &[&str],
+    env: &[(&str, &str)],
     input: Option<&str>,
     until: Instant,
     stopped: &dyn Fn() -> bool,
 ) -> Result<(bool, Vec<String>), Trouble> {
     let mut running =
-        Running::start(asked, adapter, args, &[], input.is_none()).map_err(|_| Trouble::Failed)?;
+        Running::start(asked, adapter, args, env, input.is_none()).map_err(|_| Trouble::Failed)?;
     if let Some(mut stdin) = running.stdin.take()
         && let Some(input) = input
     {

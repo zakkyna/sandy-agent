@@ -17,6 +17,8 @@ use std::time::Duration;
 
 /// A step may think long, but not for ever.
 const STEP: Duration = Duration::from_secs(600);
+/// A research of its own reads many pages.
+const RESEARCH: Duration = Duration::from_secs(30 * 60);
 const PROBE: Duration = Duration::from_secs(45);
 
 #[derive(Default)]
@@ -67,18 +69,20 @@ impl Programs {
 
     /// Whether one of the chosen may answer. One that nobody asked may.
     pub(super) fn usable(&self) -> bool {
-        self.chosen.iter().any(|one| {
-            let state = self
-                .seen
-                .iter()
-                .flatten()
-                .find(|view| view.assistant == *one)
-                .map(|view| view.state);
-            !matches!(
-                state,
-                Some(AssistantState::Missing | AssistantState::SignedOut)
-            )
-        })
+        self.chosen.iter().any(|one| self.can_answer(*one))
+    }
+
+    fn can_answer(&self, one: Assistant) -> bool {
+        let state = self
+            .seen
+            .iter()
+            .flatten()
+            .find(|view| view.assistant == one)
+            .map(|view| view.state);
+        !matches!(
+            state,
+            Some(AssistantState::Missing | AssistantState::SignedOut)
+        )
     }
 
     fn tell(&mut self, assistant: Assistant, state: AssistantState, cost: Option<AssistantCost>) {
@@ -317,6 +321,41 @@ impl Inner {
         self.find(Some(one))
             .pop()
             .map(|(_, installation)| installation)
+    }
+
+    /// The first of the chosen that has a research of its own and may answer.
+    fn research_program(&self) -> Option<(&'static str, Installation)> {
+        let chosen: Vec<Assistant> = {
+            let programs = &self.lock().programs;
+            let ready = |one: &&Assistant| programs.can_answer(**one);
+            programs.chosen.iter().filter(ready).copied().collect()
+        };
+        chosen.into_iter().find_map(|one| {
+            let installation = self.program(one)?;
+            Some((agents::researches(&installation)?, installation))
+        })
+    }
+
+    pub(super) fn researcher(&self) -> Option<String> {
+        self.research_program().map(|(name, _)| name.into())
+    }
+
+    pub(super) fn research(
+        &self,
+        question: &str,
+        stopped: &dyn Fn() -> bool,
+    ) -> Result<String, Trouble> {
+        let (_, installation) = self.research_program().ok_or(Trouble::NeedsBrain)?;
+        let asked = Asked {
+            installation: &installation,
+            home: &self.home().ok_or(Trouble::NeedsBrain)?,
+            closed: &self.own_folder(),
+            limit: RESEARCH,
+        };
+        let report = agents::research(&asked, question, stopped)?.text;
+        Some(report)
+            .filter(|report| !report.trim().is_empty())
+            .ok_or(Trouble::Failed)
     }
 
     pub(super) fn ask_programs(

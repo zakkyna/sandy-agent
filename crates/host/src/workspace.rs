@@ -400,6 +400,7 @@ impl Workspace {
             .filter(|_| session.device == "local")
             .map(|a| a.view);
         let search = SearchView {
+            research: true,
             state: self.store.search()?,
             readers: READERS.map(String::from).into(),
         };

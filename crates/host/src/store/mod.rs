@@ -183,7 +183,7 @@ fn insert_message(
     let parts = serde_json::to_string(&request.parts).map_err(|_| RefusalCode::InvalidRequest)?;
     write(
         tx,
-        "INSERT INTO messages(id,workspace_id,channel_id,actor,client_message_id,fingerprint,parts,output_language,reply_to,created,pace) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)",
+        "INSERT INTO messages(id,workspace_id,channel_id,actor,client_message_id,fingerprint,parts,output_language,reply_to,created,pace,research) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12)",
         params![
             message_id,
             store.workspace_id,
@@ -195,7 +195,8 @@ fn insert_message(
             request.output_language,
             request.reply_to,
             now.0 as i64,
-            request.pace.map(Pace::as_str)
+            request.pace.map(Pace::as_str),
+            request.research
         ],
     )?;
     store.hook("after_message_before_work");
@@ -534,7 +535,7 @@ impl Store {
 
 /// The newest migration that [`quiet`] was checked against. Kept ways stay as
 /// they are: they permit nothing and start nothing.
-pub const QUIET_CHECKED_MIGRATION: i64 = 18;
+pub const QUIET_CHECKED_MIGRATION: i64 = 19;
 
 /// Makes a copy of the workspace safe to open: no permission is left in it and no
 /// job goes on by itself. The person sees what they saw before.

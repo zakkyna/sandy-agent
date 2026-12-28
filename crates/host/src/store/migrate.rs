@@ -81,6 +81,11 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
         "018-waits-for.sql",
         include_str!("migrations/018-waits-for.sql"),
     ),
+    (
+        19,
+        "019-research.sql",
+        include_str!("migrations/019-research.sql"),
+    ),
 ];
 
 pub(super) fn digest(text: &str) -> String {

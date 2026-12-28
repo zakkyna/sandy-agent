@@ -83,6 +83,9 @@ pub struct SubmitMessage {
     /// For this message alone. Missing means careful.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pace: Option<Pace>,
+    /// For this message alone: look into it thoroughly on the internet.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub research: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub review: Option<ReviewChoice>,
     /// Consent to send this exact text to the free guest route, once.
@@ -116,6 +119,7 @@ impl SubmitMessage {
             && text.len() <= MAX_GUEST_BYTES
             && self.review.is_none()
             && self.intent.is_none()
+            && self.research != Some(true)
             && self.reply_to.is_none()
             && self.output_language.is_none())
         .then_some(text.as_str())

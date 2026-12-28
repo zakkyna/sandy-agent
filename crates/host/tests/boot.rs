@@ -42,7 +42,7 @@ fn opens_general_offline() {
         json!({"channelId":"general","authorityGeneration":"1","revision":"0","turns":[],"brain":{"state":"missing","ways":{
             "openrouter":{"readers":["Decart","Google","Recursive"],"kept":"unstated","learned":"no",
                 "jobsADay":7,"keptDays":55,"seesPictures":true}}},
-            "search":{"state":"ask","readers":["Parallel","Exa"]}})
+            "search":{"state":"ask","readers":["Parallel","Exa"],"research":true}})
     );
     assert_eq!(workspace.opened_at(), UnixMillis(1234));
     use std::os::unix::fs::PermissionsExt;

@@ -152,6 +152,7 @@ fn a_search_sends_the_words_and_gives_results_with_their_addresses() {
                 page(second, "rail.example.com")
             ],
             hosts: vec![],
+            ..Web::default()
         }
     );
 }
@@ -331,6 +332,7 @@ fn a_page_is_read_saved_and_said_to_be_from_strangers() {
             failed: false,
             pages: vec![page(address, "Kurs & rate")],
             hosts: vec!["kurs.example.com".into()],
+            ..Web::default()
         }
     );
 }

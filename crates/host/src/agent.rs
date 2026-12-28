@@ -5,6 +5,7 @@ mod capability;
 #[path = "../tests/common/guest_text.rs"]
 mod guest_text;
 mod look;
+mod research;
 mod review;
 mod simulation;
 use crate::store::sends::TOOL as SIMULATE_SEND;
@@ -24,7 +25,7 @@ use sandy_core::agent::{
 };
 use sandy_core::policy::gate::{Kind, allows, repeats};
 use sandy_core::policy::internet::{
-    self, MOST_AT_ONCE, Question, Reach, SearchState, Verdict, decide,
+    self, MOST_AT_ONCE, Question, Reach, SearchState, Verdict, Why, decide,
 };
 use sandy_core::ports::{Artifact, Artifacts, Cancellation, UnixMillis};
 use sandy_core::protocol::{MessagePart, ReferenceTarget, RefusalCode};
@@ -395,6 +396,9 @@ struct Fit {
     /// How many of the oldest earlier turns go.
     skip: usize,
 }
+
+/// What came of a call: its outcome, its files and what it sent.
+type Came = (Outcome, Vec<String>, Option<Web>);
 
 /// The most bytes (UTF-8, a proxy for size and not tokens) of the turns before
 /// the current one, and the most once the whole talk was refused.
@@ -1512,8 +1516,12 @@ impl Turn<'_> {
     }
 
     fn at_ceiling(&self, calls: usize) -> bool {
-        calls >= MAX_CALLS
-            || self.workspace.clock.now().0.saturating_sub(self.taken.0) >= MAX_TIME_MS
+        let most = if self.job.research {
+            research::MAX_TIME_MS
+        } else {
+            MAX_TIME_MS
+        };
+        calls >= MAX_CALLS || self.workspace.clock.now().0.saturating_sub(self.taken.0) >= most
     }
 
     /// Copies of the chat's files for the tools to work on. Made once. A file
@@ -1611,7 +1619,8 @@ impl Turn<'_> {
         specs: &[ToolSpec],
     ) -> Result<Step, Trouble> {
         let now = crate::local(self.workspace.clock.now()).to_string();
-        let rules = format!("{RULES}\nToday is {}.\n", &now[..10]);
+        let more = research::rules(specs).unwrap_or_default();
+        let rules = format!("{RULES}\n{more}Today is {}.\n", &now[..10]);
         let mut notes = Vec::new();
         let planned = self.workspace.store.planned_for(&self.job.id);
         if let Some(planned) = planned.map_err(|_| Trouble::Broken)? {
@@ -1887,6 +1896,7 @@ impl Turn<'_> {
         if self.workspace.store.search()? == SearchState::Off {
             specs.retain(|spec| spec.name != SEARCH_WEB);
         }
+        self.offer_research(&mut specs)?;
         if !self.earlier_tasks()?.is_empty() {
             specs.push(ToolSpec {
                 name: WAIT.into(),
@@ -1951,6 +1961,7 @@ impl Turn<'_> {
         let mut new: Vec<(&Call, Option<Kind>, Outcome)> = Vec::new();
         let mut questions: Vec<Question> = Vec::new();
         let mut too_many = Vec::new();
+        let mut sides = Vec::new();
         // Reject the whole batch before even its first call. A proposal
         // for a private tool cannot be paired with a separate script.
         let mixed = step.calls.len() > 1
@@ -1992,6 +2003,13 @@ impl Turn<'_> {
                 Verdict::Refuse(words) => {
                     (Outcome::Refused(words), row.files.clone(), row.web.clone())
                 }
+                Verdict::Run if research::is_one(&row.call) => match self.side(row, &sides) {
+                    Ok(side) => {
+                        sides.push(side);
+                        continue;
+                    }
+                    Err(words) => (Outcome::Refused(words), Vec::new(), row.web.clone()),
+                },
                 Verdict::Run if row.call.tool == SIMULATE_SEND => {
                     let Some(outcome) = self.simulate(step, row)? else {
                         return Ok(());
@@ -2103,6 +2121,17 @@ impl Turn<'_> {
             let outcome = self.end_call(steps, step, row, &new, came)?;
             new.push((&row.call, row.kind, outcome));
         }
+        if !sides.is_empty() {
+            let trouble = self.look_into_all(step, sides, |row, came| {
+                let outcome = self.end_call(steps, step, row, &new, came)?;
+                new.push((&row.call, row.kind, outcome));
+                Ok(())
+            })?;
+            return match trouble {
+                Some(trouble) if !self.cancelled() => self.trouble(trouble),
+                _ => Ok(()),
+            };
+        }
         if !new.is_empty() || questions.is_empty() {
             return Ok(());
         }
@@ -2192,7 +2221,7 @@ impl Turn<'_> {
         step: &StepRow,
         row: &CallRow,
         new: &[(&Call, Option<Kind>, Outcome)],
-        (mut outcome, files, web): (Outcome, Vec<String>, Option<Web>),
+        (mut outcome, files, web): Came,
     ) -> Result<Outcome, RefusalCode> {
         let files = shown_names(&files);
         // Only since the last call that did get somewhere: after a change,
@@ -2281,7 +2310,12 @@ impl Turn<'_> {
         if !row.begun && self.at_ceiling(number) {
             return refuse("Not done: the limit of work for one request is reached.".into());
         }
-        let reach = match self.tools.reaches(&row.call) {
+        let looks_into = research::is_one(&row.call);
+        let reach = match if looks_into {
+            research::reach(&row.call).map(Some)
+        } else {
+            self.tools.reaches(&row.call)
+        } {
             Ok(Some(reach)) => reach,
             Ok(None) if internet => {
                 return refuse(
@@ -2299,7 +2333,17 @@ impl Turn<'_> {
                 answer: None,
                 now: true,
             }));
-        Ok((decide(&reach, &known), Some(reach)))
+        let verdict = match decide(&reach, &known) {
+            // The card would name the companies that search. This one goes to an AI.
+            Verdict::Ask(Question::Search {
+                why: Why::Private, ..
+            }) if looks_into => Verdict::Refuse(
+                "The question holds a long number or a mail address that the person did not write. Leave it out and ask again."
+                    .into(),
+            ),
+            verdict => verdict,
+        };
+        Ok((verdict, Some(reach)))
     }
 
     /// Whether a file in out/ can be handed over.

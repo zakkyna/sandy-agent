@@ -91,6 +91,9 @@ pub struct SearchView {
     pub state: SearchState,
     /// In the order they are asked.
     pub readers: Vec<String>,
+    /// A message may ask for research.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub research: bool,
 }
 
 /// One message and what came of it.
@@ -180,6 +183,12 @@ pub struct Doing {
     /// The site whose page is read.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub site: Option<String>,
+    /// `words` are a question that is looked into, and not those of a search.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub research: bool,
+    /// The AI that looks into it with a research of its own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub by: Option<String>,
 }
 
 /// Neighbours of one kind that went the same way are one step, so that one that
