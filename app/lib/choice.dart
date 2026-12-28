@@ -2,11 +2,15 @@
 /// found on this computer, in the order they are asked, and the free one.
 library;
 
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 
 import 'client.dart';
+import 'draft.dart' show LogoSettings;
 import 'guest.dart' show GuestServices;
 import 'l10n/app_localizations.dart';
+import 'sandy_logo.dart';
 import 'theme.dart';
 
 /// What the person calls it, how its own program is opened to sign in, and the
@@ -84,7 +88,9 @@ class AiChoice extends StatefulWidget {
     required this.free,
     required this.freeOn,
     required this.first,
+    required this.whole,
     required this.pinned,
+    required this.logo,
     required this.onChoose,
     required this.onLater,
     required this.onLook,
@@ -99,8 +105,12 @@ class AiChoice extends StatefulWidget {
   /// Nothing was chosen yet: the yes is also for the terms.
   final bool first;
 
+  /// It fills the window, and is not laid over the chat.
+  final bool whole;
+
   /// There is room to keep the button in view while the list scrolls.
   final bool pinned;
+  final LogoSettings logo;
 
   /// Whether the program took it.
   final Future<bool> Function(List<Assistant> chosen, {required bool free})
@@ -121,9 +131,21 @@ class _AiChoiceState extends State<AiChoice> {
   List<Assistant>? _order;
   late bool _free = widget.free && (widget.first || widget.freeOn);
   bool _more = false, _busy = false, _failed = false;
+
+  /// One program takes too long. The others need not wait for it.
+  bool _late = false;
   Assistant? _how;
 
   List<AssistantView> get _all => widget.brain.assistants ?? const [];
+
+  bool get _looking =>
+      _all.isEmpty || _all.any((one) => one.state == AssistantState.checking);
+
+  @override
+  void didUpdateWidget(AiChoice oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!_looking) _late = false;
+  }
 
   bool _usable(AssistantView one) =>
       one.state == AssistantState.ready || one.state == AssistantState.unclear;
@@ -167,6 +189,19 @@ class _AiChoiceState extends State<AiChoice> {
 
   @override
   Widget build(BuildContext context) {
+    final looking = _looking;
+    if (looking && !_late) {
+      final search = _Search(
+        logo: widget.logo,
+        onLate: () => setState(() => _late = true),
+      );
+      return widget.whole
+          ? Center(child: search)
+          : Padding(
+              padding: const EdgeInsets.symmetric(vertical: 48),
+              child: search,
+            );
+    }
     final t = AppLocalizations.of(context);
     final c = SandyColors.of(context);
     final text = Theme.of(context).textTheme;
@@ -181,8 +216,6 @@ class _AiChoiceState extends State<AiChoice> {
       for (final one in _all)
         if (!here.contains(one)) one,
     ];
-    final looking =
-        _all.isEmpty || _all.any((one) => one.state == AssistantState.checking);
     final small = text.bodySmall!;
     final rows = [
       for (final one in here) _found(context, one, chosen),
@@ -407,6 +440,78 @@ class _AiChoiceState extends State<AiChoice> {
               onPressed: browser ?? () => setState(() => _how = one.assistant),
               child: Text(browser == null ? t.aiHowButton : t.aiSignIn),
             ),
+    );
+  }
+}
+
+/// Sandy looks around until it is known which AI is on this computer.
+class _Search extends StatefulWidget {
+  const _Search({required this.logo, required this.onLate});
+  final LogoSettings logo;
+  final VoidCallback onLate;
+
+  @override
+  State<_Search> createState() => _SearchState();
+}
+
+class _SearchState extends State<_Search> {
+  late final Timer _late, _next;
+  int _line = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _late = Timer(const Duration(seconds: 25), widget.onLate);
+    _next = Timer.periodic(
+      const Duration(milliseconds: 2800),
+      (_) => setState(() => _line++),
+    );
+  }
+
+  @override
+  void dispose() {
+    _late.cancel();
+    _next.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = AppLocalizations.of(context);
+    final c = SandyColors.of(context);
+    final text = Theme.of(context).textTheme;
+    final still = MediaQuery.disableAnimationsOf(context);
+    final lines = [t.aiSearch1, t.aiSearch2, t.aiSearch3, t.aiSearch4];
+    final line = still ? 0 : _line % lines.length;
+    return SingleChildScrollView(
+      key: const Key('ai-search'),
+      child: Semantics(
+        liveRegion: true,
+        label: '${t.aiLooking}. ${t.aiWait}',
+        excludeSemantics: true,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            SandyLogo(size: 168, settings: widget.logo, looking: true),
+            const SizedBox(height: 28),
+            AnimatedSwitcher(
+              duration: const Duration(milliseconds: 320),
+              child: Text(
+                lines[line],
+                key: ValueKey(line),
+                textAlign: TextAlign.center,
+                style: text.titleLarge,
+              ),
+            ),
+            const SizedBox(height: 8),
+            Text(
+              t.aiWait,
+              textAlign: TextAlign.center,
+              style: text.bodyMedium!.copyWith(color: c.muted),
+            ),
+          ],
+        ),
+      ),
     );
   }
 }

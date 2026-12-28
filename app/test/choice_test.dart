@@ -40,6 +40,20 @@ Future<FakeHost> _open(WidgetTester tester, {bool computer = true}) async {
   return host;
 }
 
+/// One program is still being asked.
+Future<FakeHost> _search(WidgetTester tester) async {
+  final (host, _) = await start(tester, brain: ready);
+  host
+    ..programs = [
+      _programs.first,
+      _one('claude', 'checking'),
+      ..._programs.skip(2),
+    ]
+    ..show(brain: _brain(computer: true));
+  await _wait(tester);
+  return host;
+}
+
 Future<void> _wait(WidgetTester tester) async {
   for (var i = 0; i < 4; i++) {
     await tester.pump(const Duration(milliseconds: 300));
@@ -135,6 +149,34 @@ void main() {
     expect(byKey('ai-choice'), findsOneWidget);
     await _press(tester, 'guest-later');
     expect(byKey('ai-choice'), findsNothing);
+  });
+
+  // Use: the owner's own trial of 28 December 2026. The list came first and
+  // filled itself bit by bit. Until all is known there is only Sandy, looking.
+  testWidgets('the list comes when the search is over', (tester) async {
+    final host = await _search(tester);
+    expect(byKey('ai-search'), findsOneWidget);
+    expect(find.text('Please wait a moment'), findsOneWidget);
+    for (final key in ['ai-choice', 'ai-chatgpt', 'ai-free', 'guest-agree']) {
+      expect(byKey(key), findsNothing);
+    }
+    host.show(brain: {...host.brain, 'assistants': _programs});
+    await _wait(tester);
+    expect(byKey('ai-search'), findsNothing);
+    expect(_number(tester, 'ai-claude'), '2');
+  });
+
+  // Fault: a program that does not answer must not keep the person out.
+  testWidgets('one that never answers does not hold up the page', (
+    tester,
+  ) async {
+    await _search(tester);
+    await tester.pump(const Duration(seconds: 25));
+    await _wait(tester);
+    expect(byKey('ai-search'), findsNothing);
+    expect(_number(tester, 'ai-chatgpt'), '1');
+    expect(_number(tester, 'ai-claude'), null);
+    expect(byKey('guest-later'), findsOneWidget);
   });
 
   // Misuse: a yes to nothing.

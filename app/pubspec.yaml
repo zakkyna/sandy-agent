@@ -30,6 +30,7 @@ flutter:
   generate: true
   assets:
     - assets/sandy.png
+    - assets/sandy-moves.webp
   fonts:
     - family: Atkinson
       fonts:

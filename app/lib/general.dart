@@ -1506,6 +1506,7 @@ class GeneralScreenState extends State<GeneralScreen>
 
   Widget _choice({
     required bool first,
+    required bool whole,
     required bool pinned,
     required Future<bool> Function(List<Assistant>, {required bool free})
     onChoose,
@@ -1519,7 +1520,9 @@ class GeneralScreenState extends State<GeneralScreen>
       free: offer != null || !first,
       freeOn: (widget.settings.freeAi ?? '').isNotEmpty,
       first: first,
+      whole: whole,
       pinned: pinned,
+      logo: widget.settings.logo,
       onChoose: onChoose,
       onLater: onLater,
       onLook: () => unawaited(_lookForAi()),
@@ -1547,6 +1550,7 @@ class GeneralScreenState extends State<GeneralScreen>
               listenable: _chat,
               builder: (context, _) => _choice(
                 first: first,
+                whole: false,
                 pinned: _roomy(context, MediaQuery.sizeOf(context).height),
                 onChoose: (chosen, {required free}) async {
                   final took = await _chooseAi(chosen, free: free);
@@ -3360,6 +3364,7 @@ class GeneralScreenState extends State<GeneralScreen>
             Flexible(
               child: _choice(
                 first: true,
+                whole: true,
                 pinned: _roomy(context, constraints.maxHeight),
                 onChoose: _chooseAi,
                 onLater: () {

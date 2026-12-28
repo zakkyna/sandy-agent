@@ -1297,6 +1297,15 @@ void main() {
         ..show(brain: {..._guestBrain, 'assistants': <Object?>[]});
       await _frames(tester);
     },
+    'ai-search': (tester, stage) async {
+      stage.host
+        ..search = null
+        ..programs = [
+          for (final one in _programs) {...one, 'state': 'checking'},
+        ]
+        ..show(brain: {..._guestBrain, 'assistants': <Object?>[]});
+      await _frames(tester);
+    },
     'ai-choice-none': (tester, stage) async {
       stage.host
         ..search = null
@@ -1382,7 +1391,11 @@ void main() {
         [
           ...guestLooks,
           // The screen a person decides on, also in the dark.
-          if (state.key == 'guest-onboarding' || state.key == 'ai-choice')
+          if (const {
+            'guest-onboarding',
+            'ai-choice',
+            'ai-search',
+          }.contains(state.key))
             for (final (id, _, size, scale) in guestLooks)
               (id, ThemeMode.dark, size, scale),
         ],

@@ -101,10 +101,8 @@ impl Connection {
                 return;
             }
             state.programs.looking = true;
-            state
-                .programs
-                .seen
-                .get_or_insert_with(|| views(|_| AssistantState::Checking));
+            // Also the second time: what was found before may not be so now.
+            state.programs.seen = Some(views(|_| AssistantState::Checking));
         }
         std::thread::spawn(move || {
             let here = inner.find(None);

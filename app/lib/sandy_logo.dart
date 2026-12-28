@@ -18,6 +18,7 @@ class SandyLogo extends StatefulWidget {
     required this.size,
     required this.settings,
     this.listening = false,
+    this.looking = false,
     this.working,
     this.finished,
   });
@@ -25,6 +26,10 @@ class SandyLogo extends StatefulWidget {
   final double size;
   final LogoSettings settings;
   final bool listening;
+
+  /// Shows the finished clip of the eyes, over and over: they blink, look
+  /// aside, listen, think and smile.
+  final bool looking;
 
   /// Only a transition for the same message merits a smile.
   final String? working, finished;
@@ -77,7 +82,7 @@ class _SandyLogoState extends State<SandyLogo>
     _words?.dispose();
     _words = null;
     final settings = widget.settings;
-    if (!_enabled || !settings.motion) return;
+    if (!_enabled || !settings.motion || widget.looking) return;
     _face = switch (widget) {
       SandyLogo(listening: true) => _Face.listening,
       SandyLogo(working: String()) => _Face.thinking,
@@ -156,11 +161,17 @@ class _SandyLogoState extends State<SandyLogo>
             fit: BoxFit.cover,
           ),
         ),
-        child: _enabled && widget.settings.motion
-            ? RepaintBoundary(
-                child: CustomPaint(painter: _Visor(_face, _clock, _words)),
-              )
-            : null,
+        child: !_enabled || !widget.settings.motion
+            ? null
+            : RepaintBoundary(
+                child: widget.looking
+                    ? const Image(
+                        image: AssetImage('assets/sandy-moves.webp'),
+                        fit: BoxFit.cover,
+                        excludeFromSemantics: true,
+                      )
+                    : CustomPaint(painter: _Visor(_face, _clock, _words)),
+              ),
       ),
     ),
   );
