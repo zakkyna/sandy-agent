@@ -767,6 +767,13 @@ pub fn decode_request(bytes: &[u8]) -> Result<Request, RefusalCode> {
             if !valid_id(&request.authority_generation)
                 || named != (request.control == BrainControl::SignIn)
                 || (!named && request.with.is_some())
+                || request.assistants.is_some() != (request.control == BrainControl::Choose)
+                || request.assistants.as_ref().is_some_and(|named| {
+                    named
+                        .iter()
+                        .enumerate()
+                        .any(|(at, one)| named[..at].contains(one))
+                })
             {
                 return Err(RefusalCode::InvalidRequest);
             }

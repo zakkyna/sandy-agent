@@ -1,9 +1,12 @@
-//! Coding assistants installed on this computer: which are there and whether
-//! each is the genuine signed program. Nothing is started, installed or read
-//! from a profile, so whether somebody is signed in, has allowance left or may
-//! use it stays unknown until a later step asks.
-mod codex;
+//! AI programs installed on this computer: which are there, whether each is the
+//! genuine program, and how one step is asked of it. Finding starts nothing and
+//! reads nothing from a profile.
+mod ask;
+mod catalog;
 
+pub use ask::{Answer, Asked, ask, probe};
+use catalog::{ADAPTERS, Adapter};
+use sandy_core::protocol_chat::Assistant;
 use sha2::{Digest, Sha256};
 use std::fs;
 use std::io::{Read, Seek};
@@ -13,62 +16,29 @@ use std::process::{Command, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Product {
-    Codex,
-    ClaudeCode,
-    Antigravity,
-    OpenCode,
+/// Every program Sandy knows, in the order it is shown.
+pub fn known() -> Vec<Assistant> {
+    let mut known: Vec<Assistant> = Vec::new();
+    for adapter in &ADAPTERS {
+        if !known.contains(&adapter.assistant) {
+            known.push(adapter.assistant);
+        }
+    }
+    known
 }
-
-struct Adapter {
-    product: Product,
-    /// Part of the connection id: never change it.
-    name: &'static str,
-    /// The Apple Team ID and signing identifier of the genuine program.
-    team: &'static str,
-    signing: &'static str,
-    /// Where its installers put it. "~/" is the person's home folder. The
-    /// search path is never walked.
-    places: &'static [&'static str],
-}
-
-const ADAPTERS: [Adapter; 4] = [
-    codex::CODEX,
-    Adapter {
-        product: Product::ClaudeCode,
-        name: "claude-code",
-        team: "Q6L2SF6YDW",
-        signing: "com.anthropic.claude-code",
-        places: &["~/.local/bin/claude"],
-    },
-    Adapter {
-        product: Product::Antigravity,
-        name: "antigravity",
-        team: "EQHXZ8M8AV",
-        signing: "cli",
-        places: &["~/.local/bin/agy"],
-    },
-    Adapter {
-        product: Product::OpenCode,
-        name: "opencode",
-        team: "5NZ4Q7NXJ4",
-        signing: "opencode",
-        places: &["~/.opencode/bin/opencode", "/opt/homebrew/bin/opencode"],
-    },
-];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum State {
-    /// The genuine program.
+    /// The genuine program, or a script in its place that only the person or the
+    /// system can change.
     Detected,
     /// Something is in its place that macOS does not confirm to be it.
     Unrecognised,
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Installation {
-    pub product: Product,
+    pub product: Assistant,
     /// The same for the same product in the same known place, also after an update.
     pub id: String,
     /// The real file, all links resolved.
@@ -80,6 +50,8 @@ pub struct Installation {
     pub state: State,
     /// The known place that led to the file.
     place: PathBuf,
+    /// Its name in the catalogue.
+    name: &'static str,
 }
 
 /// Whether a file is signed as required, asked without running it.
@@ -151,18 +123,23 @@ impl Signatures for Codesign {
     }
 }
 
-/// Every installation in the known places. `root` is "/" outside of tests.
-pub fn discover(home: &Path, root: &Path, signatures: &dyn Signatures) -> Vec<Installation> {
+/// Every installation in the known places, or only those of `one`. `root` is "/"
+/// outside of tests.
+pub fn discover(
+    home: &Path,
+    root: &Path,
+    signatures: &dyn Signatures,
+    one: Option<Assistant>,
+) -> Vec<Installation> {
     let mut found: Vec<Installation> = Vec::new();
     if !cfg!(target_os = "macos") {
         return found;
     }
     for adapter in &ADAPTERS {
-        for known in adapter.places {
-            let place = match known.strip_prefix("~/") {
-                Some(rest) => home.join(rest),
-                None => root.join(known.trim_start_matches('/')),
-            };
+        if one.is_some_and(|one| one != adapter.assistant) {
+            continue;
+        }
+        for (known, place) in places(adapter, home, root) {
             let Some(path) = program(&place) else {
                 continue;
             };
@@ -170,14 +147,19 @@ pub fn discover(home: &Path, root: &Path, signatures: &dyn Signatures) -> Vec<In
             if found.iter().any(|other| other.path == path) {
                 continue;
             }
-            let fingerprint = signatures.cdhash(&path, &requirement(adapter));
+            let needed = requirement(adapter);
+            let fingerprint = needed
+                .as_ref()
+                .and_then(|needed| signatures.cdhash(&path, needed));
             found.push(Installation {
-                product: adapter.product,
-                id: id(adapter, known),
+                product: adapter.assistant,
+                name: adapter.name,
+                id: id(adapter, &known),
                 version: version(&path),
-                state: match fingerprint {
-                    Some(_) => State::Detected,
-                    None => State::Unrecognised,
+                state: if needed.is_none() || fingerprint.is_some() {
+                    State::Detected
+                } else {
+                    State::Unrecognised
                 },
                 fingerprint,
                 path,
@@ -191,15 +173,70 @@ pub fn discover(home: &Path, root: &Path, signatures: &dyn Signatures) -> Vec<In
 /// Asked right before a later use: false after an upgrade, a replacement or a
 /// removal, and for what was never recognised.
 pub fn still_same(installation: &Installation, signatures: &dyn Signatures) -> bool {
-    let adapter = ADAPTERS.iter().find(|a| a.product == installation.product);
-    let (Some(adapter), Some(fingerprint)) = (adapter, &installation.fingerprint) else {
+    let Some(adapter) = adapter(installation) else {
         return false;
     };
-    program(&installation.place).as_ref() == Some(&installation.path)
-        && signatures
-            .cdhash(&installation.path, &requirement(adapter))
-            .as_ref()
-            == Some(fingerprint)
+    installation.state == State::Detected
+        && program(&installation.place).as_ref() == Some(&installation.path)
+        && requirement(adapter).is_none_or(|needed| {
+            let now = signatures.cdhash(&installation.path, &needed);
+            now.is_some() && now == installation.fingerprint
+        })
+}
+
+fn adapter(installation: &Installation) -> Option<&'static Adapter> {
+    ADAPTERS.iter().find(|a| a.name == installation.name)
+}
+
+/// The known places of a program, each with the name it goes by in its id.
+fn places(adapter: &Adapter, home: &Path, root: &Path) -> Vec<(String, PathBuf)> {
+    let mut places: Vec<(String, PathBuf)> = adapter
+        .places
+        .iter()
+        .map(|known| {
+            let place = match known.strip_prefix("~/") {
+                Some(rest) => home.join(rest),
+                None => root.join(known.trim_start_matches('/')),
+            };
+            ((*known).to_owned(), place)
+        })
+        .collect();
+    // Where Node's own installer of programs puts one, a folder a version.
+    if let Some(command) = adapter.npm {
+        for folder in node_folders(home, root) {
+            let place = folder.join(command);
+            places.push((place.to_string_lossy().into_owned(), place));
+        }
+    }
+    places
+}
+
+/// Folders with a Node of the person's own, the newest first.
+fn node_folders(home: &Path, root: &Path) -> Vec<PathBuf> {
+    let mut folders = Vec::new();
+    for (parent, starts) in [
+        (root.join("opt/homebrew/opt"), "node"),
+        (root.join("usr/local/opt"), "node"),
+        (home.join(".nvm/versions/node"), "v"),
+    ] {
+        let mut here: Vec<(Vec<u64>, PathBuf)> = fs::read_dir(parent)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter_map(|entry| {
+                let name = entry.file_name().into_string().ok()?;
+                let version = name.strip_prefix(starts)?;
+                let numbers = version
+                    .split(['.', '@'])
+                    .filter_map(|n| n.parse().ok())
+                    .collect();
+                Some((numbers, entry.path().join("bin")))
+            })
+            .collect();
+        here.sort_by(|a, b| b.0.cmp(&a.0));
+        folders.extend(here.into_iter().map(|(_, folder)| folder));
+    }
+    folders
 }
 
 /// The real file behind a place, when it is a program that only the person or
@@ -212,11 +249,13 @@ fn program(place: &Path) -> Option<PathBuf> {
         .then_some(path)
 }
 
-fn requirement(adapter: &Adapter) -> String {
-    format!(
-        "anchor apple generic and identifier \"{}\" and certificate leaf[subject.OU] = \"{}\"",
-        adapter.signing, adapter.team
-    )
+/// None for a program that comes as a script, which macOS cannot vouch for.
+fn requirement(adapter: &Adapter) -> Option<String> {
+    adapter.signed.map(|(team, signing)| {
+        format!(
+            "anchor apple generic and identifier \"{signing}\" and certificate leaf[subject.OU] = \"{team}\""
+        )
+    })
 }
 
 fn id(adapter: &Adapter, known: &str) -> String {

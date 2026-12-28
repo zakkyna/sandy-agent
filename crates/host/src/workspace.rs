@@ -596,6 +596,7 @@ impl Workspace {
         let mut reply = self.accept(session, request);
         if let Reply::Chat { chat, .. } = &mut reply {
             chat.brain.guest_offer = None;
+            chat.brain.assistants = None;
             if matches!(chat.brain.state, BrainState::SigningIn { .. }) {
                 chat.brain.state = BrainState::Missing { problem: None };
             }
@@ -706,13 +707,35 @@ impl Workspace {
             Ok(Request::ControlBrain(request)) => {
                 match self.store.authorize(session, &request.authority_generation) {
                     Ok(()) => {
+                        let programs =
+                            matches!(request.control, BrainControl::Look | BrainControl::Choose);
+                        // What is on this computer is for who sits at it.
+                        if programs && session.device != "local" {
+                            return Reply::refused(RefusalCode::Unavailable);
+                        }
+                        if request.control == BrainControl::Look {
+                            self.connection.look();
+                            return Reply::Brain {
+                                protocol: PROTOCOL,
+                                brain: self.connection.view(),
+                            };
+                        }
                         let Ok(_guard) = self.review_lock.lock() else {
                             return Reply::refused(RefusalCode::StorageUnavailable);
                         };
                         if let Err(code) = self.store.change_review(None, None) {
                             return Reply::refused(code);
                         }
-                        self.connection.control(request.control, request.with);
+                        match request.assistants {
+                            Some(chosen) => {
+                                if self.connection.choose(chosen).is_err() {
+                                    return Reply::refused(RefusalCode::StorageUnavailable);
+                                }
+                            }
+                            None => {
+                                self.connection.control(request.control, request.with);
+                            }
+                        }
                         Reply::Brain {
                             protocol: PROTOCOL,
                             brain: self.connection.view(),

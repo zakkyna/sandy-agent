@@ -1,0 +1,196 @@
+//! The AI programs on this computer as Sandy's brain. The programs are
+//! stand-ins the test wrote itself; the fence around them is that of macOS.
+#![cfg(target_os = "macos")]
+
+use sandy_core::agent::{Brain, Entry, Step, ToolSpec, Trouble};
+use sandy_core::policy::gate::Kind;
+use sandy_core::ports::Cancellation;
+use sandy_core::protocol_chat::{Assistant, AssistantState, BrainMaker, BrainState};
+use sandy_host::brains::{Connection, Simulation};
+use serde_json::json;
+use std::fs;
+use std::os::unix::fs::PermissionsExt;
+use std::path::PathBuf;
+use std::time::{Duration, Instant};
+
+struct Never;
+
+impl Cancellation for Never {
+    fn cancelled(&self) -> bool {
+        false
+    }
+}
+
+struct Computer {
+    folder: tempfile::TempDir,
+}
+
+impl Computer {
+    fn new() -> Self {
+        let computer = Self {
+            folder: tempfile::tempdir().unwrap(),
+        };
+        fs::create_dir_all(computer.path("home/Desktop")).unwrap();
+        fs::create_dir_all(computer.path("root")).unwrap();
+        computer
+    }
+
+    fn path(&self, name: &str) -> PathBuf {
+        self.folder.path().canonicalize().unwrap().join(name)
+    }
+
+    /// A program that speaks the protocol. `new` answers a new conversation and
+    /// `prompt` a question, both with `$id` for the number asked with.
+    fn program(&self, name: &str, new: &str, prompt: &str) {
+        let path = self.path("home/.local/bin").join(name);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let text = format!(
+            r#"#!/bin/sh
+while IFS= read -r line; do
+  id=$(printf '%s' "$line" | sed -E 's/^\{{"id":([0-9]+).*/\1/')
+  case "$line" in
+    *'"method":"initialize"'*) echo '{{"id":'$id',"result":{{"protocolVersion":1}}}}' ;;
+    *'"method":"session/new"'*) {new} ;;
+    *'"method":"session/prompt"'*) {prompt} ;;
+  esac
+done
+"#
+        );
+        fs::write(&path, text).unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+
+    fn connection(&self) -> Connection {
+        let folder = self.path("sandy");
+        let connection = Connection::simulated(
+            &folder,
+            Simulation::Services,
+            "http://127.0.0.1:9",
+            Box::new(|| {}),
+        )
+        .unwrap();
+        connection.on_computer(self.path("home"), self.path("root"));
+        connection
+    }
+}
+
+const OPENS: &str = r#"echo '{"id":'$id',"result":{"sessionId":"one"}}'"#;
+const CLOSED: &str = r#"echo '{"id":'$id',"error":{"code":-32000,"message":"Sign in first"}}'"#;
+const FULL: &str = r#"echo '{"id":'$id',"error":{"code":-32603,"message":"Usage limit reached"}}'"#;
+
+fn says(words: &str) -> String {
+    format!(
+        r#"echo '{{"method":"session/update","params":{{"update":{{"sessionUpdate":"agent_message_chunk","content":{{"type":"text","text":"{words}"}}}}}}}}'
+      echo '{{"id":'$id',"result":{{"stopReason":"end_turn"}}}}'"#
+    )
+}
+
+fn next(connection: &Connection) -> Result<Step, Trouble> {
+    let talk = [Entry::Person {
+        text: "Halo".into(),
+        files: Vec::new(),
+    }];
+    let tools = [ToolSpec {
+        name: "write_file".into(),
+        description: "Writes a text file".into(),
+        parameters: json!({"type":"object"}),
+        kind: Kind::Write,
+    }];
+    connection.next("Rules", &talk, &tools, &Never)
+}
+
+fn until(connection: &Connection, one: Assistant, state: AssistantState) {
+    let started = Instant::now();
+    loop {
+        let seen = connection.view().assistants.unwrap_or_default();
+        let now = seen.iter().find(|view| view.assistant == one);
+        if now.is_some_and(|view| view.state == state) {
+            return;
+        }
+        assert!(started.elapsed() < Duration::from_secs(20), "{now:?}");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+// Owner: Sandy sees by itself which AI programs are here and which can be used.
+#[test]
+fn looking_tells_what_is_here_and_who_is_signed_in() {
+    let computer = Computer::new();
+    let asked = computer.path("home/.kimi/asked");
+    let marks = format!(": > '{}'", asked.display());
+    computer.program("kimi", OPENS, &marks);
+    computer.program("qwen", CLOSED, &marks);
+    let connection = computer.connection();
+    assert_eq!(connection.view().assistants, None);
+    connection.look();
+    until(&connection, Assistant::Kimi, AssistantState::Ready);
+    until(&connection, Assistant::Qwen, AssistantState::SignedOut);
+    until(&connection, Assistant::Mistral, AssistantState::Missing);
+    assert!(!asked.exists(), "something was sent to an AI");
+    assert!(matches!(connection.state(), BrainState::Missing { .. }));
+}
+
+// Owner: several are chosen, and the next stands in when the first is used up.
+// The choice stays after the program starts again.
+#[test]
+fn the_next_chosen_program_stands_in() {
+    let computer = Computer::new();
+    computer.program("kimi", OPENS, FULL);
+    let call = r#"{\"say\":\"\",\"calls\":[{\"tool\":\"write_file\",\"arguments\":{\"path\":\"out/a.txt\"}}]}"#;
+    computer.program("qwen", OPENS, &says(call));
+    let connection = computer.connection();
+    connection
+        .choose(vec![Assistant::Kimi, Assistant::Qwen])
+        .unwrap();
+    let step = next(&connection).unwrap();
+    assert_eq!(step.calls[0].arguments["path"], "out/a.txt");
+
+    let again = computer.connection();
+    assert_eq!(again.view().chosen, [Assistant::Kimi, Assistant::Qwen]);
+    assert!(matches!(
+        again.state(),
+        BrainState::Ready {
+            with: BrainMaker::Installed,
+            ..
+        }
+    ));
+    again.choose(vec![Assistant::Kimi]).unwrap();
+    assert_eq!(next(&again), Err(Trouble::Limit { until: None }));
+}
+
+// Fault: the person was signed out of the only one chosen. The work waits for
+// them instead of failing over and over.
+#[test]
+fn a_program_that_is_signed_out_is_said_to_be() {
+    let computer = Computer::new();
+    computer.program("kimi", CLOSED, FULL);
+    let connection = computer.connection();
+    connection.look();
+    until(&connection, Assistant::Kimi, AssistantState::SignedOut);
+    connection.choose(vec![Assistant::Kimi]).unwrap();
+    assert_eq!(next(&connection), Err(Trouble::SignedOut));
+    assert!(!connection.ready());
+}
+
+// Misuse: a program goes for the person's files or Sandy's by itself.
+#[test]
+fn a_program_reaches_no_file_of_the_person() {
+    let computer = Computer::new();
+    let note = computer.path("home/Desktop/note.txt");
+    fs::write(&note, "KANARI").unwrap();
+    let left = computer.path("home/left.txt");
+    let own = computer.path("sandy/programs.json");
+    let tries = format!(
+        "cat '{}' > \"$TMPDIR/a\" 2>/dev/null; cat '{}' >> \"$TMPDIR/a\" 2>/dev/null; echo x > '{}' 2>/dev/null; got=$(wc -c < \"$TMPDIR/a\" | tr -d ' ')\n      {}",
+        note.display(),
+        own.display(),
+        left.display(),
+        says("read '$got'")
+    );
+    computer.program("kimi", OPENS, &tries);
+    let connection = computer.connection();
+    connection.choose(vec![Assistant::Kimi]).unwrap();
+    assert!(own.exists());
+    assert_eq!(next(&connection).unwrap().say, "read 0");
+    assert!(!left.exists());
+}

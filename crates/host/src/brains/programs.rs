@@ -1,0 +1,424 @@
+//! The AI programs on this computer as Sandy's brain. The person chooses one or
+//! more; the first is asked first and the next stands in when it cannot answer.
+//! Each only decides the next step: Sandy runs the tools, so nothing happens
+//! twice when another one is asked the same.
+use super::{Connection, Inner, http, mend, responses, sign_in};
+use crate::agents::{self, Answer, Asked, Codesign, Installation, State as Found};
+use sandy_core::agent::{Call, Entry, Step, ToolSpec, Trouble};
+use sandy_core::protocol_chat::{Assistant, AssistantCost, AssistantState, AssistantView};
+use serde_json::{Value, json};
+use std::collections::HashMap;
+use std::fs;
+use std::io;
+use std::os::unix::fs::MetadataExt;
+use std::path::PathBuf;
+use std::time::Duration;
+
+/// A step may think long, but not for ever.
+const STEP: Duration = Duration::from_secs(600);
+const PROBE: Duration = Duration::from_secs(45);
+
+#[derive(Default)]
+pub(super) struct Programs {
+    /// The person's home folder and the root of the disk. None in tests that
+    /// have no such computer.
+    computer: Option<(PathBuf, PathBuf)>,
+    chosen: Vec<Assistant>,
+    /// What the person is told of each.
+    seen: Option<Vec<AssistantView>>,
+    /// Each recognised program with the mark of its file at that time.
+    found: HashMap<Assistant, (Installation, Mark)>,
+    looking: bool,
+    /// Those that could not answer lately are asked after the others.
+    last: Vec<Assistant>,
+}
+
+type Mark = (u64, u64, i64, i64);
+
+fn mark(installation: &Installation) -> Option<Mark> {
+    let file = fs::metadata(&installation.path).ok()?;
+    Some((file.ino(), file.len(), file.mtime(), file.mtime_nsec()))
+}
+
+impl Programs {
+    pub(super) fn load(file: &std::path::Path, real: bool) -> Self {
+        let home = std::env::var_os("HOME").map(PathBuf::from);
+        Self {
+            computer: home.filter(|_| real).map(|home| (home, "/".into())),
+            chosen: fs::read(file)
+                .ok()
+                .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+                .unwrap_or_default(),
+            ..Self::default()
+        }
+    }
+
+    pub(super) fn chosen(&self) -> &[Assistant] {
+        &self.chosen
+    }
+
+    pub(super) fn seen(&self) -> Option<Vec<AssistantView>> {
+        self.seen.clone()
+    }
+
+    /// Whether one of the chosen may answer. One that nobody asked may.
+    pub(super) fn usable(&self) -> bool {
+        self.chosen.iter().any(|one| {
+            let state = self
+                .seen
+                .iter()
+                .flatten()
+                .find(|view| view.assistant == *one)
+                .map(|view| view.state);
+            !matches!(
+                state,
+                Some(AssistantState::Missing | AssistantState::SignedOut)
+            )
+        })
+    }
+
+    fn tell(&mut self, assistant: Assistant, state: AssistantState, cost: Option<AssistantCost>) {
+        for view in self.seen.iter_mut().flatten() {
+            if view.assistant == assistant {
+                view.state = state;
+                view.cost = cost.unwrap_or(view.cost);
+            }
+        }
+    }
+}
+
+impl Connection {
+    /// Looks which programs are here and asks each whether it can be used.
+    /// Nothing is sent to an AI. The app is told as it goes.
+    pub fn look(&self) {
+        let inner = self.inner.clone();
+        {
+            let mut state = inner.lock();
+            if state.programs.looking || inner.test.is_some() {
+                return;
+            }
+            state.programs.looking = true;
+            state
+                .programs
+                .seen
+                .get_or_insert_with(|| views(|_| AssistantState::Checking));
+        }
+        std::thread::spawn(move || {
+            let here = inner.find(None);
+            {
+                let mut state = inner.lock();
+                state.programs.seen = Some(views(|one| {
+                    if here.iter().any(|(is, _)| *is == one) {
+                        AssistantState::Checking
+                    } else {
+                        AssistantState::Missing
+                    }
+                }));
+            }
+            (inner.changed)();
+            std::thread::scope(|scope| {
+                for (assistant, installation) in &here {
+                    let inner = &inner;
+                    scope.spawn(move || {
+                        let Some(home) = inner.home() else { return };
+                        let closed = inner.own_folder();
+                        let (state, cost) = agents::probe(&Asked {
+                            installation,
+                            home: &home,
+                            closed: &closed,
+                            limit: PROBE,
+                        });
+                        inner.lock().programs.tell(*assistant, state, Some(cost));
+                        (inner.changed)();
+                    });
+                }
+            });
+            inner.lock().programs.looking = false;
+        });
+    }
+
+    /// Uses these from now on, the first one first.
+    pub fn choose(&self, chosen: Vec<Assistant>) -> io::Result<()> {
+        super::persist(&self.inner.programs_file, &chosen)?;
+        let mut state = self.inner.lock();
+        state.programs.chosen = chosen;
+        state.programs.last.clear();
+        state.problem = None;
+        state.epoch += 1;
+        drop(state);
+        (self.inner.changed)();
+        Ok(())
+    }
+
+    /// A test stands a computer of its own in the place of this one.
+    #[doc(hidden)]
+    pub fn on_computer(&self, home: PathBuf, root: PathBuf) {
+        self.inner.lock().programs.computer = Some((home, root));
+    }
+}
+
+fn views(state: impl Fn(Assistant) -> AssistantState) -> Vec<AssistantView> {
+    agents::known()
+        .into_iter()
+        .map(|assistant| AssistantView {
+            assistant,
+            state: state(assistant),
+            cost: AssistantCost::Unstated,
+        })
+        .collect()
+}
+
+impl Inner {
+    fn home(&self) -> Option<PathBuf> {
+        let state = self.lock();
+        state
+            .programs
+            .computer
+            .as_ref()
+            .map(|(home, _)| home.clone())
+    }
+
+    /// What Sandy keeps, closed to every program.
+    fn own_folder(&self) -> PathBuf {
+        let folder = self.file.parent().unwrap_or(&self.file);
+        folder
+            .canonicalize()
+            .unwrap_or_else(|_| folder.to_path_buf())
+    }
+
+    /// The recognised programs, or only that of `one`. They are remembered.
+    fn find(&self, one: Option<Assistant>) -> Vec<(Assistant, Installation)> {
+        let computer = self.lock().programs.computer.clone();
+        let Some((home, root)) = computer else {
+            return Vec::new();
+        };
+        let mut here: Vec<(Assistant, Installation)> = Vec::new();
+        for installation in agents::discover(&home, &root, &Codesign::default(), one) {
+            let assistant = installation.product;
+            if installation.state == Found::Detected
+                && !here.iter().any(|(known, _)| *known == assistant)
+            {
+                here.push((assistant, installation));
+            }
+        }
+        let mut state = self.lock();
+        for (assistant, installation) in &here {
+            if let Some(mark) = mark(installation) {
+                let kept = (installation.clone(), mark);
+                state.programs.found.insert(*assistant, kept);
+            }
+        }
+        here
+    }
+
+    /// The program of one, recognised anew when its file is another than then.
+    fn program(&self, one: Assistant) -> Option<Installation> {
+        let kept = self.lock().programs.found.get(&one).cloned();
+        if let Some((installation, then)) = kept
+            && mark(&installation) == Some(then)
+        {
+            return Some(installation);
+        }
+        self.lock().programs.found.remove(&one);
+        self.find(Some(one))
+            .pop()
+            .map(|(_, installation)| installation)
+    }
+
+    pub(super) fn ask_programs(
+        &self,
+        rules: &str,
+        talk: &[Entry],
+        tools: &[ToolSpec],
+        cut: &http::Cut,
+    ) -> Result<Step, Trouble> {
+        let home = self.home().ok_or(Trouble::NeedsBrain)?;
+        let closed = self.own_folder();
+        let order = {
+            let programs = &self.lock().programs;
+            let mut order = programs.chosen.clone();
+            order.sort_by_key(|one| programs.last.contains(one));
+            order
+        };
+        let prompt = prompt(rules, talk, tools);
+        let mut why = None;
+        for assistant in order {
+            if cut.is_cut() {
+                return Err(Trouble::Broken);
+            }
+            let Some(installation) = self.program(assistant) else {
+                let mut state = self.lock();
+                state
+                    .programs
+                    .tell(assistant, AssistantState::Missing, None);
+                why.get_or_insert(Trouble::NeedsBrain);
+                continue;
+            };
+            let asked = Asked {
+                installation: &installation,
+                home: &home,
+                closed: &closed,
+                limit: STEP,
+            };
+            let answer = agents::ask(&asked, &prompt, &|| cut.is_cut());
+            let mut state = self.lock();
+            match answer {
+                Ok(answer) => {
+                    state.programs.last.retain(|one| *one != assistant);
+                    state.programs.tell(assistant, AssistantState::Ready, None);
+                    drop(state);
+                    return step(answer, tools);
+                }
+                Err(Trouble::Broken) => return Err(Trouble::Broken),
+                Err(trouble) => {
+                    if !state.programs.last.contains(&assistant) {
+                        state.programs.last.push(assistant);
+                    }
+                    if trouble == Trouble::SignedOut {
+                        state
+                            .programs
+                            .tell(assistant, AssistantState::SignedOut, None);
+                    }
+                    why.get_or_insert(trouble);
+                }
+            }
+        }
+        (self.changed)();
+        Err(why.unwrap_or(Trouble::NeedsBrain))
+    }
+}
+
+const ANSWER: &str = r#"# How to answer
+
+You are the thinking part of Sandy. Decide the one next step. Use no tools, files, commands or searches of your own: they are refused. Sandy runs the tools listed below and then asks you again with what came of them.
+
+Answer with exactly one JSON object and nothing before or after it:
+{"say": "...", "calls": [{"tool": "...", "arguments": {...}}]}
+
+To have tools run, put them in calls and leave say empty. When the work is done, or only the person can answer, leave calls empty and put the full answer to the person in say, in their language."#;
+
+/// Everything of one step as one text: these programs take no tools of ours.
+fn prompt(rules: &str, talk: &[Entry], tools: &[ToolSpec]) -> String {
+    let mut text = format!("{rules}\n\n{ANSWER}\n\n# Tools\n");
+    for tool in tools {
+        let tool = json!({"tool":tool.name,"what":tool.description,"arguments":tool.parameters});
+        text.push_str(&format!("{tool}\n"));
+    }
+    text.push_str("\n# The conversation so far, the oldest first\n");
+    for mut item in responses::input(talk, responses::Way::Local) {
+        for part in item["output"].as_array_mut().into_iter().flatten() {
+            if part["type"] == "input_image" {
+                *part = json!({"type":"input_text","text":"[a picture that you cannot see]"});
+            }
+        }
+        text.push_str(&format!("{item}\n"));
+    }
+    text.push_str("\n# Now\nThe next step, as one JSON object.\n");
+    text
+}
+
+fn step(answer: Answer, tools: &[ToolSpec]) -> Result<Step, Trouble> {
+    let known: Vec<&str> = tools.iter().map(|tool| tool.name.as_str()).collect();
+    let mut step = read(&answer.text, &known)?;
+    step.used = answer.used;
+    Ok(step)
+}
+
+/// The first object in the words. Words without one are the answer itself.
+fn read(text: &str, known: &[&str]) -> Result<Step, Trouble> {
+    let words = || Step {
+        say: text.trim().to_owned(),
+        ..Step::default()
+    };
+    let Some(object) = text.find('{').and_then(|at| text.get(at..)) else {
+        return Ok(words());
+    };
+    let first = serde_json::Deserializer::from_str(object)
+        .into_iter::<Value>()
+        .next()
+        .and_then(Result::ok);
+    let whole = first.or_else(|| {
+        let end = object.rfind('}')?;
+        mend::arguments(object.get(..=end)?)
+    });
+    let Some(whole) = whole else {
+        let ours = object.contains("\"calls\"") || object.contains("\"say\"");
+        return Ok(if ours {
+            Step {
+                cut: true,
+                ..Step::default()
+            }
+        } else {
+            words()
+        });
+    };
+    if whole.get("say").is_none() && whole.get("calls").is_none() {
+        return Ok(words());
+    }
+    let mut calls = Vec::new();
+    for call in whole["calls"].as_array().into_iter().flatten() {
+        let asked = call["tool"].as_str().unwrap_or_default();
+        let arguments = match &call["arguments"] {
+            Value::String(text) => {
+                mend::arguments(text).unwrap_or_else(|| Value::String(text.clone()))
+            }
+            Value::Null => json!({}),
+            other => other.clone(),
+        };
+        let id = sign_in::random::<9>().map_err(|_| Trouble::Failed)?;
+        calls.push(Call {
+            id: format!("call_{}", sign_in::base64url(&id)),
+            tool: mend::name(asked, known).unwrap_or(asked).to_owned(),
+            arguments,
+        });
+    }
+    Ok(Step {
+        say: whole["say"].as_str().unwrap_or_default().trim().to_owned(),
+        calls,
+        ..Step::default()
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn step(text: &str) -> Step {
+        read(text, &["write_file", "read_file"]).unwrap()
+    }
+
+    // Use: the first words that Claude, Antigravity and Copilot gave on
+    // 28 December 2026 when they were asked for a file, arguments packed or not.
+    #[test]
+    fn a_call_is_read_however_its_arguments_are_packed() {
+        for arguments in [
+            r#"{"path":"out/a.txt","text":"satu"}"#,
+            r#""{\"path\":\"out/a.txt\",\"text\":\"satu\"}""#,
+        ] {
+            for around in ["", "```json\n"] {
+                let text = format!(
+                    r#"{around}{{"say":"","calls":[{{"tool":"write_file","arguments":{arguments}}}]}}"#
+                );
+                let step = step(&text);
+                assert_eq!(step.say, "");
+                assert_eq!(step.calls[0].tool, "write_file");
+                assert_eq!(step.calls[0].arguments["text"], "satu");
+            }
+        }
+    }
+
+    // Fault: a program answers in plain words, breaks off, or goes on and
+    // invents what came of its own call.
+    #[test]
+    fn other_words_are_not_taken_for_a_call() {
+        assert_eq!(
+            step("Halo, ada yang bisa dibantu?").say,
+            "Halo, ada yang bisa dibantu?"
+        );
+        assert!(step(r#"{"say":"","calls":[{"tool":"write_file","argu"#).cut);
+        let twice = r#"{"say":"","calls":[{"tool":"read_file","arguments":{"path":"a"}}]}
+            {"say":"Sudah selesai.","calls":[]}"#;
+        let step = step(twice);
+        assert_eq!((step.say.as_str(), step.calls.len()), ("", 1));
+    }
+}

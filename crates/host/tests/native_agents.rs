@@ -2,9 +2,8 @@
 //! are stand-ins the test made itself in a folder of its own.
 #![cfg(target_os = "macos")]
 
-use sandy_host::agents::{
-    Codesign, Installation, Product, Signatures, State, discover, still_same,
-};
+use sandy_core::protocol_chat::Assistant;
+use sandy_host::agents::{Codesign, Installation, Signatures, State, discover, still_same};
 use std::cell::RefCell;
 use std::fs::{self, File, FileTimes};
 use std::os::unix::fs::{PermissionsExt, symlink};
@@ -52,7 +51,7 @@ impl Mac {
     }
 
     fn found(&self, signatures: &dyn Signatures) -> Vec<Installation> {
-        discover(&self.path("home"), &self.path("root"), signatures)
+        discover(&self.path("home"), &self.path("root"), signatures, None)
     }
 
     fn files(&self) -> Vec<PathBuf> {
@@ -101,7 +100,7 @@ fn discovery_does_not_start_work() {
     // Signed out or not is not asked: it is only there.
     let claude = mac.program(CLAUDE, "genuine cc33");
     mac.link("home/.local/bin/claude", &claude);
-    mac.program("home/.opencode/bin/opencode", "somebody else's program");
+    mac.program("home/.grok/bin/grok", "somebody else's program");
 
     fs::create_dir_all(mac.path("home/.codex")).unwrap();
     fs::write(mac.path("home/.codex/auth.json"), "secret").unwrap();
@@ -135,15 +134,20 @@ fn discovery_does_not_start_work() {
     assert_eq!(
         seen,
         [
-            (Product::Codex, State::Detected, Some("aa11"), Some("0.9.1")),
-            (Product::Codex, State::Detected, Some("bb22"), None),
             (
-                Product::ClaudeCode,
+                Assistant::Chatgpt,
+                State::Detected,
+                Some("aa11"),
+                Some("0.9.1")
+            ),
+            (Assistant::Chatgpt, State::Detected, Some("bb22"), None),
+            (
+                Assistant::Claude,
                 State::Detected,
                 Some("cc33"),
                 Some("2.1.0")
             ),
-            (Product::OpenCode, State::Unrecognised, None, None),
+            (Assistant::Grok, State::Unrecognised, None, None),
         ]
     );
     assert_ne!(found[0].id, found[1].id);
@@ -179,14 +183,11 @@ fn unsafe_or_broken_places_are_not_offered() {
         &mac.program("home/.local/bin/claude", "genuine bb22"),
         0o775,
     );
-    mode(
-        &mac.program("home/.opencode/bin/opencode", "genuine cc33"),
-        0o644,
-    );
+    mode(&mac.program("home/.grok/bin/grok", "genuine cc33"), 0o644);
     fs::create_dir_all(mac.path("home/.local/bin/agy")).unwrap();
     mac.link("root/opt/homebrew/bin/codex", &mac.path("gone"));
-    let turn = mac.path("root/opt/homebrew/bin/opencode");
-    mac.link("root/opt/homebrew/bin/opencode", &turn);
+    let turn = mac.path("root/opt/homebrew/bin/grok");
+    mac.link("root/opt/homebrew/bin/grok", &turn);
     let signed = Signed::default();
     assert_eq!(mac.found(&signed), []);
     assert_eq!(*signed.0.borrow(), Vec::<PathBuf>::new());

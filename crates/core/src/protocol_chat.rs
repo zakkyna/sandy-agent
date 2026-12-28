@@ -346,6 +346,65 @@ pub struct BrainView {
         rename = "guestOffer"
     )]
     pub guest_offer: Option<String>,
+    /// The AI programs Sandy knows and whether each is on this computer. None
+    /// until somebody asked for it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub assistants: Option<Vec<AssistantView>>,
+    /// Those the person chose. The first is asked first, the next stands in.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub chosen: Vec<Assistant>,
+}
+
+/// An AI program the person may have on this computer, signed in to their own
+/// account there.
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[serde(rename_all = "snake_case")]
+pub enum Assistant {
+    Chatgpt,
+    Claude,
+    Gemini,
+    Copilot,
+    Grok,
+    Meta,
+    Deepseek,
+    Kimi,
+    Qwen,
+    Cursor,
+    Mistral,
+    Goose,
+    Kiro,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+pub struct AssistantView {
+    pub assistant: Assistant,
+    pub state: AssistantState,
+    pub cost: AssistantCost,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum AssistantState {
+    /// Not on this computer.
+    Missing,
+    /// There, and being asked whether it can be used.
+    Checking,
+    /// There, and the person has to sign in to it first.
+    SignedOut,
+    Ready,
+    /// There, but it did not say whether it can be used.
+    Unclear,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum AssistantCost {
+    /// It is signed in to a subscription.
+    Plan,
+    /// It is signed in with a key that is paid by use.
+    PerUse,
+    /// It did not say.
+    Unstated,
 }
 
 /// What the person may be told of one way before anything is sent. It says what
@@ -423,6 +482,8 @@ pub enum BrainMaker {
     Chatgpt,
     /// Free models, through OpenRouter.
     Openrouter,
+    /// The AI programs on this computer that the person chose.
+    Installed,
     /// A program on this computer that stands in for one.
     Test,
 }
@@ -463,6 +524,11 @@ pub enum BrainControl {
     SignIn,
     Cancel,
     SignOut,
+    /// Look which AI programs are on this computer.
+    Look,
+    /// Use the named AI programs, the first one first. None of them is a choice
+    /// too.
+    Choose,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -520,6 +586,9 @@ pub struct ControlBrain {
     /// Which way to sign in. Named with `sign_in` and with nothing else.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub with: Option<BrainMaker>,
+    /// Named with `choose` and with nothing else, each at most once.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub assistants: Option<Vec<Assistant>>,
 }
 
 #[derive(Deserialize)]
