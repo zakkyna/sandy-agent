@@ -312,13 +312,11 @@ fn sweep(jobs: &Path, needed: &[String], tools: &dyn Tools) {
     for entry in entries.flatten() {
         let name = entry.file_name();
         let name = name.to_string_lossy();
-        // Beside each job folder: the list of its files, and its made files as
-        // they were before a mend.
-        let id = name
-            .strip_suffix(".json")
-            .or_else(|| name.strip_suffix(".kept"))
-            .unwrap_or(&name);
-        if !needed.iter().any(|job| job == id) {
+        // Beside each job folder, with its name and an ending: the list of its
+        // files, its made files as they were before a mend, and what another
+        // worker is making or checking right now.
+        let id = name.split('.').next();
+        if !needed.iter().any(|job| Some(&**job) == id) {
             let path = entry.path();
             if path.is_dir() {
                 tools.end(&path);
@@ -2738,6 +2736,29 @@ impl Turn<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // Fault: two requests at once. While one makes its folder or checks its files,
+    // the worker that takes up the other sweeps.
+    #[test]
+    fn a_sweep_leaves_what_a_job_is_making() {
+        let jobs = tempfile::tempdir().unwrap();
+        let ends = ["", ".new", ".check", ".kept"];
+        for job in ["wrk_a", "wrk_b"] {
+            for end in ends {
+                fs::create_dir_all(jobs.path().join(format!("{job}{end}/out"))).unwrap();
+            }
+            fs::write(jobs.path().join(format!("{job}.json")), "[]").unwrap();
+        }
+        let tools = crate::tools::Toolbox::new();
+        sweep(jobs.path(), &["wrk_a".into()], &tools);
+        for end in ends {
+            assert!(
+                jobs.path().join(format!("wrk_a{end}/out")).is_dir(),
+                "{end}"
+            );
+        }
+        assert_eq!(fs::read_dir(jobs.path()).unwrap().count(), 5);
+    }
 
     // Misuse: a file name that leaves its folder or reads backwards on screen.
     #[test]
