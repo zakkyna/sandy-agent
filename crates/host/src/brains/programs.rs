@@ -451,14 +451,68 @@ fn prompt(rules: &str, talk: &[Entry], tools: &[ToolSpec]) -> String {
 }
 
 fn step(answer: Answer, tools: &[ToolSpec]) -> Result<Step, Trouble> {
-    let known: Vec<&str> = tools.iter().map(|tool| tool.name.as_str()).collect();
-    let mut step = read(&answer.text, &known)?;
+    let mut step = read(&answer.text, tools)?;
     step.used = answer.used;
     Ok(step)
 }
 
+fn new_call(tool: String, arguments: Value) -> Result<Call, Trouble> {
+    let id = sign_in::random::<9>().map_err(|_| Trouble::Failed)?;
+    Ok(Call {
+        id: format!("call_{}", sign_in::base64url(&id)),
+        tool,
+        arguments,
+    })
+}
+
+/// Calls in the form that Claude's own tools have, which it falls into now and
+/// then. They are calls like any other: what they may do is judged later.
+fn tagged(text: &str, tools: &[ToolSpec]) -> Result<Option<Step>, Trouble> {
+    const CALL: &str = "<invoke name=\"";
+    const VALUE: &str = "<parameter name=\"";
+    let mut step = Step::default();
+    let mut rest = text;
+    while let Some((_, after)) = rest.split_once(CALL) {
+        let Some((name, after)) = after.split_once("\">") else {
+            break;
+        };
+        let Some(tool) = tools.iter().find(|tool| tool.name == name) else {
+            break;
+        };
+        let mut arguments = serde_json::Map::new();
+        let mut inside = after.trim_start();
+        while let Some(value) = inside.strip_prefix(VALUE) {
+            let parts = value
+                .split_once("\">")
+                .and_then(|(key, value)| Some((key, value.split_once("</parameter>")?)));
+            let Some((key, (value, after))) = parts else {
+                step.cut = true;
+                return Ok(Some(step));
+            };
+            let plain = tool.parameters["properties"][key]["type"] == "string";
+            let read = (!plain).then(|| serde_json::from_str(value).ok()).flatten();
+            arguments.insert(key.into(), read.unwrap_or_else(|| value.into()));
+            inside = after.trim_start();
+        }
+        let Some(after) = inside.strip_prefix("</invoke>") else {
+            step.cut = true;
+            return Ok(Some(step));
+        };
+        step.calls.push(new_call(name.into(), arguments.into())?);
+        rest = after;
+    }
+    Ok((!step.calls.is_empty()).then_some(step))
+}
+
 /// The first object in the words. Words without one are the answer itself.
-fn read(text: &str, known: &[&str]) -> Result<Step, Trouble> {
+fn read(text: &str, tools: &[ToolSpec]) -> Result<Step, Trouble> {
+    let known: Vec<&str> = tools.iter().map(|tool| tool.name.as_str()).collect();
+    let first = text.find('{').unwrap_or(text.len());
+    if text.find("<invoke name=\"").is_some_and(|at| at < first)
+        && let Some(step) = tagged(text, tools)?
+    {
+        return Ok(step);
+    }
     let words = || Step {
         say: text.trim().to_owned(),
         ..Step::default()
@@ -498,12 +552,8 @@ fn read(text: &str, known: &[&str]) -> Result<Step, Trouble> {
             Value::Null => json!({}),
             other => other.clone(),
         };
-        let id = sign_in::random::<9>().map_err(|_| Trouble::Failed)?;
-        calls.push(Call {
-            id: format!("call_{}", sign_in::base64url(&id)),
-            tool: mend::name(asked, known).unwrap_or(asked).to_owned(),
-            arguments,
-        });
+        let tool = mend::name(asked, &known).unwrap_or(asked).to_owned();
+        calls.push(new_call(tool, arguments)?);
     }
     Ok(Step {
         say: whole["say"].as_str().unwrap_or_default().trim().to_owned(),
@@ -517,7 +567,38 @@ mod tests {
     use super::*;
 
     fn step(text: &str) -> Step {
-        read(text, &["write_file", "read_file"]).unwrap()
+        let tools = ["write_file", "read_file"].map(|name| ToolSpec {
+            name: name.into(),
+            description: String::new(),
+            parameters: json!({"properties":{"path":{"type":"string"},"text":{"type":"string"},
+                "pages":{"type":"array"}}}),
+            kind: sandy_core::policy::gate::Kind::Read,
+        });
+        read(text, &tools).unwrap()
+    }
+
+    // Fault: the last step of the first real research, on 28 December 2026. The
+    // report stood inside a call in Claude's own form, and the person would have
+    // got that as the answer.
+    #[test]
+    fn a_call_in_the_form_of_claudes_own_tools_is_a_call() {
+        let whole = "<invoke name=\"write_file\">\n<parameter name=\"path\">out/a.json</parameter>\n\
+            <parameter name=\"text\">{\"a\": 1}</parameter>\n\
+            <parameter name=\"pages\">[1, 2]</parameter>\n</invoke>";
+        for around in ["", "Saya tulis dulu.\n\n<function_calls>\n"] {
+            let step = step(&format!("{around}{whole}"));
+            assert_eq!((step.say.as_str(), step.calls.len()), ("", 1));
+            assert_eq!(step.calls[0].tool, "write_file");
+            assert_eq!(
+                step.calls[0].arguments,
+                json!({"path":"out/a.json","text":"{\"a\": 1}","pages":[1, 2]})
+            );
+        }
+        // Broken off, it is asked again. Another program's tool is only words.
+        assert!(step(&whole[..60]).cut);
+        assert!(step(&whole[..whole.len() - 4]).cut);
+        let other = whole.replace("write_file", "Bash");
+        assert_eq!(step(&other).say, other);
     }
 
     // Use: the first words that Claude, Antigravity and Copilot gave on
