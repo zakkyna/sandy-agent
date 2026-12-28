@@ -251,7 +251,60 @@ class _AiChoiceState extends State<AiChoice> {
     });
   }
 
+  /// With the free one alone, what they write goes to nobody they know.
+  Future<bool> _askFree() async =>
+      await showDialog<bool>(
+        context: context,
+        builder: (context) {
+          final t = AppLocalizations.of(context);
+          return AlertDialog(
+            key: const Key('ai-free-ask'),
+            scrollable: true,
+            title: Text(t.aiFree),
+            content: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 380),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(t.aiFreeTold),
+                  const SizedBox(height: 12),
+                  Text(t.guestAdult),
+                  const SizedBox(height: 8),
+                  TextButton(
+                    key: const Key('ai-free-who'),
+                    style: TextButton.styleFrom(padding: EdgeInsets.zero),
+                    onPressed: () => _showServices(context),
+                    child: Text(t.aiServices),
+                  ),
+                ],
+              ),
+            ),
+            actions: [
+              TextButton(
+                key: const Key('ai-free-no'),
+                onPressed: () => Navigator.of(context).pop(false),
+                child: Text(t.cancel),
+              ),
+              FilledButton(
+                key: const Key('ai-free-yes'),
+                onPressed: () => Navigator.of(context).pop(true),
+                child: Text(t.guestAgree),
+              ),
+            ],
+          );
+        },
+      ) ??
+      false;
+
+  Future<void> _showServices(BuildContext context) => showDialog<void>(
+    context: context,
+    builder: (_) => GuestServices(widget.browse),
+  );
+
   Future<void> _agree() async {
+    if (_chosen.isEmpty && !await _askFree()) return;
+    if (!mounted) return;
     setState(() {
       _busy = true;
       _failed = false;
@@ -421,15 +474,12 @@ class _AiChoiceState extends State<AiChoice> {
             ),
           ),
         const SizedBox(height: 4),
-        if (_free)
+        if (_free && chosen.isNotEmpty)
           Align(
             alignment: AlignmentDirectional.centerStart,
             child: TextButton(
               key: const Key('guest-services'),
-              onPressed: () => showDialog<void>(
-                context: context,
-                builder: (_) => GuestServices(widget.browse),
-              ),
+              onPressed: () => _showServices(context),
               child: Text(t.aiServices),
             ),
           ),
@@ -439,7 +489,7 @@ class _AiChoiceState extends State<AiChoice> {
       key: const Key('guest-agree'),
       onPressed: _busy || (chosen.isEmpty && !_free) ? null : _agree,
       child: Text(
-        widget.first ? t.guestAgree : t.aiUse,
+        widget.first ? t.aiNext : t.aiUse,
         textAlign: TextAlign.center,
       ),
     );
@@ -461,11 +511,6 @@ class _AiChoiceState extends State<AiChoice> {
               style: small.copyWith(color: c.error),
             ),
           ),
-        Text(
-          '${_free ? t.aiLeavesFree : t.aiLeaves} ${t.guestAdult}',
-          style: small.copyWith(color: c.ink2),
-        ),
-        const SizedBox(height: 12),
         if (widget.pinned)
           Row(
             children: [

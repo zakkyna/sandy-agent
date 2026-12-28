@@ -1315,6 +1315,16 @@ void main() {
         ..show(brain: {..._guestBrain, 'assistants': <Object?>[]});
       await _frames(tester);
     },
+    'ai-choice-free': (tester, stage) async {
+      stage.host
+        ..search = null
+        ..programs = [
+          for (final one in _programs) {...one, 'state': 'missing'},
+        ]
+        ..show(brain: {..._guestBrain, 'assistants': <Object?>[]});
+      await _frames(tester);
+      await _tap(tester, 'guest-agree');
+    },
     'ai-choice-find': (tester, stage) async {
       stage.host
         ..search = null

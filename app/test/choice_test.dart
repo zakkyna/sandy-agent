@@ -157,7 +157,14 @@ void main() {
     final host = await _open(tester);
     await _press(tester, 'ai-chatgpt');
     await _press(tester, 'ai-claude');
+    // Owner: only then a window says what the free one does with the words.
     await _press(tester, 'guest-agree');
+    expect(byKey('ai-free-ask'), findsOneWidget);
+    await _press(tester, 'ai-free-no');
+    expect(_kept(tester), null);
+    expect(byKey('ai-choice'), findsOneWidget);
+    await _press(tester, 'guest-agree');
+    await _press(tester, 'ai-free-yes');
     expect(_choices(host), isEmpty);
     expect(_kept(tester), 'kilo-free-text-v1');
     expect(byKey('composer'), findsOneWidget);
