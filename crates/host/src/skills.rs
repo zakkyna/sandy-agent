@@ -44,34 +44,53 @@ pub struct Skill {
 /// All of them by name. Of two with one name it is the one changed last.
 pub fn find(home: &Path) -> Vec<Skill> {
     let mut found: Vec<(Skill, std::time::SystemTime)> = Vec::new();
-    for place in PLACES {
-        let Ok(entries) = fs::read_dir(home.join(place)) else {
+    let own = PLACES.iter().flat_map(|place| within(&home.join(place)));
+    for path in own.chain(synced(home)) {
+        let called = path.file_name().unwrap_or_default().to_string_lossy();
+        if called.starts_with('.') {
+            continue;
+        }
+        // One folder is often a link to that of another program.
+        let real = path.canonicalize().ok();
+        let Some((skill, at)) = real.and_then(|real| read(&real, &called)) else {
             continue;
         };
-        for entry in entries.flatten() {
-            let folder = entry.file_name().to_string_lossy().into_owned();
-            if folder.starts_with('.') {
-                continue;
-            }
-            // One folder is often a link to that of another program.
-            let Some((skill, at)) = entry
-                .path()
-                .canonicalize()
-                .ok()
-                .and_then(|path| read(&path, &folder))
-            else {
-                continue;
-            };
-            let same = |(one, _): &&mut (Skill, _)| one.name.eq_ignore_ascii_case(&skill.name);
-            match found.iter_mut().find(same) {
-                Some(one) if one.1 < at => *one = (skill, at),
-                Some(_) => {}
-                None => found.push((skill, at)),
-            }
+        let same = |(one, _): &&mut (Skill, _)| one.name.eq_ignore_ascii_case(&skill.name);
+        match found.iter_mut().find(same) {
+            Some(one) if one.1 < at => *one = (skill, at),
+            Some(_) => {}
+            None => found.push((skill, at)),
         }
     }
     let mut all: Vec<_> = found.into_iter().map(|(skill, _)| skill).collect();
     all.sort_by_key(|skill| skill.name.to_lowercase());
+    all
+}
+
+fn within(folder: &Path) -> Vec<PathBuf> {
+    let entries = fs::read_dir(folder).into_iter().flatten().flatten();
+    entries.map(|entry| entry.path()).collect()
+}
+
+/// Those the person made on claude.ai, which Claude keeps here in a folder for each
+/// account, with a list. The ones on it that Anthropic made are for Claude's own
+/// tools.
+fn synced(home: &Path) -> Vec<PathBuf> {
+    let mut all = Vec::new();
+    for account in within(&home.join(".claude/skills/synced")) {
+        let list = fs::read(account.join("manifest.json")).unwrap_or_default();
+        let list: serde_json::Value = serde_json::from_slice(&list).unwrap_or_default();
+        for one in list["skills"].as_array().into_iter().flatten() {
+            let theirs = one["source"]
+                .as_str()
+                .is_some_and(|source| !source.starts_with("anthropic"));
+            if let Some(name) = one["name"].as_str().filter(|name| can_be_named(name))
+                && theirs
+            {
+                all.push(account.join(name));
+            }
+        }
+    }
     all
 }
 

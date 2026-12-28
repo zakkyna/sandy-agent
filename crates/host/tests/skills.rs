@@ -156,6 +156,23 @@ fn what_the_person_chose_is_there_for_every_request() {
     assert!(!came.contains("Mulai dengan angka."), "{came}");
 }
 
+// Use: a person who has never opened a folder made theirs on claude.ai, and Claude's
+// app keeps it on the computer beside those of Anthropic.
+#[test]
+fn what_the_person_made_on_the_web_is_found_too() {
+    let desk = Desk::new();
+    let home = Home::of(&desk);
+    let account = ".claude/skills/synced/akun";
+    home.write(&format!("{account}/laporan-mingguan/SKILL.md"), REPORT);
+    let theirs = REPORT.replace("laporan-mingguan", "pdf");
+    home.write(&format!("{account}/pdf/SKILL.md"), &theirs);
+    let list = r#"{"skills":[{"name":"pdf","source":"anthropic-example"},{"name":"laporan-mingguan","source":"custom"},{"name":"../../..","source":"custom"}]}"#;
+    home.write(&format!("{account}/manifest.json"), list);
+    let found = skills(&desk, None);
+    assert_eq!(found.as_array().unwrap().len(), 1, "{found}");
+    assert_eq!(found[0]["name"], "laporan-mingguan");
+}
+
 // Misuse: a skill somebody else made can link to a file outside it, hold a hidden
 // file with a key, or be called as a way out of the folder of the job.
 #[test]
