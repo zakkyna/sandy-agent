@@ -1465,10 +1465,7 @@ void main() {
         // A wide window has the list beside the chat, with nothing to open.
         [
           for (final look in taskLooks)
-            if (state.key != 'tasks-sheet' ||
-                look.$3.width < 900 ||
-                look.$4 > 1)
-              look,
+            if (state.key != 'tasks-sheet' || look.$3.width < 900) look,
         ],
       ),
     for (final state in states.entries) (state, looks),
