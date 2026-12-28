@@ -1,4 +1,5 @@
-//! One connection at a time. Only routes with a known cost boundary are
+//! One connection at a time, or the AI programs of the person's own that they
+//! chose, which come before it. Only routes with a known cost boundary are
 //! offered. A previously connected account can still be signed out.
 pub(crate) mod guest;
 pub(crate) mod http;

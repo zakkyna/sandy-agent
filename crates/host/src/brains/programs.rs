@@ -189,7 +189,8 @@ impl Inner {
     /// The recognised programs, or only that of `one`. They are remembered.
     fn find(&self, one: Option<Assistant>) -> Vec<(Assistant, Installation)> {
         let computer = self.lock().programs.computer.clone();
-        let Some((home, root)) = computer else {
+        // Only macOS has the fence that keeps them from the person's files.
+        let Some((home, root)) = computer.filter(|_| cfg!(target_os = "macos")) else {
             return Vec::new();
         };
         let mut here: Vec<(Assistant, Installation)> = Vec::new();

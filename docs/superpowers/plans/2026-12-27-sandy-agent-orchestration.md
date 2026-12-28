@@ -21,6 +21,27 @@ The three primary acceptance targets are **Codex, Claude Code and Antigravity**.
 
 **Local interface check on 27 December 2026, outside Sandy.** On one Apple silicon Mac with empty temporary profiles, Codex 0.174.0 answered initialization and Antigravity CLI 1.6.4 answered ACP v1 initialization. Claude Code 2.1.318 listed structured output in help. OpenCode 2.4.2 listed ACP but its server exited before reporting readiness under these restrictions. No prompt, project, account or inference was used. Reproduce with the installed version and help commands, then initialize the two documented local transports in empty profiles and close before creating a session. None of these observations count as a working Sandy integration.
 
+## Built first: the person's own AI programs as Sandy's brain
+
+Owner, 28 December 2026: the first start asks which AI Sandy works with, several at once, and finds the programs on the computer by itself. This is one step before the workers below. A program only decides the next step. Sandy keeps running every tool, so the steps, permissions and journal stay the same whichever AI answers.
+
+**Drivers.** Not one for each program. `crates/host/src/agents/ask.rs` speaks the Agent Client Protocol to all that know it. Claude Code and Codex need a way of their own. Everything else is one entry of data in `crates/host/src/agents/catalog.rs`: where the installers put it, who signs it, how it starts and which folders are its own.
+
+**What holds a program back.** Each step is a new process in a macOS sandbox with a clean environment. It cannot read the person's folders, their keys or Sandy's own folder and writes only to its own folders. Each permission it asks for is refused.
+
+**Checked on the owner's Mac.** `Real step` means a request through Sandy's own code came back as a valid tool call and then a final answer.
+
+| Program | 28 December 2026 |
+|---|---|
+| Claude Code, Antigravity (Gemini), GitHub Copilot | Real step |
+| Codex (ChatGPT) | Found and signed in. No request: the owner's allowance was used up |
+| DeepSeek Harness, Qwen Code | Found and signed in. No request: it may cost money |
+| Grok | Found, not signed in |
+| Kimi, Muse (Meta), Cursor, Mistral, Goose, Kiro, Gemini CLI | Not installed. The entry follows their documents and is untested |
+| OpenCode | Left out. Its protocol mode starts a shared service that keeps running |
+
+**Open.** Pictures do not reach these programs. Windows and Linux have no such sandbox yet, so nothing is offered there. The free AI takes over when no chosen program is ready, not when one has used up its allowance. Anthropic does not let another product offer a Claude sign-in or pass on its credentials. Whether Sandy may start the person's own Claude Code needs an answer before any release.
+
 ## Rules for every slice
 
 - Ordinary chat remains useful with no connected external agent. Use built-in tools for work they can check directly. The person never needs to pick a team or understand a protocol. Show the reason only if it changes their decision or they open **AI Agents**.

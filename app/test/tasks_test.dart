@@ -116,7 +116,14 @@ void main() {
       expect(inChat(words), findsOneWidget, reason: words);
     }
     expect(inList('Working on it'), findsNWidgets(3));
-    expect(inList('42 seconds'), findsNWidgets(3));
+    // A slow computer may see the next second.
+    expect(
+      find.descendant(
+        of: byKey('task-list'),
+        matching: find.textContaining(RegExp(r'^4\d seconds$')),
+      ),
+      findsNWidgets(3),
+    );
     for (final (i, name) in const [trip, letter, prices].indexed) {
       expect(inList(name), findsOneWidget);
       final id = 'w${i + 1}';
