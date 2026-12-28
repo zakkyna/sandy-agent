@@ -711,7 +711,10 @@ impl Workspace {
                     Ok(()) => {
                         let programs = matches!(
                             request.control,
-                            BrainControl::Look | BrainControl::Choose | BrainControl::OpenSignIn
+                            BrainControl::Look
+                                | BrainControl::Choose
+                                | BrainControl::OpenSignIn
+                                | BrainControl::Install
                         );
                         // What is on this computer is for who sits at it.
                         if programs && session.device != "local" {
@@ -724,14 +727,23 @@ impl Workspace {
                                 brain: self.connection.view(),
                             };
                         }
-                        if request.control == BrainControl::OpenSignIn {
-                            let one = request.assistants.iter().flatten().next();
-                            return match one.map(|one| self.connection.open_sign_in(*one)) {
-                                Some(Ok(())) => Reply::Brain {
+                        let one = request.assistants.iter().flatten().next().copied();
+                        let opened = match (request.control, one) {
+                            (BrainControl::OpenSignIn, Some(one)) => {
+                                Some(self.connection.open_sign_in(one))
+                            }
+                            (BrainControl::Install, Some(one)) => {
+                                Some(self.connection.open_install(one))
+                            }
+                            _ => None,
+                        };
+                        if let Some(opened) = opened {
+                            return match opened {
+                                Ok(()) => Reply::Brain {
                                     protocol: PROTOCOL,
                                     brain: self.connection.view(),
                                 },
-                                _ => Reply::refused(RefusalCode::Unavailable),
+                                Err(_) => Reply::refused(RefusalCode::Unavailable),
                             };
                         }
                         let Ok(_guard) = self.review_lock.lock() else {

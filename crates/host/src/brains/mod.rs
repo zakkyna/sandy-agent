@@ -499,7 +499,8 @@ impl Connection {
                 BrainControl::SignIn
                 | BrainControl::Look
                 | BrainControl::Choose
-                | BrainControl::OpenSignIn => {}
+                | BrainControl::OpenSignIn
+                | BrainControl::Install => {}
                 BrainControl::Cancel => {
                     if let Some((_, cancel)) = self.inner.lock().attempt.take() {
                         cancel.store(true, Ordering::SeqCst);

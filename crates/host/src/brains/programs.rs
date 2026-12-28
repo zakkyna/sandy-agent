@@ -142,13 +142,13 @@ impl Connection {
     /// Opens the sign-in of one program: a Terminal window that has already
     /// started it, or its own app. The person does the rest there.
     pub fn open_sign_in(&self, one: Assistant) -> io::Result<()> {
-        let opened = Command::new("/usr/bin/open")
-            .arg(self.sign_in_door(one)?)
-            .status()?;
-        opened
-            .success()
-            .then_some(())
-            .ok_or_else(|| io::ErrorKind::Other.into())
+        open(&self.sign_in_door(one)?)
+    }
+
+    /// Opens a Terminal window that installs one program with its maker's own
+    /// command and goes on to its sign-in.
+    pub fn open_install(&self, one: Assistant) -> io::Result<()> {
+        open(&self.install_door(one)?)
     }
 
     /// What is opened. A test looks at it instead of opening it.
@@ -160,22 +160,52 @@ impl Connection {
             Some(Door::Terminal(program, words)) => (program, words),
             None => return Err(io::ErrorKind::NotFound.into()),
         };
+        self.door("", &program, words)
+    }
+
+    /// As [`Self::sign_in_door`]. One that is here already needs no installing.
+    #[doc(hidden)]
+    pub fn install_door(&self, one: Assistant) -> io::Result<PathBuf> {
+        if self.inner.program(one).is_some() {
+            return self.sign_in_door(one);
+        }
+        let home = self.inner.home().ok_or(io::ErrorKind::NotFound)?;
+        let (command, program, words) =
+            agents::installer(one, &home).ok_or(io::ErrorKind::NotFound)?;
+        // Some installers leave files in the folder they are started in. The
+        // person sees the command before what it says.
+        let first = format!(
+            "setopt pipefail\ncd \"$(mktemp -d)\" || exit 1\nprint -r -- {}\n{command} && ",
+            quoted(command)
+        );
+        self.door(&first, &program, words)
+    }
+
+    /// A file that opens in a Terminal window: what is done `first`, and then the
+    /// program with its words.
+    fn door(&self, first: &str, program: &Path, words: &[&str]) -> io::Result<PathBuf> {
         // Sandy comes back to the front when it went well. Else the window stays
         // with what the program said.
         let back = std::env::current_exe().ok().and_then(|host| {
             let app = host.ancestors().nth(3)?.to_path_buf();
             (app.extension()? == "app").then_some(app)
         });
+        let word = |path: &Path| {
+            let text = path.to_str().ok_or(io::ErrorKind::InvalidInput)?;
+            io::Result::Ok(quoted(text))
+        };
+        // Installers look whether the folder they fill is on the search path.
         let mut text = String::from("#!/bin/zsh\nclear\n");
-        text += "PATH=\"$PATH:/opt/homebrew/bin:/usr/local/bin\"\n";
-        text += &quoted(&program)?;
+        text += "PATH=\"$HOME/.local/bin:$PATH:/opt/homebrew/bin:/usr/local/bin\"\n";
+        text += first;
+        text += &word(program)?;
         for word in words {
             text += " ";
             text += word;
         }
         if let Some(app) = back {
             text += " && /usr/bin/open ";
-            text += &quoted(&app)?;
+            text += &word(&app)?;
         }
         text += "\n";
         let folder = self.inner.file.parent().ok_or(io::ErrorKind::NotFound)?;
@@ -208,10 +238,17 @@ impl Connection {
     }
 }
 
-/// For a shell, whatever is in the name.
-fn quoted(path: &Path) -> io::Result<String> {
-    let text = path.to_str().ok_or(io::ErrorKind::InvalidInput)?;
-    Ok(format!("'{}'", text.replace('\'', r"'\''")))
+fn open(door: &Path) -> io::Result<()> {
+    let opened = Command::new("/usr/bin/open").arg(door).status()?;
+    opened
+        .success()
+        .then_some(())
+        .ok_or_else(|| io::ErrorKind::Other.into())
+}
+
+/// For a shell, whatever is in it.
+fn quoted(text: &str) -> String {
+    format!("'{}'", text.replace('\'', r"'\''"))
 }
 
 fn views(state: impl Fn(Assistant) -> AssistantState) -> Vec<AssistantView> {

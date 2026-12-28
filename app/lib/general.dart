@@ -1528,6 +1528,8 @@ class GeneralScreenState extends State<GeneralScreen>
       onLook: () => unawaited(_lookForAi()),
       onOpen: (one) =>
           _controlBrain(BrainControl.openSignIn, BrainMaker.installed, [one]),
+      onInstall: (one) =>
+          _controlBrain(BrainControl.install, BrainMaker.installed, [one]),
       onSignIn:
           brain.status != BrainStatus.ready && brain.offers(BrainMaker.chatgpt)
           ? () => onSignIn(BrainMaker.chatgpt)
@@ -4423,7 +4425,7 @@ class GeneralScreenState extends State<GeneralScreen>
     // Changing one's mind goes back to the choice.
     if (control != BrainControl.signIn &&
         control != BrainControl.look &&
-        control != BrainControl.openSignIn) {
+        !control.opens) {
       _way = null;
     }
     _chat.takeBrain(reply.brain);

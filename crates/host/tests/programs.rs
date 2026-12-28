@@ -216,6 +216,55 @@ fn the_sign_in_is_opened_ready_to_use() {
     assert_eq!(fs::read_to_string(told).unwrap(), "configure\n");
 }
 
+// Owner, 28 December 2026: "Install" opens a Terminal window that installs the
+// AI, not a website. A stand-in answers in the place of the maker's address.
+#[test]
+fn a_program_is_installed_and_goes_on_to_its_sign_in() {
+    let computer = Computer::new();
+    let connection = computer.connection();
+    let web = computer.path("home/.local/bin/curl");
+    fs::create_dir_all(web.parent().unwrap()).unwrap();
+    let serve = |script: &str| {
+        fs::write(&web, format!("#!/bin/sh\n{script}\n")).unwrap();
+        fs::set_permissions(&web, fs::Permissions::from_mode(0o755)).unwrap();
+    };
+    let run = |door: &PathBuf| {
+        std::process::Command::new(door)
+            .env("HOME", computer.path("home"))
+            .env("TERM", "xterm")
+            .output()
+            .unwrap()
+    };
+    let told = computer.path("told");
+
+    // Fault: no connection. The sign-in of a program that is not there is not
+    // started, and the window stays with the reason.
+    serve("echo 'no connection' >&2; exit 6");
+    let door = connection.install_door(Assistant::Goose).unwrap();
+    assert!(!told.exists() && !computer.path("home/.local/bin/goose").exists());
+    let ran = run(&door);
+    assert!(!ran.status.success());
+    assert_eq!(ran.stderr, b"no connection\n");
+    let said = String::from_utf8(ran.stdout).unwrap();
+    assert!(said.contains("github.com/aaif-goose/goose"), "{said}");
+
+    let program = format!("#!/bin/sh\necho \"$@\" >> '{}'\n", told.display());
+    serve(&format!(
+        "cat <<'END'\ncat > ~/.local/bin/goose <<'IN'\n{program}IN\nchmod 755 ~/.local/bin/goose\nEND"
+    ));
+    assert!(run(&door).status.success());
+    assert_eq!(fs::read_to_string(&told).unwrap(), "configure\n");
+
+    // Misuse: "Install" pressed again. It is there, so only the sign-in opens.
+    serve("exit 6");
+    let door = connection.install_door(Assistant::Goose).unwrap();
+    assert!(run(&door).status.success());
+
+    // DeepSeek has no command of its own: the app opens the maker's page.
+    let none = connection.install_door(Assistant::Deepseek);
+    assert_eq!(none.unwrap_err().kind(), std::io::ErrorKind::NotFound);
+}
+
 // Fault: the person was signed out of the only one chosen. The work waits for
 // them instead of failing over and over.
 #[test]

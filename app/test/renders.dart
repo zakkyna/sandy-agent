@@ -1314,7 +1314,15 @@ void main() {
         ]
         ..show(brain: {..._guestBrain, 'assistants': <Object?>[]});
       await _frames(tester);
-      await _tap(tester, 'ai-more');
+    },
+    'ai-choice-find': (tester, stage) async {
+      stage.host
+        ..search = null
+        ..programs = _programs
+        ..show(brain: {..._guestBrain, 'assistants': <Object?>[]});
+      await _frames(tester);
+      await tester.enterText(find.byKey(const Key('ai-find')), 'go');
+      await _frames(tester);
     },
     'guest-services': (tester, stage) async {
       await _guest(tester, stage, agreed: false);

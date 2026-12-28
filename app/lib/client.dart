@@ -596,7 +596,18 @@ class Brain {
       (status == BrainStatus.unavailable && ways.containsKey(maker));
 }
 
-enum BrainControl { signIn, cancel, signOut, look, choose, openSignIn }
+enum BrainControl {
+  signIn,
+  cancel,
+  signOut,
+  look,
+  choose,
+  openSignIn,
+  install;
+
+  /// Opens a window for the one AI program that is named.
+  bool get opens => this == openSignIn || this == install;
+}
 
 Map<String, Object?> controlBrain(
   BrainControl control, {
@@ -605,13 +616,13 @@ Map<String, Object?> controlBrain(
   /// Which way to sign in. Named with [BrainControl.signIn] and nothing else.
   BrainMaker with_ = BrainMaker.chatgpt,
 
-  /// Named with [BrainControl.choose], and one with [BrainControl.openSignIn].
+  /// Named with [BrainControl.choose], and one with what [BrainControl.opens].
   List<Assistant> assistants = const [],
 }) => {
   'protocol': {'major': 1, 'minor': 0},
   'operation': 'ControlBrain',
   if (control == BrainControl.signIn) 'with': with_.name,
-  if (control == BrainControl.choose || control == BrainControl.openSignIn)
+  if (control == BrainControl.choose || control.opens)
     'assistants': [for (final one in assistants) one.name],
   'authorityGeneration': authorityGeneration,
   'control': switch (control) {
@@ -621,6 +632,7 @@ Map<String, Object?> controlBrain(
     BrainControl.look => 'look',
     BrainControl.choose => 'choose',
     BrainControl.openSignIn => 'open_sign_in',
+    BrainControl.install => 'install',
   },
 };
 

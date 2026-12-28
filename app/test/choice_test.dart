@@ -1,3 +1,5 @@
+import 'dart:ui' show PointerDeviceKind;
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:sandy/general.dart';
@@ -74,6 +76,34 @@ String? _number(WidgetTester tester, String key) => tester
     .map((text) => text.data)
     .where((words) => int.tryParse(words!) != null)
     .firstOrNull;
+
+/// The rows from the top down.
+List<String> _rows(WidgetTester tester) {
+  final keys = [
+    for (final one in [..._programs.map((one) => one['assistant']), 'free'])
+      'ai-$one',
+  ].where((key) => byKey(key).evaluate().isNotEmpty).toList();
+  double top(String key) => tester.getTopLeft(byKey(key)).dy;
+  keys.sort((a, b) => top(a).compareTo(top(b)));
+  return [for (final key in keys) key.substring(3)];
+}
+
+Future<void> _drag(WidgetTester tester, String key, double rows) async {
+  final height = tester.getSize(byKey(key)).height;
+  final finger = await tester.startGesture(
+    tester.getCenter(byKey(key)),
+    kind: PointerDeviceKind.mouse,
+  );
+  for (var i = 0; i < 10; i++) {
+    await finger.moveBy(Offset(0, rows * height / 10));
+    await tester.pump(const Duration(milliseconds: 30));
+  }
+  await finger.up();
+  await _wait(tester);
+}
+
+void _to(WidgetTester tester, AppLifecycleState state) =>
+    tester.binding.handleAppLifecycleStateChanged(state);
 
 List<Object?> _choices(FakeHost host) => [
   for (final r in host.asked)
@@ -190,12 +220,10 @@ void main() {
       for (final one in _programs)
         one['assistant'] == 'grok' ? _one('grok', 'ready') : one,
     ];
-    void now(AppLifecycleState state) =>
-        tester.binding.handleAppLifecycleStateChanged(state);
-    now(AppLifecycleState.inactive);
+    _to(tester, AppLifecycleState.inactive);
     await _wait(tester);
     expect(_number(tester, 'ai-grok'), null);
-    now(AppLifecycleState.resumed);
+    _to(tester, AppLifecycleState.resumed);
     await _wait(tester);
     expect(find.text('Waiting for your sign-in'), findsNothing);
     expect(_number(tester, 'ai-grok'), '3');
@@ -205,10 +233,124 @@ void main() {
   // Fault: the program was removed since it was found.
   testWidgets('a sign-in that does not open is said', (tester) async {
     final host = await _open(tester);
-    host.opensSignIn = false;
+    host.opensWindow = false;
     await _press(tester, 'ai-sign-in-grok');
     expect(find.textContaining('didn’t open'), findsOneWidget);
     expect(find.text('Waiting for your sign-in'), findsNothing);
+  });
+
+  // Owner, 28 December 2026: what is ticked goes up by itself, the top one is
+  // number 1, and what is unticked goes back to where it was.
+  testWidgets('a ticked one goes up and an unticked one goes back', (
+    tester,
+  ) async {
+    await _open(tester);
+    const before = [
+      ...['chatgpt', 'claude', 'free', 'gemini', 'grok', 'qwen', 'kimi'],
+    ];
+    expect(_rows(tester), before);
+    await _press(tester, 'ai-qwen');
+    expect(_rows(tester).take(5), [
+      ...['chatgpt', 'claude', 'qwen', 'free', 'gemini'],
+    ]);
+    expect(_number(tester, 'ai-qwen'), '3');
+    await _press(tester, 'ai-qwen');
+    expect(_rows(tester), before);
+    await _press(tester, 'ai-chatgpt');
+    expect(_rows(tester).take(4), ['claude', 'free', 'chatgpt', 'gemini']);
+    // The free one stands in for those that are here, so it stays with them.
+    await _press(tester, 'ai-free');
+    expect(_rows(tester), [
+      ...['claude', 'chatgpt', 'gemini', 'grok', 'qwen', 'free', 'kimi'],
+    ]);
+  });
+
+  // Owner, 28 December 2026: the order is made by dragging.
+  testWidgets('dragging changes who goes first', (tester) async {
+    final host = await _open(tester);
+    await _press(tester, 'ai-gemini');
+    await _drag(tester, 'ai-gemini', -2.2);
+    expect(_rows(tester).take(4), ['gemini', 'chatgpt', 'claude', 'free']);
+    expect(_number(tester, 'ai-gemini'), '1');
+    expect(_number(tester, 'ai-claude'), '3');
+    // Misuse: dropped among those that are not in use, it is the last in use.
+    await _drag(tester, 'ai-gemini', 5);
+    expect(_rows(tester).take(4), ['chatgpt', 'claude', 'gemini', 'free']);
+    // Misuse: one that is not in use cannot be dragged into a turn.
+    await _drag(tester, 'ai-qwen', -5);
+    expect(_number(tester, 'ai-qwen'), null);
+    await _drag(tester, 'ai-claude', -1.2);
+    await _press(tester, 'guest-agree');
+    expect(_choices(host).last, ['claude', 'chatgpt', 'gemini']);
+  });
+
+  // Owner, 28 December 2026: there is a search box, also for the maker's name.
+  testWidgets('the search box finds an AI by its name or maker', (
+    tester,
+  ) async {
+    await _open(tester);
+    Future<void> type(String words) async {
+      await tester.enterText(byKey('ai-find'), words);
+      await _wait(tester);
+    }
+
+    await type(' OpenAI ');
+    expect(_rows(tester), ['chatgpt']);
+    expect(_number(tester, 'ai-chatgpt'), '1');
+    await type('moonshot');
+    expect(_rows(tester), ['kimi']);
+    await type('toaster');
+    expect(find.text('No AI with that name'), findsOneWidget);
+    await _press(tester, 'ai-find-clear');
+    expect(_rows(tester).length, 7);
+  });
+
+  // Owner, 28 December 2026: "Install" opens Terminal and installs the AI, not
+  // a website. Coming back is enough to use it.
+  testWidgets('a press installs an AI and coming back uses it', (tester) async {
+    final host = await _open(tester);
+    await _press(tester, 'ai-get-kimi');
+    expect(host.asked.last['control'], 'install');
+    expect(host.asked.last['assistants'], ['kimi']);
+    expect(find.text('Installing in Terminal'), findsOneWidget);
+    // Fault: they come back and it is not there. The maker's page is the way on.
+    _to(tester, AppLifecycleState.inactive);
+    _to(tester, AppLifecycleState.resumed);
+    host.show(
+      brain: {
+        ...host.brain,
+        'assistants': [_programs.first, _one('kimi', 'checking')],
+      },
+    );
+    await _wait(tester);
+    host.show(brain: {...host.brain, 'assistants': _programs});
+    await _wait(tester);
+    expect(find.text('Not installed yet'), findsOneWidget);
+    expect(byKey('ai-page-kimi'), findsOneWidget);
+    host.programs = [
+      for (final one in _programs)
+        one['assistant'] == 'kimi' ? _one('kimi', 'ready') : one,
+    ];
+    _to(tester, AppLifecycleState.inactive);
+    _to(tester, AppLifecycleState.resumed);
+    await _wait(tester);
+    expect(_number(tester, 'ai-kimi'), '3');
+    expect(_rows(tester)[2], 'kimi');
+  });
+
+  // Owner: DeepSeek is an app to download, and Cursor's command is not known for
+  // certain. The host opens no window for them, so the maker's page opens.
+  testWidgets('an AI without a command is had from its maker', (tester) async {
+    final (host, asked) = await start(tester, brain: ready);
+    host
+      ..programs = _programs
+      ..opensWindow = false
+      ..show(brain: _brain(computer: true));
+    await _wait(tester);
+    await _press(tester, 'ai-get-kimi');
+    expect(asked.pages.single.host, 'www.kimi.com');
+    expect(find.text('Installing in Terminal'), findsNothing);
+    expect(byKey('ai-page-kimi'), findsOneWidget);
   });
 
   // Misuse: a yes to nothing.

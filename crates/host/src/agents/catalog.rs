@@ -20,6 +20,17 @@ pub(super) struct Adapter {
     /// there.
     pub own: &'static [&'static str],
     pub sign_in: SignIn,
+    /// None where the maker has no such command: the person gets it from the
+    /// maker's page.
+    pub install: Option<Install>,
+}
+
+/// The maker's own command, as its documentation gives it. What it downloads is
+/// always the newest, so this changes only when the maker moves the address.
+pub(super) struct Install {
+    pub command: &'static str,
+    /// Which of the known places it fills.
+    pub place: &'static str,
 }
 
 /// How the person signs in to it.
@@ -49,6 +60,10 @@ const fn acp(args: &'static [&'static str]) -> Speaks {
     Speaks::Acp { args, env: &[] }
 }
 
+const fn install(command: &'static str, place: &'static str) -> Option<Install> {
+    Some(Install { command, place })
+}
+
 /// The places most installers use.
 macro_rules! usual {
     ($command:literal $(, $more:literal)*) => {
@@ -70,6 +85,7 @@ pub(super) const ADAPTERS: [Adapter; 14] = [
         name: "codex",
         signed: Some(("2DC432GLL2", "codex")),
         places: &[
+            "~/.local/bin/codex",
             "/opt/homebrew/bin/codex",
             "/usr/local/bin/codex",
             "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex",
@@ -78,6 +94,10 @@ pub(super) const ADAPTERS: [Adapter; 14] = [
         speaks: Speaks::Codex,
         own: &["~/.codex"],
         sign_in: SignIn::Here(&["login"]),
+        install: install(
+            "curl -fsSL https://chatgpt.com/codex/install.sh | CODEX_NON_INTERACTIVE=1 sh",
+            "~/.local/bin/codex",
+        ),
     },
     Adapter {
         assistant: Assistant::Claude,
@@ -92,6 +112,10 @@ pub(super) const ADAPTERS: [Adapter; 14] = [
         speaks: Speaks::Claude,
         own: &["~/.claude", "~/.claude.json"],
         sign_in: SignIn::Here(&["auth", "login"]),
+        install: install(
+            "curl -fsSL https://claude.ai/install.sh | bash",
+            "~/.local/bin/claude",
+        ),
     },
     Adapter {
         assistant: Assistant::Gemini,
@@ -101,7 +125,11 @@ pub(super) const ADAPTERS: [Adapter; 14] = [
         npm: None,
         speaks: acp(&["acp"]),
         own: &["~/.gemini", "~/.antigravity"],
-        sign_in: SignIn::Here(&[]),
+        sign_in: SignIn::Here(&["login"]),
+        install: install(
+            "curl -fsSL https://antigravity.google/cli/install.sh | bash",
+            "~/.local/bin/agy",
+        ),
     },
     Adapter {
         assistant: Assistant::Gemini,
@@ -112,6 +140,7 @@ pub(super) const ADAPTERS: [Adapter; 14] = [
         speaks: acp(&["--acp"]),
         own: &["~/.gemini"],
         sign_in: SignIn::Here(&[]),
+        install: None,
     },
     Adapter {
         assistant: Assistant::Copilot,
@@ -129,6 +158,10 @@ pub(super) const ADAPTERS: [Adapter; 14] = [
         ]),
         own: &["~/.copilot"],
         sign_in: SignIn::Here(&["login"]),
+        install: install(
+            "curl -fsSL https://gh.io/copilot-install | bash",
+            "~/.local/bin/copilot",
+        ),
     },
     Adapter {
         assistant: Assistant::Grok,
@@ -139,6 +172,10 @@ pub(super) const ADAPTERS: [Adapter; 14] = [
         speaks: acp(&["agent", "--no-leader", "stdio"]),
         own: &["~/.grok"],
         sign_in: SignIn::Here(&["login"]),
+        install: install(
+            "curl -fsSL https://x.ai/cli/unified/install.sh | bash",
+            "~/.local/bin/grok",
+        ),
     },
     Adapter {
         assistant: Assistant::Meta,
@@ -152,6 +189,10 @@ pub(super) const ADAPTERS: [Adapter; 14] = [
         },
         own: &["~/.muse", "~/.config/muse"],
         sign_in: SignIn::Here(&[]),
+        install: install(
+            "curl -fsSL https://dev.meta.ai/install.sh | bash",
+            "~/.local/bin/muse",
+        ),
     },
     Adapter {
         assistant: Assistant::Deepseek,
@@ -162,16 +203,21 @@ pub(super) const ADAPTERS: [Adapter; 14] = [
         speaks: acp(&["--profile", "acp"]),
         own: &["~/.dsh", "~/Library/Application Support/DeepSeek Harness"],
         sign_in: SignIn::Window,
+        install: None,
     },
     Adapter {
         assistant: Assistant::Kimi,
         name: "kimi",
         signed: None,
-        places: usual!("kimi", "~/.kimi/bin/kimi"),
+        places: usual!("kimi", "~/.kimi-code/bin/kimi", "~/.kimi/bin/kimi"),
         npm: Some("kimi"),
         speaks: acp(&["acp"]),
         own: &["~/.kimi", "~/.kimi-code"],
-        sign_in: SignIn::Here(&[]),
+        sign_in: SignIn::Here(&["login"]),
+        install: install(
+            "curl -fsSL https://code.kimi.com/kimi-code/install.sh | bash",
+            "~/.kimi-code/bin/kimi",
+        ),
     },
     Adapter {
         assistant: Assistant::Qwen,
@@ -182,6 +228,10 @@ pub(super) const ADAPTERS: [Adapter; 14] = [
         speaks: acp(&["--acp"]),
         own: &["~/.qwen"],
         sign_in: SignIn::Here(&["auth"]),
+        install: install(
+            "curl -fsSL https://qwen-code-assets.oss-cn-hangzhou.aliyuncs.com/installation/install-qwen-standalone.sh | bash",
+            "~/.local/bin/qwen",
+        ),
     },
     Adapter {
         assistant: Assistant::Cursor,
@@ -192,6 +242,7 @@ pub(super) const ADAPTERS: [Adapter; 14] = [
         speaks: acp(&["acp"]),
         own: &["~/.cursor", "~/.config/cursor"],
         sign_in: SignIn::Here(&["login"]),
+        install: None,
     },
     Adapter {
         assistant: Assistant::Mistral,
@@ -202,6 +253,10 @@ pub(super) const ADAPTERS: [Adapter; 14] = [
         speaks: acp(&[]),
         own: &["~/.vibe"],
         sign_in: SignIn::Beside("vibe", &["--setup"]),
+        install: install(
+            "curl -LsSf https://mistral.ai/vibe/install.sh | bash",
+            "~/.local/bin/vibe-acp",
+        ),
     },
     Adapter {
         assistant: Assistant::Goose,
@@ -212,6 +267,10 @@ pub(super) const ADAPTERS: [Adapter; 14] = [
         speaks: acp(&["acp"]),
         own: &["~/.config/goose", "~/.local/share/goose"],
         sign_in: SignIn::Here(&["configure"]),
+        install: install(
+            "curl -fsSL https://github.com/aaif-goose/goose/releases/download/stable/download_cli.sh | CONFIGURE=false bash",
+            "~/.local/bin/goose",
+        ),
     },
     Adapter {
         assistant: Assistant::Kiro,
@@ -222,5 +281,9 @@ pub(super) const ADAPTERS: [Adapter; 14] = [
         speaks: acp(&["acp"]),
         own: &["~/.kiro", "~/Library/Application Support/kiro-cli"],
         sign_in: SignIn::Here(&["login"]),
+        install: install(
+            "curl -fsSL https://cli.kiro.dev/install | bash",
+            "~/.local/bin/kiro-cli",
+        ),
     },
 ];

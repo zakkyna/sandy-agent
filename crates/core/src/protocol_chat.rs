@@ -531,6 +531,8 @@ pub enum BrainControl {
     Choose,
     /// Open the sign-in of the one named AI program, for the person to do.
     OpenSignIn,
+    /// Open a window that installs the one named AI program and then its sign-in.
+    Install,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -588,7 +590,8 @@ pub struct ControlBrain {
     /// Which way to sign in. Named with `sign_in` and with nothing else.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub with: Option<BrainMaker>,
-    /// Named with `choose`, each at most once, and with `open_sign_in`, one.
+    /// Named with `choose`, each at most once, and with `open_sign_in` and
+    /// `install`, one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub assistants: Option<Vec<Assistant>>,
 }

@@ -80,6 +80,24 @@ pub fn door(installation: &Installation) -> Option<Door> {
     })
 }
 
+/// The maker's command that installs it, and then the program with the words of
+/// its sign-in.
+pub fn installer(
+    one: Assistant,
+    home: &Path,
+) -> Option<(&'static str, PathBuf, &'static [&'static str])> {
+    let (install, sign_in) = ADAPTERS
+        .iter()
+        .filter(|adapter| adapter.assistant == one)
+        .find_map(|adapter| Some((adapter.install.as_ref()?, &adapter.sign_in)))?;
+    let place = home.join(install.place.strip_prefix("~/")?);
+    Some(match sign_in {
+        SignIn::Here(words) => (install.command, place, words),
+        SignIn::Beside(name, words) => (install.command, place.with_file_name(name), words),
+        SignIn::Window => return None,
+    })
+}
+
 /// Whether a file is signed as required, asked without running it.
 pub trait Signatures {
     /// The code directory hash of a file that meets the requirement.
@@ -305,4 +323,20 @@ fn version(path: &Path) -> Option<String> {
     let version = after("versions", 1).or_else(|| after("Caskroom", 2))?;
     let number = |n: &str| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit());
     (version.contains('.') && version.split('.').all(number)).then(|| version.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Fault: a program that is installed where nobody looks for it is never found.
+    #[test]
+    fn what_is_installed_is_found_again() {
+        for adapter in &ADAPTERS {
+            if let Some(install) = &adapter.install {
+                assert!(adapter.places.contains(&install.place), "{}", adapter.name);
+                assert!(installer(adapter.assistant, Path::new("/home")).is_some());
+            }
+        }
+    }
 }

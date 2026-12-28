@@ -764,16 +764,15 @@ pub fn decode_request(bytes: &[u8]) -> Result<Request, RefusalCode> {
                 request.with,
                 Some(BrainMaker::Chatgpt | BrainMaker::Openrouter)
             );
+            let one = matches!(
+                request.control,
+                BrainControl::OpenSignIn | BrainControl::Install
+            );
             if !valid_id(&request.authority_generation)
                 || named != (request.control == BrainControl::SignIn)
                 || (!named && request.with.is_some())
-                || request.assistants.is_some()
-                    != matches!(
-                        request.control,
-                        BrainControl::Choose | BrainControl::OpenSignIn
-                    )
-                || (request.control == BrainControl::OpenSignIn
-                    && request.assistants.as_ref().map(Vec::len) != Some(1))
+                || request.assistants.is_some() != (one || request.control == BrainControl::Choose)
+                || (one && request.assistants.as_ref().map(Vec::len) != Some(1))
                 || request.assistants.as_ref().is_some_and(|named| {
                     named
                         .iter()
