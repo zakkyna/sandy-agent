@@ -185,6 +185,9 @@ mod linked {
         let mut reply = host.send(&chat());
         let brain = reply["chat"]["brain"].as_object_mut().unwrap();
         assert!(brain.remove("guestOffer").is_some());
+        // Nor which programs are on the computer.
+        let programs = brain.remove("assistants");
+        assert_eq!(programs.is_some(), cfg!(target_os = "macos"));
         reply
     }
     fn invite(host: &Host) -> Value {
