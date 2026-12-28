@@ -4,14 +4,24 @@
 
 use sandy_core::agent::{Brain, Entry, Step, ToolSpec, Trouble};
 use sandy_core::policy::gate::Kind;
-use sandy_core::ports::Cancellation;
+use sandy_core::ports::{Cancellation, Clock, UnixMillis};
+use sandy_core::protocol::{Query, Reply};
 use sandy_core::protocol_chat::{Assistant, AssistantState, BrainMaker, BrainState};
 use sandy_host::brains::{Connection, Simulation};
+use sandy_host::workspace::open_workspace;
 use serde_json::json;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
+
+struct FixedClock;
+
+impl Clock for FixedClock {
+    fn now(&self) -> UnixMillis {
+        UnixMillis(1234)
+    }
+}
 
 struct Never;
 
@@ -128,6 +138,30 @@ fn looking_tells_what_is_here_and_who_is_signed_in() {
     until(&connection, Assistant::Mistral, AssistantState::Missing);
     assert!(!asked.exists(), "something was sent to an AI");
     assert!(matches!(connection.state(), BrainState::Missing { .. }));
+}
+
+// Fault, seen on 28 December 2026 in the app itself: an empty chat kept the
+// same revision while the programs were found, so the window never said so.
+#[test]
+fn an_empty_chat_tells_the_window_what_was_found() {
+    let computer = Computer::new();
+    let workspace = open_workspace(&computer.path("workspace"), FixedClock).unwrap();
+    let brain = workspace.brain();
+    brain.on_computer(computer.path("home"), computer.path("root"));
+    let session = workspace.local_session().unwrap();
+    let revision = || {
+        let channel_id = "general".into();
+        match workspace.query(&session, Query::GetChat { channel_id }) {
+            Reply::Chat { chat, .. } => chat.revision,
+            _ => panic!("no chat"),
+        }
+    };
+    let before = revision();
+    brain.look();
+    until(brain, Assistant::Kimi, AssistantState::Missing);
+    let found = revision();
+    assert_ne!(before, found);
+    assert_eq!(found, revision());
 }
 
 // Owner: several are chosen, and the next stands in when the first is used up.

@@ -440,6 +440,8 @@ impl Workspace {
             && !send_held
             && tool_setups.is_empty()
             && brain.state == (BrainState::Missing { problem: None })
+            && brain.assistants.as_ref().is_none_or(Vec::is_empty)
+            && brain.chosen.is_empty()
             && review.is_none()
             && search.state == SearchState::Ask
             && schedules.is_empty()

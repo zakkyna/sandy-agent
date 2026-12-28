@@ -34,6 +34,9 @@ fn opens_general_offline() {
     let (route, opening) = offer.as_str().unwrap().split_once(':').unwrap();
     assert_eq!(route, "kilo-free-text-v1");
     assert!(opening.len() == 32 && opening.bytes().all(|b| b.is_ascii_hexdigit()));
+    // Nobody looked for AI programs yet. Elsewhere than on macOS none can be used.
+    let looked = brain.remove("assistants");
+    assert_eq!(looked, cfg!(target_os = "macos").then(|| json!([])));
     assert_eq!(
         reply["chat"],
         json!({"channelId":"general","authorityGeneration":"1","revision":"0","turns":[],"brain":{"state":"missing","ways":{
