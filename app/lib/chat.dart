@@ -46,6 +46,9 @@ class Chat extends ChangeNotifier {
   List<SimulatedSend> get simulations => _latest?.simulatedSends ?? const [];
   bool get sendHeld => _latest?.sendHeld ?? false;
 
+  /// Null while it is not known, and from a program that cannot remember.
+  List<Memory>? get memory => _latest?.memory;
+
   /// A callback from a replaced card or an earlier workspace cannot answer.
   bool current(WorkItem work, PendingQuestion question) =>
       _latest?.turns.any(

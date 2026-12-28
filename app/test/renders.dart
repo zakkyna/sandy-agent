@@ -1365,6 +1365,31 @@ void main() {
         ..show(brain: {..._guestBrain, 'assistants': <Object?>[]});
       await _frames(tester);
     },
+    // Owner: "impor memory dulu, taruh setelah pilih AI".
+    'memory': (tester, stage) async => _memory(tester, stage),
+    'memory-ask': (tester, stage) async {
+      await _memory(tester, stage);
+      await _tap(tester, 'memory-chatgpt');
+    },
+    'memory-read': (tester, stage) async {
+      await _memory(tester, stage);
+      await _tap(tester, 'memory-chatgpt');
+      await tester.enterText(
+        find.byKey(const Key('memory-words')),
+        stage.id
+            ? '- Suka jawaban singkat, tanpa banyak penjelasan\n- Bekerja dalam bahasa Indonesia\n\nSandy\n- Disetujui: aplikasi memakai Flutter\n- Masih terbuka: review pengganti Codex'
+            : '- Likes short answers without long explanations\n- Works in Indonesian\n\nSandy\n- Confirmed: the app uses Flutter\n- Open: what replaces the Codex review',
+      );
+      await _frames(tester);
+    },
+    'memory-kept': (tester, stage) async {
+      stage.host.memory = [
+        {'source': 'chatgpt', 'text': '- Flutter', 'at': 1},
+      ];
+      await _memory(tester, stage);
+      await _tap(tester, 'brain');
+      await _tap(tester, 'memory-open');
+    },
     'ai-search': (tester, stage) async {
       stage.host
         ..search = null
@@ -1479,6 +1504,8 @@ void main() {
             'guest-onboarding',
             'ai-choice',
             'ai-search',
+            'memory',
+            'memory-read',
           }.contains(state.key))
             for (final (id, _, size, scale) in guestLooks)
               (id, ThemeMode.dark, size, scale),
@@ -1565,6 +1592,16 @@ void main() {
       );
     }
   }
+}
+
+Future<void> _memory(WidgetTester tester, _Stage stage) async {
+  stage.host
+    ..search = null
+    ..memory ??= []
+    ..programs = _programs
+    ..show(brain: {..._guestBrain, 'assistants': <Object?>[]});
+  await _frames(tester);
+  await _tap(tester, 'guest-agree');
 }
 
 class _Stage {

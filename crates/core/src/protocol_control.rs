@@ -74,6 +74,19 @@ pub struct ControlSearch {
     pub allow: bool,
 }
 
+/// Keeps what the person brought from another assistant, in place of what came from
+/// there before. Empty words forget it. It has no command id: repeating one is
+/// harmless.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ControlMemory {
+    pub protocol: ProtocolVersion,
+    pub operation: String,
+    pub authority_generation: String,
+    pub source: crate::protocol_chat::MemorySource,
+    pub text: String,
+}
+
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum ScheduleControl {

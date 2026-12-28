@@ -573,6 +573,7 @@ fn downgrade_to_schema_13(desk: &mut Desk) {
          DELETE FROM schema_migrations WHERE version>=14;
          DROP TABLE IF EXISTS tool_setups;
          DROP TABLE IF EXISTS guest_sends;
+         DROP TABLE IF EXISTS memory;
          ALTER TABLE work DROP COLUMN waits_for;
          ALTER TABLE messages DROP COLUMN research;
          DROP TABLE simulated_sends;

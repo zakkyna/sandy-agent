@@ -433,6 +433,7 @@ impl Workspace {
                 replaces: way.replaces(&all).map(|old| old.how.clone()),
             })
             .collect();
+        let memory = self.store.memory()?;
         // A device compares revisions to see whether its view changed.
         let tool_setups = self.store.tool_setups(&channel_id)?;
         let (simulated_sends, send_held) = self.store.simulations(&channel_id)?;
@@ -447,6 +448,7 @@ impl Workspace {
             && search.state == SearchState::Ask
             && schedules.is_empty()
             && ways.is_empty()
+            && memory.is_empty()
         {
             "0".into()
         } else {
@@ -457,6 +459,7 @@ impl Workspace {
                 &search,
                 &schedules,
                 &ways,
+                &memory,
                 &tool_setups,
                 &simulated_sends,
                 send_held,
@@ -473,6 +476,7 @@ impl Workspace {
             search: Some(search),
             schedules,
             ways,
+            memory: Some(memory),
             simulated_sends,
             send_held,
             tool_setups,
@@ -918,6 +922,26 @@ impl Workspace {
                         WayControl::Delete => self.store.delete_way(&way.id, &request.seen)?,
                     }
                     self.chat(session, way.channel)
+                })();
+                match result {
+                    Ok(chat) => Reply::Chat {
+                        protocol: PROTOCOL,
+                        chat,
+                    },
+                    Err(code) => Reply::refused(code),
+                }
+            }
+            Ok(Request::ControlMemory(request)) => {
+                let result = (|| {
+                    self.store
+                        .authorize(session, &request.authority_generation)?;
+                    // It goes into every request of this chat.
+                    if !session.grants.iter().any(|channel| channel == "general") {
+                        return Err(RefusalCode::Unavailable);
+                    }
+                    self.store
+                        .remember(request.source, &request.text, self.clock.now())?;
+                    self.chat(session, "general".into())
                 })();
                 match result {
                     Ok(chat) => Reply::Chat {

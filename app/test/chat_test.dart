@@ -52,6 +52,9 @@ class FakeHost implements HostClient {
   int _revision = 0;
   List<Object?> ways = [];
 
+  /// Null from a program that cannot remember.
+  List<Object?>? memory;
+
   /// The answer to a sign-in.
   Completer<HostReply>? delayedSignIn;
   Map<String, Object?> signIn = {
@@ -74,6 +77,7 @@ class FakeHost implements HostClient {
       'schedules': schedules,
       'turns': turns,
       'ways': ways,
+      'memory': ?memory,
     },
   });
 
@@ -129,6 +133,15 @@ class FakeHost implements HostClient {
           _ => {'state': 'missing', 'ways': ?ways},
         };
         return BrainReply((_chat() as ChatReply).brain);
+      case 'ControlMemory':
+        final text = request['text']! as String;
+        memory = [
+          for (final one in memory!)
+            if ((one! as Map)['source'] != request['source']) one,
+          if (text.isNotEmpty)
+            {'source': request['source'], 'text': text, 'at': 1},
+        ];
+        return _chat();
       case 'ReadFile':
         final bytes = request['page'] != null
             ? onePixel

@@ -287,6 +287,7 @@ pub fn restore_with_hook(
     let mut computer = None;
     let mut gone = Vec::new();
     let mut removed = Vec::new();
+    let mut remembered = Vec::new();
     let mut aside = None;
     let mut fresh = None;
     if fs::metadata(&database)?.len() > 0 {
@@ -305,6 +306,7 @@ pub fn restore_with_hook(
                 computer = Some(id);
                 gone = deleted(&database)?;
                 removed = removed_ways(&database)?;
+                remembered = memory(&database)?;
             }
             // Sandy may still show it, so all of it stays.
             Err(Refused::Damaged) => {
@@ -315,6 +317,7 @@ pub fn restore_with_hook(
                 fresh = Some(private_folder(directory, UNFINISHED)?);
                 gone = deleted(&database).unwrap_or_default();
                 removed = removed_ways(&database).unwrap_or_default();
+                remembered = memory(&database).unwrap_or_default();
             }
             Err(refused) => return Err(refused),
         }
@@ -325,6 +328,14 @@ pub fn restore_with_hook(
         restored.execute("UPDATE workspace SET host_id=?1", [id])?;
     }
     stay_deleted(&mut restored, &gone, &removed)?;
+    for (source, text, at) in remembered {
+        restored.execute(
+            "INSERT INTO memory(source,text,at) VALUES(?1,?2,?3)
+             ON CONFLICT(source) DO UPDATE SET text=excluded.text, at=excluded.at
+             WHERE excluded.at>at",
+            params![source, text, at],
+        )?;
+    }
     store::sends::restore_history(directory, live, &mut restored)
         .map_err(|_| Refused::CannotWrite)?;
     let messages: i64 = restored.query_row("SELECT count(*) FROM messages", [], |r| r.get(0))?;
@@ -417,6 +428,19 @@ fn removed_ways(database: &Path) -> rusqlite::Result<Vec<String>> {
     }
     db.prepare("SELECT id FROM deleted_ways")?
         .query_map([], |r| r.get(0))?
+        .collect()
+}
+
+/// What Sandy remembers here, and since when. The newer one stays, so an older
+/// backup neither undoes a change nor brings back what was forgotten.
+fn memory(database: &Path) -> rusqlite::Result<Vec<(String, String, i64)>> {
+    let db = Connection::open_with_flags(database, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    let table = "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name='memory')";
+    if !db.query_row(table, [], |r| r.get(0))? {
+        return Ok(Vec::new());
+    }
+    db.prepare("SELECT source,text,at FROM memory")?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
         .collect()
 }
 

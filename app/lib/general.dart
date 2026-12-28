@@ -26,6 +26,7 @@ import 'files.dart';
 import 'find.dart';
 import 'guest.dart';
 import 'l10n/app_localizations.dart';
+import 'memory.dart';
 import 'outbox.dart';
 import 'menus.dart';
 import 'pace.dart';
@@ -1512,8 +1513,73 @@ class GeneralScreenState extends State<GeneralScreen>
     }
     if (!_keepFree(free ? freeRoute : '')) return false;
     unawaited(_controlSearch(true));
+    // The first one was chosen.
+    if (chosen.isNotEmpty && brain.chosen.isEmpty) _bringMemory();
     return true;
   }
+
+  /// The page that brings what another AI knows comes next in an empty chat.
+  bool _bringing = false;
+
+  void _bringMemory() {
+    if (_chat.memory?.isEmpty ?? false) setState(() => _bringing = true);
+  }
+
+  Future<bool> _keepMemory(MemorySource source, String text) async {
+    try {
+      final reply = await widget.host!.exchange(
+        controlMemory(
+          authorityGeneration: widget.settings.authorityGeneration,
+          source: source,
+          text: text,
+        ),
+      );
+      if (!mounted || reply is! ChatReply) return false;
+      receive(reply);
+      return true;
+    } on Exception {
+      return false;
+    }
+  }
+
+  Widget _memoryPage({required bool first, required VoidCallback onDone}) =>
+      MemoryPage(
+        kept: _chat.memory ?? const [],
+        first: first,
+        clipboard: widget.ports.clipboard,
+        onKeep: _keepMemory,
+        onDone: onDone,
+        browse: widget.ports.browse,
+      );
+
+  void _openMemory() => unawaited(
+    showDialog<void>(
+      context: context,
+      // A press beside it would lose what was pasted.
+      barrierDismissible: false,
+      builder: (context) => Dialog(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 560),
+          child: Padding(
+            padding: const EdgeInsets.all(24),
+            child: ListenableBuilder(
+              listenable: _chat,
+              builder: (context, _) => _memoryPage(
+                first: false,
+                onDone: () => Navigator.of(context).pop(),
+              ),
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
+
+  Widget _memoryItem(AppLocalizations t) => MenuItemButton(
+    key: const Key('memory-open'),
+    onPressed: _openMemory,
+    child: Text(t.memoryTitle),
+  );
 
   Widget _choice({
     required bool first,
@@ -2766,6 +2832,7 @@ class GeneralScreenState extends State<GeneralScreen>
               onPressed: () => unawaited(_askChoice()),
               child: line(t.aiChoose),
             ),
+          if (_chat.memory != null) _memoryItem(t),
           if (choosing(brain) && ways.isNotEmpty)
             for (final way in ways)
               MenuItemButton(
@@ -3396,6 +3463,24 @@ class GeneralScreenState extends State<GeneralScreen>
                   }
                 },
                 onSignIn: (way) => setState(() => _way = way),
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+    if (_bringing && _chat.memory != null) {
+      final wide = math.max(24.0, (constraints.maxWidth - 560) / 2);
+      return Padding(
+        padding: EdgeInsets.fromLTRB(wide, 24, wide, 12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            ?notice,
+            Flexible(
+              child: _memoryPage(
+                first: true,
+                onDone: () => setState(() => _bringing = false),
               ),
             ),
           ],
@@ -4394,6 +4479,7 @@ class GeneralScreenState extends State<GeneralScreen>
     if (status == BrainStatus.ready && _signingIn) {
       _signingIn = false;
       _connected = true;
+      if (_chat.memory?.isEmpty ?? false) _bringing = true;
     }
     if (status == BrainStatus.ready ||
         (_way != null && !(brain?.offers(_way!) ?? false))) {
@@ -4763,6 +4849,7 @@ class GeneralScreenState extends State<GeneralScreen>
             onPressed: () => unawaited(_askChoice()),
             child: Text(t.aiChoose),
           ),
+        if (_chat.memory != null) _memoryItem(t),
         if (!brain.test && !installed && widget.ports.browse != null)
           MenuItemButton(
             key: const Key('usage'),

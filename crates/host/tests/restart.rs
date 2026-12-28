@@ -572,6 +572,7 @@ fn a_workspace_of_the_version_before_opens_with_its_files() {
     let files = &first[first.find("CREATE TABLE files").unwrap()..];
     db.execute_batch(&format!(
         "DROP TABLE files; {files} DELETE FROM schema_migrations WHERE version>1;
+         DROP TABLE memory;
          DROP TABLE tool_setups;
          DROP TABLE guest_sends;
          DROP TABLE reviews; DROP TABLE review_setting;

@@ -127,6 +127,34 @@ Map<String, Object?> controlWay({
   'seen': seen,
 };
 
+/// The assistant that something Sandy remembers came from.
+enum MemorySource { chatgpt, claude, gemini, other }
+
+/// What the person brought from one assistant.
+typedef Memory = ({MemorySource source, String text});
+
+/// Empty [text] forgets what came from [source].
+Map<String, Object?> controlMemory({
+  required String authorityGeneration,
+  required MemorySource source,
+  required String text,
+}) => {
+  'protocol': {'major': 1, 'minor': 0},
+  'operation': 'ControlMemory',
+  'authorityGeneration': authorityGeneration,
+  'source': source.name,
+  'text': text,
+};
+
+List<Memory>? _memory(Object? value) => value is! List
+    ? null
+    : [
+        for (final one in value)
+          if (one case {'source': final String name, 'text': final String text})
+            for (final source in MemorySource.values)
+              if (source.name == name) (source: source, text: text),
+      ];
+
 /// How the person wants a kind of work done: kept, or proposed under the answer
 /// of [messageId].
 class Way {
@@ -1135,6 +1163,7 @@ class ChatReply extends HostReply {
     this.search,
     this.schedules = const [],
     this.ways = const [],
+    this.memory,
     this.toolSetups = const [],
     this.simulatedSends = const [],
     this.sendHeld = false,
@@ -1153,6 +1182,9 @@ class ChatReply extends HostReply {
   final List<ToolSetup> toolSetups;
   final List<Schedule> schedules;
   final List<Way> ways;
+
+  /// Null from a program that cannot remember.
+  final List<Memory>? memory;
   final String revision;
 
   /// What a new request has to name. A restore changes it, so that nothing from
@@ -1314,6 +1346,7 @@ HostReply decodeReply(Object? json) {
                 in ((json['chat'] as Map)['ways'] as List? ?? const []))
               ?_keptWay(item),
           ],
+          memory: _memory((json['chat'] as Map)['memory']),
           simulatedSends: [
             for (final item
                 in _as<List<Object?>?>(

@@ -15,6 +15,7 @@ mod schedules;
 pub(crate) mod sends;
 pub(crate) mod setups;
 pub use schedules::Schedule;
+mod memory;
 mod ways;
 pub use ways::Way;
 
@@ -533,9 +534,9 @@ impl Store {
     }
 }
 
-/// The newest migration that [`quiet`] was checked against. Kept ways stay as
-/// they are: they permit nothing and start nothing.
-pub const QUIET_CHECKED_MIGRATION: i64 = 19;
+/// The newest migration that [`quiet`] was checked against. Kept ways and what
+/// Sandy remembers stay as they are: they permit nothing and start nothing.
+pub const QUIET_CHECKED_MIGRATION: i64 = 20;
 
 /// Makes a copy of the workspace safe to open: no permission is left in it and no
 /// job goes on by itself. The person sees what they saw before.
