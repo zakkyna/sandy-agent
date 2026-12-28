@@ -541,8 +541,8 @@ class Brain {
   });
   final Map<BrainMaker, WayFacts> ways;
 
-  /// What is known of the AI programs on this computer. Null until the host
-  /// looked, and always on a phone.
+  /// What is known of the AI programs on this computer. Empty until the host
+  /// looked. Null where they cannot be chosen, as on a phone.
   final List<AssistantView>? assistants;
 
   /// Those the person chose, the first one is asked first.

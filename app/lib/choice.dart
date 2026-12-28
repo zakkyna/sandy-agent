@@ -181,7 +181,8 @@ class _AiChoiceState extends State<AiChoice> {
       for (final one in _all)
         if (!here.contains(one)) one,
     ];
-    final looking = _all.any((one) => one.state == AssistantState.checking);
+    final looking =
+        _all.isEmpty || _all.any((one) => one.state == AssistantState.checking);
     final small = text.bodySmall!;
     final rows = [
       for (final one in here) _found(context, one, chosen),

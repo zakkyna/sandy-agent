@@ -57,8 +57,11 @@ impl Programs {
         &self.chosen
     }
 
+    /// Empty while nobody looked. None where they cannot be used: only macOS has
+    /// the fence that keeps them from the person's files.
     pub(super) fn seen(&self) -> Option<Vec<AssistantView>> {
-        self.seen.clone()
+        (cfg!(target_os = "macos") && self.computer.is_some())
+            .then(|| self.seen.clone().unwrap_or_default())
     }
 
     /// Whether one of the chosen may answer. One that nobody asked may.
@@ -189,7 +192,6 @@ impl Inner {
     /// The recognised programs, or only that of `one`. They are remembered.
     fn find(&self, one: Option<Assistant>) -> Vec<(Assistant, Installation)> {
         let computer = self.lock().programs.computer.clone();
-        // Only macOS has the fence that keeps them from the person's files.
         let Some((home, root)) = computer.filter(|_| cfg!(target_os = "macos")) else {
             return Vec::new();
         };

@@ -121,7 +121,7 @@ fn looking_tells_what_is_here_and_who_is_signed_in() {
     computer.program("kimi", OPENS, &marks);
     computer.program("qwen", CLOSED, &marks);
     let connection = computer.connection();
-    assert_eq!(connection.view().assistants, None);
+    assert_eq!(connection.view().assistants, Some(Vec::new()));
     connection.look();
     until(&connection, Assistant::Kimi, AssistantState::Ready);
     until(&connection, Assistant::Qwen, AssistantState::SignedOut);

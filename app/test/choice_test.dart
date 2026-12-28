@@ -23,13 +23,19 @@ final _programs = [
   _one('newer', 'ready', 'plan'),
 ];
 
+/// Before anybody looked for programs.
+Map<String, Object?> _brain({required bool computer}) => {
+  'state': 'missing',
+  'ways': offeredWays,
+  'guestOffer': _offer,
+  if (computer) 'assistants': <Object?>[],
+};
+
 Future<FakeHost> _open(WidgetTester tester, {bool computer = true}) async {
   final (host, _) = await start(tester, brain: ready);
   host
     ..programs = computer ? _programs : null
-    ..show(
-      brain: {'state': 'missing', 'ways': offeredWays, 'guestOffer': _offer},
-    );
+    ..show(brain: _brain(computer: computer));
   await _wait(tester);
   return host;
 }
@@ -114,6 +120,21 @@ void main() {
     expect(_choices(host), isEmpty);
     expect(_kept(tester), 'kilo-free-text-v1');
     expect(byKey('composer'), findsOneWidget);
+  });
+
+  // Use: the owner's own trial of 28 December 2026. "Not now" was pressed, the
+  // app was opened again, and the choice was nowhere to be found.
+  testWidgets('the choice is in the menu after "not now"', (tester) async {
+    final host = await _open(tester);
+    await _press(tester, 'guest-later');
+    expect(byKey('ai-choice'), findsNothing);
+    host.show(brain: _brain(computer: true));
+    await _wait(tester);
+    await _press(tester, 'agent-options');
+    await _press(tester, 'ai-choose');
+    expect(byKey('ai-choice'), findsOneWidget);
+    await _press(tester, 'guest-later');
+    expect(byKey('ai-choice'), findsNothing);
   });
 
   // Misuse: a yes to nothing.

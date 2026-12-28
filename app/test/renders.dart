@@ -1294,7 +1294,7 @@ void main() {
       stage.host
         ..search = null
         ..programs = _programs
-        ..show(brain: _guestBrain);
+        ..show(brain: {..._guestBrain, 'assistants': <Object?>[]});
       await _frames(tester);
     },
     'ai-choice-none': (tester, stage) async {
@@ -1303,7 +1303,7 @@ void main() {
         ..programs = [
           for (final one in _programs) {...one, 'state': 'missing'},
         ]
-        ..show(brain: _guestBrain);
+        ..show(brain: {..._guestBrain, 'assistants': <Object?>[]});
       await _frames(tester);
       await _tap(tester, 'ai-more');
     },

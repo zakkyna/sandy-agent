@@ -3345,43 +3345,38 @@ class GeneralScreenState extends State<GeneralScreen>
     final tight = constraints.maxHeight < scale.scale(440);
     final offer = _chat.brain?.guestOffer;
     final asked = widget.settings.freeAi;
-    if (_choosing) {
-      if (!_looked && widget.host != null) {
+    if (_choosing && _chat.brain?.assistants != null) {
+      if (!_looked) {
         _looked = true;
         unawaited(Future.microtask(_lookForAi));
       }
-      if (_chat.brain?.assistants != null) {
-        final wide = math.max(24.0, (constraints.maxWidth - 560) / 2);
-        return Padding(
-          padding: EdgeInsets.fromLTRB(wide, 24, wide, 12),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              ?notice,
-              Flexible(
-                child: _choice(
-                  first: true,
-                  pinned: _roomy(context, constraints.maxHeight),
-                  onChoose: _chooseAi,
-                  onLater: () {
-                    _laterFree();
-                    // Without one, the page would only come back.
-                    if (_chat.brain?.chosen.isNotEmpty ?? false) {
-                      unawaited(
-                        _controlBrain(
-                          BrainControl.choose,
-                          BrainMaker.installed,
-                        ),
-                      );
-                    }
-                  },
-                  onSignIn: (way) => setState(() => _way = way),
-                ),
+      final wide = math.max(24.0, (constraints.maxWidth - 560) / 2);
+      return Padding(
+        padding: EdgeInsets.fromLTRB(wide, 24, wide, 12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            ?notice,
+            Flexible(
+              child: _choice(
+                first: true,
+                pinned: _roomy(context, constraints.maxHeight),
+                onChoose: _chooseAi,
+                onLater: () {
+                  _laterFree();
+                  // Without one, the page would only come back.
+                  if (_chat.brain?.chosen.isNotEmpty ?? false) {
+                    unawaited(
+                      _controlBrain(BrainControl.choose, BrainMaker.installed),
+                    );
+                  }
+                },
+                onSignIn: (way) => setState(() => _way = way),
               ),
-            ],
-          ),
-        );
-      }
+            ),
+          ],
+        ),
+      );
     }
     if (_freeOnly && asked != '' && asked != guestRoute(offer!)) {
       return SingleChildScrollView(
