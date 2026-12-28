@@ -55,6 +55,12 @@ class FakeHost implements HostClient {
   /// Null from a program that cannot remember.
   List<Object?>? memory;
 
+  /// What is on this computer. Null from a program that cannot bring them.
+  List<Skill>? skills;
+
+  /// One that cannot be read when it is to be brought.
+  String? unreadable;
+
   /// The answer to a sign-in.
   Completer<HostReply>? delayedSignIn;
   Map<String, Object?> signIn = {
@@ -78,6 +84,7 @@ class FakeHost implements HostClient {
       'turns': turns,
       'ways': ways,
       'memory': ?memory,
+      'skills': ?skills?.where((one) => one.kept).length,
     },
   });
 
@@ -133,6 +140,21 @@ class FakeHost implements HostClient {
           _ => {'state': 'missing', 'ways': ?ways},
         };
         return BrainReply((_chat() as ChatReply).brain);
+      case 'ControlSkills':
+        final all = skills;
+        if (all == null) return const RefusedReply('unavailable');
+        if (request['keep'] case final List<Object?> keep) {
+          skills = [
+            for (final one in all)
+              (
+                name: one.name,
+                about: one.about,
+                kept: one.name != unreadable && keep.contains(one.name),
+                tooBig: one.tooBig,
+              ),
+          ];
+        }
+        return SkillsReply(skills!);
       case 'ControlMemory':
         final text = request['text']! as String;
         memory = [

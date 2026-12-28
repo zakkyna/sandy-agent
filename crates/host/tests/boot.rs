@@ -43,7 +43,7 @@ fn opens_general_offline() {
             "openrouter":{"readers":["Decart","Google","Recursive"],"kept":"unstated","learned":"no",
                 "jobsADay":7,"keptDays":55,"seesPictures":true}}},
             "search":{"state":"ask","readers":["Parallel","Exa"],"research":true},
-            "memory":[]})
+            "memory":[],"skills":0})
     );
     assert_eq!(workspace.opened_at(), UnixMillis(1234));
     use std::os::unix::fs::PermissionsExt;

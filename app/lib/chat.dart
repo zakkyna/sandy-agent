@@ -49,6 +49,7 @@ class Chat extends ChangeNotifier {
 
   /// Null while it is not known, and from a program that cannot remember.
   List<Memory>? get memory => _latest?.memory;
+  int? get skills => _latest?.skills;
 
   /// A callback from a replaced card or an earlier workspace cannot answer.
   bool current(WorkItem work, PendingQuestion question) =>
@@ -320,7 +321,12 @@ String whenWords(BuildContext context, DateTime at) {
 }
 
 /// What Sandy did, from the program's journal and never from the answer.
-String didWords(AppLocalizations t, List<Did> did, [WebUse? web]) {
+String didWords(
+  AppLocalizations t,
+  List<Did> did, [
+  WebUse? web,
+  List<String> skills = const [],
+]) {
   // More than three are a number; the cards name them.
   String names(List<String> files) =>
       files.length > 3 ? t.fileCount(files.length) : _joined(t, files);
@@ -342,6 +348,7 @@ String didWords(AppLocalizations t, List<Did> did, [WebUse? web]) {
   final unread = web?.unread ?? const <String>[];
   final passed = web?.passed ?? const <String>[];
   final parts = [
+    if (skills.isNotEmpty) t.didSkill(_joined(t, skills)),
     for (final entry in did)
       [
         // Nothing opened is not "looked at files" beside what would not.
@@ -594,7 +601,7 @@ class ChatTurn extends StatelessWidget {
               Text(
                 work?.guest ?? false
                     ? t.guestDid
-                    : didWords(t, reply.did, reply.web),
+                    : didWords(t, reply.did, reply.web, reply.skills),
                 key: const Key('did'),
                 style: text.bodySmall!.copyWith(color: c.muted),
               ),

@@ -164,6 +164,21 @@ Map<String, Object?> controlMemory({
   'text': text,
 };
 
+/// Which skills there are on this computer. With [keep] Sandy first takes those
+/// along and lets go of the others.
+Map<String, Object?> controlSkills({
+  required String authorityGeneration,
+  List<String>? keep,
+}) => {
+  'protocol': {'major': 1, 'minor': 0},
+  'operation': 'ControlSkills',
+  'authorityGeneration': authorityGeneration,
+  'keep': ?keep,
+};
+
+/// A skill of an AI program on this computer, or one that Sandy has.
+typedef Skill = ({String name, String about, bool kept, bool tooBig});
+
 List<Memory>? _memory(Object? value) => value is! List
     ? null
     : [
@@ -781,6 +796,13 @@ class Reviewed {
   final ReviewStatus status;
 }
 
+class SkillsReply extends HostReply {
+  const SkillsReply(this.skills);
+  final List<Skill> skills;
+  @override
+  bool get operationEnabled => true;
+}
+
 class BrainReply extends HostReply {
   const BrainReply(this.brain);
   final Brain brain;
@@ -1140,6 +1162,7 @@ class Answer {
     this.text,
     this.files,
     this.did, {
+    this.skills = const [],
     this.leftOut = const [],
     this.wordsMissing = false,
     this.web,
@@ -1152,6 +1175,9 @@ class Answer {
   final String text;
   final List<MadeFile> files;
   final List<Did> did;
+
+  /// The skills it was made with.
+  final List<String> skills;
 
   /// The made files that could not be handed over.
   final List<String> leftOut;
@@ -1188,6 +1214,7 @@ class ChatReply extends HostReply {
     this.schedules = const [],
     this.ways = const [],
     this.memory,
+    this.skills,
     this.toolSetups = const [],
     this.simulatedSends = const [],
     this.sendHeld = false,
@@ -1209,6 +1236,9 @@ class ChatReply extends HostReply {
 
   /// Null from a program that cannot remember.
   final List<Memory>? memory;
+
+  /// How many Sandy has. Null where they cannot be brought.
+  final int? skills;
   final String revision;
 
   /// What a new request has to name. A restore changes it, so that nothing from
@@ -1336,6 +1366,24 @@ HostReply decodeReply(Object? json) {
     if (json case {'status': 'ok', 'data': final String data}) {
       return _readable(() => ArtifactReply(base64.decode(data)));
     }
+    if (json case {'status': 'ok', 'skills': final List<Object?> skills}) {
+      return _readable(
+        () => SkillsReply([
+          for (final one in skills)
+            if (one case {
+              'name': final String name,
+              'about': final String about,
+              'kept': final bool kept,
+            })
+              (
+                name: name,
+                about: about,
+                kept: kept,
+                tooBig: one['tooBig'] == true,
+              ),
+        ]),
+      );
+    }
     if (json case {'status': 'ok', 'brain': final Object? brain}) {
       return _readable(() => BrainReply(_brain(brain)));
     }
@@ -1371,6 +1419,7 @@ HostReply decodeReply(Object? json) {
               ?_keptWay(item),
           ],
           memory: _memory((json['chat'] as Map)['memory']),
+          skills: _as<int?>((json['chat'] as Map)['skills']),
           simulatedSends: [
             for (final item
                 in _as<List<Object?>?>(
@@ -1905,6 +1954,10 @@ Answer _answer(Map<Object?, Object?> reply) => Answer(
   [
     for (final entry in _as<List<Object?>>(reply['did']))
       _did(_as<Map<Object?, Object?>>(entry)),
+  ],
+  skills: [
+    for (final name in _as<List<Object?>?>(reply['skills']) ?? const [])
+      _as<String>(name),
   ],
   leftOut: [
     for (final name in _as<List<Object?>?>(reply['leftOut']) ?? const [])

@@ -273,12 +273,18 @@ class _Program extends FakeHost {
   late Uint8List page;
   FoundReply? found;
 
+  /// Holds the answer on what skills there are.
+  Completer<HostReply>? slow;
+
   /// Why a request that is sent finds no program, when set.
   NoHelper? gone;
 
   @override
   Future<HostReply> exchange(Map<String, Object?> request) async {
     if (request['operation'] == 'Find' && found != null) return found!;
+    if (request['operation'] == 'ControlSkills' && slow != null) {
+      return slow!.future;
+    }
     if (gone != null && request['operation'] == 'SubmitMessage') {
       throw const NotSent();
     }
@@ -1429,6 +1435,26 @@ void main() {
       );
       await _frames(tester);
     },
+    // Owner: "lanjut impor skill, taruh di onboarding setelah impor memory".
+    'skills': (tester, stage) => _skills(tester, stage),
+    'skills-some': (tester, stage) async {
+      await _skills(tester, stage);
+      await _tap(tester, 'skill-all');
+      await _tap(tester, 'skill-laporan-mingguan');
+    },
+    'skills-wait': (tester, stage) async {
+      stage.host.slow = Completer();
+      await _skills(tester, stage);
+    },
+    'skills-kept': (tester, stage) async {
+      stage.host
+        ..skills = _someSkills(stage.id, kept: 3)
+        ..turns = []
+        ..show(brain: ready);
+      await _frames(tester);
+      await _tap(tester, 'brain');
+      await _tap(tester, 'skills-open');
+    },
     'memory-kept': (tester, stage) async {
       stage.host.memory = [
         {'source': 'chatgpt', 'text': '- Flutter', 'at': 1},
@@ -1553,6 +1579,7 @@ void main() {
             'ai-search',
             'memory',
             'memory-read',
+            'skills',
           }.contains(state.key))
             for (final (id, _, size, scale) in guestLooks)
               (id, ThemeMode.dark, size, scale),
@@ -1649,6 +1676,49 @@ Future<void> _memory(WidgetTester tester, _Stage stage) async {
     ..show(brain: {..._guestBrain, 'assistants': <Object?>[]});
   await _frames(tester);
   await _tap(tester, 'guest-agree');
+}
+
+Future<void> _skills(WidgetTester tester, _Stage stage) async {
+  stage.host.skills = _someSkills(stage.id);
+  await _memory(tester, stage);
+  await _tap(tester, 'memory-done');
+}
+
+/// Use: what a person who works with Claude and Codex has on their computer.
+List<Skill> _someSkills(bool id, {int kept = 0}) {
+  final all = {
+    'arsip-foto': id
+        ? 'Menamai foto kegiatan menurut tanggal dan tempatnya.'
+        : 'Names photos of events after their day and place.',
+    'balas-email': id
+        ? 'Membalas email pelanggan dengan sopan dan singkat.'
+        : 'Answers customers politely and briefly.',
+    'kimai-handler': id
+        ? 'Mengisi lembar waktu kerja harian di Kimai dari catatan rapat dan daftar tugas.'
+        : 'Fills in the daily time sheet in Kimai from meeting notes and the task list.',
+    'laporan-mingguan': id
+        ? 'Menyusun laporan mingguan untuk klien. Mulai dari angka.'
+        : 'Writes the weekly report for clients. Starts with the numbers.',
+    'notulen-rapat': id
+        ? 'Merapikan catatan rapat menjadi keputusan dan tugas.'
+        : 'Turns meeting notes into decisions and tasks.',
+    'obsidian-markdown': 'Create and edit Obsidian Flavored Markdown.',
+    'pdf': 'Read, split, merge and fill in PDF files.',
+    'pustaka-foto': '',
+    'surat-resmi': id
+        ? 'Menulis surat resmi dengan kop dan nomor surat.'
+        : 'Writes formal letters with a letterhead and number.',
+    'unslop': 'Remove the signs of AI writing from a text.',
+  };
+  return [
+    for (final (at, one) in all.entries.indexed)
+      (
+        name: one.key,
+        about: one.value,
+        kept: at < kept,
+        tooBig: one.key == 'pustaka-foto',
+      ),
+  ];
 }
 
 class _Stage {

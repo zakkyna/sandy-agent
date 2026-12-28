@@ -27,6 +27,7 @@ import 'find.dart';
 import 'guest.dart';
 import 'l10n/app_localizations.dart';
 import 'memory.dart';
+import 'skills.dart';
 import 'outbox.dart';
 import 'menus.dart';
 import 'pace.dart';
@@ -1050,7 +1051,8 @@ class GeneralScreenState extends State<GeneralScreen>
       ControlReply() ||
       AppliedReply() ||
       PhonesReply() => null,
-      InputReply() || ArtifactReply() || SentReply() || FoundReply() => null,
+      InputReply() || ArtifactReply() || SentReply() => null,
+      FoundReply() || SkillsReply() => null,
       UnreachableReply() => null,
     };
     if (notice != null && mounted) setState(() => _notice = notice);
@@ -1514,15 +1516,91 @@ class GeneralScreenState extends State<GeneralScreen>
     if (!_keepFree(free ? freeRoute : '')) return false;
     unawaited(_controlSearch(true));
     // The first one was chosen.
-    if (chosen.isNotEmpty && brain.chosen.isEmpty) _bringMemory();
+    if (chosen.isNotEmpty && brain.chosen.isEmpty) setState(_bring);
     return true;
   }
 
-  /// The page that brings what another AI knows comes next in an empty chat.
-  bool _bringing = false;
+  /// The pages that bring what another AI knows and can come next in an empty
+  /// chat, one after the other.
+  _Bring? _bringing;
 
-  void _bringMemory() {
-    if (_chat.memory?.isEmpty ?? false) setState(() => _bringing = true);
+  void _bring() {
+    if (_chat.memory?.isEmpty ?? false) {
+      _bringing = _Bring.memory;
+    } else {
+      _bringSkills();
+    }
+  }
+
+  /// Only when there are any on this computer that Sandy does not have yet.
+  void _bringSkills() {
+    _bringing = _chat.skills == 0 ? _Bring.skills : null;
+    if (_bringing == null) return;
+    _skills = null;
+    unawaited(() async {
+      final found = await _controlSkills();
+      if (!mounted || _bringing != _Bring.skills) return;
+      setState(() {
+        _skills = found;
+        if (found?.isEmpty ?? true) _bringing = null;
+      });
+    }());
+  }
+
+  /// Null while Sandy looks for them.
+  List<Skill>? _skills;
+
+  Future<List<Skill>?> _controlSkills([List<String>? keep]) async {
+    try {
+      final reply = await widget.host!.exchange(
+        controlSkills(
+          authorityGeneration: widget.settings.authorityGeneration,
+          keep: keep,
+        ),
+      );
+      return reply is SkillsReply ? reply.skills : null;
+    } on Exception {
+      return null;
+    }
+  }
+
+  Widget _skillsPage({
+    required List<Skill>? skills,
+    required bool first,
+    required VoidCallback onDone,
+  }) => SkillsPage(
+    skills: skills,
+    first: first,
+    logo: widget.settings.logo,
+    onKeep: _controlSkills,
+    onDone: onDone,
+  );
+
+  void _openSkills() {
+    final looking = _controlSkills();
+    unawaited(
+      showDialog<void>(
+        context: context,
+        builder: (context) => Dialog(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 560),
+            child: Padding(
+              padding: const EdgeInsets.all(24),
+              child: FutureBuilder(
+                future: looking,
+                builder: (context, found) => _skillsPage(
+                  skills: found.connectionState == ConnectionState.done
+                      ? found.data ?? const []
+                      : null,
+                  first: false,
+                  onDone: () => Navigator.of(context).pop(),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
   }
 
   Future<bool> _forgetNote(String id) =>
@@ -1584,11 +1662,20 @@ class GeneralScreenState extends State<GeneralScreen>
     ),
   );
 
-  Widget _memoryItem(AppLocalizations t) => MenuItemButton(
-    key: const Key('memory-open'),
-    onPressed: _openMemory,
-    child: Text(t.memoryTitle),
-  );
+  List<Widget> _bringItems(AppLocalizations t) => [
+    if (_chat.memory != null)
+      MenuItemButton(
+        key: const Key('memory-open'),
+        onPressed: _openMemory,
+        child: Text(t.memoryTitle),
+      ),
+    if (_chat.skills != null)
+      MenuItemButton(
+        key: const Key('skills-open'),
+        onPressed: _openSkills,
+        child: Text(t.skillTitle),
+      ),
+  ];
 
   Widget _choice({
     required bool first,
@@ -2841,7 +2928,7 @@ class GeneralScreenState extends State<GeneralScreen>
               onPressed: () => unawaited(_askChoice()),
               child: line(t.aiChoose),
             ),
-          if (_chat.memory != null) _memoryItem(t),
+          ..._bringItems(t),
           if (choosing(brain) && ways.isNotEmpty)
             for (final way in ways)
               MenuItemButton(
@@ -3478,7 +3565,8 @@ class GeneralScreenState extends State<GeneralScreen>
         ),
       );
     }
-    if (_bringing && _chat.memory != null) {
+    final skills = _bringing == _Bring.skills;
+    if (skills || (_bringing == _Bring.memory && _chat.memory != null)) {
       final wide = math.max(24.0, (constraints.maxWidth - 560) / 2);
       return Padding(
         padding: EdgeInsets.fromLTRB(wide, 24, wide, 12),
@@ -3487,10 +3575,16 @@ class GeneralScreenState extends State<GeneralScreen>
           children: [
             ?notice,
             Flexible(
-              child: _memoryPage(
-                first: true,
-                onDone: () => setState(() => _bringing = false),
-              ),
+              child: skills
+                  ? _skillsPage(
+                      skills: _skills,
+                      first: true,
+                      onDone: () => setState(() => _bringing = null),
+                    )
+                  : _memoryPage(
+                      first: true,
+                      onDone: () => setState(_bringSkills),
+                    ),
             ),
           ],
         ),
@@ -4489,7 +4583,7 @@ class GeneralScreenState extends State<GeneralScreen>
     if (status == BrainStatus.ready && _signingIn) {
       _signingIn = false;
       _connected = true;
-      if (_chat.memory?.isEmpty ?? false) _bringing = true;
+      _bring();
     }
     if (status == BrainStatus.ready ||
         (_way != null && !(brain?.offers(_way!) ?? false))) {
@@ -4859,7 +4953,7 @@ class GeneralScreenState extends State<GeneralScreen>
             onPressed: () => unawaited(_askChoice()),
             child: Text(t.aiChoose),
           ),
-        if (_chat.memory != null) _memoryItem(t),
+        ..._bringItems(t),
         if (!brain.test && !installed && widget.ports.browse != null)
           MenuItemButton(
             key: const Key('usage'),
@@ -5052,3 +5146,6 @@ class _RoomBeside extends CustomClipper<Rect> {
   @override
   bool shouldReclip(_RoomBeside old) => false;
 }
+
+/// What of another AI is being brought.
+enum _Bring { memory, skills }
