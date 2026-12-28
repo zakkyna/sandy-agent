@@ -574,6 +574,7 @@ fn a_workspace_of_the_version_before_opens_with_its_files() {
         "DROP TABLE files; {files} DELETE FROM schema_migrations WHERE version>1;
          DROP TABLE memory;
          DROP TABLE remembered;
+         DROP TABLE skills;
          DROP TABLE tool_setups;
          DROP TABLE guest_sends;
          DROP TABLE reviews; DROP TABLE review_setting;

@@ -32,6 +32,9 @@ pub struct ChatView {
     /// What Sandy remembers. Missing from a program that cannot.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub memory: Option<Vec<MemoryView>>,
+    /// How many skills Sandy has. Only who sits at the computer is told.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub skills: Option<u32>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub simulated_sends: Vec<SimulatedSend>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -97,6 +100,18 @@ pub struct MemoryView {
     pub text: String,
     /// When the person last changed it, in milliseconds.
     pub at: i64,
+}
+
+/// A skill of an AI program on this computer, or one that Sandy has.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct SkillView {
+    pub name: String,
+    pub about: String,
+    pub kept: bool,
+    /// It cannot be brought.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub too_big: bool,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -244,6 +259,9 @@ pub struct ChatReply {
     pub files: Vec<HandedFile>,
     /// What was done, from the journal and not from the brain.
     pub did: Vec<Did>,
+    /// The skills it was made with, from the journal too.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub skills: Vec<String>,
     /// Made files that could not be handed over. The app writes the sentence.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub left_out: Vec<String>,

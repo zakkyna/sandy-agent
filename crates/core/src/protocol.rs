@@ -34,6 +34,7 @@ pub enum Request {
     ControlSchedule(Box<crate::protocol_control::ControlSchedule>),
     ControlWay(Box<crate::protocol_control::ControlWay>),
     ControlMemory(Box<crate::protocol_control::ControlMemory>),
+    ControlSkills(Box<crate::protocol_control::ControlSkills>),
     ForgetRequest(Box<crate::protocol_control::ForgetRequest>),
     ControlBrain(Box<ControlBrain>),
     ControlReview(Box<ControlReview>),
@@ -322,6 +323,8 @@ pub enum RefusalCode {
     StorageUnavailable,
 }
 
+// One is made and sent at a time.
+#[allow(clippy::large_enum_variant)]
 #[derive(Clone, Debug, Serialize, PartialEq, Eq)]
 #[serde(tag = "status", rename_all = "snake_case")]
 pub enum Reply {
@@ -354,6 +357,11 @@ pub enum Reply {
     Found {
         protocol: ProtocolVersion,
         found: Found,
+    },
+    #[serde(rename = "ok")]
+    Skills {
+        protocol: ProtocolVersion,
+        skills: Vec<crate::protocol_chat::SkillView>,
     },
     #[serde(rename = "ok")]
     Phones {
@@ -717,6 +725,14 @@ pub fn decode_request(bytes: &[u8]) -> Result<Request, RefusalCode> {
                 return Err(RefusalCode::InvalidRequest);
             }
             Ok(Request::ControlMemory(Box::new(request)))
+        }
+        "ControlSkills" => {
+            let request: crate::protocol_control::ControlSkills =
+                serde_json::from_value(value).map_err(|_| RefusalCode::InvalidRequest)?;
+            if !valid_id(&request.authority_generation) {
+                return Err(RefusalCode::InvalidRequest);
+            }
+            Ok(Request::ControlSkills(Box::new(request)))
         }
         "ControlSearch" => {
             let request: crate::protocol_control::ControlSearch =

@@ -289,6 +289,7 @@ pub fn restore_with_hook(
     let mut removed = Vec::new();
     let mut remembered = Vec::new();
     let mut noted = Vec::new();
+    let mut brought = Vec::new();
     let mut aside = None;
     let mut fresh = None;
     if fs::metadata(&database)?.len() > 0 {
@@ -309,6 +310,7 @@ pub fn restore_with_hook(
                 removed = removed_ways(&database)?;
                 remembered = memory(&database)?;
                 noted = notes(&database)?;
+                brought = skills(&database)?;
             }
             // Sandy may still show it, so all of it stays.
             Err(Refused::Damaged) => {
@@ -321,6 +323,7 @@ pub fn restore_with_hook(
                 removed = removed_ways(&database).unwrap_or_default();
                 remembered = memory(&database).unwrap_or_default();
                 noted = notes(&database).unwrap_or_default();
+                brought = skills(&database).unwrap_or_default();
             }
             Err(refused) => return Err(refused),
         }
@@ -346,6 +349,14 @@ pub fn restore_with_hook(
              ON CONFLICT(id) DO UPDATE SET message_id=excluded.message_id, text=excluded.text, at=excluded.at
              WHERE excluded.at>at",
             params![id, message, text, at],
+        )?;
+    }
+    for (name, about, pack, at) in brought {
+        restored.execute(
+            "INSERT INTO skills(name,about,pack,at) VALUES(?1,?2,?3,?4)
+             ON CONFLICT(name) DO UPDATE SET about=excluded.about, pack=excluded.pack, at=excluded.at
+             WHERE excluded.at>at",
+            params![name, about, pack, at],
         )?;
     }
     store::sends::restore_history(directory, live, &mut restored)
@@ -466,6 +477,19 @@ fn notes(database: &Path) -> rusqlite::Result<Vec<Note>> {
         return Ok(Vec::new());
     }
     db.prepare("SELECT id,message_id,text,at FROM remembered")?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
+        .collect()
+}
+
+/// The skills brought here or taken away again, by the same rule.
+type Brought = (String, String, Option<Vec<u8>>, i64);
+fn skills(database: &Path) -> rusqlite::Result<Vec<Brought>> {
+    let db = Connection::open_with_flags(database, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    let table = "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name='skills')";
+    if !db.query_row(table, [], |r| r.get(0))? {
+        return Ok(Vec::new());
+    }
+    db.prepare("SELECT name,about,pack,at FROM skills")?
         .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
         .collect()
 }

@@ -37,7 +37,7 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
 /// The folders of a job. No tool sees anything else.
-const FOLDERS: [&str; 4] = ["attached", "results", "out", "work"];
+const FOLDERS: [&str; 5] = ["attached", "results", "out", "work", "skills"];
 const PICTURES: [&str; 8] = ["png", "jpg", "jpeg", "gif", "heic", "tif", "tiff", "webp"];
 const ZIPPED: [&str; 3] = ["docx", "xlsx", "pptx"];
 /// Endings of files that macOS runs or installs when they are opened.

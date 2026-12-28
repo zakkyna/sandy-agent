@@ -90,6 +90,19 @@ pub struct ControlMemory {
     pub text: String,
 }
 
+/// Tells which skills there are. With `keep` Sandy first copies those with these
+/// names as they are now, and lets go of the others it has. It has no command id:
+/// repeating one is harmless.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ControlSkills {
+    pub protocol: ProtocolVersion,
+    pub operation: String,
+    pub authority_generation: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub keep: Option<Vec<String>>,
+}
+
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum ScheduleControl {

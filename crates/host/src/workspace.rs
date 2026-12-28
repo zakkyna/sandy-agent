@@ -1,5 +1,6 @@
 use crate::brains::{Connect, Connection};
 use crate::files::artifacts::{Files, private_dir};
+use crate::skills;
 use crate::store::{Response, Store};
 use crate::tools::search::READERS;
 use crate::writing::Writing;
@@ -13,7 +14,7 @@ use sandy_core::protocol::{
     decode_request,
 };
 use sandy_core::protocol_chat::{
-    BrainControl, BrainState, ChatView, ControlReview, ReviewControl, SearchView,
+    BrainControl, BrainState, ChatView, ControlReview, ReviewControl, SearchView, SkillView,
 };
 use sandy_core::work::state::WorkState;
 use sha2::{Digest, Sha256};
@@ -372,6 +373,54 @@ impl Workspace {
             },
         }
     }
+    /// The skills on this computer and those Sandy has, after it kept these. One that
+    /// could not be read is told as not kept.
+    fn skills(&self, keep: Option<&[String]>) -> Result<Vec<SkillView>, RefusalCode> {
+        let home = self.connection.home();
+        let found = home.map(|home| skills::find(&home)).unwrap_or_default();
+        if let Some(keep) = keep {
+            let now = self.clock.now();
+            let wanted = |name: &str| keep.iter().any(|one| one.eq_ignore_ascii_case(name));
+            for (name, _) in self
+                .store
+                .skills()?
+                .iter()
+                .filter(|(name, _)| !wanted(name))
+            {
+                self.store.remove_skill(name, now)?;
+            }
+            for one in found.iter().filter(|one| wanted(&one.name) && !one.too_big) {
+                if let Ok(pack) = skills::pack(&one.folder) {
+                    self.store.keep_skill(&one.name, &one.about, &pack, now)?;
+                }
+            }
+        }
+        let kept = self.store.skills()?;
+        let is_kept = |name: &str| kept.iter().any(|(one, _)| one.eq_ignore_ascii_case(name));
+        let mut all: Vec<_> = found
+            .iter()
+            .map(|one| SkillView {
+                name: one.name.clone(),
+                about: one.about.clone(),
+                kept: is_kept(&one.name),
+                too_big: one.too_big,
+            })
+            .collect();
+        // Its own copy stays when the original is gone.
+        for (name, about) in &kept {
+            if !all.iter().any(|one| one.name.eq_ignore_ascii_case(name)) {
+                all.push(SkillView {
+                    name: name.clone(),
+                    about: about.clone(),
+                    kept: true,
+                    too_big: false,
+                });
+            }
+        }
+        all.sort_by_key(|one| one.name.to_lowercase());
+        Ok(all)
+    }
+
     fn chat(&self, session: &Session, channel_id: String) -> Result<ChatView, RefusalCode> {
         // Read first: the answer is in the turns before its words are gone here.
         let writing = self.writing.shown();
@@ -434,6 +483,10 @@ impl Workspace {
             })
             .collect();
         let memory = self.store.memory()?;
+        let skills = match &*session.device {
+            "local" => Some(self.store.skills()?.len() as u32),
+            _ => None,
+        };
         // A device compares revisions to see whether its view changed.
         let tool_setups = self.store.tool_setups(&channel_id)?;
         let (simulated_sends, send_held) = self.store.simulations(&channel_id)?;
@@ -449,6 +502,7 @@ impl Workspace {
             && schedules.is_empty()
             && ways.is_empty()
             && memory.is_empty()
+            && skills.is_none_or(|skills| skills == 0)
         {
             "0".into()
         } else {
@@ -460,6 +514,7 @@ impl Workspace {
                 &schedules,
                 &ways,
                 &memory,
+                &skills,
                 &tool_setups,
                 &simulated_sends,
                 send_held,
@@ -477,6 +532,7 @@ impl Workspace {
             schedules,
             ways,
             memory: Some(memory),
+            skills,
             simulated_sends,
             send_held,
             tool_setups,
@@ -951,6 +1007,24 @@ impl Workspace {
                     Ok(chat) => Reply::Chat {
                         protocol: PROTOCOL,
                         chat,
+                    },
+                    Err(code) => Reply::refused(code),
+                }
+            }
+            Ok(Request::ControlSkills(request)) => {
+                let result = (|| {
+                    self.store
+                        .authorize(session, &request.authority_generation)?;
+                    // What is on this computer is for who sits at it.
+                    if session.device != "local" {
+                        return Err(RefusalCode::Unavailable);
+                    }
+                    self.skills(request.keep.as_deref())
+                })();
+                match result {
+                    Ok(skills) => Reply::Skills {
+                        protocol: PROTOCOL,
+                        skills,
                     },
                     Err(code) => Reply::refused(code),
                 }

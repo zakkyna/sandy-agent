@@ -1,6 +1,6 @@
 //! The chat as the person sees it.
 use super::*;
-use crate::agent::{KEEP_WAY, LOOK_BACK, REMEMBER, SCHEDULE, WAIT};
+use crate::agent::{KEEP_WAY, LOOK_BACK, REMEMBER, SCHEDULE, USE_SKILL, WAIT};
 use crate::names::one_name;
 use crate::store::journal::{COMPARE, FOUND, LEFT_OUT, LOOKED, NO_CLOSING, SINCE};
 use crate::store::questions::{add, open_questions, sent, sources, web_view};
@@ -78,7 +78,24 @@ fn activity(name: &str) -> Option<Kind> {
 /// The tools that touch nothing of the person's, as JSON. What is to be seen of
 /// them has a place of its own.
 fn own_tools() -> String {
-    serde_json::json!([SCHEDULE, KEEP_WAY, sends::TOOL, WAIT, REMEMBER, LOOK_BACK]).to_string()
+    serde_json::json!([
+        SCHEDULE,
+        KEEP_WAY,
+        sends::TOOL,
+        WAIT,
+        REMEMBER,
+        LOOK_BACK,
+        USE_SKILL
+    ])
+    .to_string()
+}
+
+/// The skills the answer was made with.
+fn used(db: &Connection, work: &str) -> Result<Vec<String>, RefusalCode> {
+    let sql = "SELECT DISTINCT json_extract(arguments,'$.name') FROM calls WHERE work_id=?1 AND tool=?2 AND refused=0 AND json_type(arguments,'$.name')='text' ORDER BY step,ordinal";
+    let mut used = err(db.prepare(sql))?;
+    let used = err(used.query_map([work, USE_SKILL], |r| r.get(0)))?;
+    err(used.collect())
 }
 
 /// What ran, from the journal: one entry for each kind, without the internet,
@@ -407,6 +424,7 @@ impl Store {
                         text,
                         did: did(&db, &work_id, &files)?,
                         files,
+                        skills: used(&db, &work_id)?,
                         left_out: left_out
                             .iter()
                             .flat_map(|names| names.lines())

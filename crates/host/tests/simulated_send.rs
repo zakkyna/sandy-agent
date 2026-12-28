@@ -575,6 +575,7 @@ fn downgrade_to_schema_13(desk: &mut Desk) {
          DROP TABLE IF EXISTS guest_sends;
          DROP TABLE IF EXISTS memory;
          DROP TABLE IF EXISTS remembered;
+         DROP TABLE IF EXISTS skills;
          ALTER TABLE work DROP COLUMN waits_for;
          ALTER TABLE messages DROP COLUMN research;
          DROP TABLE simulated_sends;

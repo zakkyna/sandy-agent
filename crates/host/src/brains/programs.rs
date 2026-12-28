@@ -235,6 +235,11 @@ impl Connection {
         Ok(())
     }
 
+    /// Where the person's own skills are looked for.
+    pub(crate) fn home(&self) -> Option<PathBuf> {
+        self.inner.home()
+    }
+
     /// A test stands a computer of its own in the place of this one.
     #[doc(hidden)]
     pub fn on_computer(&self, home: PathBuf, root: PathBuf) {

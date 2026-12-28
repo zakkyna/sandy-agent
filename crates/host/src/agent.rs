@@ -10,7 +10,9 @@ pub(crate) use recall::{LOOK_BACK, REMEMBER};
 mod research;
 mod review;
 mod simulation;
+mod skills;
 use crate::store::sends::TOOL as SIMULATE_SEND;
+pub(crate) use skills::USE_SKILL;
 
 use crate::names::one_name;
 use crate::store::guest::{Claim, Said, Talk};
@@ -78,7 +80,7 @@ const EMPTY_REPLY: &str = "Your last reply had nothing in it. Go on and give an 
 const MAX_DEPTH: usize = 5;
 const MAX_FOLDER_BYTES: usize = 80;
 /// The folders of a job folder, which the person does not know of.
-pub(crate) const INNER: [&str; 4] = ["attached/", "results/", "work/", "out/"];
+pub(crate) const INNER: [&str; 5] = ["attached/", "results/", "work/", "out/", "skills/"];
 
 /// The tool with which Sandy proposes something for the clock.
 pub(crate) const SCHEDULE: &str = "schedule";
@@ -1719,6 +1721,8 @@ impl Turn<'_> {
         }
         let memory = self.workspace.store.memory();
         let memory = memory.map_err(|_| Trouble::Broken)?;
+        let skills = self.workspace.store.skills();
+        let skills = skills.map_err(|_| Trouble::Broken)?;
         if !unread.is_empty() {
             notes.push(Entry::Sandy(format!(
                 "These files of this chat are unreadable and not in the job folder: {}",
@@ -1739,7 +1743,9 @@ impl Turn<'_> {
                 .map_or(0, |at| at + 1);
             // What a small brain has no room for would take the request with it.
             let known = (!memory.is_empty() && !fit.tight).then(|| known(&memory));
-            talk.splice(at..at, known.into_iter().chain(notes.iter().cloned()));
+            let skills = (!skills.is_empty() && !fit.tight).then(|| skills::listed(&skills));
+            let known = known.into_iter().chain(skills);
+            talk.splice(at..at, known.chain(notes.iter().cloned()));
             Ok((talk, gone))
         };
         let writing = &self.workspace.writing;
@@ -1955,6 +1961,9 @@ impl Turn<'_> {
         if self.left.get() > 0 {
             specs.push(recall::look_back_spec());
         }
+        if !self.workspace.store.skills()?.is_empty() {
+            specs.push(skills::spec());
+        }
         if self.workspace.store.planned_for(&self.job.id)?.is_none() {
             specs.push(recall::remember_spec());
             if !self.workspace.store.send_held()? {
@@ -2093,7 +2102,10 @@ impl Turn<'_> {
                     (outcome, Vec::new(), None)
                 }
                 Verdict::Run
-                    if matches!(&*row.call.tool, SCHEDULE | KEEP_WAY | REMEMBER | LOOK_BACK) =>
+                    if matches!(
+                        &*row.call.tool,
+                        SCHEDULE | KEEP_WAY | REMEMBER | LOOK_BACK | USE_SKILL
+                    ) =>
                 {
                     let now = self.workspace.clock.now();
                     let at = (step.seq, row.ordinal);
@@ -2106,6 +2118,7 @@ impl Turn<'_> {
                     let outcome = match &*row.call.tool {
                         REMEMBER => self.remember(&row.call)?,
                         LOOK_BACK => self.look_back(&row.call, paths)?,
+                        USE_SKILL => self.use_skill(&row.call)?,
                         _ => self.offer(&row.call)?,
                     };
                     (outcome, Vec::new(), None)
