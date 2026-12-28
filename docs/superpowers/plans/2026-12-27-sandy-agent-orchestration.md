@@ -41,9 +41,9 @@ One remaining shared request must not be spent twice. A late worker must not rep
 What it means is written in the [specification](../../../SANDY-AGENT.md#one-chat-several-tasks). It is separate from splitting one request among several agents, which stays in steps 4 and 5.
 
 - [x] Host: three workers, one job each, live words for each job, waiting for an earlier task, files kept apart, Stop for one task. Tests in `crates/host/tests/parallel.rs`.
-- [ ] App: every task shows its own state and its own Stop. A list beside the chat, or behind one line on a phone.
+- [x] App: every task shows its own state and its own Stop. A list beside the chat, or behind one line where there is no room. Tests in `app/test/tasks_test.dart`. Not yet seen with real answers in the running app.
 - [ ] Try it with a real connected brain. Measure how often it waits when it should and when it should not, in both languages. The tests use prepared answers and say nothing about that. A first look on 28 December 2026: Nvidia's free `nemotron-3-nano-omni-30b-a3b-reasoning` got Sandy's own instructions, note and tool with eight made-up requests, four in each language, and one try each. It waited for the right task in the four that needed one and never in the other four. This was a bare request to the model, not a run of Sandy, and eight are few.
-- [ ] The free AI without an account answers its messages one after another. Decide after the first try by a person whether that has to change.
+- [x] The free AI without an account works on its messages side by side too, since a person without an account would otherwise not have this at all. It is told the first words of the earlier free messages without an answer and can ask to wait for one. That message then leaves once more, to the same services. On 28 December 2026 three made-up messages at once went through the host to the real services, once in each language. In both, the third corrected the first. It waited, and its answer built on the first one. All three were done after 95.7 seconds in Indonesian and 12.4 in English. One run each.
 
 ## M3 implementation order
 
