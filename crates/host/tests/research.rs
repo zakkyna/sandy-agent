@@ -18,12 +18,13 @@ use std::time::Duration;
 
 const RATE: &str = "https://www.bank.example/kurs";
 
+type Research = dyn Fn(&str) -> String + Send + Sync;
 type Answer = dyn Fn(&str, &[Entry]) -> Result<Step, Trouble> + Send + Sync;
 
 /// Answers by what is asked. `own` is its own research, when it has one.
 struct Talker {
     answer: Box<Answer>,
-    own: Option<Box<dyn Fn(&str) -> String + Send + Sync>>,
+    own: Option<Box<Research>>,
     offered: Mutex<Vec<Vec<String>>>,
 }
 
@@ -105,7 +106,7 @@ fn internet() -> Bench {
     Bench::running(|_, call, _| {
         let mut outcome = done("1 dolar 16.250 rupiah", &[]);
         if let Outcome::Done { web, .. } = &mut outcome {
-            *web = Some(Web {
+            *web = Some(Box::new(Web {
                 words: call.arguments["words"].as_str().map(String::from),
                 asked: vec!["Parallel".into()],
                 pages: vec![Page {
@@ -113,7 +114,7 @@ fn internet() -> Bench {
                     title: "Kurs hari ini".into(),
                 }],
                 ..Web::default()
-            });
+            }));
         }
         (call.tool == "search_web").then_some(outcome)
     })

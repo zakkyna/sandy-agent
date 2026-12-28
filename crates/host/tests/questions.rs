@@ -45,7 +45,7 @@ fn page(address: &str, title: &str) -> Page {
 fn went_out(text: &str, web: Web) -> Outcome {
     let mut outcome = done(text, &[]);
     if let Outcome::Done { web: into, .. } = &mut outcome {
-        *into = Some(web);
+        *into = Some(Box::new(web));
     }
     outcome
 }

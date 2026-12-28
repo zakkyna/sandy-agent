@@ -496,6 +496,6 @@ pub(super) fn done(text: String, web: Web) -> Outcome {
         pictures: Vec::new(),
         made: Vec::new(),
         unread: Vec::new(),
-        web: Some(web),
+        web: Some(Box::new(web)),
     }
 }

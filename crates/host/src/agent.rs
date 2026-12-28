@@ -2095,7 +2095,7 @@ impl Turn<'_> {
                             }
                         }
                         files.extend(made.iter().cloned());
-                        web = sent.clone().or_else(|| sends.clone());
+                        web = sent.as_deref().cloned().or_else(|| sends.clone());
                         // No site that was asked is left out for not answering.
                         if let (Some(web), Some(sends)) = (&mut web, sends)
                             && web.hosts.is_empty()

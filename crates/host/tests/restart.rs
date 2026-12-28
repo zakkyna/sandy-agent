@@ -581,6 +581,7 @@ fn a_workspace_of_the_version_before_opens_with_its_files() {
          ALTER TABLE pictures DROP COLUMN name; ALTER TABLE calls DROP COLUMN unread;
          ALTER TABLE calls DROP COLUMN web; DROP TABLE questions; DROP TABLE lasting;
          ALTER TABLE work DROP COLUMN taken; ALTER TABLE messages DROP COLUMN pace;
+         ALTER TABLE messages DROP COLUMN research;
          ALTER TABLE steps DROP COLUMN thought;
          ALTER TABLE work DROP COLUMN billing_unknown;
          ALTER TABLE work DROP COLUMN stopped_writing;

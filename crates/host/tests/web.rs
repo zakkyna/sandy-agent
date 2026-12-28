@@ -85,7 +85,7 @@ impl Desk {
                 text,
                 web: Some(web),
                 ..
-            } => (text, web),
+            } => (text, *web),
             other => panic!("{tool}: {other:?}"),
         }
     }

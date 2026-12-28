@@ -249,7 +249,7 @@ pub enum Outcome {
         unread: Vec<String>,
         /// What went over the internet. Always there when anything did, also
         /// when nothing came of it, and for a search that could not be made.
-        web: Option<Web>,
+        web: Option<Box<Web>>,
     },
     /// It did not run, and nothing left this computer. In words for the brain.
     Refused(String),

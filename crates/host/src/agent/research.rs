@@ -224,7 +224,7 @@ impl Look<'_> {
             && let (Some(web), Some(last)) = (web.take(), self.web.more.last_mut())
         {
             let hosts = std::mem::take(&mut last.hosts);
-            *last = web;
+            *last = *web;
             if last.hosts.is_empty() {
                 last.hosts = hosts;
             }

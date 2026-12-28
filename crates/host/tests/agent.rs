@@ -587,7 +587,7 @@ fn what_a_call_did_on_the_internet_stands_in_the_journal() {
             pictures: Vec::new(),
             made: Vec::new(),
             unread: Vec::new(),
-            web: (call.id == "c1").then(|| did.clone()),
+            web: (call.id == "c1").then(|| Box::new(did.clone())),
         })
     });
     let brain = Prepared::new([run("c1"), run("c2"), say("16,250.")]);
