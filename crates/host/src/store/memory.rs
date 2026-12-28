@@ -71,7 +71,7 @@ impl Store {
                 });
             }
         }
-        let sql = "SELECT id,message_id,text,at FROM remembered WHERE text<>'' ORDER BY at,id";
+        let sql = "SELECT id,message_id,text,at FROM remembered WHERE text<>'' ORDER BY at,rowid";
         let mut noted = err(db.prepare(sql))?;
         let noted = err(noted.query_map([], |r| {
             Ok(MemoryView {
