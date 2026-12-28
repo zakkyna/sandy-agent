@@ -11,6 +11,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'backups.dart';
+import 'brand.dart';
 import 'catalog.dart';
 import 'chat.dart';
 import 'client.dart';
@@ -1054,6 +1055,13 @@ class GeneralScreenState extends State<GeneralScreen>
     } catch (_) {
       // The sentence stays.
     }
+  }
+
+  String? get _finishedReply {
+    final latest = _chat.turns.lastOrNull;
+    return latest?.work?.state == 'finished' && latest?.reply != null
+        ? latest?.messageId
+        : null;
   }
 
   /// The message Sandy works on.
@@ -2468,7 +2476,12 @@ class GeneralScreenState extends State<GeneralScreen>
         color: c.surface,
         border: Border(bottom: BorderSide(color: c.line)),
       ),
-      child: Row(
+      child: SandyHeader(
+        settings: widget.settings,
+        store: widget.store,
+        listening: _speaking == Speaking.listening,
+        working: _noHelper == null ? _running?.messageId : null,
+        finished: _finishedReply,
         children: [
           Semantics(
             header: true,

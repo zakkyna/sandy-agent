@@ -28,6 +28,8 @@ dev_dependencies:
 flutter:
   uses-material-design: true
   generate: true
+  assets:
+    - assets/sandy.png
   fonts:
     - family: Atkinson
       fonts:
