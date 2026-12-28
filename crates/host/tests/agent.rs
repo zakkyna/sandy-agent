@@ -113,11 +113,11 @@ fn a_made_file_is_handed_over_with_what_was_done() {
     );
     let shown = brain.shown.lock().unwrap();
     assert_eq!(
-        shown[0],
-        [Entry::Person {
+        shown[0][0],
+        Entry::Person {
             text: "Split the costs".into(),
             files: vec!["attached/notes.txt".into()]
-        }]
+        }
     );
     assert_eq!(last_outcome(&shown[1]), &done("taxi 10", &[]));
     assert_eq!(desk.folders(), 0);
@@ -455,7 +455,9 @@ fn a_changed_original_stops_the_job() {
     assert_eq!(turn["reply"], Value::Null);
     assert_eq!(desk.control(0, "resume")["status"], "ok");
     assert_eq!(state(&work(&desk, 0, &brain, &tools)).0, "finished");
-    assert_eq!(brain.shown.lock().unwrap()[2].len(), 1, "it starts over");
+    let again = &brain.shown.lock().unwrap()[2];
+    let call = again.iter().any(|entry| matches!(entry, Entry::Call(_)));
+    assert!(!call, "it starts over");
 }
 
 // Fault: a made file does not open.
@@ -950,7 +952,11 @@ fn old_huge_turns_are_cut_from_the_first_request_but_the_newest_stay() {
     );
     let all = format!("{first:?}");
     assert!(all.contains("req-3") && all.contains("ans-3"));
-    assert!(!all.contains("req-0") && !all.contains("ans-0"));
+    // Only its first words are named, so that it can be looked up.
+    let person = |entry: &&Entry| matches!(entry, Entry::Person { .. });
+    let asked = format!("{:?}", first.iter().filter(person).collect::<Vec<_>>());
+    assert!(all.contains("): req-0") && !asked.contains("req-0"));
+    assert!(!all.contains("ans-0"));
 }
 
 // Fault: a plain text conversation had no shorter retry when it did not fit.
@@ -1420,11 +1426,11 @@ fn an_attached_name_the_disk_refuses_is_replaced() {
     assert_eq!(state(&turn), ("finished", ""));
     let shown = brain.shown.lock().unwrap();
     assert_eq!(
-        shown[0],
-        [Entry::Person {
+        shown[0][0],
+        Entry::Person {
             text: "Read it".into(),
             files: vec!["attached/file.txt".into()]
-        }]
+        }
     );
     assert_eq!(last_outcome(&shown[1]), &done("taxi 10", &[]));
 }
@@ -2410,7 +2416,7 @@ fn a_call_that_cannot_run_says_why() {
     };
     assert_eq!(
         words(1),
-        "There is no such tool. The tools are: read_file, write_file, run_program, send_mail, search_web, open_address, post_form, simulate_send, schedule, keep_way."
+        "There is no such tool. The tools are: read_file, write_file, run_program, send_mail, search_web, open_address, post_form, remember, simulate_send, schedule, keep_way."
     );
     let tail = &unread[unread.len() - 80..];
     assert_eq!(
