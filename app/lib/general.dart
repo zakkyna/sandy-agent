@@ -2597,7 +2597,8 @@ class GeneralScreenState extends State<GeneralScreen>
               (ready ? scale.scale(32) : 0) +
               (shortLanguage ? 0 : width(t.language, text.labelLarge))
         : labels;
-    final showCaption = room + caption + (narrow ? 32 : 48) <= box.maxWidth;
+    final showCaption =
+        room + caption + (narrow ? scale.scale(32) : 48) <= box.maxWidth;
     return Container(
       constraints: const BoxConstraints(minHeight: 60),
       padding: EdgeInsetsDirectional.fromSTEB(
@@ -3781,6 +3782,11 @@ class GeneralScreenState extends State<GeneralScreen>
                 .copyWith(color: c.onAccent),
             backgroundColor: c.accent,
             side: BorderSide.none,
+            deleteIcon: const Icon(
+              Icons.close,
+              size: 18,
+              applyTextScaling: true,
+            ),
             deleteIconColor: c.onAccent,
             deleteButtonTooltipMessage: t.researchStop,
             onDeleted: () => setState(() => _research = false),

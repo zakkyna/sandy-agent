@@ -10,6 +10,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'draft.dart';
 import 'l10n/app_localizations.dart';
+import 'menus.dart';
 import 'paste.dart';
 import 'ports.dart';
 import 'theme.dart';
@@ -1258,57 +1259,63 @@ class Composer extends StatelessWidget {
                 tapTargetSize: MaterialTapTargetSize.shrinkWrap,
               ),
             ),
-            child: LayoutBuilder(
-              key: const Key('toolbar'),
-              builder: (context, room) {
-                final start = Wrap(spacing: 4, runSpacing: 4, children: tools);
-                final last = Row(
-                  mainAxisSize: MainAxisSize.min,
-                  spacing: 8,
-                  children: [
-                    ...end,
-                    // A long word in large text wraps rather than overflow.
-                    Flexible(
-                      child: FilledButton(
-                        key: const Key('send'),
-                        style: FilledButton.styleFrom(
-                          minimumSize: Size(64, target),
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 20,
-                            vertical: 8,
-                          ),
-                          visualDensity: VisualDensity.standard,
-                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                        ),
-                        onPressed: onSend,
-                        child: Text(sendLabel),
-                      ),
-                    ),
-                  ],
-                );
-                if (twoRows(context, room.maxWidth)) {
-                  return Column(
+            child: BoxBar(
+              child: LayoutBuilder(
+                key: const Key('toolbar'),
+                builder: (context, room) {
+                  final start = Wrap(
                     spacing: 4,
+                    runSpacing: 4,
+                    children: tools,
+                  );
+                  final last = Row(
+                    mainAxisSize: MainAxisSize.min,
+                    spacing: 8,
                     children: [
-                      Align(
-                        alignment: AlignmentDirectional.centerStart,
-                        child: start,
-                      ),
-                      Align(
-                        alignment: AlignmentDirectional.centerEnd,
-                        child: last,
+                      ...end,
+                      // A long word in large text wraps rather than overflow.
+                      Flexible(
+                        child: FilledButton(
+                          key: const Key('send'),
+                          style: FilledButton.styleFrom(
+                            minimumSize: Size(64, target),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 20,
+                              vertical: 8,
+                            ),
+                            visualDensity: VisualDensity.standard,
+                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                          ),
+                          onPressed: onSend,
+                          child: Text(sendLabel),
+                        ),
                       ),
                     ],
                   );
-                }
-                return Row(
-                  children: [
-                    Expanded(child: start),
-                    const SizedBox(width: 4),
-                    last,
-                  ],
-                );
-              },
+                  if (twoRows(context, room.maxWidth)) {
+                    return Column(
+                      spacing: 4,
+                      children: [
+                        Align(
+                          alignment: AlignmentDirectional.centerStart,
+                          child: start,
+                        ),
+                        Align(
+                          alignment: AlignmentDirectional.centerEnd,
+                          child: last,
+                        ),
+                      ],
+                    );
+                  }
+                  return Row(
+                    children: [
+                      Expanded(child: start),
+                      const SizedBox(width: 4),
+                      last,
+                    ],
+                  );
+                },
+              ),
             ),
           ),
         ),

@@ -1206,12 +1206,12 @@ void main() {
     for (final (language, says) in const [
       (
         'en-US',
-        'Sandy searches without asking again. The words go to Parallel or Exa, '
+        'Without asking again. The words go to Parallel or Exa, '
             'who may keep and learn from them',
       ),
       (
         'id-ID',
-        'Sandy mencari tanpa bertanya lagi. Kata-kata dikirim ke Parallel atau '
+        'Tanpa bertanya lagi. Kata-kata dikirim ke Parallel atau '
             'Exa, yang boleh menyimpan dan mempelajarinya',
       ),
     ]) {

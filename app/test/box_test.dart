@@ -12,6 +12,7 @@ import 'package:sandy/composer.dart';
 import 'package:sandy/draft.dart';
 import 'package:sandy/fixtures.dart';
 import 'package:sandy/general.dart';
+import 'package:sandy/plus.dart';
 import 'package:sandy/ports.dart';
 import 'package:sandy/progress.dart';
 import 'package:sandy/saved.dart';
@@ -411,7 +412,7 @@ void main() {
     ) async {
       await open(tester);
       await press(tester, 'add');
-      expect(find.text('Sandy has not made a file here yet'), findsOneWidget);
+      expect(find.text('None yet'), findsOneWidget);
       await tester.tap(byKey('menu-results'));
       await tester.pumpAndSettle();
       expect(byKey('menu-back'), findsNothing);
@@ -590,6 +591,58 @@ void main() {
       }
     }
   });
+
+  // Owner, 28 December 2026: letters grow to one and a half times at most, and
+  // the signs with them. The plus menu covered Send and hid who gets the words.
+  testWidgets('the largest letters leave a phone in order', (tester) async {
+    addTearDown(tester.platformDispatcher.clearAllTestValues);
+    for (final language in ['en-US', 'id-ID']) {
+      for (final (scale, size) in [
+        (1.0, const Size(390, 844)),
+        (1.3, const Size(390, 844)),
+        (2.0, const Size(390, 844)),
+        (3.0, const Size(390, 844)),
+      ]) {
+        final reason = '$language x$scale';
+        tester.platformDispatcher.textScaleFactorTestValue = scale;
+        await open(tester, language: language, size: size);
+        host.search = {
+          'state': 'on',
+          'readers': ['Parallel', 'Exa'],
+          'research': true,
+        };
+        host.show();
+        await tester.pump();
+        await tester.tap(byKey('add'));
+        await tester.pumpAndSettle();
+        final row = byKey('search-switch');
+        final grown = scale > 1.5 ? 1.5 : scale;
+        expect(
+          MediaQuery.textScalerOf(tester.element(row)).scale(10),
+          closeTo(10 * grown, .01),
+          reason: reason,
+        );
+        expect(
+          tester
+              .getSize(find.descendant(of: row, matching: find.byType(Icon)))
+              .height,
+          closeTo(20 * grown, .01),
+          reason: reason,
+        );
+        final menu = Scrollable.of(tester.element(row));
+        expect(menu.position.maxScrollExtent, 0, reason: reason);
+        final panel = tester.getRect(find.byType(PlusMenu));
+        for (final key in ['add', 'send']) {
+          expect(
+            panel.overlaps(tester.getRect(byKey(key))),
+            isFalse,
+            reason: '$reason $key',
+          );
+        }
+        await tester.pumpWidget(const SizedBox());
+      }
+    }
+  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
 
   // Use: two messages are on the screen, one worked on and one waiting. Two
   // buttons that both say Stop do not say which stops what.

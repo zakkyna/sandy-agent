@@ -96,6 +96,30 @@ class MenuPanel extends StatelessWidget {
   }
 }
 
+/// The bar of the box. Its menus open under all of it, also where large letters
+/// put Send on a row of its own.
+class BoxBar extends StatelessWidget {
+  const BoxBar({super.key, required this.child});
+  final Widget child;
+
+  /// How much of the bar is lower than what [part] built.
+  static double under(BuildContext part) {
+    RenderBox? bar;
+    part.visitAncestorElements((element) {
+      if (element.widget is! BoxBar) return true;
+      bar = element.findRenderObject() as RenderBox?;
+      return false;
+    });
+    final own = part.findRenderObject() as RenderBox?;
+    if (bar == null || own == null) return 0;
+    return bar!.size.height -
+        own.localToGlobal(Offset(0, own.size.height), ancestor: bar).dy;
+  }
+
+  @override
+  Widget build(BuildContext context) => child;
+}
+
 /// A button in the bar of the box with its menu.
 class BoxMenu extends StatelessWidget {
   const BoxMenu({
@@ -124,11 +148,11 @@ class BoxMenu extends StatelessWidget {
     controller: controller,
     onOpen: onMoved,
     onClose: onMoved,
-    overlayBuilder: (context, info) => MenuPanel(
+    overlayBuilder: (_, info) => MenuPanel(
       info,
       width: MediaQuery.textScalerOf(context).scale(380),
       // The bar and the border of the box lie between.
-      gap: 13.5,
+      gap: 13.5 + BoxBar.under(context),
       down: down,
       needs: needs,
       child: Builder(builder: content),

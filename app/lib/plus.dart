@@ -323,20 +323,21 @@ class SwitchSign extends StatelessWidget {
   Widget build(BuildContext context) {
     final c = SandyColors.of(context);
     final still = MediaQuery.disableAnimationsOf(context);
+    final scale = MediaQuery.textScalerOf(context);
     return AnimatedContainer(
       duration: still ? Duration.zero : motionDuration,
       curve: motionCurve,
-      width: 36,
-      height: 22,
-      padding: const EdgeInsets.all(3),
+      width: scale.scale(36),
+      height: scale.scale(22),
+      padding: EdgeInsets.all(scale.scale(3)),
       alignment: on ? Alignment.centerRight : Alignment.centerLeft,
       decoration: BoxDecoration(
         color: on ? c.accent : c.muted,
-        borderRadius: BorderRadius.circular(11),
+        borderRadius: BorderRadius.circular(scale.scale(11)),
       ),
       child: Container(
-        width: 16,
-        height: 16,
+        width: scale.scale(16),
+        height: scale.scale(16),
         decoration: BoxDecoration(color: c.raised, shape: BoxShape.circle),
       ),
     );
