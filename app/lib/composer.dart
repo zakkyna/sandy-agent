@@ -1261,16 +1261,10 @@ class Composer extends StatelessWidget {
             child: LayoutBuilder(
               key: const Key('toolbar'),
               builder: (context, room) {
-                // A phone needs every point for one row.
-                final tight = room.maxWidth < 400;
-                final start = Wrap(
-                  spacing: tight ? 0 : 4,
-                  runSpacing: 4,
-                  children: tools,
-                );
+                final start = Wrap(spacing: 4, runSpacing: 4, children: tools);
                 final last = Row(
                   mainAxisSize: MainAxisSize.min,
-                  spacing: tight ? 0 : 8,
+                  spacing: 8,
                   children: [
                     ...end,
                     // A long word in large text wraps rather than overflow.
@@ -1279,8 +1273,8 @@ class Composer extends StatelessWidget {
                         key: const Key('send'),
                         style: FilledButton.styleFrom(
                           minimumSize: Size(64, target),
-                          padding: EdgeInsets.symmetric(
-                            horizontal: tight ? 16 : 20,
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 20,
                             vertical: 8,
                           ),
                           visualDensity: VisualDensity.standard,
@@ -1310,7 +1304,7 @@ class Composer extends StatelessWidget {
                 return Row(
                   children: [
                     Expanded(child: start),
-                    if (!tight) const SizedBox(width: 4),
+                    const SizedBox(width: 4),
                     last,
                   ],
                 );

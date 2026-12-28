@@ -79,8 +79,7 @@ class PaceButton extends StatelessWidget {
             mainAxisSize: MainAxisSize.min,
             spacing: narrow ? 6 : 8,
             children: [
-              // On a phone the word alone leaves room for the tools beside it.
-              if (!narrow) Icon(paceIcon(careful), size: 20),
+              Icon(paceIcon(careful), size: 20),
               Text(shown),
               const Icon(Icons.keyboard_arrow_down, size: 20),
             ],

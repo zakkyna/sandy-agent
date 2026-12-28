@@ -964,11 +964,13 @@ void main() {
       await tester.pumpAndSettle();
     },
     // Owner (28 December 2026): research, "built in Sandy, and combined".
-    'research': (tester, stage) async {
+    'research-menu': (tester, stage) async {
       stage.host
         ..brain = {'state': 'ready', 'with': 'openrouter'}
         ..search = {..._asking, 'state': 'on', 'research': true}
         ..show();
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('add')));
       await tester.pumpAndSettle();
     },
     'research-on': (tester, stage) async {
@@ -976,7 +978,9 @@ void main() {
         ..search = {..._asking, 'state': 'on', 'research': true}
         ..show();
       await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const Key('research')));
+      await tester.tap(find.byKey(const Key('add')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('research-switch')));
       await tester.pumpAndSettle();
       await tester.enterText(
         find.byKey(const Key('composer')),

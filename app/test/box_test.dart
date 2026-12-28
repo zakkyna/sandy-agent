@@ -159,11 +159,6 @@ void main() {
   // pixel width"), in both languages and with large letters.
   testWidgets('the controls of the box fit a phone', (tester) async {
     addTearDown(tester.platformDispatcher.clearAllTestValues);
-    host.search = {
-      'state': 'on',
-      'readers': ['Parallel', 'Exa'],
-      'research': true,
-    };
     for (final language in ['en-US', 'id-ID']) {
       for (final (width, scale) in [
         (360.0, 1.0),
@@ -177,7 +172,7 @@ void main() {
         final reason = '$language $width x$scale';
         expect(tester.takeException(), isNull, reason: reason);
         final bar = tester.getRect(byKey('toolbar'));
-        for (final key in ['add', 'pace', 'research', 'mic', 'send']) {
+        for (final key in ['add', 'pace', 'mic', 'send']) {
           final at = tester.getRect(byKey(key));
           expect(
             at.left >= bar.left && at.right <= bar.right,
@@ -188,16 +183,6 @@ void main() {
           if (width == 360 && scale == 1) {
             expect(at.center.dy, closeTo(bar.center.dy, 1), reason: key);
           }
-        }
-        if (width == 360 && scale == 1) {
-          // The longer word of the two.
-          await press(tester, 'pace');
-          await press(tester, 'pace-careful');
-          expect(
-            tester.getCenter(byKey('research')).dy,
-            closeTo(tester.getCenter(byKey('send')).dy, 1),
-            reason: reason,
-          );
         }
       }
     }
@@ -593,6 +578,7 @@ void main() {
         host.search = {
           'state': search,
           'readers': ['Parallel', 'Exa'],
+          'research': true,
         };
         host.show();
         await tester.pump();
@@ -799,11 +785,15 @@ void main() {
       host = FakeHost()..search = {...search, 'research': true};
       await open(tester);
       expect(byKey('research-on'), findsNothing);
-      await press(tester, 'research');
+      await press(tester, 'add');
+      await press(tester, 'research-switch');
+      // The menu goes, and the box says that it is on.
+      expect(byKey('research-switch'), findsNothing);
       expect(byKey('research-on'), findsOneWidget);
       if (!sent) {
-        await tester.tap(find.byTooltip('Without research'));
-        await tester.pumpAndSettle();
+        await press(tester, 'add');
+        await press(tester, 'research-switch');
+        expect(byKey('research-on'), findsNothing);
       }
       await say(tester, 'Compare the electric scooters sold here');
       expect(lastSent(host)['research'], sent ? true : null);
@@ -819,7 +809,9 @@ void main() {
     ]) {
       host = FakeHost()..search = without;
       await open(tester);
-      expect(byKey('research'), findsNothing);
+      await press(tester, 'add');
+      expect(byKey('menu-files'), findsOneWidget);
+      expect(byKey('research-switch'), findsNothing);
       await tester.pumpWidget(const SizedBox());
     }
   });

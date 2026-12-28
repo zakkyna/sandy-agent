@@ -3771,22 +3771,20 @@ class GeneralScreenState extends State<GeneralScreen>
         // Research takes its own time.
         if (_paced && !_guest && !(_research && _researchOffered))
           _paceButton(),
-        if (_researchOffered)
-          _research
-              ? InputChip(
-                  key: const Key('research-on'),
-                  avatar: Icon(Icons.travel_explore, size: 18, color: c.accent),
-                  label: Text(t.research),
-                  deleteButtonTooltipMessage: t.researchStop,
-                  onDeleted: () => setState(() => _research = false),
-                )
-              : _tool(
-                  context,
-                  'research',
-                  Icons.travel_explore,
-                  t.research,
-                  () => setState(() => _research = true),
-                ),
+        // Filled, as nothing else beside it is: it is on for this message.
+        if (_research && _researchOffered)
+          InputChip(
+            key: const Key('research-on'),
+            avatar: Icon(Icons.travel_explore, size: 18, color: c.onAccent),
+            label: Text(t.research),
+            labelStyle: Theme.of(context).textTheme.labelLarge!
+                .copyWith(color: c.onAccent),
+            backgroundColor: c.accent,
+            side: BorderSide.none,
+            deleteIconColor: c.onAccent,
+            deleteButtonTooltipMessage: t.researchStop,
+            onDeleted: () => setState(() => _research = false),
+          ),
         if (formats) _formatButton(context),
         if (long)
           _tool(
@@ -3920,6 +3918,15 @@ class GeneralScreenState extends State<GeneralScreen>
             Ref.reference('result', file.fileId, '${file.version}', file.name),
           ]);
         },
+        research: _research,
+        onResearch: !_researchOffered
+            ? null
+            : () {
+                setState(() => _research = !_research);
+                // The box shows that it is on.
+                _plus.close();
+                _focus.requestFocus();
+              },
         search: _chat.search,
         onSearch: _controlSearch,
       ),

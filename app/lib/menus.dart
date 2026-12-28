@@ -126,7 +126,7 @@ class BoxMenu extends StatelessWidget {
     onClose: onMoved,
     overlayBuilder: (context, info) => MenuPanel(
       info,
-      width: MediaQuery.textScalerOf(context).scale(336),
+      width: MediaQuery.textScalerOf(context).scale(380),
       // The bar and the border of the box lie between.
       gap: 13.5,
       down: down,

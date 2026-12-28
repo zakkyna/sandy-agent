@@ -74,11 +74,18 @@ class MenuRow extends StatelessWidget {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text(
-                          label,
-                          style: text.labelLarge!.copyWith(
-                            color: off ? c.muted : c.ink,
-                          ),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                label,
+                                style: text.labelLarge!.copyWith(
+                                  color: off ? c.muted : c.ink,
+                                ),
+                              ),
+                            ),
+                            ?trailing,
+                          ],
                         ),
                         if (detail case final detail?)
                           Text(
@@ -88,10 +95,6 @@ class MenuRow extends StatelessWidget {
                       ],
                     ),
                   ),
-                  if (trailing case final trailing?) ...[
-                    const SizedBox(width: 12),
-                    trailing,
-                  ],
                 ],
               ),
             ),
@@ -114,6 +117,8 @@ class PlusMenu extends StatefulWidget {
     required this.onScreen,
     required this.results,
     required this.onResult,
+    this.research = false,
+    this.onResearch,
     required this.search,
     required this.onSearch,
     this.takesFocus = false,
@@ -128,6 +133,12 @@ class PlusMenu extends StatefulWidget {
   /// Newest first.
   final List<Earlier> results;
   final ValueChanged<MadeFile> onResult;
+
+  /// Whether the next message asks for research.
+  final bool research;
+
+  /// Null where there is no research.
+  final VoidCallback? onResearch;
 
   /// Null from a program that cannot search.
   final Search? search;
@@ -221,7 +232,7 @@ class _PlusMenuState extends State<PlusMenu> {
         focusNode: _first,
         icon: Icons.insert_drive_file_outlined,
         label: t.plusFile,
-        detail: files == null ? t.attachUnavailable : t.plusFileHelp,
+        detail: files == null ? t.attachUnavailable : null,
         onTap: files,
       ),
       if (widget.onPhotos != null)
@@ -229,7 +240,6 @@ class _PlusMenuState extends State<PlusMenu> {
           key: const Key('menu-photos'),
           icon: Icons.image_outlined,
           label: t.plusPhoto,
-          detail: widget.onScreen == null ? t.plusPhotoOnly : t.plusPhotoHelp,
           onTap: widget.onScreen == null
               ? widget.onPhotos
               : () => _show(_Page.photos),
@@ -241,9 +251,19 @@ class _PlusMenuState extends State<PlusMenu> {
         detail: some ? t.plusResultsHelp : t.plusResultsNone,
         onTap: some ? () => _show(_Page.results) : null,
       ),
+      if (widget.onResearch case final onResearch?)
+        MenuRow(
+          key: const Key('research-switch'),
+          icon: Icons.travel_explore,
+          label: t.research,
+          detail: t.researchHelp,
+          toggled: widget.research,
+          trailing: SwitchSign(widget.research),
+          onTap: onResearch,
+        ),
       if (search != null) ...[
         const Padding(
-          padding: EdgeInsets.symmetric(horizontal: 4, vertical: 8),
+          padding: EdgeInsets.symmetric(horizontal: 4, vertical: 4),
           child: Divider(),
         ),
         MenuRow(
