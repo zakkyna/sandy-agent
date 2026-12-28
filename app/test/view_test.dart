@@ -1448,7 +1448,8 @@ void main() {
     for (final language in const ['en-US', 'id-ID']) {
       for (final (size, scale, shown) in [
         for (final size in sizes) (size, 1.0, 4),
-        (const Size(390, 844), 2.0, 1),
+        // One and a half times is the most, which leaves room for two.
+        (const Size(390, 844), 2.0, 2),
         (const Size(900, 500), 1.0, 2),
         (const Size(900, 450), 1.0, 1),
       ]) {
