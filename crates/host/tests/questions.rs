@@ -893,7 +893,9 @@ fn what_went_out_is_said_also_when_the_steps_are_thrown_away() {
     )
     .unwrap();
     work(&desk, &brain, &tools);
-    assert_eq!(brain.shown.lock().unwrap()[12].len(), 1, "it began again");
+    let again = brain.shown.lock().unwrap()[12].clone();
+    let call = again.iter().any(|entry| matches!(entry, Entry::Call(_)));
+    assert!(!call, "it began again");
     assert!(refused(&brain, "o2").contains("The person said no"));
     assert_eq!(tools.ran().len(), 13);
     let web = desk.turn(0)["reply"]["web"].clone();
