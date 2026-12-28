@@ -6,6 +6,7 @@ import 'dart:convert';
 import 'dart:math' as math;
 import 'dart:ui';
 
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
@@ -14,6 +15,7 @@ import 'backups.dart';
 import 'brand.dart';
 import 'catalog.dart';
 import 'chat.dart';
+import 'choice.dart';
 import 'client.dart';
 import 'composer.dart';
 import 'computer.dart' hide submit;
@@ -1071,10 +1073,14 @@ class GeneralScreenState extends State<GeneralScreen>
   /// No AI is connected and one plain message can be tried without one.
   bool get _guest => _chat.brain?.guestOffer != null;
 
-  /// ChatGPT takes no pace, so none is offered and none goes with a request.
+  /// ChatGPT and the programs take no pace, so none is offered and none goes
+  /// with a request.
   bool get _paced =>
       _chat.brain?.status != BrainStatus.ready ||
-      _chat.brain?.maker != BrainMaker.chatgpt;
+      !const {
+        BrainMaker.chatgpt,
+        BrainMaker.installed,
+      }.contains(_chat.brain?.maker);
 
   String? get _paceName => !_paced
       ? null
@@ -1441,6 +1447,10 @@ class GeneralScreenState extends State<GeneralScreen>
 
   /// For who said "not now": the same page, and a yes sends what is written.
   Future<void> _askThenSend(String offer) async {
+    if (_chat.brain?.assistants != null) {
+      if (await _askChoice() && mounted) send();
+      return;
+    }
     final yes = await askGuest(context, browse: widget.ports.browse);
     if (!mounted) return;
     if (yes == false) _laterFree();
@@ -1455,6 +1465,111 @@ class GeneralScreenState extends State<GeneralScreen>
   }
 
   void _laterFree() => _keepFree('');
+
+  /// The programs were asked for, so that it happens once for this window.
+  bool _looked = false;
+
+  /// Only a computer that Sandy itself runs on answers this.
+  Future<void> _lookForAi() => _controlBrain(BrainControl.look);
+
+  /// The page that asks which AI is used: at the first start, and when none of
+  /// the chosen ones can be used any more.
+  bool get _choosing {
+    final brain = _chat.brain;
+    if (brain == null ||
+        (brain.status != BrainStatus.missing &&
+            brain.status != BrainStatus.signedOut) ||
+        _way != null ||
+        _options ||
+        brain.attempt != null ||
+        brain.problem != null) {
+      return false;
+    }
+    final asked = widget.settings.freeAi;
+    final offer = brain.guestOffer;
+    if (offer != null && asked == guestRoute(offer)) return false;
+    return asked != '' || brain.chosen.isNotEmpty;
+  }
+
+  /// Keeps the choice. The one yes also allows searching.
+  Future<bool> _chooseAi(List<Assistant> chosen, {required bool free}) async {
+    final brain = _chat.brain;
+    if (brain == null) return false;
+    if (chosen.isNotEmpty || brain.chosen.isNotEmpty) {
+      await _controlBrain(BrainControl.choose, BrainMaker.installed, chosen);
+      if (!mounted || !listEquals(_chat.brain?.chosen, chosen)) return false;
+    }
+    if (!_keepFree(free ? freeRoute : '')) return false;
+    unawaited(_controlSearch(true));
+    return true;
+  }
+
+  Widget _choice({
+    required bool first,
+    required bool pinned,
+    required Future<bool> Function(List<Assistant>, {required bool free})
+    onChoose,
+    required VoidCallback onLater,
+    required void Function(BrainMaker way) onSignIn,
+  }) {
+    final brain = _chat.brain!;
+    final offer = brain.guestOffer;
+    return AiChoice(
+      brain: brain,
+      free: offer != null || !first,
+      freeOn: (widget.settings.freeAi ?? '').isNotEmpty,
+      first: first,
+      pinned: pinned,
+      onChoose: onChoose,
+      onLater: onLater,
+      onLook: () => unawaited(_lookForAi()),
+      onSignIn:
+          brain.status != BrainStatus.ready && brain.offers(BrainMaker.chatgpt)
+          ? () => onSignIn(BrainMaker.chatgpt)
+          : null,
+      browse: widget.ports.browse,
+    );
+  }
+
+  /// The same page over the chat. Whether something was chosen.
+  Future<bool> _askChoice() async {
+    unawaited(_lookForAi());
+    final first = widget.settings.freeAi == null;
+    final yes = await showDialog<bool>(
+      context: context,
+      builder: (context) => Dialog(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 560),
+          child: Padding(
+            padding: const EdgeInsets.all(24),
+            // What is found comes in while the page is open.
+            child: ListenableBuilder(
+              listenable: _chat,
+              builder: (context, _) => _choice(
+                first: first,
+                pinned: _roomy(context, MediaQuery.sizeOf(context).height),
+                onChoose: (chosen, {required free}) async {
+                  final took = await _chooseAi(chosen, free: free);
+                  if (took && context.mounted) Navigator.of(context).pop(true);
+                  return took;
+                },
+                onLater: () => Navigator.of(context).pop(false),
+                onSignIn: (way) {
+                  Navigator.of(context).pop(false);
+                  setState(() => _way = way);
+                },
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    return yes ?? false;
+  }
+
+  /// Whether the button can stay in view with some of the list above it.
+  bool _roomy(BuildContext context, double height) =>
+      height >= MediaQuery.textScalerOf(context).scale(560);
 
   bool _keepFree(String route) {
     final before = widget.settings.freeAi;
@@ -2625,6 +2740,12 @@ class GeneralScreenState extends State<GeneralScreen>
     return TextFieldTapRegion(
       child: MenuAnchor(
         menuChildren: [
+          if (brain.assistants != null)
+            MenuItemButton(
+              key: const Key('ai-choose'),
+              onPressed: () => unawaited(_askChoice()),
+              child: line(t.aiChoose),
+            ),
           if (choosing(brain) && ways.isNotEmpty)
             for (final way in ways)
               MenuItemButton(
@@ -3224,6 +3345,44 @@ class GeneralScreenState extends State<GeneralScreen>
     final tight = constraints.maxHeight < scale.scale(440);
     final offer = _chat.brain?.guestOffer;
     final asked = widget.settings.freeAi;
+    if (_choosing) {
+      if (!_looked && widget.host != null) {
+        _looked = true;
+        unawaited(Future.microtask(_lookForAi));
+      }
+      if (_chat.brain?.assistants != null) {
+        final wide = math.max(24.0, (constraints.maxWidth - 560) / 2);
+        return Padding(
+          padding: EdgeInsets.fromLTRB(wide, 24, wide, 12),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              ?notice,
+              Flexible(
+                child: _choice(
+                  first: true,
+                  pinned: _roomy(context, constraints.maxHeight),
+                  onChoose: _chooseAi,
+                  onLater: () {
+                    _laterFree();
+                    // Without one, the page would only come back.
+                    if (_chat.brain?.chosen.isNotEmpty ?? false) {
+                      unawaited(
+                        _controlBrain(
+                          BrainControl.choose,
+                          BrainMaker.installed,
+                        ),
+                      );
+                    }
+                  },
+                  onSignIn: (way) => setState(() => _way = way),
+                ),
+              ),
+            ],
+          ),
+        );
+      }
+    }
     if (_freeOnly && asked != '' && asked != guestRoute(offer!)) {
       return SingleChildScrollView(
         padding: EdgeInsets.symmetric(
@@ -4229,6 +4388,7 @@ class GeneralScreenState extends State<GeneralScreen>
   Future<void> _controlBrain(
     BrainControl control, [
     BrainMaker maker = BrainMaker.chatgpt,
+    List<Assistant> assistants = const [],
   ]) async {
     // A host update or Back can withdraw a choice before the next frame or
     // while a sign-in is in flight. A late page must not undo that decision.
@@ -4248,6 +4408,7 @@ class GeneralScreenState extends State<GeneralScreen>
           control,
           authorityGeneration: widget.settings.authorityGeneration,
           with_: maker,
+          assistants: assistants,
         ),
       );
     } on Exception {
@@ -4257,7 +4418,9 @@ class GeneralScreenState extends State<GeneralScreen>
     if (!mounted || reply is! BrainReply) return;
     if (control == BrainControl.signIn && !stillChosen()) return;
     // Changing one's mind goes back to the choice.
-    if (control != BrainControl.signIn) _way = null;
+    if (control != BrainControl.signIn && control != BrainControl.look) {
+      _way = null;
+    }
     _chat.takeBrain(reply.brain);
     _tellConnected();
     // Only the answer to a press opens anything, and only the maker's own page.
@@ -4513,6 +4676,7 @@ class GeneralScreenState extends State<GeneralScreen>
     final t = AppLocalizations.of(context);
     final c = SandyColors.of(context);
     final brain = _chat.brain!;
+    final installed = brain.maker == BrainMaker.installed;
     final style = Theme.of(context).textTheme.bodySmall;
     return MenuAnchor(
       menuChildren: [
@@ -4526,22 +4690,34 @@ class GeneralScreenState extends State<GeneralScreen>
               children: [
                 if (reviewName(brain.maker) case final name?)
                   Text(name, style: style?.copyWith(color: c.ink)),
+                if (installed)
+                  Text(
+                    brain.chosen.map(assistantName).join(', '),
+                    style: style?.copyWith(color: c.ink),
+                  ),
                 Text(t.aiConnected, style: style),
                 if (brain.test) Text(t.usingTest, style: style),
-                if (!brain.test && !brain.free) Text(t.usingPlan, style: style),
+                if (brain.maker == BrainMaker.chatgpt)
+                  Text(t.usingPlan, style: style),
                 AllowanceLines(brain: brain),
               ],
             ),
           ),
         ),
-        if (!brain.test && widget.ports.browse != null)
+        if (brain.assistants != null || installed)
+          MenuItemButton(
+            key: const Key('ai-choose'),
+            onPressed: () => unawaited(_askChoice()),
+            child: Text(t.aiChoose),
+          ),
+        if (!brain.test && !installed && widget.ports.browse != null)
           MenuItemButton(
             key: const Key('usage'),
             onPressed: () =>
                 widget.ports.browse!(brain.free ? freeUsagePage : usagePage),
             child: Text(t.seeUsage),
           ),
-        if (!brain.test)
+        if (!brain.test && !installed)
           MenuItemButton(
             key: const Key('sign-out'),
             onPressed: () => _controlBrain(BrainControl.signOut),

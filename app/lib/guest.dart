@@ -13,6 +13,9 @@ import 'theme.dart';
 /// Where the person reads the terms of the free route.
 final guestTermsPage = Uri.parse('https://kilo.ai/terms');
 
+/// The free route this app can explain.
+const freeRoute = 'kilo-free-text-v1';
+
 /// What a yes is for: the service and its terms, not one run of the program.
 String guestRoute(String offer) => offer.split(':').first;
 
@@ -130,7 +133,7 @@ class GuestOnboarding extends StatelessWidget {
             key: const Key('guest-services'),
             onPressed: () => showDialog<void>(
               context: context,
-              builder: (_) => _Services(browse),
+              builder: (_) => GuestServices(browse),
             ),
             child: Text(t.guestServices),
           ),
@@ -153,8 +156,8 @@ class GuestOnboarding extends StatelessWidget {
 }
 
 /// The only place that names the companies.
-class _Services extends StatelessWidget {
-  const _Services(this.browse);
+class GuestServices extends StatelessWidget {
+  const GuestServices(this.browse, {super.key});
   final Future<void> Function(Uri address)? browse;
 
   @override

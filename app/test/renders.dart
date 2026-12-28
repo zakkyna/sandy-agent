@@ -305,6 +305,23 @@ const _guestBrain = {
   'guestOffer': 'kilo-free-text-v1:0123456789abcdef0123456789abcdef',
 };
 
+/// What the host found on the owner's own computer on 28 December 2026.
+const _programs = [
+  {'assistant': 'chatgpt', 'state': 'ready', 'cost': 'plan'},
+  {'assistant': 'claude', 'state': 'ready', 'cost': 'plan'},
+  {'assistant': 'gemini', 'state': 'ready', 'cost': 'unstated'},
+  {'assistant': 'copilot', 'state': 'ready', 'cost': 'unstated'},
+  {'assistant': 'grok', 'state': 'signed_out', 'cost': 'unstated'},
+  {'assistant': 'meta', 'state': 'missing', 'cost': 'unstated'},
+  {'assistant': 'deepseek', 'state': 'ready', 'cost': 'unstated'},
+  {'assistant': 'kimi', 'state': 'missing', 'cost': 'unstated'},
+  {'assistant': 'qwen', 'state': 'ready', 'cost': 'per_use'},
+  {'assistant': 'cursor', 'state': 'missing', 'cost': 'unstated'},
+  {'assistant': 'mistral', 'state': 'missing', 'cost': 'unstated'},
+  {'assistant': 'goose', 'state': 'missing', 'cost': 'unstated'},
+  {'assistant': 'kiro', 'state': 'missing', 'cost': 'unstated'},
+];
+
 /// An everyday request of somebody without an account.
 String _guestWords(bool id) => id
     ? 'Tolong tuliskan pesan singkat untuk pemilik kontrakan: keran dapur '
@@ -1273,6 +1290,23 @@ void main() {
   // Owner: use without an account, every state of it.
   final guest = <String, Future<void> Function(WidgetTester, _Stage)>{
     'guest-onboarding': (tester, stage) => _guest(tester, stage, agreed: false),
+    'ai-choice': (tester, stage) async {
+      stage.host
+        ..search = null
+        ..programs = _programs
+        ..show(brain: _guestBrain);
+      await _frames(tester);
+    },
+    'ai-choice-none': (tester, stage) async {
+      stage.host
+        ..search = null
+        ..programs = [
+          for (final one in _programs) {...one, 'state': 'missing'},
+        ]
+        ..show(brain: _guestBrain);
+      await _frames(tester);
+      await _tap(tester, 'ai-more');
+    },
     'guest-services': (tester, stage) async {
       await _guest(tester, stage, agreed: false);
       await _tap(tester, 'guest-services');
@@ -1348,7 +1382,7 @@ void main() {
         [
           ...guestLooks,
           // The screen a person decides on, also in the dark.
-          if (state.key == 'guest-onboarding')
+          if (state.key == 'guest-onboarding' || state.key == 'ai-choice')
             for (final (id, _, size, scale) in guestLooks)
               (id, ThemeMode.dark, size, scale),
         ],

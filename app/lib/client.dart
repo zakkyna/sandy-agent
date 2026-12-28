@@ -467,8 +467,37 @@ enum SignInProblem {
   charged,
 }
 
-/// Whose brain it is. `test` is a program on this computer that stands in.
-enum BrainMaker { chatgpt, openrouter, test }
+/// Whose brain it is. `installed` are the AI programs of the person's own on
+/// this computer. `test` is a program on this computer that stands in.
+enum BrainMaker { chatgpt, openrouter, installed, test }
+
+/// The AI programs the host knows.
+enum Assistant {
+  chatgpt,
+  claude,
+  gemini,
+  copilot,
+  grok,
+  meta,
+  deepseek,
+  kimi,
+  qwen,
+  cursor,
+  mistral,
+  goose,
+  kiro,
+}
+
+enum AssistantState { missing, checking, signedOut, ready, unclear }
+
+/// What the program itself says of how it is paid for.
+enum AssistantCost { plan, perUse, unstated }
+
+typedef AssistantView = ({
+  Assistant assistant,
+  AssistantState state,
+  AssistantCost cost,
+});
 
 /// What the program says of one way to connect, before anything is sent. What
 /// it does not say is not promised.
@@ -507,8 +536,17 @@ class Brain {
     this.availability,
     this.ways = const {},
     this.guestOffer,
+    this.assistants,
+    this.chosen = const [],
   });
   final Map<BrainMaker, WayFacts> ways;
+
+  /// What is known of the AI programs on this computer. Null until the host
+  /// looked, and always on a phone.
+  final List<AssistantView>? assistants;
+
+  /// Those the person chose, the first one is asked first.
+  final List<Assistant> chosen;
 
   /// The pinned guest offer for this workspace open, only while no AI is
   /// connected. Null withholds the guest route.
@@ -558,7 +596,7 @@ class Brain {
       (status == BrainStatus.unavailable && ways.containsKey(maker));
 }
 
-enum BrainControl { signIn, cancel, signOut }
+enum BrainControl { signIn, cancel, signOut, look, choose }
 
 Map<String, Object?> controlBrain(
   BrainControl control, {
@@ -566,15 +604,22 @@ Map<String, Object?> controlBrain(
 
   /// Which way to sign in. Named with [BrainControl.signIn] and nothing else.
   BrainMaker with_ = BrainMaker.chatgpt,
+
+  /// Named with [BrainControl.choose] and nothing else.
+  List<Assistant> assistants = const [],
 }) => {
   'protocol': {'major': 1, 'minor': 0},
   'operation': 'ControlBrain',
   if (control == BrainControl.signIn) 'with': with_.name,
+  if (control == BrainControl.choose)
+    'assistants': [for (final one in assistants) one.name],
   'authorityGeneration': authorityGeneration,
   'control': switch (control) {
     BrainControl.signIn => 'sign_in',
     BrainControl.cancel => 'cancel',
     BrainControl.signOut => 'sign_out',
+    BrainControl.look => 'look',
+    BrainControl.choose => 'choose',
   },
 };
 
@@ -1351,6 +1396,15 @@ Brain _brain(Object? json) {
         _as<Map<Object?, Object?>>(value),
       ),
   };
+  // One this app does not know is left out: it cannot be shown or chosen.
+  final assistants = _as<List<Object?>?>(brain['assistants'])
+      ?.map((one) => _assistant(_as<Map<Object?, Object?>>(one)))
+      .nonNulls
+      .toList();
+  final chosen = [
+    for (final name in _as<List<Object?>?>(brain['chosen']) ?? const [])
+      ?Assistant.values.asNameMap()[name],
+  ];
   if (status == BrainStatus.unavailable) {
     // Both fields, each one of the two known values. Nothing is guessed.
     final maker = switch (brain['with']) {
@@ -1363,7 +1417,14 @@ Brain _brain(Object? json) {
       'offline' => Availability.offline,
       _ => throw const FormatException('unreadable problem'),
     };
-    return Brain(status, maker: maker, availability: why, ways: ways);
+    return Brain(
+      status,
+      maker: maker,
+      availability: why,
+      ways: ways,
+      assistants: assistants,
+      chosen: chosen,
+    );
   }
   return Brain(
     status,
@@ -1389,6 +1450,28 @@ Brain _brain(Object? json) {
         : _problems[brain['problem']] ?? SignInProblem.failed,
     ways: ways,
     guestOffer: guestOffer,
+    assistants: assistants,
+    chosen: chosen,
+  );
+}
+
+AssistantView? _assistant(Map<Object?, Object?> json) {
+  final assistant = Assistant.values.asNameMap()[json['assistant']];
+  if (assistant == null) return null;
+  return (
+    assistant: assistant,
+    state: switch (json['state']) {
+      'missing' => AssistantState.missing,
+      'checking' => AssistantState.checking,
+      'signed_out' => AssistantState.signedOut,
+      'ready' => AssistantState.ready,
+      _ => AssistantState.unclear,
+    },
+    cost: switch (json['cost']) {
+      'plan' => AssistantCost.plan,
+      'per_use' => AssistantCost.perUse,
+      _ => AssistantCost.unstated,
+    },
   );
 }
 

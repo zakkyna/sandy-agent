@@ -36,6 +36,9 @@ class FakeHost implements HostClient {
   Completer<HostReply> receipt = Completer();
   Map<String, Object?> brain = ready;
 
+  /// The AI programs on the computer. Null as for a phone, which is refused.
+  List<Object?>? programs;
+
   /// Null from a program that cannot search.
   Map<String, Object?>? search;
   List<Object?> schedules = [];
@@ -78,9 +81,11 @@ class FakeHost implements HostClient {
     news.add(_chat());
   }
 
+  /// What was pressed. The app looks for programs by itself.
   Iterable<Object?> get controls => [
     for (final r in asked)
-      if (r['operation'] case 'ControlWork' || 'ControlBrain') r['control'],
+      if (r['operation'] case 'ControlWork' || 'ControlBrain')
+        if (r['control'] != 'look') r['control'],
   ];
 
   @override
@@ -94,6 +99,21 @@ class FakeHost implements HostClient {
       case 'ControlBrain':
         if (request['control'] == 'sign_in' && delayedSignIn != null) {
           return delayedSignIn!.future;
+        }
+        if (request['control'] == 'look') {
+          if (programs == null) return const RefusedReply('unavailable');
+          brain = {...brain, 'assistants': programs};
+          return BrainReply((_chat() as ChatReply).brain);
+        }
+        if (request['assistants'] case final List<Object?> chosen) {
+          brain = {
+            'state': chosen.isEmpty ? 'missing' : 'ready',
+            'with': 'installed',
+            'ways': ?brain['ways'],
+            'assistants': programs,
+            'chosen': chosen,
+          };
+          return BrainReply((_chat() as ChatReply).brain);
         }
         final ways = brain['ways'];
         brain = switch (request['control']) {

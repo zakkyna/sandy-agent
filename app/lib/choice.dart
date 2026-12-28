@@ -1,0 +1,490 @@
+/// The page where the person chooses which AI Sandy works with: the programs
+/// found on this computer, in the order they are asked, and the free one.
+library;
+
+import 'package:material_ui/material_ui.dart';
+
+import 'client.dart';
+import 'guest.dart' show GuestServices;
+import 'l10n/app_localizations.dart';
+import 'theme.dart';
+
+/// What the person calls it, how its own program is opened to sign in, and the
+/// maker's page to get it from. Without [command] it is an app with a window.
+const _known = <Assistant, ({String name, String? command, String page})>{
+  Assistant.chatgpt: (
+    name: 'ChatGPT',
+    command: 'codex',
+    page: 'https://developers.openai.com/codex/cli',
+  ),
+  Assistant.claude: (
+    name: 'Claude',
+    command: 'claude',
+    page: 'https://claude.com/product/claude-code',
+  ),
+  Assistant.gemini: (
+    name: 'Gemini',
+    command: 'agy',
+    page: 'https://antigravity.google/',
+  ),
+  Assistant.copilot: (
+    name: 'GitHub Copilot',
+    command: 'copilot',
+    page: 'https://github.com/features/copilot/cli',
+  ),
+  Assistant.grok: (name: 'Grok', command: 'grok', page: 'https://x.ai/cli'),
+  Assistant.meta: (
+    name: 'Meta AI (Muse)',
+    command: 'muse',
+    page: 'https://dev.meta.ai/docs/muse-code',
+  ),
+  Assistant.deepseek: (
+    name: 'DeepSeek',
+    command: null,
+    page: 'https://www.deepseek.com/',
+  ),
+  Assistant.kimi: (
+    name: 'Kimi',
+    command: 'kimi',
+    page: 'https://www.kimi.com/code',
+  ),
+  Assistant.qwen: (
+    name: 'Qwen',
+    command: 'qwen',
+    page: 'https://qwen.ai/qwencode',
+  ),
+  Assistant.cursor: (
+    name: 'Cursor',
+    command: 'cursor-agent',
+    page: 'https://cursor.com/cli',
+  ),
+  Assistant.mistral: (
+    name: 'Mistral',
+    command: 'vibe',
+    page: 'https://mistral.ai/products/vibe',
+  ),
+  Assistant.goose: (
+    name: 'Goose',
+    command: 'goose configure',
+    page: 'https://goose-docs.ai/',
+  ),
+  Assistant.kiro: (
+    name: 'Kiro',
+    command: 'kiro-cli login',
+    page: 'https://kiro.dev/cli/',
+  ),
+};
+
+String assistantName(Assistant one) => _known[one]!.name;
+
+class AiChoice extends StatefulWidget {
+  const AiChoice({
+    super.key,
+    required this.brain,
+    required this.free,
+    required this.freeOn,
+    required this.first,
+    required this.pinned,
+    required this.onChoose,
+    required this.onLater,
+    required this.onLook,
+    this.onSignIn,
+    this.browse,
+  });
+  final Brain brain;
+
+  /// The free AI can be had, and whether the person said yes to it before.
+  final bool free, freeOn;
+
+  /// Nothing was chosen yet: the yes is also for the terms.
+  final bool first;
+
+  /// There is room to keep the button in view while the list scrolls.
+  final bool pinned;
+
+  /// Whether the program took it.
+  final Future<bool> Function(List<Assistant> chosen, {required bool free})
+  onChoose;
+  final VoidCallback onLater, onLook;
+
+  /// Signs in to ChatGPT in the browser, without a program of its own.
+  final VoidCallback? onSignIn;
+  final Future<void> Function(Uri address)? browse;
+
+  @override
+  State<AiChoice> createState() => _AiChoiceState();
+}
+
+class _AiChoiceState extends State<AiChoice> {
+  /// In the order they are asked. Null until the person changes something:
+  /// what is found until then is chosen for them where it costs nothing more.
+  List<Assistant>? _order;
+  late bool _free = widget.free && (widget.first || widget.freeOn);
+  bool _more = false, _busy = false, _failed = false;
+  Assistant? _how;
+
+  List<AssistantView> get _all => widget.brain.assistants ?? const [];
+
+  bool _usable(AssistantView one) =>
+      one.state == AssistantState.ready || one.state == AssistantState.unclear;
+
+  List<Assistant> get _chosen {
+    final usable = {
+      for (final one in _all)
+        if (_usable(one)) one.assistant,
+    };
+    final order =
+        _order ??
+        (widget.brain.chosen.isNotEmpty
+            ? widget.brain.chosen
+            : [
+                if (widget.first)
+                  for (final one in _all)
+                    if (_usable(one) && one.cost == AssistantCost.plan)
+                      one.assistant,
+              ]);
+    return order.where(usable.contains).toList();
+  }
+
+  void _press(Assistant one) => setState(() {
+    final order = _chosen;
+    if (!order.remove(one)) order.add(one);
+    _order = order;
+  });
+
+  Future<void> _agree() async {
+    setState(() {
+      _busy = true;
+      _failed = false;
+    });
+    final took = await widget.onChoose(_chosen, free: _free);
+    if (!mounted) return;
+    setState(() {
+      _busy = false;
+      _failed = !took;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = AppLocalizations.of(context);
+    final c = SandyColors.of(context);
+    final text = Theme.of(context).textTheme;
+    final chosen = _chosen;
+    final here = [
+      for (final one in _all)
+        if (one.state != AssistantState.missing ||
+            (one.assistant == Assistant.chatgpt && widget.onSignIn != null))
+          one,
+    ];
+    final away = [
+      for (final one in _all)
+        if (!here.contains(one)) one,
+    ];
+    final looking = _all.any((one) => one.state == AssistantState.checking);
+    final small = text.bodySmall!;
+    final rows = [
+      for (final one in here) _found(context, one, chosen),
+      if (widget.free)
+        _Row(
+          key: const Key('ai-free'),
+          number: _free ? chosen.length + 1 : null,
+          name: t.aiFree,
+          about: chosen.isEmpty ? t.aiFreeAbout : t.aiFreeSpare,
+          onPressed: () => setState(() => _free = !_free),
+        ),
+    ];
+    final list = Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        // Already large, so it need not double as well.
+        MediaQuery.withClampedTextScaling(
+          maxScaleFactor: 1.4,
+          child: Semantics(
+            header: true,
+            child: Text(
+              t.aiTitle,
+              style: text.headlineSmall!.copyWith(height: 1.15),
+            ),
+          ),
+        ),
+        const SizedBox(height: 8),
+        Text(t.aiWhat, style: text.bodyLarge!.copyWith(color: c.ink2)),
+        const SizedBox(height: 8),
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                looking
+                    ? t.aiLooking
+                    : _all.any((one) => one.state != AssistantState.missing)
+                    ? t.aiFound
+                    : t.aiNone,
+                style: small.copyWith(color: c.muted),
+              ),
+            ),
+            // Keeps its room, so that nothing moves when it comes.
+            Visibility.maintain(
+              visible: !looking,
+              child: TextButton(
+                key: const Key('ai-look'),
+                onPressed: widget.onLook,
+                child: Text(t.aiLook),
+              ),
+            ),
+          ],
+        ),
+        Material(
+          color: c.surface,
+          clipBehavior: Clip.antiAlias,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(14),
+            side: BorderSide(color: c.line),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              for (final (index, row) in rows.indexed) ...[
+                if (index > 0) Divider(height: 1, thickness: 1, color: c.line),
+                row,
+              ],
+            ],
+          ),
+        ),
+        const SizedBox(height: 4),
+        if (away.isNotEmpty && !looking)
+          Align(
+            alignment: AlignmentDirectional.centerStart,
+            child: TextButton.icon(
+              key: const Key('ai-more'),
+              onPressed: () => setState(() => _more = !_more),
+              icon: Icon(_more ? Icons.expand_less : Icons.expand_more),
+              label: Text(t.aiMissing(away.length)),
+            ),
+          ),
+        if (_more && !looking)
+          for (final one in away)
+            Padding(
+              padding: const EdgeInsets.only(left: 12),
+              child: Row(
+                children: [
+                  Expanded(child: Text(assistantName(one.assistant))),
+                  if (widget.browse case final browse?)
+                    TextButton(
+                      key: Key('ai-get-${one.assistant.name}'),
+                      onPressed: () =>
+                          browse(Uri.parse(_known[one.assistant]!.page)),
+                      child: Text(
+                        t.aiGet,
+                        semanticsLabel:
+                            '${t.aiGet} ${assistantName(one.assistant)}',
+                      ),
+                    ),
+                ],
+              ),
+            ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
+          child: Text(t.guestAsks, style: small.copyWith(color: c.ink2)),
+        ),
+        if (_free)
+          Align(
+            alignment: AlignmentDirectional.centerStart,
+            child: TextButton(
+              key: const Key('guest-services'),
+              onPressed: () => showDialog<void>(
+                context: context,
+                builder: (_) => GuestServices(widget.browse),
+              ),
+              child: Text(t.aiServices),
+            ),
+          ),
+      ],
+    );
+    final yes = FilledButton(
+      key: const Key('guest-agree'),
+      onPressed: _busy || (chosen.isEmpty && !_free) ? null : _agree,
+      child: Text(
+        widget.first ? t.guestAgree : t.aiUse,
+        textAlign: TextAlign.center,
+      ),
+    );
+    final later = TextButton(
+      key: const Key('guest-later'),
+      onPressed: widget.onLater,
+      child: Text(widget.first ? t.guestLater : t.cancel),
+    );
+    final foot = Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const SizedBox(height: 12),
+        if (_failed)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: Text(t.aiFailed, style: small.copyWith(color: c.error)),
+          ),
+        Text(
+          '${_free ? t.aiLeavesFree : t.aiLeaves} ${t.guestAdult}',
+          style: small.copyWith(color: c.ink2),
+        ),
+        const SizedBox(height: 12),
+        if (widget.pinned)
+          Row(
+            children: [
+              later,
+              const SizedBox(width: 8),
+              Expanded(child: yes),
+            ],
+          )
+        else ...[
+          yes,
+          const SizedBox(height: 4),
+          later,
+        ],
+      ],
+    );
+    return Column(
+      key: const Key('ai-choice'),
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: widget.pinned
+          ? [Flexible(child: SingleChildScrollView(child: list)), foot]
+          : [
+              Flexible(
+                child: SingleChildScrollView(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [list, foot],
+                  ),
+                ),
+              ),
+            ],
+    );
+  }
+
+  Widget _found(
+    BuildContext context,
+    AssistantView one,
+    List<Assistant> chosen,
+  ) {
+    final t = AppLocalizations.of(context);
+    final (:name, :command, page: _) = _known[one.assistant]!;
+    final browser = one.assistant == Assistant.chatgpt ? widget.onSignIn : null;
+    final signedOut =
+        one.state == AssistantState.signedOut ||
+        one.state == AssistantState.missing;
+    final at = chosen.indexOf(one.assistant);
+    return _Row(
+      key: Key('ai-${one.assistant.name}'),
+      number: at < 0 ? null : at + 1,
+      name: name,
+      about: switch (one.state) {
+        AssistantState.checking => t.aiChecking,
+        AssistantState.unclear => t.aiUnclear,
+        AssistantState.missing => t.aiBrowser,
+        AssistantState.signedOut =>
+          _how != one.assistant
+              ? t.aiSignedOut
+              : command == null
+              ? t.aiHowApp(name)
+              : t.aiHow(command),
+        AssistantState.ready => switch (one.cost) {
+          AssistantCost.plan => t.aiPlan,
+          AssistantCost.perUse => t.aiPerUse,
+          AssistantCost.unstated => t.aiAccount,
+        },
+      },
+      warns:
+          one.state == AssistantState.ready && one.cost == AssistantCost.perUse,
+      onPressed: _usable(one) ? () => _press(one.assistant) : null,
+      trailing: !signedOut || (browser == null && _how == one.assistant)
+          ? null
+          : TextButton(
+              key: Key('ai-sign-in-${one.assistant.name}'),
+              onPressed: browser ?? () => setState(() => _how = one.assistant),
+              child: Text(browser == null ? t.aiHowButton : t.aiSignIn),
+            ),
+    );
+  }
+}
+
+/// One AI. Its number is its turn; a press gives or takes it.
+class _Row extends StatelessWidget {
+  const _Row({
+    super.key,
+    required this.number,
+    required this.name,
+    required this.about,
+    required this.onPressed,
+    this.warns = false,
+    this.trailing,
+  });
+  final int? number;
+  final String name, about;
+  final bool warns;
+  final VoidCallback? onPressed;
+  final Widget? trailing;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = SandyColors.of(context);
+    final text = Theme.of(context).textTheme;
+    final can = onPressed != null;
+    final row = Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+      child: Row(
+        children: [
+          Ink(
+            width: 28,
+            height: 28,
+            decoration: BoxDecoration(
+              color: number == null ? null : c.accent,
+              borderRadius: BorderRadius.circular(8),
+              border: number == null
+                  ? Border.all(color: can ? c.muted : c.line, width: 1.5)
+                  : null,
+            ),
+            child: number == null
+                ? null
+                : Center(
+                    child: MediaQuery.withNoTextScaling(
+                      child: Text(
+                        '$number',
+                        style: text.labelLarge!.copyWith(color: c.onAccent),
+                      ),
+                    ),
+                  ),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  name,
+                  style: text.labelLarge!.copyWith(color: can ? c.ink : c.ink2),
+                ),
+                Text(
+                  about,
+                  style: text.bodySmall!.copyWith(
+                    color: warns ? c.attention : c.muted,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          ?trailing,
+        ],
+      ),
+    );
+    if (!can) return row;
+    return MergeSemantics(
+      child: Semantics(
+        checked: number != null,
+        child: InkWell(onTap: onPressed, child: row),
+      ),
+    );
+  }
+}
