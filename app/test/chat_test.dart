@@ -136,8 +136,10 @@ class FakeHost implements HostClient {
       case 'ControlMemory':
         final text = request['text']! as String;
         memory = [
-          for (final one in memory!)
-            if ((one! as Map)['source'] != request['source']) one,
+          for (final one in memory!.cast<Map<String, Object?>>())
+            if (one['source'] != request['source'] ||
+                one['id'] != request['id'])
+              one,
           if (text.isNotEmpty)
             {'source': request['source'], 'text': text, 'at': 1},
         ];

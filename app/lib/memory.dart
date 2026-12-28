@@ -1,6 +1,6 @@
 /// The page that brings what another assistant knows of the person into Sandy:
 /// one button asks it there, one pastes its answer here, and the person reads and
-/// changes it before Sandy keeps it.
+/// changes it before Sandy keeps it. Above it stands what Sandy noted by itself.
 library;
 
 import 'package:flutter/services.dart' show Clipboard, ClipboardData;
@@ -18,7 +18,7 @@ String _name(AppLocalizations t, MemorySource source) => switch (source) {
   MemorySource.chatgpt => 'ChatGPT',
   MemorySource.claude => 'Claude',
   MemorySource.gemini => 'Gemini',
-  MemorySource.other => t.memoryOther,
+  MemorySource.other || MemorySource.chat => t.memoryOther,
 };
 
 /// Where the person asks it. The request is pasted there: Claude's page did not
@@ -27,7 +27,7 @@ Uri? _page(MemorySource source) => switch (source) {
   MemorySource.chatgpt => Uri.https('chatgpt.com', '/'),
   MemorySource.claude => Uri.https('claude.ai', '/new'),
   MemorySource.gemini => Uri.https('gemini.google.com', '/app'),
-  MemorySource.other => null,
+  MemorySource.other || MemorySource.chat => null,
 };
 
 class MemoryPage extends StatefulWidget {
@@ -37,6 +37,7 @@ class MemoryPage extends StatefulWidget {
     required this.first,
     required this.clipboard,
     required this.onKeep,
+    required this.onForget,
     required this.onDone,
     this.browse,
   });
@@ -50,6 +51,9 @@ class MemoryPage extends StatefulWidget {
 
   /// Whether the program took it. Empty words forget it.
   final Future<bool> Function(MemorySource source, String text) onKeep;
+
+  /// Whether Sandy forgot the note with this id.
+  final Future<bool> Function(String id) onForget;
   final VoidCallback onDone;
   final Future<void> Function(Uri address)? browse;
 
@@ -159,12 +163,24 @@ class _MemoryPageState extends State<MemoryPage> {
     final t = AppLocalizations.of(context);
     final c = SandyColors.of(context), text = Theme.of(context).textTheme;
     final any = widget.kept.isNotEmpty;
+    final notes = widget.kept.where((one) => one.id != null).toList();
     return [
       Flexible(
         child: SingleChildScrollView(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
+              if (notes.isNotEmpty) ...[
+                _heading(context, t.memoryTitle, t.memoryNotes),
+                for (final note in notes)
+                  MemoryNote(
+                    key: ValueKey(note.id),
+                    note: note,
+                    onForget: widget.onForget,
+                    inList: true,
+                  ),
+                const SizedBox(height: 32),
+              ],
               _heading(context, t.memoryBring, t.memoryWhy),
               Material(
                 color: c.surface,
@@ -175,7 +191,7 @@ class _MemoryPageState extends State<MemoryPage> {
                 ),
                 child: Column(
                   children: [
-                    for (final source in MemorySource.values) ...[
+                    for (final source in MemorySource.brought) ...[
                       if (source.index > 0) Divider(height: 1, color: c.line),
                       InkWell(
                         key: Key('memory-${source.name}'),
@@ -342,5 +358,100 @@ class _MemoryPageState extends State<MemoryPage> {
         ],
       ),
     ];
+  }
+}
+
+/// One thing Sandy noted by itself, with the button that takes it back.
+class MemoryNote extends StatefulWidget {
+  const MemoryNote({
+    super.key,
+    required this.note,
+    required this.onForget,
+    this.inList = false,
+  });
+
+  final Memory note;
+  final Future<bool> Function(String id)? onForget;
+
+  /// On the page of all of them, which already says what they are.
+  final bool inList;
+
+  @override
+  State<MemoryNote> createState() => _MemoryNoteState();
+}
+
+class _MemoryNoteState extends State<MemoryNote> {
+  bool _busy = false, _failed = false;
+
+  Future<void> _forget() async {
+    setState(() {
+      _busy = true;
+      _failed = false;
+    });
+    final gone = await widget.onForget!(widget.note.id!);
+    if (!mounted) return;
+    setState(() {
+      _busy = false;
+      _failed = !gone;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = AppLocalizations.of(context);
+    final c = SandyColors.of(context), text = Theme.of(context).textTheme;
+    final note = widget.note;
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        if (!widget.inList) ...[
+          Padding(
+            padding: const EdgeInsets.only(top: 14),
+            child: Icon(Icons.bookmark_outline, size: 20, color: c.accent),
+          ),
+          const SizedBox(width: 8),
+        ],
+        Expanded(
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 12),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text.rich(
+                  TextSpan(
+                    children: [
+                      if (!widget.inList)
+                        TextSpan(
+                          text: '${t.memoryNoted} ',
+                          style: TextStyle(color: c.ink2),
+                        ),
+                      TextSpan(text: note.text),
+                    ],
+                  ),
+                  style: text.bodyMedium,
+                ),
+                if (_failed)
+                  Semantics(
+                    liveRegion: true,
+                    child: Text(
+                      t.answerNotSaved,
+                      style: text.bodyMedium!.copyWith(color: c.error),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(width: 8),
+        TextButton(
+          key: Key('forget-${note.id}'),
+          onPressed: _busy || widget.onForget == null ? null : _forget,
+          child: Text(
+            t.memoryForget,
+            semanticsLabel: '${t.memoryForget}: ${note.text}',
+          ),
+        ),
+      ],
+    );
   }
 }

@@ -22,6 +22,7 @@ import 'result.dart';
 import 'review.dart' show ReviewedLine;
 import 'schedules.dart';
 import 'simulated_send.dart';
+import 'memory.dart';
 import 'ways.dart';
 import 'theme.dart';
 import 'tool_card.dart';
@@ -405,6 +406,7 @@ class ChatTurn extends StatelessWidget {
     required this.computer,
     this.onSchedule,
     this.onWay,
+    this.onForgetNote,
     this.onEditWay,
     this.onSource,
     this.share,
@@ -423,6 +425,9 @@ class ChatTurn extends StatelessWidget {
   final String computer;
   final void Function(Schedule schedule, String control)? onSchedule;
   final ControlWay? onWay;
+
+  /// Whether Sandy forgot the note with this id.
+  final Future<bool> Function(String id)? onForgetNote;
   final void Function(Way way)? onEditWay;
 
   /// Opens a source in the browser. Null where no page can be opened.
@@ -668,6 +673,17 @@ class ChatTurn extends StatelessWidget {
                 ),
                 gap: 16,
               ),
+          if (!running)
+            for (final note in chat.memory ?? const <Memory>[])
+              if (note.messageId == id)
+                below(
+                  MemoryNote(
+                    key: ValueKey(note.id),
+                    note: note,
+                    onForget: onForgetNote,
+                  ),
+                  gap: 12,
+                ),
         ],
       ),
     );

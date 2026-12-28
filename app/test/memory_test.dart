@@ -129,4 +129,53 @@ void main() {
     await _press(tester, 'memory-keep');
     expect(_kept(host), isEmpty);
   });
+
+  // Owner, 28 December: "bangun ingatan otomatis, supaya tidak perlu ganti sesi".
+  testWidgets('what Sandy noted stands under its answer and can be forgotten', (
+    tester,
+  ) async {
+    final (host, _) = await start(
+      tester,
+      brain: ready,
+      turns: [
+        turn(
+          'm1',
+          'Rapat kami tiap Kamis.',
+          work: work('finished'),
+          reply: answer('Baik.'),
+        ),
+      ],
+    );
+    Map<String, Object?> note(String id, String? of, String text) => {
+      'source': 'chat',
+      'id': id,
+      'messageId': ?of,
+      'text': text,
+      'at': 1,
+    };
+    host
+      ..memory = [
+        note('n1', 'm1', 'Rapat mingguan: Kamis'),
+        // Its request is not in this chat any more.
+        note('n2', null, 'Tinggal di Bandung'),
+      ]
+      ..show();
+    await _wait(tester);
+    expect(find.textContaining('Rapat mingguan: Kamis'), findsOneWidget);
+    expect(find.textContaining('Tinggal di Bandung'), findsNothing);
+
+    await _press(tester, 'brain');
+    await _press(tester, 'memory-open');
+    expect(find.textContaining('Tinggal di Bandung'), findsOneWidget);
+    await _press(tester, 'forget-n2');
+    expect(host.asked.last['id'], 'n2');
+    expect(host.asked.last['source'], 'chat');
+    expect(host.asked.last['text'], '');
+    expect(find.textContaining('Tinggal di Bandung'), findsNothing);
+    await _press(tester, 'memory-done');
+
+    await _press(tester, 'forget-n1');
+    expect(host.asked.last['id'], 'n1');
+    expect(find.textContaining('Rapat mingguan: Kamis'), findsNothing);
+  });
 }

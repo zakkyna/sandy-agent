@@ -127,22 +127,40 @@ Map<String, Object?> controlWay({
   'seen': seen,
 };
 
-/// The assistant that something Sandy remembers came from.
-enum MemorySource { chatgpt, claude, gemini, other }
+/// The assistant that something Sandy remembers came from, or [chat] for what
+/// Sandy noted from a request by itself.
+enum MemorySource {
+  chatgpt,
+  claude,
+  gemini,
+  other,
+  chat;
 
-/// What the person brought from one assistant.
-typedef Memory = ({MemorySource source, String text});
+  /// Those that a person can bring something from.
+  static const brought = [chatgpt, claude, gemini, other];
+}
 
-/// Empty [text] forgets what came from [source].
+/// What the person brought from one assistant, or one note of Sandy. A note has an
+/// [id] and, while its request is there, a [messageId].
+typedef Memory = ({
+  MemorySource source,
+  String text,
+  String? id,
+  String? messageId,
+});
+
+/// Empty [text] forgets what came from [source], or the note [id].
 Map<String, Object?> controlMemory({
   required String authorityGeneration,
   required MemorySource source,
   required String text,
+  String? id,
 }) => {
   'protocol': {'major': 1, 'minor': 0},
   'operation': 'ControlMemory',
   'authorityGeneration': authorityGeneration,
   'source': source.name,
+  'id': ?id,
   'text': text,
 };
 
@@ -152,7 +170,13 @@ List<Memory>? _memory(Object? value) => value is! List
         for (final one in value)
           if (one case {'source': final String name, 'text': final String text})
             for (final source in MemorySource.values)
-              if (source.name == name) (source: source, text: text),
+              if (source.name == name)
+                (
+                  source: source,
+                  text: text,
+                  id: one['id'] as String?,
+                  messageId: one['messageId'] as String?,
+                ),
       ];
 
 /// How the person wants a kind of work done: kept, or proposed under the answer

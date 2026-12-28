@@ -1525,13 +1525,21 @@ class GeneralScreenState extends State<GeneralScreen>
     if (_chat.memory?.isEmpty ?? false) setState(() => _bringing = true);
   }
 
-  Future<bool> _keepMemory(MemorySource source, String text) async {
+  Future<bool> _forgetNote(String id) =>
+      _keepMemory(MemorySource.chat, '', id: id);
+
+  Future<bool> _keepMemory(
+    MemorySource source,
+    String text, {
+    String? id,
+  }) async {
     try {
       final reply = await widget.host!.exchange(
         controlMemory(
           authorityGeneration: widget.settings.authorityGeneration,
           source: source,
           text: text,
+          id: id,
         ),
       );
       if (!mounted || reply is! ChatReply) return false;
@@ -1548,6 +1556,7 @@ class GeneralScreenState extends State<GeneralScreen>
         first: first,
         clipboard: widget.ports.clipboard,
         onKeep: _keepMemory,
+        onForget: _forgetNote,
         onDone: onDone,
         browse: widget.ports.browse,
       );
@@ -4448,6 +4457,7 @@ class GeneralScreenState extends State<GeneralScreen>
     onRemoveTool: _removeTool,
     onSchedule: _controlSchedule,
     onWay: _controlWay,
+    onForgetNote: _forgetNote,
     onEditWay: _openWays,
     onSource: widget.ports.browse,
     share: widget.ports.share,

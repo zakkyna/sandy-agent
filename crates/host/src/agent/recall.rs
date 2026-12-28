@@ -117,13 +117,9 @@ impl Turn<'_> {
         match self.workspace.store.note(&self.job, text, replaces, now) {
             // The job changed, or the person already took it back.
             Ok(None) => refused(NOT_DONE),
+            Ok(Some(())) if text.is_empty() => Ok(done(format!("Forgotten. {ANSWER_NOW}"))),
             Ok(Some(())) => Ok(done(format!(
-                "{} {ANSWER_NOW}",
-                if text.is_empty() {
-                    "Forgotten."
-                } else {
-                    "Remembered."
-                }
+                "Remembered. The person sees that under your answer: do not say it there. {ANSWER_NOW}"
             ))),
             Err(RefusalCode::InvalidRequest) => refused(
                 "Use text of 1 to 300 characters. Only with an id in replaces can it be empty.",

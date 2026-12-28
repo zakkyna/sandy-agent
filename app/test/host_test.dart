@@ -374,7 +374,12 @@ void main() {
 
     expect((await host.exchange(getChat) as ChatReply).memory, isEmpty);
     expect(await keep('- Suka teh'), [
-      (source: MemorySource.gemini, text: '- Suka teh'),
+      (
+        source: MemorySource.gemini,
+        text: '- Suka teh',
+        id: null,
+        messageId: null,
+      ),
     ]);
     expect(await keep(''), isEmpty);
   });
