@@ -118,5 +118,23 @@
     "origin": "Use: a person allows searching again",
     "request": {"protocol":{"major":1,"minor":0},"operation":"ControlSearch","authorityGeneration":"1","allow":true},
     "reply": {"status":"ok","protocol":{"major":1,"minor":0},"chat":{"authorityGeneration":"1","channelId":"general","revision":"a009","brain":{"state":"ready","with":"openrouter"},"search":{"state":"on","readers":["Parallel","Exa"]},"turns":[]}}
+  },
+  {
+    "name": "a service the person has yet to sign in at",
+    "origin": "Owner: \"Impor koneksi, tanya sebelum mengubah\"",
+    "request": {"protocol":{"major":1,"minor":0},"operation":"GetChat","channelId":"general"},
+    "reply": {"status":"ok","protocol":{"major":1,"minor":0},"chat":{"authorityGeneration":"1","channelId":"general","revision":"a010","brain":{"state":"ready","with":"openrouter"},"search":{"state":"on","readers":["Parallel","Exa"]},"turns":[{"messageId":"msg_1","parts":[{"kind":"text","text":"Rapikan catatan rapat kemarin di Notion.","marks":[]}],"work":{"workId":"wrk_1","state":"needs_permission","revision":"1","questions":[{"questionId":"qst_1","kind":"connect","service":"notion","site":"mcp.notion.com","address":"https://mcp.notion.com/mcp"}]}}]}}
+  },
+  {
+    "name": "a change at a service, with all that is sent",
+    "origin": "Owner: \"Impor koneksi, tanya sebelum mengubah\"",
+    "request": {"protocol":{"major":1,"minor":0},"operation":"GetChat","channelId":"general"},
+    "reply": {"status":"ok","protocol":{"major":1,"minor":0},"chat":{"authorityGeneration":"1","channelId":"general","revision":"a011","brain":{"state":"ready","with":"openrouter"},"search":{"state":"on","readers":["Parallel","Exa"]},"turns":[{"messageId":"msg_1","parts":[{"kind":"text","text":"Rapikan catatan rapat kemarin di Notion.","marks":[]}],"work":{"workId":"wrk_1","state":"needs_permission","revision":"1","questions":[{"questionId":"qst_2","kind":"change","service":"notion","site":"mcp.notion.com","act":"Create a page","sends":[{"name":"title","value":"Rapat 28 Desember"},{"name":"content","value":"Keputusan: rilis ditunda ke Januari."}],"call":"call_3"}]}}]}}
+  },
+  {
+    "name": "working at a service",
+    "origin": "Use: a person waits while Sandy reads their notes",
+    "request": {"protocol":{"major":1,"minor":0},"operation":"GetChat","channelId":"general"},
+    "reply": {"status":"ok","protocol":{"major":1,"minor":0},"chat":{"authorityGeneration":"1","channelId":"general","revision":"a012","brain":{"state":"ready","with":"openrouter"},"search":{"state":"on","readers":["Parallel","Exa"]},"turns":[{"messageId":"msg_1","parts":[{"kind":"text","text":"Rapikan catatan rapat kemarin di Notion.","marks":[]}],"work":{"workId":"wrk_1","state":"running","revision":"1","doing":{"kind":"internet","service":"notion"}}}]}}
   }
 ]

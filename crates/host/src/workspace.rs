@@ -1,5 +1,7 @@
+use crate::brains::http::Url;
 use crate::brains::{Connect, Connection};
 use crate::files::artifacts::{Files, private_dir};
+use crate::services::Services;
 use crate::store::{Response, Store};
 use crate::tools::search::READERS;
 use crate::writing::Writing;
@@ -15,8 +17,9 @@ use sandy_core::protocol::{
 };
 use sandy_core::protocol_chat::{
     BrainControl, BrainState, ChatView, ControlReview, PluginView, ReviewControl, SearchView,
-    SkillView,
+    ServiceView, SkillView,
 };
+use sandy_core::protocol_control::ServiceControl;
 use sandy_core::work::state::WorkState;
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
@@ -74,6 +77,7 @@ pub struct Workspace {
     /// Counts what the work loop should look at again.
     signal: Arc<Signal>,
     connection: Connection,
+    pub(crate) services: Services,
     pub(crate) reviewer: Connection,
     review_lock: Mutex<()>,
     /// Where each job has its folder.
@@ -266,6 +270,8 @@ fn open(
     let signal = Arc::new(Signal::default());
     let changed = Arc::clone(&signal);
     let connection = connect(&brain, Box::new(move || raise(&changed)))?;
+    let changed = Arc::clone(&signal);
+    let services = Services::open(&brain, Box::new(move || raise(&changed)));
     let folder = brain.join("review");
     private_dir(&folder)?;
     let changed = Arc::clone(&signal);
@@ -285,6 +291,7 @@ fn open(
         writing: Writing::default(),
         signal,
         connection,
+        services,
         reviewer,
         review_lock: Mutex::new(()),
         jobs,
@@ -422,6 +429,41 @@ impl Workspace {
         Ok(all)
     }
 
+    fn control_services(
+        &self,
+        control: Option<ServiceControl>,
+        address: Option<&str>,
+    ) -> Result<Vec<ServiceView>, RefusalCode> {
+        let all = self.store.services()?;
+        if let (Some(control), Some(address)) = (control, address) {
+            if !all.iter().any(|(_, of)| of == address) {
+                return Err(RefusalCode::Unavailable);
+            }
+            match control {
+                ServiceControl::Connect => self.services.connect(address),
+                ServiceControl::Cancel => self.services.cancel(address),
+                ServiceControl::Disconnect => self.services.disconnect(address),
+            }
+        }
+        let view = |(name, address): (String, String)| {
+            let (state, problem) = self.services.state(&address);
+            let site = Url::parse(&address).map(|url| url.host().to_owned());
+            ServiceView {
+                name,
+                site: site.unwrap_or_default(),
+                address,
+                state,
+                problem,
+            }
+        };
+        Ok(all.into_iter().map(view).collect())
+    }
+
+    #[doc(hidden)]
+    pub fn set_browser(&self, browser: impl Fn(&str) -> io::Result<()> + Send + Sync + 'static) {
+        self.services.set_browser(browser);
+    }
+
     /// The same for plugins.
     fn plugins(&self, keep: Option<&[String]>) -> Result<Vec<PluginView>, RefusalCode> {
         let home = self.connection.home();
@@ -435,11 +477,20 @@ impl Workspace {
                 }
             }
             for one in found.iter().filter(|one| wanted(&one.name)) {
-                if one.too_big || one.holds.is_empty() {
+                if one.too_big || one.holds.is_empty() && one.links.is_empty() {
                     continue;
                 }
                 if let Ok(pack) = skills::pack(&one.folder) {
                     self.store.keep_plugin(one, &pack, now)?;
+                }
+            }
+        }
+        if keep.is_some() {
+            // Without its plugin nothing can use a sign-in any more.
+            let left = self.store.services()?;
+            for address in self.services.on() {
+                if !left.iter().any(|(_, of)| *of == address) {
+                    self.services.disconnect(&address);
                 }
             }
         }
@@ -454,6 +505,7 @@ impl Workspace {
                     name: one.name,
                     about: one.about,
                     skills: one.holds.len() as u32,
+                    services: one.links.into_iter().map(|link| link.name).collect(),
                     connects: one.connects,
                     too_big: one.too_big,
                 }
@@ -464,6 +516,7 @@ impl Workspace {
             name,
             about,
             skills: holds.len() as u32,
+            services: Vec::new(),
             connects: false,
             kept: true,
             too_big: false,
@@ -1078,6 +1131,24 @@ impl Workspace {
                         protocol: PROTOCOL,
                         skills,
                         plugins,
+                    },
+                    Err(code) => Reply::refused(code),
+                }
+            }
+            Ok(Request::ControlServices(request)) => {
+                let result = (|| {
+                    self.store
+                        .authorize(session, &request.authority_generation)?;
+                    // The browser that opens is the one of this computer.
+                    if session.device != "local" {
+                        return Err(RefusalCode::Unavailable);
+                    }
+                    self.control_services(request.control, request.address.as_deref())
+                })();
+                match result {
+                    Ok(services) => Reply::Services {
+                        protocol: PROTOCOL,
+                        services,
                     },
                     Err(code) => Reply::refused(code),
                 }

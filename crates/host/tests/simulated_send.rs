@@ -566,6 +566,12 @@ fn a_pre_simulation_workspace_can_upgrade_after_restore() {
 /// Leave the live database as it was before simulations existed.
 fn downgrade_to_schema_13(desk: &mut Desk) {
     desk.close();
+    // A later one asks more kinds of questions.
+    let asked = include_str!("../src/store/migrations/005-internet.sql");
+    let from = asked.find("CREATE TABLE questions").unwrap();
+    let to = from + asked[from..].find(';').unwrap();
+    let asked = format!("DROP TABLE questions; {};", &asked[from..to]);
+    desk.db().execute_batch(&asked).unwrap();
     desk.db()
         .execute_batch(
             "DROP TABLE IF EXISTS reviews;

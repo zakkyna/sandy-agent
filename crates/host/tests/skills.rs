@@ -210,7 +210,10 @@ fn the_plugins_that_are_on_come_with_their_skills() {
         &format!("{web}/.claude-plugin/plugin.json"),
         r#"{"name":"basis-data"}"#,
     );
-    home.write(&format!("{web}/.mcp.json"), "{}");
+    home.write(
+        &format!("{web}/.mcp.json"),
+        r#"{"mcpServers":{"lokal":{"command":"npx"}}}"#,
+    );
     home.write(
         ".codex/config.toml",
         "model = \"x\"\n\n[plugins.\"gambar@pasar\"]\nenabled = true\n\n[plugins.\"lama@pasar\"]\nenabled = false\n\n[plugins.\"pdf@openai-bundled\"]\nenabled = true\n",
@@ -226,7 +229,7 @@ fn the_plugins_that_are_on_come_with_their_skills() {
         json!([
             {"name":"basis-data","about":"basis-data","skills":0,"connects":true,"kept":false},
             {"name":"gambar","about":"gambar","skills":1,"kept":false},
-            {"name":"hukum","about":"Memeriksa kontrak.","skills":3,"connects":true,"kept":false},
+            {"name":"hukum","about":"Memeriksa kontrak.","skills":3,"services":["arsip"],"kept":false},
         ])
     );
     let kept = plugins(&desk, Some(&["basis-data", "hukum"]));

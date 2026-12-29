@@ -40,6 +40,7 @@ import 'progress.dart';
 import 'review.dart';
 import 'saved.dart';
 import 'schedules.dart';
+import 'services.dart';
 import 'simulated_send.dart';
 import 'ways.dart';
 import 'sheets.dart';
@@ -1052,7 +1053,7 @@ class GeneralScreenState extends State<GeneralScreen>
       AppliedReply() ||
       PhonesReply() => null,
       InputReply() || ArtifactReply() || SentReply() => null,
-      FoundReply() || SkillsReply() => null,
+      FoundReply() || SkillsReply() || ServicesReply() => null,
       UnreachableReply() => null,
     };
     if (notice != null && mounted) setState(() => _notice = notice);
@@ -1603,6 +1604,39 @@ class GeneralScreenState extends State<GeneralScreen>
     );
   }
 
+  Future<HostReply> _controlServices([
+    ServiceControl? control,
+    String? address,
+  ]) async {
+    final host = widget.host;
+    if (host == null) throw const NotSent();
+    return host.exchange(
+      controlServices(
+        authorityGeneration: widget.settings.authorityGeneration,
+        control: control,
+        address: address,
+      ),
+    );
+  }
+
+  void _openServices() => unawaited(
+    showDialog<void>(
+      context: context,
+      builder: (context) => Dialog(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 560),
+          child: Padding(
+            padding: const EdgeInsets.all(24),
+            child: ServicesPage(
+              services: _controlServices,
+              onDone: () => Navigator.of(context).pop(),
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
+
   Future<bool> _forgetNote(String id) =>
       _keepMemory(MemorySource.chat, '', id: id);
 
@@ -1674,6 +1708,12 @@ class GeneralScreenState extends State<GeneralScreen>
         key: const Key('skills-open'),
         onPressed: _openSkills,
         child: Text(t.skillTitle),
+      ),
+    if (_chat.skills != null)
+      MenuItemButton(
+        key: const Key('services-open'),
+        onPressed: _openServices,
+        child: Text(t.serviceTitle),
       ),
   ];
 
@@ -4551,6 +4591,7 @@ class GeneralScreenState extends State<GeneralScreen>
     onRemoveTool: _removeTool,
     onSchedule: _controlSchedule,
     onWay: _controlWay,
+    services: _controlServices,
     onForgetNote: _forgetNote,
     onEditWay: _openWays,
     onSource: widget.ports.browse,

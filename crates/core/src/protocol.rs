@@ -35,6 +35,7 @@ pub enum Request {
     ControlWay(Box<crate::protocol_control::ControlWay>),
     ControlMemory(Box<crate::protocol_control::ControlMemory>),
     ControlSkills(Box<crate::protocol_control::ControlSkills>),
+    ControlServices(Box<crate::protocol_control::ControlServices>),
     ForgetRequest(Box<crate::protocol_control::ForgetRequest>),
     ControlBrain(Box<ControlBrain>),
     ControlReview(Box<ControlReview>),
@@ -363,6 +364,10 @@ pub enum Reply {
         protocol: ProtocolVersion,
         skills: Vec<crate::protocol_chat::SkillView>,
         plugins: Vec<crate::protocol_chat::PluginView>,
+    },
+    Services {
+        protocol: ProtocolVersion,
+        services: Vec<crate::protocol_chat::ServiceView>,
     },
     #[serde(rename = "ok")]
     Phones {
@@ -734,6 +739,16 @@ pub fn decode_request(bytes: &[u8]) -> Result<Request, RefusalCode> {
                 return Err(RefusalCode::InvalidRequest);
             }
             Ok(Request::ControlSkills(Box::new(request)))
+        }
+        "ControlServices" => {
+            let request: crate::protocol_control::ControlServices =
+                serde_json::from_value(value).map_err(|_| RefusalCode::InvalidRequest)?;
+            if !valid_id(&request.authority_generation)
+                || request.control.is_some() != request.address.is_some()
+            {
+                return Err(RefusalCode::InvalidRequest);
+            }
+            Ok(Request::ControlServices(Box::new(request)))
         }
         "ControlSearch" => {
             let request: crate::protocol_control::ControlSearch =

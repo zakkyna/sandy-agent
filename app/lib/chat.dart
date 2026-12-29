@@ -21,6 +21,7 @@ import 'question.dart';
 import 'result.dart';
 import 'review.dart' show ReviewedLine;
 import 'schedules.dart';
+import 'services.dart';
 import 'simulated_send.dart';
 import 'memory.dart';
 import 'ways.dart';
@@ -299,6 +300,7 @@ String doingWords(AppLocalizations t, Doing? doing) => switch (doing) {
   Doing(kind: ToolKind.write, :final file?) => t.doingWrite(file),
   Doing(kind: ToolKind.write) => t.doingWriteFile,
   Doing(kind: ToolKind.run) => t.doingRun,
+  Doing(:final service?) => t.doingService(serviceName(service)),
   Doing(research: true, :final count?) => t.doingResearchMany(count),
   Doing(research: true, :final words?, :final by?) => t.doingResearchBy(
     by,
@@ -347,6 +349,9 @@ String didWords(
   }.toList();
   final unread = web?.unread ?? const <String>[];
   final passed = web?.passed ?? const <String>[];
+  final services = [
+    for (final one in web?.services ?? const <String>[]) serviceName(one),
+  ];
   final parts = [
     // One in a plugin is called plugin:skill.
     if (skills.isNotEmpty)
@@ -366,6 +371,7 @@ String didWords(
               search.words,
               _joined(t, search.companies),
             ),
+    if (services.isNotEmpty) t.didService(_joined(t, services)),
     // Every site by its name, never only a number of them.
     if (read.isNotEmpty) t.didRead(_joined(t, read)),
     if (unread.isNotEmpty) t.didNotRead(_joined(t, unread)),
@@ -378,6 +384,7 @@ String didWords(
     ...?web?.declined,
   ];
   final sent =
+      services.isNotEmpty ||
       read.isNotEmpty ||
       unread.isNotEmpty ||
       passed.isNotEmpty ||
@@ -415,6 +422,7 @@ class ChatTurn extends StatelessWidget {
     required this.onRevise,
     required this.onRemoveTool,
     required this.computer,
+    required this.services,
     this.onSchedule,
     this.onWay,
     this.onForgetNote,
@@ -436,6 +444,8 @@ class ChatTurn extends StatelessWidget {
   final String computer;
   final void Function(Schedule schedule, String control)? onSchedule;
   final ControlWay? onWay;
+
+  final ServicesControl services;
 
   /// Whether Sandy forgot the note with this id.
   final Future<bool> Function(String id)? onForgetNote;
@@ -844,6 +854,13 @@ class ChatTurn extends StatelessWidget {
                     resting: chat.answering.contains(asked.questionId),
                     lost: chat.lost.contains(asked.questionId),
                     onAnswer: (yes) => onAnswer(work, asked, yes),
+                  ),
+                  ConnectQuestion() => ServiceQuestion(
+                    question: asked,
+                    services: services,
+                    resting: chat.answering.contains(asked.questionId),
+                    lost: chat.lost.contains(asked.questionId),
+                    onSkip: () => onAnswer(work, asked, false),
                   ),
                   SendQuestion() => SimulatedQuestion(
                     key: ValueKey((

@@ -10,7 +10,7 @@ mod program;
 mod read;
 mod reader;
 pub(crate) mod search;
-mod web;
+pub(crate) mod web;
 
 pub use crate::brains::http::{Cut, Response};
 pub use web::{Network, Outgoing};

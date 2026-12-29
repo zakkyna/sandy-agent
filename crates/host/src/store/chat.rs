@@ -215,6 +215,7 @@ fn doing(kind: Kind, files: &[String], web: Web) -> Doing {
         site: web.hosts.into_iter().next_back(),
         research: web.question.is_some(),
         by: web.by,
+        service: web.service,
     }
 }
 

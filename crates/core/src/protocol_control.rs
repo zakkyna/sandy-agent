@@ -107,6 +107,29 @@ pub struct ControlSkills {
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
+pub enum ServiceControl {
+    /// Opens the sign-in of the service in the browser of the computer.
+    Connect,
+    Cancel,
+    Disconnect,
+}
+
+/// Tells which services there are, after what `control` does to the one at
+/// `address`. It has no command id: repeating one is harmless.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ControlServices {
+    pub protocol: ProtocolVersion,
+    pub operation: String,
+    pub authority_generation: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub control: Option<ServiceControl>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub address: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
 pub enum ScheduleControl {
     On,
     Off,

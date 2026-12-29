@@ -17,7 +17,7 @@ const PLAN: &str = "chatgpt.tokens.use.direct";
 const SCOPE: &str = "openid profile email offline_access resource.invoke chatgpt.tokens.use.direct";
 const RESOURCE: &str = "https://api.openai.com/v1";
 const PATH: &str = "/auth/callback";
-pub(super) const WAIT: Duration = Duration::from_secs(10 * 60);
+pub(crate) const WAIT: Duration = Duration::from_secs(10 * 60);
 
 /// What one sign-in attempt holds until the browser comes back.
 pub struct Attempt {
@@ -67,7 +67,7 @@ pub fn now() -> u64 {
     super::responses::now_ms() / 1000
 }
 
-pub(super) fn base64url(bytes: &[u8]) -> String {
+pub(crate) fn base64url(bytes: &[u8]) -> String {
     base64(bytes)
         .trim_end_matches('=')
         .replace('+', "-")
@@ -85,7 +85,7 @@ fn decode_base64url(text: &str) -> Option<Vec<u8>> {
     decode_base64(&text)
 }
 
-pub(super) fn random<const N: usize>() -> io::Result<[u8; N]> {
+pub(crate) fn random<const N: usize>() -> io::Result<[u8; N]> {
     let mut bytes = [0; N];
     getrandom::fill(&mut bytes).map_err(io::Error::other)?;
     Ok(bytes)
@@ -107,7 +107,7 @@ pub fn host_id() -> io::Result<String> {
     ))
 }
 
-pub(super) fn encode(text: &str) -> String {
+pub(crate) fn encode(text: &str) -> String {
     text.bytes()
         .map(|b| match b {
             b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => {
@@ -137,7 +137,7 @@ fn decode(text: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
-pub(super) fn form(pairs: &[(&str, &str)]) -> String {
+pub(crate) fn form(pairs: &[(&str, &str)]) -> String {
     pairs
         .iter()
         .map(|(key, value)| format!("{key}={}", encode(value)))
@@ -238,7 +238,7 @@ pub fn finish(
 }
 
 /// The page the browser is left with.
-pub(super) fn say_how_it_went(stream: &mut TcpStream, signed_in: bool) {
+pub(crate) fn say_how_it_went(stream: &mut TcpStream, signed_in: bool) {
     let _ = reply(
         stream,
         "200 OK",
@@ -251,7 +251,7 @@ pub(super) fn say_how_it_went(stream: &mut TcpStream, signed_in: bool) {
 }
 
 /// The query of a request for `path`, when the browser sent one.
-pub(super) fn callback(stream: &mut TcpStream, path: &str) -> Option<Vec<(String, String)>> {
+pub(crate) fn callback(stream: &mut TcpStream, path: &str) -> Option<Vec<(String, String)>> {
     stream.set_nonblocking(false).ok()?;
     stream.set_read_timeout(Some(Duration::from_secs(2))).ok()?;
     let mut reader = BufReader::new(stream);
@@ -273,11 +273,11 @@ pub(super) fn callback(stream: &mut TcpStream, path: &str) -> Option<Vec<(String
     )
 }
 
-pub(super) fn value<'a>(query: &'a [(String, String)], key: &str) -> Option<&'a str> {
+pub(crate) fn value<'a>(query: &'a [(String, String)], key: &str) -> Option<&'a str> {
     query.iter().find(|p| p.0 == key).map(|p| p.1.as_str())
 }
 
-pub(super) fn reply(stream: &mut TcpStream, status: &str, words: &str) -> io::Result<()> {
+pub(crate) fn reply(stream: &mut TcpStream, status: &str, words: &str) -> io::Result<()> {
     let page = format!("<!doctype html><meta charset=utf-8><title>Sandy</title><p>{words}");
     write!(
         stream,

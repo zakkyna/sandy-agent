@@ -186,6 +186,23 @@ class _QuestionCardState extends State<QuestionCard> {
             below(Text(t.askedOnce, key: _scope, style: body)),
         ],
       ),
+      ChangeQuestion() => (
+        Icons.edit_outlined,
+        Text(
+          t.askChange(serviceName(question.service)),
+          style: text.titleMedium,
+        ),
+        [
+          below(Text(question.act, style: text.bodyLarge), 8),
+          if (question.sends.isNotEmpty)
+            below(
+              leaves(t.changeSends, [
+                for (final part in question.sends) _Sent(part),
+              ]),
+            ),
+          below(Text(question.site, style: muted), 8),
+        ],
+      ),
       AddressQuestion() => (
         Icons.public,
         _siteTitle(t.openPageAt(question.site), question.site, text),
@@ -222,7 +239,11 @@ class _QuestionCardState extends State<QuestionCard> {
       ),
     };
 
-    final search = question is SearchQuestion;
+    final (yesWord, noWord) = switch (question) {
+      SearchQuestion() => (t.yesSearch, t.noSearch),
+      ChangeQuestion() => (t.yesChange, t.noChange),
+      AddressQuestion() => (t.yesOpenPage, t.noOpenPage),
+    };
     // Both answers look alike: neither is the one Sandy would rather have.
     final style = questionButtonStyle(context);
     // Check the start of a press too. Discard a gesture still in progress
@@ -238,8 +259,7 @@ class _QuestionCardState extends State<QuestionCard> {
         child: Text(word, textAlign: TextAlign.center),
       ),
     );
-    final yes = button(true, search ? t.yesSearch : t.yesOpenPage);
-    final no = button(false, search ? t.noSearch : t.noOpenPage);
+    final yes = button(true, yesWord), no = button(false, noWord);
 
     return Semantics(
       container: true,
@@ -327,12 +347,55 @@ class _QuestionCardState extends State<QuestionCard> {
   }
 }
 
+/// A piece of what a service gets. All of it can be read before the answer.
+class _Sent extends StatefulWidget {
+  const _Sent(this.part);
+  final ({String name, String value}) part;
+
+  @override
+  State<_Sent> createState() => _SentState();
+}
+
+class _SentState extends State<_Sent> {
+  bool _all = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = SandyColors.of(context), text = Theme.of(context).textTheme;
+    final (:name, :value) = widget.part;
+    final short = _cut(context, value, lines: 6);
+    return Padding(
+      padding: const EdgeInsets.only(top: 6),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (name.isNotEmpty)
+            Text(name, style: text.bodySmall!.copyWith(color: c.muted)),
+          SelectableText(_all ? value : short, style: text.bodyMedium),
+          if (short != value)
+            TextButton(
+              key: Key('sent-$name'),
+              style: TextButton.styleFrom(padding: EdgeInsets.zero),
+              onPressed: () => setState(() => _all = !_all),
+              child: Text(
+                _all
+                    ? AppLocalizations.of(context).showLess
+                    : AppLocalizations.of(context).showAll,
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
 /// The whole of [words], or its start and how much more there is. Never a cut
 /// that does not say so.
-String _cut(BuildContext context, String words) {
-  final more = words.runes.length - _shownCharacters;
+String _cut(BuildContext context, String words, {int? lines}) {
+  final some = lines == null ? words : words.split('\n').take(lines).join('\n');
+  final start = String.fromCharCodes(some.runes.take(_shownCharacters));
+  final more = words.runes.length - start.runes.length;
   if (more <= 0) return words;
-  final start = String.fromCharCodes(words.runes.take(_shownCharacters));
   final language = Localizations.localeOf(context).languageCode;
   final count = NumberFormat.decimalPattern(language).format(more);
   return '$start\n${AppLocalizations.of(context).moreCharacters(more, count)}';

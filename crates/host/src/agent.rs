@@ -9,9 +9,11 @@ mod recall;
 pub(crate) use recall::{LOOK_BACK, REMEMBER};
 mod research;
 mod review;
+mod services;
 mod simulation;
 mod skills;
 use crate::store::sends::TOOL as SIMULATE_SEND;
+pub(crate) use services::USE_SERVICE;
 pub(crate) use skills::USE_SKILL;
 
 use crate::names::one_name;
@@ -121,6 +123,8 @@ const NO_WAY: &str = "Use name of 1 to 60 characters, when of 1 to 200 and how o
 /// What a call without an outcome came to in a job that ended, and in one that
 /// waits for the person.
 const NOT_DONE: &str = "Not done.";
+const NOT_CERTAIN: &str =
+    "Not certain: this was begun and may have happened. Do not do it again before you know.";
 const WAITS: &str = "Not done yet: the person is being asked on cards, and this goes on when all of them are answered. Nothing failed. Do not offer to try again.";
 /// Said once for a request while searching is off. The program does not know the
 /// language of the app, so the switch has all of its names.
@@ -225,6 +229,9 @@ fn once(
     if workspace.closed() {
         return Ok(false);
     }
+    // A sign-in that came to its end lets the jobs go on that waited for it.
+    let now = workspace.clock.now();
+    workspace.store.connected(&workspace.services.on(), now)?;
     let Some(job) = take(workspace, brain, tools, &mut hands.lock())? else {
         return Ok(false);
     };
@@ -1186,10 +1193,10 @@ fn in_full(
         });
         for row in &step.calls {
             talk.push(Entry::Call(row.call.clone()));
-            let outcome = row
-                .outcome
-                .clone()
-                .unwrap_or_else(|| Outcome::Refused(open.into()));
+            let outcome = row.outcome.clone().unwrap_or_else(|| {
+                let begun = row.begun && !row.kind.is_some_and(repeats);
+                Outcome::Refused(if begun { NOT_CERTAIN } else { open }.into())
+            });
             talk.push(Entry::Outcome {
                 call: row.call.id.clone(),
                 outcome: if cut {
@@ -1723,6 +1730,12 @@ impl Turn<'_> {
         let skills = skills.map_err(|_| Trouble::Broken)?;
         let plugins = self.workspace.store.plugins();
         let plugins = plugins.map_err(|_| Trouble::Broken)?;
+        let services = self.workspace.store.services();
+        let services: Vec<_> = services
+            .map_err(|_| Trouble::Broken)?
+            .into_iter()
+            .map(|(name, address)| (name, self.workspace.services.is_on(&address)))
+            .collect();
         if !unread.is_empty() {
             notes.push(Entry::Sandy(format!(
                 "These files of this chat are unreadable and not in the job folder: {}",
@@ -1745,7 +1758,9 @@ impl Turn<'_> {
             let known = (!memory.is_empty() && !fit.tight).then(|| known(&memory));
             let any = !skills.is_empty() || !plugins.is_empty();
             let skills = (any && !fit.tight).then(|| skills::listed(&skills, &plugins));
-            let known = known.into_iter().chain(skills);
+            let any = !services.is_empty() && !fit.tight;
+            let services = any.then(|| services::listed(&services));
+            let known = known.into_iter().chain(skills).chain(services);
             talk.splice(at..at, known.chain(notes.iter().cloned()));
             Ok((talk, gone))
         };
@@ -1925,6 +1940,14 @@ impl Turn<'_> {
             talk.push(Entry::Sandy(OMITTED.into()));
         }
         self.left.set(left);
+        // The steps that did it are gone, and what they did is not.
+        let did = self.workspace.store.did_before(&self.job.id)?;
+        if !did.is_empty() {
+            talk.push(Entry::Sandy(format!(
+                "An earlier try at this request already sent these, and they may have been done: {}. Do not send one of them again before you have looked at the service whether it was done.",
+                did.join(", ")
+            )));
+        }
         in_full(steps, &[], fit.short, NOT_DONE, &mut talk);
         Ok((talk, left))
     }
@@ -1965,6 +1988,9 @@ impl Turn<'_> {
         let store = &self.workspace.store;
         if !store.skills()?.is_empty() || !store.plugins()?.is_empty() {
             specs.push(skills::spec());
+        }
+        if !store.services()?.is_empty() {
+            specs.extend(services::specs());
         }
         if self.workspace.store.planned_for(&self.job.id)?.is_none() {
             specs.push(recall::remember_spec());
@@ -2041,7 +2067,7 @@ impl Turn<'_> {
                     None,
                 )
             } else {
-                self.judge(row, before + at, &questions)?
+                self.judge(step.seq, row, before + at, &questions)?
             };
             let came = match verdict {
                 Verdict::Ask(question) if questions.contains(&question) => continue,
@@ -2124,6 +2150,27 @@ impl Turn<'_> {
                         _ => self.offer(&row.call)?,
                     };
                     (outcome, Vec::new(), None)
+                }
+                Verdict::Run if services::is_one(&row.call) => {
+                    // Judged once more, so that nothing else runs than was judged.
+                    let (Verdict::Run, Some(aim)) = self.judge_service(step.seq, row)? else {
+                        return Ok(());
+                    };
+                    let web = Web {
+                        service: Some(aim.service.clone()),
+                        did: aim.act(),
+                        ..Web::default()
+                    };
+                    let now = self.workspace.clock.now();
+                    let at = (step.seq, row.ordinal);
+                    if store
+                        .begin(&self.job, at.0, at.1, &[], Some(&web), now)?
+                        .is_none()
+                    {
+                        return Ok(());
+                    }
+                    let outcome = self.at_service(&row.call, &aim);
+                    (outcome, Vec::new(), Some(web))
                 }
                 Verdict::Run => {
                     let mut files = self.tools.about(&self.folder, &row.call);
@@ -2330,6 +2377,7 @@ impl Turn<'_> {
     /// those of this step that the person is about to be asked.
     fn judge(
         &self,
+        seq: i64,
         row: &CallRow,
         number: usize,
         questions: &[Question],
@@ -2367,7 +2415,8 @@ impl Turn<'_> {
                 Ok((Verdict::Run, None))
             };
         }
-        if !internet && !allows(row.kind) {
+        let at_service = services::is_one(&row.call);
+        if !internet && !at_service && !allows(row.kind) {
             return refuse(
                 "Not allowed: this needs a yes of the person, and there is no way to ask yet."
                     .into(),
@@ -2382,6 +2431,9 @@ impl Turn<'_> {
         }
         if !row.begun && self.at_ceiling(number) {
             return refuse("Not done: the limit of work for one request is reached.".into());
+        }
+        if at_service {
+            return Ok((self.judge_service(seq, row)?.0, None));
         }
         let looks_into = research::is_one(&row.call);
         let reach = match if looks_into {

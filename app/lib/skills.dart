@@ -284,12 +284,15 @@ class _SkillsPageState extends State<SkillsPage> {
             name: one.name,
             about: one.tooBig
                 ? t.skillTooBig
-                : one.holds == 0
+                : !one.canCome
                 ? t.pluginEmpty
                 : one.isPlugin
                 ? [
-                    t.skillCount(one.holds!),
-                    if (one.connects) t.pluginAlone,
+                    if (one.holds != 0) t.skillCount(one.holds!),
+                    if (one.services.isNotEmpty)
+                      one.services.map(serviceName).join(', ')
+                    else if (one.connects)
+                      t.pluginAlone,
                   ].join(', ')
                 : one.about,
             chosen: chosen.contains(one.id),

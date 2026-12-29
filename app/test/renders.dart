@@ -1445,6 +1445,38 @@ void main() {
       await _tap(tester, 'plugin-open');
       await _tap(tester, 'plugin-finance');
     },
+    // Owner: "Impor koneksi, tanya sebelum mengubah".
+    for (final name in ['connect', 'connect-wait', 'connect-no', 'change'])
+      'service-$name': (tester, stage) async {
+        stage.host.services = [
+          _place('notion', 'mcp.notion.com', switch (name) {
+            'connect-wait' => 'signing_in',
+            _ => 'off',
+          }, name == 'connect-no' ? 'declined' : null),
+        ];
+        stage.host.show(
+          brain: ready,
+          turns: [
+            _atNotion(stage.id, now.millisecondsSinceEpoch, name == 'change'),
+          ],
+        );
+        await _frames(tester);
+      },
+    'service-list': (tester, stage) async {
+      stage.host
+        ..skills = _someSkills(stage.id, kept: 3)
+        ..turns = []
+        ..services = [
+          _place('notion', 'mcp.notion.com', 'on'),
+          _place('linear', 'mcp.linear.app', 'signing_in'),
+          _place('atlassian', 'mcp.atlassian.com', 'off'),
+          _place('slack', 'mcp.slack.com', 'off', 'not_admitted'),
+        ]
+        ..show(brain: ready);
+      await _frames(tester);
+      await _tap(tester, 'brain');
+      await _tap(tester, 'services-open');
+    },
     'skills-some': (tester, stage) async {
       await _skills(tester, stage);
       await _tap(tester, 'skill-all');
@@ -1589,6 +1621,8 @@ void main() {
             'memory-read',
             'skills',
             'skills-plugins',
+            'service-connect',
+            'service-change',
           }.contains(state.key))
             for (final (id, _, size, scale) in guestLooks)
               (id, ThemeMode.dark, size, scale),
@@ -1687,17 +1721,75 @@ Future<void> _memory(WidgetTester tester, _Stage stage) async {
   await _tap(tester, 'guest-agree');
 }
 
+Map<String, Object?> _place(
+  String name,
+  String site,
+  String state, [
+  String? problem,
+]) => {
+  'name': name,
+  'site': site,
+  'address': 'https://$site/mcp',
+  'state': state,
+  'problem': ?problem,
+};
+
+/// Use: the owner keeps notes of meetings in Notion.
+Map<String, Object?> _atNotion(bool id, int at, bool change) => {
+  'messageId': 'msg_notion',
+  'at': at,
+  'parts': [
+    {
+      'kind': 'text',
+      'text': id
+          ? 'Rapikan catatan rapat kemarin di Notion.'
+          : "Tidy up yesterday's meeting notes in Notion.",
+      'marks': <Object?>[],
+    },
+  ],
+  'work': {
+    'workId': 'wrk_notion',
+    'state': 'needs_permission',
+    'revision': '1',
+    'questions': [
+      {
+        'questionId': 'qst_notion',
+        'kind': change ? 'change' : 'connect',
+        'service': 'notion',
+        'site': 'mcp.notion.com',
+        if (!change) 'address': 'https://mcp.notion.com/mcp',
+        if (change) ...{
+          'act': 'Create a page',
+          'call': 'c',
+          'sends': [
+            {
+              'name': 'title',
+              'value': id ? 'Rapat 28 Desember' : 'Meeting, 28 December',
+            },
+            {
+              'name': 'content',
+              'value': id
+                  ? '## Keputusan\n- Rilis ditunda ke 12 Januari\n- Rina menyiapkan daftar harga baru\n\n## Tugas\n- Dimas: hubungi percetakan sebelum Jumat\n- Sari: kirim rincian biaya ke klien\n- Rina: cek ulang daftar harga\n\n## Belum diputuskan\n- Tempat acara, menunggu jawaban dua gedung\n- Siapa yang memegang akun media sosial selama libur\n'
+                  : '## Decisions\n- The release moves to 12 January\n- Rina prepares the new price list\n\n## Tasks\n- Dimas: call the printer before Friday\n- Sari: send the costs to the client\n- Rina: check the price list again\n\n## Open\n- The venue, two places have yet to answer\n- Who looks after the social media account during the holidays\n',
+            },
+          ],
+        },
+      },
+    ],
+  },
+};
+
 /// Use: some of what the owner has on in Claude Code and on claude.ai.
 List<Skill> _somePlugins() => [
-  for (final (name, holds, connects) in const [
-    ('basecamp', 1, false),
-    ('data', 10, true),
-    ('design', 7, true),
-    ('figma', 17, true),
-    ('finance', 8, true),
-    ('firebase', 0, true),
-    ('legal', 9, true),
-    ('superpowers', 15, false),
+  for (final (name, holds, connects, services) in const [
+    ('basecamp', 1, false, <String>[]),
+    ('data', 10, true, ['amplitude', 'atlassian', 'bigquery', 'hex']),
+    ('design', 7, true, ['asana', 'atlassian', 'figma', 'linear', 'notion']),
+    ('figma', 17, false, ['figma']),
+    ('finance', 8, true, <String>[]),
+    ('firebase', 0, true, <String>[]),
+    ('legal', 9, true, ['atlassian', 'box', 'slack']),
+    ('superpowers', 15, false, <String>[]),
   ])
     (
       name: name,
@@ -1706,6 +1798,7 @@ List<Skill> _somePlugins() => [
       tooBig: false,
       holds: holds,
       connects: connects,
+      services: services,
     ),
 ];
 
@@ -1757,6 +1850,7 @@ List<Skill> _someSkills(bool id, {int kept = 0}) {
         tooBig: one.key == 'pustaka-foto',
         holds: null,
         connects: false,
+        services: const [],
       ),
   ];
 }

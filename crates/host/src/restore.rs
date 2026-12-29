@@ -362,12 +362,12 @@ pub fn restore_with_hook(
             params![name, about, pack, at],
         )?;
     }
-    for (name, about, holds, pack, at) in plugged {
+    for (name, about, holds, connects, pack, at) in plugged {
         restored.execute(
-            "INSERT INTO plugins(name,about,holds,pack,at) VALUES(?1,?2,?3,?4,?5)
-             ON CONFLICT(name) DO UPDATE SET about=excluded.about, holds=excluded.holds, pack=excluded.pack, at=excluded.at
+            "INSERT INTO plugins(name,about,holds,connects,pack,at) VALUES(?1,?2,?3,?4,?5,?6)
+             ON CONFLICT(name) DO UPDATE SET about=excluded.about, holds=excluded.holds, connects=excluded.connects, pack=excluded.pack, at=excluded.at
              WHERE excluded.at>at",
-            params![name, about, holds, pack, at],
+            params![name, about, holds, connects, pack, at],
         )?;
     }
     store::sends::restore_history(directory, live, &mut restored)
@@ -506,16 +506,28 @@ fn skills(database: &Path) -> rusqlite::Result<Vec<Brought>> {
 }
 
 /// The plugins, by the same rule.
-type Plugged = (String, String, String, Option<Vec<u8>>, i64);
+type Plugged = (String, String, String, String, Option<Vec<u8>>, i64);
 fn plugins(database: &Path) -> rusqlite::Result<Vec<Plugged>> {
     let db = Connection::open_with_flags(database, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
     let table = "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name='plugins')";
     if !db.query_row(table, [], |r| r.get(0))? {
         return Ok(Vec::new());
     }
-    db.prepare("SELECT name,about,holds,pack,at FROM plugins")?
+    // An older one says nothing of connections.
+    let says = "SELECT EXISTS(SELECT 1 FROM pragma_table_info('plugins') WHERE name='connects')";
+    let says: bool = db.query_row(says, [], |r| r.get(0))?;
+    let connects = if says { "connects" } else { "'[]'" };
+    let all = format!("SELECT name,about,holds,{connects},pack,at FROM plugins");
+    db.prepare(&all)?
         .query_map([], |r| {
-            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
+            Ok((
+                r.get(0)?,
+                r.get(1)?,
+                r.get(2)?,
+                r.get(3)?,
+                r.get(4)?,
+                r.get(5)?,
+            ))
         })?
         .collect()
 }

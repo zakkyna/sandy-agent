@@ -122,7 +122,10 @@ pub struct PluginView {
     pub about: String,
     /// How many Sandy can take from it. Without any it cannot be brought.
     pub skills: u32,
-    /// It also has a connection to a service, which stays behind.
+    /// The services it connects to, which come along.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub services: Vec<String>,
+    /// It also has a connection that stays behind.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub connects: bool,
     pub kept: bool,
@@ -229,6 +232,38 @@ pub enum Action {
     Setup(Box<ToolQuestion>),
 }
 
+/// A service that came with a plugin and where the person may have an account.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+pub struct ServiceView {
+    pub name: String,
+    pub site: String,
+    pub address: String,
+    pub state: ServiceState,
+    /// Why the last sign-in came to nothing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub problem: Option<ServiceProblem>,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ServiceState {
+    Off,
+    /// The person is signing in, in the browser of the computer.
+    SigningIn,
+    On,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ServiceProblem {
+    /// It only lets in programs that its maker has admitted.
+    NotAdmitted,
+    Declined,
+    Failed,
+    Offline,
+    TimedOut,
+}
+
 /// What Sandy is doing now. The app writes the sentence.
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -251,6 +286,9 @@ pub struct Doing {
     /// The AI that looks into it with a research of its own.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub by: Option<String>,
+    /// The service where the person has an account that it is done at.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub service: Option<String>,
 }
 
 /// Neighbours of one kind that went the same way are one step, so that one that
@@ -322,6 +360,9 @@ pub struct WebView {
     /// Every other site that something was sent to, on the way to a page.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub passed: Vec<String>,
+    /// The services where the person has an account that were used.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub services: Vec<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]

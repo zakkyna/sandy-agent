@@ -27,6 +27,7 @@ mod capability;
 pub mod files;
 mod names;
 pub mod plugins;
+pub mod services;
 pub mod skills;
 pub mod tools;
 pub mod workspace;

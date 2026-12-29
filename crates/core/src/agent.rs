@@ -282,6 +282,13 @@ pub struct Web {
     pub by: Option<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub more: Vec<Web>,
+    /// The service where the person has an account that it went to instead.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub service: Option<String>,
+    /// What was begun there that may have changed something, as the service calls
+    /// it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub did: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]

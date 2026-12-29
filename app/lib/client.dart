@@ -185,6 +185,41 @@ Map<String, Object?> controlSkills({
   },
 };
 
+enum ServiceControl { connect, cancel, disconnect }
+
+/// The services that came with the plugins. With [control] Sandy first signs in at
+/// the one with this [address], in the browser of the computer, or leaves it.
+Map<String, Object?> controlServices({
+  required String authorityGeneration,
+  ServiceControl? control,
+  String? address,
+}) => {
+  'protocol': {'major': 1, 'minor': 0},
+  'operation': 'ControlServices',
+  'authorityGeneration': authorityGeneration,
+  'control': ?control?.name,
+  'address': ?address,
+};
+
+enum ServiceState { off, signingIn, on }
+
+/// Why a sign-in at a service came to nothing.
+enum ServiceProblem { notAdmitted, declined, failed, offline, timedOut }
+
+typedef Service = ({
+  String name,
+  String site,
+  String address,
+  ServiceState state,
+  ServiceProblem? problem,
+});
+
+/// A plugin writes the name for programs: notion, amplitude-eu.
+String serviceName(String name) {
+  final words = name.replaceAll(RegExp('[-_]+'), ' ').trim();
+  return words.isEmpty ? name : words[0].toUpperCase() + words.substring(1);
+}
+
 /// A skill or a plugin of an AI program on this computer, or one that Sandy has.
 typedef Skill = ({
   String name,
@@ -197,11 +232,14 @@ typedef Skill = ({
 
   /// The plugin also has a connection to a service, which stays behind.
   bool connects,
+
+  /// The services whose connection comes along.
+  List<String> services,
 });
 
 extension SkillKind on Skill {
   bool get isPlugin => holds != null;
-  bool get canCome => !tooBig && holds != 0;
+  bool get canCome => !tooBig && (holds != 0 || services.isNotEmpty);
 
   /// A skill and a plugin can have the same name.
   String get id => isPlugin ? 'plugin-$name' : 'skill-$name';
@@ -831,6 +869,13 @@ class SkillsReply extends HostReply {
   bool get operationEnabled => true;
 }
 
+class ServicesReply extends HostReply {
+  const ServicesReply(this.services);
+  final List<Service> services;
+  @override
+  bool get operationEnabled => true;
+}
+
 class BrainReply extends HostReply {
   const BrainReply(this.brain);
   final Brain brain;
@@ -851,6 +896,7 @@ class Doing {
     this.site,
     this.research = false,
     this.by,
+    this.service,
   ]);
   final ToolKind kind;
   final String? file;
@@ -864,6 +910,9 @@ class Doing {
 
   /// The words are a question that is looked into.
   final bool research;
+
+  /// The service of the person that it is done at.
+  final String? service;
 
   /// The AI that looks into it with a research of its own.
   final String? by;
@@ -910,7 +959,7 @@ sealed class PendingQuestion {
 /// What may go to the internet, and why Sandy asks.
 sealed class Question extends PendingQuestion {
   const Question(super.questionId, this.why);
-  final Why why;
+  final Why? why;
 }
 
 /// May these words be searched for?
@@ -920,6 +969,34 @@ class SearchQuestion extends Question {
 
   /// The companies that would get them, in the order they are asked.
   final List<String> readers;
+}
+
+/// May Sandy do this one thing at a service of the person?
+class ChangeQuestion extends Question {
+  const ChangeQuestion(
+    String questionId, {
+    required this.service,
+    required this.site,
+    required this.act,
+    required this.sends,
+  }) : super(questionId, null);
+
+  /// [act] is what the service calls it.
+  final String service, site, act;
+
+  /// All that is sent with it, each piece under the name the service has for it.
+  final List<({String name, String value})> sends;
+}
+
+/// The person has to sign in at a service before a job can go on.
+class ConnectQuestion extends PendingQuestion {
+  const ConnectQuestion(
+    super.questionId, {
+    required this.service,
+    required this.site,
+    required this.address,
+  });
+  final String service, site, address;
 }
 
 /// May this one page be opened?
@@ -1055,6 +1132,7 @@ class WebUse {
     this.unread = const [],
     this.passed = const [],
     this.declinedWords = const [],
+    this.services = const [],
   });
   final List<Searched> searches;
   final List<Source> sources;
@@ -1067,6 +1145,9 @@ class WebUse {
 
   /// The search words the person said no to, one search each.
   final List<String> declinedWords;
+
+  /// The services of the person that something was asked of or done at.
+  final List<String> services;
 
   /// Other sites something was sent to on the way to a page.
   final List<String> passed;
@@ -1411,6 +1492,7 @@ HostReply decodeReply(Object? json) {
                 tooBig: one['tooBig'] == true,
                 holds: holds,
                 connects: one['connects'] == true,
+                services: _strings(one['services'] ?? const <Object?>[]),
               ),
           for (final one in skills)
             if (one case {
@@ -1425,8 +1507,14 @@ HostReply decodeReply(Object? json) {
                 tooBig: one['tooBig'] == true,
                 holds: null,
                 connects: false,
+                services: const [],
               ),
         ]),
+      );
+    }
+    if (json case {'status': 'ok', 'services': final List<Object?> services}) {
+      return _readable(
+        () => ServicesReply([for (final one in services) _service(one)]),
       );
     }
     if (json case {'status': 'ok', 'brain': final Object? brain}) {
@@ -1717,9 +1805,33 @@ Search _search(Object? json) {
 
 /// A question this app cannot word in full is not shown in part: a yes to it
 /// would not be informed.
-Question _question(Object? json) {
+PendingQuestion _question(Object? json) {
   final asked = _as<Map<Object?, Object?>>(json);
   final id = _as<String>(asked['questionId']);
+  if (asked['kind'] == 'connect') {
+    return ConnectQuestion(
+      id,
+      service: _as<String>(asked['service']),
+      site: _as<String>(asked['site']),
+      address: _as<String>(asked['address']),
+    );
+  }
+  if (asked['kind'] == 'change') {
+    return ChangeQuestion(
+      id,
+      service: _as<String>(asked['service']),
+      site: _as<String>(asked['site']),
+      act: _as<String>(asked['act']),
+      sends: [
+        for (final one in _as<List<Object?>>(asked['sends']))
+          if (_as<Map<Object?, Object?>>(one) case final part)
+            (
+              name: _as<String>(part['name']),
+              value: _as<String>(part['value']),
+            ),
+      ],
+    );
+  }
   final why = _as<Why>(Why.values.asNameMap()[asked['why']]);
   return switch ((asked['kind'], why)) {
     ('search', Why.first || Why.private) => SearchQuestion(
@@ -1740,6 +1852,29 @@ Question _question(Object? json) {
     ),
     _ => throw const FormatException('unknown question'),
   };
+}
+
+Service _service(Object? json) {
+  final one = _as<Map<Object?, Object?>>(json);
+  return (
+    name: _as<String>(one['name']),
+    site: _as<String>(one['site']),
+    address: _as<String>(one['address']),
+    state: switch (one['state']) {
+      'on' => ServiceState.on,
+      'signing_in' => ServiceState.signingIn,
+      'off' => ServiceState.off,
+      _ => throw const FormatException('unknown state'),
+    },
+    problem: switch (one['problem']) {
+      null => null,
+      'not_admitted' => ServiceProblem.notAdmitted,
+      'declined' => ServiceProblem.declined,
+      'offline' => ServiceProblem.offline,
+      'timed_out' => ServiceProblem.timedOut,
+      _ => ServiceProblem.failed,
+    },
+  );
 }
 
 WebUse _web(Map<Object?, Object?> web) => WebUse(
@@ -1767,6 +1902,7 @@ WebUse _web(Map<Object?, Object?> web) => WebUse(
   unread: _strings(web['unread'] ?? const <Object?>[]),
   passed: _strings(web['passed'] ?? const <Object?>[]),
   declinedWords: _strings(web['declinedWords'] ?? const <Object?>[]),
+  services: _strings(web['services'] ?? const <Object?>[]),
 );
 
 ChatEntry _entry(Object? json) {
@@ -1982,6 +2118,7 @@ Doing _doing(Map<Object?, Object?> doing) => Doing(
   _as<String?>(doing['site']),
   doing['research'] == true,
   _as<String?>(doing['by']),
+  _as<String?>(doing['service']),
 );
 
 DoneStep _step(Map<Object?, Object?> step) => DoneStep(

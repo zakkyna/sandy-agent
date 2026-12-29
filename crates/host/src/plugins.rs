@@ -1,6 +1,8 @@
 //! The plugins the person has turned on in the AI programs on this computer. Sandy
-//! takes the skills and the commands in them, which are words. It takes neither
-//! their connections to other services nor the programs they start by themselves.
+//! takes the skills and the commands in them, which are words, and the addresses of
+//! the services they connect to. It takes neither a sign-in or key of theirs nor the
+//! programs they start by themselves.
+use crate::brains::http::Url;
 use crate::skills::{self, WORDS, can_be_named, field, files, within};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -19,7 +21,8 @@ pub struct Plugin {
     pub about: String,
     pub folder: PathBuf,
     pub holds: Vec<Held>,
-    /// It also has a connection to a service, which stays behind.
+    pub links: Vec<Link>,
+    /// It also has a connection that Sandy cannot take, which stays behind.
     pub connects: bool,
     pub too_big: bool,
 }
@@ -31,6 +34,32 @@ pub struct Held {
     pub about: String,
     /// The path of its words in the plugin.
     pub file: String,
+}
+
+/// A service a plugin connects to.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Link {
+    pub name: String,
+    pub address: String,
+}
+
+impl Link {
+    /// Whether it is an address on the internet, or one on this computer.
+    pub fn fits(&self) -> bool {
+        let named = !self.name.is_empty() && self.name.chars().count() <= 40;
+        // A key in the address would be told to whoever sees it.
+        let asks = self.address.split_once('?').map_or("", |(_, asks)| asks);
+        let secret = asks.split('&').any(|one| {
+            let name = one.split('=').next().unwrap_or_default().to_lowercase();
+            let words = ["key", "token", "secret", "auth", "password"];
+            words.iter().any(|word| name.contains(word))
+        });
+        // Some are to be filled in with settings of the other AI.
+        named
+            && !secret
+            && !self.address.contains(['$', '{'])
+            && Url::parse(&self.address).is_some()
+    }
 }
 
 /// All of them by name. Of two with one name it is the one that came last.
@@ -150,16 +179,48 @@ fn read(folder: &Path, called: &str) -> Option<(Plugin, SystemTime)> {
         // What is a link stays behind, so its words would be missing.
         holds.retain(|held| files.iter().any(|(name, _)| *name == held.file));
     }
-    let has = |key: &str, file: &str| !says[key].is_null() || folder.join(file).is_file();
+    let (links, more) = links(folder, &says);
+    let apps = !says["apps"].is_null() || folder.join(".app.json").is_file();
     let plugin = Plugin {
         about: text("description").unwrap_or_else(|| name.clone()),
         name,
         holds,
-        connects: has("mcpServers", ".mcp.json") || has("apps", ".app.json"),
+        links,
+        connects: more || apps,
         too_big: files.is_err(),
         folder: folder.into(),
     };
     Some((plugin, at.modified().ok()?))
+}
+
+/// The services it names, and whether there are others that Sandy cannot take: a
+/// program on this computer, or one without an address.
+fn links(folder: &Path, says: &Value) -> (Vec<Link>, bool) {
+    let named = &says["mcpServers"];
+    let there = named.as_str().and_then(|place| below(folder, place));
+    let files = [
+        json(&folder.join(".mcp.json")),
+        there.map_or(Value::Null, |at| json(&at)),
+    ];
+    let (mut all, mut more): (Vec<Link>, _) = (Vec::new(), false);
+    for says in files.iter().chain([named]) {
+        let servers = says.get("mcpServers").unwrap_or(says).as_object();
+        for (name, server) in servers.into_iter().flatten() {
+            let link = Link {
+                name: plain(name),
+                address: server["url"].as_str().unwrap_or_default().trim().into(),
+            };
+            if !link.fits() {
+                more = true;
+            } else if !all
+                .iter()
+                .any(|one| one.name.eq_ignore_ascii_case(&link.name))
+            {
+                all.push(link);
+            }
+        }
+    }
+    (all, more)
 }
 
 fn plain(text: &str) -> String {

@@ -1,6 +1,6 @@
 //! The skills and plugins the person brought from the AI programs on this computer.
 use super::*;
-use crate::plugins::{Held, Plugin};
+use crate::plugins::{Held, Link, Plugin};
 
 /// More would leave too little of each for the brain to choose by.
 const AT_MOST: i64 = 100;
@@ -71,12 +71,17 @@ impl Store {
         now: UnixMillis,
     ) -> Result<(), RefusalCode> {
         let Plugin {
-            name, about, holds, ..
+            name,
+            about,
+            holds,
+            links,
+            ..
         } = plugin;
-        if !crate::skills::can_be_named(name) || holds.is_empty() {
+        if !crate::skills::can_be_named(name) || holds.is_empty() && links.is_empty() {
             return Err(RefusalCode::InvalidRequest);
         }
         let holds = serde_json::to_string(holds).map_err(|_| RefusalCode::InvalidRequest)?;
+        let links = serde_json::to_string(links).map_err(|_| RefusalCode::InvalidRequest)?;
         let mut db = self.db()?;
         let tx = self.write_tx(&mut db)?;
         let others = "SELECT count(*) FROM plugins WHERE pack IS NOT NULL AND name<>?1";
@@ -85,11 +90,11 @@ impl Store {
         }
         write(
             &tx,
-            "INSERT INTO plugins(name,about,holds,pack,at) VALUES(?1,?2,?3,?4,?5)
+            "INSERT INTO plugins(name,about,holds,pack,at,connects) VALUES(?1,?2,?3,?4,?5,?6)
              ON CONFLICT(name) DO UPDATE SET name=excluded.name, about=excluded.about,
-               holds=excluded.holds, pack=excluded.pack, at=max(excluded.at,at+1)
-             WHERE pack IS NOT excluded.pack OR about<>excluded.about OR holds<>excluded.holds",
-            params![name, about, holds, pack, now.0 as i64],
+               holds=excluded.holds, pack=excluded.pack, connects=excluded.connects, at=max(excluded.at,at+1)
+             WHERE pack IS NOT excluded.pack OR about<>excluded.about OR holds<>excluded.holds OR connects<>excluded.connects",
+            params![name, about, holds, pack, now.0 as i64, links],
         )?;
         err(tx.commit())
     }
@@ -99,7 +104,7 @@ impl Store {
         let tx = self.write_tx(&mut db)?;
         write(
             &tx,
-            "UPDATE plugins SET about='', holds='[]', pack=NULL, at=max(?2,at+1) WHERE name=?1 AND pack IS NOT NULL",
+            "UPDATE plugins SET about='', holds='[]', connects='[]', pack=NULL, at=max(?2,at+1) WHERE name=?1 AND pack IS NOT NULL",
             params![name, now.0 as i64],
         )?;
         err(tx.commit())
@@ -117,6 +122,29 @@ impl Store {
             Ok((r.get(0)?, r.get(1)?, holds))
         }))?;
         err(all.collect())
+    }
+
+    /// The name and the address of each service the plugins connect to. Of two with
+    /// one name it is the first.
+    pub fn services(&self) -> Result<Vec<(String, String)>, RefusalCode> {
+        let db = self.db()?;
+        let sql = "SELECT connects FROM plugins WHERE pack IS NOT NULL ORDER BY name";
+        let mut rows = err(db.prepare(sql))?;
+        let rows = err(rows.query_map([], |r| r.get::<_, String>(0)))?;
+        let mut all: Vec<(String, String)> = Vec::new();
+        for links in rows {
+            let links: Vec<Link> = serde_json::from_str(&err(links)?).unwrap_or_default();
+            for link in links.into_iter().filter(Link::fits) {
+                if !all
+                    .iter()
+                    .any(|(name, _)| name.eq_ignore_ascii_case(&link.name))
+                {
+                    all.push((link.name, link.address));
+                }
+            }
+        }
+        all.sort_by_key(|(name, _)| name.to_lowercase());
+        Ok(all)
     }
 
     pub(crate) fn plugin_pack(&self, name: &str) -> Result<Option<Vec<u8>>, RefusalCode> {

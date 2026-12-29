@@ -12,6 +12,7 @@ Skill _skill(
   bool tooBig = false,
   int? holds,
   bool connects = false,
+  List<String> services = const [],
 }) => (
   name: name,
   about: 'What $name is for.',
@@ -19,6 +20,7 @@ Skill _skill(
   tooBig: tooBig,
   holds: holds,
   connects: connects,
+  services: services,
 );
 
 Future<void> _wait(WidgetTester tester) async {
@@ -117,7 +119,7 @@ void main() {
     final host = await _chosen(tester, [
       _skill('basis-data', holds: 0, connects: true),
       _skill('hukum', holds: 9, connects: true),
-      _skill('surat', holds: 1),
+      _skill('surat', holds: 1, connects: true, services: ['notion']),
       _skill('laporan'),
       _skill('surat'),
     ]);
@@ -130,6 +132,7 @@ void main() {
     await _press(tester, 'plugin-open');
     expect(find.text('9 skills, no connection'), findsOneWidget);
     expect(find.text('Not supported yet'), findsOneWidget);
+    expect(find.text('1 skill, Notion'), findsOneWidget);
     await _press(tester, 'plugin-basis-data');
     expect(find.text('Bring 2 plugins, 2 skills'), findsOneWidget);
     // A skill of the same name is another one.

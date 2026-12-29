@@ -13,7 +13,7 @@ void main() {
     ChatReply() => 'ok',
     PhonesReply() => 'ok',
     FoundReply() => 'ok',
-    SkillsReply() => 'ok',
+    SkillsReply() || ServicesReply() => 'ok',
     BrainReply() => 'ok',
     ControlReply() => 'ok',
     AppliedReply() => 'ok',

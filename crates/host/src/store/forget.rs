@@ -112,7 +112,7 @@ pub(crate) fn remove(db: &Connection, id: &str, now: UnixMillis) -> rusqlite::Re
             "DELETE FROM questions WHERE work_id=?1 AND answer IS NOT 'no'",
             [&job],
         )?;
-        db.execute("UPDATE questions SET exact=id,shown=json_remove(json_replace(shown,'$.words','','$.address',''),'$.carries','$.file') WHERE work_id=?1 AND (?2 OR kind='search')", params![job, over])?;
+        db.execute("UPDATE questions SET exact=id,shown=json_remove(json_replace(shown,'$.words','','$.address',''),'$.carries','$.file','$.sends') WHERE work_id=?1 AND (?2 OR kind IN ('search','change'))", params![job, over])?;
         if !over {
             questions::keep_sent(db, &job)?;
             db.execute(

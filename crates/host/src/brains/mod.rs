@@ -4,10 +4,10 @@
 pub(crate) mod guest;
 pub(crate) mod http;
 mod mend;
-mod openrouter;
+pub(crate) mod openrouter;
 mod programs;
 mod responses;
-mod sign_in;
+pub(crate) mod sign_in;
 
 #[doc(hidden)]
 pub use openrouter::Free as FreeModel;
@@ -1623,7 +1623,8 @@ fn load(path: &Path) -> io::Result<Quota> {
 }
 
 /// Writes what is private, readable by its owner only, whole or not at all.
-fn persist(path: &Path, value: &impl Serialize) -> io::Result<()> {
+/// Only the owner of this computer can read what it writes.
+pub(crate) fn persist(path: &Path, value: &impl Serialize) -> io::Result<()> {
     let folder = path.parent().ok_or(io::ErrorKind::NotFound)?;
     let mut file = tempfile::NamedTempFile::new_in(folder)?;
     file.write_all(&serde_json::to_vec(value)?)?;

@@ -58,6 +58,10 @@ class FakeHost implements HostClient {
   /// What is on this computer. Null from a program that cannot bring them.
   List<Skill>? skills;
 
+  /// The services of the plugins. Null from a program that has none, or where
+  /// they cannot be signed in at.
+  List<Map<String, Object?>>? services;
+
   /// One that cannot be read when it is to be brought.
   String? unreadable;
 
@@ -158,10 +162,27 @@ class FakeHost implements HostClient {
                 tooBig: one.tooBig,
                 holds: one.holds,
                 connects: one.connects,
+                services: one.services,
               ),
           ];
         }
         return SkillsReply(skills!);
+      case 'ControlServices':
+        final all = services;
+        if (all == null) return const RefusedReply('unavailable');
+        for (final one in all) {
+          if (one['address'] != request['address']) continue;
+          one
+            ..remove('problem')
+            ..['state'] = request['control'] == 'connect'
+                ? 'signing_in'
+                : 'off';
+        }
+        return decodeReply({
+          'protocol': _protocol,
+          'status': 'ok',
+          'services': all,
+        });
       case 'ControlMemory':
         final text = request['text']! as String;
         memory = [
