@@ -1,6 +1,7 @@
 /// The page that brings what another assistant knows of the person into Sandy:
-/// one button asks it there, one pastes its answer here, and the person reads and
-/// changes it before Sandy keeps it. Above it stands what Sandy noted by itself.
+/// one message goes to as many of them as the person likes, each answer is pasted
+/// here, and the person reads and changes it before Sandy keeps it. Above it stands
+/// what Sandy noted by itself.
 library;
 
 import 'package:flutter/services.dart' show Clipboard, ClipboardData;
@@ -29,6 +30,11 @@ Uri? _page(MemorySource source) => switch (source) {
   MemorySource.gemini => Uri.https('gemini.google.com', '/app'),
   MemorySource.other || MemorySource.chat => null,
 };
+
+/// With the corners of the filled ones.
+final _edged = OutlinedButton.styleFrom(
+  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+);
 
 class MemoryPage extends StatefulWidget {
   const MemoryPage({
@@ -68,6 +74,15 @@ class _MemoryPageState extends State<MemoryPage> {
   bool _busy = false;
   String? _error;
 
+  /// The message for the others: whether it is copied, and shown whole.
+  bool _copied = false, _whole = false;
+
+  /// The one whose answer is not copied yet.
+  MemorySource? _missing;
+
+  /// The last answer that was pasted, and whose it is.
+  (MemorySource, String)? _last;
+
   @override
   void dispose() {
     _words.dispose();
@@ -77,34 +92,44 @@ class _MemoryPageState extends State<MemoryPage> {
   String? _keptOf(MemorySource source) =>
       widget.kept.where((one) => one.source == source).firstOrNull?.text;
 
-  Future<void> _ask(MemorySource source) async {
+  Future<void> _copy() async {
     final request = AppLocalizations.of(context).memoryRequest;
     await Clipboard.setData(ClipboardData(text: request));
+    if (mounted) setState(() => _copied = true);
+  }
+
+  Future<void> _ask(MemorySource source) async {
+    await _copy();
     final page = _page(source);
     if (page != null) await widget.browse?.call(page);
   }
 
-  void _open(MemorySource source) {
-    final kept = _keptOf(source);
-    setState(() {
-      _from = source;
-      _error = null;
-      _words.text = kept ?? '';
-    });
-    if (kept == null) _ask(source);
-  }
+  void _open(MemorySource source, String text, [String? error]) => setState(() {
+    _from = source;
+    _missing = null;
+    _error = error;
+    _words.text = text;
+  });
 
-  Future<void> _paste() async {
+  /// Pastes what [source] answered, from the list or on its own page.
+  Future<void> _paste(MemorySource source) async {
     final t = AppLocalizations.of(context);
     final from = _from;
     final text = (await widget.clipboard.read())?.text?.trim() ?? '';
     if (!mounted || _from != from) return;
-    setState(() {
-      // What Sandy itself put there is still there: nothing was copied yet.
-      final nothing = text.isEmpty || text == t.memoryRequest.trim();
-      _error = nothing ? t.memoryNothing : null;
-      if (!nothing) _words.text = text;
-    });
+    // What Sandy itself put there, or the answer of another one, is still there.
+    final old =
+        text == t.memoryRequest.trim() ||
+        _last != null && _last!.$1 != source && _last!.$2 == text;
+    if (old && from == null) {
+      setState(() => _missing = source);
+    } else if (old || text.isEmpty) {
+      // It can also be typed there, should Sandy not be let at the clipboard.
+      _open(source, '', t.memoryNothing);
+    } else {
+      _last = (source, text);
+      _open(source, text);
+    }
   }
 
   Future<void> _keep(String text) async {
@@ -161,7 +186,7 @@ class _MemoryPageState extends State<MemoryPage> {
 
   List<Widget> _list(BuildContext context) {
     final t = AppLocalizations.of(context);
-    final c = SandyColors.of(context), text = Theme.of(context).textTheme;
+    final c = SandyColors.of(context);
     final any = widget.kept.isNotEmpty;
     final notes = widget.kept.where((one) => one.id != null).toList();
     return [
@@ -182,6 +207,8 @@ class _MemoryPageState extends State<MemoryPage> {
                 const SizedBox(height: 32),
               ],
               _heading(context, t.memoryBring, t.memoryWhy),
+              _message(context, any),
+              const SizedBox(height: 16),
               Material(
                 color: c.surface,
                 clipBehavior: Clip.antiAlias,
@@ -193,45 +220,7 @@ class _MemoryPageState extends State<MemoryPage> {
                   children: [
                     for (final source in MemorySource.brought) ...[
                       if (source.index > 0) Divider(height: 1, color: c.line),
-                      InkWell(
-                        key: Key('memory-${source.name}'),
-                        onTap: () => _open(source),
-                        child: ConstrainedBox(
-                          constraints: const BoxConstraints(minHeight: 56),
-                          child: Padding(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 16,
-                              vertical: 8,
-                            ),
-                            child: Row(
-                              children: [
-                                Expanded(
-                                  child: Text(
-                                    _name(t, source),
-                                    style: text.titleMedium,
-                                  ),
-                                ),
-                                const SizedBox(width: 12),
-                                if (_keptOf(source) != null) ...[
-                                  Icon(Icons.check, size: 20, color: c.accent),
-                                  const SizedBox(width: 6),
-                                  Text(
-                                    t.memoryKept,
-                                    style: text.bodyMedium!.copyWith(
-                                      color: c.ink2,
-                                    ),
-                                  ),
-                                ] else
-                                  Icon(
-                                    Icons.chevron_right,
-                                    size: 20,
-                                    color: c.muted,
-                                  ),
-                              ],
-                            ),
-                          ),
-                        ),
-                      ),
+                      _row(context, source),
                     ],
                   ],
                 ),
@@ -256,6 +245,143 @@ class _MemoryPageState extends State<MemoryPage> {
     ];
   }
 
+  /// What the others are asked, with the button that copies it.
+  Widget _message(BuildContext context, bool any) {
+    final t = AppLocalizations.of(context);
+    final c = SandyColors.of(context), text = Theme.of(context).textTheme;
+    final label = Text(_copied ? t.copiedAction : t.memoryCopy);
+    final icon = Icon(_copied ? Icons.check : Icons.copy, size: 20);
+    const key = Key('memory-copy');
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: c.surface,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: c.line),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            t.memoryRequest,
+            maxLines: _whole ? null : 3,
+            overflow: _whole ? null : TextOverflow.ellipsis,
+            style: text.bodyMedium!.copyWith(color: c.ink2),
+          ),
+          const SizedBox(height: 12),
+          Wrap(
+            spacing: 8,
+            runSpacing: 4,
+            children: [
+              // The next thing to do is the only filled button.
+              if (_copied || any)
+                OutlinedButton.icon(
+                  key: key,
+                  style: _edged,
+                  onPressed: _copy,
+                  icon: icon,
+                  label: label,
+                )
+              else
+                FilledButton.icon(
+                  key: key,
+                  onPressed: _copy,
+                  icon: icon,
+                  label: label,
+                ),
+              TextButton(
+                key: const Key('memory-whole'),
+                style: TextButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(horizontal: 8),
+                ),
+                onPressed: () => setState(() => _whole = !_whole),
+                child: Text(_whole ? t.showLess : t.showAll),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _row(BuildContext context, MemorySource source) {
+    final t = AppLocalizations.of(context);
+    final c = SandyColors.of(context), text = Theme.of(context).textTheme;
+    final name = _name(t, source), kept = _keptOf(source);
+    final row = Container(
+      width: double.infinity,
+      constraints: const BoxConstraints(minHeight: 56),
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+      alignment: Alignment.centerLeft,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: 12,
+            children: [
+              Text(name, style: text.titleMedium),
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: kept != null
+                    ? [
+                        Icon(Icons.check, size: 20, color: c.accent),
+                        const SizedBox(width: 6),
+                        Text(
+                          t.memoryKept,
+                          style: text.bodyMedium!.copyWith(color: c.ink2),
+                        ),
+                        const SizedBox(width: 6),
+                        Icon(Icons.chevron_right, size: 20, color: c.muted),
+                      ]
+                    : [
+                        if (_page(source) != null) ...[
+                          TextButton(
+                            key: Key('memory-go-${source.name}'),
+                            onPressed: () => _ask(source),
+                            child: Text(
+                              t.memoryGo,
+                              semanticsLabel: t.memoryOpen(name),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                        ],
+                        OutlinedButton(
+                          key: Key('memory-put-${source.name}'),
+                          style: _edged,
+                          onPressed: () => _paste(source),
+                          child: Text(
+                            t.memoryPut,
+                            semanticsLabel: '${t.memoryPaste}: $name',
+                          ),
+                        ),
+                      ],
+              ),
+            ],
+          ),
+          if (_missing == source)
+            Semantics(
+              liveRegion: true,
+              child: Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: Text(
+                  t.memoryNothing,
+                  style: text.bodyMedium!.copyWith(color: c.error),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+    if (kept == null) return row;
+    return InkWell(
+      key: Key('memory-${source.name}'),
+      onTap: () => _open(source, kept),
+      child: row,
+    );
+  }
+
   List<Widget> _one(BuildContext context, MemorySource from) {
     final t = AppLocalizations.of(context);
     final c = SandyColors.of(context), text = Theme.of(context).textTheme;
@@ -272,13 +398,7 @@ class _MemoryPageState extends State<MemoryPage> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              _heading(
-                context,
-                kept == null ? t.memoryAsk(name) : t.memoryFrom(name),
-                kept != null || written.isNotEmpty
-                    ? t.memoryRead
-                    : t.memoryThen,
-              ),
+              _heading(context, t.memoryFrom(name), t.memoryRead),
               TextField(
                 key: const Key('memory-words'),
                 controller: _words,
@@ -299,34 +419,18 @@ class _MemoryPageState extends State<MemoryPage> {
                       : _error,
                 ),
               ),
-              const SizedBox(height: 4),
-              Wrap(
-                spacing: 4,
-                children: [
-                  TextButton.icon(
-                    key: const Key('memory-ask'),
-                    onPressed: _busy ? null : () => _ask(from),
-                    icon: Icon(
-                      from == MemorySource.other
-                          ? Icons.copy
-                          : Icons.open_in_new,
-                      size: 20,
-                    ),
-                    label: Text(
-                      from == MemorySource.other
-                          ? t.memoryCopy
-                          : t.memoryOpen(name),
-                    ),
+              if (kept != null) ...[
+                const SizedBox(height: 4),
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: TextButton.icon(
+                    key: const Key('memory-forget'),
+                    onPressed: _busy ? null : () => _keep(''),
+                    icon: const Icon(Icons.delete_outline, size: 20),
+                    label: Text(t.scheduleDelete),
                   ),
-                  if (kept != null)
-                    TextButton.icon(
-                      key: const Key('memory-forget'),
-                      onPressed: _busy ? null : () => _keep(''),
-                      icon: const Icon(Icons.delete_outline, size: 20),
-                      label: Text(t.scheduleDelete),
-                    ),
-                ],
-              ),
+                ),
+              ],
             ],
           ),
         ),
@@ -345,7 +449,7 @@ class _MemoryPageState extends State<MemoryPage> {
             child: written.isEmpty
                 ? FilledButton.icon(
                     key: const Key('memory-paste'),
-                    onPressed: _busy ? null : _paste,
+                    onPressed: _busy ? null : () => _paste(from),
                     icon: const Icon(Icons.content_paste, size: 20),
                     label: Text(t.memoryPaste),
                   )

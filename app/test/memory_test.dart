@@ -19,7 +19,9 @@ Future<(FakeHost, Opened)> _open(
     if (call.method == 'Clipboard.setData') {
       _copied = (call.arguments as Map)['text'] as String;
     }
-    if (call.method == 'Clipboard.getData') return {'text': _copied};
+    if (call.method == 'Clipboard.getData' && _copied != null) {
+      return {'text': _copied};
+    }
     return null;
   });
   addTearDown(
@@ -68,16 +70,16 @@ void main() {
     final (host, opened) = await _open(tester);
     await _press(tester, 'guest-agree');
     expect(byKey('memory'), findsOneWidget);
-    await _press(tester, 'memory-chatgpt');
-    // The request is copied, to be pasted there.
+    // Opening one copies the request as well, to be pasted there.
+    await _press(tester, 'memory-go-chatgpt');
     expect(opened.pages, [Uri.parse('https://chatgpt.com/')]);
     expect(_copied, startsWith('Help me continue my work'));
     // Fault: pasting before the answer was copied would keep the request.
-    await _press(tester, 'memory-paste');
-    expect(find.text('Copy the answer first.'), findsOneWidget);
-    expect(byKey('memory-keep'), findsNothing);
+    await _press(tester, 'memory-put-chatgpt');
+    expect(find.text('Copy its answer first.'), findsOneWidget);
+    expect(byKey('memory-words'), findsNothing);
     _copied = ' - Likes tea\n- Lives in Bandung\n';
-    await _press(tester, 'memory-paste');
+    await _press(tester, 'memory-put-chatgpt');
     // The person reads it, and takes out what Sandy need not know.
     await tester.enterText(byKey('memory-words'), '- Likes tea');
     await tester.pump();
@@ -97,6 +99,47 @@ void main() {
     await _press(tester, 'memory-forget');
     expect(_kept(host).last, ('chatgpt', ''));
     expect(find.text('Saved'), findsNothing);
+  });
+
+  // Owner, 30 December: "kok ga ada copy prompt nya? dan kok milih? kenapa ga bisa
+  // semuanya?"
+  testWidgets('one message is copied in sight and goes to all of them', (
+    tester,
+  ) async {
+    final (host, opened) = await _open(tester);
+    await _press(tester, 'guest-agree');
+    expect(find.textContaining('Help me continue my work'), findsOneWidget);
+    await _press(tester, 'memory-copy');
+    expect(_copied, startsWith('Help me continue my work'));
+    expect(find.text('Copied'), findsOneWidget);
+    await _press(tester, 'memory-go-chatgpt');
+    await _press(tester, 'memory-go-claude');
+    expect(opened.pages, hasLength(2));
+    _copied = '- Likes tea';
+    await _press(tester, 'memory-put-chatgpt');
+    await _press(tester, 'memory-keep');
+    // Fault: the answer of the other one is still in the clipboard.
+    await _press(tester, 'memory-put-claude');
+    expect(find.text('Copy its answer first.'), findsOneWidget);
+    _copied = '- Works on Thursdays';
+    await _press(tester, 'memory-put-claude');
+    await _press(tester, 'memory-keep');
+    expect(_kept(host), [
+      ('chatgpt', '- Likes tea'),
+      ('claude', '- Works on Thursdays'),
+    ]);
+    expect(find.text('Saved'), findsNWidgets(2));
+  });
+
+  // Fault: the phone does not let Sandy read the clipboard. It can be typed.
+  testWidgets('an answer can be written by hand', (tester) async {
+    final (host, _) = await _open(tester);
+    await _press(tester, 'guest-agree');
+    await _press(tester, 'memory-put-other');
+    await tester.enterText(byKey('memory-words'), '- Likes tea');
+    await tester.pump();
+    await _press(tester, 'memory-keep');
+    expect(_kept(host), [('other', '- Likes tea')]);
   });
 
   // Owner: it can be skipped. An older program that cannot remember never asks.
@@ -122,9 +165,8 @@ void main() {
   testWidgets('too much is said and not kept', (tester) async {
     final (host, _) = await _open(tester);
     await _press(tester, 'guest-agree');
-    await _press(tester, 'memory-other');
-    await tester.enterText(byKey('memory-words'), 'a' * 8001);
-    await _wait(tester);
+    _copied = 'a' * 8001;
+    await _press(tester, 'memory-put-other');
     expect(find.textContaining('8001'), findsOneWidget);
     await _press(tester, 'memory-keep');
     expect(_kept(host), isEmpty);

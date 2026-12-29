@@ -1422,11 +1422,12 @@ void main() {
     'memory': (tester, stage) async => _memory(tester, stage),
     'memory-ask': (tester, stage) async {
       await _memory(tester, stage);
-      await _tap(tester, 'memory-chatgpt');
+      await _tap(tester, 'memory-copy');
+      await _tap(tester, 'memory-put-claude');
     },
     'memory-read': (tester, stage) async {
       await _memory(tester, stage);
-      await _tap(tester, 'memory-chatgpt');
+      await _tap(tester, 'memory-put-chatgpt');
       await tester.enterText(
         find.byKey(const Key('memory-words')),
         stage.id
@@ -1712,6 +1713,16 @@ void main() {
 }
 
 Future<void> _memory(WidgetTester tester, _Stage stage) async {
+  // The message that Sandy copied is all there is in the clipboard.
+  final messenger = tester.binding.defaultBinaryMessenger;
+  Object? copied;
+  messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+    if (call.method == 'Clipboard.setData') copied = call.arguments;
+    return call.method == 'Clipboard.getData' ? copied : null;
+  });
+  addTearDown(
+    () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
+  );
   stage.host
     ..search = null
     ..memory ??= []

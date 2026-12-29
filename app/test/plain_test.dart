@@ -328,7 +328,6 @@ void main() {
               !const {
                 'copyAction',
                 // These are about words the person copies themselves.
-                'memoryThen',
                 'memoryNothing',
                 'memoryCopy',
                 'copiedAction',
