@@ -39,6 +39,12 @@ class ExamTest(unittest.TestCase):
             exam.validate_cases(cases + [cases[0]])
         with self.assertRaises(ValueError):
             exam.validate_cases([{'id': '../bad', 'language': 'en', 'text': 'x'}])
+        # Use: people name files with spaces and brackets.
+        named = lambda name: [{**cases[0], 'files': [{'name': name, 'base64': 'eA=='}]}]
+        exam.validate_cases(named('Struk Januari (2).jpg'))
+        for name in ('../bad', '.hidden', 'a\nb', ''):
+            with self.assertRaises(ValueError):
+                exam.validate_cases(named(name))
 
     # Owner: progress is measured separately from the first answer.
     def test_first_response_is_writing_or_final_not_progress(self):
@@ -110,6 +116,42 @@ class ProtocolStandInTest(unittest.TestCase):
         self.assertEqual(result['outcome'], 'needs_permission')
         self.assertIsNone(result['first_response_seconds'])
         self.assertNotIn('AnswerQuestion', client.operations)
+
+    # Owner: the exam runs with the one AI that was named, chosen as on the first page.
+    def test_the_named_program_answers_and_no_other(self):
+        class StandIn(exam.FixtureClient):
+            def __init__(self, state, other=None, cost='plan'):
+                super().__init__()
+                self.state, self.other, self.cost, self.chosen, self.asked = state, other, cost, [], []
+            def request(self, operation, **fields):
+                self.asked.append(fields.get('control', operation))
+                if operation == 'ControlSearch':
+                    return {}
+                if operation == 'ControlBrain':
+                    self.chosen = fields.get('assistants', self.chosen)
+                    return {}
+                reply = super().request(operation, **fields)
+                if operation == 'GetChat':
+                    chosen = self.other if self.other and self.message else self.chosen
+                    reply['chat']['brain'] = {'state': 'ready' if chosen else 'missing', 'chosen': chosen,
+                        'assistants': [{'assistant': 'claude', 'state': self.state, 'cost': self.cost}]}
+                return reply
+        def run(client):
+            result = {'first_response_seconds': None, 'final_seconds': None, 'observations': [], 'files': []}
+            exam.exercise(client, {'id': 'x', 'text': 'x'}, pathlib.Path('/tmp'), 1, 0.001, result, 'claude')
+            return result['outcome']
+        client = StandIn('ready')
+        self.assertEqual(run(client), 'finished')
+        self.assertEqual(client.asked[1:5], ['look', 'GetChat', 'choose', 'ControlSearch'])
+        for refused in (StandIn('signed_out'), StandIn('ready', ['qwen'])):
+            with self.assertRaises(RuntimeError):
+                run(refused)
+        # Misuse: it is signed in with a key that is paid by use, or does not say.
+        for cost in ('per_use', 'unstated'):
+            client = StandIn('ready', cost=cost)
+            with self.assertRaisesRegex(RuntimeError, 'subscription'):
+                run(client)
+            self.assertNotIn('SubmitMessage', client.asked)
 
 class ProfileSafetyTest(unittest.TestCase):
     # Misuse: a different bundle must not select the host.
