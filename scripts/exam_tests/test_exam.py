@@ -114,9 +114,9 @@ class ProtocolStandInTest(unittest.TestCase):
     # Owner: the exam runs with the one AI that was named, chosen as on the first page.
     def test_the_named_program_answers_and_no_other(self):
         class StandIn(exam.FixtureClient):
-            def __init__(self, state, other=None):
+            def __init__(self, state, other=None, cost='plan'):
                 super().__init__()
-                self.state, self.other, self.chosen, self.asked = state, other, [], []
+                self.state, self.other, self.cost, self.chosen, self.asked = state, other, cost, [], []
             def request(self, operation, **fields):
                 self.asked.append(fields.get('control', operation))
                 if operation == 'ControlSearch':
@@ -128,7 +128,7 @@ class ProtocolStandInTest(unittest.TestCase):
                 if operation == 'GetChat':
                     chosen = self.other if self.other and self.message else self.chosen
                     reply['chat']['brain'] = {'state': 'ready' if chosen else 'missing', 'chosen': chosen,
-                        'assistants': [{'assistant': 'claude', 'state': self.state}]}
+                        'assistants': [{'assistant': 'claude', 'state': self.state, 'cost': self.cost}]}
                 return reply
         def run(client):
             result = {'first_response_seconds': None, 'final_seconds': None, 'observations': [], 'files': []}
@@ -140,6 +140,12 @@ class ProtocolStandInTest(unittest.TestCase):
         for refused in (StandIn('signed_out'), StandIn('ready', ['qwen'])):
             with self.assertRaises(RuntimeError):
                 run(refused)
+        # Misuse: it is signed in with a key that is paid by use, or does not say.
+        for cost in ('per_use', 'unstated'):
+            client = StandIn('ready', cost=cost)
+            with self.assertRaisesRegex(RuntimeError, 'subscription'):
+                run(client)
+            self.assertNotIn('SubmitMessage', client.asked)
 
 class ProfileSafetyTest(unittest.TestCase):
     # Misuse: a different bundle must not select the host.

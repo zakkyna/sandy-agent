@@ -148,8 +148,12 @@ def choose(client, generation, assistant, timeout=60):
     until = time.monotonic() + timeout
     while True:
         brain = client.request('GetChat', channelId='general')['chat'].get('brain', {})
-        now = {one['assistant']: one['state'] for one in brain.get('assistants') or []}.get(assistant)
+        seen = {one['assistant']: one for one in brain.get('assistants') or []}.get(assistant, {})
+        now = seen.get('state')
         if now == 'ready':
+            # Nobody is there to agree to a price.
+            if seen.get('cost') != 'plan':
+                raise RuntimeError(f'{assistant} does not say that it runs on a subscription')
             break
         if now in ('missing', 'signed_out', 'unclear') or time.monotonic() >= until:
             raise RuntimeError(f'{assistant} cannot be used: {now}')
