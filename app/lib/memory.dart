@@ -782,14 +782,12 @@ class _MemoryPageState extends State<MemoryPage> {
   }
 }
 
-/// One thing Sandy noted by itself. It is taken back on the page of all of them.
+/// One thing Sandy noted by itself, with the button that takes it back.
 class MemoryNote extends StatefulWidget {
-  const MemoryNote({super.key, required this.note, this.onForget});
+  const MemoryNote({super.key, required this.note, required this.onForget});
 
   final Memory note;
-
-  /// Null under an answer, where it is only told.
-  final Future<bool> Function(String id)? onForget;
+  final Future<bool> Function(String id) onForget;
 
   @override
   State<MemoryNote> createState() => _MemoryNoteState();
@@ -803,7 +801,7 @@ class _MemoryNoteState extends State<MemoryNote> {
       _busy = true;
       _failed = false;
     });
-    final gone = await widget.onForget!(widget.note.id!);
+    final gone = await widget.onForget(widget.note.id!);
     if (!mounted) return;
     setState(() {
       _busy = false;
@@ -815,36 +813,17 @@ class _MemoryNoteState extends State<MemoryNote> {
   Widget build(BuildContext context) {
     final t = AppLocalizations.of(context);
     final c = SandyColors.of(context), text = Theme.of(context).textTheme;
-    final note = widget.note, inList = widget.onForget != null;
+    final note = widget.note;
     return Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        if (!inList) ...[
-          Padding(
-            padding: const EdgeInsets.only(top: 14),
-            child: Icon(Icons.bookmark_outline, size: 20, color: c.accent),
-          ),
-          const SizedBox(width: 8),
-        ],
         Expanded(
           child: Padding(
             padding: const EdgeInsets.symmetric(vertical: 12),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text.rich(
-                  TextSpan(
-                    children: [
-                      if (!inList)
-                        TextSpan(
-                          text: '${t.memoryNoted} ',
-                          style: TextStyle(color: c.ink2),
-                        ),
-                      TextSpan(text: note.text),
-                    ],
-                  ),
-                  style: text.bodyMedium,
-                ),
+                Text(note.text, style: text.bodyMedium),
                 if (_failed)
                   Semantics(
                     liveRegion: true,
@@ -857,22 +836,20 @@ class _MemoryNoteState extends State<MemoryNote> {
             ),
           ),
         ),
-        if (inList) ...[
-          const SizedBox(width: 8),
-          TextButton(
-            key: Key('forget-${note.id}'),
-            // As high on every device, beside the first line of the words.
-            style: TextButton.styleFrom(
-              minimumSize: const Size(48, 48),
-              visualDensity: VisualDensity.standard,
-            ),
-            onPressed: _busy ? null : _forget,
-            child: Text(
-              t.memoryForget,
-              semanticsLabel: '${t.memoryForget}: ${note.text}',
-            ),
+        const SizedBox(width: 8),
+        TextButton(
+          key: Key('forget-${note.id}'),
+          // As high on every device, beside the first line of the words.
+          style: TextButton.styleFrom(
+            minimumSize: const Size(48, 48),
+            visualDensity: VisualDensity.standard,
           ),
-        ],
+          onPressed: _busy ? null : _forget,
+          child: Text(
+            t.memoryForget,
+            semanticsLabel: '${t.memoryForget}: ${note.text}',
+          ),
+        ),
       ],
     );
   }

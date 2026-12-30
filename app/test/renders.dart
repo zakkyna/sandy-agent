@@ -718,52 +718,46 @@ void main() {
       },
     // Use: a person corrects the report for a client the same way each time.
     // Owner: "bangun ingatan otomatis, supaya tidak perlu ganti sesi".
-    for (final name in ['noted', 'notes'])
-      name: (tester, stage) async {
-        final id = stage.id;
-        Map<String, Object?> note(String key, String of, String text) => {
-          'source': 'chat',
-          'id': key,
-          'messageId': of,
-          'text': text,
-          'at': 1,
-        };
-        stage.host.memory = [
-          note(
-            'n1',
+    'notes': (tester, stage) async {
+      final id = stage.id;
+      Map<String, Object?> note(String key, String of, String text) => {
+        'source': 'chat',
+        'id': key,
+        'messageId': of,
+        'text': text,
+        'at': 1,
+      };
+      stage.host.memory = [
+        note(
+          'n1',
+          'm1',
+          id
+              ? 'Acara kantor 14 November 2027: katering Dapur Melati, Rp45.000 per orang.'
+              : 'Office event on 14 November 2027: Dapur Melati caters, Rp45,000 a person.',
+        ),
+        note('n2', 'm0', id ? 'Tinggal di Bandung.' : 'Lives in Bandung.'),
+        note(
+          'n3',
+          'm0',
+          id ? 'Kedai kopi bernama Kopi Lereng, buka Januari 2028.' : 'The coffee shop is called Kopi Lereng and opens in January 2028.',
+        ),
+      ];
+      stage.host
+        ..turns = [
+          turn(
             'm1',
             id
-                ? 'Acara kantor 14 November 2027: katering Dapur Melati, Rp45.000 per orang.'
-                : 'Office event on 14 November 2027: Dapur Melati caters, Rp45,000 a person.',
+                ? 'Untuk acara kantor 14 November 2027 kami sepakat pakai Dapur Melati, 120 orang, Rp45.000 per orang. Berapa totalnya?'
+                : 'For the office event on 14 November 2027 we agreed on Dapur Melati, 120 people, Rp45,000 each. What is the total?',
+            work: work('finished'),
+            reply: answer(id ? 'Totalnya Rp5.400.000.' : 'It is Rp5,400,000.'),
           ),
-          if (name == 'notes') ...[
-            note('n2', 'm0', id ? 'Tinggal di Bandung.' : 'Lives in Bandung.'),
-            note(
-              'n3',
-              'm0',
-              id ? 'Kedai kopi bernama Kopi Lereng, buka Januari 2028.' : 'The coffee shop is called Kopi Lereng and opens in January 2028.',
-            ),
-          ],
-        ];
-        stage.host
-          ..turns = [
-            turn(
-              'm1',
-              id
-                  ? 'Untuk acara kantor 14 November 2027 kami sepakat pakai Dapur Melati, 120 orang, Rp45.000 per orang. Berapa totalnya?'
-                  : 'For the office event on 14 November 2027 we agreed on Dapur Melati, 120 people, Rp45,000 each. What is the total?',
-              work: work('finished'),
-              reply: answer(
-                id ? 'Totalnya Rp5.400.000.' : 'It is Rp5,400,000.',
-              ),
-            ),
-          ]
-          ..show(brain: ready);
-        await _frames(tester);
-        if (name == 'noted') return;
-        await _tap(tester, 'brain');
-        await _tap(tester, 'memory-open');
-      },
+        ]
+        ..show(brain: ready);
+      await _frames(tester);
+      await _tap(tester, 'brain');
+      await _tap(tester, 'memory-open');
+    },
     for (final name in ['way', 'way-better', 'way-kept', 'ways', 'ways-edit'])
       name: (tester, stage) async {
         final id = stage.id;

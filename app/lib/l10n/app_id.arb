@@ -277,7 +277,6 @@
   "skillTake": "{count, plural, =0{Bawa skill} other{Bawa {count} skill}}",
   "memoryTitle": "Ingatan",
   "memoryNotes": "Yang Sandy catat dari obrolan Anda.",
-  "memoryNoted": "Diingat:",
   "memoryForget": "Lupakan",
   "memoryBring": "Dari AI lain",
   "memoryOther": "AI lain",

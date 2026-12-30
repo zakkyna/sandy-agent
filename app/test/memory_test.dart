@@ -271,9 +271,9 @@ void main() {
   });
 
   // Owner, 28 December: "bangun ingatan otomatis, supaya tidak perlu ganti sesi".
-  // Owner, 30 December: "Tidak perlu ada tombol Forget" under an answer.
+  // Owner, 30 December: "Tidak perlu ada pemberitahuan di ingat atau noted".
   testWidgets(
-    'what Sandy noted is told under its answer and taken back on its page',
+    'what Sandy noted stands on its page alone and is taken back there',
     (tester) async {
       final (host, _) = await start(
         tester,
@@ -302,12 +302,12 @@ void main() {
         ]
         ..show();
       await _wait(tester);
-      expect(find.textContaining('Rapat mingguan: Kamis'), findsOneWidget);
+      expect(find.textContaining('Rapat mingguan: Kamis'), findsNothing);
       expect(find.textContaining('Tinggal di Bandung'), findsNothing);
-      expect(byKey('forget-n1'), findsNothing);
 
       await _press(tester, 'brain');
       await _press(tester, 'memory-open');
+      expect(find.textContaining('Rapat mingguan: Kamis'), findsOneWidget);
       expect(find.textContaining('Tinggal di Bandung'), findsOneWidget);
       await _press(tester, 'forget-n2');
       expect(host.asked.last['id'], 'n2');
@@ -316,7 +316,6 @@ void main() {
       expect(find.textContaining('Tinggal di Bandung'), findsNothing);
       await _press(tester, 'forget-n1');
       expect(host.asked.last['id'], 'n1');
-      await _press(tester, 'memory-done');
       expect(find.textContaining('Rapat mingguan: Kamis'), findsNothing);
     },
   );

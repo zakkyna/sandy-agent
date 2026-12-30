@@ -25,7 +25,6 @@ import 'review.dart' show ReviewedLine;
 import 'schedules.dart';
 import 'services.dart';
 import 'simulated_send.dart';
-import 'memory.dart';
 import 'ways.dart';
 import 'theme.dart';
 import 'tool_card.dart';
@@ -732,10 +731,6 @@ class ChatTurn extends StatelessWidget {
                 ),
                 gap: 16,
               ),
-          if (!running)
-            for (final note in chat.memory ?? const <Memory>[])
-              if (note.messageId == id)
-                below(MemoryNote(key: ValueKey(note.id), note: note), gap: 12),
         ],
       ),
     );

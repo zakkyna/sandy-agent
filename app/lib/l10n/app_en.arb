@@ -529,7 +529,6 @@
   "@skillMissing": {"placeholders": {"names": {"type": "String"}}},
   "memoryTitle": "Memory",
   "memoryNotes": "What Sandy noted from your chat.",
-  "memoryNoted": "Noted:",
   "memoryForget": "Forget",
   "memoryBring": "From other AIs",
   "memoryOther": "Another AI",
