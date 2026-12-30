@@ -473,6 +473,9 @@ pub struct Did {
     /// Of the files it was to read, those it could not open.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub unread: Vec<String>,
+    /// AI programs did it on a project. What they did there is not in the journal.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub others: bool,
 }
 
 /// The state of the connection, with what is true of each way to connect.

@@ -651,7 +651,7 @@ class ChatTurn extends StatelessWidget {
             if (reply.web case WebUse(:final sources) when sources.isNotEmpty)
               below(_Sources(sources, onSource), gap: 16),
             // The card says who worked, and what they did is not in the journal.
-            if (projects.isEmpty)
+            if (!reply.did.any((did) => did.others))
               below(
                 Text(
                   work?.guest ?? false

@@ -1,6 +1,8 @@
 //! The chat as the person sees it.
 use super::*;
-use crate::agent::{KEEP_WAY, LOOK_BACK, REMEMBER, SCHEDULE, SHOW_PROJECT, USE_SKILL, WAIT};
+use crate::agent::{
+    GIVE_WORK, KEEP_WAY, LOOK_BACK, REMEMBER, SCHEDULE, SHOW_PROJECT, USE_SKILL, WAIT,
+};
 use crate::names::one_name;
 use crate::store::journal::{COMPARE, FOUND, LEFT_OUT, LOOKED, NO_CLOSING, SINCE};
 use crate::store::questions::{add, open_questions, sent, sources, web_view};
@@ -108,13 +110,14 @@ fn did(db: &Connection, work: &str, handed: &[HandedFile]) -> Result<Vec<Did>, R
         // A read of nothing but drafts is not a read of the person's files. A
         // file of theirs that could not be read was looked at all the same. A
         // proposal has a card of its own.
-        "SELECT kind,files,unread FROM calls WHERE work_id=?1 AND refused=0 AND tool NOT IN (SELECT value FROM json_each(?2)) AND NOT (tool IN ('read_file','compare_files') AND files='[]' AND instr(replace(arguments,'\"./','\"'),'\"attached/')=0 AND instr(replace(arguments,'\"./','\"'),'\"results/')=0) ORDER BY step,ordinal",
+        "SELECT kind,files,unread,tool=?3 FROM calls WHERE work_id=?1 AND refused=0 AND tool NOT IN (SELECT value FROM json_each(?2)) AND NOT (tool IN ('read_file','compare_files') AND files='[]' AND instr(replace(arguments,'\"./','\"'),'\"attached/')=0 AND instr(replace(arguments,'\"./','\"'),'\"results/')=0) ORDER BY step,ordinal",
     ))?;
-    let calls: Vec<(String, String, String)> = err(err(statement
-        .query_map([work, &own_tools()], |r| {
-            Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+    let calls: Vec<(String, String, String, bool)> = err(err(statement
+        .query_map([work, &own_tools(), GIVE_WORK], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
         }))?
     .collect())?;
+    let (others, calls): (Vec<_>, Vec<_>) = calls.into_iter().partition(|call| call.3);
     let handed: Vec<String> = handed
         .iter()
         .map(|file| match &file.folder {
@@ -130,6 +133,7 @@ fn did(db: &Connection, work: &str, handed: &[HandedFile]) -> Result<Vec<Did>, R
             times: 0,
             files: Vec::new(),
             unread: Vec::new(),
+            others: false,
         };
         let add = |to: &mut Vec<String>, names: &str| {
             for name in serde_json::from_str::<Vec<String>>(names).unwrap_or_default() {
@@ -169,6 +173,15 @@ fn did(db: &Connection, work: &str, handed: &[HandedFile]) -> Result<Vec<Did>, R
         if entry.times > 0 {
             done.push(entry);
         }
+    }
+    if !others.is_empty() {
+        done.push(Did {
+            kind: Kind::Run,
+            times: others.len() as u32,
+            files: Vec::new(),
+            unread: Vec::new(),
+            others: true,
+        });
     }
     Ok(done)
 }

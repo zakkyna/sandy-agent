@@ -133,6 +133,11 @@ fn the_folder_changes_only_with_a_yes() {
     let told = home.ask("situs", &["write", "check"]);
     assert!(told[0].contains("Kimi did it"), "{told:?}");
     assert!(told[1].contains("Qwen did it"), "{told:?}");
+    let turns = home.desk.chat()["turns"].clone();
+    assert_eq!(
+        turns.as_array().unwrap().last().unwrap()["reply"]["did"],
+        json!([{"kind":"run","times":2,"files":[],"others":true}])
+    );
     let project = home.project();
     assert_eq!(project["state"], "ready");
     assert_eq!(

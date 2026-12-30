@@ -1,6 +1,5 @@
 // Owner, 30 December: "misal codex untuk menulis, claude memeriksa".
 
-import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sandy/draft.dart';
 import 'package:sandy/ports.dart';
@@ -74,11 +73,18 @@ void main() {
           'm1',
           'Buatkan catatan kas RT',
           work: work('finished'),
-          reply: answer('Sudah jadi.'),
+          reply: answer(
+            'Sudah jadi.',
+            did: [
+              {'kind': 'run', 'times': 2, 'files': <Object?>[], 'others': true},
+            ],
+          ),
         ),
       ],
     );
     await tester.pumpAndSettle();
+    // It would say that nothing was sent to anybody else.
+    expect(byKey('did'), findsNothing);
     return host;
   }
 
@@ -142,7 +148,7 @@ void main() {
   // person could only wait.
   testWidgets('it can be looked at while another AI checks it', (tester) async {
     final host = await open(tester, project());
-    expect(find.byKey(const Key('project-accept-prj_1')), findsOneWidget);
+    expect(byKey('project-accept-prj_1'), findsOneWidget);
     host.show(
       turns: [
         turn(
@@ -156,8 +162,8 @@ void main() {
       ],
     );
     await tester.pump(const Duration(seconds: 1));
-    expect(find.byKey(const Key('project-open-prj_1')), findsOneWidget);
-    expect(find.byKey(const Key('project-accept-prj_1')), findsNothing);
-    expect(find.byKey(const Key('project-cancel-prj_1')), findsNothing);
+    expect(byKey('project-open-prj_1'), findsOneWidget);
+    expect(byKey('project-accept-prj_1'), findsNothing);
+    expect(byKey('project-cancel-prj_1'), findsNothing);
   });
 }

@@ -14,7 +14,7 @@ mod services;
 mod simulation;
 mod skills;
 use crate::store::sends::TOOL as SIMULATE_SEND;
-pub(crate) use projects::SHOW_PROJECT;
+pub(crate) use projects::{GIVE_WORK, SHOW_PROJECT};
 pub(crate) use services::USE_SERVICE;
 pub(crate) use skills::USE_SKILL;
 

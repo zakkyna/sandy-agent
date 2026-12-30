@@ -1308,13 +1308,22 @@ class Changed {
 
 /// How often a kind of tool ran and the files it read or made.
 class Did {
-  const Did(this.kind, this.times, this.files, {this.unread = const []});
+  const Did(
+    this.kind,
+    this.times,
+    this.files, {
+    this.unread = const [],
+    this.others = false,
+  });
   final ToolKind kind;
   final int times;
   final List<String> files;
 
   /// Of the files it was to read, those it could not open.
   final List<String> unread;
+
+  /// AI programs did it on a project, and what they did is not told here.
+  final bool others;
 }
 
 class Answer {
@@ -2260,6 +2269,7 @@ Did _did(Map<Object?, Object?> did) => Did(
     for (final name in _as<List<Object?>?>(did['unread']) ?? const [])
       _as<String>(name),
   ],
+  others: _as<bool?>(did['others']) ?? false,
 );
 
 /// Asks for the whole chat of General.
