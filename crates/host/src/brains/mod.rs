@@ -1,11 +1,13 @@
-//! One connection at a time. Only routes with a known cost boundary are
+//! One connection at a time, or the AI programs of the person's own that they
+//! chose, which come before it. Only routes with a known cost boundary are
 //! offered. A previously connected account can still be signed out.
 pub(crate) mod guest;
 pub(crate) mod http;
 mod mend;
-mod openrouter;
+pub(crate) mod openrouter;
+mod programs;
 mod responses;
-mod sign_in;
+pub(crate) mod sign_in;
 
 #[doc(hidden)]
 pub use openrouter::Free as FreeModel;
@@ -154,6 +156,7 @@ struct State {
     #[cfg(test)]
     prepared: Option<(BrainMaker, Arc<dyn Brain>)>,
     free: Free,
+    programs: programs::Programs,
     /// A check at startup must not overwrite what a later request learned.
     checked_for_request: bool,
     /// The free models that may be asked, and those for a quick request.
@@ -197,6 +200,7 @@ struct State {
 struct Inner {
     file: PathBuf,
     free_file: PathBuf,
+    programs_file: PathBuf,
     usage_file: PathBuf,
     /// Wall clock for the persisted usage limits, in milliseconds since 1970.
     usage_time: Box<dyn Fn() -> u64 + Send + Sync>,
@@ -303,11 +307,16 @@ impl Connection {
         let unconfirmed = test.is_none() && !account.to_revoke.is_empty();
         let counting = test.is_none() && free.key.is_some();
         let usage_file = folder.join("usage.json");
+        let programs_file = folder.join("programs.json");
+        // Only the real services go with the real computer.
+        let real = test.is_none() && openrouter == openrouter::BASE;
+        let programs = programs::Programs::load(&programs_file, real);
         let quota = load(&usage_file).ok();
         let connection = Self {
             inner: Arc::new(Inner {
                 file,
                 free_file,
+                programs_file,
                 usage_file,
                 usage_time: Box::new(usage_time),
                 openai,
@@ -317,6 +326,7 @@ impl Connection {
                 state: Mutex::new(State {
                     account,
                     free,
+                    programs,
                     quota,
                     models: openrouter::MODELS,
                     quick: openrouter::QUICK,
@@ -378,6 +388,13 @@ impl Connection {
         if let Some((address, _)) = &state.attempt {
             BrainState::SigningIn {
                 address: address.clone(),
+            }
+        } else if !state.programs.chosen().is_empty() {
+            let with = BrainMaker::Installed;
+            if state.programs.usable() {
+                BrainState::Ready { with, free: None }
+            } else {
+                BrainState::SignedOut { with, problem }
             }
         } else if state.free.key.is_some() {
             if let Some(problem) = state.free.unavailable {
@@ -448,10 +465,16 @@ impl Connection {
                 },
             );
         }
+        let (assistants, chosen) = {
+            let programs = &self.inner.lock().programs;
+            (programs.seen(), programs.chosen().to_vec())
+        };
         BrainView {
             state: self.state(),
             ways,
             guest_offer: None,
+            assistants,
+            chosen,
         }
     }
 
@@ -473,14 +496,20 @@ impl Connection {
                 }
                 // Older clients still offer ChatGPT. Preserve any other
                 // connection, and do not open the browser or start an attempt.
-                BrainControl::SignIn => {}
+                BrainControl::SignIn
+                | BrainControl::Look
+                | BrainControl::Choose
+                | BrainControl::OpenSignIn
+                | BrainControl::Install => {}
                 BrainControl::Cancel => {
                     if let Some((_, cancel)) = self.inner.lock().attempt.take() {
                         cancel.store(true, Ordering::SeqCst);
                     }
                 }
                 BrainControl::SignOut => {
-                    if !self.inner.leave_free() {
+                    if !self.inner.lock().programs.chosen().is_empty() {
+                        let _ = self.choose(Vec::new());
+                    } else if !self.inner.leave_free() {
                         self.inner.sign_out();
                     }
                 }
@@ -530,6 +559,7 @@ impl Brain for Connection {
         let theirs = cut.clone();
         let (rules, talk, tools) = (rules.to_owned(), talk.to_vec(), tools.to_vec());
         std::thread::spawn(move || {
+            let programs = inner.test.is_none() && !inner.lock().programs.chosen().is_empty();
             let free = inner.test.is_none() && {
                 let state = inner.lock();
                 state.free.key.is_some() || state.free.signed_out
@@ -537,7 +567,9 @@ impl Brain for Connection {
             let words = |words: Option<&str>| {
                 let _ = sender.send(News::Words(words.map(String::from)));
             };
-            let step = if free {
+            let step = if programs {
+                inner.ask_programs(&rules, &talk, &tools, &theirs)
+            } else if free {
                 Inner::ask_free(&inner, pace, &rules, &talk, &tools, &theirs, &words)
             } else {
                 inner.ask(&rules, &talk, &tools, &theirs, &words)
@@ -569,6 +601,18 @@ impl Brain for Connection {
         cut.cut();
         writing(None);
         Err(Trouble::Broken)
+    }
+
+    fn researcher(&self) -> Option<String> {
+        #[cfg(test)]
+        if let Some((_, brain)) = &self.inner.lock().prepared {
+            return brain.researcher();
+        }
+        self.inner.researcher()
+    }
+
+    fn research(&self, question: &str, stop: &dyn Cancellation) -> Result<String, Trouble> {
+        self.inner.research(question, &|| stop.cancelled())
     }
 
     fn ready(&self) -> bool {
@@ -1579,7 +1623,8 @@ fn load(path: &Path) -> io::Result<Quota> {
 }
 
 /// Writes what is private, readable by its owner only, whole or not at all.
-fn persist(path: &Path, value: &impl Serialize) -> io::Result<()> {
+/// Only the owner of this computer can read what it writes.
+pub(crate) fn persist(path: &Path, value: &impl Serialize) -> io::Result<()> {
     let folder = path.parent().ok_or(io::ErrorKind::NotFound)?;
     let mut file = tempfile::NamedTempFile::new_in(folder)?;
     file.write_all(&serde_json::to_vec(value)?)?;

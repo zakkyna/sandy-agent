@@ -185,6 +185,9 @@ mod linked {
         let mut reply = host.send(&chat());
         let brain = reply["chat"]["brain"].as_object_mut().unwrap();
         assert!(brain.remove("guestOffer").is_some());
+        // Nor which programs are on the computer.
+        let programs = brain.remove("assistants");
+        assert_eq!(programs.is_some(), cfg!(target_os = "macos"));
         reply
     }
     fn invite(host: &Host) -> Value {
@@ -401,6 +404,8 @@ mod linked {
             cases()[0]["request"].clone(),
             cases()[1]["request"].clone(),
             json!({"protocol":PROTOCOL,"operation":"ControlBrain","authorityGeneration":"1","control":"sign_in","with":"openrouter"}),
+            json!({"protocol":PROTOCOL,"operation":"ControlBrain","authorityGeneration":"1","control":"open_sign_in","assistants":["grok"]}),
+            json!({"protocol":PROTOCOL,"operation":"ControlBrain","authorityGeneration":"1","control":"install","assistants":["grok"]}),
             json!({"protocol":PROTOCOL,"operation":"Backup"}),
             json!({"protocol":PROTOCOL,"operation":"Restore"}),
             json!({"protocol":PROTOCOL,"operation":"GetChat","channelId":"another"}),

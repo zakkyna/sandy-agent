@@ -1,6 +1,6 @@
 //! The chat as the person sees it.
 use super::*;
-use crate::agent::{KEEP_WAY, SCHEDULE};
+use crate::agent::{KEEP_WAY, LOOK_BACK, REMEMBER, SCHEDULE, USE_SKILL, WAIT};
 use crate::names::one_name;
 use crate::store::journal::{COMPARE, FOUND, LEFT_OUT, LOOKED, NO_CLOSING, SINCE};
 use crate::store::questions::{add, open_questions, sent, sources, web_view};
@@ -75,6 +75,29 @@ fn activity(name: &str) -> Option<Kind> {
     }
 }
 
+/// The tools that touch nothing of the person's, as JSON. What is to be seen of
+/// them has a place of its own.
+fn own_tools() -> String {
+    serde_json::json!([
+        SCHEDULE,
+        KEEP_WAY,
+        sends::TOOL,
+        WAIT,
+        REMEMBER,
+        LOOK_BACK,
+        USE_SKILL
+    ])
+    .to_string()
+}
+
+/// The skills the answer was made with.
+fn used(db: &Connection, work: &str) -> Result<Vec<String>, RefusalCode> {
+    let sql = "SELECT DISTINCT json_extract(arguments,'$.name') FROM calls WHERE work_id=?1 AND tool=?2 AND refused=0 AND json_type(arguments,'$.name')='text' ORDER BY step,ordinal";
+    let mut used = err(db.prepare(sql))?;
+    let used = err(used.query_map([work, USE_SKILL], |r| r.get(0)))?;
+    err(used.collect())
+}
+
 /// What ran, from the journal: one entry for each kind, without the internet,
 /// which [`web_view`] tells of. Of the made files it
 /// names those of the answer, `handed`: others were moved or removed on the way,
@@ -84,10 +107,10 @@ fn did(db: &Connection, work: &str, handed: &[HandedFile]) -> Result<Vec<Did>, R
         // A read of nothing but drafts is not a read of the person's files. A
         // file of theirs that could not be read was looked at all the same. A
         // proposal has a card of its own.
-        "SELECT kind,files,unread FROM calls WHERE work_id=?1 AND refused=0 AND tool NOT IN (?2,?3,?4) AND NOT (tool IN ('read_file','compare_files') AND files='[]' AND instr(replace(arguments,'\"./','\"'),'\"attached/')=0 AND instr(replace(arguments,'\"./','\"'),'\"results/')=0) ORDER BY step,ordinal",
+        "SELECT kind,files,unread FROM calls WHERE work_id=?1 AND refused=0 AND tool NOT IN (SELECT value FROM json_each(?2)) AND NOT (tool IN ('read_file','compare_files') AND files='[]' AND instr(replace(arguments,'\"./','\"'),'\"attached/')=0 AND instr(replace(arguments,'\"./','\"'),'\"results/')=0) ORDER BY step,ordinal",
     ))?;
     let calls: Vec<(String, String, String)> = err(err(statement
-        .query_map([work, SCHEDULE, KEEP_WAY, sends::TOOL], |r| {
+        .query_map([work, &own_tools()], |r| {
             Ok((r.get(0)?, r.get(1)?, r.get(2)?))
         }))?
     .collect())?;
@@ -187,17 +210,30 @@ fn doing(kind: Kind, files: &[String], web: Web) -> Doing {
         kind,
         count: (files.len() > 1).then_some(files.len() as u32),
         file: files.first().cloned(),
-        words: web.words,
+        words: web.words.or_else(|| web.question.clone()),
         // The last one that was dialled is the one whose page it is.
         site: web.hosts.into_iter().next_back(),
+        research: web.question.is_some(),
+        by: web.by,
+        service: web.service,
     }
+}
+
+/// How many questions of a job are looked into now, when more than one.
+fn side_by_side(db: &Connection, work: &str) -> Result<Option<u32>, RefusalCode> {
+    let count: u32 = err(db.query_row(
+        "SELECT COUNT(*) FROM calls WHERE work_id=?1 AND begun IS NOT NULL AND ended IS NULL AND json_extract(web,'$.question') IS NOT NULL",
+        [work],
+        |r| r.get(0),
+    ))?;
+    Ok((count > 1).then_some(count))
 }
 
 /// The calls of a job that ran to an end. Those that were refused before they
 /// began are none: nothing was done. A proposal has its card.
 fn finished(db: &Connection, work: &str) -> Result<Vec<FinishedStep>, RefusalCode> {
-    let mut statement = err(db.prepare("SELECT s.seq,COALESCE(s.thought,0),c.kind,c.files,c.unread,c.web,c.begun,c.ended,c.refused OR (c.kind='run' AND substr(c.outcome,1,length(?2))<>?2) FROM steps s LEFT JOIN calls c ON c.work_id=s.work_id AND c.step=s.seq AND c.begun IS NOT NULL AND c.ended IS NOT NULL AND c.tool NOT IN (?3,?4,?5) WHERE s.work_id=?1 ORDER BY s.seq,c.ordinal"))?;
-    let mut rows = err(statement.query([work, RAN_WELL, SCHEDULE, KEEP_WAY, sends::TOOL]))?;
+    let mut statement = err(db.prepare("SELECT s.seq,COALESCE(s.thought,0),c.kind,c.files,c.unread,c.web,c.begun,c.ended,c.refused OR (c.kind='run' AND substr(c.outcome,1,length(?2))<>?2) FROM steps s LEFT JOIN calls c ON c.work_id=s.work_id AND c.step=s.seq AND c.begun IS NOT NULL AND c.ended IS NOT NULL AND c.tool NOT IN (SELECT value FROM json_each(?3)) WHERE s.work_id=?1 ORDER BY s.seq,c.ordinal"))?;
+    let mut rows = err(statement.query([work, RAN_WELL, &own_tools()]))?;
     // Each with all its files.
     let mut steps: Vec<(FinishedStep, Vec<String>)> = Vec::new();
     let (mut seq, mut millis, mut until) = (0, 0, 0);
@@ -231,7 +267,13 @@ fn finished(db: &Connection, work: &str) -> Result<Vec<FinishedStep>, RefusalCod
             let web = web.clone();
             let millis = std::mem::take(&mut millis) as u64;
             match steps.last_mut() {
-                Some((last, all)) if last.what.kind == kind && last.failed == failed => {
+                // Every question that was looked into is told of.
+                Some((last, all))
+                    if last.what.kind == kind
+                        && last.failed == failed
+                        && !last.what.research
+                        && web.question.is_none() =>
+                {
                     for file in files {
                         add(all, file);
                     }
@@ -304,8 +346,9 @@ impl Store {
             Option<i64>,
             Option<String>,
             Option<String>,
+            Option<String>,
         );
-        let mut statement = err(db.prepare("SELECT m.id,m.parts,w.id,w.state,w.revision,CASE WHEN w.billing_unknown=1 AND w.trouble='no_credit' THEN 'billing_unknown' ELSE w.trouble END,w.go_on_at,w.taken,w.stopped_writing,m.clock FROM messages m LEFT JOIN work w ON w.message_id=m.id WHERE m.channel_id=?1 ORDER BY m.seq"))?;
+        let mut statement = err(db.prepare("SELECT m.id,m.parts,w.id,w.state,w.revision,CASE WHEN w.billing_unknown=1 AND w.trouble='no_credit' THEN 'billing_unknown' ELSE w.trouble END,w.go_on_at,w.taken,w.stopped_writing,m.clock,CASE WHEN w.state='pending' THEN w.waits_for END FROM messages m LEFT JOIN work w ON w.message_id=m.id WHERE m.channel_id=?1 ORDER BY m.seq"))?;
         let rows: Vec<Row> = err(err(statement.query_map([channel], |r| {
             Ok((
                 r.get(0)?,
@@ -318,6 +361,7 @@ impl Store {
                 r.get(7)?,
                 r.get(8)?,
                 r.get(9)?,
+                r.get(10)?,
             ))
         }))?
         .collect())?;
@@ -335,6 +379,7 @@ impl Store {
             taken,
             stopped_writing,
             clock,
+            waits_for,
         ) in rows
         {
             let mut turn = Turn {
@@ -352,6 +397,13 @@ impl Store {
                         .and_then(|(kind, files, web)| {
                             Some(doing(activity(&kind)?, &names(&files), web_of(web)))
                         })
+                        .map(|mut doing| {
+                            if doing.research {
+                                doing.count = side_by_side(&db, &work_id)?;
+                            }
+                            Ok(doing)
+                        })
+                        .transpose()?
                 } else {
                     None
                 };
@@ -373,6 +425,7 @@ impl Store {
                         text,
                         did: did(&db, &work_id, &files)?,
                         files,
+                        skills: used(&db, &work_id)?,
                         left_out: left_out
                             .iter()
                             .flat_map(|names| names.lines())
@@ -397,6 +450,7 @@ impl Store {
                 };
                 turn.work = Some(WorkView {
                     guest: guest::is_guest(&db, &work_id)?,
+                    waits_for,
                     work_id,
                     // Not from the first time: waiting for a yes, a connection or
                     // tomorrow is no work.

@@ -6,13 +6,16 @@ import 'dart:convert';
 import 'dart:math' as math;
 import 'dart:ui';
 
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'backups.dart';
+import 'brand.dart';
 import 'catalog.dart';
 import 'chat.dart';
+import 'choice.dart';
 import 'client.dart';
 import 'composer.dart';
 import 'computer.dart' hide submit;
@@ -23,6 +26,8 @@ import 'files.dart';
 import 'find.dart';
 import 'guest.dart';
 import 'l10n/app_localizations.dart';
+import 'memory.dart';
+import 'skills.dart';
 import 'outbox.dart';
 import 'menus.dart';
 import 'pace.dart';
@@ -35,9 +40,11 @@ import 'progress.dart';
 import 'review.dart';
 import 'saved.dart';
 import 'schedules.dart';
+import 'services.dart';
 import 'simulated_send.dart';
 import 'ways.dart';
 import 'sheets.dart';
+import 'tasks.dart';
 import 'theme.dart';
 import 'transcript.dart';
 import 'voice_note.dart';
@@ -148,6 +155,9 @@ class GeneralScreenState extends State<GeneralScreen>
   final _menu = MenuController();
   final _plus = MenuController();
   final _pace = MenuController();
+
+  /// The next message asks for research.
+  bool _research = false;
   final _format = MenuController();
 
   /// The open menu was asked for from the keyboard.
@@ -226,6 +236,42 @@ class GeneralScreenState extends State<GeneralScreen>
 
   /// Why the program that does the work is not there. Null while it is.
   NoHelper? _noHelper;
+
+  /// For the sheet of tasks, which is not built again with this screen.
+  final _helperGone = ValueNotifier(false);
+
+  /// The tasks are listed beside the chat.
+  bool _tasksBeside = false;
+
+  bool get _hasTasks => _noHelper == null && listedTasks(_chat).isNotEmpty;
+
+  void _openTasks() {
+    unawaited(
+      showModalBottomSheet<void>(
+        context: context,
+        isScrollControlled: true,
+        useSafeArea: true,
+        showDragHandle: true,
+        backgroundColor: SandyColors.of(context).raised,
+        constraints: BoxConstraints(
+          maxHeight: MediaQuery.sizeOf(context).height * .8,
+        ),
+        builder: (sheet) => ListenableBuilder(
+          listenable: Listenable.merge([_chat, _helperGone]),
+          builder: (_, _) => TaskList(
+            _chat,
+            inSheet: true,
+            idle: _helperGone.value,
+            onShow: (id) {
+              Navigator.pop(sheet);
+              _showMessage(id);
+            },
+            onStop: (work) => _control(work, WorkControl.stop),
+          ),
+        ),
+      ),
+    );
+  }
 
   /// Nothing can reach that program until Sandy is opened anew.
   bool get _nothingArrives => _noHelper != null && _noHelper != NoHelper.failed;
@@ -423,6 +469,7 @@ class GeneralScreenState extends State<GeneralScreen>
     _seenVersion = composer.version;
     _seenSelection = composer.selection;
     // What belonged to the previous draft goes with it.
+    _research = false;
     _offer = null;
     _removedFile = null;
     _leftOut = 0;
@@ -766,13 +813,29 @@ class GeneralScreenState extends State<GeneralScreen>
       // What is looked at is not moved by what still changes: an earlier answer
       // that is being written, there or below it, or the box somebody writes in.
       final going = outbox.requests.where(_onItsWay).firstOrNull;
-      final row = _keys[(_running ?? _asking)?.messageId ?? going?.key];
-      final piece = row?.currentContext?.findRenderObject() as RenderBox?;
+      // Of several answers that are written, the lowest one in view.
+      bool stands(GlobalKey? row, {bool inView = false}) {
+        final piece = row?.currentContext?.findRenderObject() as RenderBox?;
+        if (piece == null) return false;
+        final top = _top(row!, _view!);
+        return top + piece.size.height > 0 &&
+            (!inView || top < _view!.size.height);
+      }
+
+      final live = [
+        for (final turn in _chat.turns)
+          if (turn.work?.state == 'running') _keys[turn.messageId],
+      ];
+      final row =
+          live.where((row) => stands(row, inView: true)).lastOrNull ??
+          [
+            ...live,
+            _keys[_asking?.messageId],
+            _keys[going?.key],
+          ].where(stands).firstOrNull;
       final first = _writes && _seen(_composerKey, 1)
           ? _boxEnd
-          : piece != null && _top(row!, _view!) + piece.size.height > 0
-          ? row
-          : _newest;
+          : row ?? _newest;
       if (first != null &&
           first != _first &&
           first.currentContext != null &&
@@ -928,6 +991,7 @@ class GeneralScreenState extends State<GeneralScreen>
     if (reply is UnreachableReply || reply is ChatReply) {
       final why = reply is UnreachableReply ? reply.why : null;
       if (why != _noHelper && mounted) setState(() => _noHelper = why);
+      _helperGone.value = why != null;
     }
     if (reply is ChatReply && mounted) {
       if (widget.settings.authorityGeneration != reply.authorityGeneration) {
@@ -988,7 +1052,8 @@ class GeneralScreenState extends State<GeneralScreen>
       ControlReply() ||
       AppliedReply() ||
       PhonesReply() => null,
-      InputReply() || ArtifactReply() || SentReply() || FoundReply() => null,
+      InputReply() || ArtifactReply() || SentReply() => null,
+      FoundReply() || SkillsReply() || ServicesReply() => null,
       UnreachableReply() => null,
     };
     if (notice != null && mounted) setState(() => _notice = notice);
@@ -1002,6 +1067,13 @@ class GeneralScreenState extends State<GeneralScreen>
     }
   }
 
+  String? get _finishedReply {
+    final latest = _chat.turns.lastOrNull;
+    return latest?.work?.state == 'finished' && latest?.reply != null
+        ? latest?.messageId
+        : null;
+  }
+
   /// The message Sandy works on.
   ChatEntry? get _running =>
       _chat.turns.where((turn) => turn.work?.state == 'running').firstOrNull;
@@ -1009,10 +1081,20 @@ class GeneralScreenState extends State<GeneralScreen>
   /// No AI is connected and one plain message can be tried without one.
   bool get _guest => _chat.brain?.guestOffer != null;
 
-  /// ChatGPT takes no pace, so none is offered and none goes with a request.
+  /// ChatGPT and the programs take no pace, so none is offered and none goes
+  /// with a request.
   bool get _paced =>
       _chat.brain?.status != BrainStatus.ready ||
-      _chat.brain?.maker != BrainMaker.chatgpt;
+      !const {
+        BrainMaker.chatgpt,
+        BrainMaker.installed,
+      }.contains(_chat.brain?.maker);
+
+  /// The guest route takes one plain message.
+  bool get _researchOffered =>
+      !_guest &&
+      _chat.search?.research == true &&
+      _chat.search?.state != SearchState.off;
 
   String? get _paceName => !_paced
       ? null
@@ -1363,6 +1445,7 @@ class GeneralScreenState extends State<GeneralScreen>
         authorityGeneration: widget.settings.authorityGeneration,
         clientMessageId: newId(),
         pace: _paceName,
+        research: _research && _researchOffered,
       ),
       choice,
     );
@@ -1379,6 +1462,10 @@ class GeneralScreenState extends State<GeneralScreen>
 
   /// For who said "not now": the same page, and a yes sends what is written.
   Future<void> _askThenSend(String offer) async {
+    if (_chat.brain?.assistants != null) {
+      if (await _askChoice() && mounted) send();
+      return;
+    }
     final yes = await askGuest(context, browse: widget.ports.browse);
     if (!mounted) return;
     if (yes == false) _laterFree();
@@ -1393,6 +1480,334 @@ class GeneralScreenState extends State<GeneralScreen>
   }
 
   void _laterFree() => _keepFree('');
+
+  /// The programs were asked for, so that it happens once for this window.
+  bool _looked = false;
+
+  /// Only a computer that Sandy itself runs on answers this.
+  Future<void> _lookForAi() => _controlBrain(BrainControl.look);
+
+  /// The page that asks which AI is used: at the first start, and when none of
+  /// the chosen ones can be used any more.
+  bool get _choosing {
+    final brain = _chat.brain;
+    if (brain == null ||
+        (brain.status != BrainStatus.missing &&
+            brain.status != BrainStatus.signedOut) ||
+        _way != null ||
+        _options ||
+        brain.attempt != null ||
+        brain.problem != null) {
+      return false;
+    }
+    final asked = widget.settings.freeAi;
+    final offer = brain.guestOffer;
+    if (offer != null && asked == guestRoute(offer)) return false;
+    return asked != '' || brain.chosen.isNotEmpty;
+  }
+
+  /// Keeps the choice. The one yes also allows searching.
+  Future<bool> _chooseAi(List<Assistant> chosen, {required bool free}) async {
+    final brain = _chat.brain;
+    if (brain == null) return false;
+    if (chosen.isNotEmpty || brain.chosen.isNotEmpty) {
+      await _controlBrain(BrainControl.choose, BrainMaker.installed, chosen);
+      if (!mounted || !listEquals(_chat.brain?.chosen, chosen)) return false;
+    }
+    if (!_keepFree(free ? freeRoute : '')) return false;
+    unawaited(_controlSearch(true));
+    // The first one was chosen.
+    if (chosen.isNotEmpty && brain.chosen.isEmpty) setState(_bring);
+    return true;
+  }
+
+  /// The pages that bring what another AI knows and can come next in an empty
+  /// chat, one after the other.
+  _Bring? _bringing;
+
+  void _bring() {
+    if (_chat.memory?.isEmpty ?? false) {
+      _bringing = _Bring.memory;
+    } else {
+      _bringSkills();
+    }
+  }
+
+  /// Only when there are any on this computer that Sandy does not have yet.
+  void _bringSkills() {
+    _bringing = _chat.skills == 0 ? _Bring.skills : null;
+    if (_bringing == null) return;
+    _skills = null;
+    unawaited(() async {
+      final found = await _controlSkills();
+      if (!mounted || _bringing != _Bring.skills) return;
+      setState(() {
+        _skills = found;
+        if (found?.isEmpty ?? true) _bringing = null;
+      });
+    }());
+  }
+
+  /// Null while Sandy looks for them.
+  List<Skill>? _skills;
+
+  Future<List<Skill>?> _controlSkills([List<Skill>? keep]) async {
+    try {
+      final reply = await widget.host!.exchange(
+        controlSkills(
+          authorityGeneration: widget.settings.authorityGeneration,
+          keep: keep,
+        ),
+      );
+      return reply is SkillsReply ? reply.skills : null;
+    } on Exception {
+      return null;
+    }
+  }
+
+  Widget _skillsPage({
+    required List<Skill>? skills,
+    required bool first,
+    required VoidCallback onDone,
+  }) => SkillsPage(
+    skills: skills,
+    first: first,
+    logo: widget.settings.logo,
+    onKeep: _controlSkills,
+    onDone: onDone,
+  );
+
+  void _openSkills() {
+    final looking = _controlSkills();
+    unawaited(
+      showDialog<void>(
+        context: context,
+        builder: (context) => Dialog(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 560),
+            child: Padding(
+              padding: const EdgeInsets.all(24),
+              child: FutureBuilder(
+                future: looking,
+                builder: (context, found) => _skillsPage(
+                  skills: found.connectionState == ConnectionState.done
+                      ? found.data ?? const []
+                      : null,
+                  first: false,
+                  onDone: () => Navigator.of(context).pop(),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<HostReply> _controlServices([
+    ServiceControl? control,
+    String? address,
+  ]) async {
+    final host = widget.host;
+    if (host == null) throw const NotSent();
+    return host.exchange(
+      controlServices(
+        authorityGeneration: widget.settings.authorityGeneration,
+        control: control,
+        address: address,
+      ),
+    );
+  }
+
+  void _openServices() => unawaited(
+    showDialog<void>(
+      context: context,
+      builder: (context) => Dialog(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 560),
+          child: Padding(
+            padding: const EdgeInsets.all(24),
+            child: ServicesPage(
+              services: _controlServices,
+              onDone: () => Navigator.of(context).pop(),
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
+
+  Future<bool> _forgetNote(String id) =>
+      _keepMemory(MemorySource.chat, '', id: id);
+
+  Future<bool> _keepMemory(
+    MemorySource source,
+    String text, {
+    String? id,
+    String? ask,
+  }) async {
+    try {
+      final reply = await widget.host!.exchange(
+        controlMemory(
+          authorityGeneration: widget.settings.authorityGeneration,
+          source: source,
+          text: text,
+          id: id,
+          ask: ask,
+        ),
+      );
+      if (!mounted || reply is! ChatReply) return false;
+      receive(reply);
+      return true;
+    } on Exception {
+      return false;
+    }
+  }
+
+  Widget _memoryPage({required bool first, required VoidCallback onDone}) =>
+      MemoryPage(
+        kept: _chat.memory ?? const [],
+        first: first,
+        // Only who sits at the computer can ask its programs.
+        apps: [
+          if (_chat.skills != null)
+            for (final MapEntry(key: source, value: program)
+                in MemorySource.apps.entries)
+              for (final one in _chat.brain?.assistants ?? <AssistantView>[])
+                if (one.assistant == program &&
+                    one.state != AssistantState.missing &&
+                    one.state != AssistantState.signedOut)
+                  source,
+        ],
+        chosen: _chat.brain?.chosen ?? const [],
+        recalls: _chat.recalls,
+        logo: widget.settings.logo,
+        onAsk: (source, ask) => _keepMemory(source, '', ask: ask),
+        clipboard: widget.ports.clipboard,
+        onKeep: _keepMemory,
+        onForget: _forgetNote,
+        onDone: onDone,
+        browse: widget.ports.browse,
+      );
+
+  void _openMemory() => unawaited(
+    showDialog<void>(
+      context: context,
+      // A press beside it would lose what was pasted.
+      barrierDismissible: false,
+      builder: (context) => Dialog(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 560),
+          child: Padding(
+            padding: const EdgeInsets.all(24),
+            child: ListenableBuilder(
+              listenable: _chat,
+              builder: (context, _) => _memoryPage(
+                first: false,
+                onDone: () => Navigator.of(context).pop(),
+              ),
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
+
+  List<Widget> _bringItems(AppLocalizations t) => [
+    if (_chat.memory != null)
+      MenuItemButton(
+        key: const Key('memory-open'),
+        onPressed: _openMemory,
+        child: Text(t.memoryTitle),
+      ),
+    if (_chat.skills != null)
+      MenuItemButton(
+        key: const Key('skills-open'),
+        onPressed: _openSkills,
+        child: Text(t.skillTitle),
+      ),
+    if (_chat.skills != null)
+      MenuItemButton(
+        key: const Key('services-open'),
+        onPressed: _openServices,
+        child: Text(t.serviceTitle),
+      ),
+  ];
+
+  Widget _choice({
+    required bool first,
+    required bool whole,
+    required bool pinned,
+    required Future<bool> Function(List<Assistant>, {required bool free})
+    onChoose,
+    required VoidCallback onLater,
+    required void Function(BrainMaker way) onSignIn,
+  }) {
+    final brain = _chat.brain!;
+    final offer = brain.guestOffer;
+    return AiChoice(
+      brain: brain,
+      free: offer != null || !first,
+      freeOn: (widget.settings.freeAi ?? '').isNotEmpty,
+      first: first,
+      whole: whole,
+      pinned: pinned,
+      logo: widget.settings.logo,
+      onChoose: onChoose,
+      onLater: onLater,
+      onLook: () => unawaited(_lookForAi()),
+      onOpen: (one) =>
+          _controlBrain(BrainControl.openSignIn, BrainMaker.installed, [one]),
+      onInstall: (one) =>
+          _controlBrain(BrainControl.install, BrainMaker.installed, [one]),
+      onSignIn:
+          brain.status != BrainStatus.ready && brain.offers(BrainMaker.chatgpt)
+          ? () => onSignIn(BrainMaker.chatgpt)
+          : null,
+      browse: widget.ports.browse,
+    );
+  }
+
+  /// The same page over the chat. Whether something was chosen.
+  Future<bool> _askChoice() async {
+    unawaited(_lookForAi());
+    final first = widget.settings.freeAi == null;
+    final yes = await showDialog<bool>(
+      context: context,
+      builder: (context) => Dialog(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 560),
+          child: Padding(
+            padding: const EdgeInsets.all(24),
+            // What is found comes in while the page is open.
+            child: ListenableBuilder(
+              listenable: _chat,
+              builder: (context, _) => _choice(
+                first: first,
+                whole: false,
+                pinned: _roomy(context, MediaQuery.sizeOf(context).height),
+                onChoose: (chosen, {required free}) async {
+                  final took = await _chooseAi(chosen, free: free);
+                  if (took && context.mounted) Navigator.of(context).pop(true);
+                  return took;
+                },
+                onLater: () => Navigator.of(context).pop(false),
+                onSignIn: (way) {
+                  Navigator.of(context).pop(false);
+                  setState(() => _way = way);
+                },
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    return yes ?? false;
+  }
+
+  /// Whether the button can stay in view with some of the list above it.
+  bool _roomy(BuildContext context, double height) =>
+      height >= MediaQuery.textScalerOf(context).scale(560);
 
   bool _keepFree(String route) {
     final before = widget.settings.freeAi;
@@ -2091,6 +2506,7 @@ class GeneralScreenState extends State<GeneralScreen>
     _focus.dispose();
     _scroll.dispose();
     _chatScroll.dispose();
+    _helperGone.dispose();
     super.dispose();
   }
 
@@ -2142,6 +2558,12 @@ class GeneralScreenState extends State<GeneralScreen>
             child: LayoutBuilder(
               builder: (context, constraints) {
                 final wide = constraints.maxWidth >= _wideAt;
+                // The chat keeps a width that can be read, at any text size.
+                _tasksBeside =
+                    wide &&
+                    _hasTasks &&
+                    constraints.maxWidth - taskListWidth >=
+                        MediaQuery.textScalerOf(context).scale(560);
                 final main =
                     outbox.requests.isEmpty &&
                         outbox.removed == null &&
@@ -2181,12 +2603,43 @@ class GeneralScreenState extends State<GeneralScreen>
                     Expanded(
                       child: ExcludeSemantics(
                         excluding: _menu.isOpen,
-                        child: main,
+                        // Always a row, so that the chat stays the same one
+                        // when the list comes beside it.
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            Expanded(child: main),
+                            if (_tasksBeside) _taskColumn(context),
+                          ],
+                        ),
                       ),
                     ),
                   ],
                 );
               },
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _taskColumn(BuildContext context) {
+    final c = SandyColors.of(context);
+    return FocusTraversalGroup(
+      child: Container(
+        width: taskListWidth,
+        decoration: BoxDecoration(
+          border: BorderDirectional(start: BorderSide(color: c.line)),
+        ),
+        child: Material(
+          color: c.surface,
+          child: Align(
+            alignment: Alignment.topCenter,
+            child: TaskList(
+              _chat,
+              onShow: _showMessage,
+              onStop: (work) => _control(work, WorkControl.stop),
             ),
           ),
         ),
@@ -2363,7 +2816,8 @@ class GeneralScreenState extends State<GeneralScreen>
               (ready ? scale.scale(32) : 0) +
               (shortLanguage ? 0 : width(t.language, text.labelLarge))
         : labels;
-    final showCaption = room + caption + (narrow ? 32 : 48) <= box.maxWidth;
+    final showCaption =
+        room + caption + (narrow ? scale.scale(32) : 48) <= box.maxWidth;
     return Container(
       constraints: const BoxConstraints(minHeight: 60),
       padding: EdgeInsetsDirectional.fromSTEB(
@@ -2376,7 +2830,12 @@ class GeneralScreenState extends State<GeneralScreen>
         color: c.surface,
         border: Border(bottom: BorderSide(color: c.line)),
       ),
-      child: Row(
+      child: SandyHeader(
+        settings: widget.settings,
+        store: widget.store,
+        listening: _speaking == Speaking.listening,
+        working: _noHelper == null ? _running?.messageId : null,
+        finished: _finishedReply,
         children: [
           Semantics(
             header: true,
@@ -2520,6 +2979,13 @@ class GeneralScreenState extends State<GeneralScreen>
     return TextFieldTapRegion(
       child: MenuAnchor(
         menuChildren: [
+          if (brain.assistants != null)
+            MenuItemButton(
+              key: const Key('ai-choose'),
+              onPressed: () => unawaited(_askChoice()),
+              child: line(t.aiChoose),
+            ),
+          ..._bringItems(t),
           if (choosing(brain) && ways.isNotEmpty)
             for (final way in ways)
               MenuItemButton(
@@ -2647,7 +3113,14 @@ class GeneralScreenState extends State<GeneralScreen>
     // message, else to files that nobody has seen yet.
     final asking = _asking;
     final made = requests.isEmpty ? turns.lastOrNull?.reply?.files : null;
-    final leadBack = asking != null && (_questionAway || asking != turns.last)
+    final away = asking != null && (_questionAway || asking != turns.last);
+    // Where the list has no room, one line stands for it, with the way to a
+    // question in it.
+    final line =
+        !_tasksBeside && _hasTasks && !listedTasks(_chat).every(taskOver);
+    final leadBack = away && line
+        ? null
+        : away
         ? WorkLine(
             t.hasQuestion,
             attention: true,
@@ -2658,7 +3131,10 @@ class GeneralScreenState extends State<GeneralScreen>
         ? ReadyLine(made, onShow: () => _reveal(_madeFiles.currentContext))
         : null;
     // Without a helper nothing is at work.
-    final running = _noHelper == null ? _running : null;
+    // Several have their own, under their messages.
+    final running = _noHelper == null && _chat.together.isEmpty
+        ? _running
+        : null;
     final above = [
       if (leadBack != null)
         Padding(padding: const EdgeInsets.only(bottom: 8), child: leadBack),
@@ -2667,6 +3143,12 @@ class GeneralScreenState extends State<GeneralScreen>
           running.work!.began,
           key: ValueKey(running.messageId),
           onStop: () => _control(running.work!, WorkControl.stop),
+        ),
+      if (line)
+        TasksLine(
+          _chat,
+          onOpen: _openTasks,
+          onAnswer: away ? _showQuestion : null,
         ),
     ];
     // Too short to dock the box: everything scrolls.
@@ -3099,10 +3581,72 @@ class GeneralScreenState extends State<GeneralScreen>
     ];
     // A keyboard and large text leave no room for a heading and Send together.
     final scale = MediaQuery.textScalerOf(context);
-    final cramped = constraints.maxHeight < scale.scale(260);
+    // Larger letters also give the heading a second line, and the bar a row.
+    final cramped =
+        constraints.maxHeight <
+        (scale.scale(1) > 1 ? 320 + scale.scale(100) : 260);
     final tight = constraints.maxHeight < scale.scale(440);
     final offer = _chat.brain?.guestOffer;
     final asked = widget.settings.freeAi;
+    if (_choosing && _chat.brain?.assistants != null) {
+      if (!_looked) {
+        _looked = true;
+        unawaited(Future.microtask(_lookForAi));
+      }
+      final wide = math.max(24.0, (constraints.maxWidth - 560) / 2);
+      return Padding(
+        padding: EdgeInsets.fromLTRB(wide, 24, wide, 12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            ?notice,
+            Flexible(
+              child: _choice(
+                first: true,
+                whole: true,
+                pinned: _roomy(context, constraints.maxHeight),
+                onChoose: _chooseAi,
+                onLater: () {
+                  _laterFree();
+                  // Without one, the page would only come back.
+                  if (_chat.brain?.chosen.isNotEmpty ?? false) {
+                    unawaited(
+                      _controlBrain(BrainControl.choose, BrainMaker.installed),
+                    );
+                  }
+                },
+                onSignIn: (way) => setState(() => _way = way),
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+    final skills = _bringing == _Bring.skills;
+    if (skills || (_bringing == _Bring.memory && _chat.memory != null)) {
+      final wide = math.max(24.0, (constraints.maxWidth - 560) / 2);
+      return Padding(
+        padding: EdgeInsets.fromLTRB(wide, 24, wide, 12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            ?notice,
+            Flexible(
+              child: skills
+                  ? _skillsPage(
+                      skills: _skills,
+                      first: true,
+                      onDone: () => setState(() => _bringing = null),
+                    )
+                  : _memoryPage(
+                      first: true,
+                      onDone: () => setState(_bringSkills),
+                    ),
+            ),
+          ],
+        ),
+      );
+    }
     if (_freeOnly && asked != '' && asked != guestRoute(offer!)) {
       return SingleChildScrollView(
         padding: EdgeInsets.symmetric(
@@ -3473,7 +4017,28 @@ class GeneralScreenState extends State<GeneralScreen>
       tools: [
         _plusButton(context, desktop),
         // The guest route takes no pace.
-        if (_paced && !_guest) _paceButton(),
+        // Research takes its own time.
+        if (_paced && !_guest && !(_research && _researchOffered))
+          _paceButton(),
+        // Filled, as nothing else beside it is: it is on for this message.
+        if (_research && _researchOffered)
+          InputChip(
+            key: const Key('research-on'),
+            avatar: Icon(Icons.travel_explore, size: 18, color: c.onAccent),
+            label: Text(t.research),
+            labelStyle: Theme.of(context).textTheme.labelLarge!
+                .copyWith(color: c.onAccent),
+            backgroundColor: c.accent,
+            side: BorderSide.none,
+            deleteIcon: const Icon(
+              Icons.close,
+              size: 18,
+              applyTextScaling: true,
+            ),
+            deleteIconColor: c.onAccent,
+            deleteButtonTooltipMessage: t.researchStop,
+            onDeleted: () => setState(() => _research = false),
+          ),
         if (formats) _formatButton(context),
         if (long)
           _tool(
@@ -3607,6 +4172,15 @@ class GeneralScreenState extends State<GeneralScreen>
             Ref.reference('result', file.fileId, '${file.version}', file.name),
           ]);
         },
+        research: _research,
+        onResearch: !_researchOffered
+            ? null
+            : () {
+                setState(() => _research = !_research);
+                // The box shows that it is on.
+                _plus.close();
+                _focus.requestFocus();
+              },
         search: _chat.search,
         onSearch: _controlSearch,
       ),
@@ -4034,6 +4608,8 @@ class GeneralScreenState extends State<GeneralScreen>
     onRemoveTool: _removeTool,
     onSchedule: _controlSchedule,
     onWay: _controlWay,
+    services: _controlServices,
+    onForgetNote: _forgetNote,
     onEditWay: _openWays,
     onSource: widget.ports.browse,
     share: widget.ports.share,
@@ -4065,6 +4641,7 @@ class GeneralScreenState extends State<GeneralScreen>
     if (status == BrainStatus.ready && _signingIn) {
       _signingIn = false;
       _connected = true;
+      _bring();
     }
     if (status == BrainStatus.ready ||
         (_way != null && !(brain?.offers(_way!) ?? false))) {
@@ -4105,9 +4682,11 @@ class GeneralScreenState extends State<GeneralScreen>
     );
   }
 
-  Future<void> _controlBrain(
+  /// Whether the program did it.
+  Future<bool> _controlBrain(
     BrainControl control, [
     BrainMaker maker = BrainMaker.chatgpt,
+    List<Assistant> assistants = const [],
   ]) async {
     // A host update or Back can withdraw a choice before the next frame or
     // while a sign-in is in flight. A late page must not undo that decision.
@@ -4119,7 +4698,7 @@ class GeneralScreenState extends State<GeneralScreen>
           (_way ?? brain.attempt) == maker;
     }
 
-    if (control == BrainControl.signIn && !stillChosen()) return;
+    if (control == BrainControl.signIn && !stillChosen()) return false;
     final HostReply reply;
     try {
       reply = await widget.host!.exchange(
@@ -4127,16 +4706,21 @@ class GeneralScreenState extends State<GeneralScreen>
           control,
           authorityGeneration: widget.settings.authorityGeneration,
           with_: maker,
+          assistants: assistants,
         ),
       );
     } on Exception {
       // The card stays and can be pressed again.
-      return;
+      return false;
     }
-    if (!mounted || reply is! BrainReply) return;
-    if (control == BrainControl.signIn && !stillChosen()) return;
+    if (!mounted || reply is! BrainReply) return false;
+    if (control == BrainControl.signIn && !stillChosen()) return false;
     // Changing one's mind goes back to the choice.
-    if (control != BrainControl.signIn) _way = null;
+    if (control != BrainControl.signIn &&
+        control != BrainControl.look &&
+        !control.opens) {
+      _way = null;
+    }
     _chat.takeBrain(reply.brain);
     _tellConnected();
     // Only the answer to a press opens anything, and only the maker's own page.
@@ -4146,6 +4730,7 @@ class GeneralScreenState extends State<GeneralScreen>
         reply.brain.attempt == maker) {
       await widget.ports.browse?.call(Uri.parse(address));
     }
+    return true;
   }
 
   /// Changes the second service, on the words that were seen. The reply is the
@@ -4392,6 +4977,7 @@ class GeneralScreenState extends State<GeneralScreen>
     final t = AppLocalizations.of(context);
     final c = SandyColors.of(context);
     final brain = _chat.brain!;
+    final installed = brain.maker == BrainMaker.installed;
     final style = Theme.of(context).textTheme.bodySmall;
     return MenuAnchor(
       menuChildren: [
@@ -4405,22 +4991,35 @@ class GeneralScreenState extends State<GeneralScreen>
               children: [
                 if (reviewName(brain.maker) case final name?)
                   Text(name, style: style?.copyWith(color: c.ink)),
+                if (installed)
+                  Text(
+                    brain.chosen.map(assistantName).join(', '),
+                    style: style?.copyWith(color: c.ink),
+                  ),
                 Text(t.aiConnected, style: style),
                 if (brain.test) Text(t.usingTest, style: style),
-                if (!brain.test && !brain.free) Text(t.usingPlan, style: style),
+                if (brain.maker == BrainMaker.chatgpt)
+                  Text(t.usingPlan, style: style),
                 AllowanceLines(brain: brain),
               ],
             ),
           ),
         ),
-        if (!brain.test && widget.ports.browse != null)
+        if (brain.assistants != null || installed)
+          MenuItemButton(
+            key: const Key('ai-choose'),
+            onPressed: () => unawaited(_askChoice()),
+            child: Text(t.aiChoose),
+          ),
+        ..._bringItems(t),
+        if (!brain.test && !installed && widget.ports.browse != null)
           MenuItemButton(
             key: const Key('usage'),
             onPressed: () =>
                 widget.ports.browse!(brain.free ? freeUsagePage : usagePage),
             child: Text(t.seeUsage),
           ),
-        if (!brain.test)
+        if (!brain.test && !installed)
           MenuItemButton(
             key: const Key('sign-out'),
             onPressed: () => _controlBrain(BrainControl.signOut),
@@ -4605,3 +5204,6 @@ class _RoomBeside extends CustomClipper<Rect> {
   @override
   bool shouldReclip(_RoomBeside old) => false;
 }
+
+/// What of another AI is being brought.
+enum _Bring { memory, skills }

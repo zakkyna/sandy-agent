@@ -66,11 +66,11 @@ fn searches() -> Bench {
         let words = call.arguments["words"].as_str().unwrap();
         let mut result = done(&format!("Result for {words}"), &[]);
         if let Outcome::Done { web, .. } = &mut result {
-            *web = Some(Web {
+            *web = Some(Box::new(Web {
                 words: Some(words.into()),
                 asked: vec!["Parallel".into()],
                 ..Web::default()
-            });
+            }));
         }
         Some(result)
     })

@@ -4,5 +4,6 @@ pub mod clock;
 pub mod gate;
 pub mod internet;
 pub mod review;
+pub mod service;
 pub mod simulation;
 pub mod usage;

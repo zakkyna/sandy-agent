@@ -25,6 +25,7 @@ import 'package:sandy/work.dart';
 import 'backup_test.dart' hide main;
 import 'chat_test.dart' hide main;
 import 'support.dart';
+import 'view_test.dart' show asking;
 
 final _out = Platform.environment['RENDERS'];
 final _only = Platform.environment['ONLY'];
@@ -272,12 +273,18 @@ class _Program extends FakeHost {
   late Uint8List page;
   FoundReply? found;
 
+  /// Holds the answer on what skills there are.
+  Completer<HostReply>? slow;
+
   /// Why a request that is sent finds no program, when set.
   NoHelper? gone;
 
   @override
   Future<HostReply> exchange(Map<String, Object?> request) async {
     if (request['operation'] == 'Find' && found != null) return found!;
+    if (request['operation'] == 'ControlSkills' && slow != null) {
+      return slow!.future;
+    }
     if (gone != null && request['operation'] == 'SubmitMessage') {
       throw const NotSent();
     }
@@ -303,6 +310,23 @@ const _guestBrain = {
   'ways': offeredWays,
   'guestOffer': 'kilo-free-text-v1:0123456789abcdef0123456789abcdef',
 };
+
+/// What the host found on the owner's own computer on 28 December 2026.
+const _programs = [
+  {'assistant': 'chatgpt', 'state': 'ready', 'cost': 'plan'},
+  {'assistant': 'claude', 'state': 'ready', 'cost': 'plan'},
+  {'assistant': 'gemini', 'state': 'ready', 'cost': 'unstated'},
+  {'assistant': 'copilot', 'state': 'ready', 'cost': 'unstated'},
+  {'assistant': 'grok', 'state': 'signed_out', 'cost': 'unstated'},
+  {'assistant': 'meta', 'state': 'missing', 'cost': 'unstated'},
+  {'assistant': 'deepseek', 'state': 'ready', 'cost': 'unstated'},
+  {'assistant': 'kimi', 'state': 'missing', 'cost': 'unstated'},
+  {'assistant': 'qwen', 'state': 'ready', 'cost': 'per_use'},
+  {'assistant': 'cursor', 'state': 'missing', 'cost': 'unstated'},
+  {'assistant': 'mistral', 'state': 'missing', 'cost': 'unstated'},
+  {'assistant': 'goose', 'state': 'missing', 'cost': 'unstated'},
+  {'assistant': 'kiro', 'state': 'missing', 'cost': 'unstated'},
+];
 
 /// An everyday request of somebody without an account.
 String _guestWords(bool id) => id
@@ -366,6 +390,66 @@ Future<void> _guestSent(
     ],
   );
   await tester.pumpAndSettle();
+}
+
+/// Everyday requests of one person, sent one after the other.
+List<Object?> _side(bool id, int now, {bool allWork = false}) {
+  Map<String, Object?> at(String job, String state, int ago) => {
+    'workId': job,
+    'state': state,
+    'revision': '1',
+    'began': now - ago,
+  };
+  return [
+    turn(
+      't1',
+      id
+          ? 'Carikan tiket kereta Jakarta ke Yogyakarta untuk Ibu dan Bapak, '
+                'berangkat Jumat pagi'
+          : 'Find train tickets from Jakarta to Yogyakarta for my parents, '
+                'leaving Friday morning',
+      work: {
+        ...at('w1', 'running', 95000),
+        'steps': [
+          {
+            'kind': 'internet',
+            'words': id ? 'tiket' : 'tickets',
+            'millis': 2300,
+          },
+        ],
+        'doing': {'kind': 'internet', 'site': 'kai.id'},
+      },
+    ),
+    turn(
+      't2',
+      id
+          ? 'Buatkan surat ke pemilik kontrakan soal atap dapur yang bocor'
+          : 'Write a letter to the landlord about the leaking kitchen roof',
+      work: allWork
+          ? {
+              ...at('w2', 'running', 40000),
+              'doing': {
+                'kind': 'write',
+                'file': id ? 'Surat atap.docx' : 'Roof letter.docx',
+              },
+            }
+          : {...asking('the first search asks'), 'workId': 'w2'},
+    ),
+    turn(
+      't3',
+      id
+          ? 'Bandingkan harga mesin cuci di bawah 4 juta'
+          : 'Compare washing machines under 4 million',
+      work: allWork
+          ? at('w3', 'running', 8000)
+          : {
+              'workId': 'w3',
+              'state': 'pending',
+              'revision': '1',
+              'waitsFor': 'w1',
+            },
+    ),
+  ];
 }
 
 Future<void> _load(String family, List<String> files) async {
@@ -632,6 +716,53 @@ void main() {
         }
       },
     // Use: a person corrects the report for a client the same way each time.
+    // Owner: "bangun ingatan otomatis, supaya tidak perlu ganti sesi".
+    for (final name in ['noted', 'notes'])
+      name: (tester, stage) async {
+        final id = stage.id;
+        Map<String, Object?> note(String key, String of, String text) => {
+          'source': 'chat',
+          'id': key,
+          'messageId': of,
+          'text': text,
+          'at': 1,
+        };
+        stage.host.memory = [
+          note(
+            'n1',
+            'm1',
+            id
+                ? 'Acara kantor 14 November 2027: katering Dapur Melati, Rp45.000 per orang.'
+                : 'Office event on 14 November 2027: Dapur Melati caters, Rp45,000 a person.',
+          ),
+          if (name == 'notes') ...[
+            note('n2', 'm0', id ? 'Tinggal di Bandung.' : 'Lives in Bandung.'),
+            note(
+              'n3',
+              'm0',
+              id ? 'Kedai kopi bernama Kopi Lereng, buka Januari 2028.' : 'The coffee shop is called Kopi Lereng and opens in January 2028.',
+            ),
+          ],
+        ];
+        stage.host
+          ..turns = [
+            turn(
+              'm1',
+              id
+                  ? 'Untuk acara kantor 14 November 2027 kami sepakat pakai Dapur Melati, 120 orang, Rp45.000 per orang. Berapa totalnya?'
+                  : 'For the office event on 14 November 2027 we agreed on Dapur Melati, 120 people, Rp45,000 each. What is the total?',
+              work: work('finished'),
+              reply: answer(
+                id ? 'Totalnya Rp5.400.000.' : 'It is Rp5,400,000.',
+              ),
+            ),
+          ]
+          ..show(brain: ready);
+        await _frames(tester);
+        if (name == 'noted') return;
+        await _tap(tester, 'brain');
+        await _tap(tester, 'memory-open');
+      },
     for (final name in ['way', 'way-better', 'way-kept', 'ways', 'ways-edit'])
       name: (tester, stage) async {
         final id = stage.id;
@@ -883,6 +1014,74 @@ void main() {
     // Owner: the plus menu of the pictures approved on 26 December 2026.
     'menu': (tester, stage) async {
       await tester.tap(find.byKey(const Key('add')));
+      await tester.pumpAndSettle();
+    },
+    // Owner (28 December 2026): research, "built in Sandy, and combined".
+    'research-menu': (tester, stage) async {
+      stage.host
+        ..brain = {'state': 'ready', 'with': 'openrouter'}
+        ..search = {..._asking, 'state': 'on', 'research': true}
+        ..show();
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('add')));
+      await tester.pumpAndSettle();
+    },
+    'research-on': (tester, stage) async {
+      stage.host
+        ..search = {..._asking, 'state': 'on', 'research': true}
+        ..show();
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('add')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('research-switch')));
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.byKey(const Key('composer')),
+        stage.id
+            ? 'Panel surya untuk rumah 1.300 watt: berapa biayanya dan kapan '
+                  'balik modal'
+            : 'Solar panels for a small house: what do they cost and when do '
+                  'they pay off',
+      );
+    },
+    'research-working': (tester, stage) async {
+      final id = stage.id;
+      Map<String, Object?> looked(String words, int millis) => {
+        'kind': 'internet',
+        'research': true,
+        'words': words,
+        'millis': millis,
+      };
+      stage.host.show(
+        turns: _talk(id, {
+          'workId': 'w1',
+          'revision': 'r1',
+          'state': 'running',
+          'steps': [
+            looked(
+              id
+                  ? 'Berapa harga pasang panel surya atap 1.300 watt di '
+                        'Indonesia tahun 2026, termasuk inverter dan pemasangan?'
+                  : 'What does a 1,300 watt rooftop solar system cost in 2026, '
+                        'with inverter and installation?',
+              94000,
+            ),
+            looked(
+              id
+                  ? 'Apa aturan PLN terbaru untuk panel surya atap?'
+                  : 'What are the newest grid rules for rooftop solar?',
+              12000,
+            ),
+          ],
+          'doing': {
+            'kind': 'internet',
+            'research': true,
+            'by': 'Claude',
+            'count': 3,
+            'words': id ? 'Panel surya 1.300 watt' : 'Solar for a small house',
+          },
+        }),
+      );
       await tester.pumpAndSettle();
     },
     // Owner: a quick and a careful pace, from the same pictures.
@@ -1212,6 +1411,174 @@ void main() {
   // Owner: use without an account, every state of it.
   final guest = <String, Future<void> Function(WidgetTester, _Stage)>{
     'guest-onboarding': (tester, stage) => _guest(tester, stage, agreed: false),
+    'ai-choice': (tester, stage) async {
+      stage.host
+        ..search = null
+        ..programs = _programs
+        ..show(brain: {..._guestBrain, 'assistants': <Object?>[]});
+      await _frames(tester);
+    },
+    // Owner: "impor memory dulu, taruh setelah pilih AI".
+    'memory': (tester, stage) async => _memory(tester, stage),
+    // Owner: "tinggal button click import gitu … loading dan success import".
+    'memory-app': (tester, stage) => _apps(tester, stage),
+    'memory-app-asked': (tester, stage) async {
+      await _apps(tester, stage);
+      await _tap(tester, 'memory-import');
+      stage.host.show();
+      await _frames(tester);
+    },
+    'memory-app-told': (tester, stage) async {
+      await _apps(tester, stage);
+      stage.host
+        ..recalls = [
+          {'source': 'chatgpt_app', 'state': 'limit'},
+        ]
+        ..memory = [
+          {'source': 'claude_app', 'text': 'Bandung', 'at': 1},
+        ]
+        ..show();
+      await _frames(tester);
+    },
+    'memory-app-none': (tester, stage) async {
+      await _apps(tester, stage);
+      stage.host
+        ..recalls = [
+          {'source': 'chatgpt_app', 'state': 'limit'},
+          {'source': 'claude_app', 'state': 'failed'},
+        ]
+        ..show();
+      await _frames(tester);
+    },
+    'memory-app-menu': (tester, stage) async {
+      stage.host.memory = [
+        {'source': 'claude_app', 'text': 'Bandung', 'at': 1},
+      ];
+      await _apps(tester, stage);
+      await _tap(tester, 'brain');
+      await _tap(tester, 'memory-open');
+    },
+    'memory-ask': (tester, stage) async {
+      await _memory(tester, stage);
+      await _tap(tester, 'memory-copy');
+      await _tap(tester, 'memory-put');
+    },
+    'memory-read': (tester, stage) async {
+      await _memory(tester, stage);
+      await _tap(tester, 'memory-put');
+      await tester.enterText(
+        find.byKey(const Key('memory-words')),
+        stage.id
+            ? '- Suka jawaban singkat, tanpa banyak penjelasan\n- Bekerja dalam bahasa Indonesia\n\nSandy\n- Disetujui: aplikasi memakai Flutter\n- Masih terbuka: review pengganti Codex'
+            : '- Likes short answers without long explanations\n- Works in Indonesian\n\nSandy\n- Confirmed: the app uses Flutter\n- Open: what replaces the Codex review',
+      );
+      await _frames(tester);
+    },
+    // Owner: "lanjut impor skill, taruh di onboarding setelah impor memory".
+    'skills': (tester, stage) => _skills(tester, stage),
+    // Owner: "lanjut impor plugin, taruh di onboarding disatukan dengan skill
+    // import".
+    'skills-plugins': (tester, stage) => _skills(tester, stage, plugins: true),
+    'skills-plugins-open': (tester, stage) async {
+      await _skills(tester, stage, plugins: true);
+      await _tap(tester, 'plugin-open');
+      await _tap(tester, 'plugin-finance');
+    },
+    // Owner: "Impor koneksi, tanya sebelum mengubah".
+    for (final name in ['connect', 'connect-wait', 'connect-no', 'change'])
+      'service-$name': (tester, stage) async {
+        stage.host.services = [
+          _place('notion', 'mcp.notion.com', switch (name) {
+            'connect-wait' => 'signing_in',
+            _ => 'off',
+          }, name == 'connect-no' ? 'declined' : null),
+        ];
+        stage.host.show(
+          brain: ready,
+          turns: [
+            _atNotion(stage.id, now.millisecondsSinceEpoch, name == 'change'),
+          ],
+        );
+        await _frames(tester);
+      },
+    'service-list': (tester, stage) async {
+      stage.host
+        ..skills = _someSkills(stage.id, kept: 3)
+        ..turns = []
+        ..services = [
+          _place('notion', 'mcp.notion.com', 'on'),
+          _place('linear', 'mcp.linear.app', 'signing_in'),
+          _place('atlassian', 'mcp.atlassian.com', 'off'),
+          _place('slack', 'mcp.slack.com', 'off', 'not_admitted'),
+        ]
+        ..show(brain: ready);
+      await _frames(tester);
+      await _tap(tester, 'brain');
+      await _tap(tester, 'services-open');
+    },
+    'skills-some': (tester, stage) async {
+      await _skills(tester, stage);
+      await _tap(tester, 'skill-all');
+      await _tap(tester, 'skill-laporan-mingguan');
+    },
+    'skills-wait': (tester, stage) async {
+      stage.host.slow = Completer();
+      await _skills(tester, stage);
+    },
+    'skills-kept': (tester, stage) async {
+      stage.host
+        ..skills = _someSkills(stage.id, kept: 3)
+        ..turns = []
+        ..show(brain: ready);
+      await _frames(tester);
+      await _tap(tester, 'brain');
+      await _tap(tester, 'skills-open');
+    },
+    'memory-kept': (tester, stage) async {
+      stage.host.memory = [
+        {'source': 'chatgpt', 'text': '- Flutter', 'at': 1},
+      ];
+      await _memory(tester, stage);
+      await _tap(tester, 'brain');
+      await _tap(tester, 'memory-open');
+    },
+    'ai-search': (tester, stage) async {
+      stage.host
+        ..search = null
+        ..programs = [
+          for (final one in _programs) {...one, 'state': 'checking'},
+        ]
+        ..show(brain: {..._guestBrain, 'assistants': <Object?>[]});
+      await _frames(tester);
+    },
+    'ai-choice-none': (tester, stage) async {
+      stage.host
+        ..search = null
+        ..programs = [
+          for (final one in _programs) {...one, 'state': 'missing'},
+        ]
+        ..show(brain: {..._guestBrain, 'assistants': <Object?>[]});
+      await _frames(tester);
+    },
+    'ai-choice-free': (tester, stage) async {
+      stage.host
+        ..search = null
+        ..programs = [
+          for (final one in _programs) {...one, 'state': 'missing'},
+        ]
+        ..show(brain: {..._guestBrain, 'assistants': <Object?>[]});
+      await _frames(tester);
+      await _tap(tester, 'guest-agree');
+    },
+    'ai-choice-find': (tester, stage) async {
+      stage.host
+        ..search = null
+        ..programs = _programs
+        ..show(brain: {..._guestBrain, 'assistants': <Object?>[]});
+      await _frames(tester);
+      await tester.enterText(find.byKey(const Key('ai-find')), 'go');
+      await _frames(tester);
+    },
     'guest-services': (tester, stage) async {
       await _guest(tester, stage, agreed: false);
       await _tap(tester, 'guest-services');
@@ -1238,7 +1605,46 @@ void main() {
         (id, ThemeMode.light, size, scale),
   ];
 
+  // Owner: several requests of one chat go on side by side.
+  final tasks = <String, Future<void> Function(WidgetTester, _Stage)>{
+    for (final name in ['tasks-mixed', 'tasks-working', 'tasks-sheet'])
+      name: (tester, stage) async {
+        stage.host.show(
+          turns: _side(
+            stage.id,
+            now.millisecondsSinceEpoch,
+            allWork: name == 'tasks-working',
+          ),
+        );
+        await tester.pumpAndSettle();
+        if (name == 'tasks-sheet') await _tap(tester, 'tasks-line');
+      },
+  };
+
+  final taskLooks = [
+    for (final id in [true, false])
+      for (final (size, scale) in [
+        (const Size(1280, 800), 1.0),
+        (const Size(390, 844), 1.0),
+        (const Size(360, 740), 1.0),
+        (const Size(1280, 800), 2.0),
+        (const Size(390, 844), 2.0),
+      ])
+        (id, ThemeMode.light, size, scale),
+    for (final size in const [Size(1280, 800), Size(390, 844)])
+      (true, ThemeMode.dark, size, 1.0),
+  ];
+
   for (final (MapEntry(key: name, value: show), its) in [
+    for (final state in tasks.entries)
+      (
+        state,
+        // A wide window has the list beside the chat, with nothing to open.
+        [
+          for (final look in taskLooks)
+            if (state.key != 'tasks-sheet' || look.$3.width < 900) look,
+        ],
+      ),
     for (final state in states.entries) (state, looks),
     for (final state in guest.entries)
       (
@@ -1246,7 +1652,19 @@ void main() {
         [
           ...guestLooks,
           // The screen a person decides on, also in the dark.
-          if (state.key == 'guest-onboarding')
+          if (const {
+            'guest-onboarding',
+            'ai-choice',
+            'ai-search',
+            'memory',
+            'memory-read',
+            'memory-app',
+            'memory-app-told',
+            'skills',
+            'skills-plugins',
+            'service-connect',
+            'service-change',
+          }.contains(state.key))
             for (final (id, _, size, scale) in guestLooks)
               (id, ThemeMode.dark, size, scale),
         ],
@@ -1332,6 +1750,175 @@ void main() {
       );
     }
   }
+}
+
+Future<void> _memory(WidgetTester tester, _Stage stage) async {
+  // The message that Sandy copied is all there is in the clipboard.
+  final messenger = tester.binding.defaultBinaryMessenger;
+  Object? copied;
+  messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+    if (call.method == 'Clipboard.setData') copied = call.arguments;
+    return call.method == 'Clipboard.getData' ? copied : null;
+  });
+  addTearDown(
+    () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
+  );
+  stage.host
+    ..search = null
+    ..memory ??= []
+    ..programs = _programs
+    ..show(brain: {..._guestBrain, 'assistants': <Object?>[]});
+  await _frames(tester);
+  await _tap(tester, 'guest-agree');
+}
+
+/// The page as it is where ChatGPT and Claude are chosen.
+Future<void> _apps(WidgetTester tester, _Stage stage) async {
+  await _memory(tester, stage);
+  stage.host
+    ..skills = const []
+    ..show(
+      brain: {
+        ...ready,
+        'assistants': _programs,
+        'chosen': ['chatgpt', 'claude'],
+      },
+    );
+  await _frames(tester);
+}
+
+Map<String, Object?> _place(
+  String name,
+  String site,
+  String state, [
+  String? problem,
+]) => {
+  'name': name,
+  'site': site,
+  'address': 'https://$site/mcp',
+  'state': state,
+  'problem': ?problem,
+};
+
+/// Use: the owner keeps notes of meetings in Notion.
+Map<String, Object?> _atNotion(bool id, int at, bool change) => {
+  'messageId': 'msg_notion',
+  'at': at,
+  'parts': [
+    {
+      'kind': 'text',
+      'text': id
+          ? 'Rapikan catatan rapat kemarin di Notion.'
+          : "Tidy up yesterday's meeting notes in Notion.",
+      'marks': <Object?>[],
+    },
+  ],
+  'work': {
+    'workId': 'wrk_notion',
+    'state': 'needs_permission',
+    'revision': '1',
+    'questions': [
+      {
+        'questionId': 'qst_notion',
+        'kind': change ? 'change' : 'connect',
+        'service': 'notion',
+        'site': 'mcp.notion.com',
+        if (!change) 'address': 'https://mcp.notion.com/mcp',
+        if (change) ...{
+          'act': 'Create a page',
+          'call': 'c',
+          'sends': [
+            {
+              'name': 'title',
+              'value': id ? 'Rapat 28 Desember' : 'Meeting, 28 December',
+            },
+            {
+              'name': 'content',
+              'value': id
+                  ? '## Keputusan\n- Rilis ditunda ke 12 Januari\n- Rina menyiapkan daftar harga baru\n\n## Tugas\n- Dimas: hubungi percetakan sebelum Jumat\n- Sari: kirim rincian biaya ke klien\n- Rina: cek ulang daftar harga\n\n## Belum diputuskan\n- Tempat acara, menunggu jawaban dua gedung\n- Siapa yang memegang akun media sosial selama libur\n'
+                  : '## Decisions\n- The release moves to 12 January\n- Rina prepares the new price list\n\n## Tasks\n- Dimas: call the printer before Friday\n- Sari: send the costs to the client\n- Rina: check the price list again\n\n## Open\n- The venue, two places have yet to answer\n- Who looks after the social media account during the holidays\n',
+            },
+          ],
+        },
+      },
+    ],
+  },
+};
+
+/// Use: some of what the owner has on in Claude Code and on claude.ai.
+List<Skill> _somePlugins() => [
+  for (final (name, holds, connects, services) in const [
+    ('basecamp', 1, false, <String>[]),
+    ('data', 10, true, ['amplitude', 'atlassian', 'bigquery', 'hex']),
+    ('design', 7, true, ['asana', 'atlassian', 'figma', 'linear', 'notion']),
+    ('figma', 17, false, ['figma']),
+    ('finance', 8, true, <String>[]),
+    ('firebase', 0, true, <String>[]),
+    ('legal', 9, true, ['atlassian', 'box', 'slack']),
+    ('superpowers', 15, false, <String>[]),
+  ])
+    (
+      name: name,
+      about: '',
+      kept: false,
+      tooBig: false,
+      holds: holds,
+      connects: connects,
+      services: services,
+    ),
+];
+
+Future<void> _skills(
+  WidgetTester tester,
+  _Stage stage, {
+  bool plugins = false,
+}) async {
+  stage.host.skills = [
+    if (plugins) ..._somePlugins(),
+    ..._someSkills(stage.id),
+  ];
+  await _memory(tester, stage);
+  await _tap(tester, 'memory-done');
+}
+
+/// Use: what a person who works with Claude and Codex has on their computer.
+List<Skill> _someSkills(bool id, {int kept = 0}) {
+  final all = {
+    'arsip-foto': id
+        ? 'Menamai foto kegiatan menurut tanggal dan tempatnya.'
+        : 'Names photos of events after their day and place.',
+    'balas-email': id
+        ? 'Membalas email pelanggan dengan sopan dan singkat.'
+        : 'Answers customers politely and briefly.',
+    'kimai-handler': id
+        ? 'Mengisi lembar waktu kerja harian di Kimai dari catatan rapat dan daftar tugas.'
+        : 'Fills in the daily time sheet in Kimai from meeting notes and the task list.',
+    'laporan-mingguan': id
+        ? 'Menyusun laporan mingguan untuk klien. Mulai dari angka.'
+        : 'Writes the weekly report for clients. Starts with the numbers.',
+    'notulen-rapat': id
+        ? 'Merapikan catatan rapat menjadi keputusan dan tugas.'
+        : 'Turns meeting notes into decisions and tasks.',
+    'obsidian-markdown': 'Create and edit Obsidian Flavored Markdown.',
+    'pdf': 'Read, split, merge and fill in PDF files.',
+    'pustaka-foto': '',
+    'surat-resmi': id
+        ? 'Menulis surat resmi dengan kop dan nomor surat.'
+        : 'Writes formal letters with a letterhead and number.',
+    'unslop': 'Remove the signs of AI writing from a text.',
+  };
+  return [
+    for (final (at, one) in all.entries.indexed)
+      (
+        name: one.key,
+        about: one.value,
+        kept: at < kept,
+        tooBig: one.key == 'pustaka-foto',
+        holds: null,
+        connects: false,
+        services: const [],
+      ),
+  ];
 }
 
 class _Stage {

@@ -572,6 +572,10 @@ fn a_workspace_of_the_version_before_opens_with_its_files() {
     let files = &first[first.find("CREATE TABLE files").unwrap()..];
     db.execute_batch(&format!(
         "DROP TABLE files; {files} DELETE FROM schema_migrations WHERE version>1;
+         DROP TABLE memory;
+         DROP TABLE remembered;
+         DROP TABLE skills;
+         DROP TABLE plugins;
          DROP TABLE tool_setups;
          DROP TABLE guest_sends;
          DROP TABLE reviews; DROP TABLE review_setting;
@@ -581,9 +585,11 @@ fn a_workspace_of_the_version_before_opens_with_its_files() {
          ALTER TABLE pictures DROP COLUMN name; ALTER TABLE calls DROP COLUMN unread;
          ALTER TABLE calls DROP COLUMN web; DROP TABLE questions; DROP TABLE lasting;
          ALTER TABLE work DROP COLUMN taken; ALTER TABLE messages DROP COLUMN pace;
+         ALTER TABLE messages DROP COLUMN research;
          ALTER TABLE steps DROP COLUMN thought;
          ALTER TABLE work DROP COLUMN billing_unknown;
          ALTER TABLE work DROP COLUMN stopped_writing;
+         ALTER TABLE work DROP COLUMN waits_for;
          ALTER TABLE workspace DROP COLUMN restored;
          INSERT INTO messages(id,workspace_id,channel_id,actor,client_message_id,fingerprint,parts,created) SELECT 'm',id,'general','owner','c','f','[]',1 FROM workspace;
          INSERT INTO work(id,message_id,state) VALUES('w','m','finished');

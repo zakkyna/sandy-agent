@@ -104,7 +104,8 @@ pub struct Attempt {
     pub address: String,
 }
 
-fn listen() -> io::Result<(Vec<TcpListener>, u16)> {
+/// Where the browser comes back to at `localhost`.
+pub(crate) fn listen() -> io::Result<(Vec<TcpListener>, u16)> {
     let mut last = io::Error::from(io::ErrorKind::AddrInUse);
     for _ in 0..20 {
         let four = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;

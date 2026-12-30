@@ -10,7 +10,7 @@ use desk::{Bench, Desk, done};
 use prepared::{Prepared, call, say};
 use sandy_core::agent::{Brain, Entry, Outcome, Page, Step, ToolSpec, Tools, Trouble, Web};
 use sandy_core::ports::{Cancellation, UnixMillis};
-use sandy_host::agent::run_until_idle;
+use sandy_host::agent::{Hands, run_until_idle};
 use serde_json::{Value, json};
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -113,11 +113,11 @@ fn a_made_file_is_handed_over_with_what_was_done() {
     );
     let shown = brain.shown.lock().unwrap();
     assert_eq!(
-        shown[0],
-        [Entry::Person {
+        shown[0][0],
+        Entry::Person {
             text: "Split the costs".into(),
             files: vec!["attached/notes.txt".into()]
-        }]
+        }
     );
     assert_eq!(last_outcome(&shown[1]), &done("taxi 10", &[]));
     assert_eq!(desk.folders(), 0);
@@ -455,7 +455,9 @@ fn a_changed_original_stops_the_job() {
     assert_eq!(turn["reply"], Value::Null);
     assert_eq!(desk.control(0, "resume")["status"], "ok");
     assert_eq!(state(&work(&desk, 0, &brain, &tools)).0, "finished");
-    assert_eq!(brain.shown.lock().unwrap()[2].len(), 1, "it starts over");
+    let again = &brain.shown.lock().unwrap()[2];
+    let call = again.iter().any(|entry| matches!(entry, Entry::Call(_)));
+    assert!(!call, "it starts over");
 }
 
 // Fault: a made file does not open.
@@ -587,7 +589,7 @@ fn what_a_call_did_on_the_internet_stands_in_the_journal() {
             pictures: Vec::new(),
             made: Vec::new(),
             unread: Vec::new(),
-            web: (call.id == "c1").then(|| did.clone()),
+            web: (call.id == "c1").then(|| Box::new(did.clone())),
         })
     });
     let brain = Prepared::new([run("c1"), run("c2"), say("16,250.")]);
@@ -802,8 +804,8 @@ fn offline_work_goes_on_after_a_minute() {
     );
 }
 
-// Fault: the plan's limit is reached. The next message waits its turn, so that
-// the earlier answer does not become the newer one.
+// Fault: the plan's limit is reached. It holds for the next message too, which is
+// not sent only to be refused.
 #[test]
 fn a_limit_waits_until_its_time_and_the_next_message_waits_too() {
     let desk = Desk::new();
@@ -950,7 +952,11 @@ fn old_huge_turns_are_cut_from_the_first_request_but_the_newest_stay() {
     );
     let all = format!("{first:?}");
     assert!(all.contains("req-3") && all.contains("ans-3"));
-    assert!(!all.contains("req-0") && !all.contains("ans-0"));
+    // Only its first words are named, so that it can be looked up.
+    let person = |entry: &&Entry| matches!(entry, Entry::Person { .. });
+    let asked = format!("{:?}", first.iter().filter(person).collect::<Vec<_>>());
+    assert!(all.contains("): req-0") && !asked.contains("req-0"));
+    assert!(!all.contains("ans-0"));
 }
 
 // Fault: a plain text conversation had no shorter retry when it did not fit.
@@ -1044,9 +1050,9 @@ fn a_conversation_too_long_is_sent_once_more_with_less() {
     assert!(!shown[1].iter().any(|entry| matches!(entry, Entry::Call(_))));
 }
 
-// Use: more is written while Sandy still works; it runs after, in order.
+// Use: more is written while Sandy still works; the oldest is taken up first.
 #[test]
-fn what_is_written_meanwhile_runs_after_in_order() {
+fn what_is_written_meanwhile_is_taken_up_in_order() {
     let desk = Desk::new();
     desk.ask("One", &[]);
     desk.ask("Two", &[]);
@@ -1239,29 +1245,6 @@ fn another_spelling_of_a_made_name_is_the_next_version() {
     );
 }
 
-// Fault: the internet drops, and the person writes a correction before Sandy has
-// tried the first request again. The correction stays the newest.
-#[test]
-fn a_later_message_waits_for_one_that_goes_on_by_itself() {
-    let desk = Desk::new();
-    let tools = Bench::default();
-    desk.ask("Make the price list", &[]);
-    work(&desk, 0, &Prepared::new([Err(Trouble::Offline)]), &tools);
-    desk.ask("Make coffee 20", &[]);
-    run_until_idle(desk.workspace(), &Prepared::new([]), &tools);
-    assert_eq!(state(&desk.turn(1)).0, "pending");
-    desk.clock.0.fetch_add(61_000, Ordering::SeqCst);
-    let brain = Prepared::new([
-        write("a", "prices.txt", "coffee 10"),
-        say("ok"),
-        write("b", "prices.txt", "coffee 20"),
-        say("ok"),
-    ]);
-    run_until_idle(desk.workspace(), &brain, &tools);
-    assert_eq!(desk.turn(0)["reply"]["files"][0]["version"], 1);
-    assert_eq!(desk.turn(1)["reply"]["files"][0]["version"], 2);
-}
-
 // Use: a person adds sixty photos and asks to make them all smaller.
 #[test]
 fn every_file_of_the_message_is_there_to_work_on() {
@@ -1308,7 +1291,8 @@ fn a_job_that_cannot_be_written_down_is_not_asked_for_again() {
     let tools = Bench::default();
     // Asking twice would panic: one step is prepared.
     std::thread::scope(|scope| {
-        let worker = scope.spawn(|| sandy_host::agent::run(desk.workspace(), &brain, &tools));
+        let worker = scope
+            .spawn(|| sandy_host::agent::run(desk.workspace(), &brain, &tools, &Hands::default()));
         std::thread::sleep(std::time::Duration::from_secs(2));
         assert!(!worker.is_finished(), "asked again");
         desk.workspace().close();
@@ -1442,11 +1426,11 @@ fn an_attached_name_the_disk_refuses_is_replaced() {
     assert_eq!(state(&turn), ("finished", ""));
     let shown = brain.shown.lock().unwrap();
     assert_eq!(
-        shown[0],
-        [Entry::Person {
+        shown[0][0],
+        Entry::Person {
             text: "Read it".into(),
             files: vec!["attached/file.txt".into()]
-        }]
+        }
     );
     assert_eq!(last_outcome(&shown[1]), &done("taxi 10", &[]));
 }
@@ -1651,7 +1635,7 @@ fn signing_in_again_ends_the_wait_for_a_limit() {
     );
     let tools = Bench::default();
     std::thread::scope(|scope| {
-        scope.spawn(|| sandy_host::agent::run(desk.workspace(), &brain, &tools));
+        scope.spawn(|| sandy_host::agent::run(desk.workspace(), &brain, &tools, &Hands::default()));
         until(|| state(&desk.turn(0)) == ("needs_review", "limit"));
         brain.1.store(false, Ordering::SeqCst);
         std::thread::sleep(std::time::Duration::from_millis(1500));
@@ -1699,7 +1683,7 @@ fn closing_while_a_file_is_checked_says_nothing_against_the_file() {
     let brain = Prepared::new([write("a", "note.txt", "note"), say("Here.")]);
     let slow = SlowCheck(Bench::default(), AtomicBool::new(false));
     std::thread::scope(|scope| {
-        scope.spawn(|| sandy_host::agent::run(desk.workspace(), &brain, &slow));
+        scope.spawn(|| sandy_host::agent::run(desk.workspace(), &brain, &slow, &Hands::default()));
         until(|| slow.1.load(Ordering::SeqCst));
         desk.workspace().close();
     });
@@ -1726,7 +1710,7 @@ fn a_job_set_aside_is_marked_once_there_is_room() {
     let brain = Prepared::new([say(&"word ".repeat(100_000))]);
     let tools = Bench::default();
     std::thread::scope(|scope| {
-        scope.spawn(|| sandy_host::agent::run(desk.workspace(), &brain, &tools));
+        scope.spawn(|| sandy_host::agent::run(desk.workspace(), &brain, &tools, &Hands::default()));
         std::thread::sleep(std::time::Duration::from_secs(2));
         assert_eq!(state(&desk.turn(0)).0, "running");
         db.execute_batch("DROP TRIGGER full").unwrap();
@@ -2432,7 +2416,7 @@ fn a_call_that_cannot_run_says_why() {
     };
     assert_eq!(
         words(1),
-        "There is no such tool. The tools are: read_file, write_file, run_program, send_mail, search_web, open_address, post_form, simulate_send, schedule, keep_way."
+        "There is no such tool. The tools are: read_file, write_file, run_program, send_mail, search_web, open_address, post_form, remember, simulate_send, schedule, keep_way."
     );
     let tail = &unread[unread.len() - 80..];
     assert_eq!(

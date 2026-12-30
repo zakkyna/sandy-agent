@@ -1,7 +1,8 @@
 //! A message to the free AI, without an account. The person agrees once at the
 //! start. The app then signs each message with its exact text and the offer of
-//! this opening of the workspace, and it leaves at most once.
-use super::journal::{Job, SINCE};
+//! this opening of the workspace. It leaves once, and once more for each earlier
+//! message whose answer the free AI asked to wait for.
+use super::journal::{GOING, Job, SINCE};
 use super::*;
 use crate::brains::guest::OFFER;
 
@@ -11,7 +12,7 @@ pub(crate) enum Claim {
     Ordinary,
     /// A guest message that may not leave, or a job no longer held.
     Expired,
-    /// What leaves, handed out only this once.
+    /// What leaves. Handed out again only after [`Store::wait_guest`].
     Send(Talk),
 }
 
@@ -19,8 +20,22 @@ pub(crate) enum Claim {
 /// had and gave, oldest first. Nothing else of the chat is told to it.
 pub(crate) struct Talk {
     pub earlier: Vec<(String, String)>,
+    /// The earlier messages to it that have no answer yet, by number and with
+    /// their first words.
+    pub going: Vec<(i64, String)>,
     pub text: String,
 }
+
+/// What the free AI gives back.
+#[derive(Debug, PartialEq)]
+pub(crate) enum Said {
+    Answer(String),
+    /// It needs the answer to the message of this number in [`Talk::going`].
+    Wait(i64),
+}
+
+/// So much of a message without an answer is told, to know it by.
+const FIRST_WORDS: usize = 100;
 
 /// So much of the earlier pairs goes along, the newest first and never half of one.
 const MOST_EARLIER: usize = 48_000;
@@ -66,6 +81,24 @@ fn earlier(db: &Connection, job: &Job) -> Result<Vec<(String, String)>, RefusalC
     }
     pairs.reverse();
     Ok(pairs)
+}
+
+/// Only messages of the same consent: their texts go to the same services.
+fn going(db: &Connection, job: &Job, offer: &str) -> Result<Vec<(i64, String)>, RefusalCode> {
+    let mut statement = err(db.prepare(&format!("SELECT m.seq,m.parts FROM messages m JOIN work w ON w.message_id=m.id JOIN guest_sends g ON g.work_id=w.id WHERE m.channel_id=?1 AND m.seq<?2 AND g.offer=?3 AND {GOING} ORDER BY m.seq")))?;
+    let rows = err(
+        statement.query_map(params![job.channel, job.seq, offer], |r| {
+            Ok((r.get(0)?, r.get::<_, String>(1)?))
+        }),
+    )?;
+    let mut going = Vec::new();
+    for row in rows {
+        let (seq, parts) = err(row)?;
+        if let Some(text) = only_text(&parts) {
+            going.push((seq, text.chars().take(FIRST_WORDS).collect()));
+        }
+    }
+    Ok(going)
 }
 
 /// Whether a job is a guest message, spent or not.
@@ -139,10 +172,29 @@ impl Store {
             )?;
             Ok(Claim::Send(Talk {
                 earlier: earlier(tx, job)?,
+                going: going(tx, job, &self.guest_offer)?,
                 text,
             }))
         })?;
         Ok(claim.unwrap_or(Claim::Expired))
+    }
+
+    /// Lets a guest message wait for the earlier one of the message `seq`, and
+    /// then leave again with that answer. Its reply is here, so nothing is on its
+    /// way. The one it waits for has ended by then, so this never goes round.
+    pub(crate) fn wait_guest(&self, job: &Job, seq: i64) -> Result<Option<()>, RefusalCode> {
+        self.change(job, |tx| {
+            write(
+                tx,
+                "UPDATE work SET state='pending',waits_for=(SELECT w.id FROM work w JOIN messages m ON m.id=w.message_id JOIN guest_sends g ON g.work_id=w.id WHERE m.channel_id=?2 AND m.seq=?3) WHERE id=?1 AND ?3<?4",
+                params![job.id, job.channel, seq, job.seq],
+            )?;
+            write(
+                tx,
+                "UPDATE guest_sends SET spent=0 WHERE work_id=?1 AND spent=1",
+                [&job.id],
+            )
+        })
     }
 
     /// Keeps the answer and finishes the job in one write. None when the job is

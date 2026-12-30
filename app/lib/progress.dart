@@ -20,8 +20,12 @@ class Progress extends StatelessWidget {
     this.idle = false,
     required this.all,
     required this.onAll,
+    this.about,
   });
   final List<DoneStep> steps;
+
+  /// Said to a screen reader with the present step, where several go on.
+  final String? about;
   final WorkItem? work;
 
   /// Nothing goes on: only what was done until now stands.
@@ -63,7 +67,7 @@ class Progress extends StatelessWidget {
         children: [
           // As high as a line of the words beside it.
           SizedBox(
-            width: 20,
+            width: MediaQuery.textScalerOf(context).scale(20),
             height: MediaQuery.textScalerOf(context).scale(21),
             child: Center(child: mark),
           ),
@@ -140,11 +144,10 @@ class Progress extends StatelessWidget {
             Semantics(
               liveRegion: true,
               child: Text(
-                work!.writing != null && work.doing == null
-                    ? t.doingAnswer
-                    : work.doing == null && steps.isNotEmpty
-                    ? t.doingStillThinking
-                    : doingWords(t, work.doing),
+                presentWords(t, work!, steps.isNotEmpty),
+                semanticsLabel: about == null
+                    ? null
+                    : '$about: ${presentWords(t, work, steps.isNotEmpty)}',
                 style: text.bodyLarge!.copyWith(fontWeight: FontWeight.w600),
               ),
             ),
@@ -154,10 +157,21 @@ class Progress extends StatelessWidget {
   }
 }
 
+/// What Sandy does on a running job just now. [before]: it has finished a step.
+String presentWords(AppLocalizations t, WorkItem work, bool before) =>
+    work.writing != null && work.doing == null
+    ? t.doingAnswer
+    : work.doing == null && before
+    ? t.doingStillThinking
+    : doingWords(t, work.doing);
+
 /// Stands above the box while Sandy works, wherever the person reads. Only it
 /// is built again as the seconds go by.
 class WorkingLine extends StatelessWidget {
-  const WorkingLine(this.began, {super.key, required this.onStop});
+  const WorkingLine(this.began, {super.key, required this.onStop, this.about});
+
+  /// The task it stops, where several go on.
+  final String? about;
 
   /// Null from a program that does not say.
   final DateTime? began;
@@ -193,7 +207,10 @@ class WorkingLine extends StatelessWidget {
               padding: const EdgeInsetsDirectional.only(start: 8, end: 2),
             ),
             icon: const Icon(Icons.stop_rounded, size: 20),
-            label: Text(t.stopWork),
+            label: Text(
+              t.stopWork,
+              semanticsLabel: about == null ? null : t.stopTask(about!),
+            ),
             onPressed: onStop,
           ),
         ],

@@ -287,6 +287,10 @@ pub fn restore_with_hook(
     let mut computer = None;
     let mut gone = Vec::new();
     let mut removed = Vec::new();
+    let mut remembered = Vec::new();
+    let mut noted = Vec::new();
+    let mut brought = Vec::new();
+    let mut plugged = Vec::new();
     let mut aside = None;
     let mut fresh = None;
     if fs::metadata(&database)?.len() > 0 {
@@ -305,6 +309,10 @@ pub fn restore_with_hook(
                 computer = Some(id);
                 gone = deleted(&database)?;
                 removed = removed_ways(&database)?;
+                remembered = memory(&database)?;
+                noted = notes(&database)?;
+                brought = skills(&database)?;
+                plugged = plugins(&database)?;
             }
             // Sandy may still show it, so all of it stays.
             Err(Refused::Damaged) => {
@@ -315,6 +323,10 @@ pub fn restore_with_hook(
                 fresh = Some(private_folder(directory, UNFINISHED)?);
                 gone = deleted(&database).unwrap_or_default();
                 removed = removed_ways(&database).unwrap_or_default();
+                remembered = memory(&database).unwrap_or_default();
+                noted = notes(&database).unwrap_or_default();
+                brought = skills(&database).unwrap_or_default();
+                plugged = plugins(&database).unwrap_or_default();
             }
             Err(refused) => return Err(refused),
         }
@@ -325,6 +337,39 @@ pub fn restore_with_hook(
         restored.execute("UPDATE workspace SET host_id=?1", [id])?;
     }
     stay_deleted(&mut restored, &gone, &removed)?;
+    for (source, text, at) in remembered {
+        restored.execute(
+            "INSERT INTO memory(source,text,at) VALUES(?1,?2,?3)
+             ON CONFLICT(source) DO UPDATE SET text=excluded.text, at=excluded.at
+             WHERE excluded.at>at",
+            params![source, text, at],
+        )?;
+    }
+    for (id, message, text, at) in noted {
+        restored.execute(
+            "INSERT INTO remembered(id,message_id,text,at)
+             VALUES(?1,(SELECT id FROM messages WHERE id=?2),?3,?4)
+             ON CONFLICT(id) DO UPDATE SET message_id=excluded.message_id, text=excluded.text, at=excluded.at
+             WHERE excluded.at>at",
+            params![id, message, text, at],
+        )?;
+    }
+    for (name, about, pack, at) in brought {
+        restored.execute(
+            "INSERT INTO skills(name,about,pack,at) VALUES(?1,?2,?3,?4)
+             ON CONFLICT(name) DO UPDATE SET about=excluded.about, pack=excluded.pack, at=excluded.at
+             WHERE excluded.at>at",
+            params![name, about, pack, at],
+        )?;
+    }
+    for (name, about, holds, connects, pack, at) in plugged {
+        restored.execute(
+            "INSERT INTO plugins(name,about,holds,connects,pack,at) VALUES(?1,?2,?3,?4,?5,?6)
+             ON CONFLICT(name) DO UPDATE SET about=excluded.about, holds=excluded.holds, connects=excluded.connects, pack=excluded.pack, at=excluded.at
+             WHERE excluded.at>at",
+            params![name, about, holds, connects, pack, at],
+        )?;
+    }
     store::sends::restore_history(directory, live, &mut restored)
         .map_err(|_| Refused::CannotWrite)?;
     let messages: i64 = restored.query_row("SELECT count(*) FROM messages", [], |r| r.get(0))?;
@@ -417,6 +462,73 @@ fn removed_ways(database: &Path) -> rusqlite::Result<Vec<String>> {
     }
     db.prepare("SELECT id FROM deleted_ways")?
         .query_map([], |r| r.get(0))?
+        .collect()
+}
+
+/// What Sandy remembers here, and since when. The newer one stays, so an older
+/// backup neither undoes a change nor brings back what was forgotten.
+fn memory(database: &Path) -> rusqlite::Result<Vec<(String, String, i64)>> {
+    let db = Connection::open_with_flags(database, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    let table = "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name='memory')";
+    if !db.query_row(table, [], |r| r.get(0))? {
+        return Ok(Vec::new());
+    }
+    db.prepare("SELECT source,text,at FROM memory")?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+        .collect()
+}
+
+/// What Sandy noted here, by the same rule. One whose request is not in the backup
+/// stays without it.
+type Note = (String, Option<String>, String, i64);
+fn notes(database: &Path) -> rusqlite::Result<Vec<Note>> {
+    let db = Connection::open_with_flags(database, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    let table = "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name='remembered')";
+    if !db.query_row(table, [], |r| r.get(0))? {
+        return Ok(Vec::new());
+    }
+    db.prepare("SELECT id,message_id,text,at FROM remembered")?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
+        .collect()
+}
+
+/// The skills brought here or taken away again, by the same rule.
+type Brought = (String, String, Option<Vec<u8>>, i64);
+fn skills(database: &Path) -> rusqlite::Result<Vec<Brought>> {
+    let db = Connection::open_with_flags(database, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    let table = "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name='skills')";
+    if !db.query_row(table, [], |r| r.get(0))? {
+        return Ok(Vec::new());
+    }
+    db.prepare("SELECT name,about,pack,at FROM skills")?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
+        .collect()
+}
+
+/// The plugins, by the same rule.
+type Plugged = (String, String, String, String, Option<Vec<u8>>, i64);
+fn plugins(database: &Path) -> rusqlite::Result<Vec<Plugged>> {
+    let db = Connection::open_with_flags(database, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    let table = "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name='plugins')";
+    if !db.query_row(table, [], |r| r.get(0))? {
+        return Ok(Vec::new());
+    }
+    // An older one says nothing of connections.
+    let says = "SELECT EXISTS(SELECT 1 FROM pragma_table_info('plugins') WHERE name='connects')";
+    let says: bool = db.query_row(says, [], |r| r.get(0))?;
+    let connects = if says { "connects" } else { "'[]'" };
+    let all = format!("SELECT name,about,holds,{connects},pack,at FROM plugins");
+    db.prepare(&all)?
+        .query_map([], |r| {
+            Ok((
+                r.get(0)?,
+                r.get(1)?,
+                r.get(2)?,
+                r.get(3)?,
+                r.get(4)?,
+                r.get(5)?,
+            ))
+        })?
         .collect()
 }
 

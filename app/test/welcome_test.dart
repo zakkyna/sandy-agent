@@ -160,17 +160,20 @@ void main() {
   double sendBottom(WidgetTester tester) =>
       tester.getRect(find.byKey(const Key('send'))).bottom;
 
-  testWidgets('Send stays above the keyboard at 360 wide with 200% text', (
+  // Use U17: large text on a small phone.
+  testWidgets('Send stays above the keyboard at 360 wide with large text', (
     tester,
   ) async {
-    tester.platformDispatcher.textScaleFactorTestValue = 2;
     addTearDown(tester.platformDispatcher.clearAllTestValues);
-    for (final (language, heading) in [
-      ('en-US', 'What do you need done?'),
-      ('id-ID', 'Apa yang perlu dikerjakan?'),
+    for (final (language, heading, scale) in [
+      for (final scale in [1.0, 1.1, 1.3, 2.0]) ...[
+        ('en-US', 'What do you need done?', scale),
+        ('id-ID', 'Apa yang perlu dikerjakan?', scale),
+      ],
     ]) {
+      tester.platformDispatcher.textScaleFactorTestValue = scale;
       for (final text in ['', long]) {
-        final reason = '$language ${text.length}';
+        final reason = '$language x$scale ${text.length}';
         await pumpApp(
           tester,
           DraftStore(tempDir()),

@@ -4,7 +4,7 @@ use super::*;
 use sandy_core::protocol_chat::{By, Found, GivenFile, Hit};
 
 /// About 120 characters of `text` around `word`, cut at spaces.
-fn snippet(text: &str, word: &str) -> String {
+pub(crate) fn snippet(text: &str, word: &str) -> String {
     let found = text.to_lowercase().find(word).unwrap_or(0);
     // A letter can take more room in lower case, so its place is counted.
     let mut passed = 0;
@@ -58,6 +58,10 @@ fn plain(answer: &str) -> String {
 }
 
 impl Store {
+    pub(crate) fn answer(&self, work: &str) -> Result<Option<String>, RefusalCode> {
+        answer_of(&*self.db()?, work)
+    }
+
     /// The requests with every word, or else those with the most of them, newest
     /// first. Without words those with a file.
     pub(crate) fn find(

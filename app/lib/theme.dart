@@ -98,6 +98,10 @@ class SandyColors extends ThemeExtension<SandyColors> {
       t < .5 ? this : other ?? this;
 }
 
+/// How far the letter size of the device is followed. Beyond it the screens
+/// of a phone lose more than the words gain.
+const largestText = 1.5;
+
 ThemeData sandyTheme(Brightness brightness) {
   final c = brightness == Brightness.light
       ? SandyColors.light

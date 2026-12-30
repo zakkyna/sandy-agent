@@ -566,6 +566,12 @@ fn a_pre_simulation_workspace_can_upgrade_after_restore() {
 /// Leave the live database as it was before simulations existed.
 fn downgrade_to_schema_13(desk: &mut Desk) {
     desk.close();
+    // A later one asks more kinds of questions.
+    let asked = include_str!("../src/store/migrations/005-internet.sql");
+    let from = asked.find("CREATE TABLE questions").unwrap();
+    let to = from + asked[from..].find(';').unwrap();
+    let asked = format!("DROP TABLE questions; {};", &asked[from..to]);
+    desk.db().execute_batch(&asked).unwrap();
     desk.db()
         .execute_batch(
             "DROP TABLE IF EXISTS reviews;
@@ -573,6 +579,12 @@ fn downgrade_to_schema_13(desk: &mut Desk) {
          DELETE FROM schema_migrations WHERE version>=14;
          DROP TABLE IF EXISTS tool_setups;
          DROP TABLE IF EXISTS guest_sends;
+         DROP TABLE IF EXISTS memory;
+         DROP TABLE IF EXISTS remembered;
+         DROP TABLE IF EXISTS skills;
+         DROP TABLE IF EXISTS plugins;
+         ALTER TABLE work DROP COLUMN waits_for;
+         ALTER TABLE messages DROP COLUMN research;
          DROP TABLE simulated_sends;
          DROP TABLE send_checkpoint;
          DROP TABLE IF EXISTS simulation_warnings;

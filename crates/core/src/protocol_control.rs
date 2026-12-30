@@ -74,6 +74,64 @@ pub struct ControlSearch {
     pub allow: bool,
 }
 
+/// Keeps what the person brought from another assistant, in place of what came from
+/// there before. Empty words forget it. It has no command id: repeating one is
+/// harmless.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ControlMemory {
+    pub protocol: ProtocolVersion,
+    pub operation: String,
+    pub authority_generation: String,
+    pub source: crate::protocol_chat::MemorySource,
+    /// Has the program of `source` on this computer answer this from what it kept
+    /// there, and keeps the answer. The text is empty.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ask: Option<String>,
+    /// The note of Sandy to forget. Its text is empty.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+    pub text: String,
+}
+
+/// Tells which skills there are. With `keep` Sandy first copies those with these
+/// names as they are now, and lets go of the others it has. `keepPlugins` does the
+/// same for plugins. It has no command id: repeating one is harmless.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ControlSkills {
+    pub protocol: ProtocolVersion,
+    pub operation: String,
+    pub authority_generation: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub keep: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub keep_plugins: Option<Vec<String>>,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ServiceControl {
+    /// Opens the sign-in of the service in the browser of the computer.
+    Connect,
+    Cancel,
+    Disconnect,
+}
+
+/// Tells which services there are, after what `control` does to the one at
+/// `address`. It has no command id: repeating one is harmless.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ControlServices {
+    pub protocol: ProtocolVersion,
+    pub operation: String,
+    pub authority_generation: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub control: Option<ServiceControl>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub address: Option<String>,
+}
+
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum ScheduleControl {

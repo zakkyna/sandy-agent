@@ -1,8 +1,11 @@
+use crate::brains::http::Url;
 use crate::brains::{Connect, Connection};
 use crate::files::artifacts::{Files, private_dir};
+use crate::services::Services;
 use crate::store::{Response, Store};
 use crate::tools::search::READERS;
 use crate::writing::Writing;
+use crate::{plugins, skills};
 use nix::unistd::Uid;
 use sandy_core::policy::internet::SearchState;
 #[cfg(target_os = "macos")]
@@ -13,8 +16,10 @@ use sandy_core::protocol::{
     decode_request,
 };
 use sandy_core::protocol_chat::{
-    BrainControl, BrainState, ChatView, ControlReview, ReviewControl, SearchView,
+    BrainControl, BrainState, ChatView, ControlReview, PluginView, ReviewControl, SearchView,
+    ServiceView, SkillView,
 };
+use sandy_core::protocol_control::ServiceControl;
 use sandy_core::work::state::WorkState;
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
@@ -72,6 +77,7 @@ pub struct Workspace {
     /// Counts what the work loop should look at again.
     signal: Arc<Signal>,
     connection: Connection,
+    pub(crate) services: Services,
     pub(crate) reviewer: Connection,
     review_lock: Mutex<()>,
     /// Where each job has its folder.
@@ -264,6 +270,8 @@ fn open(
     let signal = Arc::new(Signal::default());
     let changed = Arc::clone(&signal);
     let connection = connect(&brain, Box::new(move || raise(&changed)))?;
+    let changed = Arc::clone(&signal);
+    let services = Services::open(&brain, Box::new(move || raise(&changed)));
     let folder = brain.join("review");
     private_dir(&folder)?;
     let changed = Arc::clone(&signal);
@@ -283,6 +291,7 @@ fn open(
         writing: Writing::default(),
         signal,
         connection,
+        services,
         reviewer,
         review_lock: Mutex::new(()),
         jobs,
@@ -372,19 +381,166 @@ impl Workspace {
             },
         }
     }
+    /// The skills on this computer and those Sandy has, after it kept these. One that
+    /// could not be read is told as not kept.
+    fn skills(&self, keep: Option<&[String]>) -> Result<Vec<SkillView>, RefusalCode> {
+        let home = self.connection.home();
+        let found = home.map(|home| skills::find(&home)).unwrap_or_default();
+        if let Some(keep) = keep {
+            let now = self.clock.now();
+            let wanted = |name: &str| keep.iter().any(|one| one.eq_ignore_ascii_case(name));
+            for (name, _) in self
+                .store
+                .skills()?
+                .iter()
+                .filter(|(name, _)| !wanted(name))
+            {
+                self.store.remove_skill(name, now)?;
+            }
+            for one in found.iter().filter(|one| wanted(&one.name) && !one.too_big) {
+                if let Ok(pack) = skills::pack(&one.folder) {
+                    self.store.keep_skill(&one.name, &one.about, &pack, now)?;
+                }
+            }
+        }
+        let kept = self.store.skills()?;
+        let is_kept = |name: &str| kept.iter().any(|(one, _)| one.eq_ignore_ascii_case(name));
+        let mut all: Vec<_> = found
+            .iter()
+            .map(|one| SkillView {
+                name: one.name.clone(),
+                about: one.about.clone(),
+                kept: is_kept(&one.name),
+                too_big: one.too_big,
+            })
+            .collect();
+        // Its own copy stays when the original is gone.
+        for (name, about) in &kept {
+            if !all.iter().any(|one| one.name.eq_ignore_ascii_case(name)) {
+                all.push(SkillView {
+                    name: name.clone(),
+                    about: about.clone(),
+                    kept: true,
+                    too_big: false,
+                });
+            }
+        }
+        all.sort_by_key(|one| one.name.to_lowercase());
+        Ok(all)
+    }
+
+    fn control_services(
+        &self,
+        control: Option<ServiceControl>,
+        address: Option<&str>,
+    ) -> Result<Vec<ServiceView>, RefusalCode> {
+        let all = self.store.services()?;
+        if let (Some(control), Some(address)) = (control, address) {
+            if !all.iter().any(|(_, of)| of == address) {
+                return Err(RefusalCode::Unavailable);
+            }
+            match control {
+                ServiceControl::Connect => self.services.connect(address),
+                ServiceControl::Cancel => self.services.cancel(address),
+                ServiceControl::Disconnect => {
+                    let left = self.services.disconnect(address);
+                    left.map_err(|_| RefusalCode::StorageUnavailable)?;
+                }
+            }
+        }
+        let view = |(name, address): (String, String)| {
+            let (state, problem) = self.services.state(&address);
+            let site = Url::parse(&address).map(|url| url.host().to_owned());
+            ServiceView {
+                name,
+                site: site.unwrap_or_default(),
+                address,
+                state,
+                problem,
+            }
+        };
+        Ok(all.into_iter().map(view).collect())
+    }
+
+    #[doc(hidden)]
+    pub fn set_browser(&self, browser: impl Fn(&str) -> io::Result<()> + Send + Sync + 'static) {
+        self.services.set_browser(browser);
+    }
+
+    /// The same for plugins.
+    fn plugins(&self, keep: Option<&[String]>) -> Result<Vec<PluginView>, RefusalCode> {
+        let home = self.connection.home();
+        let found = home.map(|home| plugins::find(&home)).unwrap_or_default();
+        if let Some(keep) = keep {
+            let now = self.clock.now();
+            let wanted = |name: &str| keep.iter().any(|one| one.eq_ignore_ascii_case(name));
+            for (name, ..) in self.store.plugins()? {
+                if !wanted(&name) {
+                    self.store.remove_plugin(&name, now)?;
+                }
+            }
+            for one in found.iter().filter(|one| wanted(&one.name)) {
+                if one.too_big || one.holds.is_empty() && one.links.is_empty() {
+                    continue;
+                }
+                if let Ok(pack) = skills::pack(&one.folder) {
+                    self.store.keep_plugin(one, &pack, now)?;
+                }
+            }
+        }
+        if keep.is_some() {
+            // Without its plugin nothing can use a sign-in any more.
+            let left = self.store.services()?;
+            for address in self.services.on() {
+                if !left.iter().any(|(_, of)| *of == address) {
+                    let left = self.services.disconnect(&address);
+                    left.map_err(|_| RefusalCode::StorageUnavailable)?;
+                }
+            }
+        }
+        let mut kept = self.store.plugins()?;
+        let mut all: Vec<_> = found
+            .into_iter()
+            .map(|one| {
+                let before = kept.len();
+                kept.retain(|(name, ..)| !name.eq_ignore_ascii_case(&one.name));
+                PluginView {
+                    kept: kept.len() < before,
+                    name: one.name,
+                    about: one.about,
+                    skills: one.holds.len() as u32,
+                    services: one.links.into_iter().map(|link| link.name).collect(),
+                    connects: one.connects,
+                    too_big: one.too_big,
+                }
+            })
+            .collect();
+        // Its own copy stays when the original is gone.
+        all.extend(kept.into_iter().map(|(name, about, holds)| PluginView {
+            name,
+            about,
+            skills: holds.len() as u32,
+            services: Vec::new(),
+            connects: false,
+            kept: true,
+            too_big: false,
+        }));
+        all.sort_by_key(|one| one.name.to_lowercase());
+        Ok(all)
+    }
+
     fn chat(&self, session: &Session, channel_id: String) -> Result<ChatView, RefusalCode> {
         // Read first: the answer is in the turns before its words are gone here.
         let writing = self.writing.shown();
         self.store
             .audit_tools(session, &channel_id, self.clock.now())?;
         let (authority_generation, mut turns) = self.store.turns(session, &channel_id)?;
-        if let Some((work_id, words)) = writing
-            && let Some(work) = turns
-                .iter_mut()
-                .filter_map(|turn| turn.work.as_mut())
-                .find(|work| work.work_id == work_id && work.state == WorkState::Running)
-        {
-            work.writing = Some(words);
+        for work in turns.iter_mut().filter_map(|turn| turn.work.as_mut()) {
+            if work.state == WorkState::Running
+                && let Some(words) = writing.get(&work.work_id)
+            {
+                work.writing = Some(words.clone());
+            }
         }
         let mut brain = self.connection.view();
         if session.device == "local"
@@ -401,6 +557,7 @@ impl Workspace {
             .filter(|_| session.device == "local")
             .map(|a| a.view);
         let search = SearchView {
+            research: true,
             state: self.store.search()?,
             readers: READERS.map(String::from).into(),
         };
@@ -433,6 +590,19 @@ impl Workspace {
                 replaces: way.replaces(&all).map(|old| old.how.clone()),
             })
             .collect();
+        for (source, text) in self.connection.recalled() {
+            self.store.remember(source, &text, self.clock.now())?;
+        }
+        let memory = self.store.memory()?;
+        // Only who sits at the computer can ask its programs.
+        let recalls = match &*session.device {
+            "local" => self.connection.recalls(),
+            _ => Vec::new(),
+        };
+        let skills = match &*session.device {
+            "local" => Some((self.store.skills()?.len() + self.store.plugins()?.len()) as u32),
+            _ => None,
+        };
         // A device compares revisions to see whether its view changed.
         let tool_setups = self.store.tool_setups(&channel_id)?;
         let (simulated_sends, send_held) = self.store.simulations(&channel_id)?;
@@ -441,10 +611,15 @@ impl Workspace {
             && !send_held
             && tool_setups.is_empty()
             && brain.state == (BrainState::Missing { problem: None })
+            && brain.assistants.as_ref().is_none_or(Vec::is_empty)
+            && brain.chosen.is_empty()
             && review.is_none()
             && search.state == SearchState::Ask
             && schedules.is_empty()
             && ways.is_empty()
+            && memory.is_empty()
+            && recalls.is_empty()
+            && skills.is_none_or(|skills| skills == 0)
         {
             "0".into()
         } else {
@@ -455,6 +630,8 @@ impl Workspace {
                 &search,
                 &schedules,
                 &ways,
+                (&memory, &recalls),
+                &skills,
                 &tool_setups,
                 &simulated_sends,
                 send_held,
@@ -471,6 +648,9 @@ impl Workspace {
             search: Some(search),
             schedules,
             ways,
+            memory: Some(memory),
+            recalls,
+            skills,
             simulated_sends,
             send_held,
             tool_setups,
@@ -597,6 +777,7 @@ impl Workspace {
         let mut reply = self.accept(session, request);
         if let Reply::Chat { chat, .. } = &mut reply {
             chat.brain.guest_offer = None;
+            chat.brain.assistants = None;
             if matches!(chat.brain.state, BrainState::SigningIn { .. }) {
                 chat.brain.state = BrainState::Missing { problem: None };
             }
@@ -707,13 +888,59 @@ impl Workspace {
             Ok(Request::ControlBrain(request)) => {
                 match self.store.authorize(session, &request.authority_generation) {
                     Ok(()) => {
+                        let programs = matches!(
+                            request.control,
+                            BrainControl::Look
+                                | BrainControl::Choose
+                                | BrainControl::OpenSignIn
+                                | BrainControl::Install
+                        );
+                        // What is on this computer is for who sits at it.
+                        if programs && session.device != "local" {
+                            return Reply::refused(RefusalCode::Unavailable);
+                        }
+                        if request.control == BrainControl::Look {
+                            self.connection.look();
+                            return Reply::Brain {
+                                protocol: PROTOCOL,
+                                brain: self.connection.view(),
+                            };
+                        }
+                        let one = request.assistants.iter().flatten().next().copied();
+                        let opened = match (request.control, one) {
+                            (BrainControl::OpenSignIn, Some(one)) => {
+                                Some(self.connection.open_sign_in(one))
+                            }
+                            (BrainControl::Install, Some(one)) => {
+                                Some(self.connection.open_install(one))
+                            }
+                            _ => None,
+                        };
+                        if let Some(opened) = opened {
+                            return match opened {
+                                Ok(()) => Reply::Brain {
+                                    protocol: PROTOCOL,
+                                    brain: self.connection.view(),
+                                },
+                                Err(_) => Reply::refused(RefusalCode::Unavailable),
+                            };
+                        }
                         let Ok(_guard) = self.review_lock.lock() else {
                             return Reply::refused(RefusalCode::StorageUnavailable);
                         };
                         if let Err(code) = self.store.change_review(None, None) {
                             return Reply::refused(code);
                         }
-                        self.connection.control(request.control, request.with);
+                        match request.assistants {
+                            Some(chosen) => {
+                                if self.connection.choose(chosen).is_err() {
+                                    return Reply::refused(RefusalCode::StorageUnavailable);
+                                }
+                            }
+                            None => {
+                                self.connection.control(request.control, request.with);
+                            }
+                        }
                         Reply::Brain {
                             protocol: PROTOCOL,
                             brain: self.connection.view(),
@@ -769,10 +996,7 @@ impl Workspace {
                 match self.store.control_work(
                     session,
                     &request,
-                    shown
-                        .as_ref()
-                        .filter(|(work, _)| *work == request.work_id)
-                        .map(|(_, words)| words.as_str()),
+                    shown.get(&request.work_id).map(String::as_str),
                     self.ids.id("chg_"),
                     self.clock.now(),
                 ) {
@@ -877,6 +1101,81 @@ impl Workspace {
                     Ok(chat) => Reply::Chat {
                         protocol: PROTOCOL,
                         chat,
+                    },
+                    Err(code) => Reply::refused(code),
+                }
+            }
+            Ok(Request::ControlMemory(request)) => {
+                let result = (|| {
+                    self.store
+                        .authorize(session, &request.authority_generation)?;
+                    // It goes into every request of this chat.
+                    if !session.grants.iter().any(|channel| channel == "general") {
+                        return Err(RefusalCode::Unavailable);
+                    }
+                    let now = self.clock.now();
+                    match &request.id {
+                        _ if request.ask.is_some() => {
+                            let ask = request.ask.clone().unwrap_or_default();
+                            let alone = request.id.is_none() && request.text.is_empty();
+                            // It is this computer that is read.
+                            if session.device != "local"
+                                || !alone
+                                || ask.trim().is_empty()
+                                || ask.len() > 4_000
+                                || !self.connection.recall(request.source, ask)
+                            {
+                                return Err(RefusalCode::InvalidRequest);
+                            }
+                        }
+                        Some(id) if request.text.is_empty() => self.store.forget_note(id, now)?,
+                        Some(_) => return Err(RefusalCode::InvalidRequest),
+                        None => self.store.remember(request.source, &request.text, now)?,
+                    }
+                    self.chat(session, "general".into())
+                })();
+                match result {
+                    Ok(chat) => Reply::Chat {
+                        protocol: PROTOCOL,
+                        chat,
+                    },
+                    Err(code) => Reply::refused(code),
+                }
+            }
+            Ok(Request::ControlSkills(request)) => {
+                let result = (|| {
+                    self.store
+                        .authorize(session, &request.authority_generation)?;
+                    // What is on this computer is for who sits at it.
+                    if session.device != "local" {
+                        return Err(RefusalCode::Unavailable);
+                    }
+                    let skills = self.skills(request.keep.as_deref())?;
+                    Ok((skills, self.plugins(request.keep_plugins.as_deref())?))
+                })();
+                match result {
+                    Ok((skills, plugins)) => Reply::Skills {
+                        protocol: PROTOCOL,
+                        skills,
+                        plugins,
+                    },
+                    Err(code) => Reply::refused(code),
+                }
+            }
+            Ok(Request::ControlServices(request)) => {
+                let result = (|| {
+                    self.store
+                        .authorize(session, &request.authority_generation)?;
+                    // The browser that opens is the one of this computer.
+                    if session.device != "local" {
+                        return Err(RefusalCode::Unavailable);
+                    }
+                    self.control_services(request.control, request.address.as_deref())
+                })();
+                match result {
+                    Ok(services) => Reply::Services {
+                        protocol: PROTOCOL,
+                        services,
                     },
                     Err(code) => Reply::refused(code),
                 }

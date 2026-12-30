@@ -131,7 +131,17 @@ class _SandyAppState extends State<SandyApp> with WidgetsBindingObserver {
         ];
     return MaterialApp(
       title: 'Sandy',
-      builder: kDebugMode ? widget.trialBuilder : null,
+      builder: (context, navigator) {
+        final trial = kDebugMode ? widget.trialBuilder : null;
+        return MediaQuery.withClampedTextScaling(
+          maxScaleFactor: largestText,
+          child: IconTheme.merge(
+            // A sign grows with the words beside it.
+            data: const IconThemeData(applyTextScaling: true),
+            child: trial?.call(context, navigator) ?? navigator!,
+          ),
+        );
+      },
       debugShowCheckedModeBanner: false,
       locale: Locale(
         resolveLocale(_settings.language, device, supportedLanguages),

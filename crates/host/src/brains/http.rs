@@ -72,6 +72,16 @@ impl Url {
             .is_ok_and(|ip| ip == Ipv4Addr::LOCALHOST || ip == Ipv6Addr::LOCALHOST)
     }
 
+    pub fn host(&self) -> &str {
+        &self.host
+    }
+
+    /// The numbers its name stands for now.
+    pub fn look_up(&self) -> io::Result<Vec<IpAddr>> {
+        let found = (self.host.as_str(), self.port).to_socket_addrs()?;
+        Ok(found.map(|address| address.ip()).collect())
+    }
+
     pub fn path(&self) -> &str {
         &self.path
     }
@@ -214,10 +224,17 @@ pub struct Response {
     pub location: Option<String>,
     /// The body is compressed, which was asked not to be done.
     pub encoded: bool,
+    /// All of them, their names in small letters.
+    pub headers: Vec<(String, String)>,
     pub body: Box<dyn BufRead + Send>,
 }
 
 impl Response {
+    pub fn header(&self, name: &str) -> Option<&str> {
+        let found = self.headers.iter().find(|(of, _)| of == name);
+        found.map(|(_, value)| value.as_str())
+    }
+
     /// The whole body as JSON, or null when it is not that.
     pub fn json(self) -> io::Result<serde_json::Value> {
         let mut bytes = Vec::new();
@@ -294,7 +311,7 @@ pub fn send(request: Request, cut: &Cut) -> io::Result<Response> {
 /// [`send`] with the answer waited for by `silence` instead of the patience of
 /// the request.
 pub fn send_watched(request: Request, silence: &Arc<Silence>, cut: &Cut) -> io::Result<Response> {
-    exchange(request, None, None, Some(silence), cut)
+    exchange(request, None, &[], Some(silence), cut)
 }
 
 /// [`send`] to a number that was looked up and checked before, the name of the
@@ -305,13 +322,24 @@ pub fn send_at(
     accept: Option<&str>,
     cut: &Cut,
 ) -> io::Result<Response> {
-    exchange(request, number, accept, None, cut)
+    let accept = accept.map(|kinds| ("Accept", kinds));
+    exchange(request, number, accept.as_slice(), None, cut)
+}
+
+/// [`send_at`] with these headers.
+pub fn send_with(
+    request: Request,
+    number: Option<IpAddr>,
+    headers: &[(&str, &str)],
+    cut: &Cut,
+) -> io::Result<Response> {
+    exchange(request, number, headers, None, cut)
 }
 
 fn exchange(
     request: Request,
     number: Option<IpAddr>,
-    accept: Option<&str>,
+    headers: &[(&str, &str)],
     silence: Option<&Arc<Silence>>,
     cut: &Cut,
 ) -> io::Result<Response> {
@@ -349,8 +377,11 @@ fn exchange(
         url.authority(),
         env!("CARGO_PKG_VERSION"),
     );
-    if let Some(accept) = accept {
-        head.push_str(&format!("Accept: {accept}\r\n"));
+    for (name, value) in headers {
+        if value.chars().any(|c| c.is_ascii_control()) {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
+        head.push_str(&format!("{name}: {value}\r\n"));
     }
     if let Some(token) = request.bearer {
         if token.chars().any(|c| c.is_ascii_control()) {
@@ -383,6 +414,7 @@ fn response(mut reader: BufReader<Box<dyn Duplex>>) -> io::Result<Response> {
     let (mut length, mut chunked) = (None, false);
     let (mut retry_after, mut reset) = (None, None);
     let (mut content_type, mut location, mut encoded) = (String::new(), None, false);
+    let mut headers = Vec::new();
     for _ in 0..200 {
         let header = line(&mut reader, HEAD_LINE)?;
         if header.is_empty() {
@@ -404,12 +436,14 @@ fn response(mut reader: BufReader<Box<dyn Duplex>>) -> io::Result<Response> {
                 content_type,
                 location,
                 encoded,
+                headers,
                 body,
             });
         }
         if let Some((name, value)) = header.split_once(':') {
             let value = value.trim();
-            match name.to_ascii_lowercase().as_str() {
+            let name = name.to_ascii_lowercase();
+            match name.as_str() {
                 "content-length" => length = value.parse::<u64>().ok(),
                 "transfer-encoding" => chunked = value.eq_ignore_ascii_case("chunked"),
                 "retry-after" => retry_after = value.parse().ok(),
@@ -419,6 +453,7 @@ fn response(mut reader: BufReader<Box<dyn Duplex>>) -> io::Result<Response> {
                 "content-encoding" => encoded = !value.eq_ignore_ascii_case("identity"),
                 _ => {}
             }
+            headers.push((name, value.to_owned()));
         }
     }
     Err(io::ErrorKind::InvalidData.into())

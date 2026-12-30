@@ -33,6 +33,9 @@ pub enum Request {
     ControlSearch(Box<crate::protocol_control::ControlSearch>),
     ControlSchedule(Box<crate::protocol_control::ControlSchedule>),
     ControlWay(Box<crate::protocol_control::ControlWay>),
+    ControlMemory(Box<crate::protocol_control::ControlMemory>),
+    ControlSkills(Box<crate::protocol_control::ControlSkills>),
+    ControlServices(Box<crate::protocol_control::ControlServices>),
     ForgetRequest(Box<crate::protocol_control::ForgetRequest>),
     ControlBrain(Box<ControlBrain>),
     ControlReview(Box<ControlReview>),
@@ -83,6 +86,9 @@ pub struct SubmitMessage {
     /// For this message alone. Missing means careful.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pace: Option<Pace>,
+    /// For this message alone: look into it thoroughly on the internet.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub research: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub review: Option<ReviewChoice>,
     /// Consent to send this exact text to the free guest route, once.
@@ -116,6 +122,7 @@ impl SubmitMessage {
             && text.len() <= MAX_GUEST_BYTES
             && self.review.is_none()
             && self.intent.is_none()
+            && self.research != Some(true)
             && self.reply_to.is_none()
             && self.output_language.is_none())
         .then_some(text.as_str())
@@ -317,6 +324,8 @@ pub enum RefusalCode {
     StorageUnavailable,
 }
 
+// One is made and sent at a time.
+#[allow(clippy::large_enum_variant)]
 #[derive(Clone, Debug, Serialize, PartialEq, Eq)]
 #[serde(tag = "status", rename_all = "snake_case")]
 pub enum Reply {
@@ -349,6 +358,16 @@ pub enum Reply {
     Found {
         protocol: ProtocolVersion,
         found: Found,
+    },
+    #[serde(rename = "ok")]
+    Skills {
+        protocol: ProtocolVersion,
+        skills: Vec<crate::protocol_chat::SkillView>,
+        plugins: Vec<crate::protocol_chat::PluginView>,
+    },
+    Services {
+        protocol: ProtocolVersion,
+        services: Vec<crate::protocol_chat::ServiceView>,
     },
     #[serde(rename = "ok")]
     Phones {
@@ -705,6 +724,32 @@ pub fn decode_request(bytes: &[u8]) -> Result<Request, RefusalCode> {
             }
             Ok(Request::ControlWay(Box::new(request)))
         }
+        "ControlMemory" => {
+            let request: crate::protocol_control::ControlMemory =
+                serde_json::from_value(value).map_err(|_| RefusalCode::InvalidRequest)?;
+            if !valid_id(&request.authority_generation) {
+                return Err(RefusalCode::InvalidRequest);
+            }
+            Ok(Request::ControlMemory(Box::new(request)))
+        }
+        "ControlSkills" => {
+            let request: crate::protocol_control::ControlSkills =
+                serde_json::from_value(value).map_err(|_| RefusalCode::InvalidRequest)?;
+            if !valid_id(&request.authority_generation) {
+                return Err(RefusalCode::InvalidRequest);
+            }
+            Ok(Request::ControlSkills(Box::new(request)))
+        }
+        "ControlServices" => {
+            let request: crate::protocol_control::ControlServices =
+                serde_json::from_value(value).map_err(|_| RefusalCode::InvalidRequest)?;
+            if !valid_id(&request.authority_generation)
+                || request.control.is_some() != request.address.is_some()
+            {
+                return Err(RefusalCode::InvalidRequest);
+            }
+            Ok(Request::ControlServices(Box::new(request)))
+        }
         "ControlSearch" => {
             let request: crate::protocol_control::ControlSearch =
                 serde_json::from_value(value).map_err(|_| RefusalCode::InvalidRequest)?;
@@ -764,9 +809,21 @@ pub fn decode_request(bytes: &[u8]) -> Result<Request, RefusalCode> {
                 request.with,
                 Some(BrainMaker::Chatgpt | BrainMaker::Openrouter)
             );
+            let one = matches!(
+                request.control,
+                BrainControl::OpenSignIn | BrainControl::Install
+            );
             if !valid_id(&request.authority_generation)
                 || named != (request.control == BrainControl::SignIn)
                 || (!named && request.with.is_some())
+                || request.assistants.is_some() != (one || request.control == BrainControl::Choose)
+                || (one && request.assistants.as_ref().map(Vec::len) != Some(1))
+                || request.assistants.as_ref().is_some_and(|named| {
+                    named
+                        .iter()
+                        .enumerate()
+                        .any(|(at, one)| named[..at].contains(one))
+                })
             {
                 return Err(RefusalCode::InvalidRequest);
             }

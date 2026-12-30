@@ -327,6 +327,11 @@ void main() {
           if (!key.startsWith('@') &&
               !const {
                 'copyAction',
+                // These are about words the person copies themselves.
+                'memoryNothing',
+                'memorySites',
+                'memoryStepCopy',
+                'memoryStepPaste',
                 'copiedAction',
                 'copyAll',
                 'copyAnswer',

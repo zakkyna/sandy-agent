@@ -37,6 +37,17 @@ pub trait Brain: Send + Sync {
         self.next(rules, talk, tools, stop)
     }
 
+    /// The name of an AI the person chose that has a research of its own.
+    fn researcher(&self) -> Option<String> {
+        None
+    }
+
+    /// Its whole report on `question`, with the addresses of its sources. It
+    /// gets nothing but the question and searches the internet by itself.
+    fn research(&self, _question: &str, _stop: &dyn Cancellation) -> Result<String, Trouble> {
+        Err(Trouble::NeedsBrain)
+    }
+
     /// Whether work that waits for a brain may go on. False after `next` said
     /// [`Trouble::SignedOut`] or [`Trouble::NeedsBrain`], until the person acts.
     fn ready(&self) -> bool;
@@ -238,7 +249,7 @@ pub enum Outcome {
         unread: Vec<String>,
         /// What went over the internet. Always there when anything did, also
         /// when nothing came of it, and for a search that could not be made.
-        web: Option<Web>,
+        web: Option<Box<Web>>,
     },
     /// It did not run, and nothing left this computer. In words for the brain.
     Refused(String),
@@ -261,6 +272,23 @@ pub struct Web {
     pub pages: Vec<Page>,
     /// Every host that was dialled for a page, the last one being whose it is.
     pub hosts: Vec<String>,
+    /// A question that was looked into. What that sent is in `more`, one after
+    /// another, and nothing of it is here.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub question: Option<String>,
+    /// The AI that did it with a research of its own. The pages are those its
+    /// report names: no address in it counts as known.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub by: Option<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub more: Vec<Web>,
+    /// The service where the person has an account that it went to instead.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub service: Option<String>,
+    /// What was begun there that may have changed something, as the service calls
+    /// it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub did: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]

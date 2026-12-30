@@ -29,6 +29,14 @@ pub struct ChatView {
     pub schedules: Vec<ScheduleView>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub ways: Vec<WayView>,
+    /// What Sandy remembers. Missing from a program that cannot.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub memory: Option<Vec<MemoryView>>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub recalls: Vec<RecallView>,
+    /// How many skills Sandy has. Only who sits at the computer is told.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub skills: Option<u32>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub simulated_sends: Vec<SimulatedSend>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -69,6 +77,88 @@ pub struct WayView {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub replaces: Option<String>,
 }
+
+/// The assistant that something Sandy remembers came from.
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum MemorySource {
+    Chatgpt,
+    Claude,
+    Gemini,
+    Other,
+    /// What the program of the same maker on this computer kept.
+    ChatgptApp,
+    ClaudeApp,
+    GeminiApp,
+    /// Sandy noted it from a request.
+    Chat,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum RecallState {
+    Working,
+    /// It kept nothing here.
+    Nothing,
+    SignedOut,
+    Limit,
+    Failed,
+}
+
+/// A program that is telling what it kept of the person, or could not.
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct RecallView {
+    pub source: MemorySource,
+    pub state: RecallState,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct MemoryView {
+    pub source: MemorySource,
+    /// Names a note of Sandy, and the request it is from.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message_id: Option<String>,
+    pub text: String,
+    /// When the person last changed it, in milliseconds.
+    pub at: i64,
+}
+
+/// A skill of an AI program on this computer, or one that Sandy has.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct SkillView {
+    pub name: String,
+    pub about: String,
+    pub kept: bool,
+    /// It cannot be brought.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub too_big: bool,
+}
+
+/// A plugin of an AI program on this computer, or one that Sandy has.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct PluginView {
+    pub name: String,
+    pub about: String,
+    /// How many Sandy can take from it. Without any it cannot be brought.
+    pub skills: u32,
+    /// The services it connects to, which come along.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub services: Vec<String>,
+    /// It also has a connection that stays behind.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub connects: bool,
+    pub kept: bool,
+    /// It cannot be brought.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub too_big: bool,
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 pub struct ClockView {
     pub planned: String,
@@ -91,6 +181,9 @@ pub struct SearchView {
     pub state: SearchState,
     /// In the order they are asked.
     pub readers: Vec<String>,
+    /// A message may ask for research.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub research: bool,
 }
 
 /// One message and what came of it.
@@ -136,6 +229,9 @@ pub struct WorkView {
     pub trouble: Option<Trouble>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub go_on_at: Option<crate::ports::UnixMillis>,
+    /// The earlier job whose result this one waits for.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub waits_for: Option<String>,
     /// The request went out as a guest send.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub guest: bool,
@@ -161,6 +257,38 @@ pub enum Action {
     Setup(Box<ToolQuestion>),
 }
 
+/// A service that came with a plugin and where the person may have an account.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+pub struct ServiceView {
+    pub name: String,
+    pub site: String,
+    pub address: String,
+    pub state: ServiceState,
+    /// Why the last sign-in came to nothing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub problem: Option<ServiceProblem>,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ServiceState {
+    Off,
+    /// The person is signing in, in the browser of the computer.
+    SigningIn,
+    On,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ServiceProblem {
+    /// It only lets in programs that its maker has admitted.
+    NotAdmitted,
+    Declined,
+    Failed,
+    Offline,
+    TimedOut,
+}
+
 /// What Sandy is doing now. The app writes the sentence.
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -177,6 +305,15 @@ pub struct Doing {
     /// The site whose page is read.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub site: Option<String>,
+    /// `words` are a question that is looked into, and not those of a search.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub research: bool,
+    /// The AI that looks into it with a research of its own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub by: Option<String>,
+    /// The service where the person has an account that it is done at.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub service: Option<String>,
 }
 
 /// Neighbours of one kind that went the same way are one step, so that one that
@@ -202,6 +339,9 @@ pub struct ChatReply {
     pub files: Vec<HandedFile>,
     /// What was done, from the journal and not from the brain.
     pub did: Vec<Did>,
+    /// The skills it was made with, from the journal too.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub skills: Vec<String>,
     /// Made files that could not be handed over. The app writes the sentence.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub left_out: Vec<String>,
@@ -245,6 +385,9 @@ pub struct WebView {
     /// Every other site that something was sent to, on the way to a page.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub passed: Vec<String>,
+    /// The services where the person has an account that were used.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub services: Vec<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -343,6 +486,65 @@ pub struct BrainView {
         rename = "guestOffer"
     )]
     pub guest_offer: Option<String>,
+    /// The AI programs Sandy knows and whether each is on this computer. None
+    /// until somebody asked for it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub assistants: Option<Vec<AssistantView>>,
+    /// Those the person chose. The first is asked first, the next stands in.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub chosen: Vec<Assistant>,
+}
+
+/// An AI program the person may have on this computer, signed in to their own
+/// account there.
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[serde(rename_all = "snake_case")]
+pub enum Assistant {
+    Chatgpt,
+    Claude,
+    Gemini,
+    Copilot,
+    Grok,
+    Meta,
+    Deepseek,
+    Kimi,
+    Qwen,
+    Cursor,
+    Mistral,
+    Goose,
+    Kiro,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+pub struct AssistantView {
+    pub assistant: Assistant,
+    pub state: AssistantState,
+    pub cost: AssistantCost,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum AssistantState {
+    /// Not on this computer.
+    Missing,
+    /// There, and being asked whether it can be used.
+    Checking,
+    /// There, and the person has to sign in to it first.
+    SignedOut,
+    Ready,
+    /// There, but it did not say whether it can be used.
+    Unclear,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum AssistantCost {
+    /// It is signed in to a subscription.
+    Plan,
+    /// It is signed in with a key that is paid by use.
+    PerUse,
+    /// It did not say.
+    Unstated,
 }
 
 /// What the person may be told of one way before anything is sent. It says what
@@ -420,6 +622,8 @@ pub enum BrainMaker {
     Chatgpt,
     /// Free models, through OpenRouter.
     Openrouter,
+    /// The AI programs on this computer that the person chose.
+    Installed,
     /// A program on this computer that stands in for one.
     Test,
 }
@@ -460,6 +664,15 @@ pub enum BrainControl {
     SignIn,
     Cancel,
     SignOut,
+    /// Look which AI programs are on this computer.
+    Look,
+    /// Use the named AI programs, the first one first. None of them is a choice
+    /// too.
+    Choose,
+    /// Open the sign-in of the one named AI program, for the person to do.
+    OpenSignIn,
+    /// Open a window that installs the one named AI program and then its sign-in.
+    Install,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -517,6 +730,10 @@ pub struct ControlBrain {
     /// Which way to sign in. Named with `sign_in` and with nothing else.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub with: Option<BrainMaker>,
+    /// Named with `choose`, each at most once, and with `open_sign_in` and
+    /// `install`, one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub assistants: Option<Vec<Assistant>>,
 }
 
 #[derive(Deserialize)]

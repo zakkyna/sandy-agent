@@ -95,7 +95,7 @@ Keep one editor in the app. Save a versioned `ComposerDraft` independent of the 
 
 ## T03 Persist requests and results once
 
-**Status.** Merged (PR 8). Stays: receipts, uploads, stored files and the lock are general. Piece 1 adds the journal beside them and removes the queue of follow-ups merged here (delivery timing and queued edits): the next message waits its turn.
+**Status.** Merged (PR 8). Stays: receipts, uploads, stored files and the lock are general. Piece 1 adds the journal beside them and removes the queue of follow-ups merged here (delivery timing and queued edits). Since 28 December 2026 the next message [starts beside the others](2026-12-27-sandy-agent-orchestration.md#several-tasks-from-one-chat).
 
 **Owner** Storage and Core maintainers. **Requires** T01. Coordinate the draft references with T02 without importing client code.
 

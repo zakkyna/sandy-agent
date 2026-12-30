@@ -16,7 +16,7 @@ import 'theme.dart';
 String? reviewName(BrainMaker maker) => switch (maker) {
   BrainMaker.chatgpt => 'ChatGPT',
   BrainMaker.openrouter => 'OpenRouter',
-  BrainMaker.test => null,
+  BrainMaker.installed || BrainMaker.test => null,
 };
 
 /// The latest allowance left on one connected service, read only. Nothing
@@ -65,7 +65,7 @@ class AllowanceLines extends StatelessWidget {
 BrainMaker? _other(BrainMaker primary) => switch (primary) {
   BrainMaker.chatgpt => BrainMaker.openrouter,
   BrainMaker.openrouter => BrainMaker.chatgpt,
-  BrainMaker.test => null,
+  BrainMaker.installed || BrainMaker.test => null,
 };
 
 /// What one request will do, said before it is sent. Null when a name is

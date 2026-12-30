@@ -34,12 +34,16 @@ fn opens_general_offline() {
     let (route, opening) = offer.as_str().unwrap().split_once(':').unwrap();
     assert_eq!(route, "kilo-free-text-v1");
     assert!(opening.len() == 32 && opening.bytes().all(|b| b.is_ascii_hexdigit()));
+    // Nobody looked for AI programs yet. Elsewhere than on macOS none can be used.
+    let looked = brain.remove("assistants");
+    assert_eq!(looked, cfg!(target_os = "macos").then(|| json!([])));
     assert_eq!(
         reply["chat"],
         json!({"channelId":"general","authorityGeneration":"1","revision":"0","turns":[],"brain":{"state":"missing","ways":{
             "openrouter":{"readers":["Decart","Google","Recursive"],"kept":"unstated","learned":"no",
                 "jobsADay":7,"keptDays":55,"seesPictures":true}}},
-            "search":{"state":"ask","readers":["Parallel","Exa"]}})
+            "search":{"state":"ask","readers":["Parallel","Exa"],"research":true},
+            "memory":[],"skills":0})
     );
     assert_eq!(workspace.opened_at(), UnixMillis(1234));
     use std::os::unix::fs::PermissionsExt;

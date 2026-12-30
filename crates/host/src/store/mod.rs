@@ -1,6 +1,7 @@
 mod chat;
 mod control;
 mod find;
+pub(crate) use find::snippet;
 mod forget;
 pub(crate) use forget::remove;
 pub(crate) mod guest;
@@ -15,6 +16,9 @@ mod schedules;
 pub(crate) mod sends;
 pub(crate) mod setups;
 pub use schedules::Schedule;
+mod memory;
+pub(crate) use memory::AT_MOST;
+mod skills;
 mod ways;
 pub use ways::Way;
 
@@ -183,7 +187,7 @@ fn insert_message(
     let parts = serde_json::to_string(&request.parts).map_err(|_| RefusalCode::InvalidRequest)?;
     write(
         tx,
-        "INSERT INTO messages(id,workspace_id,channel_id,actor,client_message_id,fingerprint,parts,output_language,reply_to,created,pace) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)",
+        "INSERT INTO messages(id,workspace_id,channel_id,actor,client_message_id,fingerprint,parts,output_language,reply_to,created,pace,research) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12)",
         params![
             message_id,
             store.workspace_id,
@@ -195,7 +199,8 @@ fn insert_message(
             request.output_language,
             request.reply_to,
             now.0 as i64,
-            request.pace.map(Pace::as_str)
+            request.pace.map(Pace::as_str),
+            request.research
         ],
     )?;
     store.hook("after_message_before_work");
@@ -532,9 +537,10 @@ impl Store {
     }
 }
 
-/// The newest migration that [`quiet`] was checked against. Kept ways stay as
-/// they are: they permit nothing and start nothing.
-pub const QUIET_CHECKED_MIGRATION: i64 = 17;
+/// The newest migration that [`quiet`] was checked against. Kept ways, skills,
+/// plugins with their connections and what Sandy remembers stay as they are: they
+/// permit nothing and start nothing. The keys of the services are never in a copy.
+pub const QUIET_CHECKED_MIGRATION: i64 = 25;
 
 /// Makes a copy of the workspace safe to open: no permission is left in it and no
 /// job goes on by itself. The person sees what they saw before.
@@ -569,7 +575,7 @@ pub fn quiet(db: &mut Connection, new_authority: &str) -> rusqlite::Result<()> {
             params![job, journal::SENT],
         )?;
     }
-    tx.execute_batch("UPDATE schedules SET turned_on=0, next=NULL; DELETE FROM lasting; DELETE FROM questions WHERE answer IS NULL OR answer='yes'; UPDATE work SET state='paused', revision=revision+1, trouble=NULL, billing_unknown=0, go_on_at=NULL WHERE state NOT IN ('finished','stopped');")?;
+    tx.execute_batch("UPDATE schedules SET turned_on=0, next=NULL; DELETE FROM lasting; DELETE FROM questions WHERE answer IS NULL OR answer='yes'; UPDATE work SET state='paused', revision=revision+1, trouble=NULL, billing_unknown=0, go_on_at=NULL, waits_for=NULL WHERE state NOT IN ('finished','stopped');")?;
     tx.execute_batch(
         "UPDATE review_setting SET revision=hex(randomblob(16)), permitted=NULL;
                       UPDATE reviews SET status='skipped' WHERE status='pending';",

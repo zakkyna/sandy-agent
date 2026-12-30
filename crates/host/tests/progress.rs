@@ -55,11 +55,11 @@ fn takes_three_seconds(desk: &Desk) -> Bench {
         if let Outcome::Done { web, .. } = &mut outcome
             && call.tool != "run_program"
         {
-            *web = Some(Web {
+            *web = Some(Box::new(Web {
                 words: call.arguments["words"].as_str().map(String::from),
                 failed,
                 ..Web::default()
-            });
+            }));
         }
         Some(outcome)
     })

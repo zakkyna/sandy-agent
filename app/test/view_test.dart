@@ -533,12 +533,14 @@ void main() {
         turn('m13', 'And then', work: next),
       ]);
       await open(tester, size, now(running(writing: words('plan', 9))));
-      expect(find.text('And then').hitTestable(), findsOneWidget);
+      // In the chat: the list beside it names the message too.
+      final later = find.descendant(of: chat, matching: find.text('And then'));
+      expect(later.hitTestable(), findsOneWidget);
       // The one that waits stays at the top while the first goes on above it.
-      final waits = top(tester, find.text('And then'));
+      final waits = top(tester, later);
       host.show(turns: now(running(writing: words('plan', 12))));
       await tester.pump();
-      expect(top(tester, find.text('And then')), closeTo(waits, .01));
+      expect(top(tester, later), closeTo(waits, .01));
       for (final by in up) {
         await drag(tester, -by);
       }
@@ -1446,7 +1448,8 @@ void main() {
     for (final language in const ['en-US', 'id-ID']) {
       for (final (size, scale, shown) in [
         for (final size in sizes) (size, 1.0, 4),
-        (const Size(390, 844), 2.0, 1),
+        // One and a half times is the most, which leaves room for two.
+        (const Size(390, 844), 2.0, 2),
         (const Size(900, 500), 1.0, 2),
         (const Size(900, 450), 1.0, 1),
       ]) {

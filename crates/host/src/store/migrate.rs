@@ -76,6 +76,46 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
         "017-guest.sql",
         include_str!("migrations/017-guest.sql"),
     ),
+    (
+        18,
+        "018-waits-for.sql",
+        include_str!("migrations/018-waits-for.sql"),
+    ),
+    (
+        19,
+        "019-research.sql",
+        include_str!("migrations/019-research.sql"),
+    ),
+    (
+        20,
+        "020-memory.sql",
+        include_str!("migrations/020-memory.sql"),
+    ),
+    (
+        21,
+        "021-remembered.sql",
+        include_str!("migrations/021-remembered.sql"),
+    ),
+    (
+        22,
+        "022-skills.sql",
+        include_str!("migrations/022-skills.sql"),
+    ),
+    (
+        23,
+        "023-plugins.sql",
+        include_str!("migrations/023-plugins.sql"),
+    ),
+    (
+        24,
+        "024-services.sql",
+        include_str!("migrations/024-services.sql"),
+    ),
+    (
+        25,
+        "025-memory-here.sql",
+        include_str!("migrations/025-memory-here.sql"),
+    ),
 ];
 
 pub(super) fn digest(text: &str) -> String {

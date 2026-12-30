@@ -69,6 +69,7 @@ pub fn streamed(status: u16, kind: &str, body: impl Read + Send + 'static) -> io
         content_type: kind.into(),
         location: None,
         encoded: false,
+        headers: Vec::new(),
         body: Box::new(BufReader::new(body)),
     })
 }

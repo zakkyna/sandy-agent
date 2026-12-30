@@ -16,11 +16,14 @@ import 'l10n/app_localizations.dart';
 import 'markdown.dart';
 import 'ports.dart';
 import 'progress.dart';
+import 'tasks.dart';
 import 'question.dart';
 import 'result.dart';
 import 'review.dart' show ReviewedLine;
 import 'schedules.dart';
+import 'services.dart';
 import 'simulated_send.dart';
+import 'memory.dart';
 import 'ways.dart';
 import 'theme.dart';
 import 'tool_card.dart';
@@ -44,6 +47,11 @@ class Chat extends ChangeNotifier {
   ChatReply? _latest;
   List<SimulatedSend> get simulations => _latest?.simulatedSends ?? const [];
   bool get sendHeld => _latest?.sendHeld ?? false;
+
+  /// Null while it is not known, and from a program that cannot remember.
+  List<Memory>? get memory => _latest?.memory;
+  List<Recall> get recalls => _latest?.recalls ?? const [];
+  int? get skills => _latest?.skills;
 
   /// A callback from a replaced card or an earlier workspace cannot answer.
   bool current(WorkItem work, PendingQuestion question) =>
@@ -99,6 +107,10 @@ class Chat extends ChangeNotifier {
   /// stays above the answer until the next message is sent.
   final steps = <String, List<DoneStep>>{};
 
+  /// The requests that went on beside another one, until a message is sent
+  /// after all of them are over. They are listed as tasks.
+  final together = <String>{};
+
   /// By file. An empty one reads as a picture that is not available.
   final pictures = <String, ImageProvider>{};
   final _asked = <String>{};
@@ -121,6 +133,7 @@ class Chat extends ChangeNotifier {
     toolBusy.clear();
     toolLost.clear();
     steps.clear();
+    together.clear();
     answering.clear();
     lost.clear();
     pictures.clear();
@@ -186,18 +199,26 @@ class Chat extends ChangeNotifier {
     _latest = next;
     toolsTrusted = true;
     turns = next.turns;
+    final open = [
+      for (final turn in turns)
+        if (!taskOver(turn)) turn.messageId,
+    ];
+    if (open.length > 1 || together.isNotEmpty) together.addAll(open);
+    together.retainAll({for (final turn in turns) turn.messageId});
+    // One whose neighbours were deleted stands alone again.
+    if (together.length < 2) together.clear();
     schedules = next.schedules;
     ways = next.ways;
     brain = next.brain;
     review = next.review;
     search = next.search;
-    final open = {
+    final asked = {
       for (final turn in turns)
         if (turn.work case final work?)
           for (final asked in work.questions) work.answerKey(asked),
     };
-    answering.retainAll(open);
-    lost.retainAll(open);
+    answering.retainAll(asked);
+    lost.retainAll(asked);
     final removable = {
       for (final setup in toolSetups)
         if (setup.canRemove) setup.questionId,
@@ -215,9 +236,12 @@ class Chat extends ChangeNotifier {
   }
 
   /// A message was sent, so what was done for those that are over goes.
-  void forgetSteps() => steps.removeWhere(
-    (id, _) => turns.any((t) => t.messageId == id && _over(t.work)),
-  );
+  void forgetSteps() {
+    steps.removeWhere(
+      (id, _) => turns.any((t) => t.messageId == id && _over(t.work)),
+    );
+    if (turns.every(taskOver)) together.clear();
+  }
 
   static bool _over(WorkItem? work) =>
       const {'finished', 'stopped'}.contains(work?.state);
@@ -277,16 +301,38 @@ String doingWords(AppLocalizations t, Doing? doing) => switch (doing) {
   Doing(kind: ToolKind.write, :final file?) => t.doingWrite(file),
   Doing(kind: ToolKind.write) => t.doingWriteFile,
   Doing(kind: ToolKind.run) => t.doingRun,
+  Doing(:final service?) => t.doingService(serviceName(service)),
+  Doing(research: true, :final count?) => t.doingResearchMany(count),
+  Doing(research: true, :final words?, :final by?) => t.doingResearchBy(
+    by,
+    words,
+  ),
+  Doing(research: true, :final words?) => t.doingResearch(words),
   Doing(kind: ToolKind.internet, :final words?) => t.doingSearch(words),
   Doing(kind: ToolKind.internet, :final site?) => t.doingRead(site),
   Doing(kind: ToolKind.internet) => t.doingInternet,
 };
 
+/// The time, with the day when it is not today.
+String whenWords(BuildContext context, DateTime at) {
+  final language = Localizations.localeOf(context).languageCode;
+  final now = DateTime.now();
+  final today =
+      at.year == now.year && at.month == now.month && at.day == now.day;
+  final time = DateFormat.Hm(language).format(at);
+  return today ? time : '${DateFormat.MMMd(language).format(at)}, $time';
+}
+
 /// What Sandy did, from the program's journal and never from the answer.
-String didWords(AppLocalizations t, List<Did> did, [WebUse? web]) {
+String didWords(
+  AppLocalizations t,
+  List<Did> did, [
+  WebUse? web,
+  List<String> skills = const [],
+]) {
   // More than three are a number; the cards name them.
   String names(List<String> files) =>
-      files.length > 3 ? t.fileCount(files.length) : _joined(t, files);
+      files.length > 3 ? t.fileCount(files.length) : listed(t, files);
   String ran(int times) => times == 1 ? t.didRunOnce : t.didRun(times);
   String done(Did entry) => switch (entry.kind) {
     ToolKind.read when entry.files.isEmpty => t.didLook,
@@ -304,7 +350,15 @@ String didWords(AppLocalizations t, List<Did> did, [WebUse? web]) {
   }.toList();
   final unread = web?.unread ?? const <String>[];
   final passed = web?.passed ?? const <String>[];
+  final services = [
+    for (final one in web?.services ?? const <String>[]) serviceName(one),
+  ];
   final parts = [
+    // One in a plugin is called plugin:skill.
+    if (skills.isNotEmpty)
+      t.didSkill(
+        listed(t, {for (final one in skills) one.split(':').last}.toList()),
+      ),
     for (final entry in did)
       [
         // Nothing opened is not "looked at files" beside what would not.
@@ -316,12 +370,13 @@ String didWords(AppLocalizations t, List<Did> did, [WebUse? web]) {
           ? t.didNotSearch(search.words)
           : (search.failed ? t.didSearchFailed : t.didSearched)(
               search.words,
-              _joined(t, search.companies),
+              listed(t, search.companies),
             ),
+    if (services.isNotEmpty) t.didService(listed(t, services)),
     // Every site by its name, never only a number of them.
-    if (read.isNotEmpty) t.didRead(_joined(t, read)),
-    if (unread.isNotEmpty) t.didNotRead(_joined(t, unread)),
-    if (passed.isNotEmpty) t.didPass(_joined(t, passed)),
+    if (read.isNotEmpty) t.didRead(listed(t, read)),
+    if (unread.isNotEmpty) t.didNotRead(listed(t, unread)),
+    if (passed.isNotEmpty) t.didPass(listed(t, passed)),
   ];
   final declined = [
     if (web?.searchDeclined ?? false) t.didDeclinedSearch,
@@ -330,19 +385,20 @@ String didWords(AppLocalizations t, List<Did> did, [WebUse? web]) {
     ...?web?.declined,
   ];
   final sent =
+      services.isNotEmpty ||
       read.isNotEmpty ||
       unread.isNotEmpty ||
       passed.isNotEmpty ||
       (web?.searches.any((search) => search.companies.isNotEmpty) ?? false);
   return [
-    '${t.didLine(parts.isEmpty ? t.didOnlyAnswer : _joined(t, parts))}.',
-    if (declined.isNotEmpty) '${t.didDeclined(_joined(t, declined))}.',
+    '${t.didLine(parts.isEmpty ? t.didOnlyAnswer : listed(t, parts))}.',
+    if (declined.isNotEmpty) '${t.didDeclined(listed(t, declined))}.',
     sent ? t.didSentNothingElse : t.didSentNothing,
   ].join(' ');
 }
 
 /// "A, B and C" in the person's language.
-String _joined(AppLocalizations t, List<String> items) => items.length < 2
+String listed(AppLocalizations t, List<String> items) => items.length < 2
     ? items.join()
     : t.listLast(items.sublist(0, items.length - 1).join(', '), items.last);
 
@@ -367,8 +423,10 @@ class ChatTurn extends StatelessWidget {
     required this.onRevise,
     required this.onRemoveTool,
     required this.computer,
+    required this.services,
     this.onSchedule,
     this.onWay,
+    this.onForgetNote,
     this.onEditWay,
     this.onSource,
     this.share,
@@ -387,6 +445,11 @@ class ChatTurn extends StatelessWidget {
   final String computer;
   final void Function(Schedule schedule, String control)? onSchedule;
   final ControlWay? onWay;
+
+  final ServicesControl services;
+
+  /// Whether Sandy forgot the note with this id.
+  final Future<bool> Function(String id)? onForgetNote;
   final void Function(Way way)? onEditWay;
 
   /// Opens a source in the browser. Null where no page can be opened.
@@ -503,6 +566,7 @@ class ChatTurn extends StatelessWidget {
                 steps,
                 work: work,
                 idle: idle,
+                about: chat.together.contains(id) ? taskName(turn) : null,
                 all: chat.unfolded.contains(('steps', id)),
                 onAll: () => onUnfold(('steps', id)),
               ),
@@ -552,7 +616,7 @@ class ChatTurn extends StatelessWidget {
               Text(
                 work?.guest ?? false
                     ? t.guestDid
-                    : didWords(t, reply.did, reply.web),
+                    : didWords(t, reply.did, reply.web, reply.skills),
                 key: const Key('did'),
                 style: text.bodySmall!.copyWith(color: c.muted),
               ),
@@ -573,6 +637,17 @@ class ChatTurn extends StatelessWidget {
               ),
           ] else if (!running && (work?.state != 'finished' || setups.isEmpty))
             below(_standing(context)),
+          // Each of several has its own line at the end of its turn, where its
+          // going away moves nothing that is read.
+          if (running && !idle && chat.together.contains(id))
+            below(
+              WorkingLine(
+                work!.began,
+                about: taskName(turn),
+                onStop: () => onControl(work, WorkControl.stop),
+              ),
+              key: Key('task-line-${work.workId}'),
+            ),
           for (final receipt in chat.simulations)
             if (receipt.messageId == id)
               below(SimulatedReceipt(receipt: receipt)),
@@ -620,6 +695,17 @@ class ChatTurn extends StatelessWidget {
                 ),
                 gap: 16,
               ),
+          if (!running)
+            for (final note in chat.memory ?? const <Memory>[])
+              if (note.messageId == id)
+                below(
+                  MemoryNote(
+                    key: ValueKey(note.id),
+                    note: note,
+                    onForget: onForgetNote,
+                  ),
+                  gap: 12,
+                ),
         ],
       ),
     );
@@ -725,7 +811,12 @@ class ChatTurn extends StatelessWidget {
     WorkStep retry() =>
         ('retry', t.retry, () => onControl(work, WorkControl.resume));
     return switch (work.state) {
-      'pending' => WorkLine(t.workPending, steps: [cancel]),
+      'pending' => WorkLine(
+        chat.together.contains(turn.messageId)
+            ? taskStatus(context, chat, turn)
+            : t.workPending,
+        steps: [cancel],
+      ),
       'pending_inputs' => WorkLine(t.workPendingInputs, steps: [cancel]),
       'interrupted' => WorkLine(t.workInterrupted, steps: [stop]),
       // The program never resumes or repeats a guest message.
@@ -764,6 +855,13 @@ class ChatTurn extends StatelessWidget {
                     resting: chat.answering.contains(asked.questionId),
                     lost: chat.lost.contains(asked.questionId),
                     onAnswer: (yes) => onAnswer(work, asked, yes),
+                  ),
+                  ConnectQuestion() => ServiceQuestion(
+                    question: asked,
+                    services: services,
+                    resting: chat.answering.contains(asked.questionId),
+                    lost: chat.lost.contains(asked.questionId),
+                    onSkip: () => onAnswer(work, asked, false),
                   ),
                   SendQuestion() => SimulatedQuestion(
                     key: ValueKey((
@@ -827,7 +925,7 @@ class ChatTurn extends StatelessWidget {
     final t = AppLocalizations.of(context);
     final until = work.until;
     String say(String now, String Function(String) later) =>
-        until == null ? now : later(_when(context, until));
+        until == null ? now : later(whenWords(context, until));
     return switch (work.trouble) {
       Trouble.needsBrain => t.troubleNeedsBrain,
       Trouble.signedOut => t.troubleSignedOut,
@@ -847,16 +945,6 @@ class ChatTurn extends StatelessWidget {
       Trouble.tooLong => t.troubleTooLong,
       Trouble.broken || null => t.troubleBroken,
     };
-  }
-
-  /// The time, with the day when it is not today.
-  static String _when(BuildContext context, DateTime at) {
-    final language = Localizations.localeOf(context).languageCode;
-    final now = DateTime.now();
-    final today =
-        at.year == now.year && at.month == now.month && at.day == now.day;
-    final time = DateFormat.Hm(language).format(at);
-    return today ? time : '${DateFormat.MMMd(language).format(at)}, $time';
   }
 }
 

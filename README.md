@@ -39,7 +39,7 @@ Free AI models come first. Signing in with ChatGPT is a second way. Which free m
 
 Drop in a spreadsheet, paste a screenshot or take a photo on your phone. Dictate a correction and edit it before sending. You can attach any file type within the stated limits. Sandy shows what it can read and which files need a different tool.
 
-Use **+** to explore, type **/** to find an action or **@** to mention a skill, file or earlier result. You can keep writing while Sandy works, send the next message, which waits its turn, or press Stop. The [chat design](docs/chat-composer.md) sets out how we’ll compare the experience with ChatGPT and Claude.
+Use **+** to explore, type **/** to find an action or **@** to mention a skill, file or earlier result. You can keep writing while Sandy works, send the next message, which becomes a task of its own, or press Stop. The [chat design](docs/chat-composer.md) sets out how we’ll compare the experience with ChatGPT and Claude.
 
 ## Take Sandy with you
 

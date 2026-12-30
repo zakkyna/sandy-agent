@@ -36,6 +36,12 @@ class FakeHost implements HostClient {
   Completer<HostReply> receipt = Completer();
   Map<String, Object?> brain = ready;
 
+  /// The AI programs on the computer. Null as for a phone, which is refused.
+  List<Object?>? programs;
+
+  /// Whether a window can be opened to install a program or to sign in to it.
+  bool opensWindow = true;
+
   /// Null from a program that cannot search.
   Map<String, Object?>? search;
   List<Object?> schedules = [];
@@ -45,6 +51,22 @@ class FakeHost implements HostClient {
   String authority = '1';
   int _revision = 0;
   List<Object?> ways = [];
+
+  /// Null from a program that cannot remember.
+  List<Object?>? memory;
+
+  /// The programs that are asked what they kept, or were in vain.
+  List<Object?> recalls = const [];
+
+  /// What is on this computer. Null from a program that cannot bring them.
+  List<Skill>? skills;
+
+  /// The services of the plugins. Null from a program that has none, or where
+  /// they cannot be signed in at.
+  List<Map<String, Object?>>? services;
+
+  /// One that cannot be read when it is to be brought.
+  String? unreadable;
 
   /// The answer to a sign-in.
   Completer<HostReply>? delayedSignIn;
@@ -68,6 +90,9 @@ class FakeHost implements HostClient {
       'schedules': schedules,
       'turns': turns,
       'ways': ways,
+      'memory': ?memory,
+      'recalls': recalls,
+      'skills': ?skills?.where((one) => one.kept).length,
     },
   });
 
@@ -78,9 +103,11 @@ class FakeHost implements HostClient {
     news.add(_chat());
   }
 
+  /// What was pressed. The app looks for programs by itself.
   Iterable<Object?> get controls => [
     for (final r in asked)
-      if (r['operation'] case 'ControlWork' || 'ControlBrain') r['control'],
+      if (r['operation'] case 'ControlWork' || 'ControlBrain')
+        if (r['control'] != 'look') r['control'],
   ];
 
   @override
@@ -95,12 +122,89 @@ class FakeHost implements HostClient {
         if (request['control'] == 'sign_in' && delayedSignIn != null) {
           return delayedSignIn!.future;
         }
+        if (request['control'] == 'look') {
+          if (programs == null) return const RefusedReply('unavailable');
+          brain = {...brain, 'assistants': programs};
+          return BrainReply((_chat() as ChatReply).brain);
+        }
+        if (request['control'] case 'open_sign_in' || 'install') {
+          return opensWindow
+              ? BrainReply((_chat() as ChatReply).brain)
+              : const RefusedReply('unavailable');
+        }
+        if (request['assistants'] case final List<Object?> chosen) {
+          brain = {
+            'state': chosen.isEmpty ? 'missing' : 'ready',
+            'with': 'installed',
+            'ways': ?brain['ways'],
+            'assistants': programs,
+            'chosen': chosen,
+          };
+          return BrainReply((_chat() as ChatReply).brain);
+        }
         final ways = brain['ways'];
         brain = switch (request['control']) {
           'sign_in' => {'ways': ?ways, ...signIn},
           _ => {'state': 'missing', 'ways': ?ways},
         };
         return BrainReply((_chat() as ChatReply).brain);
+      case 'ControlSkills':
+        final all = skills;
+        if (all == null) return const RefusedReply('unavailable');
+        if (request case {
+          'keep': final List<Object?> keep,
+          'keepPlugins': final List<Object?> plugins,
+        }) {
+          skills = [
+            for (final one in all)
+              (
+                name: one.name,
+                about: one.about,
+                kept:
+                    one.name != unreadable &&
+                    (one.isPlugin ? plugins : keep).contains(one.name),
+                tooBig: one.tooBig,
+                holds: one.holds,
+                connects: one.connects,
+                services: one.services,
+              ),
+          ];
+        }
+        return SkillsReply(skills!);
+      case 'ControlServices':
+        final all = services;
+        if (all == null) return const RefusedReply('unavailable');
+        for (final one in all) {
+          if (one['address'] != request['address']) continue;
+          one
+            ..remove('problem')
+            ..['state'] = request['control'] == 'connect'
+                ? 'signing_in'
+                : 'off';
+        }
+        return decodeReply({
+          'protocol': _protocol,
+          'status': 'ok',
+          'services': all,
+        });
+      case 'ControlMemory':
+        if (request['ask'] != null) {
+          recalls = [
+            ...recalls,
+            {'source': request['source'], 'state': 'working'},
+          ];
+          return _chat();
+        }
+        final text = request['text']! as String;
+        memory = [
+          for (final one in memory!.cast<Map<String, Object?>>())
+            if (one['source'] != request['source'] ||
+                one['id'] != request['id'])
+              one,
+          if (text.isNotEmpty)
+            {'source': request['source'], 'text': text, 'at': 1},
+        ];
+        return _chat();
       case 'ReadFile':
         final bytes = request['page'] != null
             ? onePixel
@@ -1135,13 +1239,23 @@ void main() {
         turn('m2', 'And when?', work: work('pending')),
       ],
     );
-    expect(find.text('Waiting for its turn'), findsOneWidget);
-    // The one that is worked on stands above the newest.
-    await tester.ensureVisible(
-      find.text('Reading bill.pdf', skipOffstage: false),
+    // The list beside the chat says it too.
+    expect(
+      find.descendant(
+        of: byKey('extras-chat'),
+        matching: find.text('Waiting for its turn'),
+      ),
+      findsOneWidget,
     );
+    // The one that is worked on stands above the newest.
+    final reading = find.descendant(
+      of: byKey('extras-chat'),
+      matching: find.text('Reading bill.pdf', skipOffstage: false),
+      skipOffstage: false,
+    );
+    await tester.ensureVisible(reading);
     await tester.pump();
-    expect(find.text('Reading bill.pdf'), findsOneWidget);
+    expect(reading.hitTestable(), findsOneWidget);
     host.show(turns: [turn('m1', 'How much?', work: work('running'))]);
     await tester.pump();
     expect(find.text('Sandy is thinking'), findsOneWidget);

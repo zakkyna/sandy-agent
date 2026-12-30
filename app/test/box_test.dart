@@ -12,6 +12,7 @@ import 'package:sandy/composer.dart';
 import 'package:sandy/draft.dart';
 import 'package:sandy/fixtures.dart';
 import 'package:sandy/general.dart';
+import 'package:sandy/plus.dart';
 import 'package:sandy/ports.dart';
 import 'package:sandy/progress.dart';
 import 'package:sandy/saved.dart';
@@ -411,7 +412,7 @@ void main() {
     ) async {
       await open(tester);
       await press(tester, 'add');
-      expect(find.text('Sandy has not made a file here yet'), findsOneWidget);
+      expect(find.text('None yet'), findsOneWidget);
       await tester.tap(byKey('menu-results'));
       await tester.pumpAndSettle();
       expect(byKey('menu-back'), findsNothing);
@@ -578,6 +579,7 @@ void main() {
         host.search = {
           'state': search,
           'readers': ['Parallel', 'Exa'],
+          'research': true,
         };
         host.show();
         await tester.pump();
@@ -589,6 +591,58 @@ void main() {
       }
     }
   });
+
+  // Owner, 28 December 2026: letters grow to one and a half times at most, and
+  // the signs with them. The plus menu covered Send and hid who gets the words.
+  testWidgets('the largest letters leave a phone in order', (tester) async {
+    addTearDown(tester.platformDispatcher.clearAllTestValues);
+    for (final language in ['en-US', 'id-ID']) {
+      for (final (scale, size) in [
+        (1.0, const Size(390, 844)),
+        (1.3, const Size(390, 844)),
+        (2.0, const Size(390, 844)),
+        (3.0, const Size(390, 844)),
+      ]) {
+        final reason = '$language x$scale';
+        tester.platformDispatcher.textScaleFactorTestValue = scale;
+        await open(tester, language: language, size: size);
+        host.search = {
+          'state': 'on',
+          'readers': ['Parallel', 'Exa'],
+          'research': true,
+        };
+        host.show();
+        await tester.pump();
+        await tester.tap(byKey('add'));
+        await tester.pumpAndSettle();
+        final row = byKey('search-switch');
+        final grown = scale > 1.5 ? 1.5 : scale;
+        expect(
+          MediaQuery.textScalerOf(tester.element(row)).scale(10),
+          closeTo(10 * grown, .01),
+          reason: reason,
+        );
+        expect(
+          tester
+              .getSize(find.descendant(of: row, matching: find.byType(Icon)))
+              .height,
+          closeTo(20 * grown, .01),
+          reason: reason,
+        );
+        final menu = Scrollable.of(tester.element(row));
+        expect(menu.position.maxScrollExtent, 0, reason: reason);
+        final panel = tester.getRect(find.byType(PlusMenu));
+        for (final key in ['add', 'send']) {
+          expect(
+            panel.overlaps(tester.getRect(byKey(key))),
+            isFalse,
+            reason: '$reason $key',
+          );
+        }
+        await tester.pumpWidget(const SizedBox());
+      }
+    }
+  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
 
   // Use: two messages are on the screen, one worked on and one waiting. Two
   // buttons that both say Stop do not say which stops what.
@@ -773,6 +827,48 @@ void main() {
     expect(tidied, isEmpty, reason: 'the box holds it');
   });
 
+  // Owner (28 December 2026): research, "built in Sandy". It is for the one
+  // message it was chosen for, shows until then and can be taken off again.
+  testWidgets('research goes with the next message alone', (tester) async {
+    const search = {
+      'state': 'on',
+      'readers': ['Parallel', 'Exa'],
+    };
+    for (final sent in [true, false]) {
+      host = FakeHost()..search = {...search, 'research': true};
+      await open(tester);
+      expect(byKey('research-on'), findsNothing);
+      await press(tester, 'add');
+      await press(tester, 'research-switch');
+      // The menu goes, and the box says that it is on.
+      expect(byKey('research-switch'), findsNothing);
+      expect(byKey('research-on'), findsOneWidget);
+      if (!sent) {
+        await press(tester, 'add');
+        await press(tester, 'research-switch');
+        expect(byKey('research-on'), findsNothing);
+      }
+      await say(tester, 'Compare the electric scooters sold here');
+      expect(lastSent(host)['research'], sent ? true : null);
+      expect(byKey('research-on'), findsNothing);
+      await tester.pumpWidget(const SizedBox());
+    }
+
+    // Fault: an older program refuses what it does not know, and with search
+    // turned off there is nothing to look into.
+    for (final without in [
+      search,
+      {...search, 'state': 'off', 'research': true},
+    ]) {
+      host = FakeHost()..search = without;
+      await open(tester);
+      await press(tester, 'add');
+      expect(byKey('menu-files'), findsOneWidget);
+      expect(byKey('research-switch'), findsNothing);
+      await tester.pumpWidget(const SizedBox());
+    }
+  });
+
   group('pace', () {
     // Use: a difficult job is asked for, and the next message about it too.
     testWidgets('the chosen pace goes with every request, also later', (
@@ -811,7 +907,8 @@ void main() {
       for (final (size, scale, language, words) in [
         (const Size(900, 640), 1.0, 'en-US', 'Quick answer'),
         (const Size(900, 640), 1.0, 'id-ID', 'Jawab cepat'),
-        (const Size(900, 640), 2.0, 'id-ID', 'Cepat'),
+        (const Size(900, 640), 2.0, 'id-ID', 'Jawab cepat'),
+        (const Size(700, 640), 2.0, 'id-ID', 'Cepat'),
         (const Size(390, 844), 1.0, 'en-US', 'Quick'),
         (const Size(360, 740), 1.0, 'id-ID', 'Cepat'),
       ]) {

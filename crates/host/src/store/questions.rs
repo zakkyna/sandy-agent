@@ -2,6 +2,7 @@
 //! said.
 use super::journal::{Job, SENT};
 use super::*;
+use crate::agent::USE_SERVICE;
 use crate::tools::search::READERS;
 use sandy_core::agent::Web;
 use sandy_core::policy::address::Address;
@@ -64,7 +65,24 @@ pub(super) fn search_state(db: &Connection) -> Result<SearchState, RefusalCode> 
 pub(super) fn sent(db: &Connection, work: &str) -> Result<Vec<Web>, RefusalCode> {
     let mut statement = err(db.prepare("SELECT web,step AS at,ordinal FROM calls WHERE work_id=?1 AND web IS NOT NULL AND ended IS NOT NULL UNION ALL SELECT say,seq,0 FROM steps WHERE work_id=?1 AND speaker='sandy' AND keep=?2 ORDER BY at,ordinal"))?;
     let rows: Vec<String> = err(err(statement.query_map([work, SENT], |r| r.get(0)))?.collect())?;
-    rows.iter().map(|web| stored(web)).collect()
+    let mut sent = Vec::new();
+    for web in rows {
+        let web: Web = stored(&web)?;
+        match web.question {
+            Some(_) => sent.extend(web.more),
+            None => sent.push(web),
+        }
+    }
+    Ok(sent)
+}
+
+impl Store {
+    /// What steps that were thrown away began at the services of the person.
+    pub(crate) fn did_before(&self, work: &str) -> Result<Vec<String>, RefusalCode> {
+        let db = self.db()?;
+        let mut statement = err(db.prepare("SELECT say->>'$.did'||' at '||(say->>'$.service') FROM steps WHERE work_id=?1 AND speaker='sandy' AND keep=?2 AND say->>'$.did' IS NOT NULL ORDER BY seq"))?;
+        err(err(statement.query_map([work, SENT], |r| r.get(0)))?.collect())
+    }
 }
 
 /// Notes what was sent before the steps that sent it are thrown away.
@@ -182,6 +200,7 @@ pub(super) fn web_view(
         declined_words: Vec::new(),
         unread: Vec::new(),
         passed: Vec::new(),
+        services: Vec::new(),
     };
     let of = |page: &str| Address::parse(page).ok();
     let add_source = |sources: &mut Vec<Source>, source: Source| {
@@ -194,7 +213,9 @@ pub(super) fn web_view(
         }
     };
     for web in sent {
-        if let Some(words) = &web.words {
+        if let Some(service) = &web.service {
+            add(&mut view.services, service.clone());
+        } else if let Some(words) = &web.words {
             match view.searches.iter_mut().find(|done| done.words == *words) {
                 Some(done) => {
                     web.asked
@@ -286,6 +307,8 @@ pub(super) fn web_view(
             } => add(&mut view.declined_words, words),
             Question::Search { .. } => view.search_declined = true,
             Question::Address { site, .. } => add(&mut view.declined, site),
+            // The card of the change says so, and the answer does.
+            Question::Connect { .. } | Question::Change { .. } => {}
         }
     }
     let told = !sent.is_empty() || !declined.is_empty() || !view.sources.is_empty();
@@ -339,16 +362,18 @@ impl Store {
             // tool read it does not count: a program can read the whole folder.
             // A newer answer can still quote the file of a request that was deleted.
             files: err(db.query_row(
-                "SELECT EXISTS(SELECT 1 FROM files WHERE channel_id=?1) OR EXISTS(SELECT 1 FROM forgotten)",
-                [&job.channel],
+                "SELECT EXISTS(SELECT 1 FROM files WHERE channel_id=?1) OR EXISTS(SELECT 1 FROM forgotten) OR EXISTS(SELECT 1 FROM calls c JOIN work w ON w.id=c.work_id JOIN messages m ON m.id=w.message_id WHERE m.channel_id=?1 AND c.tool=?2 AND c.begun IS NOT NULL)",
+                // What stands at a service of the person is as private as a file.
+                [&*job.channel, USE_SERVICE],
                 |r| r.get(0),
             ))?,
             // Without the steps that were thrown away: what those found is gone.
             used: err(db.query_row(
-                "SELECT COUNT(*) FROM calls WHERE work_id=?1 AND web IS NOT NULL AND ended IS NOT NULL",
+                "SELECT COALESCE(SUM(MAX(1,COALESCE(json_array_length(web,'$.more'),0))),0) FROM calls WHERE work_id=?1 AND web IS NOT NULL AND ended IS NOT NULL AND json_extract(web,'$.service') IS NULL",
                 [&job.id],
                 |r| r.get::<_, i64>(0),
             ))? as usize,
+            research: job.research,
             ..Known::default()
         };
         let mut statement =
@@ -383,7 +408,7 @@ impl Store {
         for work in &jobs {
             let searches = sent(&db, work)?
                 .into_iter()
-                .filter(|web| web.words.is_some());
+                .filter(|web| web.words.is_some() && web.by.is_none());
             let found = searches.flat_map(|web| web.pages);
             known
                 .found
@@ -512,6 +537,14 @@ impl Store {
         } else if let Response::Answer(request) = request
             && source == "internet"
         {
+            // Only signing in there is a yes to a service.
+            let shown = stored(shown.as_deref().ok_or(RefusalCode::StorageUnavailable)?)?;
+            if matches!(
+                (&shown, request.answer),
+                (Question::Connect { .. }, Answer::Yes)
+            ) {
+                return Err(RefusalCode::InvalidRequest);
+            }
             write(
                 &tx,
                 "UPDATE questions SET answer=?2,answered=?3 WHERE id=?1",
@@ -525,10 +558,8 @@ impl Store {
                     readers,
                     ..
                 },
-            ) = (
-                request.answer,
-                stored(shown.as_deref().ok_or(RefusalCode::StorageUnavailable)?)?,
-            ) && readers == READERS
+            ) = (request.answer, shown)
+                && readers == READERS
             {
                 keep_lasting(&tx, true, now)?;
                 settle(&tx, Answer::Yes, now)?;
@@ -556,6 +587,23 @@ impl Store {
         err(tx.commit())?;
         self.hook("after_answer");
         Ok(receipt)
+    }
+
+    /// The person signed in at these services, so nothing is left to ask of them.
+    pub(crate) fn connected(&self, on: &[String], now: UnixMillis) -> Result<(), RefusalCode> {
+        let waits =
+            "kind='connect' AND answer IS NULL AND exact IN (SELECT value FROM json_each(?1))";
+        let on = json(&on)?;
+        let mut db = self.db()?;
+        let any = format!("SELECT EXISTS(SELECT 1 FROM questions WHERE {waits})");
+        if !err(db.query_row(&any, [&on], |r| r.get(0)))? {
+            return Ok(());
+        }
+        let tx = self.write_tx(&mut db)?;
+        let yes = format!("UPDATE questions SET answer='yes',answered=?2 WHERE {waits}");
+        write(&tx, &yes, params![on, now.0 as i64])?;
+        go_on(&tx)?;
+        err(tx.commit())
     }
 
     /// Turns searching on or off for good, also for the questions about it that

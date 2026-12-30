@@ -2,13 +2,14 @@
 //! has it. Only when the person presses Stop are the words shown so far stored,
 //! with the stopped job, and the AI is never given them.
 use crate::agent::{INNER, alone, as_seen, inner_but, is_path};
+use std::collections::HashMap;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 #[derive(Default)]
-pub(crate) struct Writing(Mutex<Option<Words>>);
+/// By job.
+pub(crate) struct Writing(Mutex<HashMap<String, Words>>);
 
 struct Words {
-    work: String,
     /// The pieces of the answer from replies that broke off.
     before: Vec<String>,
     now: String,
@@ -17,24 +18,24 @@ struct Words {
 }
 
 impl Writing {
-    fn lock(&self) -> MutexGuard<'_, Option<Words>> {
+    fn lock(&self) -> MutexGuard<'_, HashMap<String, Words>> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// A reply is awaited. What an earlier one said is gone, but for the pieces
     /// `before`.
     pub fn begin(&self, work: &str, before: Vec<String>, seen: Vec<(String, String)>) {
-        *self.lock() = Some(Words {
-            work: work.into(),
+        let words = Words {
             before,
             now: String::new(),
             seen,
-        });
+        };
+        self.lock().insert(work.into(), words);
     }
 
     /// More words, or None when those of this reply do not count after all.
-    pub fn add(&self, words: Option<&str>) {
-        if let Some(writing) = self.lock().as_mut() {
+    pub fn add(&self, work: &str, words: Option<&str>) {
+        if let Some(writing) = self.lock().get_mut(work) {
             match words {
                 Some(words) => writing.now.push_str(words),
                 None => writing.now.clear(),
@@ -42,23 +43,31 @@ impl Writing {
         }
     }
 
-    pub fn end(&self) {
-        *self.lock() = None;
+    pub fn end(&self, work: &str) {
+        self.lock().remove(work);
     }
 
-    /// The job and its words as the person is to read them.
-    pub fn shown(&self) -> Option<(String, String)> {
+    /// Every job that has words, with them as the person is to read them.
+    pub fn shown(&self) -> HashMap<String, String> {
         let writing = self.lock();
-        let words = writing.as_ref()?;
-        let mut pieces: Vec<&str> = words.before.iter().map(String::as_str).collect();
-        pieces.push(&words.now);
+        let shown = writing
+            .iter()
+            .filter_map(|(work, words)| Some((work.clone(), words.shown()?)));
+        shown.collect()
+    }
+}
+
+impl Words {
+    fn shown(&self) -> Option<String> {
+        let mut pieces: Vec<&str> = self.before.iter().map(String::as_str).collect();
+        pieces.push(&self.now);
         pieces.retain(|piece| !piece.is_empty());
-        let mut said = as_seen(&pieces.join("\n\n"), words.seen.clone());
-        if let Some(at) = inner_name(&said, &words.seen) {
+        let mut said = as_seen(&pieces.join("\n\n"), self.seen.clone());
+        if let Some(at) = inner_name(&said, &self.seen) {
             said.truncate(at);
         }
         let said = said.trim_end();
-        (!said.is_empty()).then(|| (words.work.clone(), said.into()))
+        (!said.is_empty()).then(|| said.into())
     }
 }
 

@@ -110,7 +110,9 @@ fn a_kept_way_outlives_the_talk_it_came_from() {
         shown(&desk, &format!("Pertanyaan {number}"));
     }
     let later = shown(&desk, "Apa saja perubahan minggu ini? Untuk klien.");
-    assert!(!later.contains("Yang singkat saja, untuk saya laporkan"));
+    // Of that talk only the first words are left, in the list of what is left out.
+    let talk = "Person { text: \"Yang singkat saja, untuk saya laporkan";
+    assert!(next.contains(talk) && !later.contains(talk));
     assert!(later.contains(NOTE) && later.contains("Jangan terkesan ditulis AI."));
 }
 

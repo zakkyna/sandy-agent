@@ -45,7 +45,7 @@ fn page(address: &str, title: &str) -> Page {
 fn went_out(text: &str, web: Web) -> Outcome {
     let mut outcome = done(text, &[]);
     if let Outcome::Done { web: into, .. } = &mut outcome {
-        *into = Some(web);
+        *into = Some(Box::new(web));
     }
     outcome
 }
@@ -113,7 +113,7 @@ fn the_first_search_asks_once_and_the_answer_has_its_source() {
     desk.ask("Berapa kurs dolar hari ini?", &[]);
     assert_eq!(
         desk.chat()["search"],
-        json!({"state":"ask","readers":["Parallel","Exa"]})
+        json!({"state":"ask","readers":["Parallel","Exa"],"research":true})
     );
     let brain = Prepared::new([
         search("s1", "kurs dolar hari ini"),
@@ -893,7 +893,9 @@ fn what_went_out_is_said_also_when_the_steps_are_thrown_away() {
     )
     .unwrap();
     work(&desk, &brain, &tools);
-    assert_eq!(brain.shown.lock().unwrap()[12].len(), 1, "it began again");
+    let again = brain.shown.lock().unwrap()[12].clone();
+    let call = again.iter().any(|entry| matches!(entry, Entry::Call(_)));
+    assert!(!call, "it began again");
     assert!(refused(&brain, "o2").contains("The person said no"));
     assert_eq!(tools.ran().len(), 13);
     let web = desk.turn(0)["reply"]["web"].clone();

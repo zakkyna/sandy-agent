@@ -127,6 +127,180 @@ Map<String, Object?> controlWay({
   'seen': seen,
 };
 
+/// The assistant that something Sandy remembers came from, or [chat] for what
+/// Sandy noted from a request by itself.
+enum MemorySource {
+  chatgpt,
+  claude,
+  gemini,
+  other,
+
+  /// What the program of the same maker on this computer kept.
+  chatgptApp('chatgpt_app'),
+  claudeApp('claude_app'),
+  geminiApp('gemini_app'),
+  chat;
+
+  const MemorySource([this._wire]);
+  final String? _wire;
+  String get wire => _wire ?? name;
+
+  /// Those that a person can bring something from by hand.
+  static const brought = [chatgpt, claude, gemini, other];
+
+  /// Those that Sandy asks itself, each with its program.
+  static const apps = {
+    chatgptApp: Assistant.chatgpt,
+    claudeApp: Assistant.claude,
+    geminiApp: Assistant.gemini,
+  };
+}
+
+enum RecallState { working, nothing, signedOut, limit, failed }
+
+/// A program that is telling what it kept of the person, or could not.
+typedef Recall = ({MemorySource source, RecallState state});
+
+/// What the person brought from one assistant, or one note of Sandy. A note has an
+/// [id] and, while its request is there, a [messageId].
+typedef Memory = ({
+  MemorySource source,
+  String text,
+  String? id,
+  String? messageId,
+});
+
+/// Empty [text] forgets what came from [source], or the note [id]. With [ask] the
+/// program of [source] is asked this, and its answer is kept.
+Map<String, Object?> controlMemory({
+  required String authorityGeneration,
+  required MemorySource source,
+  required String text,
+  String? id,
+  String? ask,
+}) => {
+  'protocol': {'major': 1, 'minor': 0},
+  'operation': 'ControlMemory',
+  'authorityGeneration': authorityGeneration,
+  'source': source.wire,
+  'ask': ?ask,
+  'id': ?id,
+  'text': text,
+};
+
+/// Which skills and plugins there are on this computer. With [keep] Sandy first
+/// takes those along and lets go of the others.
+Map<String, Object?> controlSkills({
+  required String authorityGeneration,
+  List<Skill>? keep,
+}) => {
+  'protocol': {'major': 1, 'minor': 0},
+  'operation': 'ControlSkills',
+  'authorityGeneration': authorityGeneration,
+  if (keep != null) ...{
+    'keep': [
+      for (final one in keep)
+        if (!one.isPlugin) one.name,
+    ],
+    'keepPlugins': [
+      for (final one in keep)
+        if (one.isPlugin) one.name,
+    ],
+  },
+};
+
+enum ServiceControl { connect, cancel, disconnect }
+
+/// The services that came with the plugins. With [control] Sandy first signs in at
+/// the one with this [address], in the browser of the computer, or leaves it.
+Map<String, Object?> controlServices({
+  required String authorityGeneration,
+  ServiceControl? control,
+  String? address,
+}) => {
+  'protocol': {'major': 1, 'minor': 0},
+  'operation': 'ControlServices',
+  'authorityGeneration': authorityGeneration,
+  'control': ?control?.name,
+  'address': ?address,
+};
+
+enum ServiceState { off, signingIn, on }
+
+/// Why a sign-in at a service came to nothing.
+enum ServiceProblem { notAdmitted, declined, failed, offline, timedOut }
+
+typedef Service = ({
+  String name,
+  String site,
+  String address,
+  ServiceState state,
+  ServiceProblem? problem,
+});
+
+/// A plugin writes the name for programs: notion, amplitude-eu.
+String serviceName(String name) {
+  final words = name.replaceAll(RegExp('[-_]+'), ' ').trim();
+  return words.isEmpty ? name : words[0].toUpperCase() + words.substring(1);
+}
+
+/// A skill or a plugin of an AI program on this computer, or one that Sandy has.
+typedef Skill = ({
+  String name,
+  String about,
+  bool kept,
+  bool tooBig,
+
+  /// How many skills there are in a plugin. Null for a skill.
+  int? holds,
+
+  /// The plugin also has a connection to a service, which stays behind.
+  bool connects,
+
+  /// The services whose connection comes along.
+  List<String> services,
+});
+
+extension SkillKind on Skill {
+  bool get isPlugin => holds != null;
+  bool get canCome => !tooBig && (holds != 0 || services.isNotEmpty);
+
+  /// A skill and a plugin can have the same name.
+  String get id => isPlugin ? 'plugin-$name' : 'skill-$name';
+}
+
+List<Memory>? _memory(Object? value) => value is! List
+    ? null
+    : [
+        for (final one in value)
+          if (one case {'source': final String name, 'text': final String text})
+            for (final source in MemorySource.values)
+              if (source.wire == name)
+                (
+                  source: source,
+                  text: text,
+                  id: one['id'] as String?,
+                  messageId: one['messageId'] as String?,
+                ),
+      ];
+
+List<Recall> _recalls(Object? value) => [
+  for (final one in value is List ? value : const <Object?>[])
+    if (one case {'source': final String name, 'state': final String state})
+      for (final source in MemorySource.apps.keys)
+        if (source.wire == name)
+          (
+            source: source,
+            state: switch (state) {
+              'working' => RecallState.working,
+              'nothing' => RecallState.nothing,
+              'signed_out' => RecallState.signedOut,
+              'limit' => RecallState.limit,
+              _ => RecallState.failed,
+            },
+          ),
+];
+
 /// How the person wants a kind of work done: kept, or proposed under the answer
 /// of [messageId].
 class Way {
@@ -467,8 +641,37 @@ enum SignInProblem {
   charged,
 }
 
-/// Whose brain it is. `test` is a program on this computer that stands in.
-enum BrainMaker { chatgpt, openrouter, test }
+/// Whose brain it is. `installed` are the AI programs of the person's own on
+/// this computer. `test` is a program on this computer that stands in.
+enum BrainMaker { chatgpt, openrouter, installed, test }
+
+/// The AI programs the host knows.
+enum Assistant {
+  chatgpt,
+  claude,
+  gemini,
+  copilot,
+  grok,
+  meta,
+  deepseek,
+  kimi,
+  qwen,
+  cursor,
+  mistral,
+  goose,
+  kiro,
+}
+
+enum AssistantState { missing, checking, signedOut, ready, unclear }
+
+/// What the program itself says of how it is paid for.
+enum AssistantCost { plan, perUse, unstated }
+
+typedef AssistantView = ({
+  Assistant assistant,
+  AssistantState state,
+  AssistantCost cost,
+});
 
 /// What the program says of one way to connect, before anything is sent. What
 /// it does not say is not promised.
@@ -507,8 +710,17 @@ class Brain {
     this.availability,
     this.ways = const {},
     this.guestOffer,
+    this.assistants,
+    this.chosen = const [],
   });
   final Map<BrainMaker, WayFacts> ways;
+
+  /// What is known of the AI programs on this computer. Empty until the host
+  /// looked. Null where they cannot be chosen, as on a phone.
+  final List<AssistantView>? assistants;
+
+  /// Those the person chose, the first one is asked first.
+  final List<Assistant> chosen;
 
   /// The pinned guest offer for this workspace open, only while no AI is
   /// connected. Null withholds the guest route.
@@ -558,7 +770,18 @@ class Brain {
       (status == BrainStatus.unavailable && ways.containsKey(maker));
 }
 
-enum BrainControl { signIn, cancel, signOut }
+enum BrainControl {
+  signIn,
+  cancel,
+  signOut,
+  look,
+  choose,
+  openSignIn,
+  install;
+
+  /// Opens a window for the one AI program that is named.
+  bool get opens => this == openSignIn || this == install;
+}
 
 Map<String, Object?> controlBrain(
   BrainControl control, {
@@ -566,15 +789,24 @@ Map<String, Object?> controlBrain(
 
   /// Which way to sign in. Named with [BrainControl.signIn] and nothing else.
   BrainMaker with_ = BrainMaker.chatgpt,
+
+  /// Named with [BrainControl.choose], and one with what [BrainControl.opens].
+  List<Assistant> assistants = const [],
 }) => {
   'protocol': {'major': 1, 'minor': 0},
   'operation': 'ControlBrain',
   if (control == BrainControl.signIn) 'with': with_.name,
+  if (control == BrainControl.choose || control.opens)
+    'assistants': [for (final one in assistants) one.name],
   'authorityGeneration': authorityGeneration,
   'control': switch (control) {
     BrainControl.signIn => 'sign_in',
     BrainControl.cancel => 'cancel',
     BrainControl.signOut => 'sign_out',
+    BrainControl.look => 'look',
+    BrainControl.choose => 'choose',
+    BrainControl.openSignIn => 'open_sign_in',
+    BrainControl.install => 'install',
   },
 };
 
@@ -671,6 +903,20 @@ class Reviewed {
   final ReviewStatus status;
 }
 
+class SkillsReply extends HostReply {
+  const SkillsReply(this.skills);
+  final List<Skill> skills;
+  @override
+  bool get operationEnabled => true;
+}
+
+class ServicesReply extends HostReply {
+  const ServicesReply(this.services);
+  final List<Service> services;
+  @override
+  bool get operationEnabled => true;
+}
+
 class BrainReply extends HostReply {
   const BrainReply(this.brain);
   final Brain brain;
@@ -683,15 +929,34 @@ class BrainReply extends HostReply {
 enum ToolKind { read, write, run, internet }
 
 class Doing {
-  const Doing(this.kind, [this.file, this.count, this.words, this.site]);
+  const Doing(
+    this.kind, [
+    this.file,
+    this.count,
+    this.words,
+    this.site,
+    this.research = false,
+    this.by,
+    this.service,
+  ]);
   final ToolKind kind;
   final String? file;
 
   /// The words that are searched for, or the site whose page is read.
   final String? words, site;
 
-  /// How many files it is about, when more than one.
+  /// How many files it is about, or questions looked into at once, when more
+  /// than one.
   final int? count;
+
+  /// The words are a question that is looked into.
+  final bool research;
+
+  /// The service of the person that it is done at.
+  final String? service;
+
+  /// The AI that looks into it with a research of its own.
+  final String? by;
 }
 
 /// One finished step of a job at work.
@@ -735,7 +1000,7 @@ sealed class PendingQuestion {
 /// What may go to the internet, and why Sandy asks.
 sealed class Question extends PendingQuestion {
   const Question(super.questionId, this.why);
-  final Why why;
+  final Why? why;
 }
 
 /// May these words be searched for?
@@ -745,6 +1010,34 @@ class SearchQuestion extends Question {
 
   /// The companies that would get them, in the order they are asked.
   final List<String> readers;
+}
+
+/// May Sandy do this one thing at a service of the person?
+class ChangeQuestion extends Question {
+  const ChangeQuestion(
+    String questionId, {
+    required this.service,
+    required this.site,
+    required this.act,
+    required this.sends,
+  }) : super(questionId, null);
+
+  /// [act] is what the service calls it.
+  final String service, site, act;
+
+  /// All that is sent with it, each piece under the name the service has for it.
+  final List<({String name, String value})> sends;
+}
+
+/// The person has to sign in at a service before a job can go on.
+class ConnectQuestion extends PendingQuestion {
+  const ConnectQuestion(
+    super.questionId, {
+    required this.service,
+    required this.site,
+    required this.address,
+  });
+  final String service, site, address;
 }
 
 /// May this one page be opened?
@@ -845,9 +1138,12 @@ class SimulatedSend {
 enum SearchState { ask, on, off }
 
 class Search {
-  const Search(this.state, this.readers);
+  const Search(this.state, this.readers, {this.research = false});
   final SearchState state;
   final List<String> readers;
+
+  /// A message may ask this program for research.
+  final bool research;
 }
 
 /// One search and the companies that were sent its words, none when they had
@@ -877,6 +1173,7 @@ class WebUse {
     this.unread = const [],
     this.passed = const [],
     this.declinedWords = const [],
+    this.services = const [],
   });
   final List<Searched> searches;
   final List<Source> sources;
@@ -889,6 +1186,9 @@ class WebUse {
 
   /// The search words the person said no to, one search each.
   final List<String> declinedWords;
+
+  /// The services of the person that something was asked of or done at.
+  final List<String> services;
 
   /// Other sites something was sent to on the way to a page.
   final List<String> passed;
@@ -910,6 +1210,7 @@ class WorkItem {
     this.trouble,
     this.until,
     this.goOnAt,
+    this.waitsFor,
     this.questions = const [],
     this.guest = false,
   });
@@ -942,6 +1243,9 @@ class WorkItem {
   /// When a limit ends, if the maker says.
   final DateTime? until;
   final DateTime? goOnAt;
+
+  /// The work whose result this one waits for. Older programs never say.
+  final String? waitsFor;
 }
 
 /// A file Sandy made. Every version has its own id.
@@ -1008,6 +1312,7 @@ class Answer {
     this.text,
     this.files,
     this.did, {
+    this.skills = const [],
     this.leftOut = const [],
     this.wordsMissing = false,
     this.web,
@@ -1020,6 +1325,9 @@ class Answer {
   final String text;
   final List<MadeFile> files;
   final List<Did> did;
+
+  /// The skills it was made with.
+  final List<String> skills;
 
   /// The made files that could not be handed over.
   final List<String> leftOut;
@@ -1055,6 +1363,9 @@ class ChatReply extends HostReply {
     this.search,
     this.schedules = const [],
     this.ways = const [],
+    this.memory,
+    this.recalls = const [],
+    this.skills,
     this.toolSetups = const [],
     this.simulatedSends = const [],
     this.sendHeld = false,
@@ -1073,6 +1384,13 @@ class ChatReply extends HostReply {
   final List<ToolSetup> toolSetups;
   final List<Schedule> schedules;
   final List<Way> ways;
+
+  /// Null from a program that cannot remember.
+  final List<Memory>? memory;
+  final List<Recall> recalls;
+
+  /// How many Sandy has. Null where they cannot be brought.
+  final int? skills;
   final String revision;
 
   /// What a new request has to name. A restore changes it, so that nothing from
@@ -1200,6 +1518,48 @@ HostReply decodeReply(Object? json) {
     if (json case {'status': 'ok', 'data': final String data}) {
       return _readable(() => ArtifactReply(base64.decode(data)));
     }
+    if (json case {'status': 'ok', 'skills': final List<Object?> skills}) {
+      return _readable(
+        () => SkillsReply([
+          for (final one in _as<List<Object?>?>(json['plugins']) ?? const [])
+            if (one case {
+              'name': final String name,
+              'about': final String about,
+              'kept': final bool kept,
+              'skills': final int holds,
+            })
+              (
+                name: name,
+                about: about,
+                kept: kept,
+                tooBig: one['tooBig'] == true,
+                holds: holds,
+                connects: one['connects'] == true,
+                services: _strings(one['services'] ?? const <Object?>[]),
+              ),
+          for (final one in skills)
+            if (one case {
+              'name': final String name,
+              'about': final String about,
+              'kept': final bool kept,
+            })
+              (
+                name: name,
+                about: about,
+                kept: kept,
+                tooBig: one['tooBig'] == true,
+                holds: null,
+                connects: false,
+                services: const [],
+              ),
+        ]),
+      );
+    }
+    if (json case {'status': 'ok', 'services': final List<Object?> services}) {
+      return _readable(
+        () => ServicesReply([for (final one in services) _service(one)]),
+      );
+    }
     if (json case {'status': 'ok', 'brain': final Object? brain}) {
       return _readable(() => BrainReply(_brain(brain)));
     }
@@ -1234,6 +1594,9 @@ HostReply decodeReply(Object? json) {
                 in ((json['chat'] as Map)['ways'] as List? ?? const []))
               ?_keptWay(item),
           ],
+          memory: _memory((json['chat'] as Map)['memory']),
+          recalls: _recalls((json['chat'] as Map)['recalls']),
+          skills: _as<int?>((json['chat'] as Map)['skills']),
           simulatedSends: [
             for (final item
                 in _as<List<Object?>?>(
@@ -1347,6 +1710,15 @@ Brain _brain(Object? json) {
         _as<Map<Object?, Object?>>(value),
       ),
   };
+  // One this app does not know is left out: it cannot be shown or chosen.
+  final assistants = _as<List<Object?>?>(brain['assistants'])
+      ?.map((one) => _assistant(_as<Map<Object?, Object?>>(one)))
+      .nonNulls
+      .toList();
+  final chosen = [
+    for (final name in _as<List<Object?>?>(brain['chosen']) ?? const [])
+      ?Assistant.values.asNameMap()[name],
+  ];
   if (status == BrainStatus.unavailable) {
     // Both fields, each one of the two known values. Nothing is guessed.
     final maker = switch (brain['with']) {
@@ -1359,7 +1731,14 @@ Brain _brain(Object? json) {
       'offline' => Availability.offline,
       _ => throw const FormatException('unreadable problem'),
     };
-    return Brain(status, maker: maker, availability: why, ways: ways);
+    return Brain(
+      status,
+      maker: maker,
+      availability: why,
+      ways: ways,
+      assistants: assistants,
+      chosen: chosen,
+    );
   }
   return Brain(
     status,
@@ -1385,6 +1764,28 @@ Brain _brain(Object? json) {
         : _problems[brain['problem']] ?? SignInProblem.failed,
     ways: ways,
     guestOffer: guestOffer,
+    assistants: assistants,
+    chosen: chosen,
+  );
+}
+
+AssistantView? _assistant(Map<Object?, Object?> json) {
+  final assistant = Assistant.values.asNameMap()[json['assistant']];
+  if (assistant == null) return null;
+  return (
+    assistant: assistant,
+    state: switch (json['state']) {
+      'missing' => AssistantState.missing,
+      'checking' => AssistantState.checking,
+      'signed_out' => AssistantState.signedOut,
+      'ready' => AssistantState.ready,
+      _ => AssistantState.unclear,
+    },
+    cost: switch (json['cost']) {
+      'plan' => AssistantCost.plan,
+      'per_use' => AssistantCost.perUse,
+      _ => AssistantCost.unstated,
+    },
   );
 }
 
@@ -1442,14 +1843,39 @@ Search _search(Object? json) {
   return Search(
     _as<SearchState>(SearchState.values.asNameMap()[search['state']]),
     _strings(search['readers']),
+    research: search['research'] == true,
   );
 }
 
 /// A question this app cannot word in full is not shown in part: a yes to it
 /// would not be informed.
-Question _question(Object? json) {
+PendingQuestion _question(Object? json) {
   final asked = _as<Map<Object?, Object?>>(json);
   final id = _as<String>(asked['questionId']);
+  if (asked['kind'] == 'connect') {
+    return ConnectQuestion(
+      id,
+      service: _as<String>(asked['service']),
+      site: _as<String>(asked['site']),
+      address: _as<String>(asked['address']),
+    );
+  }
+  if (asked['kind'] == 'change') {
+    return ChangeQuestion(
+      id,
+      service: _as<String>(asked['service']),
+      site: _as<String>(asked['site']),
+      act: _as<String>(asked['act']),
+      sends: [
+        for (final one in _as<List<Object?>>(asked['sends']))
+          if (_as<Map<Object?, Object?>>(one) case final part)
+            (
+              name: _as<String>(part['name']),
+              value: _as<String>(part['value']),
+            ),
+      ],
+    );
+  }
   final why = _as<Why>(Why.values.asNameMap()[asked['why']]);
   return switch ((asked['kind'], why)) {
     ('search', Why.first || Why.private) => SearchQuestion(
@@ -1470,6 +1896,29 @@ Question _question(Object? json) {
     ),
     _ => throw const FormatException('unknown question'),
   };
+}
+
+Service _service(Object? json) {
+  final one = _as<Map<Object?, Object?>>(json);
+  return (
+    name: _as<String>(one['name']),
+    site: _as<String>(one['site']),
+    address: _as<String>(one['address']),
+    state: switch (one['state']) {
+      'on' => ServiceState.on,
+      'signing_in' => ServiceState.signingIn,
+      'off' => ServiceState.off,
+      _ => throw const FormatException('unknown state'),
+    },
+    problem: switch (one['problem']) {
+      null => null,
+      'not_admitted' => ServiceProblem.notAdmitted,
+      'declined' => ServiceProblem.declined,
+      'offline' => ServiceProblem.offline,
+      'timed_out' => ServiceProblem.timedOut,
+      _ => ServiceProblem.failed,
+    },
+  );
 }
 
 WebUse _web(Map<Object?, Object?> web) => WebUse(
@@ -1497,6 +1946,7 @@ WebUse _web(Map<Object?, Object?> web) => WebUse(
   unread: _strings(web['unread'] ?? const <Object?>[]),
   passed: _strings(web['passed'] ?? const <Object?>[]),
   declinedWords: _strings(web['declinedWords'] ?? const <Object?>[]),
+  services: _strings(web['services'] ?? const <Object?>[]),
 );
 
 ChatEntry _entry(Object? json) {
@@ -1552,6 +2002,7 @@ WorkItem _workItem(Map<Object?, Object?> item) {
     trouble: trouble == null ? null : _as<Trouble>(_trouble[trouble['code']]),
     until: until == null ? null : DateTime.fromMillisecondsSinceEpoch(until),
     goOnAt: goOnAt == null ? null : DateTime.fromMillisecondsSinceEpoch(goOnAt),
+    waitsFor: _as<String?>(item['waitsFor']),
     questions: questions,
     guest: _as<bool?>(item['guest']) ?? false,
   );
@@ -1709,6 +2160,9 @@ Doing _doing(Map<Object?, Object?> doing) => Doing(
   _as<int?>(doing['count']),
   _as<String?>(doing['words']),
   _as<String?>(doing['site']),
+  doing['research'] == true,
+  _as<String?>(doing['by']),
+  _as<String?>(doing['service']),
 );
 
 DoneStep _step(Map<Object?, Object?> step) => DoneStep(
@@ -1726,6 +2180,10 @@ Answer _answer(Map<Object?, Object?> reply) => Answer(
   [
     for (final entry in _as<List<Object?>>(reply['did']))
       _did(_as<Map<Object?, Object?>>(entry)),
+  ],
+  skills: [
+    for (final name in _as<List<Object?>?>(reply['skills']) ?? const [])
+      _as<String>(name),
   ],
   leftOut: [
     for (final name in _as<List<Object?>?>(reply['leftOut']) ?? const [])

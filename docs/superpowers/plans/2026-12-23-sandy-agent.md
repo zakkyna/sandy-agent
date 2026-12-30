@@ -27,7 +27,7 @@ Read [CLAUDE.md](../../../CLAUDE.md), the **Current handoff** in [CONTEXT.txt](.
 3. Backup ([T09](2026-12-23-sandy-agent-m2.md#t09-restore-data-without-reviving-authority)).
 4. My files, search and memory ([T06](2026-12-23-sandy-agent-m1.md#t06-present-the-result-and-the-next-decision), [T07](2026-12-23-sandy-agent-m2.md#t07-enforce-permissions-through-memory-and-search)).
 5. Phone ([T10b](2026-12-23-sandy-agent-m2.md#t10b-pair-revise-and-stop)).
-6. [Run and coordinate installed agents](2026-12-27-sandy-agent-orchestration.md) within M3. Sandy delegates from ordinary chat. The first acceptance targets are Codex, Claude Code and Antigravity.
+6. [Several tasks at the same time from one chat](2026-12-27-sandy-agent-orchestration.md#several-tasks-from-one-chat). Then [run and coordinate installed agents](2026-12-27-sandy-agent-orchestration.md) within M3. Sandy delegates from ordinary chat. The first acceptance targets are Codex, Claude Code and Antigravity.
 7. Exercise interruption and replacement in M4. Verify each agent and handoff separately in the expanded M5 assessment.
 
 The exam harness ([T08c](2026-12-23-sandy-agent-m2.md#t08c-grade-the-installed-experience)) grows with piece 1. A missing phone, account or person holds only the claim that needs it.

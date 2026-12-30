@@ -6,6 +6,7 @@ import 'dart:io';
 import 'dart:math';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart' show StringCharacters;
 
 import 'transcript.dart';
 
@@ -699,6 +700,7 @@ class ComposerDraft {
     required String authorityGeneration,
     required String clientMessageId,
     String? pace,
+    bool research = false,
   }) => {
     'protocol': {'major': 1, 'minor': 0},
     'operation': 'SubmitMessage',
@@ -710,6 +712,7 @@ class ComposerDraft {
     'replyTo': ?replyTo?['id'],
     'outputLanguage': ?outputLanguage,
     'pace': ?pace,
+    if (research) 'research': true,
     // Recovery can freeze an orphaned edit before any reader is connected.
     if (firstReaderOnly == true) 'review': {'mode': 'single'},
     'parts': content.parts(forHost: true),
@@ -746,6 +749,36 @@ class LoadedDraft {
   final File? preserved;
 }
 
+/// Saved only on this device. The message is never part of a request.
+class LogoSettings {
+  const LogoSettings({this.motion = true, this.speed = 1, this.message = ''});
+
+  static const maxLetters = 32;
+  final bool motion;
+  final double speed;
+  final String message;
+
+  // A missing or invalid display preference must not reset other settings.
+  factory LogoSettings.read(Object? value) {
+    if (value is! Map) return const LogoSettings();
+    final speed = value['speed'];
+    final message = value['message'];
+    return LogoSettings(
+      motion: value['motion'] != false,
+      speed: speed is num && speed >= .5 && speed <= 1.5 ? speed.toDouble() : 1,
+      message: message is String && message.characters.length <= maxLetters
+          ? message.trim()
+          : '',
+    );
+  }
+
+  Map<String, Object> toJson() => {
+    'motion': motion,
+    'speed': speed,
+    'message': message,
+  };
+}
+
 /// Device preferences. The interface language never travels with a draft.
 class Settings {
   Settings({
@@ -755,6 +788,7 @@ class Settings {
     this.suggestions = true,
     this.careful = false,
     this.freeAi,
+    this.logo = const LogoSettings(),
     String? deviceId,
     Map<String, Object?>? replies,
     Map<String, Object?>? editing,
@@ -781,6 +815,7 @@ class Settings {
   /// The free route the person said yes to. Empty after "not now" or "turn
   /// off", null before they were asked.
   String? freeAi;
+  LogoSettings logo;
   final String deviceId;
 
   /// The companies the person lets have their voice, to turn it into text.
@@ -895,6 +930,7 @@ class DraftStore {
           suggestions: map['suggestions'] as bool? ?? true,
           careful: map['careful'] as bool? ?? false,
           freeAi: map['freeAi'] as String?,
+          logo: LogoSettings.read(map['logo']),
           deviceId: map['deviceId'] as String?,
           replies: (map['replies'] as Map?)?.cast(),
           editing: (map['editing'] as Map?)?.cast(),
@@ -910,6 +946,7 @@ class DraftStore {
     'suggestions': settings.suggestions,
     'careful': settings.careful,
     'freeAi': settings.freeAi,
+    'logo': settings.logo.toJson(),
     'deviceId': settings.deviceId,
     'replies': settings.replies,
     'editing': settings.editing,

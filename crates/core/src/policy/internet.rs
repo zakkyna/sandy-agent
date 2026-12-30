@@ -51,6 +51,32 @@ pub enum Question {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         file: Option<String>,
     },
+    /// Whether Sandy may go into a service where the person has an account. A yes
+    /// is their sign-in there, and nothing less.
+    Connect {
+        service: String,
+        site: String,
+        address: String,
+    },
+    /// One act at a service that may change something there.
+    Change {
+        service: String,
+        site: String,
+        /// What the service calls it.
+        act: String,
+        /// All that is sent with it. Nothing once the words were deleted.
+        #[serde(default)]
+        sends: Vec<Part>,
+        /// Which call of the request it is, so that no other goes with its yes.
+        call: String,
+    },
+}
+
+/// A piece of what is sent, under the name the service has for it.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+pub struct Part {
+    pub name: String,
+    pub value: String,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -108,6 +134,8 @@ pub struct Known {
     /// How often the request at work now went out to the internet, in the steps it
     /// still has.
     pub used: usize,
+    /// The person asked for research, which goes out more often.
+    pub research: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -124,8 +152,9 @@ pub const MOST_AT_ONCE: usize = 3;
 /// In one request: the most times something goes out, the most addresses that
 /// are asked about, and the noes after which nothing more is asked.
 const MOST_USES: usize = 12;
+const MOST_RESEARCH_USES: usize = 60;
 const MOST_ADDRESSES: usize = 5;
-const MOST_NOES: usize = 2;
+pub(super) const MOST_NOES: usize = 2;
 /// A date has eight digits, an account or a telephone more.
 const LONG_NUMBER: usize = 9;
 
@@ -149,7 +178,12 @@ pub fn decide(reach: &Reach, known: &Known) -> Verdict {
             "The person said no to this address: Sandy showed it to them on a card and they pressed No. This is newer than anything they typed. Do not ask for it again. Go on without it and say what you did not look up because they said no."
         });
     }
-    if known.used >= MOST_USES {
+    let most = if known.research {
+        MOST_RESEARCH_USES
+    } else {
+        MOST_USES
+    };
+    if known.used >= most {
         return refuse(
             "Not done: the limit of the internet for one request is reached. Answer with what you have and say what you could not look up.",
         );
@@ -228,19 +262,21 @@ fn question(reach: &Reach, known: &Known) -> Option<Question> {
 }
 
 impl Question {
-    /// Exactly what the answer is about, with its kind: the words, or the tidied
-    /// address.
+    /// Exactly what the answer is about, with its kind: the words, the tidied
+    /// address, or the call.
     pub fn exact(&self) -> (&'static str, &str) {
         match self {
             Self::Search { words, .. } => ("search", words),
             Self::Address { address, .. } => ("address", address),
+            Self::Connect { address, .. } => ("connect", address),
+            Self::Change { call, .. } => ("change", call),
         }
     }
 
     fn address(&self) -> Option<Address> {
         match self {
-            Self::Search { .. } => None,
             Self::Address { address, .. } => Address::parse(address).ok(),
+            _ => None,
         }
     }
 
@@ -359,6 +395,7 @@ mod tests {
     fn why(verdict: Verdict) -> Why {
         match question(verdict) {
             Question::Search { why, .. } | Question::Address { why, .. } => why,
+            other => panic!("not of the internet: {other:?}"),
         }
     }
     /// Puts the question to the person, who says this.

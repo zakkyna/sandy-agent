@@ -17,6 +17,7 @@ mod prepared;
 mod review;
 
 pub mod agent;
+pub mod agents;
 pub mod brains;
 // The simulated ChatGPT contract exists only in the library's test build.
 #[cfg(test)]
@@ -25,6 +26,9 @@ mod brain_sign_in;
 mod capability;
 pub mod files;
 mod names;
+pub mod plugins;
+pub mod services;
+pub mod skills;
 pub mod tools;
 pub mod workspace;
 mod writing;

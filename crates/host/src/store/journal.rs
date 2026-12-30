@@ -6,7 +6,7 @@ use sandy_core::policy::gate::Kind;
 use sandy_core::protocol::Pace;
 use sandy_core::protocol_chat::Changed;
 use serde_json::Value;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 /// A job this program took, at the revision it had then.
 #[derive(Clone, Debug)]
@@ -17,6 +17,8 @@ pub(crate) struct Job {
     /// The place of its message in the order of all messages.
     pub seq: i64,
     pub pace: Pace,
+    /// The person asked for research.
+    pub research: bool,
 }
 
 /// One step of the journal. The marks of tries that brought no step, and of what
@@ -41,13 +43,32 @@ pub(crate) struct CallRow {
     pub outcome: Option<Outcome>,
 }
 
+/// Whether a job `w` has not ended and goes on by itself, or once the person has
+/// answered it.
+pub(super) const GOING: &str = "(w.state IN ('pending','pending_inputs','running','interrupted','needs_permission') OR w.state='needs_review' AND w.go_on_at IS NOT NULL)";
+
+/// What came of asking to wait for an earlier job.
+pub(crate) enum Wait {
+    /// The job waits, and is let go of.
+    Begun,
+    /// That one ended: with an answer, or without.
+    Over { finished: bool },
+    /// No earlier job of the chat has this number.
+    Unknown,
+}
+
 /// A message of the chat that became a job.
 pub(crate) struct Asked {
+    /// The number of the message, which names its job to the brain.
+    pub seq: i64,
+    pub at: UnixMillis,
     pub work_id: String,
     pub stopped: bool,
     pub finished: bool,
     /// For a yes or no of the person.
     pub waiting: bool,
+    /// It has not ended and goes on by itself, or after that yes or no.
+    pub going: bool,
     pub parts: Vec<MessagePart>,
     pub language: Option<String>,
 }
@@ -166,38 +187,43 @@ impl Store {
         err(tx.execute("UPDATE work SET state='pending',trouble=NULL,billing_unknown=0,go_on_at=NULL WHERE state='needs_review' AND (go_on_at<=?1 OR (?2 AND trouble IN ('needs_brain','signed_out')) OR (?3 AND trouble IN ('limit','minute_limit','busy','no_model'))) AND NOT EXISTS(SELECT 1 FROM guest_sends g WHERE g.work_id=work.id)", params![now.0 as i64, ready, again]))?;
         err(tx.commit())
     }
-    /// Takes the job of the oldest message that can go on. There is one worker,
-    /// so a job still running was left by a failed write.
+    /// Takes the job of the oldest message that can go on. `held` are the jobs
+    /// other workers have in hand, so any other job still running was left by a
+    /// failed write.
     pub(crate) fn take(
         &self,
+        held: &HashSet<String>,
         aside: &HashMap<(String, i64), Job>,
         now: UnixMillis,
     ) -> Result<Option<Job>, RefusalCode> {
         let mut db = self.db()?;
         let tx = self.write_tx(&mut db)?;
-        // A message that goes on by itself is finished first: its answer must not
-        // become the newer one. A guest message does not wait for that: no other
-        // request is told of it. CROSS JOIN looks at the jobs first: beginning with
-        // the messages took seconds in a long chat.
+        // Messages do not wait for each other, but for two cases. A job waits when
+        // it asked for what an earlier one makes. And the limit of the plan that
+        // one job ran into holds for the next. CROSS JOIN looks at the jobs first:
+        // beginning with the messages took seconds in a long chat.
         let job = {
-            let mut statement = err(tx.prepare("SELECT w.id,w.revision,m.channel_id,m.seq,m.pace IS ?1 FROM work w CROSS JOIN messages m ON m.id=w.message_id WHERE w.state IN ('pending','interrupted','running') AND (EXISTS(SELECT 1 FROM guest_sends g WHERE g.work_id=w.id) OR NOT EXISTS(SELECT 1 FROM work o CROSS JOIN messages om ON om.id=o.message_id WHERE om.channel_id=m.channel_id AND om.seq<m.seq AND o.state='needs_review' AND o.go_on_at IS NOT NULL)) ORDER BY m.seq"))?;
+            let mut statement = err(tx.prepare(&format!("SELECT j.id,j.revision,m.channel_id,m.seq,m.pace IS ?1,m.research IS 1 FROM work j CROSS JOIN messages m ON m.id=j.message_id WHERE j.state IN ('pending','interrupted','running') AND NOT EXISTS(SELECT 1 FROM work w WHERE w.id=j.waits_for AND {GOING}) AND (EXISTS(SELECT 1 FROM guest_sends g WHERE g.work_id=j.id) OR NOT EXISTS(SELECT 1 FROM work o CROSS JOIN messages om ON om.id=o.message_id WHERE om.channel_id=m.channel_id AND om.seq<m.seq AND o.trouble='limit' AND o.go_on_at IS NOT NULL)) ORDER BY m.seq")))?;
             let mut waiting = err(statement.query_map([Pace::Quick.as_str()], |r| {
                 Ok(Job {
                     id: r.get(0)?,
                     revision: r.get(1)?,
                     channel: r.get(2)?,
                     seq: r.get(3)?,
-                    pace: if r.get(4)? {
+                    // Research takes its time.
+                    pace: if r.get(4)? && !r.get(5)? {
                         Pace::Quick
                     } else {
                         Pace::Careful
                     },
+                    research: r.get(5)?,
                 })
             }))?;
             err(waiting
                 .find(|job| {
                     job.as_ref().map_or(true, |job| {
-                        !aside.contains_key(&(job.id.clone(), job.revision))
+                        !held.contains(&job.id)
+                            && !aside.contains_key(&(job.id.clone(), job.revision))
                     })
                 })
                 .transpose())?
@@ -205,7 +231,7 @@ impl Store {
         if let Some(job) = &job {
             write(
                 &tx,
-                "UPDATE work SET state='running',taken=?2 WHERE id=?1",
+                "UPDATE work SET state='running',taken=?2,waits_for=NULL WHERE id=?1",
                 params![job.id, now.0 as i64],
             )?;
             // A call that was cut off begins anew: the time in between is no work.
@@ -230,6 +256,49 @@ impl Store {
     /// Whether a job goes on by itself, now or in time.
     pub(crate) fn goes_on(&self) -> Result<bool, RefusalCode> {
         err(self.db()?.query_row("SELECT EXISTS(SELECT 1 FROM work WHERE state IN ('pending','running','interrupted') OR state='needs_review' AND go_on_at IS NOT NULL)", [], |r| r.get(0)))
+    }
+    /// Lets a job wait for the earlier one of the message `seq`, and go on once
+    /// that has ended. `unseen`: it ended while this one was worked on, which has
+    /// not been given what came of it, so it is taken up anew all the same.
+    pub(crate) fn wait_for(
+        &self,
+        job: &Job,
+        seq: i64,
+        unseen: &HashSet<String>,
+    ) -> Result<Option<Wait>, RefusalCode> {
+        self.change(job, |tx| {
+            // Only an earlier one: no two jobs ever wait for each other.
+            let earlier: Option<(String, bool, bool)> = err(tx
+                .query_row(
+                    &format!("SELECT w.id,{GOING},w.state='finished' FROM work w JOIN messages m ON m.id=w.message_id WHERE m.channel_id=?1 AND m.seq=?2 AND m.seq<?3 AND NOT EXISTS(SELECT 1 FROM guest_sends g WHERE g.work_id=w.id)"),
+                    params![job.channel, seq, job.seq],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                )
+                .optional())?;
+            let Some((earlier, going, finished)) = earlier else {
+                return Ok(Wait::Unknown);
+            };
+            if !going && !unseen.contains(&earlier) {
+                return Ok(Wait::Over { finished });
+            }
+            write(
+                tx,
+                "UPDATE work SET state='pending',waits_for=?2 WHERE id=?1",
+                params![job.id, earlier],
+            )?;
+            Ok(Wait::Begun)
+        })
+    }
+    /// The files of a channel but for those `given`, as folder and name.
+    pub(crate) fn names_but(
+        &self,
+        channel: &str,
+        given: &HashSet<String>,
+    ) -> Result<HashSet<(String, String)>, RefusalCode> {
+        let given = serde_json::json!(given).to_string();
+        let db = self.db()?;
+        let mut statement = err(db.prepare("SELECT folder,name FROM files WHERE channel_id=?1 AND id NOT IN (SELECT value FROM json_each(?2))"))?;
+        err(err(statement.query_map([channel, &given], |r| Ok((r.get(0)?, r.get(1)?))))?.collect())
     }
     /// One change of a job that this worker still holds. None when it does not.
     pub(super) fn change<T>(
@@ -323,6 +392,23 @@ impl Store {
         })?;
         self.hook("after_begun");
         Ok(begun)
+    }
+    /// Notes what a call under way has sent so far.
+    pub(crate) fn going_on(
+        &self,
+        job: &Job,
+        step: i64,
+        ordinal: i64,
+        web: &Web,
+    ) -> Result<Option<()>, RefusalCode> {
+        let web = serde_json::json!(web).to_string();
+        self.change(job, |tx| {
+            write(
+                tx,
+                "UPDATE calls SET web=?4 WHERE work_id=?1 AND step=?2 AND ordinal=?3 AND begun IS NOT NULL AND ended IS NULL",
+                params![job.id, step, ordinal, web],
+            )
+        })
     }
     /// Writes what came of a call, which is named by its step and its place there.
     /// `files` replaces the call's files, and `web` what it was about to send.
@@ -619,7 +705,7 @@ impl Store {
                     (Some(text), _) => Some(Outcome::Done {
                         text,
                         unread: Vec::new(),
-                        web: web.clone(),
+                        web: web.clone().map(Box::new),
                         pictures: Vec::new(),
                         made: match kind {
                             Some(Kind::Write | Kind::Run) => files.clone(),
@@ -666,7 +752,7 @@ impl Store {
     /// messages and their answers are not told to an ordinary brain.
     pub(crate) fn asked(&self, job: &Job, limit: usize) -> Result<Vec<Asked>, RefusalCode> {
         let db = self.db()?;
-        let mut statement = err(db.prepare("SELECT w.id,w.state,m.parts,m.output_language FROM work w JOIN messages m ON m.id=w.message_id WHERE m.channel_id=?1 AND m.seq<=?2 AND NOT EXISTS(SELECT 1 FROM guest_sends g WHERE g.work_id=w.id) ORDER BY m.seq DESC LIMIT ?3"))?;
+        let mut statement = err(db.prepare(&format!("SELECT w.id,w.state,m.parts,m.output_language,{GOING},m.seq,m.created FROM work w JOIN messages m ON m.id=w.message_id WHERE m.channel_id=?1 AND m.seq<=?2 AND NOT EXISTS(SELECT 1 FROM guest_sends g WHERE g.work_id=w.id) ORDER BY m.seq DESC LIMIT ?3")))?;
         let mut asked: Vec<Asked> = err(err(statement.query_map(
             params![job.channel, job.seq, limit as i64],
             |r| {
@@ -677,6 +763,9 @@ impl Store {
                     stopped: state == "stopped",
                     finished: state == "finished",
                     waiting: state == "needs_permission",
+                    going: r.get(4)?,
+                    seq: r.get(5)?,
+                    at: UnixMillis(r.get::<_, i64>(6)? as u64),
                     parts: serde_json::from_str(&parts).unwrap_or_default(),
                     language: r.get(3)?,
                 })
