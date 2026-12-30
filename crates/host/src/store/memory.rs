@@ -7,7 +7,7 @@ use sandy_core::protocol_chat::{MemorySource, MemoryView};
 
 /// The most characters from one assistant, and of all that Sandy noted. All of it goes to the brain with every
 /// request.
-const AT_MOST: usize = 8_000;
+pub(crate) const AT_MOST: usize = 8_000;
 /// The most characters of one note.
 const NOTE: usize = 300;
 /// It stays forgotten when its request goes too.
@@ -20,6 +20,9 @@ pub(super) fn named(source: MemorySource) -> &'static str {
         MemorySource::Claude => "claude",
         MemorySource::Gemini => "gemini",
         MemorySource::Other => "other",
+        MemorySource::ChatgptApp => "chatgpt_app",
+        MemorySource::ClaudeApp => "claude_app",
+        MemorySource::GeminiApp => "gemini_app",
         MemorySource::Chat => "chat",
     }
 }
@@ -56,6 +59,9 @@ impl Store {
             MemorySource::Claude,
             MemorySource::Gemini,
             MemorySource::Other,
+            MemorySource::ChatgptApp,
+            MemorySource::ClaudeApp,
+            MemorySource::GeminiApp,
         ];
         let mut kept = Vec::new();
         for source in all {

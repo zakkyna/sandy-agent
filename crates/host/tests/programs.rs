@@ -7,6 +7,7 @@ use sandy_core::policy::gate::Kind;
 use sandy_core::ports::{Cancellation, Clock, UnixMillis};
 use sandy_core::protocol::{Query, Reply};
 use sandy_core::protocol_chat::{Assistant, AssistantState, BrainMaker, BrainState};
+use sandy_host::agents::kept;
 use sandy_host::brains::{Connection, Simulation};
 use sandy_host::workspace::open_workspace;
 use serde_json::json;
@@ -162,6 +163,106 @@ fn an_empty_chat_tells_the_window_what_was_found() {
     let found = revision();
     assert_ne!(before, found);
     assert_eq!(found, revision());
+}
+
+/// Presses import, and waits for what comes of it.
+fn recall(computer: &Computer, ask: &str) -> serde_json::Value {
+    let open = open_workspace(&computer.path("workspace"), FixedClock);
+    let workspace = open.unwrap();
+    let brain = workspace.brain();
+    brain.on_computer(computer.path("home"), computer.path("root"));
+    let session = workspace.local_session().unwrap();
+    let chat = || {
+        let channel_id = "general".into();
+        match workspace.query(&session, Query::GetChat { channel_id }) {
+            Reply::Chat { chat, .. } => serde_json::to_value(chat).unwrap(),
+            _ => panic!("no chat"),
+        }
+    };
+    let request = json!({"protocol":{"major":1,"minor":0},"operation":"ControlMemory",
+        "authorityGeneration":chat()["authorityGeneration"],"source":"gemini_app","text":"","ask":ask});
+    let reply = workspace.submit(&session, &serde_json::to_vec(&request).unwrap());
+    let reply = serde_json::to_value(reply).unwrap();
+    assert_eq!(reply["status"], "ok", "{reply}");
+    let started = Instant::now();
+    loop {
+        let now = chat();
+        if now["recalls"][0]["state"] != "working" {
+            return now;
+        }
+        assert!(started.elapsed() < Duration::from_secs(20));
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+// Owner, 30 December: "tinggal button click import gitu … langsung jalankan prompt
+// ketika klik, loading dan success import … sesuaikan dengan bahasanya user".
+#[test]
+fn one_press_brings_what_a_program_kept() {
+    let computer = Computer::new();
+    let asked = computer.path("home/.gemini/asked");
+    let answers = format!(
+        "printf '%s' \"$line\" > '{}'; {}",
+        asked.display(),
+        says("Tinggal di Bandung")
+    );
+    computer.program("gemini", OPENS, &answers);
+    // Nothing is asked of a program that kept nothing.
+    let chat = recall(&computer, "Apa yang kamu ingat?");
+    assert_eq!(chat["recalls"][0]["state"], "nothing");
+    assert!(!asked.exists());
+
+    fs::create_dir_all(computer.path("home/.gemini")).unwrap();
+    fs::write(computer.path("home/.gemini/GEMINI.md"), "Rumah: Bandung").unwrap();
+    let chat = recall(&computer, "Apa yang kamu ingat?");
+    assert_eq!(chat["recalls"], serde_json::Value::Null);
+    assert_eq!(chat["memory"][0]["source"], "gemini_app");
+    assert_eq!(chat["memory"][0]["text"], "Tinggal di Bandung");
+    let asked = fs::read_to_string(asked).unwrap();
+    assert!(asked.contains("Apa yang kamu ingat?") && asked.contains("Rumah: Bandung"));
+
+    // Fault: the plan of the owner's ChatGPT was used up that week.
+    computer.program("gemini", OPENS, FULL);
+    let chat = recall(&computer, "Apa yang kamu ingat?");
+    assert_eq!(chat["recalls"][0]["state"], "limit");
+    assert_eq!(chat["memory"][0]["text"], "Tinggal di Bandung");
+}
+
+// Use: the forms in which Claude Code and Codex kept their talks on the owner's
+// computer on 30 December 2026. Only the person's own words are of use.
+#[test]
+fn the_talks_of_a_program_give_the_words_of_the_person() {
+    let computer = Computer::new();
+    let write = |name: &str, lines: &[serde_json::Value]| {
+        let path = computer.path("home").join(name);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let lines: Vec<String> = lines.iter().map(ToString::to_string).collect();
+        fs::write(path, lines.join("\n")).unwrap();
+    };
+    write(
+        ".claude/projects/one/a.jsonl",
+        &[
+            json!({"type":"user","message":{"role":"user","content":"Buatkan undangan rapat"}}),
+            json!({"type":"user","message":{"role":"user","content":[{"type":"tool_result","content":"RAHASIA"}]}}),
+            json!({"type":"user","isMeta":true,"message":{"role":"user","content":"BUKAN"}}),
+            json!({"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"JAWABAN"}]}}),
+        ],
+    );
+    write(
+        ".codex/sessions/2026/12/30/b.jsonl",
+        &[
+            json!({"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"<environment_context>MESIN</environment_context>"}]}}),
+            json!({"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"Rapikan tabel ini"}]}}),
+        ],
+    );
+    use sandy_core::protocol_chat::MemorySource as From;
+    let claude = kept(From::ClaudeApp, &computer.path("home"));
+    assert!(claude.contains("Buatkan undangan rapat"), "{claude}");
+    for other in ["RAHASIA", "BUKAN", "JAWABAN", "Rapikan"] {
+        assert!(!claude.contains(other), "{claude}");
+    }
+    let codex = kept(From::ChatgptApp, &computer.path("home"));
+    assert!(codex.contains("Rapikan tabel ini") && !codex.contains("MESIN"));
 }
 
 // Owner: several are chosen, and the next stands in when the first is used up.

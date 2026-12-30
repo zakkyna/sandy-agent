@@ -134,11 +134,32 @@ enum MemorySource {
   claude,
   gemini,
   other,
+
+  /// What the program of the same maker on this computer kept.
+  chatgptApp('chatgpt_app'),
+  claudeApp('claude_app'),
+  geminiApp('gemini_app'),
   chat;
 
-  /// Those that a person can bring something from.
+  const MemorySource([this._wire]);
+  final String? _wire;
+  String get wire => _wire ?? name;
+
+  /// Those that a person can bring something from by hand.
   static const brought = [chatgpt, claude, gemini, other];
+
+  /// Those that Sandy asks itself, each with its program.
+  static const apps = {
+    chatgptApp: Assistant.chatgpt,
+    claudeApp: Assistant.claude,
+    geminiApp: Assistant.gemini,
+  };
 }
+
+enum RecallState { working, nothing, signedOut, limit, failed }
+
+/// A program that is telling what it kept of the person, or could not.
+typedef Recall = ({MemorySource source, RecallState state});
 
 /// What the person brought from one assistant, or one note of Sandy. A note has an
 /// [id] and, while its request is there, a [messageId].
@@ -149,17 +170,20 @@ typedef Memory = ({
   String? messageId,
 });
 
-/// Empty [text] forgets what came from [source], or the note [id].
+/// Empty [text] forgets what came from [source], or the note [id]. With [ask] the
+/// program of [source] is asked this, and its answer is kept.
 Map<String, Object?> controlMemory({
   required String authorityGeneration,
   required MemorySource source,
   required String text,
   String? id,
+  String? ask,
 }) => {
   'protocol': {'major': 1, 'minor': 0},
   'operation': 'ControlMemory',
   'authorityGeneration': authorityGeneration,
-  'source': source.name,
+  'source': source.wire,
+  'ask': ?ask,
   'id': ?id,
   'text': text,
 };
@@ -251,7 +275,7 @@ List<Memory>? _memory(Object? value) => value is! List
         for (final one in value)
           if (one case {'source': final String name, 'text': final String text})
             for (final source in MemorySource.values)
-              if (source.name == name)
+              if (source.wire == name)
                 (
                   source: source,
                   text: text,
@@ -259,6 +283,23 @@ List<Memory>? _memory(Object? value) => value is! List
                   messageId: one['messageId'] as String?,
                 ),
       ];
+
+List<Recall> _recalls(Object? value) => [
+  for (final one in value is List ? value : const <Object?>[])
+    if (one case {'source': final String name, 'state': final String state})
+      for (final source in MemorySource.apps.keys)
+        if (source.wire == name)
+          (
+            source: source,
+            state: switch (state) {
+              'working' => RecallState.working,
+              'nothing' => RecallState.nothing,
+              'signed_out' => RecallState.signedOut,
+              'limit' => RecallState.limit,
+              _ => RecallState.failed,
+            },
+          ),
+];
 
 /// How the person wants a kind of work done: kept, or proposed under the answer
 /// of [messageId].
@@ -1323,6 +1364,7 @@ class ChatReply extends HostReply {
     this.schedules = const [],
     this.ways = const [],
     this.memory,
+    this.recalls = const [],
     this.skills,
     this.toolSetups = const [],
     this.simulatedSends = const [],
@@ -1345,6 +1387,7 @@ class ChatReply extends HostReply {
 
   /// Null from a program that cannot remember.
   final List<Memory>? memory;
+  final List<Recall> recalls;
 
   /// How many Sandy has. Null where they cannot be brought.
   final int? skills;
@@ -1552,6 +1595,7 @@ HostReply decodeReply(Object? json) {
               ?_keptWay(item),
           ],
           memory: _memory((json['chat'] as Map)['memory']),
+          recalls: _recalls((json['chat'] as Map)['recalls']),
           skills: _as<int?>((json['chat'] as Map)['skills']),
           simulatedSends: [
             for (final item

@@ -1420,6 +1420,30 @@ void main() {
     },
     // Owner: "impor memory dulu, taruh setelah pilih AI".
     'memory': (tester, stage) async => _memory(tester, stage),
+    // Owner: "tinggal button click import gitu … loading dan success import".
+    'memory-app': (tester, stage) => _apps(tester, stage),
+    'memory-app-asked': (tester, stage) async {
+      await _apps(tester, stage);
+      await _tap(tester, 'memory-import');
+      stage.host.show();
+      await _frames(tester);
+    },
+    'memory-app-told': (tester, stage) async {
+      await _apps(tester, stage);
+      stage.host
+        ..recalls = [
+          {'source': 'chatgpt_app', 'state': 'limit'},
+        ]
+        ..memory = [
+          {'source': 'claude_app', 'text': 'Bandung', 'at': 1},
+        ]
+        ..show();
+      await _frames(tester);
+    },
+    'memory-app-sites': (tester, stage) async {
+      await _apps(tester, stage);
+      await _tap(tester, 'memory-sites');
+    },
     'memory-ask': (tester, stage) async {
       await _memory(tester, stage);
       await _tap(tester, 'memory-copy');
@@ -1620,6 +1644,8 @@ void main() {
             'ai-search',
             'memory',
             'memory-read',
+            'memory-app',
+            'memory-app-told',
             'skills',
             'skills-plugins',
             'service-connect',
@@ -1730,6 +1756,21 @@ Future<void> _memory(WidgetTester tester, _Stage stage) async {
     ..show(brain: {..._guestBrain, 'assistants': <Object?>[]});
   await _frames(tester);
   await _tap(tester, 'guest-agree');
+}
+
+/// The page as it is where ChatGPT and Claude are chosen.
+Future<void> _apps(WidgetTester tester, _Stage stage) async {
+  await _memory(tester, stage);
+  stage.host
+    ..skills = const []
+    ..show(
+      brain: {
+        ...ready,
+        'assistants': _programs,
+        'chosen': ['chatgpt', 'claude'],
+      },
+    );
+  await _frames(tester);
 }
 
 Map<String, Object?> _place(

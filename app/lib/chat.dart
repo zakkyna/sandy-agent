@@ -50,6 +50,7 @@ class Chat extends ChangeNotifier {
 
   /// Null while it is not known, and from a program that cannot remember.
   List<Memory>? get memory => _latest?.memory;
+  List<Recall> get recalls => _latest?.recalls ?? const [];
   int? get skills => _latest?.skills;
 
   /// A callback from a replaced card or an earlier workspace cannot answer.

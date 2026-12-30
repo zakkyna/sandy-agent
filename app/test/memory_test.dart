@@ -63,6 +63,64 @@ Iterable<Object?> _kept(FakeHost host) => [
 ];
 
 void main() {
+  // Owner, 30 December: "tinggal button click import gitu, misal milih chatgpt dan
+  // claude, langsung jalankan prompt ketika klik, loading dan success import".
+  testWidgets('one press imports from the chosen programs', (tester) async {
+    final (host, _) = await _open(tester);
+    host.skills = const [];
+    await _press(tester, 'guest-agree');
+    void show(List<Object?> recalls, [List<Object?> memory = const []]) => host
+      ..recalls = recalls
+      ..memory = memory
+      ..show(
+        brain: {
+          ...ready,
+          'chosen': ['chatgpt', 'claude'],
+          'assistants': [
+            _claude,
+            {..._claude, 'assistant': 'chatgpt'},
+            {..._claude, 'assistant': 'gemini', 'state': 'missing'},
+          ],
+        },
+      );
+    show([]);
+    await _wait(tester);
+    // Only those that are here, and the sites stay out of the way.
+    expect(byKey('memory-app-geminiApp'), findsNothing);
+    expect(byKey('memory-copy'), findsNothing);
+    await _press(tester, 'memory-import');
+    final asked = [
+      for (final request in host.asked)
+        if (request['ask'] case final String ask) (request['source'], ask),
+    ];
+    expect(asked.map((one) => one.$1), ['chatgpt_app', 'claude_app']);
+    expect(asked.first.$2, startsWith('I want to continue in a different AI'));
+    show(host.recalls);
+    await _wait(tester);
+    expect(byKey('memory-wait'), findsOneWidget);
+    expect(find.text('Asking ChatGPT, Claude'), findsOneWidget);
+
+    // Fault: the plan of the owner's ChatGPT was used up that week.
+    show(
+      [
+        {'source': 'chatgpt_app', 'state': 'limit'},
+      ],
+      [
+        {'source': 'claude_app', 'text': 'Lives in Bandung', 'at': 1},
+      ],
+    );
+    await _wait(tester);
+    expect(find.text('Your memory is here'), findsOneWidget);
+    expect(find.textContaining('ChatGPT is used up'), findsOneWidget);
+    // It is not asked again by itself.
+    expect(byKey('memory-import'), findsNothing);
+    await _press(tester, 'memory-claudeApp');
+    expect(find.text('Lives in Bandung'), findsOneWidget);
+    await _press(tester, 'memory-back');
+    await _press(tester, 'memory-sites');
+    expect(byKey('memory-put-claude'), findsOneWidget);
+  });
+
   // Owner, 28 December: "impor memory dulu, taruh setelah pilih AI".
   testWidgets('what another AI knows comes in after the AI is chosen', (
     tester,
@@ -73,7 +131,7 @@ void main() {
     // Opening one copies the request as well, to be pasted there.
     await _press(tester, 'memory-go-chatgpt');
     expect(opened.pages, [Uri.parse('https://chatgpt.com/')]);
-    expect(_copied, startsWith('Help me continue my work'));
+    expect(_copied, startsWith('I want to continue in a different AI'));
     // Fault: pasting before the answer was copied would keep the request.
     await _press(tester, 'memory-put-chatgpt');
     expect(find.text('Copy its answer first.'), findsOneWidget);
@@ -108,9 +166,12 @@ void main() {
   ) async {
     final (host, opened) = await _open(tester);
     await _press(tester, 'guest-agree');
-    expect(find.textContaining('Help me continue my work'), findsOneWidget);
+    expect(
+      find.textContaining('I want to continue in a different AI'),
+      findsOneWidget,
+    );
     await _press(tester, 'memory-copy');
-    expect(_copied, startsWith('Help me continue my work'));
+    expect(_copied, startsWith('I want to continue in a different AI'));
     expect(find.text('Copied'), findsOneWidget);
     await _press(tester, 'memory-go-chatgpt');
     await _press(tester, 'memory-go-claude');

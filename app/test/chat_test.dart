@@ -55,6 +55,9 @@ class FakeHost implements HostClient {
   /// Null from a program that cannot remember.
   List<Object?>? memory;
 
+  /// The programs that are asked what they kept, or were in vain.
+  List<Object?> recalls = const [];
+
   /// What is on this computer. Null from a program that cannot bring them.
   List<Skill>? skills;
 
@@ -88,6 +91,7 @@ class FakeHost implements HostClient {
       'turns': turns,
       'ways': ways,
       'memory': ?memory,
+      'recalls': recalls,
       'skills': ?skills?.where((one) => one.kept).length,
     },
   });
@@ -184,6 +188,13 @@ class FakeHost implements HostClient {
           'services': all,
         });
       case 'ControlMemory':
+        if (request['ask'] != null) {
+          recalls = [
+            ...recalls,
+            {'source': request['source'], 'state': 'working'},
+          ];
+          return _chat();
+        }
         final text = request['text']! as String;
         memory = [
           for (final one in memory!.cast<Map<String, Object?>>())

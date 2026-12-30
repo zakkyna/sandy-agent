@@ -586,7 +586,15 @@ impl Workspace {
                 replaces: way.replaces(&all).map(|old| old.how.clone()),
             })
             .collect();
+        for (source, text) in self.connection.recalled() {
+            self.store.remember(source, &text, self.clock.now())?;
+        }
         let memory = self.store.memory()?;
+        // Only who sits at the computer can ask its programs.
+        let recalls = match &*session.device {
+            "local" => self.connection.recalls(),
+            _ => Vec::new(),
+        };
         let skills = match &*session.device {
             "local" => Some((self.store.skills()?.len() + self.store.plugins()?.len()) as u32),
             _ => None,
@@ -606,6 +614,7 @@ impl Workspace {
             && schedules.is_empty()
             && ways.is_empty()
             && memory.is_empty()
+            && recalls.is_empty()
             && skills.is_none_or(|skills| skills == 0)
         {
             "0".into()
@@ -617,7 +626,7 @@ impl Workspace {
                 &search,
                 &schedules,
                 &ways,
-                &memory,
+                (&memory, &recalls),
                 &skills,
                 &tool_setups,
                 &simulated_sends,
@@ -636,6 +645,7 @@ impl Workspace {
             schedules,
             ways,
             memory: Some(memory),
+            recalls,
             skills,
             simulated_sends,
             send_held,
@@ -1101,6 +1111,19 @@ impl Workspace {
                     }
                     let now = self.clock.now();
                     match &request.id {
+                        _ if request.ask.is_some() => {
+                            let ask = request.ask.clone().unwrap_or_default();
+                            let alone = request.id.is_none() && request.text.is_empty();
+                            // It is this computer that is read.
+                            if session.device != "local"
+                                || !alone
+                                || ask.trim().is_empty()
+                                || ask.len() > 4_000
+                                || !self.connection.recall(request.source, ask)
+                            {
+                                return Err(RefusalCode::InvalidRequest);
+                            }
+                        }
                         Some(id) if request.text.is_empty() => self.store.forget_note(id, now)?,
                         Some(_) => return Err(RefusalCode::InvalidRequest),
                         None => self.store.remember(request.source, &request.text, now)?,

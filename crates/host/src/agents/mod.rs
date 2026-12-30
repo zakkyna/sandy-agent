@@ -3,9 +3,11 @@
 //! reads nothing from a profile.
 mod ask;
 mod catalog;
+mod recall;
 
 pub use ask::{Answer, Asked, ask, probe, research, researches};
 use catalog::{ADAPTERS, Adapter, SignIn};
+pub use recall::kept;
 use sandy_core::protocol_chat::Assistant;
 use sha2::{Digest, Sha256};
 use std::fs;

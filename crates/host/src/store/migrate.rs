@@ -111,6 +111,11 @@ const MIGRATIONS: &[(i64, &str, &str)] = &[
         "024-services.sql",
         include_str!("migrations/024-services.sql"),
     ),
+    (
+        25,
+        "025-memory-here.sql",
+        include_str!("migrations/025-memory-here.sql"),
+    ),
 ];
 
 pub(super) fn digest(text: &str) -> String {

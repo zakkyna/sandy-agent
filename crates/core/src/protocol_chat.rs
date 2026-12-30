@@ -32,6 +32,8 @@ pub struct ChatView {
     /// What Sandy remembers. Missing from a program that cannot.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub memory: Option<Vec<MemoryView>>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub recalls: Vec<RecallView>,
     /// How many skills Sandy has. Only who sits at the computer is told.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub skills: Option<u32>,
@@ -84,8 +86,31 @@ pub enum MemorySource {
     Claude,
     Gemini,
     Other,
+    /// What the program of the same maker on this computer kept.
+    ChatgptApp,
+    ClaudeApp,
+    GeminiApp,
     /// Sandy noted it from a request.
     Chat,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum RecallState {
+    Working,
+    /// It kept nothing here.
+    Nothing,
+    SignedOut,
+    Limit,
+    Failed,
+}
+
+/// A program that is telling what it kept of the person, or could not.
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct RecallView {
+    pub source: MemorySource,
+    pub state: RecallState,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]

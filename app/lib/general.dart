@@ -1644,6 +1644,7 @@ class GeneralScreenState extends State<GeneralScreen>
     MemorySource source,
     String text, {
     String? id,
+    String? ask,
   }) async {
     try {
       final reply = await widget.host!.exchange(
@@ -1652,6 +1653,7 @@ class GeneralScreenState extends State<GeneralScreen>
           source: source,
           text: text,
           id: id,
+          ask: ask,
         ),
       );
       if (!mounted || reply is! ChatReply) return false;
@@ -1666,6 +1668,21 @@ class GeneralScreenState extends State<GeneralScreen>
       MemoryPage(
         kept: _chat.memory ?? const [],
         first: first,
+        // Only who sits at the computer can ask its programs.
+        apps: [
+          if (_chat.skills != null)
+            for (final MapEntry(key: source, value: program)
+                in MemorySource.apps.entries)
+              for (final one in _chat.brain?.assistants ?? <AssistantView>[])
+                if (one.assistant == program &&
+                    one.state != AssistantState.missing &&
+                    one.state != AssistantState.signedOut)
+                  source,
+        ],
+        chosen: _chat.brain?.chosen ?? const [],
+        recalls: _chat.recalls,
+        logo: widget.settings.logo,
+        onAsk: (source, ask) => _keepMemory(source, '', ask: ask),
         clipboard: widget.ports.clipboard,
         onKeep: _keepMemory,
         onForget: _forgetNote,

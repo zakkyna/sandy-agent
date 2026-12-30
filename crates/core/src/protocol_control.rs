@@ -84,6 +84,10 @@ pub struct ControlMemory {
     pub operation: String,
     pub authority_generation: String,
     pub source: crate::protocol_chat::MemorySource,
+    /// Has the program of `source` on this computer answer this from what it kept
+    /// there, and keeps the answer. The text is empty.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ask: Option<String>,
     /// The note of Sandy to forget. Its text is empty.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub id: Option<String>,
