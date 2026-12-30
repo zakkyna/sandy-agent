@@ -46,7 +46,7 @@ A free allowance on a hosted endpoint can still require an account and send the 
 
 ## How to decide whether to ship
 
-1. Record the current choices on new bilingual requests and wrong-project, missing-input and unavailable-agent cases. Keep task families separate between development and evaluation.
+1. Record the current choices on new bilingual requests (Use U16) and on wrong-project (Misuse U09), missing-input and unavailable-agent cases (Fault). Keep task families separate between development and evaluation.
 2. In a replay with synthetic or authorized inputs, compare fixed rules, lexical search, E5 and a suitable decision model. Include a no-action response. Keep actual permissions and dispatch outside the experiment.
 3. Measure usable checked outcomes, unnecessary questions, missed clarifications, wrong recipients, time, total tokens and cost per successful revision. Include any extra model calls, startup costs and fallback attempts.
 4. Keep the simplest option that improves those outcomes. Stop a trial after an unauthorized effect, a changed original, a repeated action, an unapproved charge or an invented success. Apply the full [unseen exam](../SANDY-AGENT.md#9-the-exam) to a frozen product build before a readiness claim.

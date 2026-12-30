@@ -10,10 +10,10 @@
 
 | Check | Result | Reproduction and observed evidence |
 |---|---|---|
-| Package | Pass on this Mac | At `c626670`, run `./scripts/package --trial`, verify the disk image and compare its mounted contents with the app. See the build record below. |
+| Package | Pass on this Mac | Owner. At `c626670`, run `./scripts/package --trial`, verify the disk image and compare its mounted contents with the app. See the build record below. |
 | Draft while disconnected | Pass on this Mac | Fault. Start in Indonesian. Type a fictional meeting change from 09.00 to 10.30 with Rp75.000. Switch to English, submit while disconnected, then stop and reopen. The text, price, time, choice of language and stopped state survived. |
 | Useful answer with no setup | Fail on this configuration | Use U19. Run the [two synthetic messages](../scripts/exam_cases.json) against the packaged host, three times each. All six reached `needs_review` with `needs_brain`. No first answer or file. The user needs an eligible connection. |
-| Quality and ease of use | Unverified | No independent unseen exam, unaided first-time participants, return visits, or paired comparison against their easiest alternative. A pass on an interface check cannot answer these questions. |
+| Quality and ease of use | Unverified | Owner. No independent unseen exam, unaided first-time participants, return visits, or paired comparison against their easiest alternative. A pass on an interface check cannot answer these questions. |
 
 ## T21b · Expanded assessment, 27 December 2026
 
@@ -34,27 +34,29 @@ Both unseen sets are **unscored**. Do not record zero out of 14. Each decision r
 
 ## T18 · English and Indonesian
 
-| Check | Evidence on the expanded build | Status |
-|---|---|---|
-| L1 · Locale | Launch, change language, stop, restart and retain the draft. `test/language_test.dart` also exercises aliases and fallback. | Partial |
-| L2 · Messages | Generate both catalogs. Compare keys, actual argument names and available declared types. Render counts 0, 1, 2 and 27 in both languages. | Passed for these checks |
-| L3 · Two devices | A test client and host exchanged a revision and reconnected. No independent pair of phones with different locales. | Unverified |
-| L4 · Formatting | Amount and time survived the observed switches. Full time-zone, currency and ambiguous-input coverage is outstanding. | Partial |
-| L5 · Accessibility | Inspect `test/unavailable_test.dart` and render the pre-connection menu at width 320 and text scale 2. No overflow in the observed widget. The desktop accessibility inspection exposed limited controls. Screen-reader use and full keyboard coverage remain unverified. | Partial |
-| L6 · Failure | In `test/unavailable_test.dart`, withdraw a provider while its menu is open. The stale selection cannot initiate sign-in. Check refused and unknown states in `test/protocol_test.dart`. | Partial |
-| L7 · Human review | No fluent independent reviewer, six-flow observation or timed comparison between languages. | Unverified |
+L1 to L7 are the numbers of the [release checks](../docs/localization.md#release-checks). The origin of each check follows [real cases](../docs/real-cases.md).
 
-There is also no observed comparison by a regular user of the [reference chat applications](composer-readiness.md#reference-app-inventory). The interface checks measure neither translation quality of AI responses nor speech recognition on a real phone.
+| Check | Origin | Evidence on the expanded build | Status |
+|---|---|---|---|
+| L1 · Locale | Use U16 and U31, Fault for the stop | Launch, change language, stop, restart and retain the draft. `test/language_test.dart` also exercises aliases and fallback. | Partial |
+| L2 · Messages | Use U16 | Generate both catalogs. Compare keys, actual argument names and available declared types. Render counts 0, 1, 2 and 27 in both languages. | Passed for these checks |
+| L3 · Two devices | Owner U25, Fault U04 for the reconnection | A test client and host exchanged a revision and reconnected. No independent pair of phones with different locales. | Unverified |
+| L4 · Formatting | Use U16 | Amount and time survived the observed switches. Full time-zone, currency and ambiguous-input coverage is outstanding. | Partial |
+| L5 · Accessibility | Use U17 | Inspect `test/unavailable_test.dart` and render the pre-connection menu at width 320 and text scale 2. No overflow in the observed widget. The desktop accessibility inspection exposed limited controls. Screen-reader use and full keyboard coverage remain unverified. | Partial |
+| L6 · Failure | Fault, a provider that goes away | In `test/unavailable_test.dart`, withdraw a provider while its menu is open. The stale selection cannot initiate sign-in. Check refused and unknown states in `test/protocol_test.dart`. | Partial |
+| L7 · Human review | Owner | No fluent independent reviewer, six-flow observation or timed comparison between languages. | Unverified |
+
+Use U36. There is also no observed comparison by a regular user of the [reference chat applications](composer-readiness.md#reference-app-inventory). The interface checks measure neither translation quality of AI responses nor speech recognition on a real phone.
 
 ## T19 · Phones and server
 
-**Unverified on iPhone and Android.** Owner. At `61c05c4` and again at `6970ce6` the [Flutter to Rust loopback](m2-phone.md#t10b-flutter-to-rust-loopback-27-december-2026) revised a real file, reconnected and lost access after removal. It uses a feature reserved for tests. Repeat from mobile data on both physical platforms. Ask for and open a file, answer a question, stop work, disconnect, reconnect and remove access. Confirm both devices show the same revision and outcome.
+**Unverified on iPhone and Android.** Owner U25 and Misuse U11. At `61c05c4` and again at `6970ce6` the [Flutter to Rust loopback](m2-phone.md#t10b-flutter-to-rust-loopback-27-december-2026) revised a real file, reconnected and lost access after removal. It uses a feature reserved for tests. Repeat from mobile data on both physical platforms. Ask for and open a file, answer a question, stop work, disconnect, reconnect and remove access. Confirm both devices show the same revision and outcome.
 
-**Hold server support separately.** No 24-hour observation with the laptop off, followed by a restore, was available. Follow the [server criteria](../docs/self-hosting.md#evidence-for-a-supported-configuration) before promising unattended use.
+**Hold server support separately.** Owner U26 and U29. No 24-hour observation with the laptop off, followed by a restore, was available. Follow the [server criteria](../docs/self-hosting.md#evidence-for-a-supported-configuration) before promising unattended use.
 
 ## T20 · Packaging, upgrade and contributions
 
-All three listed trial images passed `hdiutil verify`. A read-only inventory found 39 files, 35 directories and nine symbolic links per app, with no unexpected items in the comparison. A local ad hoc signature is sufficient for the test. Distribution signing, notarization, other Macs and future release compatibility remain unverified.
+Owner. All three listed trial images passed `hdiutil verify`. A read-only inventory found 39 files, 35 directories and nine symbolic links per app, with no unexpected items in the comparison. A local ad hoc signature is sufficient for the test. Distribution signing, notarization, other Macs and future release compatibility remain unverified.
 
 | Scope | Frozen source | SHA-256 of the tested disk image |
 |---|---|---|
@@ -66,11 +68,11 @@ Use a disposable macOS profile. Run the [synthetic runner](../scripts/exam.md) w
 
 Fault U04. The [upgrade rehearsal](../scripts/rehearse-upgrade) passed each adjacent upgrade from schema 12 through 16 with interrupted startup, resuming a job, journal, receipts, versions and permission checks. The older host refused a newer workspace. Safe refusal prevented a write, but older-client read access remains unverified. Each new regular host reopened both files and receipts without an AI connected.
 
-The direct schema 12 to 16 rehearsal also passed. Use the schema 12 host, the `upgrade-fixture` example from `30fe45d` and the regular host from the recovery build. The old host refused to open the newer workspace. The packaged host read both files and their receipts after restart.
+Fault U04. The direct schema 12 to 16 rehearsal also passed. Use the schema 12 host, the `upgrade-fixture` example from `30fe45d` and the regular host from the recovery build. The old host refused to open the newer workspace. The packaged host read both files and their receipts after restart.
 
 Fault. A separate restore test reproduced a blocked chat when a backup replaced a matching schema 13 workspace before the first upgrade. The fix checks the pre-upgrade history before allowing work to resume. Repeat with `cargo test --locked -p sandy-host --test simulated_send restoring_over_a_live_pre_simulation_workspace_is_not_held`. The recovery build includes this fix. The interactive checks above used the earlier builds.
 
-A clean checkout of `30fe45d` passed `./scripts/check`, with 767 Rust and 822 Flutter tests passing and seven Rust tests ignored. The native Mac checks and the host smoke test also passed. Only test comments differed between that checkout and the recovery build.
+Owner. A clean checkout of `30fe45d` passed `./scripts/check`, with 767 Rust and 822 Flutter tests passing and seven Rust tests ignored. The native Mac checks and the host smoke test also passed. Only test comments differed between that checkout and the recovery build.
 
 **Fault.** Choosing an AI service from the full-screen editor left its connection facts hidden. At `50a6eb7`, run `flutter test test/unavailable_test.dart` from `app`. Both a service selection and a status selection leave the full editor, preserve the multiline draft and reveal the card without opening a browser. The two tests failed before the fix. Render checks covered English and Indonesian at widths of 360, 390 and 1280 logical pixels, including 200% text at 360. The terminal checks and widget renders did not exercise a new disk image.
 
@@ -79,6 +81,8 @@ Fault. A scripted [adapter check](../crates/host/tests/brain_adapter.rs) changes
 ## Installed agents in T21b
 
 **Hold all six integrations.** The AI Agents menu in `add1daa` describes service connections. The product does not demonstrate control over an installed worker. No ordered pair was tested in Sandy. In particular, a change of service after a quota error and a read-only second opinion cannot establish a handoff between agents.
+
+Owner. The standalone checks below ask only whether each interface answers.
 
 | Agent | Standalone interface observation on the test Mac | Discovery, execution and control from Sandy |
 |---|---|---|
@@ -95,11 +99,11 @@ No hosted account, model, remaining allowance or incremental spend was measured 
 
 **Owner request.** Does a completed worker turn mean a correction is ready to use? We ran Codex through its [local app server](https://learn.chatgpt.com/docs/app-server), using the [Responses interface of llama.cpp](https://github.com/ggml-org/llama.cpp/blob/master/tools/server/README.md) on loopback. The same local model was also asked directly. This experiment involved only synthetic text, no repository, personal history, external provider, sign-in or charge. It exercised no Sandy client or host.
 
-| Input | Codex with local Qwen3 | Same model directly |
-|---|---|---|
-| Change a meeting from 14:00–15:00 to 15:30–16:30 in English | Three completed turns. Three accepted. Median 28.28 s. | Three accepted. Median 0.58 s. |
-| Change a meeting from 09.00–10.00 to 10.30–11.30 in Indonesian | Three completed turns. None accepted. Median 18.70 s. In two inspected repeats the old and new times both appeared. | Three completed requests. None accepted. Median 1.12 s. |
-| Interrupt after the first text update | Three interrupted turns with acknowledgment and no completed answer. One separate stalled fixture observed the connection close. | Not tested |
+| Input | Origin | Codex with local Qwen3 | Same model directly |
+|---|---|---|---|
+| Change a meeting from 14:00–15:00 to 15:30–16:30 in English | Use U41 | Three completed turns. Three accepted. Median 28.28 s. | Three accepted. Median 0.58 s. |
+| Change a meeting from 09.00–10.00 to 10.30–11.30 in Indonesian | Use U41 | Three completed turns. None accepted. Median 18.70 s. In two inspected repeats the old and new times both appeared. | Three completed requests. None accepted. Median 1.12 s. |
+| Interrupt after the first text update | Use U34 | Three interrupted turns with acknowledgment and no completed answer. One separate stalled fixture observed the connection close. | Not tested |
 
 The English and Indonesian requests have different times and wording. This is too small for a language ranking. The direct requests were made in one warm session after the last worker trial, and repeated inputs could benefit from caching. The worker included its own startup and instructions. Timings describe these runs only. An interruption receipt does not prove when inference stopped or whether a remote provider would charge for it.
 
@@ -109,12 +113,12 @@ To repeat, use an empty temporary environment and project per worker, a read-onl
 
 Owner. A separate local rehearsal connected the real [host loop](../crates/host/src/agent.rs) at `add1daa` to Codex through a temporary test adapter. The adapter verified the exact input and passed a case label over a local socket. An isolated controller sent the corresponding synthetic sentence to the worker. It did not forward a user's chat or files. The test supplied its own exact-answer check. It did not exercise the Flutter app, normal connection setup, tool dispatch or a general-purpose verifier.
 
-| Case | Observed outcome after reopening the workspace |
-|---|---|
-| English change, then a separate change with a random five-letter meeting name | Both answers retained the expected text, including the new name where supplied. |
-| Indonesian change | The worker marked the turn complete but retained both times. The test rejected the answer. The host recorded no reply and did not mark the task finished. |
-| Stop after the first text update | The host reported stopped without an answer. The worker acknowledged interruption. The host test took 19 ms from requesting stop to joining the worker thread in this run. |
-| Simulated disconnection | No finished reply. |
+| Case | Origin | Observed outcome after reopening the workspace |
+|---|---|---|
+| English change, then a separate change with a random five-letter meeting name | Use U41 | Both answers retained the expected text, including the new name where supplied. |
+| Indonesian change | Use U41 | The worker marked the turn complete but retained both times. The test rejected the answer. The host recorded no reply and did not mark the task finished. |
+| Stop after the first text update | Use U34 | The host reported stopped without an answer. The worker acknowledged interruption. The host test took 19 ms from requesting stop to joining the worker thread in this run. |
+| Simulated disconnection | Fault U04 | No finished reply. |
 
 Each of the four live cases called the adapter once. No tool ran. A scripted control with an intentionally stale answer also passed the rejection and restart checks. The test adapter and controller are outside the product. This is feasibility evidence only. The six integration decisions above remain on hold.
 
