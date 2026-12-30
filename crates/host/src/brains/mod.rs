@@ -201,6 +201,7 @@ struct Inner {
     file: PathBuf,
     free_file: PathBuf,
     programs_file: PathBuf,
+    roles_file: PathBuf,
     usage_file: PathBuf,
     /// Wall clock for the persisted usage limits, in milliseconds since 1970.
     usage_time: Box<dyn Fn() -> u64 + Send + Sync>,
@@ -310,13 +311,16 @@ impl Connection {
         let programs_file = folder.join("programs.json");
         // Only the real services go with the real computer.
         let real = test.is_none() && openrouter == openrouter::BASE;
-        let programs = programs::Programs::load(&programs_file, real);
+        let roles_file = folder.join("roles.json");
+        let mut programs = programs::Programs::load(&programs_file, real);
+        programs.set_roles(&roles_file);
         let quota = load(&usage_file).ok();
         let connection = Self {
             inner: Arc::new(Inner {
                 file,
                 free_file,
                 programs_file,
+                roles_file,
                 usage_file,
                 usage_time: Box::new(usage_time),
                 openai,
@@ -465,9 +469,10 @@ impl Connection {
                 },
             );
         }
-        let (assistants, chosen) = {
+        let (assistants, chosen, roles) = {
             let programs = &self.inner.lock().programs;
-            (programs.seen(), programs.chosen().to_vec())
+            let chosen = programs.chosen().to_vec();
+            (programs.seen(), chosen, programs.roles())
         };
         BrainView {
             state: self.state(),
@@ -475,6 +480,7 @@ impl Connection {
             guest_offer: None,
             assistants,
             chosen,
+            roles,
         }
     }
 
@@ -500,7 +506,8 @@ impl Connection {
                 | BrainControl::Look
                 | BrainControl::Choose
                 | BrainControl::OpenSignIn
-                | BrainControl::Install => {}
+                | BrainControl::Install
+                | BrainControl::Roles => {}
                 BrainControl::Cancel => {
                     if let Some((_, cancel)) = self.inner.lock().attempt.take() {
                         cancel.store(true, Ordering::SeqCst);

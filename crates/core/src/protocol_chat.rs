@@ -43,6 +43,8 @@ pub struct ChatView {
     pub send_held: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tool_setups: Vec<ToolSetup>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub projects: Vec<ProjectView>,
     pub turns: Vec<Turn>,
 }
 
@@ -314,6 +316,9 @@ pub struct Doing {
     /// The service where the person has an account that it is done at.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub service: Option<String>,
+    /// The kind of work that the AI in `by` does on a project.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub role: Option<Role>,
 }
 
 /// Neighbours of one kind that went the same way are one step, so that one that
@@ -493,6 +498,115 @@ pub struct BrainView {
     /// Those the person chose. The first is asked first, the next stands in.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub chosen: Vec<Assistant>,
+    /// Who does which kind of work. Empty with fewer than two AI programs, as
+    /// there is nothing to divide then.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub roles: Vec<RoleView>,
+}
+
+/// A kind of work that Sandy hands to an AI program.
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[serde(rename_all = "snake_case")]
+pub enum Role {
+    Write,
+    Check,
+    Test,
+    Pictures,
+}
+
+impl Role {
+    pub const ALL: [Self; 4] = [Self::Write, Self::Check, Self::Test, Self::Pictures];
+}
+
+/// Who does it: the first one is asked first, the next stands in.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct RoleView {
+    pub role: Role,
+    pub order: Vec<Assistant>,
+}
+
+/// Something bigger that Sandy lets AI programs work on. They work in a copy, so
+/// nothing of the person's changes before they accept it.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ProjectView {
+    pub project_id: String,
+    /// The request that worked on it last. None for a folder that was only added.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub work_id: Option<String>,
+    pub name: String,
+    pub state: ProjectState,
+    /// The person's own folder. None for a new project that was never accepted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub folder: Option<String>,
+    /// What accepting it would change, of a long list the first ones.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<ProjectFile>,
+    pub changed: u32,
+    /// Who did what since it was last accepted, in that order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub done_by: Vec<DoneBy>,
+    /// None when there is nothing to open.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub door: Option<ProjectDoor>,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ProjectState {
+    /// Nothing waits for the person.
+    Idle,
+    /// An AI program is at work in the copy.
+    Working,
+    /// Changes wait to be accepted or cancelled.
+    Ready,
+    Accepted,
+    Cancelled,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+pub struct ProjectFile {
+    pub path: String,
+    pub change: Change,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum Change {
+    Added,
+    Changed,
+    Removed,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+pub struct DoneBy {
+    pub role: Role,
+    pub by: Assistant,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ProjectDoor {
+    Closed,
+    Opening,
+    Open,
+    /// It could not be started.
+    Failed,
+}
+
+/// Why the person's folder was left as it was.
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ProjectProblem {
+    /// The same files were changed there meanwhile.
+    Changed,
+    /// There is no folder at that place, or Sandy may not write there.
+    Folder,
+    /// Too much to copy.
+    TooBig,
+    /// An AI program is still at work on it.
+    Busy,
 }
 
 /// An AI program the person may have on this computer, signed in to their own
@@ -673,6 +787,8 @@ pub enum BrainControl {
     OpenSignIn,
     /// Open a window that installs the one named AI program and then its sign-in.
     Install,
+    /// Divide the work as `roles` says.
+    Roles,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -734,6 +850,9 @@ pub struct ControlBrain {
     /// `install`, one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub assistants: Option<Vec<Assistant>>,
+    /// Named with `roles`, each role at most once.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub roles: Option<Vec<RoleView>>,
 }
 
 #[derive(Deserialize)]

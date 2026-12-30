@@ -289,6 +289,9 @@ pub struct Web {
     /// it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub did: Option<String>,
+    /// The kind of work that the AI in `by` does on a project.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub role: Option<crate::protocol_chat::Role>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]

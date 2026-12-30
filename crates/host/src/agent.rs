@@ -7,12 +7,14 @@ mod guest_text;
 mod look;
 mod recall;
 pub(crate) use recall::{LOOK_BACK, REMEMBER};
+mod projects;
 mod research;
 mod review;
 mod services;
 mod simulation;
 mod skills;
 use crate::store::sends::TOOL as SIMULATE_SEND;
+pub(crate) use projects::SHOW_PROJECT;
 pub(crate) use services::USE_SERVICE;
 pub(crate) use skills::USE_SKILL;
 
@@ -1561,6 +1563,8 @@ impl Turn<'_> {
     fn at_ceiling(&self, calls: usize) -> bool {
         let most = if self.job.research {
             research::MAX_TIME_MS
+        } else if self.workspace.projects.touched(&self.job.id) {
+            projects::MAX_TIME_MS
         } else {
             MAX_TIME_MS
         };
@@ -1663,6 +1667,7 @@ impl Turn<'_> {
     ) -> Result<Step, Trouble> {
         let now = crate::local(self.workspace.clock.now()).to_string();
         let more = research::rules(specs).unwrap_or_default();
+        let more = more + projects::rules(specs).unwrap_or_default();
         let rules = format!("{RULES}\n{more}Today is {}.\n", &now[..10]);
         let mut notes = Vec::new();
         let planned = self.workspace.store.planned_for(&self.job.id);
@@ -1741,6 +1746,9 @@ impl Turn<'_> {
                 "These files of this chat are unreadable and not in the job folder: {}",
                 unread.join(", ")
             )));
+        }
+        if specs.iter().any(|tool| tool.name == projects::GIVE_WORK) {
+            notes.extend(self.projects_told());
         }
         if self.workspace.store.search() == Ok(SearchState::Off) {
             notes.push(Entry::Sandy(SEARCH_OFF.into()));
@@ -1992,6 +2000,9 @@ impl Turn<'_> {
         if !store.services()?.is_empty() {
             specs.extend(services::specs());
         }
+        if self.workspace.connection.works() {
+            specs.extend(projects::specs());
+        }
         if self.workspace.store.planned_for(&self.job.id)?.is_none() {
             specs.push(recall::remember_spec());
             if !self.workspace.store.send_held()? {
@@ -2132,7 +2143,7 @@ impl Turn<'_> {
                 Verdict::Run
                     if matches!(
                         &*row.call.tool,
-                        SCHEDULE | KEEP_WAY | REMEMBER | LOOK_BACK | USE_SKILL
+                        SCHEDULE | KEEP_WAY | REMEMBER | LOOK_BACK | USE_SKILL | SHOW_PROJECT
                     ) =>
                 {
                     let now = self.workspace.clock.now();
@@ -2147,9 +2158,16 @@ impl Turn<'_> {
                         REMEMBER => self.remember(&row.call)?,
                         LOOK_BACK => self.look_back(&row.call, paths)?,
                         USE_SKILL => self.use_skill(&row.call)?,
+                        SHOW_PROJECT => self.show_project(&row.call),
                         _ => self.offer(&row.call)?,
                     };
                     (outcome, Vec::new(), None)
+                }
+                Verdict::Run if row.call.tool == projects::GIVE_WORK => {
+                    let Some(came) = self.give_work(step, row)? else {
+                        return Ok(());
+                    };
+                    came
                 }
                 Verdict::Run if services::is_one(&row.call) => {
                     // Judged once more, so that nothing else runs than was judged.

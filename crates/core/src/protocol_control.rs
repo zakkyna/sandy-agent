@@ -134,6 +134,37 @@ pub struct ControlServices {
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
+pub enum ProjectControl {
+    /// Let Sandy work on the person's `folder`, in a copy.
+    Add,
+    /// Bring the changes into the person's folder. A new project goes into the
+    /// `folder` that is named.
+    Accept,
+    /// Throw the changes away.
+    Cancel,
+    /// Start it and show it in the browser of the computer.
+    Open,
+    Close,
+}
+
+/// What the person does with a project. It has no command id: what was accepted
+/// or cancelled is not done twice.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ControlProject {
+    pub protocol: ProtocolVersion,
+    pub operation: String,
+    pub authority_generation: String,
+    pub control: ProjectControl,
+    /// Named with everything but `add`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub folder: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
 pub enum ScheduleControl {
     On,
     Off,

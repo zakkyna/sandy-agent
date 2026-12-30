@@ -1,9 +1,11 @@
-//! One question to an AI program on this computer, and its words back. The
+//! One question to an AI program on this computer, and its words back. Asked, the
 //! program thinks and nothing more: every permission it asks for is refused, and
-//! a fence of macOS keeps it out of the person's own files. One process a
-//! question, ended with it.
+//! a fence of macOS keeps it out of the person's own files. At work on a project
+//! it does as it sees fit, in a tighter fence that lets it change nothing but that
+//! copy. One process a question, ended with it.
 use super::catalog::{Adapter, Speaks};
 use super::{Installation, adapter, node_folders};
+use crate::tools::confine;
 use nix::sys::signal::{Signal, killpg};
 use nix::unistd::Pid;
 use sandy_core::agent::{Trouble, Usage};
@@ -24,6 +26,8 @@ pub struct Asked<'a> {
     pub home: &'a Path,
     /// Sandy's own folder.
     pub closed: &'a Path,
+    /// The copy it works in, for a piece of work instead of a question.
+    pub project: Option<&'a Path>,
     pub limit: Duration,
 }
 
@@ -81,6 +85,71 @@ pub fn ask(asked: &Asked, prompt: &str, stopped: &dyn Fn() -> bool) -> Result<An
     }
 }
 
+/// Claude Code asks for each tool that is not named here, and nobody answers.
+const ALL_TOOLS: &str = "Bash,BashOutput,KillShell,Read,Edit,Write,NotebookEdit,Glob,Grep,WebFetch,WebSearch,Task,TodoWrite";
+
+/// Lets it do a piece of work in `asked.project` and gives its report. Its own
+/// sandbox is off, as macOS allows none within Sandy's.
+pub fn work(asked: &Asked, order: &str, stopped: &dyn Fn() -> bool) -> Result<Answer, Trouble> {
+    let adapter = adapter(asked.installation).ok_or(Trouble::Failed)?;
+    if asked.project.is_none() {
+        return Err(Trouble::Broken);
+    }
+    let until = Instant::now() + asked.limit;
+    match adapter.speaks {
+        Speaks::Acp { args, env } => {
+            // It thinks without tools, and works with them.
+            let mut args = args.to_vec();
+            args.retain(|arg| !arg.starts_with("--available-tools"));
+            let mut talk = Talk::start(asked, adapter, &args, env, until, stopped)?;
+            let session = talk.session()?;
+            talk.prompt(&session, order)
+        }
+        Speaks::Claude => {
+            let args = [
+                "-p",
+                "--output-format",
+                "stream-json",
+                "--verbose",
+                "--allowedTools",
+                ALL_TOOLS,
+                "--setting-sources",
+                "",
+                "--strict-mcp-config",
+                "--no-session-persistence",
+            ];
+            let (_, lines) = whole(asked, adapter, &args, &[], Some(order), until, stopped)?;
+            claude(ended(&lines)?)
+        }
+        Speaks::Codex => {
+            let args = [
+                "exec",
+                "--json",
+                "--ephemeral",
+                "--ignore-user-config",
+                "--ignore-rules",
+                "--skip-git-repo-check",
+                "--sandbox",
+                "danger-full-access",
+                "-c",
+                "approval_policy=\"never\"",
+                "-",
+            ];
+            let (_, lines) = whole(asked, adapter, &args, &[], Some(order), until, stopped)?;
+            codex(&lines)
+        }
+    }
+}
+
+/// The last word of Claude Code, of all the events it printed.
+fn ended(lines: &[String]) -> Result<&str, Trouble> {
+    let mut lines = lines.iter().rev();
+    lines
+        .find(|line| line.contains(r#""type":"result""#))
+        .map(String::as_str)
+        .ok_or(Trouble::Failed)
+}
+
 /// The name of a program that has a research of its own.
 pub fn researches(installation: &Installation) -> Option<&'static str> {
     match adapter(installation)?.speaks {
@@ -128,12 +197,7 @@ pub fn research(
     let until = Instant::now() + asked.limit;
     let prompt = format!("/deep-research {question}");
     let (_, lines) = whole(asked, adapter, &args, &env, Some(&prompt), until, stopped)?;
-    let end = lines
-        .iter()
-        .rev()
-        .find(|line| line.contains(r#""type":"result""#))
-        .ok_or(Trouble::Failed)?;
-    claude(end)
+    claude(ended(&lines)?)
 }
 
 /// Whether it can be used, asked without sending anything to an AI.
@@ -280,7 +344,7 @@ fn whole(
         return Err(Trouble::Broken);
     }
     let mut running =
-        Running::start(asked, adapter, args, env, input.is_none()).map_err(|_| Trouble::Failed)?;
+        Running::of(asked, adapter, args, env, input.is_none()).map_err(|_| Trouble::Failed)?;
     if let Some(mut stdin) = running.stdin.take()
         && let Some(input) = input
     {
@@ -296,18 +360,85 @@ fn whole(
     Ok((well, lines))
 }
 
+/// Where a program runs and what it reaches there.
+struct Ground<'a> {
+    home: &'a Path,
+    closed: &'a Path,
+    project: Option<&'a Path>,
+    /// What everything it starts for a project is found by.
+    mark: Option<PathBuf>,
+    own: &'a [&'a str],
+    path: OsString,
+}
+
+/// A project of the person's under way, as they see it in the browser.
+pub(crate) struct Served(Running);
+
+impl Served {
+    /// Starts it with `command`, in the same fence as the AI that made it and
+    /// without what belongs to that AI.
+    pub(crate) fn start(
+        project: &Path,
+        mark: &Path,
+        home: &Path,
+        closed: &Path,
+        command: &str,
+    ) -> io::Result<Self> {
+        let ground = Ground {
+            home,
+            closed,
+            project: Some(project),
+            mark: Some(confine::mark(mark)?),
+            own: &[],
+            path: search(home, None),
+        };
+        let shell = Path::new("/bin/zsh");
+        let mut running = Running::start(&ground, shell, &["-c", command], &[], false)?;
+        running.stdin.take();
+        Ok(Self(running))
+    }
+
+    pub(crate) fn runs(&mut self) -> bool {
+        // What it prints is for nobody.
+        while self.0.lines.try_recv().is_ok() {}
+        matches!(self.0.child.try_wait(), Ok(None))
+    }
+}
+
 /// A program under way. It ends when this is dropped, with all it started.
 struct Running {
     child: Child,
     stdin: Option<ChildStdin>,
     lines: Receiver<String>,
+    /// Where it works.
+    folder: PathBuf,
+    /// What everything that it started for a piece of work is found by.
+    mark: Option<PathBuf>,
     _work: tempfile::TempDir,
 }
 
 impl Running {
-    fn start(
+    fn of(
         asked: &Asked,
         adapter: &Adapter,
+        args: &[&str],
+        env: &[(&str, &str)],
+        errors: bool,
+    ) -> io::Result<Self> {
+        let ground = Ground {
+            home: asked.home,
+            closed: asked.closed,
+            project: asked.project,
+            mark: asked.project.map(confine::mark).transpose()?,
+            own: adapter.own,
+            path: search(asked.home, asked.installation.place.parent()),
+        };
+        Self::start(&ground, &asked.installation.path, args, env, errors)
+    }
+
+    fn start(
+        ground: &Ground,
+        program: &Path,
         args: &[&str],
         env: &[(&str, &str)],
         errors: bool,
@@ -315,40 +446,55 @@ impl Running {
         let folder = tempfile::Builder::new().prefix("sandy-ask-").tempdir()?;
         let work = folder.path().canonicalize()?;
         let place = |known: &str| match known.strip_prefix("~/") {
-            Some(rest) => asked.home.join(rest),
+            Some(rest) => ground.home.join(rest),
             None => PathBuf::from(known),
         };
-        let mut profile = String::from(FENCE);
+        let mut profile = String::from(match ground.project {
+            Some(_) => WORK_FENCE,
+            None => FENCE,
+        });
         let mut command = Command::new("/usr/bin/sandbox-exec");
         let mut set = |name: &str, value: &Path| {
             let mut pair = OsString::from(format!("{name}="));
             pair.push(value);
             command.arg("-D").arg(pair);
         };
-        set("HOME", asked.home);
+        // Without a slash at its end, as the rules add to it.
+        set("HOME", &ground.home.components().collect::<PathBuf>());
         set("WORK", &work);
-        set("CLOSED", asked.closed);
-        for (at, own) in adapter.own.iter().enumerate() {
+        set("CLOSED", ground.closed);
+        if let (Some(project), Some(mark)) = (ground.project, &ground.mark) {
+            set("PROJECT", project);
+            set("MARK", mark);
+            set("MARKS", mark.parent().unwrap_or(mark));
+        }
+        let what = match ground.project {
+            Some(_) => "file-read-data file-write*",
+            None => "file-write*",
+        };
+        for (at, own) in ground.own.iter().enumerate() {
             set(&format!("OWN{at}"), &place(own));
-            profile.push_str(&format!(
-                "(allow file-write* (subpath (param \"OWN{at}\")))\n"
-            ));
+            profile.push_str(&format!("(allow {what} (subpath (param \"OWN{at}\")))\n"));
         }
         let mut child = command
             .arg("-p")
             .arg(profile)
-            .arg(&asked.installation.path)
+            .arg(program)
             .args(args)
-            .current_dir(&work)
+            .current_dir(ground.project.unwrap_or(&work))
             // Nothing of Sandy's own surroundings, such as a key that is paid by
             // use, reaches it.
             .env_clear()
-            .env("HOME", asked.home)
+            .env("HOME", ground.home)
             .env("USER", whoami())
             .env("LOGNAME", whoami())
             .env("TMPDIR", &work)
+            .env("TMPPREFIX", work.join("zsh"))
+            .env("CLAUDE_CODE_TMPDIR", &work)
             .env("LANG", "en_US.UTF-8")
-            .env("PATH", search(asked))
+            .env("PATH", &ground.path)
+            // The person's own settings for it are out of reach.
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
             .envs(env.iter().copied())
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -371,6 +517,8 @@ impl Running {
             stdin: child.stdin.take(),
             child,
             lines,
+            folder: ground.project.unwrap_or(&work).to_path_buf(),
+            mark: ground.mark.clone(),
             _work: folder,
         })
     }
@@ -407,6 +555,10 @@ impl Drop for Running {
         }
         let _ = killpg(group, Signal::SIGKILL);
         let _ = self.child.wait();
+        // A server that it left running in a group of its own.
+        if let Some(mark) = &self.mark {
+            confine::sweep(mark);
+        }
     }
 }
 
@@ -461,6 +613,48 @@ const FENCE: &str = r#"(version 1)
   (subpath (string-append (param "HOME") "/Library/Logs")))
 "#;
 
+/// It may read what programs need and the copy it works in, nothing else of the
+/// person's, and change that copy alone. It can open no other app, and Chrome only
+/// without a window: that keeps its lock in the folder for passing files.
+const WORK_FENCE: &str = r#"(version 1)
+(allow default)
+(deny file-read-data
+  (subpath (param "HOME"))
+  (subpath "/Volumes")
+  (subpath (param "CLOSED"))
+  (subpath (param "MARKS")))
+(allow file-read-data
+  (literal (param "HOME"))
+  (literal (param "MARK"))
+  (subpath (string-append (param "HOME") "/.agents"))
+  (subpath (string-append (param "HOME") "/.cache"))
+  (subpath (string-append (param "HOME") "/.local"))
+  (subpath (string-append (param "HOME") "/.npm"))
+  (subpath (string-append (param "HOME") "/.nvm"))
+  (subpath (string-append (param "HOME") "/.volta"))
+  (subpath (string-append (param "HOME") "/.bun"))
+  (subpath (string-append (param "HOME") "/.cargo"))
+  (subpath (string-append (param "HOME") "/.rustup"))
+  (subpath (string-append (param "HOME") "/Library/Caches"))
+  (subpath (string-append (param "HOME") "/Library/Keychains"))
+  (subpath (string-append (param "HOME") "/Library/Preferences")))
+(deny file-write*)
+(allow file-write*
+  (subpath "/dev")
+  (subpath (string-append (param "HOME") "/.cache"))
+  (subpath (string-append (param "HOME") "/.npm"))
+  (subpath (string-append (param "HOME") "/Library/Caches"))
+  (subpath (string-append (param "HOME") "/Library/Keychains"))
+  (subpath (string-append (param "HOME") "/Library/Logs")))
+(allow file-read-data file-write*
+  (subpath (param "WORK"))
+  (subpath (param "PROJECT"))
+  (regex #"^/private/var/folders/[^/]+/[^/]+/[TC]/\.?(com\.google\.Chrome|org\.chromium\.Chromium)"))
+(deny lsopen)
+(deny appleevent-send)
+(deny job-creation)
+"#;
+
 fn whoami() -> String {
     nix::unistd::User::from_uid(nix::unistd::geteuid())
         .ok()
@@ -471,17 +665,11 @@ fn whoami() -> String {
 
 /// Where a program that is a script finds its interpreter. An app started from
 /// the Dock is told of none of these.
-fn search(asked: &Asked) -> OsString {
-    let mut folders: Vec<PathBuf> = asked
-        .installation
-        .place
-        .parent()
-        .map(Path::to_path_buf)
-        .into_iter()
-        .collect();
+fn search(home: &Path, beside: Option<&Path>) -> OsString {
+    let mut folders: Vec<PathBuf> = beside.map(Path::to_path_buf).into_iter().collect();
     folders.extend(["/opt/homebrew/bin", "/usr/local/bin"].map(PathBuf::from));
-    folders.extend(node_folders(asked.home, Path::new("/")));
-    folders.extend([".volta/bin", ".bun/bin"].map(|own| asked.home.join(own)));
+    folders.extend(node_folders(home, Path::new("/")));
+    folders.extend([".volta/bin", ".bun/bin"].map(|own| home.join(own)));
     folders.extend(["/usr/bin", "/bin", "/usr/sbin", "/sbin"].map(PathBuf::from));
     std::env::join_paths(folders).unwrap_or_else(|_| "/usr/bin:/bin".into())
 }
@@ -495,6 +683,8 @@ struct Talk<'a> {
     /// How it signs in by itself with what it already has.
     signs_in: Option<String>,
     said: String,
+    /// It works in a copy, where it may do as it sees fit.
+    works: bool,
 }
 
 impl<'a> Talk<'a> {
@@ -506,8 +696,7 @@ impl<'a> Talk<'a> {
         until: Instant,
         stopped: &'a dyn Fn() -> bool,
     ) -> Result<Self, Trouble> {
-        let running =
-            Running::start(asked, adapter, args, env, false).map_err(|_| Trouble::Failed)?;
+        let running = Running::of(asked, adapter, args, env, false).map_err(|_| Trouble::Failed)?;
         let mut talk = Self {
             running,
             until,
@@ -515,6 +704,7 @@ impl<'a> Talk<'a> {
             last: 0,
             signs_in: None,
             said: String::new(),
+            works: asked.project.is_some(),
         };
         // It is offered no files and no terminal of ours.
         let about = talk.call(
@@ -529,10 +719,9 @@ impl<'a> Talk<'a> {
         Ok(talk)
     }
 
-    /// A new conversation in an empty folder.
+    /// A new conversation in the folder it works in, or in an empty one.
     fn session(&mut self) -> Result<String, Trouble> {
-        let folder = self.running._work.path().canonicalize();
-        let folder = folder.map_err(|_| Trouble::Failed)?;
+        let folder = &self.running.folder;
         let new = json!({"cwd":folder,"mcpServers":[]});
         let session = match self.call("session/new", new.clone()) {
             Err(Trouble::SignedOut) if self.signs_in.is_some() => {
@@ -573,7 +762,8 @@ impl<'a> Talk<'a> {
             .map_err(|_| Trouble::Failed)
     }
 
-    /// Asks and waits for the answer, refusing whatever is asked meanwhile.
+    /// Asks and waits for the answer. Whatever is asked meanwhile is refused, or
+    /// allowed at work.
     fn call(&mut self, method: &str, params: Value) -> Result<Value, Trouble> {
         if (self.stopped)() {
             return Err(Trouble::Broken);
@@ -595,8 +785,7 @@ impl<'a> Talk<'a> {
                     }
                 }
                 Some(asks) if !message["id"].is_null() => {
-                    let reply = refusal(asks, &message["params"]);
-                    let mut reply = reply;
+                    let mut reply = reply(asks, &message["params"], self.works);
                     reply["id"] = message["id"].clone();
                     self.send(reply)?;
                 }
@@ -619,21 +808,23 @@ impl<'a> Talk<'a> {
 }
 
 /// No to everything it asks for: Sandy's own tools do the work, under the
-/// permissions the person gave Sandy.
-fn refusal(method: &str, params: &Value) -> Value {
+/// permissions the person gave Sandy. At work in a copy it is a yes, this once:
+/// what it can reach is for the fence to say.
+fn reply(method: &str, params: &Value, works: bool) -> Value {
     if method != "session/request_permission" {
         return json!({"error":{"code":-32601,"message":"Not offered"}});
     }
-    let no = params["options"]
+    let wanted = if works { "allow" } else { "reject" };
+    let option = params["options"]
         .as_array()
         .into_iter()
         .flatten()
         .find(|option| {
             option["kind"]
                 .as_str()
-                .is_some_and(|kind| kind.starts_with("reject"))
+                .is_some_and(|kind| kind.starts_with(wanted))
         });
-    let outcome = match no {
+    let outcome = match option {
         Some(option) => json!({"outcome":"selected","optionId":option["optionId"]}),
         None => json!({"outcome":"cancelled"}),
     };
@@ -650,15 +841,20 @@ mod tests {
         let options = json!({"options":[
             {"optionId":"yes","kind":"allow_once"},{"optionId":"no","kind":"reject_once"}]});
         assert_eq!(
-            refusal("session/request_permission", &options),
+            reply("session/request_permission", &options, false),
             json!({"result":{"outcome":{"outcome":"selected","optionId":"no"}}})
+        );
+        // Use: it works in a copy and asks whether it may write a file there.
+        assert_eq!(
+            reply("session/request_permission", &options, true),
+            json!({"result":{"outcome":{"outcome":"selected","optionId":"yes"}}})
         );
         let only_yes = json!({"options":[{"optionId":"yes","kind":"allow_always"}]});
         assert_eq!(
-            refusal("session/request_permission", &only_yes),
+            reply("session/request_permission", &only_yes, false),
             json!({"result":{"outcome":{"outcome":"cancelled"}}})
         );
-        assert!(refusal("fs/read_text_file", &json!({}))["error"].is_object());
+        assert!(reply("fs/read_text_file", &json!({}), true)["error"].is_object());
     }
 
     // Fault: the allowance of an account is used up, seen on 28 December 2026.

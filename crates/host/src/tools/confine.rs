@@ -64,7 +64,7 @@ pub(super) struct Ran {
 }
 
 /// A folder of Sandy's own in the temporary directory. No script can reach it.
-pub(super) fn private_folder(name: &str) -> io::Result<PathBuf> {
+pub(crate) fn private_folder(name: &str) -> io::Result<PathBuf> {
     let folder = std::env::temp_dir().join(name);
     let _ = DirBuilder::new().mode(0o700).create(&folder);
     let found = fs::symlink_metadata(&folder)?;
@@ -77,7 +77,7 @@ pub(super) fn private_folder(name: &str) -> io::Result<PathBuf> {
 /// A file that only the processes of this folder's sandbox may read. The same
 /// folder gives the same mark, so leftovers of a killed program are found again.
 /// It and its twin must exist, or the question about them means nothing.
-pub(super) fn mark(folder: &Path) -> io::Result<PathBuf> {
+pub(crate) fn mark(folder: &Path) -> io::Result<PathBuf> {
     let digest = Sha256::digest(folder.as_os_str().as_encoded_bytes());
     let hex: String = digest[..16].iter().map(|b| format!("{b:02x}")).collect();
     let mark = private_folder("sandy-marks")?.join(hex);
@@ -116,7 +116,7 @@ fn running() -> Vec<libc::pid_t> {
 /// Ends everything that runs under this mark, also what left its process group
 /// or started a session of its own: the sandbox stays with every descendant.
 /// False when something still runs after all that.
-pub(super) fn sweep(mark: &Path) -> bool {
+pub(crate) fn sweep(mark: &Path) -> bool {
     let name = |path: &Path| CString::new(path.as_os_str().as_encoded_bytes());
     let (Ok(ours), Ok(other)) = (name(mark), name(&twin(mark))) else {
         return false;

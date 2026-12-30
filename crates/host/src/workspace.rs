@@ -1,6 +1,7 @@
 use crate::brains::http::Url;
 use crate::brains::{Connect, Connection};
 use crate::files::artifacts::{Files, private_dir};
+use crate::projects::Projects;
 use crate::services::Services;
 use crate::store::{Response, Store};
 use crate::tools::search::READERS;
@@ -16,10 +17,10 @@ use sandy_core::protocol::{
     decode_request,
 };
 use sandy_core::protocol_chat::{
-    BrainControl, BrainState, ChatView, ControlReview, PluginView, ReviewControl, SearchView,
-    ServiceView, SkillView,
+    BrainControl, BrainState, ChatView, ControlReview, PluginView, ProjectProblem, ReviewControl,
+    SearchView, ServiceView, SkillView,
 };
-use sandy_core::protocol_control::ServiceControl;
+use sandy_core::protocol_control::{ControlProject, ProjectControl, ServiceControl};
 use sandy_core::work::state::WorkState;
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
@@ -76,8 +77,9 @@ pub struct Workspace {
     pub(crate) writing: Writing,
     /// Counts what the work loop should look at again.
     signal: Arc<Signal>,
-    connection: Connection,
+    pub(crate) connection: Connection,
     pub(crate) services: Services,
+    pub(crate) projects: Projects,
     pub(crate) reviewer: Connection,
     review_lock: Mutex<()>,
     /// Where each job has its folder.
@@ -272,6 +274,11 @@ fn open(
     let connection = connect(&brain, Box::new(move || raise(&changed)))?;
     let changed = Arc::clone(&signal);
     let services = Services::open(&brain, Box::new(move || raise(&changed)));
+    let changed = Arc::clone(&signal);
+    let projects = Projects::open(
+        directory.join("projects"),
+        Box::new(move || raise(&changed)),
+    )?;
     let folder = brain.join("review");
     private_dir(&folder)?;
     let changed = Arc::clone(&signal);
@@ -292,6 +299,7 @@ fn open(
         signal,
         connection,
         services,
+        projects,
         reviewer,
         review_lock: Mutex::new(()),
         jobs,
@@ -311,6 +319,7 @@ impl Workspace {
     }
     pub fn close(&self) {
         self.closed.store(true, Ordering::SeqCst);
+        self.projects.close_all();
         self.signal();
     }
     fn signal(&self) {
@@ -462,9 +471,28 @@ impl Workspace {
         Ok(all.into_iter().map(view).collect())
     }
 
+    fn control_project(&self, request: &ControlProject) -> Result<(), ProjectProblem> {
+        let folder = request.folder.as_deref().map(Path::new);
+        let id = request.project_id.as_deref().unwrap_or_default();
+        match (request.control, folder) {
+            (ProjectControl::Add, Some(folder)) => self.projects.add(folder, self.ids.as_ref()),
+            (ProjectControl::Add, None) => Err(ProjectProblem::Folder),
+            (ProjectControl::Accept, to) => self.projects.accept(id, to),
+            (ProjectControl::Cancel, _) => self.projects.cancel(id),
+            (ProjectControl::Open, _) => self.projects.show(id, self.connection.home()),
+            (ProjectControl::Close, _) => {
+                self.projects.close(id);
+                Ok(())
+            }
+        }
+    }
+
     #[doc(hidden)]
     pub fn set_browser(&self, browser: impl Fn(&str) -> io::Result<()> + Send + Sync + 'static) {
-        self.services.set_browser(browser);
+        let browser = Arc::new(browser);
+        let same = Arc::clone(&browser);
+        self.projects.set_browser(move |what| same(what));
+        self.services.set_browser(move |address| browser(address));
     }
 
     /// The same for plugins.
@@ -603,6 +631,7 @@ impl Workspace {
             "local" => Some((self.store.skills()?.len() + self.store.plugins()?.len()) as u32),
             _ => None,
         };
+        let projects = self.projects.views();
         // A device compares revisions to see whether its view changed.
         let tool_setups = self.store.tool_setups(&channel_id)?;
         let (simulated_sends, send_held) = self.store.simulations(&channel_id)?;
@@ -610,6 +639,7 @@ impl Workspace {
             && simulated_sends.is_empty()
             && !send_held
             && tool_setups.is_empty()
+            && projects.is_empty()
             && brain.state == (BrainState::Missing { problem: None })
             && brain.assistants.as_ref().is_none_or(Vec::is_empty)
             && brain.chosen.is_empty()
@@ -632,7 +662,7 @@ impl Workspace {
                 &ways,
                 (&memory, &recalls),
                 &skills,
-                &tool_setups,
+                (&tool_setups, &projects),
                 &simulated_sends,
                 send_held,
             ))
@@ -654,6 +684,7 @@ impl Workspace {
             simulated_sends,
             send_held,
             tool_setups,
+            projects,
             turns,
         })
     }
@@ -894,6 +925,7 @@ impl Workspace {
                                 | BrainControl::Choose
                                 | BrainControl::OpenSignIn
                                 | BrainControl::Install
+                                | BrainControl::Roles
                         );
                         // What is on this computer is for who sits at it.
                         if programs && session.device != "local" {
@@ -904,6 +936,15 @@ impl Workspace {
                             return Reply::Brain {
                                 protocol: PROTOCOL,
                                 brain: self.connection.view(),
+                            };
+                        }
+                        if let Some(roles) = request.roles {
+                            return match self.connection.divide(roles) {
+                                Ok(()) => Reply::Brain {
+                                    protocol: PROTOCOL,
+                                    brain: self.connection.view(),
+                                },
+                                Err(_) => Reply::refused(RefusalCode::StorageUnavailable),
                             };
                         }
                         let one = request.assistants.iter().flatten().next().copied();
@@ -1176,6 +1217,24 @@ impl Workspace {
                     Ok(services) => Reply::Services {
                         protocol: PROTOCOL,
                         services,
+                    },
+                    Err(code) => Reply::refused(code),
+                }
+            }
+            Ok(Request::ControlProject(request)) => {
+                let allowed = self
+                    .store
+                    .authorize(session, &request.authority_generation)
+                    // The folder and the browser are those of this computer.
+                    .and_then(|()| match &*session.device {
+                        "local" => Ok(()),
+                        _ => Err(RefusalCode::Unavailable),
+                    });
+                match allowed {
+                    Ok(()) => Reply::Projects {
+                        protocol: PROTOCOL,
+                        problem: self.control_project(&request).err(),
+                        projects: self.projects.views(),
                     },
                     Err(code) => Reply::refused(code),
                 }

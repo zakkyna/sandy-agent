@@ -1,7 +1,7 @@
 //! The general tools. Everything they touch lies in the folder of one job.
 mod compare;
 #[cfg(target_os = "macos")]
-mod confine;
+pub(crate) mod confine;
 #[cfg(target_os = "macos")]
 mod maker;
 mod office;

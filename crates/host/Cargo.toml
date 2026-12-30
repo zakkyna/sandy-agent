@@ -31,6 +31,7 @@ signal-hook = "0.4.6"
 tempfile = "3.27.0"
 zip = { version = "9.10.1", default-features = false, features = ["deflate"] }
 quick-xml = "0.43.0"
+ignore = "0.4.35"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 core-foundation-sys = "0.8"

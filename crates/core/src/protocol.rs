@@ -36,6 +36,7 @@ pub enum Request {
     ControlMemory(Box<crate::protocol_control::ControlMemory>),
     ControlSkills(Box<crate::protocol_control::ControlSkills>),
     ControlServices(Box<crate::protocol_control::ControlServices>),
+    ControlProject(Box<crate::protocol_control::ControlProject>),
     ForgetRequest(Box<crate::protocol_control::ForgetRequest>),
     ControlBrain(Box<ControlBrain>),
     ControlReview(Box<ControlReview>),
@@ -242,6 +243,10 @@ pub struct GetReceipt {
     pub command_id: String,
 }
 
+fn twice<T: PartialEq>(named: &[T]) -> bool {
+    let mut each = named.iter().enumerate();
+    each.any(|(at, one)| named[..at].contains(one))
+}
 pub(crate) fn valid_id(s: &str) -> bool {
     (1..=128).contains(&s.len()) && s.bytes().all(|b| (0x21..=0x7e).contains(&b))
 }
@@ -368,6 +373,14 @@ pub enum Reply {
     Services {
         protocol: ProtocolVersion,
         services: Vec<crate::protocol_chat::ServiceView>,
+    },
+    /// The projects after what was asked, and why it was not done.
+    #[serde(rename = "ok")]
+    Projects {
+        protocol: ProtocolVersion,
+        projects: Vec<crate::protocol_chat::ProjectView>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        problem: Option<crate::protocol_chat::ProjectProblem>,
     },
     #[serde(rename = "ok")]
     Phones {
@@ -750,6 +763,29 @@ pub fn decode_request(bytes: &[u8]) -> Result<Request, RefusalCode> {
             }
             Ok(Request::ControlServices(Box::new(request)))
         }
+        "ControlProject" => {
+            use crate::protocol_control::{ControlProject, ProjectControl};
+            let request: ControlProject =
+                serde_json::from_value(value).map_err(|_| RefusalCode::InvalidRequest)?;
+            let adds = request.control == ProjectControl::Add;
+            let named = request.folder.is_some();
+            if !valid_id(&request.authority_generation)
+                || request
+                    .project_id
+                    .as_deref()
+                    .is_some_and(|id| !valid_id(id))
+                || request.project_id.is_none() != adds
+                || adds && !named
+                || named && !adds && request.control != ProjectControl::Accept
+                || request
+                    .folder
+                    .as_deref()
+                    .is_some_and(|path| !path.starts_with('/') || path.len() > 4096)
+            {
+                return Err(RefusalCode::InvalidRequest);
+            }
+            Ok(Request::ControlProject(Box::new(request)))
+        }
         "ControlSearch" => {
             let request: crate::protocol_control::ControlSearch =
                 serde_json::from_value(value).map_err(|_| RefusalCode::InvalidRequest)?;
@@ -818,11 +854,11 @@ pub fn decode_request(bytes: &[u8]) -> Result<Request, RefusalCode> {
                 || (!named && request.with.is_some())
                 || request.assistants.is_some() != (one || request.control == BrainControl::Choose)
                 || (one && request.assistants.as_ref().map(Vec::len) != Some(1))
-                || request.assistants.as_ref().is_some_and(|named| {
-                    named
-                        .iter()
-                        .enumerate()
-                        .any(|(at, one)| named[..at].contains(one))
+                || request.assistants.as_deref().is_some_and(twice)
+                || request.roles.is_some() != (request.control == BrainControl::Roles)
+                || request.roles.as_ref().is_some_and(|roles| {
+                    let named: Vec<_> = roles.iter().map(|of| of.role).collect();
+                    twice(&named) || roles.iter().any(|of| twice(&of.order))
                 })
             {
                 return Err(RefusalCode::InvalidRequest);

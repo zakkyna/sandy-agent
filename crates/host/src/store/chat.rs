@@ -1,6 +1,6 @@
 //! The chat as the person sees it.
 use super::*;
-use crate::agent::{KEEP_WAY, LOOK_BACK, REMEMBER, SCHEDULE, USE_SKILL, WAIT};
+use crate::agent::{KEEP_WAY, LOOK_BACK, REMEMBER, SCHEDULE, SHOW_PROJECT, USE_SKILL, WAIT};
 use crate::names::one_name;
 use crate::store::journal::{COMPARE, FOUND, LEFT_OUT, LOOKED, NO_CLOSING, SINCE};
 use crate::store::questions::{add, open_questions, sent, sources, web_view};
@@ -85,7 +85,8 @@ fn own_tools() -> String {
         WAIT,
         REMEMBER,
         LOOK_BACK,
-        USE_SKILL
+        USE_SKILL,
+        SHOW_PROJECT
     ])
     .to_string()
 }
@@ -216,6 +217,7 @@ fn doing(kind: Kind, files: &[String], web: Web) -> Doing {
         research: web.question.is_some(),
         by: web.by,
         service: web.service,
+        role: web.role,
     }
 }
 
@@ -271,6 +273,7 @@ fn finished(db: &Connection, work: &str) -> Result<Vec<FinishedStep>, RefusalCod
                 Some((last, all))
                     if last.what.kind == kind
                         && last.failed == failed
+                        && (last.what.role, &last.what.by) == (web.role, &web.by)
                         && !last.what.research
                         && web.question.is_none() =>
                 {

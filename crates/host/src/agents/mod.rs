@@ -5,7 +5,8 @@ mod ask;
 mod catalog;
 mod recall;
 
-pub use ask::{Answer, Asked, ask, probe, research, researches};
+pub(crate) use ask::Served;
+pub use ask::{Answer, Asked, ask, probe, research, researches, work};
 use catalog::{ADAPTERS, Adapter, SignIn};
 pub use recall::kept;
 use sandy_core::protocol_chat::Assistant;

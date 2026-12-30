@@ -8,6 +8,7 @@ use crate::store::AT_MOST;
 use sandy_core::agent::{Call, Entry, Step, ToolSpec, Trouble};
 use sandy_core::protocol_chat::{
     Assistant, AssistantCost, AssistantState, AssistantView, MemorySource, RecallState, RecallView,
+    Role, RoleView,
 };
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -24,6 +25,8 @@ const STEP: Duration = Duration::from_secs(600);
 const RESEARCH: Duration = Duration::from_secs(30 * 60);
 /// It reads its notes and writes one list.
 const RECALL: Duration = Duration::from_secs(300);
+/// Building something takes a while.
+const WORK: Duration = Duration::from_secs(60 * 60);
 const PROBE: Duration = Duration::from_secs(45);
 
 #[derive(Default)]
@@ -32,6 +35,9 @@ pub(super) struct Programs {
     /// have no such computer.
     computer: Option<(PathBuf, PathBuf)>,
     chosen: Vec<Assistant>,
+    /// How the person divides the work. A role that is not named here has the
+    /// order of the list.
+    roles: Vec<RoleView>,
     /// What the person is told of each.
     seen: Option<Vec<AssistantView>>,
     /// Each recognised program with the mark of its file at that time.
@@ -63,6 +69,40 @@ impl Programs {
                 .unwrap_or_default(),
             ..Self::default()
         }
+    }
+
+    pub(super) fn set_roles(&mut self, file: &Path) {
+        let read = fs::read(file).ok();
+        self.roles = read
+            .and_then(|text| serde_json::from_slice(&text).ok())
+            .unwrap_or_default();
+    }
+
+    /// Who does this kind of work, the first one first. Who writes checks last,
+    /// so that somebody else looks at it, unless the person divides it otherwise.
+    fn order(&self, role: Role) -> Vec<Assistant> {
+        let set = self.roles.iter().find(|of| of.role == role);
+        let mut order = set.map(|of| of.order.clone()).unwrap_or_default();
+        order.retain(|one| self.chosen.contains(one));
+        let mut others = self.chosen.clone();
+        if set.is_none() && role == Role::Check {
+            let writer = self.order(Role::Write).into_iter().next();
+            others.sort_by_key(|one| Some(*one) == writer);
+        }
+        others.retain(|one| !order.contains(one));
+        order.extend(others);
+        order
+    }
+
+    pub(super) fn roles(&self) -> Vec<RoleView> {
+        if self.chosen.len() < 2 {
+            return Vec::new();
+        }
+        let of = |role| RoleView {
+            role,
+            order: self.order(role),
+        };
+        Role::ALL.map(of).into()
     }
 
     pub(super) fn chosen(&self) -> &[Assistant] {
@@ -141,6 +181,7 @@ impl Connection {
                             installation,
                             home: &home,
                             closed: &closed,
+                            project: None,
                             limit: PROBE,
                         });
                         inner.lock().programs.tell(*assistant, state, Some(cost));
@@ -287,6 +328,34 @@ impl Connection {
         Ok(())
     }
 
+    /// Divides the work like this from now on.
+    pub fn divide(&self, roles: Vec<RoleView>) -> io::Result<()> {
+        super::persist(&self.inner.roles_file, &roles)?;
+        self.inner.lock().programs.roles = roles;
+        (self.inner.changed)();
+        Ok(())
+    }
+
+    /// Whether an AI program can work on something for Sandy.
+    pub(crate) fn works(&self) -> bool {
+        let programs = &self.inner.lock().programs;
+        programs.computer.is_some() && !programs.chosen.is_empty()
+    }
+
+    /// Lets the one whose role it is do a piece of work in `project`, or the next
+    /// one when it cannot. `began` is told who starts, and whether another one
+    /// began before.
+    pub(crate) fn work(
+        &self,
+        role: Role,
+        project: &Path,
+        writer: Option<Assistant>,
+        began: &dyn Fn(Assistant, bool) -> String,
+        stopped: &dyn Fn() -> bool,
+    ) -> Result<(Assistant, String), Trouble> {
+        self.inner.work(role, project, writer, began, stopped)
+    }
+
     /// Where the person's own skills are looked for.
     pub(crate) fn home(&self) -> Option<PathBuf> {
         self.inner.home()
@@ -413,6 +482,7 @@ impl Inner {
             installation: &installation,
             home: &self.home().ok_or(Trouble::NeedsBrain)?,
             closed: &self.own_folder(),
+            project: None,
             limit: RESEARCH,
         };
         let stopped = || stopped() || !self.is_chosen(one);
@@ -438,6 +508,7 @@ impl Inner {
             installation: &installation,
             home: &home,
             closed: &self.own_folder(),
+            project: None,
             limit: RECALL,
         };
         let prompt = format!("{ask}\n\n{KEPT}\n\n{kept}");
@@ -451,6 +522,81 @@ impl Inner {
             return Err(RecallState::Nothing);
         }
         Ok(whole_lines(text))
+    }
+
+    fn work(
+        &self,
+        role: Role,
+        project: &Path,
+        writer: Option<Assistant>,
+        began: &dyn Fn(Assistant, bool) -> String,
+        stopped: &dyn Fn() -> bool,
+    ) -> Result<(Assistant, String), Trouble> {
+        let home = self.home().ok_or(Trouble::NeedsBrain)?;
+        // All that Sandy keeps, also its other projects.
+        let mut closed = self.own_folder();
+        closed.pop();
+        let mut why = None;
+        let mut before: Vec<Assistant> = Vec::new();
+        loop {
+            let next = {
+                let programs = &self.lock().programs;
+                let mut left = programs.order(role);
+                left.retain(|one| !before.contains(one));
+                let set = programs.roles.iter().any(|of| of.role == role);
+                // Who stood in for the writer does not check its own work.
+                let own = |one: &Assistant| role == Role::Check && !set && writer == Some(*one);
+                left.into_iter()
+                    .min_by_key(|one| (programs.last.contains(one), own(one)))
+            };
+            let Some(one) = next else {
+                break;
+            };
+            if stopped() {
+                return Err(Trouble::Broken);
+            }
+            let again = !before.is_empty();
+            before.push(one);
+            let Some(installation) = self.program(one) else {
+                self.lock()
+                    .programs
+                    .tell(one, AssistantState::Missing, None);
+                why.get_or_insert(Trouble::NeedsBrain);
+                continue;
+            };
+            let asked = Asked {
+                installation: &installation,
+                home: &home,
+                closed: &closed,
+                project: Some(project),
+                limit: WORK,
+            };
+            let order = began(one, again);
+            let off = || stopped() || !self.is_chosen(one);
+            let answer = agents::work(&asked, &order, &off);
+            let mut state = self.lock();
+            match answer {
+                Ok(answer) if !answer.text.trim().is_empty() => {
+                    state.programs.last.retain(|of| *of != one);
+                    state.programs.tell(one, AssistantState::Ready, None);
+                    return Ok((one, answer.text));
+                }
+                Err(Trouble::Broken) if stopped() => return Err(Trouble::Broken),
+                Err(Trouble::Broken) => {}
+                ended => {
+                    let trouble = ended.err().unwrap_or(Trouble::Failed);
+                    if !state.programs.last.contains(&one) {
+                        state.programs.last.push(one);
+                    }
+                    if trouble == Trouble::SignedOut {
+                        state.programs.tell(one, AssistantState::SignedOut, None);
+                    }
+                    why.get_or_insert(trouble);
+                }
+            }
+        }
+        (self.changed)();
+        Err(why.unwrap_or(Trouble::NeedsBrain))
     }
 
     pub(super) fn ask_programs(
@@ -488,6 +634,7 @@ impl Inner {
                 installation: &installation,
                 home: &home,
                 closed: &closed,
+                project: None,
                 limit: STEP,
             };
             let stopped = || cut.is_cut() || !self.is_chosen(assistant);
