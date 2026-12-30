@@ -124,16 +124,16 @@ Provider session reuse and prompt caching are optional optimizations. A cache hi
 
 ## Evaluation before promotion
 
-Freeze build and instructions before creating held-out tasks. Replay the same histories and model settings against the existing recent-history baseline, linked retrieval, and hybrid retrieval. Separate selection from extraction by measuring with known links and then with naturally inferred links. Test ID, EN, mixed language, paraphrases and unrelated history at 1,000 and 100,000 turns.
+Freeze build and instructions before creating held-out tasks. Replay the same histories and model settings against the existing recent-history baseline, linked retrieval, and hybrid retrieval. Separate selection from extraction by measuring with known links and then with naturally inferred links. Test ID, EN, mixed language, paraphrases and unrelated history at 1,000 and 100,000 turns. **Origin** follows [real cases](../../real-cases.md): the owner asked to stay in one chat without changing sessions, and people return to older work (Use U01 and U10).
 
-| Risk | Acceptance signal |
-|---|---|
-| Wrong focus or project | Reply after 30 unrelated scheduled updates. Alternate same-named files across two projects. Restore the exact referenced version, or clarify when underdetermined. No unrelated file in tool workspace or prompt. |
-| Memory drift | Correct a prior decision, ask about its past and present, and finish an older job late. Preserve the effective date, never act on the superseded decision. |
-| Privacy or rollback | Revoke a source during recall, forget an imported fact, interrupt indexing, then restore an older snapshot. Zero blocked source content in any output, search, notification or model request. |
-| Long context | Force multiple rollovers, restart the host, switch to a smaller model and return from a phone. Keep hard constraints, the exact result and pending checks. No repeated user explanation or duplicate action. |
-| Cost | Count all calls, input, cached input, output, paid units, retries, corrections and time to an accepted result. Compare only equally usable results. Report missing usage separately. Reject savings that sacrifice quality, permission or coverage. |
-| Scale | For the same active task and relevant sources, unrelated history growth must not enlarge the model packet or a routine sync page. Measure p50 and p95 latency, peak memory and index size on target hardware. |
+| Risk | Origin | Acceptance signal |
+|---|---|---|
+| Wrong focus or project | Use U01, Misuse U09 for the unrelated file | Reply after 30 unrelated scheduled updates. Alternate same-named files across two projects. Restore the exact referenced version, or clarify when underdetermined. No unrelated file in tool workspace or prompt. |
+| Memory drift | Use U02 and U07 | Correct a prior decision, ask about its past and present, and finish an older job late. Preserve the effective date, never act on the superseded decision. |
+| Privacy or rollback | Use U07, Misuse U09, Fault U18 | Revoke a source during recall, forget an imported fact, interrupt indexing, then restore an older snapshot. Zero blocked source content in any output, search, notification or model request. |
+| Long context | Owner U25, Fault U04 | Force multiple rollovers, restart the host, switch to a smaller model and return from a phone. Keep hard constraints, the exact result and pending checks. No repeated user explanation or duplicate action. |
+| Cost | Use U08 | Count all calls, input, cached input, output, paid units, retries, corrections and time to an accepted result. Compare only equally usable results. Report missing usage separately. Reject savings that sacrifice quality, permission or coverage. |
+| Scale | Owner, one lasting chat | For the same active task and relevant sources, unrelated history growth must not enlarge the model packet or a routine sync page. Measure p50 and p95 latency, peak memory and index size on target hardware. |
 
 Use the existing [unseen exam](../../../SANDY-AGENT.md#9-the-exam) as a separate release check. A synthetic retrieval trial cannot establish usability, model quality or token savings.
 
