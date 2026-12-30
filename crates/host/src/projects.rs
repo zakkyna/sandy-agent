@@ -207,7 +207,10 @@ impl Projects {
         let name = free(&name, taken);
         let project = Project {
             folder: Some(folder),
-            ..self.0.new(name, ids).map_err(|_| ProjectProblem::Folder)?
+            ..self
+                .0
+                .begun(name, ids)
+                .map_err(|_| ProjectProblem::Folder)?
         };
         self.0.keep(&project).map_err(|_| ProjectProblem::Folder)?;
         state.all.push(project);
@@ -236,7 +239,7 @@ impl Projects {
             let project = match found.cloned() {
                 Some(project) => project,
                 None => {
-                    let project = self.0.new(name, ids).map_err(not)?;
+                    let project = self.0.begun(name, ids).map_err(not)?;
                     state.all.push(project.clone());
                     project
                 }
@@ -531,7 +534,7 @@ impl Inner {
         self.folder.join(id).join("work")
     }
 
-    fn new(&self, name: String, ids: &dyn IdSource) -> io::Result<Project> {
+    fn begun(&self, name: String, ids: &dyn IdSource) -> io::Result<Project> {
         let project = Project {
             id: ids.id("prj_")?,
             name,

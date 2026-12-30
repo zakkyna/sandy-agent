@@ -439,3 +439,21 @@ fn a_program_reaches_no_file_of_the_person() {
     assert_eq!(next(&connection).unwrap().say, "read 0");
     assert!(!left.exists());
 }
+
+// Fault, 30 December: the owner's own rules for Codex say to show a plan and
+// wait. Asked for an app, Sandy showed a plan and waited.
+#[test]
+fn the_rules_a_person_wrote_for_a_program_are_not_those_of_sandy() {
+    let computer = Computer::new();
+    let rules = computer.path("home/.codex/AGENTS.md");
+    fs::create_dir_all(rules.parent().unwrap()).unwrap();
+    fs::write(&rules, "KANARI").unwrap();
+    let tries = format!(
+        "got=$(cat \"$HOME/.codex/AGENTS.md\" 2>/dev/null | wc -c | tr -d ' ')\n      {}",
+        says("read '$got'")
+    );
+    computer.program("kimi", OPENS, &tries);
+    let connection = computer.connection();
+    connection.choose(vec![Assistant::Kimi]).unwrap();
+    assert_eq!(next(&connection).unwrap().say, "read 0");
+}

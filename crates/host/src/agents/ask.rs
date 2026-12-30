@@ -582,7 +582,9 @@ fn tell(from: impl Read + Send + 'static, send: mpsc::Sender<String>) {
 }
 
 /// It may read what programs need, never the person's own folders or Sandy's,
-/// and write only what it keeps for itself.
+/// and write only what it keeps for itself. The rules a person wrote for the
+/// program where they use it by itself are not Sandy's: one that says to show a
+/// plan first had Sandy show a plan. What it knows of them is brought as memory.
 const FENCE: &str = r#"(version 1)
 (allow default)
 (deny file-read*
@@ -596,6 +598,12 @@ const FENCE: &str = r#"(version 1)
   (subpath (string-append (param "HOME") "/Library/Mail"))
   (subpath (string-append (param "HOME") "/Library/Messages"))
   (subpath (string-append (param "HOME") "/Library/Mobile Documents"))
+  (literal (string-append (param "HOME") "/.codex/AGENTS.md"))
+  (literal (string-append (param "HOME") "/.codex/AGENTS.override.md"))
+  (literal (string-append (param "HOME") "/.claude/CLAUDE.md"))
+  (literal (string-append (param "HOME") "/.gemini/GEMINI.md"))
+  (literal (string-append (param "HOME") "/.copilot/copilot-instructions.md"))
+  (literal (string-append (param "HOME") "/.qwen/QWEN.md"))
   (subpath (param "CLOSED")))
 (deny file-write*
   (subpath (param "HOME"))
