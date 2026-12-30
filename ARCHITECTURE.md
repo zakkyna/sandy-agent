@@ -256,6 +256,8 @@ Free models come first, and the ChatGPT sign-in is a second way. Which free brai
 
 ### Selecting and changing services
 
+The [installed agent plan](docs/superpowers/plans/2026-12-27-sandy-agent-orchestration.md) extends this model. Keep stateless model calls behind `Brain`. Supervise agents that can run their own tools through a separate host adapter with a scoped work assignment, cancellable process lifetime and checked outcome. The existing permission checks, journal, shared limits and revision rules apply to both. Sandy retains the conversation and plan across a change of worker.
+
 A connection records who runs the brain, how it signs in, what it costs and when that was checked. Count a service once across models, accounts and gateway aliases. On a limit, sign-out or revocation, stop new calls, keep the journal and go on only with a brain the person has already allowed. Never switch to paid use and never repeat an unresolved effect.
 
 ### Review and spending

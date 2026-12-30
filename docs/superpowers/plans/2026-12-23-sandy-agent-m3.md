@@ -21,13 +21,19 @@ Changes.
 - **Goal.** A person never gets a surprise bill.
 - **Adds.** A rule: count what each step used and stop before the next one when a limit would be crossed. No paid route by itself.
 - **Rules.** A route whose extra cost cannot be ruled out or capped is not called: check for purchased credits, automatic reloads, paid fallback models and inherited API billing. A local-only choice never leaves the computer. Before the first text or file goes to any online brain, Sandy says who reads it and whether they may log or train on it. A free service with unsuitable terms is not offered.
-- **Falls away.** Reservation ledgers across parallel branches and routing by task type.
+- **Extension, 27 December 2026.** Reserve against shared allowances before dispatch, including parallel work and retries. Choose by required capability and current project rules. Keep a single conversation across a change of worker. Never classify a request into a fixed scenario.
 - **Shown in the app.** With a prepared brain at its limit, the job stops, keeps its work, says when it can go on and charges nothing.
 - **Not proven** without a real account: real quota and billing.
 
 ### T12c Connect one eligible service at a time
 
-Moves to [piece 1](2026-12-23-sandy-agent.md#next-work-the-new-core): without a brain there is no Sandy. A further service is one more adapter behind the same interface, offered only after it passes the exam.
+The first model connections moved to [piece 1](2026-12-23-sandy-agent.md#next-work-the-new-core). Each additional service must pass the exam before it is offered for real work.
+
+### Run and coordinate installed agents
+
+**Owner requirement, 27 December 2026.** The [implementation steps and tests](2026-12-27-sandy-agent-orchestration.md#m3-implementation-order) extend T12b and T12c. Sandy chooses and supervises eligible agents from the main chat. A person may inspect, add, prioritize or lock them per project. Start with one checked result from Codex. Add Claude Code and Antigravity independently, then demonstrate an actual handoff. Record DeepSeek Harness, Kimi Code and OpenCode separately.
+
+An installed agent may act through its own tools. Keep its execution distinct from a model response and the optional read-only T13 review. Require proof that Sandy can constrain and stop it before use. A listed name, an import or a working sign-in cannot close this work.
 
 ### T12d Verify voice and visual input
 

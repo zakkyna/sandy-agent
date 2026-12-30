@@ -168,6 +168,8 @@ Sandy remembers what the person asks it to and keeps where it came from. A docum
 
 ## 7. Token Saver, model choice and AI collaboration
 
+**Owner direction, 27 December 2026.** A person can keep working in one chat while Sandy chooses and coordinates installed AI agents. **AI Agents** shows connections, available models and verified allowance information. It lets the person add an agent or prefer or lock one for a role in a project. Coordination remains automatic unless the person sets a restriction. The [implementation plan](docs/superpowers/plans/2026-12-27-sandy-agent-orchestration.md) specifies what must be demonstrated for each connection. Each target remains unverified until its own trial passes.
+
 **Settings → AI usage** has two independent switches.
 
 | Switch | Initial state | Effect |
