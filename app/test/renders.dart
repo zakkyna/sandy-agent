@@ -1440,18 +1440,32 @@ void main() {
         ..show();
       await _frames(tester);
     },
-    'memory-app-sites': (tester, stage) async {
+    'memory-app-none': (tester, stage) async {
       await _apps(tester, stage);
-      await _tap(tester, 'memory-sites');
+      stage.host
+        ..recalls = [
+          {'source': 'chatgpt_app', 'state': 'limit'},
+          {'source': 'claude_app', 'state': 'failed'},
+        ]
+        ..show();
+      await _frames(tester);
+    },
+    'memory-app-menu': (tester, stage) async {
+      stage.host.memory = [
+        {'source': 'claude_app', 'text': 'Bandung', 'at': 1},
+      ];
+      await _apps(tester, stage);
+      await _tap(tester, 'brain');
+      await _tap(tester, 'memory-open');
     },
     'memory-ask': (tester, stage) async {
       await _memory(tester, stage);
       await _tap(tester, 'memory-copy');
-      await _tap(tester, 'memory-put-claude');
+      await _tap(tester, 'memory-put');
     },
     'memory-read': (tester, stage) async {
       await _memory(tester, stage);
-      await _tap(tester, 'memory-put-chatgpt');
+      await _tap(tester, 'memory-put');
       await tester.enterText(
         find.byKey(const Key('memory-words')),
         stage.id

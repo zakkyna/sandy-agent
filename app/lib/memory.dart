@@ -7,6 +7,7 @@ library;
 import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:material_ui/material_ui.dart';
 
+import 'chat.dart' show listed;
 import 'client.dart';
 import 'l10n/app_localizations.dart';
 import 'draft.dart' show LogoSettings;
@@ -92,17 +93,17 @@ class _MemoryPageState extends State<MemoryPage> {
   bool _busy = false;
   String? _error;
 
-  /// The message for the others: whether it is copied, and shown whole.
-  bool _copied = false, _whole = false;
-
-  /// Those to import, once the person changed what is marked from the start.
-  Set<MemorySource>? _picked;
-
-  /// Whether the sites are shown under the programs.
+  /// The steps for what only the site of an AI knows.
   bool _sites = false;
 
-  /// The one whose answer is not copied yet.
-  MemorySource? _missing;
+  /// The question for a site: whether it is copied, and shown whole.
+  bool _copied = false, _whole = false;
+
+  /// The site that was opened last, whose answer comes next.
+  MemorySource? _opened;
+
+  /// Its answer is not copied yet.
+  bool _missing = false;
 
   /// The last answer that was pasted, and whose it is.
   (MemorySource, String)? _last;
@@ -116,31 +117,34 @@ class _MemoryPageState extends State<MemoryPage> {
   String? _keptOf(MemorySource source) =>
       widget.kept.where((one) => one.source == source).firstOrNull?.text;
 
-  /// What was tried is not marked again by itself.
-  Set<MemorySource> get _marked =>
-      _picked ??
-      {
-        for (final source in widget.apps)
-          if (widget.chosen.contains(MemorySource.apps[source]) &&
-              _keptOf(source) == null &&
-              !widget.recalls.any((one) => one.source == source))
-            source,
-      };
+  RecallState? _stateOf(MemorySource source) =>
+      widget.recalls.where((one) => one.source == source).firstOrNull?.state;
 
-  Future<void> _import() async {
+  /// The programs that are asked with the one button: those the person chose, or
+  /// else all that are here.
+  List<MemorySource> get _open {
+    final open = widget.apps.where((one) => _keptOf(one) == null);
+    final chosen = open.where(
+      (one) => widget.chosen.contains(MemorySource.apps[one]),
+    );
+    return (widget.first && chosen.isNotEmpty ? chosen : open).toList();
+  }
+
+  String _names(AppLocalizations t, Iterable<MemorySource> sources) =>
+      listed(t, [for (final source in sources) _name(t, source)]);
+
+  Future<void> _import(List<MemorySource> sources) async {
     final t = AppLocalizations.of(context);
-    final marked = _marked;
     setState(() {
       _busy = true;
       _error = null;
     });
     final asked = await Future.wait([
-      for (final source in marked) widget.onAsk(source, t.memoryRequest),
+      for (final source in sources) widget.onAsk(source, t.memoryRequest),
     ]);
     if (!mounted) return;
     setState(() {
       _busy = false;
-      _picked = null;
       if (asked.contains(false)) _error = t.memoryFailed;
     });
   }
@@ -153,18 +157,18 @@ class _MemoryPageState extends State<MemoryPage> {
 
   Future<void> _ask(MemorySource source) async {
     await _copy();
-    final page = _page(source);
-    if (page != null) await widget.browse?.call(page);
+    if (mounted) setState(() => _opened = source);
+    await widget.browse?.call(_page(source)!);
   }
 
-  void _open(MemorySource source, String text, [String? error]) => setState(() {
+  void _show(MemorySource source, String text, [String? error]) => setState(() {
     _from = source;
-    _missing = null;
+    _missing = false;
     _error = error;
     _words.text = text;
   });
 
-  /// Pastes what [source] answered, from the list or on its own page.
+  /// Pastes what [source] answered, from the steps or on its own page.
   Future<void> _paste(MemorySource source) async {
     final t = AppLocalizations.of(context);
     final from = _from;
@@ -175,13 +179,13 @@ class _MemoryPageState extends State<MemoryPage> {
         text == t.memoryRequest.trim() ||
         _last != null && _last!.$1 != source && _last!.$2 == text;
     if (old && from == null) {
-      setState(() => _missing = source);
+      setState(() => _missing = true);
     } else if (old || text.isEmpty) {
       // It can also be typed there, should Sandy not be let at the clipboard.
-      _open(source, '', t.memoryNothing);
+      _show(source, '', t.memoryNothing);
     } else {
       _last = (source, text);
-      _open(source, text);
+      _show(source, text);
     }
   }
 
@@ -197,6 +201,7 @@ class _MemoryPageState extends State<MemoryPage> {
       _busy = false;
       if (kept) {
         _from = null;
+        _opened = null;
       } else {
         _error = t.answerNotSaved;
       }
@@ -210,6 +215,9 @@ class _MemoryPageState extends State<MemoryPage> {
       for (final one in widget.recalls)
         if (one.state == RecallState.working) one.source,
     ];
+    final told = MemorySource.apps.keys.any((one) => _keptOf(one) != null);
+    // Without a program to ask, only the sites are left.
+    final sites = _sites || widget.first && widget.apps.isEmpty && !told;
     return Column(
       key: const Key('memory'),
       mainAxisSize: MainAxisSize.min,
@@ -218,54 +226,187 @@ class _MemoryPageState extends State<MemoryPage> {
           ? _one(context, from)
           : asked.isNotEmpty
           ? _wait(context, asked)
+          : sites
+          ? _steps(context)
+          : widget.first
+          ? _meet(context, told)
           : _list(context),
     );
   }
 
-  /// While they answer. It goes on when the person does.
-  List<Widget> _wait(BuildContext context, List<MemorySource> asked) {
-    final t = AppLocalizations.of(context);
+  /// Sandy itself with one thing to read and one to press: the same place while it
+  /// asks for leave, waits and has the answer.
+  Widget _scene(
+    BuildContext context, {
+    required String title,
+    required String about,
+    Widget? more,
+    required List<Widget> buttons,
+    bool waiting = false,
+    bool told = false,
+  }) {
     final c = SandyColors.of(context), text = Theme.of(context).textTheme;
-    final line = t.memoryAsking(
-      asked.map((source) => _name(t, source)).join(', '),
-    );
-    final moving = Semantics(
-      key: const Key('memory-wait'),
-      liveRegion: true,
-      label: '$line. ${t.aiWait}',
-      excludeSemantics: true,
-      child: SingleChildScrollView(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            SandyLogo(size: 168, settings: widget.logo, looking: true),
-            const SizedBox(height: 28),
-            Text(line, textAlign: TextAlign.center, style: text.titleLarge),
-            const SizedBox(height: 8),
-            Text(
-              t.aiWait,
-              textAlign: TextAlign.center,
-              style: text.bodyMedium!.copyWith(color: c.muted),
-            ),
-          ],
+    final scene = SingleChildScrollView(
+      child: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 440),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Center(
+                child: SandyLogo(
+                  size: 144,
+                  settings: widget.logo,
+                  looking: waiting,
+                  // It smiles once when the answer is there.
+                  working: waiting ? 'memory' : null,
+                  finished: told ? 'memory' : null,
+                ),
+              ),
+              const SizedBox(height: 24),
+              // Already large, so it need not double as well.
+              MediaQuery.withClampedTextScaling(
+                maxScaleFactor: 1.4,
+                child: Semantics(
+                  header: true,
+                  liveRegion: true,
+                  child: Text(
+                    title,
+                    textAlign: TextAlign.center,
+                    style: text.headlineSmall!.copyWith(height: 1.15),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 8),
+              Text(
+                about,
+                textAlign: TextAlign.center,
+                style: text.bodyLarge!.copyWith(color: c.ink2),
+              ),
+              if (more != null) ...[const SizedBox(height: 24), more],
+              const SizedBox(height: 24),
+              for (final (at, button) in buttons.indexed) ...[
+                if (at > 0) const SizedBox(height: 4),
+                button,
+              ],
+            ],
+          ),
         ),
       ),
     );
+    return widget.first
+        ? Expanded(child: Center(child: scene))
+        : Flexible(child: scene);
+  }
+
+  /// The one page after the AI was chosen: may Sandy ask, and what came of it.
+  List<Widget> _meet(BuildContext context, bool told) {
+    final t = AppLocalizations.of(context);
+    final open = _open;
+    final tried = open.where((one) => _stateOf(one) != null).toList();
+    if (!told && tried.isEmpty) {
+      return [
+        _scene(
+          context,
+          title: t.memoryMeet,
+          about: t.memoryMeetFrom(_names(t, open)),
+          more: _said(context),
+          buttons: [
+            _bring(t.memoryTake, open),
+            TextButton(
+              key: const Key('memory-done'),
+              onPressed: widget.onDone,
+              child: Text(t.memorySkip),
+            ),
+          ],
+        ),
+      ];
+    }
+    final again = tried
+        .where((one) => _stateOf(one) == RecallState.failed)
+        .toList();
     return [
-      if (widget.first)
-        Expanded(child: Center(child: moving))
-      else
-        Flexible(child: moving),
-      const SizedBox(height: 16),
-      TextButton(
-        key: const Key('memory-done'),
-        onPressed: widget.onDone,
-        child: Text(widget.first ? t.memoryLater : t.memoryClose),
+      _scene(
+        context,
+        told: told,
+        title: told ? t.memoryDone : t.memoryEmpty,
+        about: told ? t.memoryDoneWhy : t.memoryEmptyWhy,
+        more: _results(context),
+        buttons: [
+          if (!told && again.isNotEmpty)
+            FilledButton(
+              key: const Key('memory-import'),
+              onPressed: _busy ? null : () => _import(again),
+              child: Text(t.retry),
+            )
+          else
+            FilledButton(
+              key: const Key('memory-done'),
+              onPressed: widget.onDone,
+              child: Text(t.aiNext),
+            ),
+          if (!told && again.isNotEmpty)
+            TextButton(
+              key: const Key('memory-done'),
+              onPressed: widget.onDone,
+              child: Text(t.memorySkip),
+            )
+          else if (!told)
+            _toSites(t),
+        ],
       ),
     ];
   }
 
-  Widget _heading(BuildContext context, String title, String about) {
+  Widget _bring(String label, List<MemorySource> open) => FilledButton(
+    key: const Key('memory-import'),
+    onPressed: _busy ? null : () => _import(open),
+    // The names take two lines on a phone.
+    child: Padding(
+      padding: const EdgeInsets.symmetric(vertical: 8),
+      child: Text(label, textAlign: TextAlign.center),
+    ),
+  );
+
+  Widget _toSites(AppLocalizations t) => TextButton(
+    key: const Key('memory-sites'),
+    onPressed: () => setState(() => _sites = true),
+    child: Text(t.memorySites),
+  );
+
+  /// While they answer. The person need not wait for it.
+  List<Widget> _wait(BuildContext context, List<MemorySource> asked) {
+    final t = AppLocalizations.of(context);
+    return [
+      _scene(
+        context,
+        waiting: true,
+        title: t.memoryAsking(_names(t, asked)),
+        about: t.memoryAskingWhy,
+        buttons: [
+          TextButton(
+            key: const Key('memory-done'),
+            onPressed: widget.onDone,
+            child: Text(widget.first ? t.memoryLater : t.memoryClose),
+          ),
+        ],
+      ),
+    ];
+  }
+
+  Widget? _said(BuildContext context) => _error == null
+      ? null
+      : Semantics(
+          liveRegion: true,
+          child: Text(
+            _error!,
+            style: Theme.of(context).textTheme.bodyMedium!
+                .copyWith(color: SandyColors.of(context).error),
+          ),
+        );
+
+  Widget _heading(BuildContext context, String title, String? about) {
     final c = SandyColors.of(context), text = Theme.of(context).textTheme;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -281,25 +422,106 @@ class _MemoryPageState extends State<MemoryPage> {
             ),
           ),
         ),
-        const SizedBox(height: 8),
-        Text(about, style: text.bodyLarge!.copyWith(color: c.ink2)),
+        if (about != null) ...[
+          const SizedBox(height: 8),
+          Text(about, style: text.bodyLarge!.copyWith(color: c.ink2)),
+        ],
         const SizedBox(height: 16),
       ],
     );
   }
 
+  /// What came of each: the words to read, or why there are none.
+  Widget? _results(BuildContext context) {
+    final t = AppLocalizations.of(context), c = SandyColors.of(context);
+    final rows = [
+      for (final source in MemorySource.values)
+        if (source != MemorySource.chat)
+          if (_keptOf(source) case final kept?)
+            _result(context, source, kept, null)
+          else if (switch (_stateOf(source)) {
+                RecallState.nothing => t.memoryNone,
+                RecallState.signedOut => t.memorySignedOut,
+                RecallState.limit => t.memoryLimit,
+                RecallState.failed => t.memoryFailed,
+                RecallState.working || null => null,
+              }
+              case final why?)
+            _result(context, source, null, why),
+    ];
+    if (rows.isEmpty) return null;
+    return Material(
+      color: c.surface,
+      clipBehavior: Clip.antiAlias,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(14),
+        side: BorderSide(color: c.line),
+      ),
+      child: Column(
+        children: [
+          for (final (at, row) in rows.indexed) ...[
+            if (at > 0) Divider(height: 1, color: c.line),
+            row,
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _result(
+    BuildContext context,
+    MemorySource source,
+    String? kept,
+    String? why,
+  ) {
+    final t = AppLocalizations.of(context);
+    final c = SandyColors.of(context), text = Theme.of(context).textTheme;
+    final quiet = text.bodyMedium!.copyWith(color: c.ink2);
+    final row = Container(
+      width: double.infinity,
+      constraints: const BoxConstraints(minHeight: 56),
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+      alignment: Alignment.centerLeft,
+      child: Row(
+        children: [
+          Icon(
+            kept != null ? Icons.check : Icons.remove,
+            size: 20,
+            color: kept != null ? c.accent : c.muted,
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(_name(t, source), style: text.titleMedium),
+                if (why != null) Text(why, style: quiet),
+              ],
+            ),
+          ),
+          if (kept != null) ...[
+            const SizedBox(width: 12),
+            Text(t.showQuestion, style: quiet),
+            const SizedBox(width: 4),
+            Icon(Icons.chevron_right, size: 20, color: c.muted),
+          ],
+        ],
+      ),
+    );
+    if (kept == null) return row;
+    return InkWell(
+      key: Key('memory-${source.name}'),
+      onTap: () => _show(source, kept),
+      child: row,
+    );
+  }
+
+  /// All of it, from the menu.
   List<Widget> _list(BuildContext context) {
     final t = AppLocalizations.of(context);
-    final c = SandyColors.of(context);
-    final any = widget.kept.isNotEmpty;
     final notes = widget.kept.where((one) => one.id != null).toList();
-    // One that was removed since still has what it told.
-    final apps = [
-      for (final source in MemorySource.apps.keys)
-        if (widget.apps.contains(source) || _keptOf(source) != null) source,
-    ];
-    final told = apps.any((source) => _keptOf(source) != null);
-    final marked = _marked;
+    final results = _results(context), said = _said(context);
+    final open = _open;
     return [
       Flexible(
         child: SingleChildScrollView(
@@ -317,278 +539,165 @@ class _MemoryPageState extends State<MemoryPage> {
                   ),
                 const SizedBox(height: 32),
               ],
-              if (apps.isEmpty)
-                _heading(context, t.memoryBring, t.memorySitesWhy)
-              else ...[
-                if (told)
-                  _heading(context, t.memoryDone, t.memoryDoneWhy)
-                else
-                  _heading(context, t.memoryBring, t.memoryWhy),
-                _card(c, [for (final source in apps) _app(context, source)]),
-                if (_error != null)
-                  Semantics(
-                    liveRegion: true,
-                    child: Padding(
-                      padding: const EdgeInsets.only(top: 8),
-                      child: Text(
-                        _error!,
-                        style: Theme.of(context).textTheme.bodyMedium!
-                            .copyWith(color: c.error),
-                      ),
-                    ),
-                  ),
-                const SizedBox(height: 8),
-                Semantics(
-                  expanded: _sites,
-                  child: TextButton.icon(
-                    key: const Key('memory-sites'),
-                    onPressed: () => setState(() => _sites = !_sites),
-                    iconAlignment: IconAlignment.end,
-                    icon: Icon(
-                      _sites ? Icons.expand_less : Icons.expand_more,
-                      size: 20,
-                    ),
-                    label: Text(t.memorySites),
-                  ),
-                ),
-                if (_sites) ...[
-                  const SizedBox(height: 8),
-                  Text(
-                    t.memorySitesWhy,
-                    style: Theme.of(context).textTheme.bodyMedium!
-                        .copyWith(color: c.ink2),
-                  ),
-                  const SizedBox(height: 12),
-                ],
+              _heading(context, t.memoryBring, null),
+              if (results != null) ...[results, const SizedBox(height: 16)],
+              if (said != null) ...[said, const SizedBox(height: 16)],
+              if (open.isNotEmpty) ...[
+                _bring(t.memoryBringNow(_names(t, open)), open),
+                const SizedBox(height: 4),
               ],
-              if (apps.isEmpty || _sites) ...[
-                _message(context, any || marked.isNotEmpty),
-                const SizedBox(height: 16),
-                _card(c, [
-                  for (final source in MemorySource.brought)
-                    _row(context, source),
-                ]),
-              ],
+              _toSites(t),
             ],
           ),
         ),
       ),
       const SizedBox(height: 16),
-      if (marked.isNotEmpty) ...[
-        FilledButton(
-          key: const Key('memory-import'),
-          onPressed: _busy ? null : _import,
-          child: Text(t.memoryBringNow),
-        ),
-        const SizedBox(height: 4),
-      ],
-      if (marked.isNotEmpty || widget.first && !any)
-        TextButton(
-          key: const Key('memory-done'),
-          onPressed: widget.onDone,
-          child: Text(
-            !widget.first
-                ? t.memoryClose
-                : any
-                ? t.aiNext
-                : t.memorySkip,
-          ),
-        )
-      else
-        FilledButton(
-          key: const Key('memory-done'),
-          onPressed: widget.onDone,
-          child: Text(widget.first ? t.aiNext : t.memoryClose),
-        ),
+      _leave(t, main: open.isEmpty),
     ];
   }
 
-  Widget _card(SandyColors c, List<Widget> rows) => Material(
-    color: c.surface,
-    clipBehavior: Clip.antiAlias,
-    shape: RoundedRectangleBorder(
-      borderRadius: BorderRadius.circular(14),
-      side: BorderSide(color: c.line),
-    ),
-    child: Column(
-      children: [
-        for (final (at, row) in rows.indexed) ...[
-          if (at > 0) Divider(height: 1, color: c.line),
-          row,
-        ],
-      ],
-    ),
-  );
-
-  /// A program on this computer: marked to be asked, or what came of it.
-  Widget _app(BuildContext context, MemorySource source) {
-    if (_keptOf(source) != null) return _row(context, source);
-    final t = AppLocalizations.of(context);
-    final c = SandyColors.of(context), text = Theme.of(context).textTheme;
-    final name = _name(t, source), marked = _marked;
-    final why = switch (widget.recalls
-        .where((one) => one.source == source)
-        .firstOrNull
-        ?.state) {
-      RecallState.nothing => t.memoryNone,
-      RecallState.signedOut => t.memorySignedOut(name),
-      RecallState.limit => t.memoryLimit(name),
-      RecallState.failed => t.memoryFailed,
-      RecallState.working || null => null,
-    };
-    return CheckboxListTile(
-      key: Key('memory-app-${source.name}'),
-      value: marked.contains(source),
-      onChanged: _busy
-          ? null
-          : (on) => setState(
-              () => _picked = on!
-                  ? {...marked, source}
-                  : marked.difference({source}),
-            ),
-      contentPadding: const EdgeInsets.symmetric(horizontal: 16),
-      title: Text(name, style: text.titleMedium),
-      subtitle: why == null
-          ? null
-          : Text(why, style: text.bodyMedium!.copyWith(color: c.ink2)),
+  /// The button that goes on, filled when nothing else is to be pressed.
+  Widget _leave(AppLocalizations t, {required bool main}) {
+    const key = Key('memory-done');
+    final any = widget.kept.isNotEmpty;
+    final label = Text(
+      !widget.first
+          ? t.memoryClose
+          : any
+          ? t.aiNext
+          : t.memorySkip,
     );
+    return main
+        ? FilledButton(key: key, onPressed: widget.onDone, child: label)
+        : TextButton(key: key, onPressed: widget.onDone, child: label);
   }
 
-  /// What the others are asked, with the button that copies it.
-  Widget _message(BuildContext context, bool any) {
+  /// What the site of an AI knows is closed to Sandy: three steps for the person.
+  List<Widget> _steps(BuildContext context) {
     final t = AppLocalizations.of(context);
     final c = SandyColors.of(context), text = Theme.of(context).textTheme;
-    final label = Text(_copied ? t.copiedAction : t.memoryCopy);
-    final icon = Icon(_copied ? Icons.check : Icons.copy, size: 20);
-    const key = Key('memory-copy');
-    return Container(
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: c.surface,
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: c.line),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
+    final results = _results(context), opened = _opened;
+    final brought = MemorySource.brought.any((one) => _keptOf(one) != null);
+    Widget step(int number, String what, List<Widget> how) => Padding(
+      padding: const EdgeInsets.only(bottom: 24),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(
-            t.memoryRequest,
-            maxLines: _whole ? null : 3,
-            overflow: _whole ? null : TextOverflow.ellipsis,
-            style: text.bodyMedium!.copyWith(color: c.ink2),
-          ),
-          const SizedBox(height: 12),
-          Wrap(
-            spacing: 8,
-            runSpacing: 4,
-            children: [
-              // The next thing to do is the only filled button.
-              if (_copied || any)
-                OutlinedButton.icon(
-                  key: key,
-                  style: _edged,
-                  onPressed: _copy,
-                  icon: icon,
-                  label: label,
-                )
-              else
-                FilledButton.icon(
-                  key: key,
-                  onPressed: _copy,
-                  icon: icon,
-                  label: label,
-                ),
-              TextButton(
-                key: const Key('memory-whole'),
-                style: TextButton.styleFrom(
-                  padding: const EdgeInsets.symmetric(horizontal: 8),
-                ),
-                onPressed: () => setState(() => _whole = !_whole),
-                child: Text(_whole ? t.showLess : t.showAll),
-              ),
-            ],
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _row(BuildContext context, MemorySource source) {
-    final t = AppLocalizations.of(context);
-    final c = SandyColors.of(context), text = Theme.of(context).textTheme;
-    final name = _name(t, source), kept = _keptOf(source);
-    final row = Container(
-      width: double.infinity,
-      constraints: const BoxConstraints(minHeight: 56),
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-      alignment: Alignment.centerLeft,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Wrap(
-            alignment: WrapAlignment.spaceBetween,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            spacing: 12,
-            children: [
-              Text(name, style: text.titleMedium),
-              Row(
-                mainAxisSize: MainAxisSize.min,
-                children: kept != null
-                    ? [
-                        Icon(Icons.check, size: 20, color: c.accent),
-                        const SizedBox(width: 6),
-                        Text(
-                          t.memoryKept,
-                          style: text.bodyMedium!.copyWith(color: c.ink2),
-                        ),
-                        const SizedBox(width: 6),
-                        Icon(Icons.chevron_right, size: 20, color: c.muted),
-                      ]
-                    : [
-                        if (_page(source) != null) ...[
-                          TextButton(
-                            key: Key('memory-go-${source.name}'),
-                            onPressed: () => _ask(source),
-                            child: Text(
-                              t.memoryGo,
-                              semanticsLabel: t.memoryOpen(name),
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-                        ],
-                        OutlinedButton(
-                          key: Key('memory-put-${source.name}'),
-                          style: _edged,
-                          onPressed: () => _paste(source),
-                          child: Text(
-                            t.memoryPut,
-                            semanticsLabel: '${t.memoryPaste}: $name',
-                          ),
-                        ),
-                      ],
-              ),
-            ],
-          ),
-          if (_missing == source)
-            Semantics(
-              liveRegion: true,
-              child: Padding(
-                padding: const EdgeInsets.only(bottom: 8),
-                child: Text(
-                  t.memoryNothing,
-                  style: text.bodyMedium!.copyWith(color: c.error),
-                ),
-              ),
+          SizedBox(
+            width: 32,
+            child: Text(
+              '$number',
+              style: text.titleLarge!.copyWith(color: c.accent),
             ),
+          ),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(what, style: text.titleMedium),
+                const SizedBox(height: 8),
+                ...how,
+              ],
+            ),
+          ),
         ],
       ),
     );
-    if (kept == null) return row;
-    return InkWell(
-      key: Key('memory-${source.name}'),
-      onTap: () => _open(source, kept),
-      child: row,
-    );
+    // The next thing to do is the only filled button.
+    Widget button(String key, bool next, String label, VoidCallback onPressed) {
+      final words = Text(label);
+      return next
+          ? FilledButton(key: Key(key), onPressed: onPressed, child: words)
+          : OutlinedButton(
+              key: Key(key),
+              style: _edged,
+              onPressed: onPressed,
+              child: words,
+            );
+    }
+
+    return [
+      Flexible(
+        child: SingleChildScrollView(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              _heading(context, t.memoryMeet, t.memoryMeetWhy),
+              step(1, t.memoryStepCopy, [
+                Text(
+                  t.memoryRequest,
+                  maxLines: _whole ? null : 2,
+                  overflow: _whole ? null : TextOverflow.ellipsis,
+                  style: text.bodyMedium!.copyWith(color: c.ink2),
+                ),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 4,
+                  children: [
+                    button(
+                      'memory-copy',
+                      !_copied && !brought,
+                      _copied ? t.copiedAction : t.copyAction,
+                      _copy,
+                    ),
+                    TextButton(
+                      key: const Key('memory-whole'),
+                      onPressed: () => setState(() => _whole = !_whole),
+                      child: Text(_whole ? t.showLess : t.showAll),
+                    ),
+                  ],
+                ),
+              ]),
+              step(2, t.memoryStepSend, [
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    for (final source in MemorySource.brought)
+                      if (_page(source) != null)
+                        button(
+                          'memory-go-${source.name}',
+                          false,
+                          _name(t, source),
+                          () => _ask(source),
+                        ),
+                  ],
+                ),
+              ]),
+              step(3, t.memoryStepPaste, [
+                button(
+                  'memory-put',
+                  opened != null,
+                  t.memoryPut,
+                  () => _paste(opened ?? MemorySource.other),
+                ),
+                if (_missing)
+                  Semantics(
+                    liveRegion: true,
+                    child: Padding(
+                      padding: const EdgeInsets.only(top: 8),
+                      child: Text(
+                        t.memoryNothing,
+                        style: text.bodyMedium!.copyWith(color: c.error),
+                      ),
+                    ),
+                  ),
+              ]),
+              ?results,
+            ],
+          ),
+        ),
+      ),
+      const SizedBox(height: 16),
+      if (_sites)
+        TextButton(
+          key: const Key('memory-steps-back'),
+          onPressed: () => setState(() => _sites = false),
+          child: Text(t.memoryBack),
+        ),
+      if (!_sites || brought) _leave(t, main: brought),
+    ];
   }
 
   List<Widget> _one(BuildContext context, MemorySource from) {

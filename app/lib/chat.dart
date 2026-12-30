@@ -332,7 +332,7 @@ String didWords(
 ]) {
   // More than three are a number; the cards name them.
   String names(List<String> files) =>
-      files.length > 3 ? t.fileCount(files.length) : _joined(t, files);
+      files.length > 3 ? t.fileCount(files.length) : listed(t, files);
   String ran(int times) => times == 1 ? t.didRunOnce : t.didRun(times);
   String done(Did entry) => switch (entry.kind) {
     ToolKind.read when entry.files.isEmpty => t.didLook,
@@ -357,7 +357,7 @@ String didWords(
     // One in a plugin is called plugin:skill.
     if (skills.isNotEmpty)
       t.didSkill(
-        _joined(t, {for (final one in skills) one.split(':').last}.toList()),
+        listed(t, {for (final one in skills) one.split(':').last}.toList()),
       ),
     for (final entry in did)
       [
@@ -370,13 +370,13 @@ String didWords(
           ? t.didNotSearch(search.words)
           : (search.failed ? t.didSearchFailed : t.didSearched)(
               search.words,
-              _joined(t, search.companies),
+              listed(t, search.companies),
             ),
-    if (services.isNotEmpty) t.didService(_joined(t, services)),
+    if (services.isNotEmpty) t.didService(listed(t, services)),
     // Every site by its name, never only a number of them.
-    if (read.isNotEmpty) t.didRead(_joined(t, read)),
-    if (unread.isNotEmpty) t.didNotRead(_joined(t, unread)),
-    if (passed.isNotEmpty) t.didPass(_joined(t, passed)),
+    if (read.isNotEmpty) t.didRead(listed(t, read)),
+    if (unread.isNotEmpty) t.didNotRead(listed(t, unread)),
+    if (passed.isNotEmpty) t.didPass(listed(t, passed)),
   ];
   final declined = [
     if (web?.searchDeclined ?? false) t.didDeclinedSearch,
@@ -391,14 +391,14 @@ String didWords(
       passed.isNotEmpty ||
       (web?.searches.any((search) => search.companies.isNotEmpty) ?? false);
   return [
-    '${t.didLine(parts.isEmpty ? t.didOnlyAnswer : _joined(t, parts))}.',
-    if (declined.isNotEmpty) '${t.didDeclined(_joined(t, declined))}.',
+    '${t.didLine(parts.isEmpty ? t.didOnlyAnswer : listed(t, parts))}.',
+    if (declined.isNotEmpty) '${t.didDeclined(listed(t, declined))}.',
     sent ? t.didSentNothingElse : t.didSentNothing,
   ].join(' ');
 }
 
 /// "A, B and C" in the person's language.
-String _joined(AppLocalizations t, List<String> items) => items.length < 2
+String listed(AppLocalizations t, List<String> items) => items.length < 2
     ? items.join()
     : t.listLast(items.sublist(0, items.length - 1).join(', '), items.last);
 

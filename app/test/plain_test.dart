@@ -329,7 +329,9 @@ void main() {
                 'copyAction',
                 // These are about words the person copies themselves.
                 'memoryNothing',
-                'memoryCopy',
+                'memorySites',
+                'memoryStepCopy',
+                'memoryStepPaste',
                 'copiedAction',
                 'copyAll',
                 'copyAnswer',

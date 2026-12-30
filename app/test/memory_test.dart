@@ -1,5 +1,6 @@
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart' show FilledButton;
 
 import 'chat_test.dart' hide main;
 
@@ -85,8 +86,11 @@ void main() {
       );
     show([]);
     await _wait(tester);
-    // Only those that are here, and the sites stay out of the way.
-    expect(byKey('memory-app-geminiApp'), findsNothing);
+    // Owner, 30 December: "yang simple dong, yang orang awam langsung paham".
+    // Nothing is chosen again: one thing to press, or not now.
+    expect(find.textContaining('told ChatGPT and Claude'), findsOneWidget);
+    expect(find.byType(FilledButton), findsOneWidget);
+    expect(byKey('memory-sites'), findsNothing);
     expect(byKey('memory-copy'), findsNothing);
     await _press(tester, 'memory-import');
     final asked = [
@@ -97,8 +101,8 @@ void main() {
     expect(asked.first.$2, startsWith('I want to continue in a different AI'));
     show(host.recalls);
     await _wait(tester);
-    expect(byKey('memory-wait'), findsOneWidget);
-    expect(find.text('Asking ChatGPT, Claude'), findsOneWidget);
+    expect(byKey('memory-import'), findsNothing);
+    expect(find.text('Asking ChatGPT and Claude'), findsOneWidget);
 
     // Fault: the plan of the owner's ChatGPT was used up that week.
     show(
@@ -110,15 +114,46 @@ void main() {
       ],
     );
     await _wait(tester);
-    expect(find.text('Your memory is here'), findsOneWidget);
-    expect(find.textContaining('ChatGPT is used up'), findsOneWidget);
+    expect(find.text('Sandy knows you now'), findsOneWidget);
+    expect(find.text('Used up for now'), findsOneWidget);
     // It is not asked again by itself.
     expect(byKey('memory-import'), findsNothing);
     await _press(tester, 'memory-claudeApp');
     expect(find.text('Lives in Bandung'), findsOneWidget);
     await _press(tester, 'memory-back');
+    await _press(tester, 'memory-done');
+    expect(byKey('memory'), findsNothing);
+  });
+
+  // Fault: the notes of the owner's Gemini were empty, and an answer can fail.
+  testWidgets('without an answer there is always a next step', (tester) async {
+    final (host, _) = await _open(tester);
+    host.skills = const [];
+    await _press(tester, 'guest-agree');
+    void show(String state) => host
+      ..recalls = [
+        {'source': 'claude_app', 'state': state},
+      ]
+      ..show(
+        brain: {
+          ...ready,
+          'chosen': ['claude'],
+          'assistants': [_claude],
+        },
+      );
+    show('failed');
+    await _wait(tester);
+    expect(find.text('Nothing to bring yet'), findsOneWidget);
+    await _press(tester, 'memory-import');
+    expect(host.asked.last['source'], 'claude_app');
+    show('nothing');
+    await _wait(tester);
+    expect(byKey('memory-import'), findsNothing);
     await _press(tester, 'memory-sites');
-    expect(byKey('memory-put-claude'), findsOneWidget);
+    expect(byKey('memory-put'), findsOneWidget);
+    await _press(tester, 'memory-steps-back');
+    await _press(tester, 'memory-done');
+    expect(byKey('memory'), findsNothing);
   });
 
   // Owner, 28 December: "impor memory dulu, taruh setelah pilih AI".
@@ -133,18 +168,18 @@ void main() {
     expect(opened.pages, [Uri.parse('https://chatgpt.com/')]);
     expect(_copied, startsWith('I want to continue in a different AI'));
     // Fault: pasting before the answer was copied would keep the request.
-    await _press(tester, 'memory-put-chatgpt');
+    await _press(tester, 'memory-put');
     expect(find.text('Copy its answer first.'), findsOneWidget);
     expect(byKey('memory-words'), findsNothing);
     _copied = ' - Likes tea\n- Lives in Bandung\n';
-    await _press(tester, 'memory-put-chatgpt');
+    await _press(tester, 'memory-put');
     // The person reads it, and takes out what Sandy need not know.
     await tester.enterText(byKey('memory-words'), '- Likes tea');
     await tester.pump();
     expect(_kept(host), isEmpty);
     await _press(tester, 'memory-keep');
     expect(_kept(host), [('chatgpt', '- Likes tea')]);
-    expect(find.text('Saved'), findsOneWidget);
+    expect(byKey('memory-chatgpt'), findsOneWidget);
     await _press(tester, 'memory-done');
     expect(byKey('memory'), findsNothing);
     expect(byKey('composer'), findsOneWidget);
@@ -156,7 +191,7 @@ void main() {
     expect(find.text('- Likes tea'), findsOneWidget);
     await _press(tester, 'memory-forget');
     expect(_kept(host).last, ('chatgpt', ''));
-    expect(find.text('Saved'), findsNothing);
+    expect(byKey('memory-chatgpt'), findsNothing);
   });
 
   // Owner, 30 December: "kok ga ada copy prompt nya? dan kok milih? kenapa ga bisa
@@ -174,29 +209,31 @@ void main() {
     expect(_copied, startsWith('I want to continue in a different AI'));
     expect(find.text('Copied'), findsOneWidget);
     await _press(tester, 'memory-go-chatgpt');
+    _copied = '- Likes tea';
+    await _press(tester, 'memory-put');
+    await _press(tester, 'memory-keep');
     await _press(tester, 'memory-go-claude');
     expect(opened.pages, hasLength(2));
     _copied = '- Likes tea';
-    await _press(tester, 'memory-put-chatgpt');
-    await _press(tester, 'memory-keep');
     // Fault: the answer of the other one is still in the clipboard.
-    await _press(tester, 'memory-put-claude');
+    await _press(tester, 'memory-put');
     expect(find.text('Copy its answer first.'), findsOneWidget);
     _copied = '- Works on Thursdays';
-    await _press(tester, 'memory-put-claude');
+    await _press(tester, 'memory-put');
     await _press(tester, 'memory-keep');
     expect(_kept(host), [
       ('chatgpt', '- Likes tea'),
       ('claude', '- Works on Thursdays'),
     ]);
-    expect(find.text('Saved'), findsNWidgets(2));
+    expect(byKey('memory-chatgpt'), findsOneWidget);
+    expect(byKey('memory-claude'), findsOneWidget);
   });
 
   // Fault: the phone does not let Sandy read the clipboard. It can be typed.
   testWidgets('an answer can be written by hand', (tester) async {
     final (host, _) = await _open(tester);
     await _press(tester, 'guest-agree');
-    await _press(tester, 'memory-put-other');
+    await _press(tester, 'memory-put');
     await tester.enterText(byKey('memory-words'), '- Likes tea');
     await tester.pump();
     await _press(tester, 'memory-keep');
@@ -227,7 +264,7 @@ void main() {
     final (host, _) = await _open(tester);
     await _press(tester, 'guest-agree');
     _copied = 'a' * 8001;
-    await _press(tester, 'memory-put-other');
+    await _press(tester, 'memory-put');
     expect(find.textContaining('8001'), findsOneWidget);
     await _press(tester, 'memory-keep');
     expect(_kept(host), isEmpty);
