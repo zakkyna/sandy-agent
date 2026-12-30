@@ -158,7 +158,7 @@ The host checks the current job revision and permission immediately before a dis
 
 ## What would prove it
 
-Freeze the application and model instructions before choosing held-out requests. Test unfamiliar combinations of capabilities, paraphrases in each language, changed inputs, interruptions and corrections. Keep the tasks out of application prompts and routing. A new capability should require only a compatible adapter and its checks. A novel use of existing capabilities should require no application change.
+Freeze the application and model instructions before choosing held-out requests. **Origin:** Owner, abilities instead of scripted cases. Test unfamiliar combinations of capabilities, paraphrases in each language, changed inputs, interruptions and corrections. Keep the tasks out of application prompts and routing. A new capability should require only a compatible adapter and its checks. A novel use of existing capabilities should require no application change.
 
 | Origin | Exercise | Evidence |
 |---|---|---|
