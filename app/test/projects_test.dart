@@ -1,5 +1,6 @@
 // Owner, 30 December: "misal codex untuk menulis, claude memeriksa".
 
+import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sandy/draft.dart';
 import 'package:sandy/ports.dart';
@@ -135,5 +136,28 @@ void main() {
       'order': ['claude', 'chatgpt'],
     });
     expect(find.text('1  Claude'), findsNWidgets(2));
+  });
+
+  // Use, 30 December: the real check of a new app took minutes, in which the
+  // person could only wait.
+  testWidgets('it can be looked at while another AI checks it', (tester) async {
+    final host = await open(tester, project());
+    expect(find.byKey(const Key('project-accept-prj_1')), findsOneWidget);
+    host.show(
+      turns: [
+        turn(
+          'm1',
+          'Buatkan catatan kas RT',
+          work: work(
+            'running',
+            doing: {'kind': 'run', 'role': 'check', 'by': 'claude'},
+          ),
+        ),
+      ],
+    );
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.byKey(const Key('project-open-prj_1')), findsOneWidget);
+    expect(find.byKey(const Key('project-accept-prj_1')), findsNothing);
+    expect(find.byKey(const Key('project-cancel-prj_1')), findsNothing);
   });
 }

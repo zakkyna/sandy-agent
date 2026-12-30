@@ -624,15 +624,16 @@ class ChatTurn extends StatelessWidget {
               ),
               gap: 16,
             ),
-          // While it is worked on, the line of the step says so.
-          if (!running)
-            for (final project in projects)
+          // It can be looked at while others check it.
+          for (final project in projects)
+            if (!running || project.door != null)
               below(
                 ProjectCard(
                   key: ValueKey(project.projectId),
                   project: project,
                   onControl: idle ? null : onProject,
                   resting: chat.projectBusy.contains(project.projectId),
+                  working: running,
                   problem: chat.projectProblems[project.projectId],
                 ),
                 gap: 16,

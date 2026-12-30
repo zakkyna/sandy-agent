@@ -1624,11 +1624,17 @@ void main() {
     for (final name in ['project-works', 'project-ready', 'project-own'])
       name: (tester, stage) async {
         final works = name == 'project-works';
-        if (!works) {
-          stage.host.projects = [
-            project(folder: name == 'project-own' ? '/Users/me/Situs' : null),
-          ];
-        }
+        stage.host.projects = [
+          {
+            ...project(
+              folder: name == 'project-own' ? '/Users/me/Situs' : null,
+            ),
+            if (works)
+              'doneBy': [
+                {'role': 'write', 'by': 'chatgpt'},
+              ],
+          },
+        ];
         stage.host.show(
           brain: {...ready, 'assistants': <Object?>[], 'roles': divided},
           turns: [

@@ -44,6 +44,7 @@ class ProjectCard extends StatefulWidget {
     required this.project,
     this.onControl,
     this.resting = false,
+    this.working = false,
     this.problem,
   });
   final Project project;
@@ -53,6 +54,9 @@ class ProjectCard extends StatefulWidget {
 
   /// A press is on its way.
   final bool resting;
+
+  /// An AI is still at it. It can be looked at, and decided on afterwards.
+  final bool working;
   final ProjectProblem? problem;
 
   @override
@@ -121,7 +125,7 @@ class _ProjectCardState extends State<ProjectCard> {
           icon: const Icon(Icons.play_arrow_rounded, size: 20),
           label: Text(opening ? t.projectOpening : t.projectOpen),
         ),
-      if (control != null && ready) ...[
+      if (control != null && ready && !widget.working) ...[
         TextButton(
           style: questionButtonStyle(context).copyWith(
             minimumSize: const WidgetStatePropertyAll(Size(64, 40)),
