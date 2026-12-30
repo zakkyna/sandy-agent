@@ -77,7 +77,13 @@ pub(crate) async fn accept(endpoint: Endpoint, workspace: Weak<Workspace>) {
             let Ok(Ok(conn)) = timeout(READ, incoming).await else {
                 return;
             };
-            match hello(&workspace, &conn).await {
+            let Ok(Ok((mut send, recv))) = timeout(READ, conn.accept_bi()).await else {
+                conn.close(UNAVAILABLE.into(), b"");
+                return;
+            };
+            // Dropping `send` ends the answer. Close first, so that a refused phone
+            // hears the reason and never an empty answer.
+            match hello(&workspace, &conn, &mut send, recv).await {
                 Ok(id) => commands(workspace, conn, id).await,
                 Err(code) => conn.close(code.into(), b""),
             }
@@ -101,11 +107,12 @@ async fn line(send: &mut SendStream, value: serde_json::Value) -> Result<(), u8>
         .map_err(|_| UNAVAILABLE)
 }
 
-async fn hello(workspace: &Weak<Workspace>, conn: &Connection) -> Result<String, u8> {
-    let (mut send, mut recv) = timeout(READ, conn.accept_bi())
-        .await
-        .map_err(|_| UNAVAILABLE)?
-        .map_err(|_| UNAVAILABLE)?;
+async fn hello(
+    workspace: &Weak<Workspace>,
+    conn: &Connection,
+    send: &mut SendStream,
+    mut recv: RecvStream,
+) -> Result<String, u8> {
     let bytes = timeout(READ, recv.read_to_end(1024))
         .await
         .map_err(|_| UNAVAILABLE)?
@@ -124,7 +131,7 @@ async fn hello(workspace: &Weak<Workspace>, conn: &Connection) -> Result<String,
     let id = match (code, name, phone_id) {
         (Some(code), Some(name), None) => {
             let (id, number, wait) = phones.ask(&desk, conn, &code, name).ok_or(BAD_CODE)?;
-            line(&mut send, serde_json::json!({"number":number,"phoneId":id})).await?;
+            line(send, serde_json::json!({"number":number,"phoneId":id})).await?;
             // No command or approval is allowed to wait for pairing.
             tokio::select! {
                 biased;
@@ -141,21 +148,21 @@ async fn hello(workspace: &Weak<Workspace>, conn: &Connection) -> Result<String,
     if !phones.connect(conn, &id) {
         return Err(REMOVED);
     }
-    line(&mut send, serde_json::json!({"phoneId":id})).await?;
+    line(send, serde_json::json!({"phoneId":id})).await?;
     send.finish().map_err(|_| UNAVAILABLE)?;
     Ok(id)
 }
 
 async fn commands(workspace: Weak<Workspace>, conn: Connection, id: String) {
     let slots = Arc::new(Semaphore::new(2));
-    while let Ok((send, recv)) = conn.accept_bi().await {
+    while let Ok((mut send, recv)) = conn.accept_bi().await {
         let Ok(slot) = slots.clone().acquire_owned().await else {
             return;
         };
         let (desk, connection, phone) = (workspace.clone(), conn.clone(), id.clone());
         tokio::spawn(async move {
             let _slot = slot;
-            if exchange(desk, connection.clone(), phone, send, recv)
+            if exchange(desk, connection.clone(), phone, &mut send, recv)
                 .await
                 .is_none()
             {
@@ -169,7 +176,7 @@ async fn exchange(
     workspace: Weak<Workspace>,
     conn: Connection,
     id: String,
-    mut send: SendStream,
+    send: &mut SendStream,
     mut recv: RecvStream,
 ) -> Option<()> {
     let bytes = timeout(READ, recv.read_to_end(65536)).await.ok()?.ok()?;

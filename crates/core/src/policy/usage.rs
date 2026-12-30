@@ -31,6 +31,14 @@ pub fn longer(previous: Option<Trouble>, next: Trouble) -> Trouble {
     }
 }
 
+/// Keep a limit only when the report itself confirms it.
+fn confirmed(report: FreeSteps) -> FreeSteps {
+    let limit = report
+        .limit
+        .filter(|limit| *limit > 0 && report.used.checked_add(report.left) == Some(*limit));
+    FreeSteps { limit, ..report }
+}
+
 #[derive(Clone, Default, Deserialize, Serialize, PartialEq, Eq)]
 pub struct Quota {
     day: u64,
@@ -47,6 +55,7 @@ impl Quota {
     /// Count shared use reported by the service, but never refund an attempt
     /// on the strength of a delayed report.
     pub fn observe(&mut self, now: u64, report: FreeSteps) {
+        let report = confirmed(report);
         let day = now / DAY;
         if day > self.day {
             self.day = day;
@@ -57,7 +66,15 @@ impl Quota {
                 None => {
                     self.checking_reset =
                         now % DAY < RESET_WINDOW && report.left == 0 && report.used > 0;
-                    report
+                    // A possibly stale first report never supplies a denominator.
+                    FreeSteps {
+                        limit: if self.checking_reset {
+                            None
+                        } else {
+                            report.limit
+                        },
+                        ..report
+                    }
                 }
                 // No step could have been reserved against the initial zero.
                 // Only falling usage confirms a reset. Keep the lower cap.
@@ -66,14 +83,21 @@ impl Quota {
                     FreeSteps {
                         used: report.used,
                         left: report.left.min(last.used - report.used),
+                        limit: None,
                     }
                 }
                 // A higher count cannot raise the cap implied by the first zero.
                 Some(last) if self.checking_reset => last,
-                Some(last) => FreeSteps {
-                    used: last.used.max(report.used),
-                    left: last.left.min(report.left),
-                },
+                Some(last) => {
+                    let used = last.used.max(report.used);
+                    let left = last.left.min(report.left);
+                    // Both reports must agree on the total, and the merged
+                    // count must still add up to it.
+                    let limit = last.limit.filter(|total| {
+                        report.limit == Some(*total) && used.checked_add(left) == Some(*total)
+                    });
+                    FreeSteps { used, left, limit }
+                }
             });
         }
     }
@@ -149,11 +173,15 @@ impl Quota {
 mod tests {
     use super::*;
 
+    fn steps(used: u64, left: u64, limit: Option<u64>) -> FreeSteps {
+        FreeSteps { used, left, limit }
+    }
+
     // Fault, U08: the service still shows yesterday's zero at UTC midnight.
     #[test]
     fn the_first_empty_count_of_the_day_is_checked_again() {
         let mut quota = Quota::default();
-        let empty = FreeSteps { used: 50, left: 0 };
+        let empty = steps(50, 0, None);
         quota.observe(DAY, empty);
         quota.observe(2 * DAY, empty);
         let pause = quota.reserve(2 * DAY).unwrap_err();
@@ -161,12 +189,9 @@ mod tests {
         let saved = serde_json::to_vec(&quota).unwrap();
         let mut quota: Quota = serde_json::from_slice(&saved).unwrap();
         let later = 2 * DAY + MINUTE;
-        quota.observe(later, FreeSteps { used: 0, left: 50 });
+        quota.observe(later, steps(0, 50, None));
         assert_eq!(quota.reserve(later), Ok(()));
-        assert_eq!(
-            quota.available(later),
-            Some(FreeSteps { used: 1, left: 49 })
-        );
+        assert_eq!(quota.available(later), Some(steps(1, 49, None)));
     }
 
     // Fault, U08: an old count arrives after midnight. Later reports must not
@@ -174,11 +199,11 @@ mod tests {
     #[test]
     fn checking_the_reset_cannot_raise_the_cap_or_refund_a_step() {
         let mut quota = Quota::default();
-        let plenty = FreeSteps { used: 0, left: 50 };
+        let plenty = steps(0, 50, None);
         assert!(quota.reserve_checked(DAY - 1, DAY, plenty).is_err());
         assert_eq!(quota.available(DAY), None);
-        quota.observe(DAY, FreeSteps { used: 1, left: 0 });
-        quota.observe(DAY, FreeSteps { used: 50, left: 0 });
+        quota.observe(DAY, steps(1, 0, None));
+        quota.observe(DAY, steps(50, 0, None));
         assert_eq!(quota.reserve_checked(DAY, DAY, plenty), Ok(()));
         let now = DAY + MINUTE;
         assert_eq!(
@@ -187,7 +212,7 @@ mod tests {
                 until: Some(UnixMillis(2 * DAY)),
             })
         );
-        assert_eq!(quota.available(now), Some(FreeSteps { used: 1, left: 0 }));
+        assert_eq!(quota.available(now), Some(steps(1, 0, None)));
     }
 
     // Fault, U08: a real zero remains a refusal. Recheck only at the two
@@ -195,7 +220,7 @@ mod tests {
     #[test]
     fn an_empty_allowance_never_grants_a_request() {
         let mut quota = Quota::default();
-        let empty = FreeSteps { used: 50, left: 0 };
+        let empty = steps(50, 0, None);
         for (now, next) in [
             (DAY, DAY + MINUTE),
             (DAY + MINUTE, DAY + RESET_WINDOW),
@@ -210,7 +235,7 @@ mod tests {
             );
             quota.pause(err);
         }
-        quota.observe(DAY + RESET_WINDOW + 1, FreeSteps { used: 0, left: 50 });
+        quota.observe(DAY + RESET_WINDOW + 1, steps(0, 50, None));
         assert_eq!(quota.available(DAY + RESET_WINDOW + 1), Some(empty));
     }
 
@@ -218,7 +243,7 @@ mod tests {
     #[test]
     fn only_a_new_day_replenishes_the_allowance() {
         let mut quota = Quota::default();
-        let report = FreeSteps { used: 49, left: 1 };
+        let report = steps(49, 1, None);
         quota.observe(DAY, report);
         assert_eq!(quota.reserve(DAY), Ok(()));
         let saved = serde_json::to_vec(&quota).unwrap();
@@ -242,7 +267,7 @@ mod tests {
     #[test]
     fn twenty_calls_in_a_minute_across_days() {
         let mut quota = Quota::default();
-        let report = FreeSteps { used: 0, left: 50 };
+        let report = steps(0, 50, None);
         for now in (DAY - 10)..(DAY + 10) {
             quota.observe(now, report);
             assert_eq!(quota.reserve(now), Ok(()));
@@ -261,7 +286,7 @@ mod tests {
     #[test]
     fn a_late_minute_limit_cannot_shorten_a_longer_pause() {
         let mut quota = Quota::default();
-        quota.observe(1, FreeSteps { used: 1, left: 49 });
+        quota.observe(1, steps(1, 49, None));
         let day = Trouble::Limit {
             until: Some(UnixMillis(DAY)),
         };
@@ -270,5 +295,94 @@ mod tests {
             until: Some(UnixMillis(MINUTE)),
         });
         assert_eq!(quota.reserve(MINUTE + 1), Err(day));
+    }
+
+    // Owner, T18: a confirmed total survives valid reservations and stale reports.
+    #[test]
+    fn a_confirmed_limit_survives_reservations_and_stale_reports() {
+        let mut quota = Quota::default();
+        let report = steps(10, 40, Some(50));
+        quota.observe(DAY, report);
+        assert_eq!(quota.reserve(DAY), Ok(()));
+        quota.observe(DAY + 1, report);
+        assert_eq!(quota.available(DAY + 1), Some(steps(11, 39, Some(50))));
+    }
+
+    // Owner, T18: stale, changed or inconsistent counts never create a denominator.
+    #[test]
+    fn a_stale_or_changed_report_never_creates_a_denominator() {
+        let mut quota = Quota::default();
+        quota.observe(DAY, steps(10, 40, None));
+        quota.observe(DAY + 1, steps(10, 40, Some(50)));
+        assert_eq!(quota.available(DAY + 1).unwrap().limit, None);
+
+        let mut quota = Quota::default();
+        quota.observe(DAY, steps(10, 40, Some(50)));
+        quota.observe(DAY + 1, steps(10, 90, Some(100)));
+        let seen = quota.available(DAY + 1).unwrap();
+        assert_eq!((seen.used, seen.left, seen.limit), (10, 40, None));
+        quota.observe(DAY + 2, steps(10, 40, Some(50)));
+        assert_eq!(quota.available(DAY + 2).unwrap().limit, None);
+
+        for (used, left, limit) in [(10, 30, 50), (0, 0, 0), (u64::MAX, 1, u64::MAX)] {
+            let mut quota = Quota::default();
+            quota.observe(DAY, steps(used, left, Some(limit)));
+            let seen = quota.available(DAY).unwrap();
+            assert_eq!((seen.used, seen.left, seen.limit), (used, left, None));
+        }
+    }
+
+    // Owner, T18: a suspicious midnight zero gives no percent after the reset.
+    #[test]
+    fn a_suspicious_reset_discards_the_limit() {
+        let mut quota = Quota::default();
+        quota.observe(DAY, steps(50, 0, Some(50)));
+        assert_eq!(quota.available(DAY).unwrap().limit, None);
+        let later = DAY + MINUTE;
+        quota.observe(later, steps(0, 50, Some(50)));
+        assert_eq!(quota.available(later), Some(steps(0, 50, None)));
+    }
+
+    // Owner, T18: older hosts and saved files omit the limit.
+    #[test]
+    fn legacy_json_has_no_limit() {
+        let old: FreeSteps = serde_json::from_str(r#"{"used":3,"left":7}"#).unwrap();
+        assert_eq!(old, steps(3, 7, None));
+        assert_eq!(
+            serde_json::to_string(&old).unwrap(),
+            r#"{"used":3,"left":7}"#
+        );
+        let saved = r#"{"day":1,"provider":{"used":3,"left":7},"recent":[],"limit":null}"#;
+        let quota: Quota = serde_json::from_str(saved).unwrap();
+        assert_eq!(quota.available(DAY), Some(old));
+        let with: FreeSteps = serde_json::from_str(r#"{"used":3,"left":7,"limit":10}"#).unwrap();
+        assert_eq!(with.limit, Some(10));
+    }
+
+    // Fault. An older record cannot confirm the daily limit.
+    #[test]
+    fn a_valid_pair_never_infers_a_total_for_a_legacy_record() {
+        let saved = r#"{"day":1,"provider":{"used":700,"left":77},"recent":[],"limit":null}"#;
+        let mut quota: Quota = serde_json::from_str(saved).unwrap();
+        quota.observe(DAY + 1, steps(700, 77, Some(777)));
+        assert_eq!(quota.available(DAY + 1), Some(steps(700, 77, None)));
+        assert_eq!(quota.reserve(DAY + RESET_WINDOW + 1), Ok(()));
+        quota.observe(DAY + RESET_WINDOW + 2, steps(701, 76, Some(777)));
+        assert_eq!(quota.available(DAY + RESET_WINDOW + 2).unwrap().limit, None);
+    }
+
+    // Use U08. A confirmed zero balance still has a known daily limit.
+    #[test]
+    fn an_explicit_zero_away_from_midnight_keeps_its_confirmed_limit() {
+        let mut quota = Quota::default();
+        let now = DAY + RESET_WINDOW + 1;
+        quota.observe(now, steps(50, 0, Some(50)));
+        assert_eq!(quota.available(now), Some(steps(50, 0, Some(50))));
+        assert_eq!(
+            quota.reserve(now),
+            Err(Trouble::Limit {
+                until: Some(UnixMillis(2 * DAY)),
+            })
+        );
     }
 }

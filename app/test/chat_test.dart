@@ -705,6 +705,79 @@ void main() {
     expect(find.textContaining('Requests are kept and go on at'), findsNothing);
   });
 
+  // Use: the free AI menu shows a percent only for a confirmed daily total.
+  for (final (name, free, percent, steps) in const [
+    (
+      'valid 3/47/50',
+      {'used': 3, 'left': 47, 'limit': 50},
+      '94% left today',
+      null,
+    ),
+    (
+      'no total',
+      {'used': 3, 'left': 47},
+      null,
+      'Free AI, steps left today: 47',
+    ),
+    (
+      'inconsistent total',
+      {'used': 3, 'left': 47, 'limit': 60},
+      null,
+      'Free AI, steps left today: 47',
+    ),
+    (
+      'valid none left 50/0/50',
+      {'used': 50, 'left': 0, 'limit': 50},
+      '0% left today',
+      null,
+    ),
+    ('fresh', {'used': 0, 'left': 500, 'limit': 500}, '100% left today', null),
+    (
+      'positive fraction',
+      {'used': 499, 'left': 1, 'limit': 500},
+      '<1% left today',
+      null,
+    ),
+    (
+      'no use count',
+      {'left': 18, 'limit': 50},
+      null,
+      'Free AI, steps left today: 18',
+    ),
+    (
+      'bad total',
+      {'used': 3, 'left': 47, 'limit': 'unknown'},
+      null,
+      'Free AI, steps left today: 47',
+    ),
+    ('invalid total 0/0/0', {'used': 0, 'left': 0, 'limit': 0}, null, null),
+  ]) {
+    testWidgets('free AI menu total: $name', (tester) async {
+      final (host, opened) = await start(
+        tester,
+        brain: {'state': 'ready', 'with': 'openrouter', 'free': free},
+      );
+      final asked = host.asked.length;
+      await tester.tap(byKey('brain'));
+      await tester.pumpAndSettle();
+      // Opening the menu has no side effects.
+      expect(host.controls, isEmpty);
+      expect(host.asked.length, asked);
+      expect(opened.pages, isEmpty);
+      expect(find.textContaining('OpenRouter'), findsWidgets);
+      expect(find.text('AI Agents'), findsWidgets);
+      if (percent != null) {
+        expect(find.text(percent), findsOneWidget);
+      } else {
+        expect(find.textContaining('% left today'), findsNothing);
+      }
+      if (steps != null) {
+        expect(find.text(steps), findsOneWidget);
+      }
+      expect(tester.takeException(), isNull);
+    });
+  }
+
   // Use: a person starts free, sees what is left of the day, and signs out.
   testWidgets('starting free is followed until it is connected', (
     tester,

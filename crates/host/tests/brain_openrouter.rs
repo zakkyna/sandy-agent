@@ -379,7 +379,11 @@ fn looked() -> Vec<Entry> {
 fn ready(used: u64, left: u64) -> BrainState {
     BrainState::Ready {
         with: BrainMaker::Openrouter,
-        free: Some(FreeSteps { used, left }),
+        free: Some(FreeSteps {
+            used,
+            left,
+            limit: (used + left > 0).then_some(used + left),
+        }),
     }
 }
 
@@ -1786,7 +1790,7 @@ fn the_program_signs_in_and_answers_without_showing_the_key() {
     });
     assert_eq!(
         replies.last().unwrap()["chat"]["brain"],
-        json!({"state":"ready","with":"openrouter","free":{"used":4,"left":46},
+        json!({"state":"ready","with":"openrouter","free":{"used":4,"left":46,"limit":50},
             "ways":openrouter.open().view().ways})
     );
     // Fault, U23: the remaining requests were used elsewhere. The running

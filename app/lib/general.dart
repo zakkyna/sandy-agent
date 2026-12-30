@@ -100,6 +100,9 @@ class GeneralScreenState extends State<GeneralScreen>
   final _talk = GlobalKey(), _askedEnd = GlobalKey(), _talkEnd = GlobalKey();
   final _firstKeptEnd = GlobalKey();
 
+  /// Stands on the connection card, for the header's AI Agents menu.
+  final _cardKey = GlobalKey();
+
   /// Questions a screen reader was told of.
   final _clockNews = <String>{};
   var _stays = false;
@@ -2276,11 +2279,13 @@ class GeneralScreenState extends State<GeneralScreen>
     final text = Theme.of(context).textTheme;
     final kept = _chat.ways.any((way) => way.kept);
     final ready = _chat.brain?.status == BrainStatus.ready;
+    final options = _chat.brain != null && !ready && _noHelper == null;
     final buttons = [
       if (_byClock) t.scheduleTitle,
       if (kept) t.wayTitle,
       if (_canFind) t.findTitle,
       if (ready) t.aiConnected,
+      if (options) t.aiAgents,
       if (widget.ports.backups != null) t.backup,
       t.language,
     ];
@@ -2383,6 +2388,7 @@ class GeneralScreenState extends State<GeneralScreen>
                   alignment: WrapAlignment.end,
                   crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
+                    if (options) _agentOptions(context, short: narrow),
                     if (ready) ...[
                       _brainMenu(
                         context,
@@ -2410,6 +2416,84 @@ class GeneralScreenState extends State<GeneralScreen>
             ),
           ),
         ],
+      ),
+    );
+  }
+
+  /// The menu selects the facts to read. Only the card can begin sign-in.
+  Widget _agentOptions(BuildContext context, {required bool short}) {
+    final t = AppLocalizations.of(context);
+    final brain = _chat.brain!;
+    bool choosing(Brain b) =>
+        b.status == BrainStatus.missing || b.status == BrainStatus.signedOut;
+    final ways = brain.ways.keys.where(brain.offers).toList();
+    void show([BrainMaker? way]) {
+      final now = _chat.brain;
+      if (!mounted ||
+          _noHelper != null ||
+          now == null ||
+          now.status == BrainStatus.ready) {
+        return;
+      }
+      // A menu item can outlive the offer or status it described.
+      final valid = way != null
+          ? choosing(now) && now.offers(way)
+          : now.status == brain.status &&
+                now.maker == brain.maker &&
+                !(choosing(now) && now.ways.keys.any(now.offers));
+      if (!valid) return;
+      setState(() {
+        _expanded = false;
+        if (way != null) _way = way;
+      });
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        final card = _cardKey.currentContext;
+        if (!mounted || card == null) return;
+        // Cancel the menu's pending scroll to the caret before showing facts.
+        final position = Scrollable.maybeOf(card)?.position;
+        if (position != null && position.isScrollingNotifier.value) {
+          position.jumpTo(position.pixels);
+        }
+        _reveal(card);
+      });
+    }
+
+    Widget line(String words) => ConstrainedBox(
+      constraints: const BoxConstraints(maxWidth: 280),
+      child: Text(words),
+    );
+    return TextFieldTapRegion(
+      child: MenuAnchor(
+        menuChildren: [
+          if (choosing(brain) && ways.isNotEmpty)
+            for (final way in ways)
+              MenuItemButton(
+                key: Key('agent-${way.name}'),
+                onPressed: () => show(way),
+                child: line(reviewName(way)!),
+              )
+          else
+            MenuItemButton(
+              key: const Key('agent-status'),
+              onPressed: show,
+              child: line(switch (brain.status) {
+                BrainStatus.signingIn =>
+                  brain.attempt == null ? t.problemFailed : t.waitingBrowser,
+                BrainStatus.unavailable => t.unavailableTitle(
+                  reviewName(brain.maker)!,
+                ),
+                _ => t.noConnections,
+              }),
+            ),
+        ],
+        builder: (context, menu, _) => _headerAction(
+          context,
+          key: const Key('agent-options'),
+          icon: Icons.smart_toy_outlined,
+          label: t.aiAgents,
+          short: short,
+          onPressed: () => menu.isOpen ? menu.close() : menu.open(),
+        ),
       ),
     );
   }
@@ -3905,6 +3989,7 @@ class GeneralScreenState extends State<GeneralScreen>
     if (brain == null) return null;
     if (brain.status == BrainStatus.ready && !_connected) return null;
     return ConnectCard(
+      key: _cardKey,
       brain: brain,
       way: _way,
       onWay: (way) => setState(() => _way = way),
@@ -4206,20 +4291,25 @@ class GeneralScreenState extends State<GeneralScreen>
     final t = AppLocalizations.of(context);
     final c = SandyColors.of(context);
     final brain = _chat.brain!;
+    final style = Theme.of(context).textTheme.bodySmall;
     return MenuAnchor(
       menuChildren: [
         Padding(
           padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
-          child: Text(
-            brain.test
-                ? t.usingTest
-                : !brain.free
-                ? t.usingPlan
-                : switch (brain.freeLeft) {
-                    null => t.connectedFreeTitle,
-                    final left => t.usingFreeLeft(left),
-                  },
-            style: Theme.of(context).textTheme.bodySmall,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 360),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (reviewName(brain.maker) case final name?)
+                  Text(name, style: style?.copyWith(color: c.ink)),
+                Text(t.aiConnected, style: style),
+                if (brain.test) Text(t.usingTest, style: style),
+                if (!brain.test && !brain.free) Text(t.usingPlan, style: style),
+                AllowanceLines(brain: brain),
+              ],
+            ),
           ),
         ),
         if (!brain.test && widget.ports.browse != null)
@@ -4270,7 +4360,7 @@ class GeneralScreenState extends State<GeneralScreen>
                   ? t.testBrain
                   : short
                   ? t.aiShort
-                  : t.aiConnected,
+                  : t.aiAgents,
             ),
             onPressed: toggle,
           ),

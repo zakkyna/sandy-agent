@@ -19,6 +19,48 @@ String? reviewName(BrainMaker maker) => switch (maker) {
   BrainMaker.test => null,
 };
 
+/// The latest allowance left on one connected service, read only. Nothing
+/// for a test stand-in or a service that is not connected.
+class AllowanceLines extends StatelessWidget {
+  const AllowanceLines({super.key, required this.brain});
+  final Brain brain;
+
+  @override
+  Widget build(BuildContext context) {
+    if (brain.test || brain.status != BrainStatus.ready) {
+      return const SizedBox.shrink();
+    }
+    final t = AppLocalizations.of(context);
+    final c = SandyColors.of(context);
+    final style = Theme.of(context).textTheme.bodySmall;
+    final left = brain.free ? brain.freeLeft : null;
+    final limit = brain.freeLimit;
+    final percent = brain.freePercent;
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text(switch (left) {
+          null => t.unknownAllowance,
+          final n => t.usingFreeLeft(n),
+        }, style: style),
+        if (percent != null && left != null && limit != null) ...[
+          const SizedBox(height: 6),
+          Text(t.allowanceLeft(percent), style: style),
+          const SizedBox(height: 4),
+          ExcludeSemantics(
+            child: LinearProgressIndicator(
+              value: left / limit,
+              color: c.accent,
+              backgroundColor: c.line,
+            ),
+          ),
+        ],
+      ],
+    );
+  }
+}
+
 /// The second service is never the first.
 BrainMaker? _other(BrainMaker primary) => switch (primary) {
   BrainMaker.chatgpt => BrainMaker.openrouter,
@@ -280,6 +322,11 @@ class _ReviewCardState extends State<ReviewCard> {
           ),
           const SizedBox(height: 4),
           Text(body, style: text.bodyMedium!.copyWith(color: c.ink2)),
+          if (ready)
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: AllowanceLines(brain: brain),
+            ),
           if (problem != null)
             Padding(
               padding: const EdgeInsets.only(top: 8),

@@ -319,7 +319,7 @@ impl<'de> Deserialize<'de> for Reply {
                 data: Option<String>,
                 input: Option<InputState>,
                 chat: Option<Box<ChatView>>,
-                brain: Option<BrainView>,
+                brain: Option<Box<BrainView>>,
                 found: Option<Found>,
                 phones: Option<Box<PhoneView>>,
             },
@@ -384,7 +384,10 @@ impl<'de> Deserialize<'de> for Reply {
                 brain: Some(brain),
                 found: None,
                 phones: None,
-            } => Ok(Self::Brain { protocol, brain }),
+            } => Ok(Self::Brain {
+                protocol,
+                brain: *brain,
+            }),
             WireReply::Ok {
                 protocol,
                 receipt: None,
