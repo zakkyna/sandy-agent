@@ -8,6 +8,7 @@ import 'package:crypto/crypto.dart';
 import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'choice.dart' show assistantName;
 import 'client.dart';
 import 'composer.dart' show markedText;
 import 'computer.dart';
@@ -294,6 +295,12 @@ class Chat extends ChangeNotifier {
   }
 }
 
+/// The name the person knows it by.
+String _ai(String by) => switch (Assistant.values.asNameMap()[by]) {
+  final one? => assistantName(one),
+  null => by,
+};
+
 /// One line about what Sandy does now, in the app's words.
 String doingWords(AppLocalizations t, Doing? doing) => switch (doing) {
   null => t.doingThinking,
@@ -305,10 +312,10 @@ String doingWords(AppLocalizations t, Doing? doing) => switch (doing) {
   ),
   Doing(kind: ToolKind.write, :final file?) => t.doingWrite(file),
   Doing(kind: ToolKind.write) => t.doingWriteFile,
-  Doing(role: Role.write, :final by?) => t.doingProjectWrite(by),
-  Doing(role: Role.check, :final by?) => t.doingProjectCheck(by),
-  Doing(role: Role.test, :final by?) => t.doingProjectTest(by),
-  Doing(role: Role.pictures, :final by?) => t.doingProjectPictures(by),
+  Doing(role: Role.write, :final by?) => t.doingProjectWrite(_ai(by)),
+  Doing(role: Role.check, :final by?) => t.doingProjectCheck(_ai(by)),
+  Doing(role: Role.test, :final by?) => t.doingProjectTest(_ai(by)),
+  Doing(role: Role.pictures, :final by?) => t.doingProjectPictures(_ai(by)),
   Doing(kind: ToolKind.run) => t.doingRun,
   Doing(:final service?) => t.doingService(serviceName(service)),
   Doing(research: true, :final count?) => t.doingResearchMany(count),

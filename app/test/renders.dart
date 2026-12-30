@@ -1641,7 +1641,7 @@ void main() {
                   ? {
                       ...work(
                         'running',
-                        doing: {'kind': 'run', 'role': 'check', 'by': 'Claude'},
+                        doing: {'kind': 'run', 'role': 'check', 'by': 'claude'},
                       ),
                       'began': now.millisecondsSinceEpoch - 252000,
                       'since': now.millisecondsSinceEpoch - 40000,
@@ -1649,7 +1649,7 @@ void main() {
                         {
                           'kind': 'run',
                           'role': 'write',
-                          'by': 'ChatGPT',
+                          'by': 'chatgpt',
                           'millis': 212000,
                         },
                       ],

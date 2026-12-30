@@ -165,7 +165,8 @@ impl Turn<'_> {
         let store = &self.workspace.store;
         let web = |by: Option<Assistant>| Web {
             role: Some(role),
-            by: by.map(name),
+            // As the devices know it, who show the name the person knows.
+            by: by.and_then(|one| Some(json!(one).as_str()?.to_owned())),
             ..Web::default()
         };
         let now = self.workspace.clock.now();
