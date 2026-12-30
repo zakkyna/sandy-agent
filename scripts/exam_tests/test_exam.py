@@ -111,6 +111,36 @@ class ProtocolStandInTest(unittest.TestCase):
         self.assertIsNone(result['first_response_seconds'])
         self.assertNotIn('AnswerQuestion', client.operations)
 
+    # Owner: the exam runs with the one AI that was named, chosen as on the first page.
+    def test_the_named_program_answers_and_no_other(self):
+        class StandIn(exam.FixtureClient):
+            def __init__(self, state, other=None):
+                super().__init__()
+                self.state, self.other, self.chosen, self.asked = state, other, [], []
+            def request(self, operation, **fields):
+                self.asked.append(fields.get('control', operation))
+                if operation == 'ControlSearch':
+                    return {}
+                if operation == 'ControlBrain':
+                    self.chosen = fields.get('assistants', self.chosen)
+                    return {}
+                reply = super().request(operation, **fields)
+                if operation == 'GetChat':
+                    chosen = self.other if self.other and self.message else self.chosen
+                    reply['chat']['brain'] = {'state': 'ready' if chosen else 'missing', 'chosen': chosen,
+                        'assistants': [{'assistant': 'claude', 'state': self.state}]}
+                return reply
+        def run(client):
+            result = {'first_response_seconds': None, 'final_seconds': None, 'observations': [], 'files': []}
+            exam.exercise(client, {'id': 'x', 'text': 'x'}, pathlib.Path('/tmp'), 1, 0.001, result, 'claude')
+            return result['outcome']
+        client = StandIn('ready')
+        self.assertEqual(run(client), 'finished')
+        self.assertEqual(client.asked[1:5], ['look', 'GetChat', 'choose', 'ControlSearch'])
+        for refused in (StandIn('signed_out'), StandIn('ready', ['qwen'])):
+            with self.assertRaises(RuntimeError):
+                run(refused)
+
 class ProfileSafetyTest(unittest.TestCase):
     # Misuse: a different bundle must not select the host.
     def test_packaged_host_requires_trial_identity_and_no_escape(self):
