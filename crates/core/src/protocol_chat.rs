@@ -136,6 +136,9 @@ pub struct WorkView {
     pub trouble: Option<Trouble>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub go_on_at: Option<crate::ports::UnixMillis>,
+    /// The request went out as a guest send.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub guest: bool,
     /// What waits for a yes or no, with `needs_permission`. An answered question
     /// is not among them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -332,6 +335,14 @@ pub struct BrainView {
     /// None for a program on this computer that stands in.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub ways: BTreeMap<BrainMaker, WayFacts>,
+    /// The offer of the free guest send. Only a local desktop without a signed-in
+    /// AI is told it.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        rename = "guestOffer"
+    )]
+    pub guest_offer: Option<String>,
 }
 
 /// What the person may be told of one way before anything is sent. It says what

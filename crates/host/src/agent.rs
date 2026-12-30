@@ -1,12 +1,16 @@
 //! The loop: ask the brain, run what it asks for, write both down, repeat.
 //! What it needs to go on after a crash is in the journal.
 mod capability;
+#[cfg(test)]
+#[path = "../tests/common/guest_text.rs"]
+mod guest_text;
 mod look;
 mod review;
 mod simulation;
 use crate::store::sends::TOOL as SIMULATE_SEND;
 
 use crate::names::one_name;
+use crate::store::guest::{Claim, Talk};
 use crate::store::journal::{
     AS_IT_IS, Asked, Attached, BrokeOff, COMPARE, CUT, CallRow, Handed, Job, LEFT_OUT, LOOKED,
     NO_CLOSING, NewFile, StepRow,
@@ -114,7 +118,14 @@ pub fn run(workspace: &Workspace, brain: &dyn Brain, tools: &dyn Tools) {
     let (mut was, mut aside) = (None, HashMap::new());
     while !workspace.closed() {
         let seen = workspace.signals();
-        match once(workspace, brain, tools, &mut was, &mut aside) {
+        match once(
+            workspace,
+            brain,
+            tools,
+            &mut was,
+            &mut aside,
+            &crate::brains::guest::answer,
+        ) {
             Ok(true) => {}
             // A second is short enough for work that waits for a time or a brain.
             Ok(false) => workspace.wait(Some(seen), Duration::from_secs(1)),
@@ -126,12 +137,23 @@ pub fn run(workspace: &Workspace, brain: &dyn Brain, tools: &dyn Tools) {
 /// Works until no job can go on.
 pub fn run_until_idle(workspace: &Workspace, brain: &dyn Brain, tools: &dyn Tools) {
     let (mut was, mut aside) = (None, HashMap::new());
-    while once(workspace, brain, tools, &mut was, &mut aside) == Ok(true) {}
+    while once(
+        workspace,
+        brain,
+        tools,
+        &mut was,
+        &mut aside,
+        &crate::brains::guest::answer,
+    ) == Ok(true)
+    {}
 }
 
 /// Jobs, each at its revision, whose progress could not be written down. Asking
 /// for them again would only use up the person's plan.
 type Aside = HashMap<(String, i64), Job>;
+
+/// Sends a guest message to the free AI.
+type GuestAnswer = dyn Fn(&Talk, &dyn Cancellation) -> Result<String, Trouble>;
 
 /// Works on one job. False when there is none.
 fn once(
@@ -141,6 +163,7 @@ fn once(
     // The connection that was ready when last looked, when one was.
     was: &mut Option<Option<u64>>,
     aside: &mut Aside,
+    guest: &GuestAnswer,
 ) -> Result<bool, RefusalCode> {
     if workspace.closed() {
         return Ok(false);
@@ -180,6 +203,7 @@ fn once(
         workspace,
         brain,
         tools,
+        guest,
         taken: workspace.clock.now(),
         job,
         folder,
@@ -270,6 +294,7 @@ struct Turn<'a> {
     workspace: &'a Workspace,
     brain: &'a dyn Brain,
     tools: &'a dyn Tools,
+    guest: &'a GuestAnswer,
     job: Job,
     folder: PathBuf,
     taken: UnixMillis,
@@ -1062,6 +1087,11 @@ fn in_full(
 impl Turn<'_> {
     fn work(&self) -> Result<(), RefusalCode> {
         let store = &self.workspace.store;
+        match store.claim_guest(&self.job)? {
+            Claim::Ordinary => {}
+            Claim::Expired => return self.trouble(Trouble::Failed),
+            Claim::Send(talk) => return self.guest_send(&talk),
+        }
         let (attached, handed) = store.chat_files(&self.job)?;
         let current = store.asked(&self.job, 1)?;
         let mut referenced = HashSet::new();
@@ -1343,6 +1373,26 @@ impl Turn<'_> {
             .map(|asked| asked.work_id)
             .collect();
         store.drop_pictures(&self.job, &shown, MOST_PICTURES, PICTURES_LEFT)
+    }
+
+    /// Sends a guest message once. It is never sent again, and nothing is written
+    /// when the job was stopped or taken over.
+    fn guest_send(&self, talk: &Talk) -> Result<(), RefusalCode> {
+        if self.cancelled() {
+            return Ok(());
+        }
+        let answered = (self.guest)(talk, self);
+        if self.cancelled() {
+            return Ok(());
+        }
+        match answered {
+            Ok(answer) => {
+                let now = self.workspace.clock.now();
+                self.kept(self.workspace.store.finish_guest(&self.job, &answer, now))?;
+                Ok(())
+            }
+            Err(trouble) => self.trouble(trouble),
+        }
     }
 
     fn trouble(&self, trouble: Trouble) -> Result<(), RefusalCode> {

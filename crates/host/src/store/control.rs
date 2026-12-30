@@ -45,7 +45,18 @@ impl Store {
             return Err(RefusalCode::Conflict);
         }
         let state = WorkState::parse(&state).ok_or(RefusalCode::StorageUnavailable)?;
-        let next = match control_work(state, request.control) {
+        let outcome = control_work(state, request.control);
+        // A guest send is never sent again, so it is not resumed.
+        if matches!(outcome, Outcome::Resumed)
+            && err(tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM guest_sends WHERE work_id=?1)",
+                [&request.work_id],
+                |r| r.get::<_, bool>(0),
+            ))?
+        {
+            return Err(RefusalCode::InvalidRequest);
+        }
+        let next = match outcome {
             Outcome::Unchanged => state,
             Outcome::Paused => WorkState::Paused,
             Outcome::Stopped => WorkState::Stopped,

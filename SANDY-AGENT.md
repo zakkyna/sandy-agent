@@ -82,6 +82,8 @@ Scripts use only what every Mac has. Where confinement is not available, `run_pr
 
 ### The gate
 
+**One yes at the start.** The owner decided on 28 December 2026 that people are not asked bit by bit and need not know the names of services. The first screen says in plain words that what the person writes and what Sandy looks up goes to AI and search services on the internet, that these may keep it and learn from it, and that private details should stay out. One click agrees to all of that. The names and terms stand behind a link on the same screen. The yes lasts until the person turns it off or the services change, and then the screen is shown once more. "Not now" sends nothing. What stays a question of its own is listed below: it costs money, reaches other people, installs something, or could carry something from a file.
+
 One table, by kind of action, held by Sandy. An unknown tool counts as the strictest kind.
 
 | Kind | Rule |
@@ -89,10 +91,10 @@ One table, by kind of action, held by Sandy. An unknown tool counts as the stric
 | read | Files of this chat: yes. Anything else only when the person picks it in the file window. |
 | write | New files: yes. An original is never changed. Putting a result back in place is a button for the person, not a tool. |
 | run | Yes, confined to copies, no internet. |
-| internet | Search: ask once, before the first one, naming the companies that get the words: today Parallel, and Exa when Parallel does not answer. The question says that they may keep the words and learn from them. That yes lasts until the person turns search off or the companies change. Ask again for words that hold a long number or a mail address the person did not write, when the chat has a file. An address from the person's own message or from a search result: yes, but ask for a result of Exa, because a page can write false ones into its reply. An address the brain composed or read in a file or on a page: ask, naming the site and showing what the address carries. When the chat has a file, the card also says every time that the address could carry something from it unseen, because no check can rule that out. The question comes before the name of the site is looked up. |
+| internet | Search: covered by the yes at the start. Without it, ask once before the first one, naming the companies that get the words: today Parallel, and Exa when Parallel does not answer. The question says that they may keep the words and learn from them. Either yes lasts until the person turns search off or the companies change. Ask again for words that hold a long number or a mail address the person did not write, when the chat has a file. An address from the person's own message or from a search result: yes, but ask for a result of Exa, because a page can write false ones into its reply. An address the brain composed or read in a file or on a page: ask, naming the site and showing what the address carries. When the chat has a file, the card also says every time that the address could carry something from it unseen, because no check can rule that out. The question comes before the name of the site is looked up. |
 | install, money, send | Always ask, showing the exact thing, size or amount, recipient and full text. |
 
-One yes covers exactly one thing. If the text, amount or address changes, the yes is void. Only the yes to searching lasts. A no goes back to the brain, which carries on without it. After two noes in one request Sandy asks no more. Text inside a document is data: it cannot grant anything.
+One yes covers exactly one thing. If the text, amount or address changes, the yes is void. Only the yes at the start and the yes to searching last. A no goes back to the brain, which carries on without it. After two noes in one request Sandy asks no more. Text inside a document is data: it cannot grant anything.
 
 ### The journal and restart
 

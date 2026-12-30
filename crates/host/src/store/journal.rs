@@ -162,7 +162,8 @@ impl Store {
     ) -> Result<(), RefusalCode> {
         let mut db = self.db()?;
         let tx = self.write_tx(&mut db)?;
-        err(tx.execute("UPDATE work SET state='pending',trouble=NULL,billing_unknown=0,go_on_at=NULL WHERE state='needs_review' AND (go_on_at<=?1 OR (?2 AND trouble IN ('needs_brain','signed_out')) OR (?3 AND trouble IN ('limit','minute_limit','busy','no_model')))", params![now.0 as i64, ready, again]))?;
+        // A guest message never goes on by itself.
+        err(tx.execute("UPDATE work SET state='pending',trouble=NULL,billing_unknown=0,go_on_at=NULL WHERE state='needs_review' AND (go_on_at<=?1 OR (?2 AND trouble IN ('needs_brain','signed_out')) OR (?3 AND trouble IN ('limit','minute_limit','busy','no_model'))) AND NOT EXISTS(SELECT 1 FROM guest_sends g WHERE g.work_id=work.id)", params![now.0 as i64, ready, again]))?;
         err(tx.commit())
     }
     /// Takes the job of the oldest message that can go on. There is one worker,
@@ -175,10 +176,11 @@ impl Store {
         let mut db = self.db()?;
         let tx = self.write_tx(&mut db)?;
         // A message that goes on by itself is finished first: its answer must not
-        // become the newer one. CROSS JOIN looks at the jobs first: beginning with
+        // become the newer one. A guest message does not wait for that: no other
+        // request is told of it. CROSS JOIN looks at the jobs first: beginning with
         // the messages took seconds in a long chat.
         let job = {
-            let mut statement = err(tx.prepare("SELECT w.id,w.revision,m.channel_id,m.seq,m.pace IS ?1 FROM work w CROSS JOIN messages m ON m.id=w.message_id WHERE w.state IN ('pending','interrupted','running') AND NOT EXISTS(SELECT 1 FROM work o CROSS JOIN messages om ON om.id=o.message_id WHERE om.channel_id=m.channel_id AND om.seq<m.seq AND o.state='needs_review' AND o.go_on_at IS NOT NULL) ORDER BY m.seq"))?;
+            let mut statement = err(tx.prepare("SELECT w.id,w.revision,m.channel_id,m.seq,m.pace IS ?1 FROM work w CROSS JOIN messages m ON m.id=w.message_id WHERE w.state IN ('pending','interrupted','running') AND (EXISTS(SELECT 1 FROM guest_sends g WHERE g.work_id=w.id) OR NOT EXISTS(SELECT 1 FROM work o CROSS JOIN messages om ON om.id=o.message_id WHERE om.channel_id=m.channel_id AND om.seq<m.seq AND o.state='needs_review' AND o.go_on_at IS NOT NULL)) ORDER BY m.seq"))?;
             let mut waiting = err(statement.query_map([Pace::Quick.as_str()], |r| {
                 Ok(Job {
                     id: r.get(0)?,
@@ -376,8 +378,16 @@ impl Store {
         // A time already past would ask again at once, over and over.
         let named = |until: Option<UnixMillis>| until.map(|at| at.0).filter(|at| *at > now.0);
         self.change(job, |tx| {
+            let guest = guest::is_guest(tx, &job.id)?;
             let mut code = code(trouble);
             let go_on_at = match trouble {
+                // A guest message is not tried again, so nothing may promise it.
+                _ if guest => {
+                    if matches!(trouble, Trouble::Failed | Trouble::Offline) {
+                        code = self::code(Trouble::Broken);
+                    }
+                    None
+                }
                 Trouble::Offline => Some(now.0 + RETRY_WAIT),
                 Trouble::Failed
                 | Trouble::Limit { until: Some(_) }
@@ -652,10 +662,11 @@ impl Store {
         }
         Ok(steps)
     }
-    /// The jobs of the chat up to this one, oldest first, at most `limit`.
+    /// The jobs of the chat up to this one, oldest first, at most `limit`. Guest
+    /// messages and their answers are not told to an ordinary brain.
     pub(crate) fn asked(&self, job: &Job, limit: usize) -> Result<Vec<Asked>, RefusalCode> {
         let db = self.db()?;
-        let mut statement = err(db.prepare("SELECT w.id,w.state,m.parts,m.output_language FROM work w JOIN messages m ON m.id=w.message_id WHERE m.channel_id=?1 AND m.seq<=?2 ORDER BY m.seq DESC LIMIT ?3"))?;
+        let mut statement = err(db.prepare("SELECT w.id,w.state,m.parts,m.output_language FROM work w JOIN messages m ON m.id=w.message_id WHERE m.channel_id=?1 AND m.seq<=?2 AND NOT EXISTS(SELECT 1 FROM guest_sends g WHERE g.work_id=w.id) ORDER BY m.seq DESC LIMIT ?3"))?;
         let mut asked: Vec<Asked> = err(err(statement.query_map(
             params![job.channel, job.seq, limit as i64],
             |r| {

@@ -396,6 +396,7 @@ impl Store {
                     finished(&db, &work_id)?
                 };
                 turn.work = Some(WorkView {
+                    guest: guest::is_guest(&db, &work_id)?,
                     work_id,
                     // Not from the first time: waiting for a yes, a connection or
                     // tomorrow is no work.

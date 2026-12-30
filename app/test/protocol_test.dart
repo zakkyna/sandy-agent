@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:sandy/client.dart';
 import 'package:sandy/draft.dart';
+import 'package:sandy/guest.dart';
 
 import 'support.dart';
 
@@ -94,6 +95,31 @@ void main() {
       {'phoneId': 'phone-1', 'name': 'My phone'},
     ];
     expect(decodeReply(connected), isA<UpdateNeededReply>());
+  });
+
+  // Fault: the app and the program must agree on the guest messages.
+  test('guest replies are read and the grant is built as the program '
+      'expects', () {
+    final cases = (fixture('guest-exchanges.json')! as List<Object?>)
+        .cast<Map<String, Object?>>();
+    final replies = [
+      for (final one in cases) decodeReply((one['reply']! as Map).cast()),
+    ];
+    final [offered, expired, answered] = replies;
+    expect((offered as ChatReply).brain.guestOffer, startsWith('kilo-free-'));
+    expect((expired as RefusedReply).code, 'expired');
+    expect((answered as ChatReply).turns.single.work!.guest, isTrue);
+    final sent = (cases[1]['request']! as Map).cast<String, Object?>();
+    final frozen = {...sent}..remove('guest');
+    final grant = sent['guest']! as Map;
+    expect(
+      guestSubmission(
+        frozen,
+        grant['offer']! as String,
+        guestText(frozen)!,
+      )['guest'],
+      grant,
+    );
   });
 
   test('control fixtures decode and build', () {

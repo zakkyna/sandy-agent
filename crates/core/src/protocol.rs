@@ -85,6 +85,41 @@ pub struct SubmitMessage {
     pub pace: Option<Pace>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub review: Option<ReviewChoice>,
+    /// Consent to send this exact text to the free guest route, once.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub guest: Option<GuestGrant>,
+}
+
+/// The pinned offer of the free guest route. A grant adds a colon and 32 lower-case hex characters.
+pub const GUEST_OFFER: &str = "kilo-free-text-v1";
+
+/// The most bytes of text a guest request may carry.
+pub const MAX_GUEST_BYTES: usize = 12000;
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct GuestGrant {
+    pub offer: String,
+    pub digest: String,
+}
+
+impl SubmitMessage {
+    /// The text a guest request may send, when the message has the allowed shape.
+    /// The grant itself is not checked here.
+    pub fn guest_text(&self) -> Option<&str> {
+        let [MessagePart::Text { text, marks }] = self.parts.as_slice() else {
+            return None;
+        };
+        (self.channel_id == "general"
+            && marks.is_empty()
+            && !text.trim().is_empty()
+            && text.len() <= MAX_GUEST_BYTES
+            && self.review.is_none()
+            && self.intent.is_none()
+            && self.reply_to.is_none()
+            && self.output_language.is_none())
+        .then_some(text.as_str())
+    }
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -217,6 +252,24 @@ fn valid_message(r: &SubmitMessage) -> bool {
         && !matches!(&r.review, Some(ReviewChoice::Once { seen }) if !valid_id(seen))
         && r.reply_to.as_deref().is_none_or(valid_id)
         && valid_parts(&r.parts)
+        && r.guest.as_ref().is_none_or(|grant| valid_guest(r, grant))
+}
+
+fn lower_hex(s: &str, len: usize) -> bool {
+    s.len() == len && s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+fn valid_guest(r: &SubmitMessage, grant: &GuestGrant) -> bool {
+    grant
+        .offer
+        .strip_prefix(GUEST_OFFER)
+        .and_then(|rest| rest.strip_prefix(':'))
+        .is_some_and(|id| lower_hex(id, 32))
+        && grant
+            .digest
+            .strip_prefix("sha256:")
+            .is_some_and(|hex| lower_hex(hex, 64))
+        && r.guest_text().is_some()
 }
 
 fn valid_parts(parts: &[MessagePart]) -> bool {
@@ -746,7 +799,9 @@ pub fn decode_request(bytes: &[u8]) -> Result<Request, RefusalCode> {
             }))
         }
         "SubmitMessage" => {
-            if object.get("review").is_some_and(Value::is_null) {
+            if object.get("review").is_some_and(Value::is_null)
+                || object.get("guest").is_some_and(Value::is_null)
+            {
                 return Err(RefusalCode::InvalidRequest);
             }
             let request: SubmitMessage =

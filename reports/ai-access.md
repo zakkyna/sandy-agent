@@ -29,7 +29,7 @@ Before selecting a bundle, verify redistribution rights, notices, artifact integ
 
 For example, [Workers AI pricing](https://developers.cloudflare.com/workers-ai/platform/pricing/) lists 10,000 Neurons a day for the operator's free allocation. The number of requests depends on the work. Some models need billing. Any sponsored trial would need a hard stop, usage limits and operator credentials kept off user devices. No hosted service or budget is approved.
 
-**Before an online trial**, show the service, possible recipients, exact outgoing text, logging and retention terms, uncertainty and limits. Require a one-time choice. Exclude project history, attachments, private sources and tools. If the service cannot meet those conditions, leave the option unavailable. Declining, losing connectivity or hitting a limit preserves the draft. Never send the same text to another service just because the first one failed.
+**Before an online trial**, show the service, possible recipients, exact outgoing text, logging and retention terms, uncertainty and limits. Require a one-time choice. On 28 December 2026 the owner replaced the choice per message by [one yes at the start](../SANDY-AGENT.md#the-gate), with the names behind a link. Exclude project history, attachments, private sources and tools. If the service cannot meet those conditions, leave the option unavailable. Declining, losing connectivity or hitting a limit preserves the draft. Never send the same text to another service just because the first one failed.
 
 ### Three anonymous requests
 

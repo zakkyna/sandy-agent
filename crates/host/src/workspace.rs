@@ -386,7 +386,15 @@ impl Workspace {
         {
             work.writing = Some(words);
         }
-        let brain = self.connection.view();
+        let mut brain = self.connection.view();
+        if session.device == "local"
+            && matches!(
+                brain.state,
+                BrainState::Missing { .. } | BrainState::SignedOut { .. }
+            )
+        {
+            brain.guest_offer = Some(self.store.guest_offer.clone());
+        }
         let review = self
             .store
             .review_access(&brain, self.reviewer.view())?
@@ -568,6 +576,9 @@ impl Workspace {
         }
         let request = decode_request(bytes);
         match &request {
+            Ok(Request::SubmitMessage(message)) if message.guest.is_some() => {
+                return Reply::refused(RefusalCode::InvalidRequest);
+            }
             Ok(
                 Request::Query(
                     Query::GetChat { .. }
@@ -584,10 +595,11 @@ impl Workspace {
             _ => return Reply::refused(RefusalCode::Unavailable),
         }
         let mut reply = self.accept(session, request);
-        if let Reply::Chat { chat, .. } = &mut reply
-            && matches!(chat.brain.state, BrainState::SigningIn { .. })
-        {
-            chat.brain.state = BrainState::Missing { problem: None };
+        if let Reply::Chat { chat, .. } = &mut reply {
+            chat.brain.guest_offer = None;
+            if matches!(chat.brain.state, BrainState::SigningIn { .. }) {
+                chat.brain.state = BrainState::Missing { problem: None };
+            }
         }
         reply
     }
@@ -722,8 +734,19 @@ impl Workspace {
                     .ids
                     .id("msg_")
                     .and_then(|message| Ok((message, self.ids.id("chg_")?, self.ids.id("wrk_")?)));
+                let eligible = session.device == "local"
+                    && matches!(
+                        self.connection.view().state,
+                        BrainState::Missing { .. } | BrainState::SignedOut { .. }
+                    );
+                if request.guest.is_some()
+                    && !eligible
+                    && self.store.receipt(session, &request.command_id).is_err()
+                {
+                    return Reply::refused(RefusalCode::InvalidRequest);
+                }
                 let review = match self.review_access() {
-                    Ok(_) if session.device != "local" => None,
+                    Ok(_) if session.device != "local" || request.guest.is_some() => None,
                     Ok(review) => review,
                     Err(code) => return Reply::refused(code),
                 };

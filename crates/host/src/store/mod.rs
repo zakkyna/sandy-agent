@@ -3,6 +3,7 @@ mod control;
 mod find;
 mod forget;
 pub(crate) use forget::remove;
+pub(crate) mod guest;
 mod inputs;
 pub(crate) mod journal;
 pub(crate) mod migrate;
@@ -38,6 +39,9 @@ const BUSY: std::time::Duration = std::time::Duration::from_secs(5);
 pub struct Store {
     // Only the host may supply a reviewed source. This build has none.
     pub(crate) tool_source: Option<Box<dyn crate::capability::Source>>,
+    /// What a guest message must name. It is new each time the workspace opens,
+    /// so no consent outlives that. Not a credential.
+    pub(crate) guest_offer: String,
     db: Mutex<Connection>,
     ownership_generation: i64,
     workspace_id: String,
@@ -305,6 +309,7 @@ impl Store {
         Ok(Self {
             db: Mutex::new(db),
             tool_source: None,
+            guest_offer: guest::fresh_offer()?,
             ownership_generation,
             workspace_id,
             hook,
@@ -420,7 +425,11 @@ impl Store {
                 (&message_id, &work_id),
                 now,
             )?;
-            review::reserve(&tx, &work_id, request, review)?;
+            if request.guest.is_some() {
+                self.reserve_guest(&tx, &work_id, session, request)?;
+            } else {
+                review::reserve(&tx, &work_id, request, review)?;
+            }
             work.extend(work_of(&tx, &message_id)?);
             MessageRef {
                 message_id,
@@ -525,7 +534,7 @@ impl Store {
 
 /// The newest migration that [`quiet`] was checked against. Kept ways stay as
 /// they are: they permit nothing and start nothing.
-pub const QUIET_CHECKED_MIGRATION: i64 = 16;
+pub const QUIET_CHECKED_MIGRATION: i64 = 17;
 
 /// Makes a copy of the workspace safe to open: no permission is left in it and no
 /// job goes on by itself. The person sees what they saw before.
@@ -538,6 +547,8 @@ pub fn quiet(db: &mut Connection, new_authority: &str) -> rusqlite::Result<()> {
         "UPDATE simulated_sends SET status='canceled' WHERE status IN ('waiting','queued')",
         [],
     )?;
+    // No guest message leaves from a copy, whether or not it had left before.
+    tx.execute("UPDATE guest_sends SET spent=1", [])?;
     // A restored snapshot grants no setup, even on the same computer.
     tx.execute(
         "UPDATE tool_setups SET payload=NULL,shown=NULL,

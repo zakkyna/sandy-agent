@@ -1,5 +1,6 @@
 //! One connection at a time. Only routes with a known cost boundary are
 //! offered. A previously connected account can still be signed out.
+pub(crate) mod guest;
 pub(crate) mod http;
 mod mend;
 mod openrouter;
@@ -450,6 +451,7 @@ impl Connection {
         BrainView {
             state: self.state(),
             ways,
+            guest_offer: None,
         }
     }
 

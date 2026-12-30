@@ -180,6 +180,13 @@ mod linked {
     fn chat() -> Value {
         json!({"protocol":PROTOCOL,"operation":"GetChat","channelId":"general"})
     }
+    /// The chat of the computer without what a phone is never offered.
+    fn phone_view(host: &Host) -> Value {
+        let mut reply = host.send(&chat());
+        let brain = reply["chat"]["brain"].as_object_mut().unwrap();
+        assert!(brain.remove("guestOffer").is_some());
+        reply
+    }
     fn invite(host: &Host) -> Value {
         let opened = host.control("open_code", None);
         assert_eq!(opened["status"], "ok");
@@ -377,7 +384,13 @@ mod linked {
         let ticket = invite(&host);
         let key = SecretKey::generate();
         let (endpoint, conn, id) = pair(&host, &key, &ticket).await;
-        assert_eq!(exchange(&conn, &chat()).await, host.send(&chat()));
+        assert_eq!(exchange(&conn, &chat()).await, phone_view(&host));
+        // The guest route needs a yes at the computer, so a phone cannot use it.
+        let mut guest = upload::message("guest", "Hello", None);
+        // SHA-256 of "Hello".
+        guest["guest"] = json!({"offer":host.send(&chat())["chat"]["brain"]["guestOffer"],"digest":"sha256:185f8db32271fe25f561a6fc938b2e264306ec304eda518007d1764826381969"});
+        assert_eq!(exchange(&conn, &guest).await["code"], "invalid_request");
+        assert_eq!(host.send(&chat())["chat"]["turns"], json!([]));
         for request in [
             json!({"protocol":PROTOCOL,"operation":"ControlSchedule","authorityGeneration":"1","scheduleId":"sch_1","control":"on"}),
             json!({"protocol":PROTOCOL,"operation":"ControlWay","authorityGeneration":"1","wayId":"way_1","control":"keep","seen":"r1"}),
@@ -611,7 +624,7 @@ mod linked {
         let (_second, conn) = connect(&current, &second_ticket).await;
         let resume = json!({"link":1,"phoneId":second});
         assert_eq!(exchange(&conn, &resume).await["phoneId"], second);
-        assert_eq!(exchange(&conn, &chat()).await, host.send(&chat()));
+        assert_eq!(exchange(&conn, &chat()).await, phone_view(&host));
         drop(host);
         sandy_host::restore::restore(&root, &backup, None).unwrap();
         let host = Host::start(&root);
