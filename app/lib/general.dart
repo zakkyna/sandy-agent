@@ -4725,7 +4725,6 @@ class GeneralScreenState extends State<GeneralScreen>
         ? (project, control) => unawaited(_controlProject(project, control))
         : null,
     services: _controlServices,
-    onForgetNote: _forgetNote,
     onEditWay: _openWays,
     onSource: widget.ports.browse,
     share: widget.ports.share,

@@ -142,7 +142,7 @@ fn did(db: &Connection, work: &str, handed: &[HandedFile]) -> Result<Vec<Did>, R
                 }
             }
         };
-        for (_, files, unread) in calls.iter().filter(|(of, ..)| activity(of) == Some(kind)) {
+        for (_, files, unread, _) in calls.iter().filter(|(of, ..)| activity(of) == Some(kind)) {
             entry.times += 1;
             add(&mut entry.files, files);
             add(&mut entry.unread, unread);

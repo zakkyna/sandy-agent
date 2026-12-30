@@ -443,7 +443,6 @@ class ChatTurn extends StatelessWidget {
     this.onSchedule,
     this.onWay,
     this.onProject,
-    this.onForgetNote,
     this.onEditWay,
     this.onSource,
     this.share,
@@ -468,8 +467,6 @@ class ChatTurn extends StatelessWidget {
 
   final ServicesControl services;
 
-  /// Whether Sandy forgot the note with this id.
-  final Future<bool> Function(String id)? onForgetNote;
   final void Function(Way way)? onEditWay;
 
   /// Opens a source in the browser. Null where no page can be opened.
@@ -738,14 +735,7 @@ class ChatTurn extends StatelessWidget {
           if (!running)
             for (final note in chat.memory ?? const <Memory>[])
               if (note.messageId == id)
-                below(
-                  MemoryNote(
-                    key: ValueKey(note.id),
-                    note: note,
-                    onForget: onForgetNote,
-                  ),
-                  gap: 12,
-                ),
+                below(MemoryNote(key: ValueKey(note.id), note: note), gap: 12),
         ],
       ),
     );

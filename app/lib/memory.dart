@@ -535,7 +535,6 @@ class _MemoryPageState extends State<MemoryPage> {
                     key: ValueKey(note.id),
                     note: note,
                     onForget: widget.onForget,
-                    inList: true,
                   ),
                 const SizedBox(height: 32),
               ],
@@ -783,20 +782,14 @@ class _MemoryPageState extends State<MemoryPage> {
   }
 }
 
-/// One thing Sandy noted by itself, with the button that takes it back.
+/// One thing Sandy noted by itself. It is taken back on the page of all of them.
 class MemoryNote extends StatefulWidget {
-  const MemoryNote({
-    super.key,
-    required this.note,
-    required this.onForget,
-    this.inList = false,
-  });
+  const MemoryNote({super.key, required this.note, this.onForget});
 
   final Memory note;
-  final Future<bool> Function(String id)? onForget;
 
-  /// On the page of all of them, which already says what they are.
-  final bool inList;
+  /// Null under an answer, where it is only told.
+  final Future<bool> Function(String id)? onForget;
 
   @override
   State<MemoryNote> createState() => _MemoryNoteState();
@@ -822,11 +815,11 @@ class _MemoryNoteState extends State<MemoryNote> {
   Widget build(BuildContext context) {
     final t = AppLocalizations.of(context);
     final c = SandyColors.of(context), text = Theme.of(context).textTheme;
-    final note = widget.note;
+    final note = widget.note, inList = widget.onForget != null;
     return Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        if (!widget.inList) ...[
+        if (!inList) ...[
           Padding(
             padding: const EdgeInsets.only(top: 14),
             child: Icon(Icons.bookmark_outline, size: 20, color: c.accent),
@@ -842,7 +835,7 @@ class _MemoryNoteState extends State<MemoryNote> {
                 Text.rich(
                   TextSpan(
                     children: [
-                      if (!widget.inList)
+                      if (!inList)
                         TextSpan(
                           text: '${t.memoryNoted} ',
                           style: TextStyle(color: c.ink2),
@@ -864,20 +857,22 @@ class _MemoryNoteState extends State<MemoryNote> {
             ),
           ),
         ),
-        const SizedBox(width: 8),
-        TextButton(
-          key: Key('forget-${note.id}'),
-          // As high on every device, beside the first line of the words.
-          style: TextButton.styleFrom(
-            minimumSize: const Size(48, 48),
-            visualDensity: VisualDensity.standard,
+        if (inList) ...[
+          const SizedBox(width: 8),
+          TextButton(
+            key: Key('forget-${note.id}'),
+            // As high on every device, beside the first line of the words.
+            style: TextButton.styleFrom(
+              minimumSize: const Size(48, 48),
+              visualDensity: VisualDensity.standard,
+            ),
+            onPressed: _busy ? null : _forget,
+            child: Text(
+              t.memoryForget,
+              semanticsLabel: '${t.memoryForget}: ${note.text}',
+            ),
           ),
-          onPressed: _busy || widget.onForget == null ? null : _forget,
-          child: Text(
-            t.memoryForget,
-            semanticsLabel: '${t.memoryForget}: ${note.text}',
-          ),
-        ),
+        ],
       ],
     );
   }
