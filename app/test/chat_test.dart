@@ -52,6 +52,10 @@ class FakeHost implements HostClient {
   int _revision = 0;
   List<Object?> ways = [];
 
+  /// What AI programs worked on, and why nothing comes of a press.
+  List<Map<String, Object?>> projects = [];
+  String? projectProblem;
+
   /// Null from a program that cannot remember.
   List<Object?>? memory;
 
@@ -90,6 +94,7 @@ class FakeHost implements HostClient {
       'schedules': schedules,
       'turns': turns,
       'ways': ways,
+      'projects': projects,
       'memory': ?memory,
       'recalls': recalls,
       'skills': ?skills?.where((one) => one.kept).length,
@@ -132,6 +137,10 @@ class FakeHost implements HostClient {
               ? BrainReply((_chat() as ChatReply).brain)
               : const RefusedReply('unavailable');
         }
+        if (request['roles'] case final List<Object?> roles) {
+          brain = {...brain, 'roles': roles};
+          return BrainReply((_chat() as ChatReply).brain);
+        }
         if (request['assistants'] case final List<Object?> chosen) {
           brain = {
             'state': chosen.isEmpty ? 'missing' : 'ready',
@@ -148,6 +157,26 @@ class FakeHost implements HostClient {
           _ => {'state': 'missing', 'ways': ?ways},
         };
         return BrainReply((_chat() as ChatReply).brain);
+      case 'ControlProject':
+        if (projectProblem == null) {
+          for (final one in projects) {
+            if (one['projectId'] != request['projectId']) continue;
+            if (request['control'] == 'accept') {
+              one
+                ..['state'] = 'accepted'
+                ..['folder'] ??= '${request['folder']}/${one['name']}'
+                ..['changed'] = 0
+                ..remove('files');
+            }
+            if (request['control'] == 'cancel') one['state'] = 'cancelled';
+          }
+        }
+        return decodeReply({
+          'protocol': _protocol,
+          'status': 'ok',
+          'projects': projects,
+          'problem': ?projectProblem,
+        });
       case 'ControlSkills':
         final all = skills;
         if (all == null) return const RefusedReply('unavailable');

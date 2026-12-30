@@ -37,6 +37,7 @@ import 'picker.dart';
 import 'plus.dart';
 import 'ports.dart';
 import 'progress.dart';
+import 'projects.dart';
 import 'review.dart';
 import 'saved.dart';
 import 'schedules.dart';
@@ -1053,7 +1054,10 @@ class GeneralScreenState extends State<GeneralScreen>
       AppliedReply() ||
       PhonesReply() => null,
       InputReply() || ArtifactReply() || SentReply() => null,
-      FoundReply() || SkillsReply() || ServicesReply() => null,
+      FoundReply() ||
+      SkillsReply() ||
+      ServicesReply() ||
+      ProjectsReply() => null,
       UnreachableReply() => null,
     };
     if (notice != null && mounted) setState(() => _notice = notice);
@@ -1619,6 +1623,108 @@ class GeneralScreenState extends State<GeneralScreen>
     );
   }
 
+  /// AI programs work on this computer, and a folder of it can be named.
+  bool get _projectsHere =>
+      widget.ports.folder != null && _chat.brain?.assistants != null;
+
+  /// Opens it, or puts what was made where the person wants it, or away. A new
+  /// project needs a place first.
+  Future<void> _controlProject(Project project, ProjectControl control) async {
+    final id = project.projectId;
+    if (_chat.projectBusy.contains(id)) return;
+    String? folder;
+    if (control == ProjectControl.accept && project.folder == null) {
+      folder = await widget.ports.folder!();
+      if (folder == null || !mounted) return;
+    }
+    _chat.projectBusy.add(id);
+    _chat.projectProblems.remove(id);
+    _chat.schedulesChanged();
+    final problem = await _askProject(control, id: id, folder: folder);
+    if (!mounted) return;
+    _chat.projectBusy.remove(id);
+    if (problem != null) _chat.projectProblems[id] = problem;
+    _chat.schedulesChanged();
+  }
+
+  /// Why nothing came of it.
+  Future<ProjectProblem?> _askProject(
+    ProjectControl control, {
+    String? id,
+    String? folder,
+  }) async {
+    try {
+      final reply = await widget.host!.exchange(
+        controlProject(
+          control,
+          authorityGeneration: widget.settings.authorityGeneration,
+          projectId: id,
+          folder: folder,
+        ),
+      );
+      if (reply is! ProjectsReply) return ProjectProblem.lost;
+      final now = await widget.host!.exchange(getChat);
+      if (mounted) receive(now);
+      return reply.problem;
+    } on Exception {
+      return ProjectProblem.lost;
+    }
+  }
+
+  /// A folder of the person's to work on. Its name goes into the box, so that
+  /// they see and say what it is about.
+  Future<void> _addFolder() async {
+    final folder = await widget.ports.folder!();
+    if (folder == null || !mounted) return;
+    final t = AppLocalizations.of(context);
+    final problem = await _askProject(ProjectControl.add, folder: folder);
+    if (!mounted) return;
+    if (problem != null) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(projectError(t, problem))));
+      return;
+    }
+    final added = _chat.projects.where((one) => one.folder == folder);
+    final name = added.firstOrNull?.name ?? folder.split('/').last;
+    composer.insertText('${t.projectIn(name)} ');
+    _focus.requestFocus();
+  }
+
+  void _openRoles() => unawaited(
+    showDialog<void>(
+      context: context,
+      builder: (context) => Dialog(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 560),
+          child: Padding(
+            padding: const EdgeInsets.all(24),
+            child: RolesPage(
+              roles: _chat.brain?.roles ?? const [],
+              onSave: _divide,
+              onDone: () => Navigator.of(context).pop(),
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
+
+  Future<bool> _divide(List<RoleOrder> roles) async {
+    try {
+      final reply = await widget.host!.exchange(
+        controlRoles(
+          roles,
+          authorityGeneration: widget.settings.authorityGeneration,
+        ),
+      );
+      if (reply is! BrainReply) return false;
+      if (mounted) _chat.takeBrain(reply.brain);
+      return true;
+    } on Exception {
+      return false;
+    }
+  }
+
   void _openServices() => unawaited(
     showDialog<void>(
       context: context,
@@ -1714,6 +1820,12 @@ class GeneralScreenState extends State<GeneralScreen>
   );
 
   List<Widget> _bringItems(AppLocalizations t) => [
+    if (_chat.brain?.roles.isNotEmpty ?? false)
+      MenuItemButton(
+        key: const Key('roles-open'),
+        onPressed: _openRoles,
+        child: Text(t.rolesTitle),
+      ),
     if (_chat.memory != null)
       MenuItemButton(
         key: const Key('memory-open'),
@@ -4173,6 +4285,7 @@ class GeneralScreenState extends State<GeneralScreen>
           ]);
         },
         research: _research,
+        onFolder: _projectsHere ? run(_addFolder) : null,
         onResearch: !_researchOffered
             ? null
             : () {
@@ -4608,6 +4721,9 @@ class GeneralScreenState extends State<GeneralScreen>
     onRemoveTool: _removeTool,
     onSchedule: _controlSchedule,
     onWay: _controlWay,
+    onProject: _projectsHere
+        ? (project, control) => unawaited(_controlProject(project, control))
+        : null,
     services: _controlServices,
     onForgetNote: _forgetNote,
     onEditWay: _openWays,

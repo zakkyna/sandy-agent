@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:file_selector/file_selector.dart' show getDirectoryPath;
 import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:material_ui/material_ui.dart';
 import 'package:path_provider/path_provider.dart';
@@ -55,6 +56,7 @@ Future<void> main() async {
         open: opensIn(opened, sharer: mac ? shareOnMac : null),
         forget: (set) => removeCopies(opened, set),
         keep: const LocalKeeper(),
+        folder: getDirectoryPath,
         browse: (address) => Process.run('/usr/bin/open', ['$address']),
         tidy: mac ? (handles) => tidyInbox(inbox, drafts, handles) : null,
       ),

@@ -4,6 +4,7 @@ import 'dart:typed_data';
 
 part 'tool_protocol.dart';
 part 'phones.dart';
+part 'project_protocol.dart';
 
 /// The protocol major this client can read.
 const protocolMajor = 1;
@@ -712,6 +713,7 @@ class Brain {
     this.guestOffer,
     this.assistants,
     this.chosen = const [],
+    this.roles = const [],
   });
   final Map<BrainMaker, WayFacts> ways;
 
@@ -721,6 +723,9 @@ class Brain {
 
   /// Those the person chose, the first one is asked first.
   final List<Assistant> chosen;
+
+  /// Who does which kind of work. Empty when there is nothing to divide.
+  final List<RoleOrder> roles;
 
   /// The pinned guest offer for this workspace open, only while no AI is
   /// connected. Null withholds the guest route.
@@ -938,6 +943,7 @@ class Doing {
     this.research = false,
     this.by,
     this.service,
+    this.role,
   ]);
   final ToolKind kind;
   final String? file;
@@ -955,8 +961,12 @@ class Doing {
   /// The service of the person that it is done at.
   final String? service;
 
-  /// The AI that looks into it with a research of its own.
+  /// The AI that looks into it with a research of its own, or that works on a
+  /// project.
   final String? by;
+
+  /// What [by] does on the project.
+  final Role? role;
 }
 
 /// One finished step of a job at work.
@@ -1370,7 +1380,9 @@ class ChatReply extends HostReply {
     this.simulatedSends = const [],
     this.sendHeld = false,
     this.review,
+    this.projects = const [],
   });
+  final List<Project> projects;
   final Review? review;
   final List<SimulatedSend> simulatedSends;
 
@@ -1555,6 +1567,14 @@ HostReply decodeReply(Object? json) {
         ]),
       );
     }
+    if (json case {'status': 'ok', 'projects': final List<Object?> projects}) {
+      return _readable(
+        () => ProjectsReply(
+          _projects(projects),
+          _projectProblem(json['problem']),
+        ),
+      );
+    }
     if (json case {'status': 'ok', 'services': final List<Object?> services}) {
       return _readable(
         () => ServicesReply([for (final one in services) _service(one)]),
@@ -1606,6 +1626,7 @@ HostReply decodeReply(Object? json) {
               _simulatedSend(item),
           ],
           sendHeld: _as<bool?>((json['chat'] as Map)['sendHeld']) ?? false,
+          projects: _projects(chat['projects']),
         );
       });
     }
@@ -1738,6 +1759,7 @@ Brain _brain(Object? json) {
       ways: ways,
       assistants: assistants,
       chosen: chosen,
+      roles: _roles(brain['roles']),
     );
   }
   return Brain(
@@ -1766,6 +1788,7 @@ Brain _brain(Object? json) {
     guestOffer: guestOffer,
     assistants: assistants,
     chosen: chosen,
+    roles: _roles(brain['roles']),
   );
 }
 
@@ -2163,6 +2186,7 @@ Doing _doing(Map<Object?, Object?> doing) => Doing(
   doing['research'] == true,
   _as<String?>(doing['by']),
   _as<String?>(doing['service']),
+  Role.values.asNameMap()[doing['role']],
 );
 
 DoneStep _step(Map<Object?, Object?> step) => DoneStep(

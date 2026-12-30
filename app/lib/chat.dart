@@ -16,6 +16,7 @@ import 'l10n/app_localizations.dart';
 import 'markdown.dart';
 import 'ports.dart';
 import 'progress.dart';
+import 'projects.dart';
 import 'tasks.dart';
 import 'question.dart';
 import 'result.dart';
@@ -71,6 +72,10 @@ class Chat extends ChangeNotifier {
   final wayBusy = <String>{};
   final wayErrors = <String, String>{};
   void schedulesChanged() => notifyListeners();
+
+  List<Project> get projects => _latest?.projects ?? const [];
+  final projectBusy = <String>{};
+  final projectProblems = <String, ProjectProblem>{};
 
   /// Null until the program has said.
   Brain? brain;
@@ -300,6 +305,10 @@ String doingWords(AppLocalizations t, Doing? doing) => switch (doing) {
   ),
   Doing(kind: ToolKind.write, :final file?) => t.doingWrite(file),
   Doing(kind: ToolKind.write) => t.doingWriteFile,
+  Doing(role: Role.write, :final by?) => t.doingProjectWrite(by),
+  Doing(role: Role.check, :final by?) => t.doingProjectCheck(by),
+  Doing(role: Role.test, :final by?) => t.doingProjectTest(by),
+  Doing(role: Role.pictures, :final by?) => t.doingProjectPictures(by),
   Doing(kind: ToolKind.run) => t.doingRun,
   Doing(:final service?) => t.doingService(serviceName(service)),
   Doing(research: true, :final count?) => t.doingResearchMany(count),
@@ -426,6 +435,7 @@ class ChatTurn extends StatelessWidget {
     required this.services,
     this.onSchedule,
     this.onWay,
+    this.onProject,
     this.onForgetNote,
     this.onEditWay,
     this.onSource,
@@ -445,6 +455,9 @@ class ChatTurn extends StatelessWidget {
   final String computer;
   final void Function(Schedule schedule, String control)? onSchedule;
   final ControlWay? onWay;
+
+  /// Null away from the computer.
+  final ControlProjects? onProject;
 
   final ServicesControl services;
 
@@ -523,6 +536,10 @@ class ChatTurn extends StatelessWidget {
       for (final one in chat.ways)
         if (one.messageId == id) one,
     ];
+    final projects = [
+      for (final one in chat.projects)
+        if (work != null && one.workId == work.workId) one,
+    ];
     final steps = chat.steps[id];
     final looked = steps?.any((one) => one.what?.kind == ToolKind.internet);
     // Until they are an answer nobody can say which address is a source, only
@@ -600,6 +617,19 @@ class ChatTurn extends StatelessWidget {
               ),
               gap: 16,
             ),
+          // While it is worked on, the line of the step says so.
+          if (!running)
+            for (final project in projects)
+              below(
+                ProjectCard(
+                  key: ValueKey(project.projectId),
+                  project: project,
+                  onControl: idle ? null : onProject,
+                  resting: chat.projectBusy.contains(project.projectId),
+                  problem: chat.projectProblems[project.projectId],
+                ),
+                gap: 16,
+              ),
           if (reply != null) ...[
             if (reply.wordsMissing)
               below(Text(t.wordsMissing, style: text.bodyMedium)),
@@ -612,15 +642,17 @@ class ChatTurn extends StatelessWidget {
               ),
             if (reply.web case WebUse(:final sources) when sources.isNotEmpty)
               below(_Sources(sources, onSource), gap: 16),
-            below(
-              Text(
-                work?.guest ?? false
-                    ? t.guestDid
-                    : didWords(t, reply.did, reply.web, reply.skills),
-                key: const Key('did'),
-                style: text.bodySmall!.copyWith(color: c.muted),
+            // The card says who worked, and what they did is not in the journal.
+            if (projects.isEmpty)
+              below(
+                Text(
+                  work?.guest ?? false
+                      ? t.guestDid
+                      : didWords(t, reply.did, reply.web, reply.skills),
+                  key: const Key('did'),
+                  style: text.bodySmall!.copyWith(color: c.muted),
+                ),
               ),
-            ),
             if (reply.review case final reviewed?)
               ReviewedLine(reviewed, key: const Key('reviewed')),
             if (words.trim().isNotEmpty && !oneBlock(reply.text))

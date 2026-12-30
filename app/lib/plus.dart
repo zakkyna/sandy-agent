@@ -119,6 +119,7 @@ class PlusMenu extends StatefulWidget {
     required this.onResult,
     this.research = false,
     this.onResearch,
+    this.onFolder,
     required this.search,
     required this.onSearch,
     this.takesFocus = false,
@@ -139,6 +140,9 @@ class PlusMenu extends StatefulWidget {
 
   /// Null where there is no research.
   final VoidCallback? onResearch;
+
+  /// Null where no folder can be worked on.
+  final VoidCallback? onFolder;
 
   /// Null from a program that cannot search.
   final Search? search;
@@ -243,6 +247,14 @@ class _PlusMenuState extends State<PlusMenu> {
           onTap: widget.onScreen == null
               ? widget.onPhotos
               : () => _show(_Page.photos),
+        ),
+      if (widget.onFolder case final onFolder?)
+        MenuRow(
+          key: const Key('menu-folder'),
+          icon: Icons.folder_outlined,
+          label: t.plusFolder,
+          detail: t.plusFolderHelp,
+          onTap: onFolder,
         ),
       MenuRow(
         key: const Key('menu-results'),

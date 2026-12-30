@@ -287,6 +287,7 @@ class Ports {
     this.open,
     this.share,
     this.keep,
+    this.folder,
     this.browse,
     this.tidy,
     this.forget,
@@ -309,6 +310,10 @@ class Ports {
   final Opener? open;
   final Sharer? share;
   final Keeper? keep;
+
+  /// Asks for a folder of this computer, for a project. Null when the person
+  /// chose none.
+  final Future<String?> Function()? folder;
 
   /// Opens an address in the person's web browser: the sign-in and usage pages
   /// of an AI, and a source under an answer when the person presses it.

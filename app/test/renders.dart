@@ -24,6 +24,7 @@ import 'package:sandy/work.dart';
 
 import 'backup_test.dart' hide main;
 import 'chat_test.dart' hide main;
+import 'projects_test.dart' hide main;
 import 'support.dart';
 import 'view_test.dart' show asking;
 
@@ -1619,6 +1620,67 @@ void main() {
         await tester.pumpAndSettle();
         if (name == 'tasks-sheet') await _tap(tester, 'tasks-line');
       },
+    // Owner: "misal codex untuk menulis, claude memeriksa".
+    for (final name in ['project-works', 'project-ready', 'project-own'])
+      name: (tester, stage) async {
+        final works = name == 'project-works';
+        if (!works) {
+          stage.host.projects = [
+            project(folder: name == 'project-own' ? '/Users/me/Situs' : null),
+          ];
+        }
+        stage.host.show(
+          brain: {...ready, 'assistants': <Object?>[], 'roles': divided},
+          turns: [
+            turn(
+              'm1',
+              stage.id
+                  ? 'Buatkan catatan kas RT yang bisa dibuka di HP'
+                  : 'Make a cash book for our street that opens on a phone',
+              work: works
+                  ? {
+                      ...work(
+                        'running',
+                        doing: {'kind': 'run', 'role': 'check', 'by': 'Claude'},
+                      ),
+                      'began': now.millisecondsSinceEpoch - 252000,
+                      'since': now.millisecondsSinceEpoch - 40000,
+                      'steps': [
+                        {
+                          'kind': 'run',
+                          'role': 'write',
+                          'by': 'ChatGPT',
+                          'millis': 212000,
+                        },
+                      ],
+                    }
+                  : work('finished'),
+              reply: works
+                  ? null
+                  : answer(
+                      stage.id
+                          ? 'Catatan kas sudah jadi. Anda bisa mencatat uang '
+                                'masuk dan keluar, dan saldonya dihitung '
+                                'sendiri.'
+                          : 'The cash book is ready. You write down what comes '
+                                'in and goes out, and it keeps the balance.',
+                    ),
+            ),
+          ],
+        );
+        await tester.pumpAndSettle();
+        if (name == 'project-own') {
+          await _tap(tester, 'project-files-prj_1');
+        }
+      },
+    'project-roles': (tester, stage) async {
+      stage.host.show(
+        brain: {...ready, 'assistants': <Object?>[], 'roles': divided},
+      );
+      await tester.pumpAndSettle();
+      await _tap(tester, 'brain');
+      await _tap(tester, 'roles-open');
+    },
   };
 
   final taskLooks = [
@@ -1683,7 +1745,7 @@ void main() {
               for (final weight in ['Regular', 'Medium', 'SemiBold'])
                 '${folder}Next-$weight.ttf',
             ]);
-            if (name.startsWith('tool-')) {
+            if (name.startsWith('tool-') || name == 'project-own') {
               await _load('AtkinsonMono', ['${folder}Mono-Regular.ttf']);
             }
             await _load('MaterialIcons', [
@@ -1722,6 +1784,7 @@ void main() {
               capture: stage.capture,
               previews: FixturePreviews(pages),
               browse: name.startsWith('guest-') ? (_) async {} : null,
+              folder: () async => null,
             ),
           );
           host.show();
