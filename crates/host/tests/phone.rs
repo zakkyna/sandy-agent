@@ -454,12 +454,9 @@ mod linked {
         );
         let (_endpoint, conn) = connect(&key, &ticket).await;
         let mut input = send(&conn, &resume).await;
-        assert!(
-            timeout(WAIT, input.read_to_end(128))
-                .await
-                .unwrap()
-                .is_err()
-        );
+        let answer = timeout(WAIT, input.read_to_end(128)).await.unwrap();
+        assert!(answer.is_err(), "a removed phone got an answer: {answer:?}");
+        assert_closed(&conn, 1).await;
         assert!(host.phones()["devices"].as_array().unwrap().is_empty());
     }
 
