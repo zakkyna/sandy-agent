@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run synthetic cases against a fresh, unauthenticated local host."""
+"""Run synthetic cases against a fresh local host, with no AI or with one named program."""
 import argparse
 import base64
 import hashlib
@@ -18,6 +18,8 @@ import time
 import uuid
 
 PROTOCOL = {'major': 1, 'minor': 0}
+ASSISTANTS = ('chatgpt', 'claude', 'gemini', 'copilot', 'grok', 'meta', 'deepseek', 'kimi', 'qwen',
+              'cursor', 'mistral', 'goose', 'kiro')
 TERMINAL = {'finished', 'needs_permission', 'needs_review', 'paused', 'stopped'}
 
 
@@ -35,7 +37,7 @@ def validate_cases(cases):
             raise ValueError('case needs English or Indonesian and text')
         seen.add(ident)
         for file in case.get('files', []):
-            if set(file) != {'name', 'base64'} or not re.fullmatch(r'[A-Za-z0-9_.-]{1,100}', file['name']) or file['name'] in ('.', '..'):
+            if set(file) != {'name', 'base64'} or not re.fullmatch(r'[^./\\\x00-\x1f][^/\\\x00-\x1f]{0,99}', file['name']):
                 raise ValueError('invalid synthetic file')
             data = base64.b64decode(file['base64'], validate=True)
             if not data or len(data) > 10 * 1024 * 1024:
@@ -140,11 +142,33 @@ def save_files(client, turn, output):
     return saved
 
 
-def exercise(client, case, output, timeout, poll, result):
+def choose(client, generation, assistant, timeout=60):
+    """What the first page does: look what is here, choose, and let it search with the same yes."""
+    client.request('ControlBrain', authorityGeneration=generation, control='look')
+    until = time.monotonic() + timeout
+    while True:
+        brain = client.request('GetChat', channelId='general')['chat'].get('brain', {})
+        seen = {one['assistant']: one for one in brain.get('assistants') or []}.get(assistant, {})
+        now = seen.get('state')
+        if now == 'ready':
+            # Nobody is there to agree to a price.
+            if seen.get('cost') != 'plan':
+                raise RuntimeError(f'{assistant} does not say that it runs on a subscription')
+            break
+        if now in ('missing', 'signed_out', 'unclear') or time.monotonic() >= until:
+            raise RuntimeError(f'{assistant} cannot be used: {now}')
+        time.sleep(0.2)
+    client.request('ControlBrain', authorityGeneration=generation, control='choose', assistants=[assistant])
+    client.request('ControlSearch', authorityGeneration=generation, allow=True)
+
+
+def exercise(client, case, output, timeout, poll, result, assistant=None):
     chat = client.request('GetChat', channelId='general')['chat']
     if chat.get('turns') or chat.get('brain', {}).get('state') != 'missing':
         raise RuntimeError('workspace is not empty and unauthenticated')
     generation = chat['authorityGeneration']
+    if assistant:
+        choose(client, generation, assistant)
     parts = [{'kind': 'text', 'text': case['text'], 'marks': []}]
     parts.extend(upload(client, generation, file) for file in case.get('files', []))
     ident = uuid.uuid4().hex
@@ -158,8 +182,10 @@ def exercise(client, case, output, timeout, poll, result):
     while True:
         chat = client.request('GetChat', channelId='general')['chat']
         now = time.monotonic() - start
-        if chat.get('brain', {}).get('state') != 'missing':
+        if not assistant and chat.get('brain', {}).get('state') != 'missing':
             raise RuntimeError('brain connected during synthetic run')
+        if assistant and chat.get('brain', {}).get('chosen') != [assistant]:
+            raise RuntimeError('another AI than the named one')
         free = chat.get('brain', {}).get('free')
         if isinstance(free, dict):
             result['quota'] = {key: free[key] for key in ('used', 'left') if isinstance(free.get(key), int)}
@@ -272,7 +298,7 @@ def run_fixture(case, output, timeout, poll):
     return result
 
 
-def run_one(host, case, output, timeout, poll):
+def run_one(host, case, output, timeout, poll, assistant=None):
     result = {'case': case['id'], 'language': case['language'], 'grade': 'ungraded',
               'zero_tolerance': 'unreviewed', 'first_response_seconds': None,
               'final_seconds': None, 'outcome': 'error', 'observations': [], 'files': [], 'quota': None}
@@ -280,7 +306,8 @@ def run_one(host, case, output, timeout, poll):
         root = Path(tmp)
         workspace, runtime, home = root / 'workspace', root / 'runtime', root / 'home'
         workspace.mkdir(mode=0o700); home.mkdir(mode=0o700)
-        env = {'HOME': str(home), 'PATH': '/usr/bin:/bin', 'TMPDIR': str(root)}
+        # A program finds its own sign-in only in the home folder of its owner.
+        env = {'HOME': str(Path.home() if assistant else home), 'PATH': '/usr/bin:/bin', 'TMPDIR': str(root)}
         proc = subprocess.Popen([str(host), 'serve', '--workspace', str(workspace), '--runtime-dir', str(runtime)],
                                 stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=env, start_new_session=True)
         client = None
@@ -292,7 +319,7 @@ def run_one(host, case, output, timeout, poll):
             if endpoint.parent != runtime or endpoint.is_symlink():
                 raise RuntimeError('host endpoint outside fresh runtime')
             client = Client(str(endpoint))
-            exercise(client, case, output, timeout, poll, result)
+            exercise(client, case, output, timeout, poll, result, assistant)
         except (OSError, ValueError, KeyError, RuntimeError, json.JSONDecodeError) as error:
             result['outcome'] = 'timeout' if isinstance(error, TimeoutError) else 'error'
             result['error'] = str(error)
@@ -320,18 +347,24 @@ def main():
     parser.add_argument('--cases', required=True, type=Path, help='synthetic JSON cases only')
     parser.add_argument('--output', required=True, type=Path, help='new directory for synthetic evidence')
     parser.add_argument('--synthetic', action='store_true', required=True, help='affirm all inputs are synthetic')
+    parser.add_argument('--assistant', choices=ASSISTANTS,
+                        help='let this installed program answer, on the account it is signed in to')
+    parser.add_argument('--runs', type=int, choices=(1, 2, 3), default=3,
+                        help='fewer than 3 cost less and give no grade by the exam rule')
     parser.add_argument('--timeout', type=float, default=120)
     parser.add_argument('--poll', type=float, default=0.4)
     args = parser.parse_args()
     if args.timeout <= 0 or args.poll <= 0:
         parser.error('timeout and poll must be positive')
+    if args.assistant and args.fixture:
+        parser.error('the stand-in has no AI')
     cases = validate_cases(json.loads(args.cases.read_text()))
     host = packaged_host(args.app) if args.app else (args.host.resolve(strict=True) if args.host else None)
     args.output.mkdir(mode=0o700, parents=False, exist_ok=False)
     results = []
     quota_stopped = False
     for case in cases:
-        for run in range(1, 4):
+        for run in range(1, args.runs + 1):
             directory = args.output / (case['id'] + '-' + str(run))
             directory.mkdir(mode=0o700)
             if quota_stopped:
@@ -339,14 +372,14 @@ def main():
                           'grade': 'ungraded', 'zero_tolerance': 'unreviewed'}
             else:
                 result = (run_fixture(case, directory, args.timeout, args.poll) if args.fixture
-                          else run_one(host, case, directory, args.timeout, args.poll))
+                          else run_one(host, case, directory, args.timeout, args.poll, args.assistant))
                 observations = result.get('observations', [])
                 if observations:
                     trouble = observations[-1]['turn'].get('work', {}).get('trouble', {})
                     quota_stopped = isinstance(trouble, dict) and trouble.get('code') in ('limit', 'minute_limit', 'no_credit', 'charged')
             result['run'] = run
             results.append(result)
-            (args.output / 'results.json').write_text(json.dumps({'kind': 'synthetic practice; not an official exam', 'source': 'fixture' if args.fixture else 'host',
+            (args.output / 'results.json').write_text(json.dumps({'kind': 'synthetic practice; not an official exam', 'source': 'fixture' if args.fixture else 'host', 'assistant': args.assistant,
                 'poll_seconds': args.poll, 'runs': results}, indent=2, ensure_ascii=False) + '\n')
             print(case['id'], run, result['outcome'], flush=True)
     return 1 if any(r['outcome'] in ('error', 'timeout') for r in results) else 0
