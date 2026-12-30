@@ -349,6 +349,8 @@ def main():
     parser.add_argument('--synthetic', action='store_true', required=True, help='affirm all inputs are synthetic')
     parser.add_argument('--assistant', choices=ASSISTANTS,
                         help='let this installed program answer, on the account it is signed in to')
+    parser.add_argument('--runs', type=int, choices=(1, 2, 3), default=3,
+                        help='fewer than 3 cost less and give no grade by the exam rule')
     parser.add_argument('--timeout', type=float, default=120)
     parser.add_argument('--poll', type=float, default=0.4)
     args = parser.parse_args()
@@ -362,7 +364,7 @@ def main():
     results = []
     quota_stopped = False
     for case in cases:
-        for run in range(1, 4):
+        for run in range(1, args.runs + 1):
             directory = args.output / (case['id'] + '-' + str(run))
             directory.mkdir(mode=0o700)
             if quota_stopped:
