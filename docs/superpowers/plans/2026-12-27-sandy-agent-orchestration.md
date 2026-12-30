@@ -61,7 +61,7 @@ One remaining shared request must not be spent twice. A late worker must not rep
 
 **The owner, 28 December 2026,** with a picture of Claude Duet: "I chat in one conversation only, and there are tasks that are worked on in parallel. I want Sandy to have that capability too." They had said it before. This plan had put parallel work last, inside step 5, and the specification said that the next message waits its turn. That was the wrong reading. It comes before the installed agents below, because it helps with any brain and needs no other agent.
 
-What it means is written in the [specification](../../../SANDY-AGENT.md#one-chat-several-tasks). It is separate from splitting one request among several agents, which stays in steps 4 and 5.
+What it means is written in the [specification](../../../SANDY-AGENT.md#one-chat-several-tasks). It is separate from splitting one request among several agents, which stays in steps 4 and 5. The origin of the tests below is this owner request, with Use U02 and U34 for a correction and Stop.
 
 - [x] Host: three workers, one job each, live words for each job, waiting for an earlier task, files kept apart, Stop for one task. Tests in `crates/host/tests/parallel.rs`.
 - [x] App: every task shows its own state and its own Stop. A list beside the chat, or behind one line where there is no room. Tests in `app/test/tasks_test.dart`. Not yet seen with real answers in the running app.

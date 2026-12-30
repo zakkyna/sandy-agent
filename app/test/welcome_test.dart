@@ -160,6 +160,7 @@ void main() {
   double sendBottom(WidgetTester tester) =>
       tester.getRect(find.byKey(const Key('send'))).bottom;
 
+  // Use U17: large text on a small phone.
   testWidgets('Send stays above the keyboard at 360 wide with large text', (
     tester,
   ) async {
