@@ -37,7 +37,7 @@ def validate_cases(cases):
             raise ValueError('case needs English or Indonesian and text')
         seen.add(ident)
         for file in case.get('files', []):
-            if set(file) != {'name', 'base64'} or not re.fullmatch(r'[A-Za-z0-9_.-]{1,100}', file['name']) or file['name'] in ('.', '..'):
+            if set(file) != {'name', 'base64'} or not re.fullmatch(r'[^./\\\x00-\x1f][^/\\\x00-\x1f]{0,99}', file['name']):
                 raise ValueError('invalid synthetic file')
             data = base64.b64decode(file['base64'], validate=True)
             if not data or len(data) > 10 * 1024 * 1024:

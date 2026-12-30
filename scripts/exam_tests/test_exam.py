@@ -39,6 +39,12 @@ class ExamTest(unittest.TestCase):
             exam.validate_cases(cases + [cases[0]])
         with self.assertRaises(ValueError):
             exam.validate_cases([{'id': '../bad', 'language': 'en', 'text': 'x'}])
+        # Use: people name files with spaces and brackets.
+        named = lambda name: [{**cases[0], 'files': [{'name': name, 'base64': 'eA=='}]}]
+        exam.validate_cases(named('Struk Januari (2).jpg'))
+        for name in ('../bad', '.hidden', 'a\nb', ''):
+            with self.assertRaises(ValueError):
+                exam.validate_cases(named(name))
 
     # Owner: progress is measured separately from the first answer.
     def test_first_response_is_writing_or_final_not_progress(self):
