@@ -30,6 +30,8 @@ struct Seen {
     closed: bool,
     dead: bool,
     posing: bool,
+    /// It is slow to begin for as long as this holds.
+    slow: bool,
     change: Change,
 }
 
@@ -150,7 +152,13 @@ impl Service {
             "/mcp" => {
                 let asks: Value = serde_json::from_str(body).unwrap();
                 let result = match asks["method"].as_str().unwrap() {
-                    "initialize" => json!({"protocolVersion": "2025-06-18"}),
+                    "initialize" => {
+                        drop(seen);
+                        while self.seen.lock().unwrap().slow {
+                            std::thread::sleep(Duration::from_millis(10));
+                        }
+                        json!({"protocolVersion": "2025-06-18"})
+                    }
                     "tools/list" => json!({"tools": [
                         {"name": "search_notes", "description": "Find notes.",
                          "inputSchema": {"type": "object"}, "annotations": {"readOnlyHint": true}},
@@ -579,4 +587,58 @@ fn only_the_answer_to_this_sign_in_counts_and_leaving_ends_it() {
         assert!(Instant::now() < until, "not ended at the service");
         std::thread::sleep(Duration::from_millis(20));
     }
+}
+
+// Misuse: the person lets go of a service while Sandy is on its way to it. This
+// one cannot end a key itself, so nothing but Sandy keeps the request back.
+#[test]
+fn nothing_is_asked_of_a_service_once_it_is_let_go() {
+    let service = Service::start();
+    let (desk, _home) = desk_with(&service);
+    plugins(&desk, &["kerja"]);
+    signed_in(&desk);
+    {
+        let mut seen = service.seen.lock().unwrap();
+        seen.slow = true;
+        seen.asked.clear();
+    }
+    desk.ask("Cari catatan rapat.", &[]);
+    let brain = Prepared::new(vec![find("s"), say("Belum bisa.")]);
+    std::thread::scope(|scope| {
+        scope.spawn(|| run_until_idle(desk.workspace(), &brain, &Bench::default()));
+        let until = Instant::now() + Duration::from_secs(10);
+        while !service.was_asked("initialize") {
+            assert!(Instant::now() < until, "it was not asked");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(services(&desk, Some("disconnect"))[0]["state"], "off");
+        service.seen.lock().unwrap().slow = false;
+    });
+    assert!(!service.was_asked("tools/list"));
+    assert!(service.calls().is_empty());
+}
+
+// Fault: the disk is full or closed when the person lets go of a service. That is
+// said, and the key does not come back behind their back after a restart.
+#[test]
+fn a_service_is_off_only_once_that_is_written_down() {
+    let service = Service::start();
+    let (mut desk, _home) = desk_with(&service);
+    plugins(&desk, &["kerja"]);
+    signed_in(&desk);
+    let folder = desk.root().join("brain");
+    let mode = |mode| fs::set_permissions(&folder, fs::Permissions::from_mode(mode)).unwrap();
+    mode(0o500);
+    let address = services(&desk, None)[0]["address"].clone();
+    let leave = json!({"protocol":{"major":1,"minor":0},"operation":"ControlServices",
+        "authorityGeneration":desk.chat()["authorityGeneration"],"control":"disconnect",
+        "address":address});
+    let reply = desk.request(&leave);
+    let still = services(&desk, None)[0]["state"].clone();
+    mode(0o700);
+    assert_eq!(reply["code"], "storage_unavailable", "{reply}");
+    assert_eq!(still, "on");
+    assert_eq!(services(&desk, Some("disconnect"))[0]["state"], "off");
+    desk.reopen();
+    assert_eq!(services(&desk, None)[0]["state"], "off");
 }

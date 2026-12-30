@@ -293,6 +293,43 @@ fn the_next_chosen_program_stands_in() {
     assert_eq!(next(&again), Err(Trouble::Limit { until: None }));
 }
 
+// Misuse: the person takes an AI off the list while another one, or that one, is
+// at work. From then on it gets nothing of the conversation.
+#[test]
+fn a_program_taken_off_the_list_is_asked_nothing_more() {
+    for kept in [Assistant::Kimi, Assistant::Qwen] {
+        let computer = Computer::new();
+        let own = computer.path("home/.kimi");
+        fs::create_dir_all(&own).unwrap();
+        let waits = format!(
+            ": > \"$HOME/.kimi/asked\"; while [ ! -f \"$HOME/.kimi/go\" ]; do sleep 0.05; done; {FULL}"
+        );
+        computer.program("kimi", OPENS, &waits);
+        computer.program("qwen", OPENS, &says(r#"{\"say\":\"Halo\",\"calls\":[]}"#));
+        let connection = computer.connection();
+        connection
+            .choose(vec![Assistant::Kimi, Assistant::Qwen])
+            .unwrap();
+        let step = std::thread::scope(|scope| {
+            let step = scope.spawn(|| next(&connection));
+            let until = Instant::now() + Duration::from_secs(20);
+            while !own.join("asked").exists() {
+                assert!(Instant::now() < until, "the first was not asked");
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            connection.choose(vec![kept]).unwrap();
+            if kept == Assistant::Kimi {
+                fs::write(own.join("go"), "").unwrap();
+            }
+            step.join().unwrap()
+        });
+        match kept {
+            Assistant::Kimi => assert_eq!(step, Err(Trouble::Limit { until: None })),
+            _ => assert_eq!(step.unwrap().say, "Halo"),
+        }
+    }
+}
+
 // Owner, 28 December 2026: the setup acts instead of giving instructions. What
 // is opened starts the program itself, at its sign-in.
 #[test]

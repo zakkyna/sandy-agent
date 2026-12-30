@@ -49,6 +49,9 @@ struct State {
     ways: HashMap<String, (Instant, Result<Way, ServiceProblem>)>,
     sessions: HashMap<String, Session>,
     tools: HashMap<String, (Instant, Arc<Vec<Tool>>)>,
+    /// How often the sign-in ended or became another. What began before that is
+    /// asked nothing more and leaves nothing here.
+    ends: HashMap<String, u64>,
 }
 
 /// Why nothing came of it, in words for the brain where the service gave them.
@@ -187,16 +190,21 @@ impl Services {
         }
     }
 
-    /// Lets go of the key at once, and ends it at the service where it can be.
-    pub fn disconnect(&self, address: &str) {
+    /// Lets go of the key once that is written down, and ends it at the service
+    /// where it can be. Else it would be back after a restart.
+    pub fn disconnect(&self, address: &str) -> io::Result<()> {
         self.cancel(address);
         let mut state = self.0.lock();
         state.problems.remove(address);
+        if state.keys.contains_key(address) {
+            let others = state.keys.iter().filter(|(of, _)| *of != address);
+            persist(&self.0.file, &others.collect::<BTreeMap<_, _>>())?;
+        }
         state.forget(address);
         if let Some(key) = state.keys.remove(address) {
-            self.0.save(&state);
             thread::spawn(move || key.end());
         }
+        Ok(())
     }
 
     pub fn tools(&self, address: &str, stop: &dyn Cancellation) -> Result<Arc<Vec<Tool>>, Trouble> {
@@ -206,12 +214,16 @@ impl Services {
             return Ok(tools.clone());
         }
         let (inner, at) = (self.0.clone(), address.to_owned());
+        let ends = self.0.lock().ends(address);
         let found = within(LOOK, stop, move |cut| {
             inner.talk(&at, cut, |line, session| line.tools(session))
         });
         let tools = Arc::new(ended(found)?);
         let known = (Instant::now(), tools.clone());
-        self.0.lock().tools.insert(address.into(), known);
+        let mut state = self.0.lock();
+        if state.ends(address) == ends {
+            state.tools.insert(address.into(), known);
+        }
         Ok(tools)
     }
 
@@ -246,6 +258,11 @@ impl State {
         self.sessions.remove(address);
         self.tools.remove(address);
         self.ways.remove(address);
+        *self.ends.entry(address.into()).or_default() += 1;
+    }
+
+    fn ends(&self, address: &str) -> u64 {
+        self.ends.get(address).copied().unwrap_or_default()
     }
 }
 
@@ -320,6 +337,10 @@ impl Inner {
         let mut state = self.lock();
         // The person may have disconnected it meanwhile, or signed in anew.
         if state.keys.get(address).map(|now| &now.access) != Some(&key.access) {
+            drop(state);
+            if let Ok(new) = came {
+                new.end();
+            }
             return Err(Failed::SignedOut);
         }
         match came {
@@ -346,6 +367,8 @@ impl Inner {
         cut: &Cut,
         work: impl Fn(&Line, &Session) -> Result<T, Failed>,
     ) -> Result<T, Failed> {
+        let ends = self.lock().ends(address);
+        let held = || self.lock().ends(address) == ends;
         let mut key = self.key(address, None)?;
         let mut again = (true, true);
         loop {
@@ -354,17 +377,20 @@ impl Inner {
                 here: door::is_here(address),
                 key: Some(&*key.access).filter(|key| !key.is_empty()),
                 cut,
+                held: &held,
             };
             let known = self.lock().sessions.get(address).cloned();
             let session = match known {
                 Some(session) => Ok(session),
                 None => line.begin().inspect(|session| {
                     let mut state = self.lock();
-                    state.sessions.insert(address.into(), session.clone());
+                    if state.ends(address) == ends {
+                        state.sessions.insert(address.into(), session.clone());
+                    }
                 }),
             };
             match session.and_then(|session| work(&line, &session)) {
-                Err(Failed::SignedOut) if again.0 => {
+                Err(Failed::SignedOut) if again.0 && held() => {
                     again.0 = false;
                     key = self.key(address, Some(&key.access))?;
                 }

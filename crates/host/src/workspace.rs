@@ -442,7 +442,10 @@ impl Workspace {
             match control {
                 ServiceControl::Connect => self.services.connect(address),
                 ServiceControl::Cancel => self.services.cancel(address),
-                ServiceControl::Disconnect => self.services.disconnect(address),
+                ServiceControl::Disconnect => {
+                    let left = self.services.disconnect(address);
+                    left.map_err(|_| RefusalCode::StorageUnavailable)?;
+                }
             }
         }
         let view = |(name, address): (String, String)| {
@@ -490,7 +493,8 @@ impl Workspace {
             let left = self.store.services()?;
             for address in self.services.on() {
                 if !left.iter().any(|(_, of)| *of == address) {
-                    self.services.disconnect(&address);
+                    let left = self.services.disconnect(&address);
+                    left.map_err(|_| RefusalCode::StorageUnavailable)?;
                 }
             }
         }

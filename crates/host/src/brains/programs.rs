@@ -381,7 +381,7 @@ impl Inner {
     }
 
     /// The first of the chosen that has a research of its own and may answer.
-    fn research_program(&self) -> Option<(&'static str, Installation)> {
+    fn research_program(&self) -> Option<(&'static str, Assistant, Installation)> {
         let chosen: Vec<Assistant> = {
             let programs = &self.lock().programs;
             let ready = |one: &&Assistant| programs.can_answer(**one);
@@ -389,12 +389,18 @@ impl Inner {
         };
         chosen.into_iter().find_map(|one| {
             let installation = self.program(one)?;
-            Some((agents::researches(&installation)?, installation))
+            Some((agents::researches(&installation)?, one, installation))
         })
     }
 
     pub(super) fn researcher(&self) -> Option<String> {
-        self.research_program().map(|(name, _)| name.into())
+        self.research_program().map(|(name, ..)| name.into())
+    }
+
+    /// Whether the person still has it on the list. One that they took off gets
+    /// nothing more, also when it is at work.
+    fn is_chosen(&self, one: Assistant) -> bool {
+        self.lock().programs.chosen.contains(&one)
     }
 
     pub(super) fn research(
@@ -402,14 +408,15 @@ impl Inner {
         question: &str,
         stopped: &dyn Fn() -> bool,
     ) -> Result<String, Trouble> {
-        let (_, installation) = self.research_program().ok_or(Trouble::NeedsBrain)?;
+        let (_, one, installation) = self.research_program().ok_or(Trouble::NeedsBrain)?;
         let asked = Asked {
             installation: &installation,
             home: &self.home().ok_or(Trouble::NeedsBrain)?,
             closed: &self.own_folder(),
             limit: RESEARCH,
         };
-        let report = agents::research(&asked, question, stopped)?.text;
+        let stopped = || stopped() || !self.is_chosen(one);
+        let report = agents::research(&asked, question, &stopped)?.text;
         Some(report)
             .filter(|report| !report.trim().is_empty())
             .ok_or(Trouble::Failed)
@@ -455,18 +462,20 @@ impl Inner {
     ) -> Result<Step, Trouble> {
         let home = self.home().ok_or(Trouble::NeedsBrain)?;
         let closed = self.own_folder();
-        let order = {
-            let programs = &self.lock().programs;
-            let mut order = programs.chosen.clone();
-            order.sort_by_key(|one| programs.last.contains(one));
-            order
-        };
         let prompt = prompt(rules, talk, tools);
         let mut why = None;
-        for assistant in order {
+        let mut asked_before = Vec::new();
+        // The list is read anew each time, as it may change while one answers.
+        let next = |before: &[Assistant]| {
+            let programs = &self.lock().programs;
+            let left = programs.chosen.iter().filter(|one| !before.contains(one));
+            left.min_by_key(|one| programs.last.contains(one)).copied()
+        };
+        while let Some(assistant) = next(&asked_before) {
             if cut.is_cut() {
                 return Err(Trouble::Broken);
             }
+            asked_before.push(assistant);
             let Some(installation) = self.program(assistant) else {
                 let mut state = self.lock();
                 state
@@ -481,7 +490,8 @@ impl Inner {
                 closed: &closed,
                 limit: STEP,
             };
-            let answer = agents::ask(&asked, &prompt, &|| cut.is_cut());
+            let stopped = || cut.is_cut() || !self.is_chosen(assistant);
+            let answer = agents::ask(&asked, &prompt, &stopped);
             let mut state = self.lock();
             match answer {
                 Ok(answer) => {
@@ -490,7 +500,9 @@ impl Inner {
                     drop(state);
                     return step(answer, tools);
                 }
-                Err(Trouble::Broken) => return Err(Trouble::Broken),
+                Err(Trouble::Broken) if cut.is_cut() => return Err(Trouble::Broken),
+                // It was taken off the list.
+                Err(Trouble::Broken) => {}
                 Err(trouble) => {
                     if !state.programs.last.contains(&assistant) {
                         state.programs.last.push(assistant);

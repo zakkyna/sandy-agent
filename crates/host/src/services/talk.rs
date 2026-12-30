@@ -58,10 +58,15 @@ pub(super) struct Line<'a> {
     pub here: bool,
     pub key: Option<&'a str>,
     pub cut: &'a Cut,
+    /// The person has not let go of the service since this began.
+    pub held: &'a dyn Fn() -> bool,
 }
 
 impl Line<'_> {
     fn send(&self, session: Option<&Session>, body: &Value) -> Result<Response, Failed> {
+        if !(self.held)() {
+            return Err(Failed::SignedOut);
+        }
         let mut headers = vec![("Accept", KINDS)];
         if let Some(session) = session {
             headers.push(("MCP-Protocol-Version", &session.version));

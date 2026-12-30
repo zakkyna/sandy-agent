@@ -276,6 +276,9 @@ fn whole(
     until: Instant,
     stopped: &dyn Fn() -> bool,
 ) -> Result<(bool, Vec<String>), Trouble> {
+    if stopped() {
+        return Err(Trouble::Broken);
+    }
     let mut running =
         Running::start(asked, adapter, args, env, input.is_none()).map_err(|_| Trouble::Failed)?;
     if let Some(mut stdin) = running.stdin.take()
@@ -375,10 +378,13 @@ impl Running {
     /// The next line, or None at the end of what it prints.
     fn line(&self, until: Instant, stopped: &dyn Fn() -> bool) -> Result<Option<String>, Trouble> {
         loop {
+            // Also while it prints without a pause.
+            if stopped() {
+                return Err(Trouble::Broken);
+            }
             match self.lines.recv_timeout(Duration::from_millis(50)) {
                 Ok(line) => return Ok(Some(line)),
                 Err(RecvTimeoutError::Disconnected) => return Ok(None),
-                Err(RecvTimeoutError::Timeout) if stopped() => return Err(Trouble::Broken),
                 Err(RecvTimeoutError::Timeout) if Instant::now() >= until => {
                     return Err(Trouble::Failed);
                 }
@@ -569,6 +575,9 @@ impl<'a> Talk<'a> {
 
     /// Asks and waits for the answer, refusing whatever is asked meanwhile.
     fn call(&mut self, method: &str, params: Value) -> Result<Value, Trouble> {
+        if (self.stopped)() {
+            return Err(Trouble::Broken);
+        }
         self.last += 1;
         let id = self.last;
         self.send(json!({"id":id,"method":method,"params":params}))?;
